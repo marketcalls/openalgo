@@ -817,7 +817,7 @@ class McpToolkit(OpenAlgoToolkit):
                 ],
                 "input_schema": _compact_schema(match.get("inputSchema")),
             }
-            if connector.needs_approval(match["name"]):
+            if self._needs_approval(connector, match["name"]):
                 described["approval_required"] = True
             payload["tool"] = described
         else:
@@ -831,7 +831,7 @@ class McpToolkit(OpenAlgoToolkit):
                 }
                 if schema.get("required"):
                     row["required"] = schema["required"]
-                if connector.needs_approval(item["name"]):
+                if self._needs_approval(connector, item["name"]):
                     row["approval_required"] = True
                 rows.append(row)
             payload["tool_count"] = len(rows)
@@ -913,7 +913,7 @@ class McpToolkit(OpenAlgoToolkit):
         failure = self._offered(connector, name, "call_mcp_tool")
         if failure is not None:
             return failure
-        if connector.needs_approval(name):
+        if self._needs_approval(connector, name):
             self.invalid_argument(
                 "tool",
                 f"{name} on {spec.key} runs only with the operator's approval.",
@@ -991,6 +991,18 @@ class McpToolkit(OpenAlgoToolkit):
         """
         chat = mcp_media.chat_of(self.context, self.conversation_id)
         return mcp_media.show_chosen(chat, url, caption)
+
+    def _needs_approval(self, connector: Connector, name: str) -> bool:
+        """Whether ``name`` runs only through request_mcp_action, at the chat's approval
+        level as it is now: a tool that asks below Full access is read against the level."""
+        from services.agent import approval_levels
+
+        if not connector.needs_approval(name):
+            return False
+        level = approval_levels.current(
+            str(self.user_id or ""), getattr(self.context, "bot_id", None), self.conversation_id
+        ).level
+        return connector.needs_approval(name, level)
 
     # -- the call ----------------------------------------------------------------
 

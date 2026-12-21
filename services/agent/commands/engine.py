@@ -1,7 +1,8 @@
 """A Claude Code or Codex turn with commands on: its grant, its cards, its answers, its record.
 
 The turn's protocol hands each command its CLI asks permission for to
-:meth:`EngineCommands.ask`: a command the trader saved is allowed at once, any
+:meth:`EngineCommands.ask`, which reads the chat's approval level as it is now:
+at Full access, or for a command the trader saved, it is allowed at once; any
 other opens a :class:`RequestKind.COMMAND` card (:mod:`.asking`) whose frames
 the run sends with the bridge's (:meth:`take_frames`) and whose answer the
 protocol writes to the CLI on its next tick (:meth:`take_decided`). Every
@@ -20,6 +21,7 @@ from typing import Any
 
 from database import agent_commands_db
 from database.agent_commands_db import CommandRun
+from services.agent import approval_levels
 from services.agent.commands import asking, floor, rules
 from services.agent.commands.levels import ASK, AUTO, CLAUDE_CODE, CODEX, CommandGrant
 from services.agent.engines import approvals, discovery
@@ -105,7 +107,16 @@ class EngineCommands:
             key: The command's call or item id, which :meth:`finished` names.
             command: The command whole, as the CLI would run it.
         """
-        call = asking.CommandCall(command=command, engine=self.engine_kind, grant=self.grant)
+        level = approval_levels.current(
+            self.user_id, self.grant.bot_id, self.conversation_id
+        ).commands
+        grant = replace(self.grant, level=level)
+        call = asking.CommandCall(command=command, engine=self.engine_kind, grant=grant)
+        verdict = approval_levels.decide(level, approval_levels.ToolClass.COMMAND, self.engine_kind)
+        if verdict is approval_levels.Verdict.RUN:
+            with self._lock:
+                self._approved[key] = APPROVED_BY_LEVEL
+            return True
         if asking.saved(self.user_id, call):
             with self._lock:
                 self._approved[key] = APPROVED_BY_SAVED

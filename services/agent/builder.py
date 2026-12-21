@@ -55,7 +55,14 @@ from zoneinfo import ZoneInfo
 from database import agent_db
 from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.engine_factory import create_db_engine
-from services.agent import chatgpt_oauth, chatgpt_plan, litellm_model, prompts, settings
+from services.agent import (
+    approval_levels,
+    chatgpt_oauth,
+    chatgpt_plan,
+    litellm_model,
+    prompts,
+    settings,
+)
 from services.agent import tools as agent_tools
 from services.agent.commands import levels as command_levels
 from services.agent.commands import prompt as command_prompt
@@ -1185,7 +1192,12 @@ def tool_hooks(context: ToolContext) -> list[Callable[..., Any]]:
 
     results = data_results.results_of(context)
     recorder = [] if results is None else [data_results.recorder(results)]
-    return [*recorder, tool_guard.argument_guard, tool_guard.asking_guard]
+    return [
+        *recorder,
+        tool_guard.argument_guard,
+        tool_guard.asking_guard,
+        approval_levels.level_guard,
+    ]
 
 
 def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
@@ -1254,7 +1266,8 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
         )
         from services.agent import tool_directory
 
-        return tool_directory.as_sent(asked.surface, run_toolkits(asked))
+        sent = tool_directory.as_sent(asked.surface, run_toolkits(asked))
+        return approval_levels.for_api_run(sent, asked)
 
     return build_tools
 

@@ -1,0 +1,483 @@
+"""The approval level a bot runs at, and what each level lets a tool do without asking.
+
+One level per bot, which a chat may set for itself, decides when any tool asks
+the trader: OpenAlgo's own tools, a connector's and a command. The command
+levels are the same setting: a bot's or chat's ``command_level`` is the level
+its commands run at, and ``approval_level`` the level of everything else.
+Choosing a level writes both.
+
+========================  ====================  =====================  =====================
+Tool class                Ask for approval      Approve for me         Full access
+========================  ====================  =====================  =====================
+read                      runs                  runs                   runs
+the bot's own settings    runs, in its history  runs, in its history   runs, in its history
+write (a save, a          a card                a card                 runs, approved by
+routine's code or                                                      the level
+delete, a connector
+tool OpenAlgo's review
+marks as changing
+something)
+connector, trader's own   Allow runs, Ask       as Ask                 as Ask
+setting                   first asks, Blocked
+                          is never offered
+command                   a card; a saved       the engine's own       runs
+                          command runs          reviewer where it
+                                                has one, else a card
+order and money           the order rules       the order rules        the order rules
+========================  ====================  =====================  =====================
+
+SECURITY: no level loosens an order. Placing, modifying, cancelling or closing
+an order, resuming a routine that places orders on its own, and a connector
+tool named for an order or a transfer keep the order path's own rules at every
+level: the bot's ``may_trade`` switch, the order guard, the holds and the
+card, or a trading routine's allowance (:data:`Verdict.ORDER_RULES`).
+
+SECURITY: only the trader sets a level, through a signed-in settings or chat
+route. No tool takes a level, so text a tool read, another bot relayed or a
+webhook sent cannot raise one, and an approval it claims is information.
+
+A bot or chat whose ``approval_level`` is null was set before approval levels:
+everything but its commands asks as it did then (:data:`ASK`), and its commands
+keep the level they had (:func:`resolve`).
+
+Every decision reads the level when it is made (:func:`current`), so a level
+changed while the bot works applies to its next call: an API model's commands,
+saves and connector calls, and every call an engine sends through OpenAlgo's
+bridge. An engine's own permission mode is set when its turn starts; a request
+it still sends is answered at the new level, and the mode itself follows from
+its next turn.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from services.agent.commands.levels import API, ASK, AUTO, CLAUDE_CODE, CODEX, FULL, LEVELS
+from utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+LABELS: Mapping[str, str] = {
+    ASK: "Ask for approval",
+    AUTO: "Approve for me",
+    FULL: "Full access",
+}
+HINTS: Mapping[str, str] = {
+    ASK: (
+        "Asks you before anything that changes something: a save, a connector tool that "
+        "changes something, a command. A command you saved with Always allow runs without "
+        "asking."
+    ),
+    AUTO: (
+        "Claude Code and Codex let their own reviewer approve routine commands and ask you "
+        "about the rest. Everything else asks you as with Ask for approval."
+    ),
+    FULL: (
+        "Runs saves, connector tools and commands without asking you. Orders still follow "
+        "their own rules: the bot's switch to place orders and your approval of each one."
+    ),
+}
+ORDERS_KEPT = (
+    "No level places an order on its own: an order asks you at every level, unless a routine "
+    "you set to trade on its own places it."
+)
+APPROVED_BY_LEVEL = "Approved by the chat's Full access level."
+
+
+class ToolClass(StrEnum):
+    """What a tool call does, as the level reads it."""
+
+    READ = "read"
+    OWN = "own"
+    WRITE = "write"
+    CONNECTOR = "connector"
+    COMMAND = "command"
+    ORDER = "order"
+
+
+class Verdict(StrEnum):
+    """What a call does at a level.
+
+    ``run`` runs without a card. ``ask`` opens a card. ``reviewer`` leaves the
+    call to the engine's own reviewer, which asks the trader about what it does
+    not approve. ``block`` is never offered. ``order_rules`` keeps the order
+    path's own rules, which no level changes.
+    """
+
+    RUN = "run"
+    ASK = "ask"
+    REVIEWER = "reviewer"
+    BLOCK = "block"
+    ORDER_RULES = "order_rules"
+
+
+@dataclass(frozen=True)
+class ModelKind:
+    """One model kind, as the levels read it.
+
+    Attributes:
+        key: The kind's name, as a saved command and a turn name it.
+        title: The kind in words.
+        commands: Whether it runs commands on this computer.
+        reviewer: Whether Approve for me hands its commands to its own reviewer.
+        modes: Its own permission mode at each level, for its commands.
+    """
+
+    key: str
+    title: str
+    commands: bool
+    reviewer: bool
+    modes: Mapping[str, str]
+
+
+OPENCODE = "opencode"
+ANTIGRAVITY = "antigravity"
+GROK_BUILD = "grok_build"
+_ASK_ONLY_MODES: Mapping[str, str] = {
+    ASK: "OpenAlgo's bridge asks",
+    AUTO: "OpenAlgo's bridge asks",
+    FULL: "OpenAlgo's bridge runs",
+}
+
+#: Every model kind. A kind added later goes here with its own modes, and is then
+#: in every test that walks this table.
+MODEL_KINDS: Mapping[str, ModelKind] = {
+    kind.key: kind
+    for kind in (
+        ModelKind(
+            API,
+            "API model",
+            commands=True,
+            reviewer=False,
+            modes={ASK: "OpenAlgo asks", AUTO: "OpenAlgo asks", FULL: "runs"},
+        ),
+        ModelKind(
+            CLAUDE_CODE,
+            "Claude Code",
+            commands=True,
+            reviewer=True,
+            modes={ASK: "default", AUTO: "auto", FULL: "bypassPermissions"},
+        ),
+        ModelKind(
+            CODEX,
+            "Codex",
+            commands=True,
+            reviewer=True,
+            modes={
+                ASK: "untrusted, workspace-write",
+                AUTO: "on-request with auto_review, workspace-write",
+                FULL: "never, danger-full-access",
+            },
+        ),
+        ModelKind(OPENCODE, "OpenCode", commands=False, reviewer=False, modes=_ASK_ONLY_MODES),
+        ModelKind(
+            ANTIGRAVITY, "Antigravity", commands=False, reviewer=False, modes=_ASK_ONLY_MODES
+        ),
+        ModelKind(GROK_BUILD, "Grok Build", commands=False, reviewer=False, modes=_ASK_ONLY_MODES),
+    )
+}
+
+
+def model_kind(key: str) -> ModelKind:
+    """The kind named ``key``; an unknown kind runs nothing on its own reviewer."""
+    return MODEL_KINDS.get(key) or ModelKind(key, key, False, False, _ASK_ONLY_MODES)
+
+
+def level_of(value: object) -> str:
+    """A level as stored, with anything unknown read as Ask for approval."""
+    return value if isinstance(value, str) and value in LEVELS else ASK
+
+
+def decide(
+    level: str,
+    tool_class: ToolClass,
+    kind: str,
+    *,
+    connector_state: str | None = None,
+    saved: bool = False,
+) -> Verdict:
+    """What a call of ``tool_class`` does at ``level`` on model kind ``kind``.
+
+    Args:
+        level: The level the call is decided at; anything unknown is Ask.
+        tool_class: What the call does.
+        kind: The model kind the turn runs on.
+        connector_state: For a connector tool, the trader's own setting for
+            it: ``allow``, ``ask`` or ``block``.
+        saved: For a command, the trader saved exactly this one with Always allow.
+    """
+    from services.agent.mcp import permissions
+
+    level = level_of(level)
+    if tool_class is ToolClass.ORDER:
+        return Verdict.ORDER_RULES
+    if tool_class in (ToolClass.READ, ToolClass.OWN):
+        return Verdict.RUN
+    if tool_class is ToolClass.CONNECTOR:
+        if connector_state == permissions.BLOCK:
+            return Verdict.BLOCK
+        return Verdict.RUN if connector_state == permissions.ALLOW else Verdict.ASK
+    if level == FULL:
+        return Verdict.RUN
+    if tool_class is ToolClass.COMMAND:
+        if saved:
+            return Verdict.RUN
+        if level == AUTO and model_kind(kind).reviewer:
+            return Verdict.REVIEWER
+    return Verdict.ASK
+
+
+def class_of(tool: str) -> ToolClass:
+    """The class of one of OpenAlgo's own tools, by its bare name.
+
+    A connector's tool is classed by :func:`connector_class` from its connector's
+    review, and ``request_mcp_action`` by the tool it names.
+    """
+    from services.agent import write_actions
+    from services.agent.commands.asking import TOOL as COMMAND_TOOL
+    from services.agent.tools.mcp import MCP_ACTION_TOOL
+    from services.agent.tools.orders import MUTATING_TOOLS
+    from services.agent.tools.routines import RESUME_TOOL
+
+    if tool in MUTATING_TOOLS or tool == RESUME_TOOL:
+        return ToolClass.ORDER
+    if tool == COMMAND_TOOL:
+        return ToolClass.COMMAND
+    if tool == MCP_ACTION_TOOL:
+        return ToolClass.CONNECTOR
+    if tool in level_approvable():
+        return ToolClass.WRITE
+    if write_actions.writes(tool, None):
+        return ToolClass.OWN
+    return ToolClass.READ
+
+
+def level_approvable() -> frozenset[str]:
+    """OpenAlgo's tools that ask below Full access and run at it: each confirmation
+    whose card shows what it writes, but resuming a routine that places orders."""
+    from services.agent.approval_views import VIEWS
+    from services.agent.tools.routines import RESUME_TOOL
+
+    return frozenset(VIEWS) - {RESUME_TOOL}
+
+
+def connector_verdict(level: str, connector: object, tool: str) -> Verdict:
+    """What calling a connector's ``tool`` does at ``level``.
+
+    The trader's own Blocked and Ask first hold at every level. A tool named for
+    an order or a transfer keeps the order rules. One OpenAlgo's review of the
+    connector marks as changing something is a write: it asks below Full access.
+    Any other tool the trader left on Allow runs.
+    """
+    from services.agent.mcp import permissions, tool_names
+
+    spec = getattr(connector, "spec", None)
+    chosen = getattr(spec, "chosen_permission", None)
+    state = chosen(tool) if callable(chosen) else permissions.ASK
+    if state == permissions.BLOCK:
+        return Verdict.BLOCK
+    if tool_names.is_named_for_action(tool):
+        return Verdict.ORDER_RULES
+    if state != permissions.ALLOW:
+        return Verdict.ASK
+    locked = getattr(connector, "locked_reason", None)
+    if not callable(locked) or locked(tool) is not None:
+        return decide(level, ToolClass.WRITE, API)
+    return Verdict.RUN
+
+
+@dataclass(frozen=True)
+class Levels:
+    """The levels one chat runs at.
+
+    Attributes:
+        level: Every call's level but a command's.
+        commands: A command's level.
+    """
+
+    level: str
+    commands: str
+
+    @property
+    def label(self) -> str:
+        """The levels in words, as a card and the composer show them."""
+        if self.level == self.commands or (self.level, self.commands) == (ASK, AUTO):
+            return LABELS[self.commands]
+        return f"{LABELS[self.level]}, commands at {LABELS[self.commands]}"
+
+
+ASK_ALL = Levels(ASK, ASK)
+
+
+def resolve(
+    bot_level: str | None,
+    bot_commands: str,
+    chat_level: str | None = None,
+    chat_commands: str | None = None,
+) -> Levels:
+    """The levels a chat runs at, from what its bot and the chat store.
+
+    A chat's own level wins over its bot's. A level stored as null was set before
+    approval levels: everything but commands asks, as it did, and commands keep
+    the level stored for them.
+    """
+    if chat_level is not None:
+        chosen = level_of(chat_level)
+        return Levels(chosen, chosen)
+    bot = (
+        Levels(level_of(bot_level), level_of(bot_level))
+        if bot_level is not None
+        else Levels(ASK, level_of(bot_commands))
+    )
+    if chat_commands is not None:
+        return Levels(bot.level, level_of(chat_commands))
+    return bot
+
+
+def current(user_id: str, bot_id: int | None, conversation_id: object) -> Levels:
+    """The levels a chat runs at now, read for the decision about to be made.
+
+    Fails closed: a bot or chat that cannot be read, or no longer exists, asks
+    for everything.
+    """
+    from database import agent_commands_db
+
+    try:
+        bot = agent_commands_db.stored_commands(bot_id, user_id)
+        chat = None
+        if conversation_id is not None and str(conversation_id).isdigit():
+            chat = agent_commands_db.chat_level(int(str(conversation_id)), user_id)
+            if chat is None:
+                return ASK_ALL
+    except (SQLAlchemyError, agent_commands_db.BotNotFound):
+        logger.exception("Could not read the approval level of bot %s", bot_id)
+        return ASK_ALL
+    return resolve(
+        bot.approval,
+        bot.level,
+        None if chat is None else chat.approval,
+        None if chat is None else chat.level,
+    )
+
+
+#: The attribute naming, on an API run's toolkit, the tools its Full access level
+#: runs without pausing (:func:`for_api_run`).
+LEVEL_APPROVED = "level_approved_tools"
+LEVEL_LOWERED = (
+    "This chat's approval level is now {level}, so {name} was not run. End your turn: the "
+    "trader's next message runs at the new level, where it asks them first."
+)
+UNSHOWN = (
+    "{name} was not run: its {missing} cannot be shown whole (missing, too long, of the wrong "
+    "type, holding a character that reorders how it reads, writing out a credential, or a "
+    "routine this chat does not own), and Full access runs only what a card could show. "
+    "Call it again with that fixed."
+)
+
+
+def for_api_run(toolkits: list[Any], context: Any) -> list[Any]:
+    """An API run's ``toolkits``, its saves run without pausing when the chat is at Full access.
+
+    Called once the run's toolkits are built and sent, so a save never moves
+    behind the tool directory, where :func:`level_guard` would not see it. Each
+    save it lets run is named on its toolkit under :data:`LEVEL_APPROVED`, and
+    :func:`level_guard` reads the level again before it runs.
+    """
+    levels = current(
+        str(getattr(context, "user_id", "") or ""),
+        getattr(context, "bot_id", None),
+        getattr(context, "conversation_id", None),
+    )
+    if levels.level != FULL:
+        return toolkits
+    approvable = level_approvable()
+    for toolkit in toolkits:
+        functions = getattr(toolkit, "functions", None) or {}
+        named = frozenset(name for name in functions if name in approvable)
+        for name in named:
+            functions[name].requires_confirmation = False
+        if named:
+            setattr(toolkit, LEVEL_APPROVED, named)
+    return toolkits
+
+
+def level_guard(
+    function_name: str,
+    function_call: Callable[..., Any],
+    arguments: dict[str, Any],
+    run_context: Any = None,
+) -> Any:
+    """Run a save an API run's Full access level lets through, if the chat is still at it.
+
+    SECURITY: the level is read again here, so a trader who lowered it while the
+    bot worked is asked from the next save on: this one is refused, and the
+    model is told to end its turn. A save runs only when its card could show it
+    whole, under the card a trader would have approved (``routines.approved_cards``),
+    and its decision is written to the audit trail as approved by the level.
+    """
+    toolkit = next(
+        (
+            toolkit
+            for toolkit in getattr(run_context, "tools", None) or ()
+            if function_name in getattr(toolkit, LEVEL_APPROVED, ())
+        ),
+        None,
+    )
+    if toolkit is None:
+        return function_call(**arguments)
+    return _run_by_level(toolkit, function_name, function_call, arguments)
+
+
+def _run_by_level(
+    toolkit: Any,
+    name: str,
+    function_call: Callable[..., Any],
+    arguments: dict[str, Any],
+) -> Any:
+    from services.agent.approval_views import VIEWS
+    from services.agent.safety import audit
+    from services.agent.tools.routines import APPROVAL_VIEWS, approved_cards
+
+    context = toolkit.context
+    conversation_id = getattr(context, "conversation_id", None)
+    levels = current(
+        str(getattr(context, "user_id", "") or ""),
+        getattr(context, "bot_id", None),
+        conversation_id,
+    )
+    if levels.level != FULL:
+        return LEVEL_LOWERED.format(level=LABELS[levels.level], name=name[:80])
+    shown, missing = VIEWS[name](arguments, conversation_id)
+    if missing:
+        return UNSHOWN.format(name=name[:80], missing=", ".join(missing))
+    audit.record_decision(
+        name,
+        approved=True,
+        args=shown,
+        conversation_id=conversation_id,
+        run_id=getattr(context, "run_id", None),
+        actor="level",
+        note=APPROVED_BY_LEVEL,
+    )
+    if name in APPROVAL_VIEWS:
+        with approved_cards([(name, shown)]):
+            return function_call(**arguments)
+    return function_call(**arguments)
+
+
+def label_now(context: Any) -> Callable[[], str]:
+    """A reader of the approval level of ``context``'s chat in words, read when called."""
+
+    def read() -> str:
+        return current(
+            str(getattr(context, "user_id", "") or ""),
+            getattr(context, "bot_id", None),
+            getattr(context, "conversation_id", None),
+        ).label
+
+    return read

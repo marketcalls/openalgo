@@ -44,17 +44,20 @@ CHANGE_ACTOR = "person"
 
 @dataclass(frozen=True)
 class StoredCommands:
-    """A bot's command settings as stored.
+    """A bot's command settings and approval level as stored.
 
     Attributes:
         on: Commands are on for the bot.
-        level: One of COMMAND_LEVELS.
+        level: One of COMMAND_LEVELS, the level its commands run at.
         folder: The folder the trader chose, None for the bot's own.
+        approval: The level every other tool asks at, one of COMMAND_LEVELS; None
+            on a bot saved before approval levels.
     """
 
     on: bool
     level: str
     folder: str | None
+    approval: str | None = None
 
 
 OFF = StoredCommands(on=False, level=START_LEVEL, folder=None)
@@ -120,7 +123,9 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
         if bot_id is None:
             agent_db.builtin_bot()
         row = (
-            agent_db.db_session.query(model.commands_on, model.command_level, model.command_folder)
+            agent_db.db_session.query(
+                model.commands_on, model.command_level, model.command_folder, model.approval_level
+            )
             .filter(*where)
             .first()
         )
@@ -130,7 +135,12 @@ def stored_commands(bot_id: int | None, user_id: str) -> StoredCommands:
         return OFF
     if row is None:
         raise BotNotFound(bot_id)
-    return StoredCommands(on=row[0] is True, level=level_of(row[1]), folder=row[2] or None)
+    return StoredCommands(
+        on=row[0] is True,
+        level=level_of(row[1]),
+        folder=row[2] or None,
+        approval=None if row[3] is None else level_of(row[3]),
+    )
 
 
 def save_commands(
@@ -168,6 +178,7 @@ def save_commands(
                     model.commands_on: stored.on,
                     model.command_level: stored.level,
                     model.command_folder: stored.folder,
+                    model.approval_level: stored.approval,
                     model.updated_at: now,
                 },
                 synchronize_session=False,
@@ -202,10 +213,15 @@ def save_commands(
 
 @dataclass(frozen=True)
 class ChatLevel:
-    """A chat's own level (None follows its bot) and the bot it belongs to."""
+    """A chat's own levels (None follows its bot) and the bot it belongs to.
+
+    ``level`` is its commands' level and ``approval`` every other tool's; a chat
+    whose level was set before approval levels has only ``level``.
+    """
 
     level: str | None
     bot_id: int | None
+    approval: str | None = None
 
 
 def chat_level(conversation_id: int, user_id: str) -> ChatLevel | None:
@@ -216,7 +232,9 @@ def chat_level(conversation_id: int, user_id: str) -> ChatLevel | None:
     """
     try:
         row = (
-            agent_db.db_session.query(AgConversation.command_level, AgConversation.bot_id)
+            agent_db.db_session.query(
+                AgConversation.command_level, AgConversation.bot_id, AgConversation.approval_level
+            )
             .filter_by(id=conversation_id, user_id=user_id)
             .first()
         )
@@ -228,6 +246,7 @@ def chat_level(conversation_id: int, user_id: str) -> ChatLevel | None:
     return ChatLevel(
         level=None if row.command_level is None else level_of(row.command_level),
         bot_id=None if row.bot_id is None else int(row.bot_id),
+        approval=None if row.approval_level is None else level_of(row.approval_level),
     )
 
 
@@ -240,7 +259,8 @@ def set_conversation_level(
     from_full: bool | None = None,
 ) -> bool:
     """Store a chat's own level, None to follow its bot, with ``change`` in its bot's
-    history, in one conditional write.
+    history, in one conditional write. The level is its commands' and every other
+    tool's alike.
 
     Args:
         from_full: True writes only a chat whose own level is Full access as the
@@ -261,7 +281,10 @@ def set_conversation_level(
             or_(AgConversation.command_level.is_(None), AgConversation.command_level != FULL_LEVEL)
         )
     try:
-        updated = matched.update({AgConversation.command_level: level}, synchronize_session=False)
+        updated = matched.update(
+            {AgConversation.command_level: level, AgConversation.approval_level: level},
+            synchronize_session=False,
+        )
         if updated and change is not None:
             bot_id = chat.with_entities(AgConversation.bot_id).scalar()
             agent_db.db_session.add(
