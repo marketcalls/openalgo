@@ -17,6 +17,7 @@ from blueprints import agent as agent_routes
 from database import agent_db
 from services.agent import (
     compaction,
+    data_text,
     events,
     inbox,
     live_turns,
@@ -679,6 +680,48 @@ class TestViewsInAReport:
         chat = main_chat()
         assert wait_until(lambda: bool(written(chat)))
         assert [row["content"] for row in written(chat)] == ["See the chart."]
+
+    @pytest.mark.parametrize(
+        ("markup", "table"),
+        [
+            (
+                'root = Col([p])\np = false ? Table(["P&L"], [[100]]) : Table(["P&L"], [[-100]])',
+                "| P&L |\n|---|\n| -100 |",
+            ),
+            (
+                'root = Col([p])\np = true && Table(["P&L"], [[100]])',
+                "| P&L |\n|---|\n| 100 |",
+            ),
+            (
+                'root = Col([c])\nc = Chart("pie", [{name: "Bank", value: 20}, {name: "IT", value: 80}])',
+                "| Name | Value |\n|---|---|\n| Bank | 20 |\n| IT | 80 |",
+            ),
+            (
+                'root = Col([t])\nt = Table(headers, rows)\nheaders = ["P&L"]\nrows = [[100], one]\n'
+                "one = [5]",
+                "| P&L |\n|---|\n| 100 |\n| 5 |",
+            ),
+            (
+                'root = Col([c])\nc = Chart("bar", moves, "s")\nmoves = [{s: "Bank", v: 1}]',
+                "| S | V |\n|---|---|\n| Bank | 1 |",
+            ),
+        ],
+    )
+    def test_a_typed_view_sends_what_it_shows(self, markup: str, table: str) -> None:
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text == f"{table}\n\nNumbers typed by the assistant."
+
+    @pytest.mark.parametrize(
+        "markup",
+        [
+            '$show = true\nroot = Col([p])\np = $show ? Table(["P&L"], [[1]]) : Table(["P&L"], [[2]])',
+            'root = Col([t])\nt = Table(["P&L"], [[1], q.rows])\nq = Query("positions", {}, {})',
+            'root = Col([t])\nt = Table(["P&L"], rows)\nrows = [[a]]\na = b\nb = a',
+        ],
+    )
+    def test_a_figure_the_view_may_not_show_or_did_not_write_is_not_sent(self, markup: str) -> None:
+        assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
 
 
 TYPED_VIEW = {

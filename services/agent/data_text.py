@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -225,114 +225,173 @@ def _typed_view(markup: str, pages: Sequence[Any]) -> str:
     program = openui_lang.parse(markup)
     if program.entry is None or any(code == "too-deep" for code, _ in program.errors):
         return ""
-    title = ""
-    found: list[dict[str, Any]] = []
-    for call in _calls_from_entry(program):
-        if call.name == "Title" and not title and call.args:
-            title = _literal_text(call.args[0])
+    view = _Typed(program)
+    for call in view.shown_calls():
+        if call.name == "Title" and not view.title and call.args:
+            title = view.literal(call.args[0])
+            view.title = title if isinstance(title, str) else ""
         elif call.name == "Table":
-            found.extend(_typed_table(call))
+            view.add_table(call)
         elif call.name == "Chart":
-            found.extend(_typed_chart(call))
-    if not found:
+            view.add_chart(call)
+    if not view.tables:
         return ""
-    each = max(_ROWS_EACH, TEXT_ROWS // len(found))
-    return _markdown(title, [_one(table, each) for table in found], [_provenance(pages)])
+    each = max(_ROWS_EACH, TEXT_ROWS // len(view.tables))
+    return _markdown(view.title, [_one(table, each) for table in view.tables], [_provenance(pages)])
 
 
-def _calls_from_entry(program: openui_lang.Program) -> Iterator[openui_lang.Call]:
-    """The component calls the entry reaches, in the order the view shows them."""
-    seen: set[str] = set()
-    pending: list[openui_lang.Node] = [program.statements[str(program.entry)].value]
-    while pending:
-        node = pending.pop()
-        if isinstance(node, openui_lang.Ref):
-            statement = program.statements.get(node.name)
-            if statement is not None and node.name not in seen and statement.kind == "value":
-                seen.add(node.name)
-                pending.append(statement.value)
-            continue
-        if isinstance(node, openui_lang.Call) and openui_lang.is_component(node):
-            yield node
-        pending.extend(reversed(list(openui_lang.children(node))))
+@dataclass
+class _Typed:
+    """The figures a view's program writes out, read the way the browser draws them."""
+
+    program: openui_lang.Program
+    title: str = ""
+    tables: list[dict[str, Any]] = field(default_factory=list)
+
+    def literal(self, node: openui_lang.Node) -> Any:
+        """``node``'s value when the model wrote it out, through named values; else NotConstant.
+
+        Raises:
+            NotConstant: It reads state, a Query or anything else not written out.
+        """
+        return openui_lang.constant(node, self.program.statements)
+
+    def shown_calls(self) -> Iterator[openui_lang.Call]:
+        """The component calls the entry shows, in order; a branch only when its test is
+        written out, so a figure the view does not show is never sent."""
+        seen: set[str] = set()
+        pending: list[openui_lang.Node] = [self.program.statements[str(self.program.entry)].value]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, openui_lang.Ref):
+                statement = self.program.statements.get(node.name)
+                if statement is not None and node.name not in seen and statement.kind == "value":
+                    seen.add(node.name)
+                    pending.append(statement.value)
+                continue
+            if isinstance(node, openui_lang.Call) and openui_lang.is_component(node):
+                yield node
+            pending.extend(reversed(self._shown_parts(node)))
+
+    def _shown_parts(self, node: openui_lang.Node) -> list[openui_lang.Node]:
+        try:
+            if isinstance(node, openui_lang.Ternary):
+                return [
+                    node.then
+                    if openui_lang.truthy(self.literal(node.condition))
+                    else node.otherwise
+                ]
+            if isinstance(node, openui_lang.Binary) and node.op in ("&&", "||"):
+                passed = openui_lang.truthy(self.literal(node.left))
+                return [node.right] if passed == (node.op == "&&") else [node.left]
+        except openui_lang.NotConstant:
+            return []
+        return list(openui_lang.children(node))
+
+    def _cell(self, node: openui_lang.Node) -> Any:
+        """A cell written out: a literal, or the literal a component such as Badge shows.
+
+        Raises:
+            NotConstant: The cell reads anything else.
+        """
+        if isinstance(node, openui_lang.Call) and openui_lang.is_component(node) and node.args:
+            node = node.args[0]
+        value = self.literal(node)
+        if not _scalar(value):
+            raise openui_lang.NotConstant(type(value).__name__)
+        return value
+
+    def _rows(self, node: openui_lang.Node) -> list[list[Any]]:
+        """A Table's rows, each cell written out.
+
+        Raises:
+            NotConstant: A row or a cell is not written out.
+        """
+        while isinstance(node, openui_lang.Ref):
+            statement = self.program.statements.get(node.name)
+            if statement is None or statement.kind != "value":
+                raise openui_lang.NotConstant(node.name)
+            node = statement.value
+        if not isinstance(node, openui_lang.Arr):
+            raise openui_lang.NotConstant(type(node).__name__)
+        return [self._row(row) for row in node.items]
+
+    def _row(self, row: openui_lang.Node) -> list[Any]:
+        if isinstance(row, openui_lang.Arr):
+            return [self._cell(cell) for cell in row.items]
+        cells = self.literal(row)
+        if not isinstance(cells, list) or not all(_scalar(cell) for cell in cells):
+            raise openui_lang.NotConstant("row")
+        return cells
+
+    def add_table(self, call: openui_lang.Call) -> None:
+        if len(call.args) < 2:
+            return
+        try:
+            headers = self.literal(call.args[0])
+            rows = self._rows(call.args[1])
+        except openui_lang.NotConstant:
+            return
+        if not rows or not isinstance(headers, list):
+            return
+        if not all(isinstance(text, str) for text in headers):
+            return
+        columns = [{"key": text, "label": text} for text in headers]
+        self.tables.append(
+            {"columns": columns, "rows": [row for row in rows if len(row) == len(columns)]}
+        )
+
+    def add_chart(self, call: openui_lang.Call) -> None:
+        args = (*call.args, *(openui_lang.Lit(None),) * 8)
+        try:
+            data, x, series, labels = (self.literal(args[i]) for i in (1, 2, 3, 7))
+        except openui_lang.NotConstant:
+            return
+        if not data or not isinstance(data, list) or not all(isinstance(r, dict) for r in data):
+            return
+        table = read_table(data)
+        if table is None:
+            return
+        category = _chart_category(data[0], x)
+        keys = _chart_series(data[0], category, series)
+        names = (
+            [label for label in labels if isinstance(label, str)]
+            if isinstance(labels, list)
+            else []
+        )
+        by_key = {column.key: column for column in table.columns}
+        first = by_key.get(category)
+        shown = [by_key[key] for key in keys if key in by_key]
+        if not shown:
+            return
+        columns = [{"key": first.key, "label": first.label, "kind": first.kind}] if first else []
+        columns += [
+            {"key": column.key, "label": names[i] if i < len(names) else column.label}
+            for i, column in enumerate(shown)
+        ]
+        picked = [table.columns.index(by_key[str(column["key"])]) for column in columns]
+        self.tables.append(
+            {"columns": columns, "rows": [[row[i] for i in picked] for row in table.rows]}
+        )
 
 
-def _literal_text(node: openui_lang.Node) -> str:
-    try:
-        value = openui_lang.constant(node)
-    except openui_lang.NotConstant:
-        return ""
-    return value if isinstance(value, str) else ""
+def _chart_category(first: Mapping[str, Any], x: Any) -> str:
+    """The category a Chart draws along, as the browser picks it when ``x`` is left out."""
+    if isinstance(x, str) and x:
+        return x
+    keys = list(first)
+    return next((key for key in keys if isinstance(first[key], str)), keys[0] if keys else "")
+
+
+def _chart_series(first: Mapping[str, Any], category: str, series: Any) -> list[str]:
+    """The fields a Chart draws, as the browser picks them when ``series`` is left out."""
+    if isinstance(series, list) and series:
+        return [key for key in series if isinstance(key, str) and key]
+    return [key for key, value in first.items() if key != category and is_number(value)]
 
 
 def _scalar(value: Any) -> bool:
     return value is None or isinstance(value, (str, int, float, bool))
-
-
-def _literal_cell(node: openui_lang.Node) -> Any:
-    """A cell the model wrote out: a literal, or the literal a component such as Badge shows.
-
-    Raises:
-        NotConstant: The cell reads anything else.
-    """
-    if isinstance(node, openui_lang.Call) and openui_lang.is_component(node) and node.args:
-        node = node.args[0]
-    value = openui_lang.constant(node)
-    if not _scalar(value):
-        raise openui_lang.NotConstant(type(value).__name__)
-    return value
-
-
-def _typed_table(call: openui_lang.Call) -> list[dict[str, Any]]:
-    if len(call.args) < 2 or not isinstance(rows := call.args[1], openui_lang.Arr):
-        return []
-    try:
-        headers = openui_lang.constant(call.args[0])
-        cells = [
-            [_literal_cell(cell) for cell in row.items]
-            for row in rows.items
-            if isinstance(row, openui_lang.Arr)
-        ]
-    except openui_lang.NotConstant:
-        return []
-    if not isinstance(headers, list) or not all(isinstance(text, str) for text in headers):
-        return []
-    if not cells or len(cells) != len(rows.items):
-        return []
-    columns = [{"key": text, "label": text} for text in headers]
-    return [{"columns": columns, "rows": [row for row in cells if len(row) == len(columns)]}]
-
-
-def _typed_chart(call: openui_lang.Call) -> list[dict[str, Any]]:
-    args = (*call.args, *(openui_lang.Lit(None),) * 8)
-    try:
-        data, x, series, labels = (openui_lang.constant(args[i]) for i in (1, 2, 3, 7))
-    except openui_lang.NotConstant:
-        return []
-    if not isinstance(data, list) or not all(isinstance(row, dict) for row in data):
-        return []
-    table = read_table(data)
-    if table is None or not table.rows:
-        return []
-    by_key = {column.key: column for column in table.columns}
-    first = by_key.get(x) if isinstance(x, str) else None
-    keys = (
-        [key for key in series if isinstance(key, str)]
-        if isinstance(series, list)
-        else [column.key for column in table.numbers() if column is not first]
-    )
-    names = (
-        [label for label in labels if isinstance(label, str)] if isinstance(labels, list) else []
-    )
-    shown = [by_key[key] for key in keys if key in by_key]
-    columns = [{"key": first.key, "label": first.label, "kind": first.kind}] if first else []
-    columns += [
-        {"key": column.key, "label": names[i] if i < len(names) else column.label}
-        for i, column in enumerate(shown)
-    ]
-    picked = [table.index(column["key"]) for column in columns]
-    rows = [[row[i] for i in picked if i is not None] for row in table.rows]
-    return [{"columns": columns, "rows": rows}] if shown else []
 
 
 def _provenance(pages: Sequence[Any]) -> str:
