@@ -113,6 +113,7 @@ MIGRATIONS = [
     ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
     ("migrate_fo_close_dec_2026.py", "NFO and BFO Close at 15:45 (7 December 2026)"),
     ("migrate_alert_openalgo_updates.py", "OpenAlgo Updates Alert Group on Saved Channels"),
+    ("migrate_qty_freeze_bfo_2026.py", "BSE F&O (BFO) Index Freeze Limits (SENSEX, BANKEX)"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,

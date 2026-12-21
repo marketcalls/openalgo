@@ -133,6 +133,7 @@ jobs:
             test/test_fyers_index_hsm_mapping.py \
             test/test_qty_freeze_unknown_default.py \
             test/test_migrate_qty_freeze_nov_2026.py \
+            test/test_qty_freeze_bfo_and_lookup.py \
             test/test_migrate_muhurat_2026.py \
             test/test_fo_close_dec_2026.py \
             test/test_contract_session.py \

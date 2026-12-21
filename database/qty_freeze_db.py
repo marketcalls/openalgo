@@ -7,13 +7,15 @@ Freeze quantity is the maximum order quantity allowed in a single order.
 Orders exceeding this limit need to be split.
 
 Freeze quantities are admin-managed per exchange + underlying (NFO seeded from
-NSE's qtyfreeze.csv; BFO/CDS/MCX and others added via the Freeze Quantities page
-or a CSV upload). Any F&O exchange with a configured entry is honored; symbols
-without an entry return 0, meaning no limit is known and none is enforced.
+NSE's qtyfreeze.csv and BFO index defaults seeded for SENSEX and BANKEX;
+CDS/MCX and additional symbols added via the Freeze Quantities page or a CSV
+upload). Any F&O exchange with a configured entry is honored; symbols without
+an entry return 0, meaning no limit is known and none is enforced.
 """
 
 import csv
 import os
+import re
 import threading
 
 from sqlalchemy import Column, Index, Integer, String, create_engine
@@ -53,6 +55,18 @@ _cache_loaded: bool = False
 # reach at once at boot. A plain stdlib lock (green under eventlet), because
 # the load does database I/O. Readers never take it.
 _load_lock = threading.Lock()
+
+#: Official BSE F&O (BFO) index freeze quantity defaults.
+DEFAULT_BFO_FREEZE_QTY: dict[str, int] = {
+    "SENSEX": 1000,
+    "BANKEX": 900,
+}
+
+# OpenAlgo derivative symbols end with DDMMM[YY] followed by FUT or <strike>(CE|PE).
+_CONTRACT_UNDERLYING_RE = re.compile(
+    r"^([A-Z0-9&-]+?)\d{2}(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)"
+    r"(?:\d{2})?(?:FUT|\d+(?:\.\d+)?(?:CE|PE))\Z"
+)
 
 
 class QtyFreeze(Base):
@@ -192,12 +206,10 @@ def get_freeze_qty(symbol: str, exchange: str) -> int:
     MCX, ...) that has an entry, and 0 when none is configured.
 
     0 means "no freeze limit known", which is what every caller already tests
-    for. It must not be 1: the table is seeded with NFO rows only, so BFO, CDS,
-    MCX and any NFO underlying without a row resolved to a freeze limit of one
-    unit, and callers that reject `quantity > freeze` then refused every order
-    on those exchanges -- one lot of SENSEX (20) or CRUDEOIL (100) is above 1.
-    The only reason this went unnoticed is that NFO index options, which do
-    have rows, are the common case.
+    for. It must not be 1: CDS, MCX and any underlying without a configured row
+    would otherwise resolve to a freeze limit of one unit, and callers that
+    reject `quantity > freeze` would refuse every order on those contracts --
+    one lot of CRUDEOIL (100) is above 1.
 
     Args:
         symbol: The underlying symbol (e.g., "NIFTY", "RELIANCE", "SENSEX", "CRUDEOIL")
@@ -220,46 +232,57 @@ def get_freeze_qty_for_option(option_symbol: str, exchange: str) -> int:
     Extracts the underlying from the symbol and looks up freeze qty.
 
     Examples:
-        NIFTY24DEC24000CE -> NIFTY (NFO)
+        NIFTY24DEC2424000CE -> NIFTY (NFO)
+        360ONE29SEP26FUT -> 360ONE (NFO)
         SENSEX25DEC2480000CE -> SENSEX (BFO)
-        CRUDEOIL25DEC246000CE -> CRUDEOIL (MCX)
+        SILVER10030NOV26FUT -> SILVER100 (MCX)
+        CRUDEOILM20MAY24FUT -> CRUDEOILM (MCX)
         USDINR25DEC2487CE -> USDINR (CDS)
 
     Args:
-        option_symbol: Full option/futures symbol
+        option_symbol: Full option/futures symbol or bare underlying
         exchange: Exchange code
 
     Returns:
         Freeze quantity, or 0 when the underlying has no configured limit.
     """
-    import re
+    if not option_symbol or not exchange:
+        return 0
 
-    # Extract underlying from option/futures symbol
-    # Pattern: SYMBOL + DATE + optional(STRIKE) + TYPE(FUT/CE/PE)
-    # Examples: NIFTY24DEC24FUT, NIFTY24DEC2424000CE, SENSEX25DEC2480000PE
+    _ensure_loaded()
+    cache = _freeze_qty_cache
+    symbol_upper = option_symbol.upper()
+    prefix = f"{exchange.upper()}:"
 
-    # Try to match known index symbols first. Longest-prefix-first so e.g. NIFTYNXT50
-    # and NIFTYFPI are not shadowed by NIFTY, and SENSEX50 is not shadowed by SENSEX.
-    # NIFTYFPI's freeze limit (8,500) is nearly five times NIFTY's, so falling through
-    # to NIFTY split its orders into far more slices than the exchange requires.
-    index_symbols = [
-        "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "NIFTYFPI", "NIFTY",
-        "SENSEX50", "BANKEX", "SENSEX",
-    ]
-    for idx_sym in index_symbols:
-        if option_symbol.upper().startswith(idx_sym):
-            return get_freeze_qty(idx_sym, exchange)
+    exact = cache.get(f"{prefix}{symbol_upper}")
+    if exact is not None:
+        return exact
 
-    # For stock symbols, extract up to the first digit
-    match = re.match(r"^([A-Z&-]+)", option_symbol.upper())
+    # Anchor on the expiry tail so digit-starting underlyings (360ONE) resolve
+    # and shorter prefixes (SILVER, SENSEX, NIFTY, GOLD, CRUDEOIL) never shadow
+    # longer siblings (SILVER100, SENSEX50, NIFTYNXT50, NIFTYFPI, GOLDM, CRUDEOILM).
+    match = _CONTRACT_UNDERLYING_RE.match(symbol_upper)
     if match:
-        underlying = match.group(1)
-        # Handle special cases like M&M, BAJAJ-AUTO
-        return get_freeze_qty(underlying, exchange)
+        return cache.get(f"{prefix}{match.group(1)}", 0)
 
-    # The symbol did not parse (e.g. it starts with a digit, like 360ONE).
-    # Unknown, not "one unit".
-    return 0
+    # Non-standard weekly formats (e.g. numeric or single-letter month codes):
+    # match the longest configured underlying for this exchange bounded by a digit.
+    if not symbol_upper.endswith(("FUT", "CE", "PE")):
+        return 0
+
+    best_len = 0
+    best_qty = 0
+    for key, qty in cache.items():
+        if not key.startswith(prefix):
+            continue
+        underlying = key[len(prefix) :]
+        if len(underlying) > best_len and symbol_upper.startswith(underlying):
+            suffix = symbol_upper[len(underlying) :]
+            if suffix and suffix[0].isdigit():
+                best_len = len(underlying)
+                best_qty = qty
+
+    return best_qty
 
 
 def get_all_freeze_qty(exchange: str = None) -> dict[str, int]:
@@ -287,21 +310,25 @@ def get_all_freeze_qty(exchange: str = None) -> dict[str, int]:
 
 
 def ensure_qty_freeze_tables_exists():
-    """Wrapper function for parallel initialization"""
+    """Initialize the qty_freeze table and seed NFO CSV plus BFO defaults when empty."""
     init_db()
 
-    # Auto-load from CSV if table is empty
     try:
         count = QtyFreeze.query.count()
         if count == 0:
-            # Try to load from default CSV location
             csv_path = os.path.join(os.path.dirname(__file__), "..", "data", "qtyfreeze.csv")
             if os.path.exists(csv_path):
                 logger.info(f"Qty Freeze DB: Loading freeze quantities from {csv_path}")
                 load_freeze_qty_from_csv(csv_path, "NFO")
             else:
-                logger.debug("Qty Freeze DB: No CSV file found, table remains empty")
+                logger.debug("Qty Freeze DB: No CSV file found")
+
+            for symbol, freeze_qty in DEFAULT_BFO_FREEZE_QTY.items():
+                db_session.add(QtyFreeze(exchange="BFO", symbol=symbol, freeze_qty=freeze_qty))
+            db_session.commit()
+            logger.info(f"Loaded {len(DEFAULT_BFO_FREEZE_QTY)} default freeze quantities for BFO")
     except Exception as e:
+        db_session.rollback()
         logger.debug(f"Qty Freeze DB: Auto-load may have race condition: {e}")
 
     # Load cache at startup
