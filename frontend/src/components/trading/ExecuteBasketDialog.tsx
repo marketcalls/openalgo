@@ -1,4 +1,4 @@
-import { CheckCircle2, Send, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Send, XCircle } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { type BasketOrderItem, type BasketOrderResult, tradingApi } from '@/api/trading'
 import {
@@ -23,6 +23,11 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  extractSlicedErrorReply,
+  formatSlicedOrderOutcome,
+  planOrderSlices,
+} from '@/lib/orderSlicing'
 import { type ExecutableStrategyLeg, isLegExecutable, type StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -57,6 +62,8 @@ interface RowState {
   lots: number
   /** Broker lot size (from the symbol / option-chain service). */
   lotSize: number
+  /** Exchange freeze limit for this leg (0 when unconfigured). */
+  freezeQty: number
   price: number | null
   tickSize: number
 }
@@ -67,6 +74,8 @@ export interface ExecuteBasketDialogProps {
   legs: StrategyLeg[]
   /** Exchange attached to every leg (NFO / BFO / crypto code). */
   exchange: string
+  /** Optional fallback freeze quantity shared by legs on one underlying. */
+  freezeQty?: number
   /** Read-only strategy name — auto-framed by the parent. */
   strategyName: string
   apiKey: string
@@ -119,7 +128,7 @@ function contractKey(leg: StrategyLeg): string {
   ].join('|')
 }
 
-function rowFromLeg(leg: StrategyLeg): RowState {
+function rowFromLeg(leg: StrategyLeg, defaultFreezeQty = 0): RowState {
   if (!isLegExecutable(leg)) throw new Error('Rows require executable legs')
   return {
     legId: leg.id,
@@ -131,6 +140,7 @@ function rowFromLeg(leg: StrategyLeg): RowState {
     optionType: leg.optionType,
     lots: leg.lots,
     lotSize: leg.lotSize,
+    freezeQty: leg.freezeQty ?? defaultFreezeQty,
     price: roundToTick(leg.price, leg.tickSize),
     tickSize: leg.tickSize,
   }
@@ -141,16 +151,21 @@ function rowFromLeg(leg: StrategyLeg): RowState {
  * the previous rows by exact contract, so a trader's edits and deselections
  * stay with the contract they were made on.
  */
-function reconcileRows(previous: RowState[], legs: ExecutableStrategyLeg[]): RowState[] {
+function reconcileRows(
+  previous: RowState[],
+  legs: ExecutableStrategyLeg[],
+  defaultFreezeQty = 0
+): RowState[] {
   const previousByContract = new Map(previous.map((row) => [row.contractKey, row]))
   return legs.map((leg) => {
     const existing = previousByContract.get(contractKey(leg))
-    if (!existing) return rowFromLeg(leg)
+    if (!existing) return rowFromLeg(leg, defaultFreezeQty)
     return {
       ...existing,
       // These are broker-owned metadata, not user choices.
       lotSize: leg.lotSize,
       tickSize: leg.tickSize,
+      freezeQty: leg.freezeQty ?? defaultFreezeQty,
     }
   })
 }
@@ -161,17 +176,25 @@ function reconcileRows(previous: RowState[], legs: ExecutableStrategyLeg[]): Row
  * silently lost. Done while rendering, as React allows for state that follows a
  * prop, so a fresh open never shows the previous basket for a frame.
  */
-function useBasketRows(open: boolean, legs: ExecutableStrategyLeg[], onFreshOpen: () => void) {
+function useBasketRows(
+  open: boolean,
+  legs: ExecutableStrategyLeg[],
+  defaultFreezeQty: number,
+  onFreshOpen: () => void
+) {
   const [rows, setRows] = useState<RowState[]>([])
-  const [synced, setSynced] = useState({ open: false, legs })
-  if (synced.open !== open || (open && synced.legs !== legs)) {
+  const [synced, setSynced] = useState({ open: false, legs, defaultFreezeQty })
+  if (
+    synced.open !== open ||
+    (open && (synced.legs !== legs || !Object.is(synced.defaultFreezeQty, defaultFreezeQty)))
+  ) {
     const isFreshOpen = open && !synced.open
-    setSynced({ open, legs })
+    setSynced({ open, legs, defaultFreezeQty })
     if (isFreshOpen) {
       onFreshOpen()
-      setRows(legs.map(rowFromLeg))
+      setRows(legs.map((leg) => rowFromLeg(leg, defaultFreezeQty)))
     } else if (open) {
-      setRows((previous) => reconcileRows(previous, legs))
+      setRows((previous) => reconcileRows(previous, legs, defaultFreezeQty))
     }
   }
   return [rows, setRows] as const
@@ -182,6 +205,7 @@ export function ExecuteBasketDialog({
   onOpenChange,
   legs,
   exchange,
+  freezeQty = 0,
   strategyName,
   apiKey,
 }: ExecuteBasketDialogProps) {
@@ -190,7 +214,7 @@ export function ExecuteBasketDialog({
   const [pricetype, setPricetype] = useState<PriceType>('LIMIT')
   const [submitting, setSubmitting] = useState(false)
   const [results, setResults] = useState<BasketOrderResult[] | null>(null)
-  const [rows, setRows] = useBasketRows(open, executableLegs, () => {
+  const [rows, setRows] = useBasketRows(open, executableLegs, freezeQty, () => {
     setResults(null)
     setProduct('NRML')
     setPricetype('LIMIT')
@@ -245,8 +269,10 @@ export function ExecuteBasketDialog({
     setSubmitting(true)
     try {
       const resp = await tradingApi.placeBasketOrder(apiKey, strategyName.trim(), orders)
-      if (resp.status !== 'success') {
-        showToast.error(resp.message || 'Basket order failed')
+      const outcome = formatSlicedOrderOutcome(resp)
+      if (resp.status !== 'success' && resp.status !== 'partial') {
+        if (outcome.hasUncertain) setResults(resp.results ?? [])
+        showToast.error(outcome.message, 'orders')
         setSubmitting(false)
         return
       }
@@ -254,15 +280,27 @@ export function ExecuteBasketDialog({
       setResults(resultList)
       const successCount = resultList.filter((r) => r.status === 'success').length
       const failCount = resultList.length - successCount
-      if (failCount === 0) {
-        showToast.success(`Basket placed: ${successCount}/${resultList.length} orders`)
+      if (resp.status === 'success' && failCount === 0) {
+        const msg =
+          outcome.orderIds.length > resultList.length
+            ? `Basket placed: ${successCount}/${resultList.length} legs (${outcome.orderIds.length} slices)`
+            : `Basket placed: ${successCount}/${resultList.length} orders`
+        showToast.success(msg, 'orders')
         setTimeout(() => onOpenChange(false), 800)
       } else {
-        showToast.error(`Basket partial: ${successCount} ok, ${failCount} failed`)
+        showToast.warning(outcome.message, 'orders')
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Network error'
-      showToast.error(`Basket order error: ${msg}`)
+      const sliced = extractSlicedErrorReply(err)
+      if (sliced) {
+        const outcome = formatSlicedOrderOutcome(sliced)
+        setResults((sliced.results as BasketOrderResult[]) ?? [])
+        if (outcome.kind === 'partial') showToast.warning(outcome.message, 'orders')
+        else showToast.error(outcome.message, 'orders')
+      } else {
+        const msg = err instanceof Error ? err.message : 'Network error'
+        showToast.error(`Basket order error: ${msg}`, 'orders')
+      }
     } finally {
       setSubmitting(false)
     }
@@ -363,6 +401,9 @@ export function ExecuteBasketDialog({
               rows.map((r, idx) => {
                 const result = results?.find((x) => x.symbol === r.symbol)
                 const priceErrorId = `basket-limit-price-error-${idx}`
+                const legQty = r.lots * r.lotSize
+                const legSlice = planOrderSlices(legQty, r.lotSize, r.freezeQty)
+                const legOutcome = result ? formatSlicedOrderOutcome(result, legQty) : null
                 return (
                   <div
                     key={r.legId}
@@ -370,7 +411,8 @@ export function ExecuteBasketDialog({
                       'grid grid-cols-[32px_1fr_72px_104px] items-start gap-2 px-1 py-2 text-sm max-sm:grid-cols-[32px_minmax(0,1fr)_64px_96px]',
                       idx !== rows.length - 1 && cn('border-b', RULE),
                       !r.include && 'opacity-50',
-                      result?.status === 'error' && 'bg-loss-soft'
+                      result?.status === 'error' && 'bg-loss-soft',
+                      result?.status === 'partial' && 'bg-warning-soft'
                     )}
                   >
                     {/* Include */}
@@ -405,25 +447,42 @@ export function ExecuteBasketDialog({
                       <div className="min-w-0 max-sm:col-start-2 max-sm:row-start-2 max-sm:self-center">
                         <div className="mt-0.5 font-mono text-xs leading-4 text-text-3">
                           <span className="whitespace-nowrap">Lot size: {r.lotSize}</span> ·{' '}
-                          <span className="whitespace-nowrap">Qty: {r.lots * r.lotSize}</span>
+                          <span className="whitespace-nowrap">Qty: {legQty}</span>
+                          {legSlice.isSliced && (
+                            <span className="ml-2 whitespace-nowrap text-info">
+                              {legSlice.slices} slices, max {legSlice.effectiveCap}
+                            </span>
+                          )}
                         </div>
-                        {result && (
+                        {result && legOutcome && (
                           <div className="mt-0.5 flex items-center gap-1 text-xs leading-4">
                             {result.status === 'success' ? (
                               <>
-                                <CheckCircle2 className="size-3 text-profit" />
+                                <CheckCircle2 className="size-3 shrink-0 text-profit" />
                                 <span className="min-w-0 font-mono text-profit [overflow-wrap:anywhere]">
-                                  #{result.orderid}
+                                  {legOutcome.orderIds.length > 1
+                                    ? `${legOutcome.orderIds.length} slices (#${legOutcome.orderIds[0]}...)`
+                                    : `#${result.orderid}`}
+                                </span>
+                              </>
+                            ) : result.status === 'partial' ? (
+                              <>
+                                <AlertTriangle className="size-3 shrink-0 text-warning" />
+                                <span
+                                  className="min-w-0 text-warning [overflow-wrap:anywhere]"
+                                  title={legOutcome.message}
+                                >
+                                  {legOutcome.message}
                                 </span>
                               </>
                             ) : (
                               <>
-                                <XCircle className="size-3 text-loss" />
+                                <XCircle className="size-3 shrink-0 text-loss" />
                                 <span
                                   className="min-w-0 text-loss [overflow-wrap:anywhere]"
-                                  title={result.message}
+                                  title={legOutcome.message}
                                 >
-                                  {result.message || 'Failed'}
+                                  {legOutcome.message}
                                 </span>
                               </>
                             )}

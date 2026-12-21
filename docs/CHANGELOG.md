@@ -6,6 +6,28 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Universal freeze-quantity split-order UX
+
+- **Shared slice planner and outcome formatter** (`frontend/src/lib/orderSlicing.ts`):
+  added `planOrderSlices` (whole-lot freeze cap preview matching server-side
+  slicing) and `formatSlicedOrderOutcome` (plain-English cause and next-action
+  guidance for multi-slice, partial, and uncertain order replies without status
+  codes or protocol terms).
+- **Charting terminal (`/trading`)**: removed the client-side freeze-quantity
+  block on chart order placement and the Close Half disable above freeze
+  quantity, fixed unconfigured `freezeQty` defaulting to `0` instead of `1`,
+  replaced the freeze warning in the chart lot readout with the slice count and
+  per-order cap, and preserved partial and multi-slice replies from
+  `OpenAlgoTradeFeed` across ticket, instant order, Close Half, and exit flows.
+- **Order entry, baskets, arbitrage, positions, and scalping**: wired
+  `freeze_qty` into `PlaceOrderDialog`, `OptionChain`, `OptionChainPanel`,
+  `ExecuteBasketDialog`, `StrategyBuilder`, `Arbitrage`, and `Scalping` for
+  live slice previews, removed the client-side 20-lot cap on the Scalping
+  stepper, and handled partial and multi-slice outcomes across `Positions`,
+  `TradingDock`, `ExecuteBasketDialog`, `Arbitrage`, and `Scalping`.
+
 ## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release

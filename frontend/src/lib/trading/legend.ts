@@ -15,6 +15,8 @@
  * concrete colour, which is all a canvas can paint.
  */
 
+import { planOrderSlices } from '@/lib/orderSlicing'
+
 /** Candle direction colours for the canvas: the exported legend and the last-price line. */
 export const UP = '#26a69a'
 export const DN = '#ef5350'
@@ -155,7 +157,8 @@ export function lotInfoText(
   if (v.lots) {
     const lots = Math.max(1, Math.floor(qty || 1))
     let t = `${lots} × ${v.lotsize} = ${lots * v.lotsize} qty`
-    if (v.freezeQty > 1 && lots * v.lotsize > v.freezeQty) t += ` ⚠ freeze ${v.freezeQty}`
+    const plan = planOrderSlices(lots * v.lotsize, v.lotsize, v.freezeQty)
+    if (plan.isSliced) t += ` (${plan.slices} slices, max ${plan.effectiveCap})`
     return t
   }
   return v.quoteOnly ? 'quote-only (no trading)' : ''

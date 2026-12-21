@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { tradingApi } from '@/api/trading'
 import type { StrategyLeg } from '@/lib/strategyMath'
+import { showToast } from '@/utils/toast'
 import { ExecuteBasketDialog } from './ExecuteBasketDialog'
 
 vi.mock('@/api/trading', async () => {
@@ -16,7 +17,7 @@ vi.mock('@/api/trading', async () => {
 })
 
 vi.mock('@/utils/toast', () => ({
-  showToast: { error: vi.fn(), success: vi.fn() },
+  showToast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }))
 
 const submitBasket = vi.mocked(tradingApi.placeBasketOrder)
@@ -44,6 +45,9 @@ function leg(overrides: Partial<StrategyLeg> = {}): StrategyLeg {
 describe('ExecuteBasketDialog', () => {
   beforeEach(() => {
     submitBasket.mockReset()
+    vi.mocked(showToast.error).mockReset()
+    vi.mocked(showToast.success).mockReset()
+    vi.mocked(showToast.warning).mockReset()
     submitBasket.mockResolvedValue({ status: 'success', results: [] })
   })
 
@@ -329,5 +333,64 @@ describe('ExecuteBasketDialog', () => {
     expect(execute).toBeDisabled()
     fireEvent.click(execute)
     expect(submitBasket).not.toHaveBeenCalled()
+  })
+
+  it('shows per-leg slice preview when leg quantity exceeds freezeQty', () => {
+    render(
+      <ExecuteBasketDialog
+        open
+        onOpenChange={vi.fn()}
+        exchange="NFO"
+        freezeQty={1800}
+        strategyName="Sliced basket"
+        apiKey="api-key"
+        legs={[
+          leg({ contractValid: true, symbol: 'SMALL_LEG', lots: 1, lotSize: 65 }),
+          leg({ id: 'leg-big', contractValid: true, symbol: 'BIG_LEG', lots: 30, lotSize: 65 }),
+        ]}
+      />
+    )
+    expect(screen.getByText('2 slices, max 1755')).toBeInTheDocument()
+  })
+
+  it('surfaces partial basket outcomes with uncertain quantities and locks re-submission', async () => {
+    submitBasket.mockResolvedValue({
+      status: 'partial',
+      orderids: ['ORD-A1'],
+      unsent_quantity: 130,
+      uncertain_quantity: 1755,
+      results: [
+        { symbol: 'A', status: 'success', orderid: 'ORD-A1' },
+        {
+          symbol: 'B',
+          status: 'partial',
+          orderids: ['ORD-B1'],
+          uncertain_quantity: 1755,
+          unsent_quantity: 130,
+        },
+      ],
+    })
+    render(
+      <ExecuteBasketDialog
+        open
+        onOpenChange={vi.fn()}
+        exchange="NFO"
+        strategyName="Partial basket"
+        apiKey="api-key"
+        legs={[
+          leg({ contractValid: true, symbol: 'A', lots: 1, lotSize: 65 }),
+          leg({ id: 'leg-b', contractValid: true, symbol: 'B', lots: 30, lotSize: 65 }),
+        ]}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Execute \(2\)/ }))
+
+    await waitFor(() => expect(showToast.warning).toHaveBeenCalled())
+    const warningMsg = vi.mocked(showToast.warning).mock.calls[0][0]
+    expect(warningMsg).toContain('Check the Order Book before placing again.')
+    expect(warningMsg).not.toMatch(/207|HTTP/i)
+    expect(screen.getByText('#ORD-A1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Execute \(2\)/ })).toBeDisabled()
   })
 })

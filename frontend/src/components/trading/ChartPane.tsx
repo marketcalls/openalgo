@@ -92,6 +92,7 @@ function IndicatorIcon({ className }: { className?: string }) {
   )
 }
 
+import { formatSlicedOrderOutcome } from '@/lib/orderSlicing'
 import type { IntervalGroup } from '@/lib/trading/intervals'
 import { lotInfoText } from '@/lib/trading/legend'
 import { isProfileKind } from '@/lib/trading/profileSettings'
@@ -585,6 +586,7 @@ export function ChartPane({
       onToast: (msg, kind) => {
         if (!current) return
         if (kind === 'ok') showToast.success(msg)
+        else if (kind === 'warn') showToast.warning(msg)
         else if (kind === 'err') showToast.error(msg)
         else showToast.info(msg)
       },
@@ -950,7 +952,7 @@ export function ChartPane({
       return
     }
     try {
-      await terminal.placeTicket({
+      const placed = await terminal.placeTicket({
         symbol: p.symbol,
         exchange: p.exchange,
         action: row.side,
@@ -958,6 +960,14 @@ export function ChartPane({
         pricetype: 'MARKET',
         product: p.product as 'MIS' | 'NRML' | 'CNC',
       })
+      if (placed.reply) {
+        const outcome = formatSlicedOrderOutcome(placed.reply, row.half)
+        if (outcome.kind === 'partial') {
+          showToast.warning(outcome.message, 'orders')
+        } else if (outcome.orderIds.length > 1) {
+          showToast.success(outcome.message, 'orders')
+        }
+      }
     } catch (e) {
       showToast.error(e instanceof Error ? e.message : 'The order could not be placed')
     }
@@ -2452,6 +2462,7 @@ export function ChartPane({
             quantity={ticket?.quantity}
             lotSize={ticket?.lotSize}
             tickSize={ticket?.tickSize}
+            freezeQty={ticket?.freezeQty ?? sym?.freezeQty}
             product={ticket?.product}
             priceType={ticket?.priceType}
             price={ticket?.price}

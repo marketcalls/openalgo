@@ -30,7 +30,7 @@ const fake = vi.hoisted(() => ({
   },
 }))
 vi.mock('@/utils/toast', () => ({
-  showToast: { success: fake.toast, error: fake.toast, info: fake.toast },
+  showToast: { success: fake.toast, error: fake.toast, warning: fake.toast, info: fake.toast },
 }))
 vi.mock('@/api/trading', () => ({ tradingApi: fake.api }))
 // The ticket itself is tested on its own; here only what it was opened with.
@@ -449,6 +449,48 @@ describe("the toolbar's quantity word", () => {
       })
     )
     expect(view.getByRole('spinbutton', { name: 'Qty' })).toBeInTheDocument()
+  })
+
+  it('warns on partial close half and does not open Reverse ticket after a partial close', async () => {
+    const bridge = bridgeWith({ orders: [], positions: [position({ quantity: 3900 })] })
+    const { view, owner } = await mount(bridge)
+    owner.placeTicket.mockResolvedValueOnce({
+      orderId: 'H1',
+      reply: {
+        status: 'partial',
+        orderid: 'H1',
+        orderids: ['H1'],
+        unsent_quantity: 195,
+        uncertain_quantity: 0,
+      },
+    })
+    act(() => owner.options.callbacks.onContextMenu?.(menu()))
+    fireEvent.click(view.getByRole('button', { name: 'Close half' }))
+    fireEvent.click(view.getByRole('button', { name: 'Close half' }))
+    await waitFor(() =>
+      expect(fake.toast).toHaveBeenCalledWith(
+        expect.stringContaining('1 slice placed (1755 qty)'),
+        'orders'
+      )
+    )
+
+    fake.api.closePosition.mockResolvedValueOnce({
+      status: 'partial',
+      orderid: 'C1',
+      orderids: ['C1'],
+      unsent_quantity: 390,
+      uncertain_quantity: 1755,
+    })
+    act(() => owner.options.callbacks.onContextMenu?.(menu()))
+    fireEvent.click(view.getByRole('button', { name: 'Reverse position' }))
+    fireEvent.click(view.getByRole('button', { name: 'Close and open ticket' }))
+    await waitFor(() =>
+      expect(fake.toast).toHaveBeenCalledWith(
+        expect.stringContaining('Check the Order Book before placing again.'),
+        'orders'
+      )
+    )
+    expect(view.queryByRole('dialog', { name: 'Order ticket' })).not.toBeInTheDocument()
   })
 })
 

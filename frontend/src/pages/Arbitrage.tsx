@@ -27,6 +27,11 @@ import { useMarketDataContextOptional } from '@/contexts/MarketDataContext'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { MarketDataManager, type SymbolData } from '@/lib/MarketDataManager'
+import {
+  extractSlicedErrorReply,
+  formatSlicedOrderOutcome,
+  planOrderSlices,
+} from '@/lib/orderSlicing'
 import { serverSentence } from '@/lib/serverSentence'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
@@ -396,17 +401,37 @@ export default function Arbitrage() {
     setSubmitting(true)
     try {
       const res = await tradingApi.placeBasketOrder(apiKey, 'calendar_arbitrage', orders)
+      const outcome = formatSlicedOrderOutcome(res)
       if (res.status === 'success') {
         const ok = (res.results || []).filter((r) => r.status === 'success').length
         const modeNote = res.mode === 'analyze' ? ' (analyzer)' : ''
-        showToast.success(`Spread order placed: ${ok}/${orders.length} legs${modeNote}`, 'orders')
+        const sliceNote =
+          outcome.orderIds.length > orders.length ? ` (${outcome.orderIds.length} slices)` : ''
+        showToast.success(
+          `Spread order placed: ${ok}/${orders.length} legs${sliceNote}${modeNote}`,
+          'orders'
+        )
+        setTradeRow(null)
+      } else if (res.status === 'partial') {
+        showToast.warning(outcome.message, 'orders')
         setTradeRow(null)
       } else {
-        showToast.error(res.message || 'Basket order failed')
+        showToast.error(outcome.message, 'orders')
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Failed to place spread order'
-      showToast.error(serverSentence(err, message))
+      const sliced = extractSlicedErrorReply(err)
+      if (sliced) {
+        const outcome = formatSlicedOrderOutcome(sliced)
+        if (outcome.kind === 'partial') {
+          showToast.warning(outcome.message, 'orders')
+          setTradeRow(null)
+        } else {
+          showToast.error(outcome.message, 'orders')
+        }
+      } else {
+        const message = err instanceof Error ? err.message : 'Failed to place spread order'
+        showToast.error(serverSentence(err, message), 'orders')
+      }
     } finally {
       setSubmitting(false)
     }
@@ -641,6 +666,12 @@ export default function Arbitrage() {
                 const farLot = tradeRow.pair.far.lotsize ?? 0
                 const nearQty = Number.isInteger(lotsN) && lotsN > 0 ? lotsN * nearLot : 0
                 const farQty = Number.isInteger(lotsN) && lotsN > 0 ? lotsN * farLot : 0
+                const nearSlice = planOrderSlices(
+                  nearQty,
+                  nearLot,
+                  tradeRow.pair.near.freeze_qty ?? 0
+                )
+                const farSlice = planOrderSlices(farQty, farLot, tradeRow.pair.far.freeze_qty ?? 0)
                 return (
                   <div className="space-y-2 rounded-md border border-line bg-surface p-3 text-sm">
                     <div className="flex items-center justify-between gap-2">
@@ -652,6 +683,11 @@ export default function Arbitrage() {
                       </span>
                       <span className="shrink-0 font-mono text-text-2">
                         {nearQty} ({lots || '0'}×{nearLot})
+                        {nearSlice.isSliced && (
+                          <span className="ml-1.5 text-info">
+                            ({nearSlice.slices} slices, max {nearSlice.effectiveCap})
+                          </span>
+                        )}
                       </span>
                     </div>
                     {pricetype === 'LIMIT' && (
@@ -673,6 +709,11 @@ export default function Arbitrage() {
                       </span>
                       <span className="shrink-0 font-mono text-text-2">
                         {farQty} ({lots || '0'}×{farLot})
+                        {farSlice.isSliced && (
+                          <span className="ml-1.5 text-info">
+                            ({farSlice.slices} slices, max {farSlice.effectiveCap})
+                          </span>
+                        )}
                       </span>
                     </div>
                     {pricetype === 'LIMIT' && (

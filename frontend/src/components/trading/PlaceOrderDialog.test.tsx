@@ -21,7 +21,7 @@ vi.mock('@/api/trading', async () => {
 })
 
 vi.mock('@/utils/toast', () => ({
-  showToast: { error: vi.fn(), success: vi.fn() },
+  showToast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() },
 }))
 
 // The key the auth store holds. Null is the state an in-app broker login left
@@ -87,6 +87,9 @@ describe('lotsFor', () => {
 describe('PlaceOrderDialog', () => {
   beforeEach(() => {
     placeOrder.mockReset()
+    vi.mocked(showToast.error).mockReset()
+    vi.mocked(showToast.success).mockReset()
+    vi.mocked(showToast.warning).mockReset()
     storedApiKey = 'test-api-key'
   })
 
@@ -172,5 +175,58 @@ describe('PlaceOrderDialog', () => {
     } finally {
       host.remove()
     }
+  })
+
+  it('previews order slices when quantity exceeds freezeQty and hides preview within cap', () => {
+    const view = render(
+      <PlaceOrderDialog {...nifty} lotSize={65} quantity={1755} freezeQty={1800} />
+    )
+    expect(screen.queryByText(/Splits into/)).not.toBeInTheDocument()
+
+    view.rerender(<PlaceOrderDialog {...nifty} lotSize={65} quantity={3250} freezeQty={1800} />)
+    expect(screen.getByText('Total qty: 3250')).toBeInTheDocument()
+    expect(screen.getByText('Splits into 2 orders (max 1755 per order)')).toBeInTheDocument()
+  })
+
+  it('warns cleanly on partial sliced replies without calling onSuccess or printing status codes', async () => {
+    placeOrder.mockResolvedValue({
+      status: 'partial',
+      orderid: 'S1',
+      orderids: ['S1'],
+      unsent_quantity: 195,
+      uncertain_quantity: 1755,
+    } as never)
+    const onSuccess = vi.fn()
+    const onOpenChange = vi.fn()
+    render(
+      <PlaceOrderDialog
+        {...nifty}
+        lotSize={65}
+        quantity={3705}
+        freezeQty={1800}
+        onSuccess={onSuccess}
+        onOpenChange={onOpenChange}
+      />
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Place BUY Order' }))
+    await waitFor(() => expect(showToast.warning).toHaveBeenCalled())
+    const msg = vi.mocked(showToast.warning).mock.calls[0][0]
+    expect(msg).toContain('1 slice placed')
+    expect(msg).toContain('Check the Order Book before placing again.')
+    expect(msg).not.toMatch(/207|HTTP/i)
+    expect(onSuccess).not.toHaveBeenCalled()
+    expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('announces multi-slice success from caller route replies', async () => {
+    const place = vi.fn(async () => ({
+      orderId: 'S1',
+      reply: { status: 'success', orderid: 'S1', orderids: ['S1', 'S2'] },
+    }))
+    const onSuccess = vi.fn()
+    render(<PlaceOrderDialog {...nifty} place={place} onSuccess={onSuccess} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Place BUY Order' }))
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith('S1'))
+    expect(showToast.success).toHaveBeenCalledWith(expect.stringContaining('2 slices'), 'orders')
   })
 })

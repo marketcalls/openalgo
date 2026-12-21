@@ -6,6 +6,7 @@ export interface ArbitrageLeg {
   expiry: string
   lotsize: number | null
   tick_size: number | null
+  freeze_qty?: number
 }
 
 export type ArbitragePairType = 'near-next' | 'near-third'

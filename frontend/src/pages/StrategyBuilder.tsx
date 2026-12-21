@@ -2024,6 +2024,7 @@ export default function StrategyBuilder() {
         onOpenChange={setExecuteDialogOpen}
         legs={legs}
         exchange={optionExchangeFor(selectedExchange)}
+        freezeQty={activeChain?.freeze_qty}
         strategyName={computedStrategyName}
         apiKey={apiKey ?? ''}
       />

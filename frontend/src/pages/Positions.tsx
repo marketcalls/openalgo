@@ -49,6 +49,7 @@ import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import { extractSlicedErrorReply, formatSlicedOrderOutcome } from '@/lib/orderSlicing'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
@@ -445,6 +446,7 @@ export default function Positions() {
     grouping !== 'none'
 
   const handleClosePosition = async (position: Position) => {
+    const closeQty = Math.abs(position.quantity)
     try {
       const response = await tradingApi.closePosition(
         position.symbol,
@@ -452,13 +454,34 @@ export default function Positions() {
         position.product
       )
       if (response.status === 'success') {
-        showToast.success(response.message || `Position closed for ${position.symbol}`, 'positions')
+        const outcome = formatSlicedOrderOutcome(response, closeQty)
+        showToast.success(
+          outcome.orderIds.length > 1
+            ? outcome.message
+            : response.message || `Position closed for ${position.symbol}`,
+          'positions'
+        )
+        fetchPositions(true)
+      } else if (response.status === 'partial') {
+        showToast.warning(formatSlicedOrderOutcome(response, closeQty).message, 'positions')
         fetchPositions(true)
       } else {
-        showToast.error(response.message || 'Failed to close position', 'positions')
+        const outcome = formatSlicedOrderOutcome(response, closeQty)
+        showToast.error(
+          outcome.hasUncertain ? outcome.message : response.message || 'Failed to close position',
+          'positions'
+        )
       }
-    } catch (_err) {
-      showToast.error('Failed to close position', 'positions')
+    } catch (err) {
+      const sliced = extractSlicedErrorReply(err)
+      if (sliced) {
+        const outcome = formatSlicedOrderOutcome(sliced, closeQty)
+        if (outcome.kind === 'partial') showToast.warning(outcome.message, 'positions')
+        else showToast.error(outcome.message, 'positions')
+        fetchPositions(true)
+      } else {
+        showToast.error('Failed to close position', 'positions')
+      }
     }
   }
 
@@ -468,11 +491,28 @@ export default function Positions() {
       if (response.status === 'success') {
         // Toast handled by close_position_event socket
         fetchPositions(true)
+      } else if (response.status === 'partial') {
+        showToast.warning(formatSlicedOrderOutcome(response).message, 'positions')
+        fetchPositions(true)
       } else {
-        showToast.error(response.message || 'Failed to close all positions', 'positions')
+        const outcome = formatSlicedOrderOutcome(response)
+        showToast.error(
+          outcome.hasUncertain
+            ? outcome.message
+            : response.message || 'Failed to close all positions',
+          'positions'
+        )
       }
-    } catch (_err) {
-      showToast.error('Failed to close all positions', 'positions')
+    } catch (err) {
+      const sliced = extractSlicedErrorReply(err)
+      if (sliced) {
+        const outcome = formatSlicedOrderOutcome(sliced)
+        if (outcome.kind === 'partial') showToast.warning(outcome.message, 'positions')
+        else showToast.error(outcome.message, 'positions')
+        fetchPositions(true)
+      } else {
+        showToast.error('Failed to close all positions', 'positions')
+      }
     }
   }
 

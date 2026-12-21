@@ -36,6 +36,11 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
+import {
+  extractSlicedErrorReply,
+  formatSlicedOrderOutcome,
+  planOrderSlices,
+} from '@/lib/orderSlicing'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
@@ -57,7 +62,6 @@ import { showToast } from '@/utils/toast'
 // Strikes either side of ATM in the Call and Put strike lists. 50 is the most
 // the server returns; the list carries no quotes, so its length costs nothing.
 const DEFAULT_STRIKE_COUNT = 50
-const MAX_LOTS = 20
 const ORDER_COOLDOWN_MS = 120 // min gap between two order fires (anti double-fire)
 const ARMED_STORAGE_KEY = 'scalping.armed'
 // Live charts are OFF by default (opt-in). Three live candlestick charts each
@@ -802,15 +806,36 @@ export default function Scalping() {
           ltp: legLtp != null && legLtp > 0 ? legLtp : undefined,
         })
         setLastLatencyMs(Math.round(performance.now() - t0))
+        const outcome = formatSlicedOrderOutcome(res, quantity)
         if (res.status === 'success') {
           attachPredefinedSL(leg, action, quantity, s.product)
           // Books refresh from this order's SocketIO event (order_event / analyzer_update)
-          // via useOrderEventRefresh — no manual refetch here, to avoid a double refresh.
+          // via useOrderEventRefresh -- no manual refetch here, to avoid a double refresh.
+        } else if (res.status === 'partial') {
+          if (outcome.placedQty > 0) {
+            attachPredefinedSL(leg, action, outcome.placedQty, s.product)
+          }
+          showToast.warning(outcome.message, 'orders')
+        } else if (outcome.hasUncertain) {
+          showToast.error(outcome.message, 'orders')
         } else if (s.appMode === 'live') {
           showToast.error(res.message ?? 'Order failed', 'orders')
         }
       } catch (e) {
         setLastLatencyMs(Math.round(performance.now() - t0))
+        const sliced = extractSlicedErrorReply(e)
+        if (sliced) {
+          const outcome = formatSlicedOrderOutcome(sliced, quantity)
+          if (outcome.kind === 'partial') {
+            if (outcome.placedQty > 0) {
+              attachPredefinedSL(leg, action, outcome.placedQty, s.product)
+            }
+            showToast.warning(outcome.message, 'orders')
+          } else {
+            showToast.error(outcome.message, 'orders')
+          }
+          return
+        }
         const handledGlobally = s.appMode === 'analyzer' && !!(e as { response?: unknown }).response
         if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
       }
@@ -829,12 +854,26 @@ export default function Scalping() {
   const doCloseAll = useCallback(async () => {
     try {
       const res = await scalpingApi.closeAll()
-      if (res.status !== 'success' && appMode === 'live') {
-        showToast.error(res.message ?? 'Close all failed', 'orders')
+      if (res.status === 'partial') {
+        showToast.warning(formatSlicedOrderOutcome(res).message, 'orders')
+      } else if (res.status !== 'success') {
+        const outcome = formatSlicedOrderOutcome(res)
+        if (outcome.hasUncertain) {
+          showToast.error(outcome.message, 'orders')
+        } else if (appMode === 'live') {
+          showToast.error(res.message ?? 'Close all failed', 'orders')
+        }
       }
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      const sliced = extractSlicedErrorReply(e)
+      if (sliced) {
+        const outcome = formatSlicedOrderOutcome(sliced)
+        if (outcome.kind === 'partial') showToast.warning(outcome.message, 'orders')
+        else showToast.error(outcome.message, 'orders')
+      } else {
+        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
+        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      }
     }
     refreshBooks()
   }, [refreshBooks, appMode])
@@ -857,20 +896,35 @@ export default function Scalping() {
     async (row: ScalpingPositionRow) => {
       if (row.netQty === 0) return
       const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
+      const closeQty = Math.abs(row.netQty)
       try {
         const res = await scalpingApi.closeLeg({
           symbol: row.symbol,
           exchange: row.exchange,
           action,
-          quantity: Math.abs(row.netQty),
+          quantity: closeQty,
           product: row.product,
         })
-        if (res.status !== 'success' && appMode === 'live') {
-          showToast.error(res.message ?? 'Close failed', 'orders')
+        if (res.status === 'partial') {
+          showToast.warning(formatSlicedOrderOutcome(res, closeQty).message, 'orders')
+        } else if (res.status !== 'success') {
+          const outcome = formatSlicedOrderOutcome(res, closeQty)
+          if (outcome.hasUncertain) {
+            showToast.error(outcome.message, 'orders')
+          } else if (appMode === 'live') {
+            showToast.error(res.message ?? 'Close failed', 'orders')
+          }
         }
       } catch (e) {
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        const sliced = extractSlicedErrorReply(e)
+        if (sliced) {
+          const outcome = formatSlicedOrderOutcome(sliced, closeQty)
+          if (outcome.kind === 'partial') showToast.warning(outcome.message, 'orders')
+          else showToast.error(outcome.message, 'orders')
+        } else {
+          const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
+          if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        }
       }
       refreshBooks()
     },
@@ -1335,9 +1389,29 @@ export default function Scalping() {
     </div>
   )
 
-  // Qty: +/- stepper. Equity = shares; derivatives = lots (max 20).
+  const activeLotSize =
+    segment === 'EQUITY'
+      ? 1
+      : segment === 'FUTURES'
+        ? (singleLeg?.lotsize ?? 0)
+        : (ceLeg?.lotsize ?? peLeg?.lotsize ?? 0)
+  const activeFreezeQty = segment === 'OPTIONS' ? (chainResp?.freeze_qty ?? 0) : 0
+  const slicePreview =
+    segment !== 'EQUITY' && activeLotSize > 0
+      ? planOrderSlices(lots * activeLotSize, activeLotSize, activeFreezeQty)
+      : null
+
+  // Qty: +/- stepper. Equity = shares; derivatives = lots (server slices above freeze limit).
   const qtyField = (
-    <Field label={segment === 'EQUITY' ? 'Qty' : `Qty (In Lot: ${lots})`}>
+    <Field
+      label={
+        segment === 'EQUITY'
+          ? 'Qty'
+          : slicePreview?.isSliced
+            ? `Qty (In Lot: ${lots}, ${slicePreview.slices} slices, max ${slicePreview.effectiveCap})`
+            : `Qty (In Lot: ${lots})`
+      }
+    >
       {segment === 'EQUITY' ? (
         <div className="flex items-center gap-1">
           <Button
@@ -1385,7 +1459,7 @@ export default function Scalping() {
             variant="outline"
             size="icon-sm"
             className={STEP}
-            onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
+            onClick={() => setLots((n) => n + 1)}
           >
             +
           </Button>

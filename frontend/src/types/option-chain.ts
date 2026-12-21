@@ -12,6 +12,7 @@ export interface OptionChainResponse {
   /** Server time as epoch seconds, used to correct for client clock skew */
   server_ts?: number
   atm_strike: number
+  freeze_qty?: number
   /** Forward price used for Greeks, present when the server computed them */
   forward_price?: number | null
   /** Where `forward_price` came from, present when the server computed Greeks */

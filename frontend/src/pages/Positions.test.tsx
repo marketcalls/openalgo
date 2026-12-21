@@ -22,13 +22,25 @@ import type { Position } from '@/types/trading'
 const mocks = vi.hoisted(() => ({
   getPositions: vi.fn(),
   closePosition: vi.fn(),
+  closeAllPositions: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastWarning: vi.fn(),
+  toastError: vi.fn(),
+}))
+
+vi.mock('@/utils/toast', () => ({
+  showToast: {
+    success: mocks.toastSuccess,
+    warning: mocks.toastWarning,
+    error: mocks.toastError,
+  },
 }))
 
 vi.mock('@/api/trading', () => ({
   tradingApi: {
     getPositions: mocks.getPositions,
     closePosition: mocks.closePosition,
-    closeAllPositions: vi.fn(),
+    closeAllPositions: mocks.closeAllPositions,
   },
 }))
 
@@ -244,6 +256,43 @@ describe('Positions close button on the phone list', () => {
       OPEN_POSITION.symbol,
       OPEN_POSITION.exchange,
       OPEN_POSITION.product
+    )
+  })
+
+  it('warns cleanly when closing a position returns a partial sliced outcome', async () => {
+    mocks.closePosition.mockResolvedValue({
+      status: 'partial',
+      orderid: 'C1',
+      orderids: ['C1'],
+      unsent_quantity: 65,
+      uncertain_quantity: 1755,
+    })
+    const user = userEvent.setup()
+    await renderPositions([{ ...OPEN_POSITION, quantity: -3575 }])
+
+    await user.click(screen.getByRole('button', { name: `Close ${OPEN_POSITION.symbol} position` }))
+
+    expect(mocks.toastWarning).toHaveBeenCalledWith(
+      expect.stringContaining('Check the Order Book before placing again.'),
+      'positions'
+    )
+    expect(mocks.toastError).not.toHaveBeenCalled()
+  })
+
+  it('announces multi-slice success when closing a large position splits cleanly', async () => {
+    mocks.closePosition.mockResolvedValue({
+      status: 'success',
+      orderid: 'C1',
+      orderids: ['C1', 'C2'],
+    })
+    const user = userEvent.setup()
+    await renderPositions([{ ...OPEN_POSITION, quantity: -3510 }])
+
+    await user.click(screen.getByRole('button', { name: `Close ${OPEN_POSITION.symbol} position` }))
+
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      expect.stringContaining('2 slices'),
+      'positions'
     )
   })
 })
