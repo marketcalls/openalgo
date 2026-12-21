@@ -630,14 +630,16 @@ HIDDEN = b"[hidden]"
 
 def hidden_values(spec: EngineSpec, bridge: BridgeMount | None) -> tuple[bytes, ...]:
     """What the turn's stderr log must never hold: the token of the bridge's stdio
-    server, and the bearer of an HTTP bridge, which the engine was handed and may print."""
-    if bridge is None:
-        return ()
-    env = bridge.mcp_server.get("env") or {}
-    hidden = [str(env.get(TOKEN_ENV) or "")]
-    if spec.bridge_mount == "acp_http":
-        headers = bridge.mcp_http.get("headers") or {}
-        hidden += [str(value).split(" ")[-1] for value in headers.values()]
+    server, the bearer of an HTTP bridge, which the engine was handed and may
+    print, and the secrets the spec's ``secrets`` hook names."""
+    own = spec.hooks.get("secrets")
+    hidden = [str(value) for value in own()] if own is not None else []
+    if bridge is not None:
+        env = bridge.mcp_server.get("env") or {}
+        hidden.append(str(env.get(TOKEN_ENV) or ""))
+        if spec.bridge_mount == "acp_http":
+            headers = bridge.mcp_http.get("headers") or {}
+            hidden += [str(value).split(" ")[-1] for value in headers.values()]
     return tuple(value.encode("utf-8") for value in hidden if value)
 
 

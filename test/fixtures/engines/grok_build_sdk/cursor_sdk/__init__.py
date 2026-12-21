@@ -28,6 +28,7 @@ import base64
 import hashlib
 import json
 import os
+import sys
 import threading
 import time
 import urllib.request
@@ -250,6 +251,9 @@ class Run:
         {"bridge": self._bridge_call, "builtin": self._builtin_call, "ask": self._asks}.get(
             turn, lambda: None
         )()
+        if turn == "leak":
+            sys.stderr.write(f"debug: api key {self.agent.options.api_key}\n")
+            sys.stderr.flush()
         if turn == "hang":
             record({"op": "hanging"})
             self.cancelled.wait(60)

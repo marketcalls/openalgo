@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import logging
+import subprocess
 import sys
 import threading
 import zipfile
@@ -224,6 +225,32 @@ def grok(monkeypatch, tmp_path) -> Iterator[Grok]:
     discovery.reset_state()
     stream_registry._reset_for_tests()
     cleanup()
+
+
+class _Raw(logging.Handler):
+    def __init__(self, into: list[tuple[str, str]]) -> None:
+        super().__init__(logging.DEBUG)
+        self.into = into
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.into.append((record.name, record.getMessage()))
+
+
+@pytest.fixture
+def raw_logs() -> Iterator[list[tuple[str, str]]]:
+    """Every record OpenAlgo's own code logs, as written: taken on its way up,
+    before the root handlers' redaction rewrites it in place."""
+    found: list[tuple[str, str]] = []
+    handler = _Raw(found)
+    loggers = [logging.getLogger(name) for name in ("services", "database", "blueprints")]
+    levels = [each.level for each in loggers]
+    for each in loggers:
+        each.addHandler(handler)
+        each.setLevel(logging.DEBUG)
+    yield found
+    for each, level in zip(loggers, levels, strict=True):
+        each.removeHandler(handler)
+        each.setLevel(level)
 
 
 def calls(home: Path, name: str = "grok_build") -> list[dict]:
@@ -709,6 +736,56 @@ class TestTurns:
         state = discovery.current_state(KIND)
         assert state is not None and KEY not in " ".join(state.argv)
         assert all(KEY not in json.dumps(call) for call in calls(grok.home))
+
+    def test_the_key_never_reaches_the_turns_log_or_openalgos(self, grok, raw_logs):
+        set_knobs(grok.home, "grok_build", turn="leak")
+        seal()
+
+        frames = play(request())
+
+        assert text(frames) == ANSWER, frames
+        logs = list((grok.root / "log" / "engines").glob(f"{KIND}-*.log"))
+        written = b"".join(path.read_bytes() for path in logs)
+        assert b"debug: api key " + engine_run.HIDDEN in written
+        assert KEY.encode() not in written
+        assert any(name.startswith("services.agent.engines") for name, _text in raw_logs)
+        assert not [line for _name, line in raw_logs if KEY in line]
+        assert KEY not in json.dumps(frames)
+
+    def test_the_adapter_hands_the_key_to_the_sdk_and_writes_it_nowhere(self, grok):
+        work = grok.root / "adapter cwd"
+        work.mkdir()
+        lines = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "authenticate",
+                "params": {"methodId": grok_build.AUTH_METHOD, "_meta": {"apiKey": KEY}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/new",
+                "params": {"cwd": str(work), "mcpServers": []},
+            },
+        ]
+        sent = "".join(json.dumps(line) + "\n" for line in lines).encode()
+
+        done = subprocess.run(
+            list(grok_build.adapter_argv(grok.folder)),
+            input=sent,
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+
+        answers = [json.loads(line) for line in done.stdout.decode().splitlines() if line]
+        assert [answer.get("id") for answer in answers] == [1, 2, 3], answers
+        assert "sessionId" in answers[2]["result"]
+        create = next(call for call in calls(grok.home) if call["op"] == "create")
+        assert create["key_sha256"] == sha(KEY.encode())
+        assert KEY.encode() not in done.stderr and KEY.encode() not in done.stdout
 
     def test_the_chosen_model_reaches_the_agent(self, grok):
         seal()

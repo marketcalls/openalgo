@@ -296,6 +296,16 @@ def authenticate() -> Authentication:
     return Authentication(params={"methodId": AUTH_METHOD, "_meta": {"apiKey": held.key}})
 
 
+def secrets() -> tuple[str, ...]:
+    """The sealed key, which a turn's stderr log must never hold."""
+    auth = _auth()
+    try:
+        held = auth.held()
+    except auth.Unreadable:
+        return ()
+    return (held.key,) if held is not None else ()
+
+
 def turn_env(
     _env: Mapping[str, str], _bridge: str | None, _web: bool, model: str | None
 ) -> dict[str, str]:
@@ -391,6 +401,7 @@ SPEC = EngineSpec(
         "launched_files": launched_files,
         "models": list_models,
         "turn_refusal": turn_refusal,
+        "secrets": secrets,
     },
     release=RELEASE,
 )
