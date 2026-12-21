@@ -6372,7 +6372,7 @@ def _record_stream(
     ticket: stream_registry.StreamTicket | None = None,
     on_recorded: Callable[[], None] | None = None,
     *,
-    source: str | None,
+    source: str | usage_ledger.Follow | None,
 ):
     """Pass SSE text through untouched while recording what it carried.
 
@@ -6394,8 +6394,8 @@ def _record_stream(
         ticket: The stream's slot, released once the turn is persisted.
         on_recorded: Called once the turn is persisted (an engine turn frees
             its conversation then).
-        source: Who started the turn, as the usage ledger books it; None
-            follows the run's first part (:func:`usage_ledger.book`).
+        source: Who started the turn, as the usage ledger books it
+            (:func:`usage_ledger.book`).
 
     Yields:
         Each chunk exactly as it arrived.
@@ -6514,7 +6514,8 @@ class _Unattended:
 
 def _usage_source(origin: str | None, body: Mapping[str, Any]) -> str | None:
     """Who started a turn, for the usage ledger: the server for a turn with an ``origin``,
-    else a chat app or the trader, on the Agent page or the trading panel."""
+    else a chat app or the trader, on the Agent page or the trading panel. None, booked as
+    not recorded, for an origin with no source."""
     return usage_ledger.source_of(origin, chat_app=body.get(CHAT_APP_FIELD) is True)
 
 
@@ -6527,7 +6528,7 @@ def _stream_response(
     on_recorded=None,
     *,
     surface: str,
-    source: str | None,
+    source: str | usage_ledger.Follow | None,
     cancel: Callable[[str | None], None] = _cancel_api_run,
     unattended: _Unattended | None = None,
     trading: bool = False,
@@ -6536,7 +6537,8 @@ def _stream_response(
     """The SSE response for one turn, which the server drives to its end.
 
     ``source`` is who started the turn, booked with its usage
-    (:func:`_usage_source`); None for a resumed run, which follows its first part.
+    (:func:`_usage_source`); :data:`usage_ledger.FOLLOW` for a resumed run, which
+    follows its first part.
 
     The turn holds ``ticket`` until its answer is stored, and the response only
     follows it. A chat turn, on the Agent page or the trading panel, goes on
@@ -9266,7 +9268,7 @@ def _resume_paused_run(
                 _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
             ),
             surface=surface,
-            source=None,
+            source=usage_ledger.FOLLOW,
             unattended=unattended,
             trading=context.trading_enabled,
         )

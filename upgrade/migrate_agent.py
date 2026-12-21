@@ -475,16 +475,6 @@ def own_earlier_rows(engine):
     return True
 
 
-#: Earlier usage rows whose source is certain: an engine's safety Test is the trader's.
-#: Every other earlier row stays NULL, which the Usage page reads as not recorded.
-SOURCE_BACKFILLS = (
-    (
-        "ag_usage",
-        "UPDATE ag_usage SET source = 'you' WHERE source IS NULL AND kind = 'safety_test'",
-    ),
-)
-
-
 def source_earlier_rows(engine):
     """Give each usage row written before rows kept their source the source it certainly
     had. A row already given one is never rewritten.
@@ -495,15 +485,16 @@ def source_earlier_rows(engine):
     Returns:
         True when every row that could be given its source has it.
     """
-    for table, statement in SOURCE_BACKFILLS:
-        try:
-            with engine.begin() as connection:
-                stamped = connection.exec_driver_sql(statement).rowcount
-        except Exception as exc:
-            print(f"  [FAIL] Could not give the earlier {table} rows their source: {exc}")
-            return False
-        if stamped:
-            print(f"  [OK] Gave {stamped} earlier {table} rows their source")
+    from database.agent_usage_db import EARLIER_SAFETY_TESTS
+
+    try:
+        with engine.begin() as connection:
+            stamped = connection.exec_driver_sql(EARLIER_SAFETY_TESTS).rowcount
+    except Exception as exc:
+        print(f"  [FAIL] Could not give the earlier ag_usage rows their source: {exc}")
+        return False
+    if stamped:
+        print(f"  [OK] Gave {stamped} earlier ag_usage rows their source")
     return True
 
 

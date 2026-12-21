@@ -14,9 +14,10 @@ booked with their tokens and no cost.
 
 Every row names its source, who or what started the work (:func:`source_of`):
 the trader (the Agent page and the trading panel), a routine, a chat app, or
-another bot. A summary follows the chat's latest answer and a resumed run its
-first part. An engine's safety Test is the trader's: it runs because they
-turned the engine on.
+another bot. Work that continues other work names :data:`FOLLOW` instead: a
+summary takes the chat's latest answer's source and a resumed run its first
+part's. A row whose source is None is not recorded. An engine's safety Test is
+the trader's: it runs because they turned the engine on.
 """
 
 from __future__ import annotations
@@ -25,10 +26,11 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import Enum
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from database import agent_db
+from database import agent_db, agent_usage_db
 from services.agent import catalog, chatgpt_oauth
 from services.agent.chatgpt_oauth import BILLING_METERED, BILLING_SUBSCRIPTION
 from services.agent.frames import BILLING_ENGINE
@@ -59,6 +61,16 @@ ORIGIN_SOURCES: Mapping[str, str] = {
 _TOKEN_FIELDS = ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens")
 
 
+class Follow(Enum):
+    """A row's source is the source of the work it continues."""
+
+    WORK = "follow"
+
+
+#: Book under the run's first part's source, else the chat's latest answer's.
+FOLLOW = Follow.WORK
+
+
 def source_of(origin: str | None, *, chat_app: bool) -> str | None:
     """Who started a turn: a server turn's message ``origin``, else a chat app or the trader.
 
@@ -77,7 +89,7 @@ def book(
     *,
     kind: str,
     conversation_id: int | None,
-    source: str | None,
+    source: str | Follow | None,
     run_id: str | None = None,
 ) -> bool:
     """Book what one usage frame reports; whether a row was written.
@@ -89,8 +101,8 @@ def book(
         usage: A ``usage`` frame as it went out on the wire, or None.
         kind: :data:`TURN`, :data:`COMPACTION`, :data:`MEMORY` or :data:`SAFETY_TEST`.
         conversation_id: The chat it was spent in; None for a safety Test.
-        source: One of :data:`SOURCES`; None follows the run's first part, else the
-            chat's latest answer.
+        source: One of :data:`SOURCES`; :data:`FOLLOW` takes the run's first part's,
+            else the chat's latest answer's; None books it as not recorded.
         run_id: Agno's run id, when there was one.
     """
     if not usage:
@@ -103,6 +115,8 @@ def book(
     if billing not in BILLINGS:
         billing = BILLING_METERED
     model = str(usage.get("model") or "") or None
+    if isinstance(source, Follow):
+        source = agent_usage_db.followed_source(conversation_id, run_id)
     return agent_db.record_usage(
         agent_db.UsageRow(
             kind=kind,
@@ -146,12 +160,11 @@ def book_summary(
     tokens: Tokens,
     *,
     conversation_id: int,
-    source: str | None,
+    source: str | Follow | None,
     kind: str = COMPACTION,
 ) -> bool:
     """Book a model call made for a chat outside its turns, such as a summary of its earlier
-    turns, priced and billed as an answer on ``model_id`` is. ``source`` None follows the
-    chat's latest answer."""
+    turns, priced and billed as an answer on ``model_id`` is, from ``source`` (:func:`book`)."""
     billing, cost = chatgpt_oauth.apply_billing(model_id, _price(model_id, tokens))
     return book(
         {

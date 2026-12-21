@@ -25,6 +25,22 @@ EARLIER_ROWS = (
 )
 
 
+NEW_INDEXES = {"ix_ag_usage_conversation", "ix_ag_usage_run"}
+
+
+def _to_before_sources(engine) -> None:
+    """The ledger as 2.0.4.4 left it: no source column, none of its indexes, and rows."""
+    with engine.begin() as connection:
+        for index in sorted(NEW_INDEXES):
+            connection.exec_driver_sql(f"DROP INDEX {index}")
+        connection.exec_driver_sql("ALTER TABLE ag_usage DROP COLUMN source")
+        connection.exec_driver_sql(EARLIER_ROWS)
+
+
+def _indexes(engine) -> set[str]:
+    return {index["name"] for index in inspect(engine).get_indexes("ag_usage")}
+
+
 def _usage(engine):
     with engine.connect() as connection:
         return connection.exec_driver_sql(
@@ -36,14 +52,15 @@ def test_an_install_from_before_sources_gains_them_and_keeps_its_rows(tmp_path):
     engine = create_db_engine(f"sqlite:///{(tmp_path / 'before.db').as_posix()}")
     try:
         assert migration.apply(engine)
-        with engine.begin() as connection:
-            connection.exec_driver_sql("ALTER TABLE ag_usage DROP COLUMN source")
-            connection.exec_driver_sql(EARLIER_ROWS)
+        _to_before_sources(engine)
         assert "source" not in {
             column["name"] for column in inspect(engine).get_columns("ag_usage")
         }
+        assert not NEW_INDEXES & _indexes(engine)
 
         assert migration.apply(engine)
+
+        assert NEW_INDEXES <= _indexes(engine)
 
         assert _usage(engine) == [
             (7, "turn", "metered", 10, 0.25, None),
@@ -59,9 +76,7 @@ def test_running_it_twice_changes_nothing_more(tmp_path, capsys):
     engine = create_db_engine(f"sqlite:///{(tmp_path / 'twice.db').as_posix()}")
     try:
         assert migration.apply(engine)
-        with engine.begin() as connection:
-            connection.exec_driver_sql("ALTER TABLE ag_usage DROP COLUMN source")
-            connection.exec_driver_sql(EARLIER_ROWS)
+        _to_before_sources(engine)
         assert migration.apply(engine)
         once = _usage(engine)
         capsys.readouterr()

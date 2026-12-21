@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import test_agent_bots as bot_tests
 from agent_engines_harness import agent_app, scratch_agent_db, signed_in
+from sqlalchemy import inspect
 
 import blueprints.agent as agent_routes
 from blueprints.agent_usage import agent_usage_bp
@@ -141,10 +143,16 @@ class TestTheStampOnTheLedger:
         )
 
         usage_ledger.book(
-            frame(), kind=usage_ledger.COMPACTION, conversation_id=conversation, source=None
+            frame(),
+            kind=usage_ledger.COMPACTION,
+            conversation_id=conversation,
+            source=usage_ledger.FOLLOW,
         )
         usage_ledger.book(
-            frame(), kind=usage_ledger.MEMORY, conversation_id=conversation, source=None
+            frame(),
+            kind=usage_ledger.MEMORY,
+            conversation_id=conversation,
+            source=usage_ledger.FOLLOW,
         )
 
         assert [row.source for row in rows()] == ["you", "routine", "routine", "routine"]
@@ -166,7 +174,7 @@ class TestTheStampOnTheLedger:
             frame(),
             kind=usage_ledger.TURN,
             conversation_id=conversation,
-            source=None,
+            source=usage_ledger.FOLLOW,
             run_id="run-1",
         )
 
@@ -174,10 +182,25 @@ class TestTheStampOnTheLedger:
 
     def test_a_summary_of_a_chat_with_no_turn_yet_is_not_recorded(self, store):
         usage_ledger.book(
-            frame(), kind=usage_ledger.COMPACTION, conversation_id=chat(), source=None
+            frame(),
+            kind=usage_ledger.COMPACTION,
+            conversation_id=chat(),
+            source=usage_ledger.FOLLOW,
         )
 
         assert [row.source for row in rows()] == [None]
+
+    def test_a_row_with_no_source_is_not_recorded_rather_than_followed(self, store):
+        conversation = chat()
+        usage_ledger.book(
+            frame(), kind=usage_ledger.TURN, conversation_id=conversation, source="you", run_id="r"
+        )
+
+        usage_ledger.book(
+            frame(), kind=usage_ledger.TURN, conversation_id=conversation, source=None, run_id="r"
+        )
+
+        assert [row.source for row in rows()] == ["you", None]
 
     def test_a_summary_asked_for_by_hand_is_yours(self, store, monkeypatch):
         conversation = chat()
@@ -213,8 +236,20 @@ class TestSourceOfATurn:
     def test_every_message_origin_has_a_source(self):
         assert set(agent_db.MESSAGE_ORIGINS) == set(usage_ledger.ORIGIN_SOURCES)
 
-    def test_an_origin_with_no_source_is_not_recorded(self):
-        assert usage_ledger.source_of("teleport", chat_app=False) is None
+    def test_an_origin_with_no_source_is_not_recorded(self, store):
+        conversation = chat()
+        usage_ledger.book(
+            frame(), kind=usage_ledger.TURN, conversation_id=conversation, source="routine"
+        )
+
+        usage_ledger.book(
+            frame(),
+            kind=usage_ledger.TURN,
+            conversation_id=conversation,
+            source=agent_routes._usage_source("teleport", {}),
+        )
+
+        assert [row.source for row in rows()] == ["routine", None]
 
 
 class SummaryModel:
@@ -316,6 +351,94 @@ class TestTheStampOnEachTurn:
         followed.frames.close()  # type: ignore[attr-defined]
         assert wait_until(lambda: sources_booked() == ["chat_app"])
 
+    def test_an_approved_call_resumes_under_the_source_that_started_the_run(
+        self, turns, monkeypatch
+    ):
+        conversation = chat()
+        usage_ledger.book(
+            frame(),
+            kind=usage_ledger.TURN,
+            conversation_id=conversation,
+            source="chat_app",
+            run_id="paused",
+        )
+        usage_ledger.book(
+            frame(), kind=usage_ledger.TURN, conversation_id=conversation, source="you"
+        )
+        asked, failure = agent_db.add_message(conversation, "user", "Buy one lot of NIFTY")
+        assert asked is not None, failure
+        answered, failure = agent_db.add_message(
+            conversation,
+            "assistant",
+            "Shall I buy it?",
+            notices=[
+                {"type": "confirm", "tool": "place_order"},
+                {"type": "run", "run_id": "paused"},
+            ],
+        )
+        assert answered is not None, failure
+        bot_tests.paused_on(conversation, user=USER)
+        monkeypatch.setattr(
+            agent_routes.agent_stream,
+            "stream_continue",
+            lambda *_a, **_k: iter(
+                [
+                    sse({"type": "start", "run_id": "paused", "session_id": "session-1"}),
+                    sse(frame(input_tokens=300, output_tokens=40, cost_usd=0.001)),
+                    sse({"type": "done", "reason": "stop"}),
+                ]
+            ),
+        )
+
+        response = turns.post(
+            "/agent/api/chat/confirm",
+            json={
+                "conversation_id": conversation,
+                "run_id": "paused",
+                "session_id": "session-1",
+                "decisions": {"call-1": True},
+            },
+        )
+
+        assert response.status_code == 200, response.get_data(as_text=True)
+        response.get_data()
+        assert wait_until(lambda: sources_booked() == ["chat_app", "you", "chat_app"])
+
+
+class TestBeforeTheMigration:
+    """An app started on a database the upgrade has not reached yet, as after a plain
+    ``git pull`` and restart."""
+
+    @pytest.fixture
+    def old_store(self, store) -> None:
+        with agent_db.engine.begin() as connection:
+            connection.exec_driver_sql("DROP INDEX ix_ag_usage_conversation")
+            connection.exec_driver_sql("DROP INDEX ix_ag_usage_run")
+            connection.exec_driver_sql("ALTER TABLE ag_usage DROP COLUMN source")
+            connection.exec_driver_sql(
+                "INSERT INTO ag_usage (ts, kind, billing, input_tokens, output_tokens,"
+                " cached_tokens, reasoning_tokens) VALUES"
+                " ('2026-12-01 10:00:00', 'safety_test', 'engine', 100, 10, 0, 0)"
+            )
+
+    def test_usage_is_booked_and_counted_once_the_app_has_started(self, old_store):
+        agent_db.init_db()
+
+        assert usage_ledger.book(
+            frame(cost_usd=0.25), kind=usage_ledger.TURN, conversation_id=chat(), source="you"
+        )
+        month = usage_ledger.this_month()
+        assert month is not None and month.spent_usd == pytest.approx(0.25)
+        assert [row.source for row in rows()] == ["you", "you"]
+
+    def test_starting_twice_changes_nothing(self, old_store):
+        agent_db.init_db()
+        agent_db.init_db()
+
+        indexes = {index["name"] for index in inspect(agent_db.engine).get_indexes("ag_usage")}
+        assert {"ix_ag_usage_conversation", "ix_ag_usage_run"} <= indexes
+        assert [row.source for row in rows()] == ["you"]
+
 
 class TestTheWeek:
     def test_a_week_starts_on_monday_at_midnight_ist(self):
@@ -345,6 +468,17 @@ class TestTheWeek:
             datetime(2026, 12, 13, 18, 30),
             datetime(2026, 12, 20, 18, 30),
         )
+
+    @pytest.mark.parametrize(
+        "asked",
+        [
+            pytest.param("9" * 5000, id="5000 nines"),
+            pytest.param("0" * 5000 + "1", id="5001 digits"),
+            pytest.param("٣", id="arabic three"),
+        ],
+    )
+    def test_a_long_or_foreign_number_is_no_week(self, asked):
+        assert usage_report.weeks_ago_of(asked) is None
 
     @pytest.mark.parametrize("weeks_ago", [-1, usage_report.MAX_WEEKS_AGO + 1])
     def test_a_week_out_of_range_is_refused(self, weeks_ago):
@@ -636,7 +770,10 @@ class TestTheRoute:
 
         assert response.get_json()["data"]["start"] == "2026-12-07"
 
-    @pytest.mark.parametrize("asked", ["-1", "53", "one", "1.5", "", "true"])
+    @pytest.mark.parametrize(
+        "asked",
+        ["-1", "53", "one", "1.5", "", "true", pytest.param("9" * 5000, id="5000 nines")],
+    )
     def test_a_week_that_is_not_a_whole_number_in_range_is_refused(self, page, asked):
         response = page.get(f"/agent/api/usage/week?weeks_ago={asked}")
 

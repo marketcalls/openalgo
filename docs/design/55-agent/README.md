@@ -1028,10 +1028,15 @@ Agent page and the /trading panel, an engine's safety Test, a summary asked for
 by hand), `routine` (a routine's schedule, check, webhook or order event, and a
 bot's check-backs and watches), `chat_app` (Telegram and WhatsApp) or `bot`
 (another bot handing work on). The turn's entry decides it
-(`blueprints/agent.py` `_usage_source`, `usage_ledger.source_of`); a resumed run
-takes its first part's source and an automatic summary or noticing pass its
-chat's latest answer's. Rows from before the column read as "Not recorded",
-except safety Tests, which the upgrade gives `you`.
+(`blueprints/agent.py` `_usage_source`, `usage_ledger.source_of`), and a turn
+whose origin has no source is booked as not recorded. Work that continues other
+work books `usage_ledger.FOLLOW`: a resumed run takes its first part's source and
+an automatic summary or noticing pass its chat's latest answer's. Rows from
+before the column read as "Not recorded", except safety Tests, which are given
+`you`. The app adds the column and its indexes when it starts
+(`database/agent_usage_db.py` `settle_source_column`), as does
+`upgrade/migrate_agent.py`, so an install updated by a plain `git pull` keeps
+booking its usage.
 
 **The Usage page** (Agent settings, Usage; `GET /agent/api/usage/week?weeks_ago=N`,
 `blueprints/agent_usage.py`, `services/agent/usage_report.py`) shows one IST week,

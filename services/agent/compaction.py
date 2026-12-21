@@ -407,7 +407,7 @@ def _ask(model: Any, prompt: str, conversation_id: int, *, by: str) -> str:
         instructions=SUMMARY_INSTRUCTIONS,
         prompt=prompt,
         conversation_id=conversation_id,
-        source=usage_ledger.SOURCE_YOU if by == BY_HAND else None,
+        source=usage_ledger.SOURCE_YOU if by == BY_HAND else usage_ledger.FOLLOW,
     )
 
 
@@ -417,11 +417,11 @@ def ask_once(
     instructions: str,
     prompt: str,
     conversation_id: int,
-    source: str | None,
+    source: str | usage_ledger.Follow | None,
     kind: str = usage_ledger.COMPACTION,
 ) -> str:
     """One model call for a chat outside its turns, its tokens booked as ``kind``, from
-    ``source`` (None follows the chat's latest answer).
+    ``source`` (:func:`usage_ledger.book`).
 
     Runs on a real thread: it is a network call. Streamed, because a ChatGPT
     plan model answers on the streaming path only.

@@ -62,6 +62,8 @@ _MONTHS = (
     "December",
 )
 _RUN_KINDS = frozenset({usage_ledger.TURN, usage_ledger.SAFETY_TEST})
+#: The most digits a week count is written with, read before a number is made of it.
+_WEEK_DIGITS = len(str(MAX_WEEKS_AGO))
 
 
 def clock() -> datetime:
@@ -74,7 +76,9 @@ def weeks_ago_of(value: Any) -> int | None:
     is not one from 0 to :data:`MAX_WEEKS_AGO`."""
     if isinstance(value, bool):
         return None
-    if isinstance(value, str) and value.isascii() and value.isdigit():
+    if isinstance(value, str):
+        if not (value.isascii() and value.isdigit() and len(value) <= _WEEK_DIGITS):
+            return None
         value = int(value)
     if not isinstance(value, int) or not 0 <= value <= MAX_WEEKS_AGO:
         return None

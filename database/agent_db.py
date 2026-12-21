@@ -1549,6 +1549,13 @@ def init_db() -> None:
     except SQLAlchemyError:
         logger.exception("Agent DB: could not keep the highest conversation id")
     try:
+        from database.agent_usage_db import settle_source_column
+
+        if settle_source_column(engine):
+            logger.info("Agent DB: the usage ledger now keeps who started the work")
+    except Exception:
+        logger.exception("Agent DB: could not add the usage ledger's source column")
+    try:
         from services.agent.mcp.store import seed_connector_rows
 
         seed_connector_rows(engine)
@@ -8459,8 +8466,7 @@ class UsageTotals:
 class UsageRow:
     """One answer's or one summary's usage, as :func:`record_usage` books it.
 
-    ``source`` None is the source the work follows: the run's first part for a
-    resumed run, else the chat's latest answer.
+    ``source`` is one of :data:`USAGE_SOURCES`, or None for not recorded.
     """
 
     kind: str
@@ -8487,9 +8493,7 @@ def record_usage(usage: UsageRow) -> bool:
         return False
     user_id, bot_id = _owner(usage.conversation_id)
     source = usage.source
-    if source is None:
-        source = _followed_source(usage.conversation_id, usage.run_id)
-    elif source not in USAGE_SOURCES:
+    if source is not None and source not in USAGE_SOURCES:
         logger.warning("Booking agent usage of unknown source %r as not recorded", source)
         source = None
     try:
@@ -8516,38 +8520,6 @@ def record_usage(usage: UsageRow) -> bool:
         db_session.rollback()
         logger.exception("Could not book the agent usage of conversation %s", usage.conversation_id)
         return False
-
-
-def _followed_source(conversation_id: int | None, run_id: str | None) -> str | None:
-    """The source of the run's first booked part, else of the chat's latest answer; None
-    when neither is booked or the ledger cannot be read, since the row is written either way."""
-    try:
-        if run_id:
-            first = (
-                db_session.query(AgUsage.source)
-                .filter(AgUsage.run_id == run_id[:120], AgUsage.source.is_not(None))
-                .order_by(AgUsage.id)
-                .first()
-            )
-            if first is not None:
-                return first[0]
-        if conversation_id is None:
-            return None
-        latest = (
-            db_session.query(AgUsage.source)
-            .filter(
-                AgUsage.conversation_id == conversation_id,
-                AgUsage.kind == "turn",
-                AgUsage.source.is_not(None),
-            )
-            .order_by(AgUsage.id.desc())
-            .first()
-        )
-    except Exception:
-        db_session.rollback()
-        logger.exception("Could not read the source of conversation %s", conversation_id)
-        return None
-    return latest[0] if latest is not None else None
 
 
 def usage_since(since: datetime) -> dict[str, UsageTotals] | None:
