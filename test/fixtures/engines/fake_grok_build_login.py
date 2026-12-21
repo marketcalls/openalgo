@@ -39,11 +39,17 @@ def say(message: dict) -> None:
 def main() -> int:
     os.makedirs(knob_dir(), exist_ok=True)
     with open(os.path.join(knob_dir(), f"{CLI}-calls.jsonl"), "a", encoding="utf-8") as handle:
-        handle.write(json.dumps({"argv": sys.argv[1:], "env": sorted(os.environ), "pid": os.getpid()}) + "\n")
+        handle.write(
+            json.dumps({"argv": sys.argv[1:], "env": sorted(os.environ), "pid": os.getpid()}) + "\n"
+        )
     settings = knobs(CLI)
     play = settings.get("login", "ok")
     if play == "bad_link":
-        say({"link": "https://evil.example/loginDeepControl?challenge=a&uuid=b&mode=login&redirectTarget=sdk"})
+        say(
+            {
+                "link": "https://evil.example/loginDeepControl?challenge=a&uuid=b&mode=login&redirectTarget=sdk"
+            }
+        )
         time.sleep(60)
         return 1
     say({"link": LINK})

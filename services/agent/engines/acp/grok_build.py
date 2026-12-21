@@ -71,6 +71,7 @@ class _BrowserSignIn:
     def sign_out(self, kind: str) -> object:
         return _auth().sign_out(kind)
 
+
 TITLE = "Grok Build SDK"
 ACCOUNT = "Grok Build"
 KIND = "grok_build"
@@ -246,9 +247,7 @@ def probe(spec: EngineSpec, *, source: Mapping[str, str] | None = None) -> Engin
 def launched_files(files: list[str]) -> list[str]:
     """The package files a turn runs beyond the bundled Node.js among ``files``:
     its Python entry, its bridge's manifest and the SDK the bridge loads."""
-    node = next(
-        (Path(file) for file in files if Path(file).parent.parent.name == "bridge"), None
-    )
+    node = next((Path(file) for file in files if Path(file).parent.parent.name == "bridge"), None)
     if node is None:
         return []
     folder = sdk_folder(node)
