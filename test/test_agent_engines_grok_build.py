@@ -100,9 +100,7 @@ def record_line(name: str, data: bytes) -> str:
     return f"{name},sha256={digest},{len(data)}"
 
 
-def wheel(
-    extra: dict[str, bytes] | None = None, node: bytes = NODE, comment: bytes = b""
-) -> bytes:
+def wheel(extra: dict[str, bytes] | None = None, node: bytes = NODE, comment: bytes = b"") -> bytes:
     """A wheel as PyPI serves one: its RECORD lists every file of the package with its sha256."""
     members = {
         "cursor_sdk/__init__.py": (SDK / "cursor_sdk" / "__init__.py").read_bytes(),
