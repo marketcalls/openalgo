@@ -290,7 +290,6 @@ class Run:
     def _builtin_call(self) -> None:
         call = {"type": "shell", "args": {"command": "echo hi"}}
         self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
-        time.sleep(30)
 
     def _asks(self) -> None:
         handler = getattr(self.agent.options.local, "on_tool_approval", None)

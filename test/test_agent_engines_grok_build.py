@@ -20,6 +20,7 @@ import logging
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -197,8 +198,6 @@ def seal(key: str = KEY, *, days: int = 90, email: str | None = "trader@example.
 
 
 def now_ms() -> int:
-    import time
-
     return int(time.time() * 1000)
 
 
@@ -879,12 +878,17 @@ class TestTurns:
         device_login.cancel(KIND)
         assert len(grok.account.asked) == asked
 
-    def test_a_built_in_tool_is_a_breach(self, grok):
+    def test_a_built_in_tool_is_a_breach_that_stops_the_turn_at_once(self, grok):
         seal()
         set_knobs(grok.home, KIND, turn="builtin")
         hooks = Recorder()
+
+        started = time.monotonic()
         frames = play(request(), hooks.hooks())
+
+        assert time.monotonic() - started < 15
         assert error_of(frames)["message"] == breach_sentence(TITLE)
+        assert text(frames) == ""
         assert len(hooks.breaches) == 1
 
     def test_a_built_in_tool_offered_to_the_model_is_a_breach(self, grok):
