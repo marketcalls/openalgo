@@ -1343,6 +1343,19 @@
    "crosses_processes": false
   },
   {
+   "id": "services/agent/grok_build_account.py:_verdicts",
+   "role": "cache",
+   "owner": "Grok Build SDK account",
+   "holds": "external",
+   "ttl_s": 300,
+   "maxsize": "one entry: each answer replaces the last, so only the key in the vault is held",
+   "lock": "_verdicts_lock",
+   "invalidated_by": [
+    "services/agent/grok_build_account.py:forget"
+   ],
+   "crosses_processes": false
+  },
+  {
    "id": "services/agent/litellm_model.py:model_class",
    "role": "cache",
    "owner": "agent model",
