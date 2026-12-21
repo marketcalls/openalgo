@@ -848,6 +848,56 @@ class OrderManager:
                 500,
             )
 
+    def _fill_if_marketable_after_modify(self, orderid):
+        """
+        Fill a LIMIT order whose modified price now crosses the market
+
+        place_order fills a marketable LIMIT at once; a modify that walks the
+        limit through the market must do the same instead of waiting for the
+        option's next trade. A BUY fills at the ask and a SELL at the bid, as a
+        MARKET order does, capped at the limit so the fill never goes through
+        it. Only the claim in _execute_order fills, so a tick that fills the
+        order first wins. A failed quote leaves the order open for the polling
+        engine.
+
+        Args:
+            orderid: str - Order ID that was just modified
+        """
+        try:
+            from sandbox.execution_engine import ExecutionEngine, quote_looks_stale
+
+            order = SandboxOrders.query.filter_by(orderid=orderid, user_id=self.user_id).first()
+            if not order or order.price_type != "LIMIT" or order.order_status != "open":
+                return
+
+            engine = ExecutionEngine()
+            quote = engine._fetch_quote(order.symbol, order.exchange)
+            if not quote or not quote.get("ltp") or quote_looks_stale(quote):
+                return
+
+            ltp = Decimal(str(quote["ltp"]))
+            if ltp <= 0:
+                return
+            limit = Decimal(str(order.price))
+            if order.action == "BUY":
+                if ltp > limit:
+                    return
+                ask = Decimal(str(quote.get("ask", 0)))
+                fill_price = min(ask if ask > 0 else ltp, limit)
+            else:
+                if ltp < limit:
+                    return
+                bid = Decimal(str(quote.get("bid", 0)))
+                fill_price = max(bid if bid > 0 else ltp, limit)
+            logger.info(
+                f"Modified limit order {orderid} is marketable: {order.action} "
+                f"limit={limit}, LTP={ltp}, fill={fill_price}"
+            )
+            engine._execute_order(order, fill_price)
+        except Exception as e:
+            db_session.rollback()
+            logger.exception(f"Marketable check after modifying order {orderid} failed: {e}")
+
     def modify_order(self, orderid, new_data):
         """
         Modify an existing open order
@@ -979,6 +1029,8 @@ class OrderManager:
             db_session.commit()
 
             logger.info(f"Order modified: {orderid}")
+
+            self._fill_if_marketable_after_modify(orderid)
 
             return (
                 True,
