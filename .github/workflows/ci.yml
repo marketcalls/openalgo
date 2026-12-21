@@ -306,6 +306,10 @@ jobs:
             test/test_agent_chat_apps.py \
             test/test_agent_chat_app_stop.py \
             test/test_agent_whatsapp_chat.py \
+            test/test_agent_slack_chat.py \
+            test/test_agent_discord_chat.py \
+            test/test_agent_chat_app_socket.py \
+            test/test_agent_chat_app_routes.py \
             test/test_agent_chat_markdown.py \
             test/test_agent_routine_triggers.py \
             test/test_agent_switches_automations.py \
@@ -735,6 +739,10 @@ jobs:
           test/test_agent_chat_apps.py
           test/test_agent_chat_app_stop.py
           test/test_agent_whatsapp_chat.py
+          test/test_agent_slack_chat.py
+          test/test_agent_discord_chat.py
+          test/test_agent_chat_app_socket.py
+          test/test_agent_chat_app_routes.py
           test/test_agent_chat_markdown.py
           test/test_agent_routine_triggers.py
           test/test_agent_switches_automations.py

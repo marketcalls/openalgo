@@ -345,7 +345,8 @@ class AgSecret(Base):
     ``oauth:chatgpt_plan``, ``mcp:{connector_key}:header:{header_name}``, or a
     connector's OAuth sign-in: ``mcp:{connector_key}:oauth`` and its
     ``:access``, ``:refresh``, ``:client_secret`` and ``:spent`` rows, or an
-    engine's API key: ``engine:{kind}:{variable}``.
+    engine's API key: ``engine:{kind}:{variable}``, or a chat app's token:
+    ``chat_app:{kind}:{token}``.
     The value itself never leaves this module: everything that renders a secret
     renders the fingerprint and a boolean.
     """
@@ -1032,7 +1033,7 @@ class AgInbox(Base):
     )
 
 
-CHANNEL_KINDS = ("telegram", "whatsapp")
+CHANNEL_KINDS = ("telegram", "whatsapp", "slack", "discord")
 
 
 class AgChannel(Base):
@@ -1043,6 +1044,8 @@ class AgChannel(Base):
     Messages are taken only from ``chat_id``, the private chat it paired in.
     WhatsApp has no code: its ``external_id`` is the OpenAlgo user who linked
     the device, and its ``chat_id`` is ``self``, their chat with themselves.
+    Slack and Discord pair with a code too: ``external_id`` is the member's or
+    user's id there and ``chat_id`` their direct-message channel with the bot.
     ``bot_id`` (None for the built-in bot) and ``conversation_id`` are where
     its next message goes. ``trading`` lets its turns use the order tools;
     it is off until the trader turns it on. ``enabled`` off keeps the pairing
@@ -9514,12 +9517,18 @@ def undo_skill_change(user_id: str, bot_id: int, change_id: int) -> tuple[bool, 
 
 @dataclass(frozen=True)
 class ChannelAccount:
-    """The account a chat app message came from, as the app names it."""
+    """The account a chat app message came from, as the app names it.
+
+    ``reply_to`` is where the answer goes when that is not the paired chat: a
+    Discord channel the trader picked, whose messages still belong to the
+    pairing of their direct messages. Empty answers in ``chat_id``.
+    """
 
     kind: str
     external_id: str
     chat_id: str
     label: str
+    reply_to: str = ""
 
 
 def channel_to_dict(row: AgChannel) -> dict:
@@ -9595,6 +9604,34 @@ def channel_link(kind: str, external_id: str, chat_id: str) -> dict | None:
         .first()
     )
     return None if row is None else {**channel_to_dict(row), "user_id": str(row.user_id)}
+
+
+def paired_chat(kind: str, external_id: str) -> str | None:
+    """The chat an account in a chat app paired in, or None when it is not paired.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    row = (
+        db_session.query(AgChannel.chat_id)
+        .filter(AgChannel.kind == kind, AgChannel.external_id == external_id)
+        .first()
+    )
+    return None if row is None else str(row.chat_id)
+
+
+def chat_of_trader(user_id: str, kind: str) -> str | None:
+    """The chat the trader's account in ``kind`` paired in, or None when they have none there.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    row = (
+        db_session.query(AgChannel.chat_id)
+        .filter(AgChannel.user_id == user_id, AgChannel.kind == kind)
+        .first()
+    )
+    return None if row is None else str(row.chat_id)
 
 
 def point_channel(user_id: str, kind: str, bot_id: int | None, conversation_id: int | None) -> bool:

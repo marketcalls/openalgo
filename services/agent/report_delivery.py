@@ -12,8 +12,8 @@ and never counts toward the failure streak: the bot did its job.
 A check-back's or a watch's answer goes the same way to the channels it
 chose (:func:`deliver_answer`), and the check-back keeps how each took it.
 
-A report that asks the trader something says, in Telegram and WhatsApp, that
-the next message there answers it (``channel_approvals.hold_question``). A
+A report that asks the trader something says, in a chat app, that the next
+message there answers it (``channel_approvals.hold_question``). A
 channel the report did not reach is pinged as "Needs you" instead, as any
 channel that did not carry the report is, and so is a chat app whose pairing
 is switched off: it gets the report without the question's offer, and nothing
@@ -22,8 +22,12 @@ it sends answers the question.
 A channel switched off on the Alerts page, or no longer set up, is a delivery
 failure saying so, and so is a Telegram or WhatsApp bot the trader stopped:
 stopping the bot stops what it sends. Telegram goes to the Telegram account linked to the trader
-with alerts on, WhatsApp to the paired number of the trader who paired it,
-Slack and Discord to their saved webhook.
+with alerts on, WhatsApp to the paired number of the trader who paired it.
+Slack and Discord go to the trader's direct message with the bot when they
+paired one in Agent settings, Chat apps, and are then chat apps like the
+other two; otherwise to the saved webhook, which nothing answers. A report
+for Slack or Discord is laid out in that app's own formatting, so a table of
+figures reads as an aligned table where it fits a phone.
 
 SECURITY: every text passes :func:`services.agent.outbound.redacted` whole,
 before it is laid out and cut, so a secret split by the cut is still masked.
@@ -47,7 +51,9 @@ from utils.shared_executors import get_executor
 logger = get_logger(__name__)
 
 CHANNELS = ("telegram", "whatsapp", "slack", "discord")
-CHAT_APPS = ("telegram", "whatsapp")
+CHAT_APPS = ("telegram", "whatsapp", "slack", "discord")
+#: The chat apps that are one only once the trader paired them; a webhook otherwise.
+PAIRED_APPS = ("slack", "discord")
 DELIVERED = "delivered"
 POOL = "agent-report-delivery"
 #: Reports one channel may have waiting before a new one is dropped.
@@ -65,6 +71,10 @@ NO_TELEGRAM_ACCOUNT = (
 )
 NOT_YOUR_WHATSAPP = "The WhatsApp device was paired by someone else, so nothing was sent."
 BOT_STOPPED = "{label} bot is stopped, so nothing was sent. Start it on its page in OpenAlgo."
+DISCONNECTED = (
+    "{label} is disconnected, so nothing was sent. Connect it again in OpenAlgo: "
+    "Agent settings, Chat apps."
+)
 NOT_ACCEPTED = "{label} did not accept the message. Check it on its page in OpenAlgo."
 BROKE = "The send broke inside OpenAlgo; its log says why."
 QUEUE_FULL = "Too many reports are waiting for {label}, so this one was not sent."
@@ -142,15 +152,19 @@ def _label(name: str) -> str:
     return channel.label if channel is not None else name
 
 
-def message(heading: str, text: str, limit: int) -> str:
+#: How a report is laid out in each channel; plain text where none is named.
+MARKUP = {"slack": chat_markdown.SLACK, "discord": chat_markdown.DISCORD}
+
+
+def message(
+    heading: str, text: str, limit: int, markup: chat_markdown.Markup = chat_markdown.PLAIN
+) -> str:
     """A report as one message for a phone: its heading, then the text, cut between lines."""
     room = limit - len(heading) - 2
-    whole = chat_markdown.messages(text, room, chat_markdown.PLAIN) or [""]
+    whole = chat_markdown.messages(text, room, markup) or [""]
     if len(whole) == 1:
         return f"{heading}\n\n{whole[0]}".strip()
-    (first, *_rest) = chat_markdown.messages(
-        text, room - len(REST_IN_OPENALGO) - 2, chat_markdown.PLAIN
-    )
+    (first, *_rest) = chat_markdown.messages(text, room - len(REST_IN_OPENALGO) - 2, markup)
     return f"{heading}\n\n{first}\n\n{REST_IN_OPENALGO}"
 
 
@@ -163,6 +177,9 @@ def send_one(name: str, user_id: str, text: str) -> str:
     try:
         from services.alerts.settings import settings_for
 
+        chat = _paired_chat(name, user_id)
+        if chat is not None:
+            return _paired_app(name, chat, text, label)
         if not channel.status().configured:
             return NOT_SET_UP.format(label=label)
         if not settings_for(channel).enabled:
@@ -206,6 +223,31 @@ def _whatsapp(user_id: str, text: str, label: str) -> str:
     return NOT_ACCEPTED.format(label=label)
 
 
+def _paired_chat(name: str, user_id: str) -> str | None:
+    """The trader's Slack or Discord direct message with the bot; None for any other
+    channel, with no pairing there, or when the pairing cannot be read, so the
+    report goes by the webhook as before."""
+    if name not in PAIRED_APPS:
+        return None
+    try:
+        return agent_db.chat_of_trader(user_id, name)
+    except Exception:
+        logger.exception("Could not read whether %s is paired", name)
+        return None
+
+
+def _paired_app(name: str, chat: str, text: str, label: str) -> str:
+    """Send to the trader's direct message with the Slack or Discord bot."""
+    from services.agent import chat_app_service
+    from services.agent.discord_chat import DiscordMessenger
+    from services.agent.slack_chat import SlackMessenger
+
+    if not chat_app_service.active(name):
+        return DISCONNECTED.format(label=label)
+    messenger = SlackMessenger(chat) if name == "slack" else DiscordMessenger(chat)
+    return DELIVERED if messenger.post(text) else NOT_ACCEPTED.format(label=label)
+
+
 def laid_out(name: str, heading: str, text: str, *, asks: bool = False) -> str:
     """A report as channel ``name`` gets it: redacted whole first, then laid out and cut.
 
@@ -217,7 +259,7 @@ def laid_out(name: str, heading: str, text: str, *, asks: bool = False) -> str:
     heading, text = redacted(heading), redacted(text)
     ending = f"\n\n{ANSWER_HERE}" if asks and name in CHAT_APPS else ""
     limit = LIMITS.get(name, 1800) - len(ending)
-    said = message(heading, text, limit) + ending
+    said = message(heading, text, limit, MARKUP.get(name, chat_markdown.PLAIN)) + ending
     if name != "telegram":
         return said
     for _attempt in range(3):
@@ -287,7 +329,18 @@ def _asks_here(name: str, report: Outgoing) -> bool:
     links = agent_db.channels_of(report.user_id)
     if links is None:
         return False
-    return all(channel_approvals.answers(link) for link in links if link.get("kind") == name)
+    pairings = [link for link in links if link.get("kind") == name]
+    if name in PAIRED_APPS and not pairings:
+        return False
+    return all(channel_approvals.answers(link) for link in pairings)
+
+
+def _chat_app_for(name: str, user_id: str) -> bool:
+    """Whether ``name`` reaches the trader as a chat app: Telegram and WhatsApp always,
+    Slack and Discord once paired."""
+    if name not in PAIRED_APPS:
+        return name in CHAT_APPS
+    return _paired_chat(name, user_id) is not None
 
 
 def _send(name: str, report: Outgoing, asks_here: bool) -> str:
@@ -309,7 +362,7 @@ def _after(name: str, outcome: str, report: Outgoing, asks_here: bool = False) -
         request_id = f"{inbox.REPORT_REQUEST}{report.run_id}"
         channel_approvals.hold_question(name, report.user_id, request_id)
         return
-    if outcome == DELIVERED and name not in CHAT_APPS:
+    if outcome == DELIVERED and not _chat_app_for(name, report.user_id):
         return
     carrying = tuple(channel for channel in report.send_to if channel != name)
     inbox.ping_question(report.user_id, report.bot_id, report.heading, report.question, carrying)

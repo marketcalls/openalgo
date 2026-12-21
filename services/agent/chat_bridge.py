@@ -75,7 +75,12 @@ DRAWN = "This answer also has a chart or view, which shows in OpenAlgo's chat."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
 PAUSED_HERE = "{bot} is paused here. Turn it back on in OpenAlgo, Agent settings, Chat apps."
 OFF_HERE = "{app} is off for {bot}, so this request waits in OpenAlgo: {url}"
-APP_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
+APP_NAMES = {
+    "telegram": "Telegram",
+    "whatsapp": "WhatsApp",
+    "slack": "Slack",
+    "discord": "Discord",
+}
 ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
 LACKS = (
     "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
@@ -743,12 +748,15 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
 
 def channel_of(account: ChannelAccount, trading: bool) -> dict[str, Any]:
     """Where a queued message came from, kept with it so its answer goes back there."""
-    return {
+    channel: dict[str, Any] = {
         "kind": account.kind,
         "external_id": account.external_id,
         "chat_id": account.chat_id,
         "trading": trading,
     }
+    if account.reply_to:
+        channel["reply_to"] = account.reply_to
+    return channel
 
 
 def _queued(account: ChannelAccount, turn: Turn, words: str) -> bool:
@@ -769,6 +777,14 @@ def messenger_for(channel: Mapping[str, Any]) -> Messenger | None:
         from services.agent.whatsapp_chat import WhatsAppMessenger
 
         return WhatsAppMessenger(str(channel.get("external_id") or ""))
+    if kind == "slack":
+        from services.agent.slack_chat import SlackMessenger
+
+        return SlackMessenger(str(channel.get("chat_id") or ""))
+    if kind == "discord":
+        from services.agent.discord_chat import DiscordMessenger
+
+        return DiscordMessenger(str(channel.get("reply_to") or channel.get("chat_id") or ""))
     return None
 
 

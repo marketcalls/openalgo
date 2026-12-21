@@ -1121,8 +1121,8 @@ CHAT_APP_SECTION = PromptSection(
     title="THIS TURN: A CHAT APP",
     order=71,
     body="""
-The trader sent this from Telegram or WhatsApp and reads your answer there, as
-text. A view of what a tool read reaches them as a table of its stored figures,
+The trader sent this from a chat app (Telegram, WhatsApp, Slack or Discord) and
+reads your answer there, as text. A view of what a tool read reaches them as a table of its stored figures,
 sent for you: never type that table again. No other chart or view reaches
 them: write other figures as a short markdown table or list, and never say a
 chart is shown.

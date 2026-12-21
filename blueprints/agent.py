@@ -84,6 +84,8 @@ from services.agent import (
     bots,
     builder,
     catalog,
+    chat_app_service,
+    chat_app_store,
     chat_bridge,
     chatgpt_models,
     chatgpt_oauth,
@@ -5249,6 +5251,15 @@ def _telegram_bot() -> dict[str, Any]:
     }
 
 
+def _chat_app_bot(kind: str) -> dict[str, Any]:
+    """Whether a Slack or Discord connection is on, and its bot's name, for pairing."""
+    who = chat_app_store.identity(kind) if kind in chat_app_store.KINDS else None
+    return {
+        "running": who is not None and chat_app_service.active(kind),
+        "bot_username": who.bot_name if who else None,
+    }
+
+
 def _whatsapp_config() -> dict[str, Any]:
     from database.whatsapp_db import get_bot_config
 
@@ -5282,6 +5293,8 @@ def channels_list():
                 "channels": paired,
                 "telegram": _telegram_bot(),
                 "whatsapp": _whatsapp_device(username, _whatsapp_config()),
+                "slack": chat_app_service.status(chat_app_store.SLACK),
+                "discord": chat_app_service.status(chat_app_store.DISCORD),
             }
         }
     )
@@ -5330,10 +5343,12 @@ def channel_code(kind: str):
         return _error("Not authenticated", 401)
     if kind not in agent_db.CHANNEL_KINDS:
         return _error("Unknown chat app", 404)
-    bot = _telegram_bot()
+    bot = _telegram_bot() if kind == "telegram" else _chat_app_bot(kind)
     if not bot["running"]:
         return _error(
-            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it.",
+            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it."
+            if kind == "telegram"
+            else f"Connect {chat_bridge.APP_NAMES[kind]} above first: the code is sent to its bot.",
             409,
             {"kind": "config"},
         )
