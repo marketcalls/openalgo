@@ -768,8 +768,12 @@ class ReleaseAsset:
     sha256, the path of the program inside it and that program's sha256.
 
     ``unpack`` names the archive's top folders that are put in place whole, for
-    a release that is a package rather than one program (a Python wheel); the
-    program is then the one file of it that is hashed again before each use.
+    a release that is a package rather than one program (a Python wheel).
+    ``record`` is then the wheel's RECORD, pinned by ``record_sha256``.
+
+    Security invariant: an unpacked package is used only while its RECORD
+    matches the pin and every file under ``unpack`` is one RECORD lists, with
+    the sha256 it lists: a changed, added or linked file refuses the package.
     """
 
     url: str
@@ -778,6 +782,8 @@ class ReleaseAsset:
     program: str
     program_sha256: str
     unpack: tuple[str, ...] = ()
+    record: str = ""
+    record_sha256: str = ""
 
 
 @dataclass(frozen=True)

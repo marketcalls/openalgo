@@ -1169,7 +1169,8 @@ def env_for(spec: EngineSpec, purpose: str, *, tmp_dir: Path | None) -> dict[str
 def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str | None:
     """Why a turn of ``spec`` must not start now, or None. Real threads only.
 
-    ``StatusCheck.refuse`` is asked every time. For a spec whose
+    The spec's own ``turn_refusal`` hook, given ``argv``, and
+    ``StatusCheck.refuse`` are asked every time. For a spec whose
     ``StatusCheck.gates_turns``, the CLI at ``argv`` is asked again unless a
     known answer let a turn start less than :data:`TURN_STATUS_FRESH_S`
     before, and an unknown answer refuses the turn with its sentence. A
@@ -1182,6 +1183,11 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     unopened = engine_keys.refusal(spec)
     if unopened is not None:
         return unopened
+    own = spec.hooks.get("turn_refusal")
+    if own is not None:
+        refused = own(tuple(argv))
+        if refused is not None:
+            return refused
     check = spec.status
     if check is None:
         return None

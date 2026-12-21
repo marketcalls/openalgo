@@ -1307,11 +1307,11 @@
    "owner": "engine install",
    "holds": "derived",
    "ttl_s": null,
-   "maxsize": "one entry per engine program file, by path",
+   "maxsize": "one entry per file of an engine program or unpacked package, by path",
    "lock": "_digests_lock",
    "invalidated_by": [],
    "crosses_processes": false,
-   "why_no_invalidation": "Each entry carries the file's size, change time and id; a changed file is read again."
+   "why_no_invalidation": "Each entry carries the file's size, modification time, change time and id; a changed file is read again."
   },
   {
    "id": "services/agent/engines/standalone.py:_signers",

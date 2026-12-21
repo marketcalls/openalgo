@@ -13,15 +13,23 @@ those last hashed. A copy the trader installs always comes first.
 
 A release that is a package (``ReleaseAsset.unpack``, a Python wheel) is put in
 place whole, inside its version's folder, and is never put on the search path:
-its spec finds it itself. The Docker image installs such a package when it is
-built, under :data:`IMAGE_PROGRAMS_ROOT`, outside the home volume, so a new
-image brings its own pinned copy (``python -m services.agent.engines.standalone
-image <kind>``).
+its spec finds it itself. Every file of it is checked against the wheel's
+pinned RECORD whenever it is looked for, not its program alone. The Docker
+image installs such a package when it is built, under
+:data:`IMAGE_PROGRAMS_ROOT`, outside the home volume, so a new image brings its
+own pinned copy (``python -m services.agent.engines.standalone image <kind>``).
+
+Security invariant: that folder is used only inside Docker, off Windows, while
+it and every folder above it are root's and writable by no one else; anywhere
+else anyone could make it first.
 """
 
 from __future__ import annotations
 
+import base64
+import csv
 import hashlib
+import io
 import os
 import platform as host
 import shutil
@@ -42,6 +50,7 @@ import httpx
 from services.agent.engines import procs
 from services.agent.engines.spec import EngineSpec, Release, ReleaseAsset, all_specs, get_spec
 from utils import real_threading
+from utils.install_kind import in_docker
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -106,11 +115,33 @@ def program_path(spec: EngineSpec, version: str, source: Mapping[str, str] | Non
     return folder / program_name(spec, release_platform())
 
 
+def image_root_trusted() -> bool:
+    """Whether :data:`IMAGE_PROGRAMS_ROOT` is the image's own: inside Docker, off
+    Windows, and it and each folder above it a real folder of root's that no
+    group or other user may write."""
+    if procs.IS_WINDOWS or not in_docker():
+        return False
+    return root_owned_chain(IMAGE_PROGRAMS_ROOT)
+
+
+def root_owned_chain(folder: Path) -> bool:
+    """Whether ``folder`` and each folder above it is a real folder of root's that
+    no group or other user may write."""
+    for each in (folder, *folder.parents):
+        try:
+            info = os.lstat(each)
+        except OSError:
+            return False
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            return False
+    return True
+
+
 def _roots(spec: EngineSpec, source: Mapping[str, str] | None) -> list[Path]:
     """Where ``spec``'s own copies may be: the image's first for an unpacked package."""
     asset = offered(spec)
     roots = [programs_root(source)]
-    if asset is not None and asset.unpack and IMAGE_PROGRAMS_ROOT.is_dir():
+    if asset is not None and asset.unpack and image_root_trusted():
         roots.insert(0, IMAGE_PROGRAMS_ROOT)
     return roots
 
@@ -121,20 +152,21 @@ def offered(spec: EngineSpec) -> ReleaseAsset | None:
     return None if release is None else release.assets.get(release_platform())
 
 
-_digests: dict[Path, tuple[tuple[int, int, int], str]] = {}
+_digests: dict[Path, tuple[tuple[int, int, int, int], str]] = {}
 _digests_lock = real_threading.Lock()
 
 
 def _digest_of(path: Path) -> str | None:
     """The sha256 of the regular file at ``path``, read again only when its size,
-    change time or file id changes; None for a link, a folder or no file."""
+    modification time, change time or file id changes; None for a link, a
+    folder or no file."""
     try:
         info = os.lstat(path)
     except OSError:
         return None
     if not stat.S_ISREG(info.st_mode):
         return None
-    key = (info.st_size, info.st_mtime_ns, info.st_ino)
+    key = (info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino)
     with _digests_lock:
         known = _digests.get(path)
     if known is not None and known[0] == key:
@@ -149,6 +181,76 @@ def _digest_of(path: Path) -> str | None:
     with _digests_lock:
         _digests[path] = (key, digest.hexdigest())
     return digest.hexdigest()
+
+
+def _record_digests(record: Path) -> dict[str, str] | None:
+    """Each file a wheel's RECORD lists, by its path inside the wheel, with its
+    sha256 in hex; None for a RECORD that cannot be read or names another hash."""
+    try:
+        text = record.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    listed: dict[str, str] = {}
+    for row in csv.reader(io.StringIO(text)):
+        if not row:
+            continue
+        if len(row) != 3:
+            return None
+        name, hashed, _size = row
+        if not hashed:
+            continue
+        algorithm, _sep, encoded = hashed.partition("=")
+        if algorithm != "sha256":
+            return None
+        try:
+            listed[name] = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).hex()
+        except ValueError:
+            return None
+    return listed
+
+
+def _is_link(path: Path) -> bool:
+    """A symbolic link, or on Windows any reparse point (a junction included)."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return True
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & reparse)
+
+
+def package_intact(version: Path, asset: ReleaseAsset) -> bool:
+    """Whether the package unpacked in ``version`` is the wheel's: its RECORD the
+    pinned one, every file under ``asset.unpack`` listed there with that sha256,
+    no listed file missing and no link anywhere. Files are hashed again only
+    when their size, change time or file id changes."""
+    if not asset.record or not asset.record_sha256:
+        return False
+    record = version.joinpath(*PurePosixPath(asset.record).parts)
+    if _digest_of(record) != asset.record_sha256:
+        return False
+    listed = _record_digests(record)
+    if listed is None:
+        return False
+    seen = 0
+    for top in asset.unpack:
+        base = version / top
+        if _is_link(base):
+            return False
+        for folder, folders, files in os.walk(base):
+            here = Path(folder)
+            if any(_is_link(here / name) for name in folders):
+                return False
+            for name in files:
+                path = here / name
+                inside = path.relative_to(version).as_posix()
+                if inside == asset.record:
+                    continue
+                want = listed.get(inside)
+                if want is None or _digest_of(path) != want:
+                    return False
+                seen += 1
+    return seen == len(listed)
 
 
 def run_codesign(args: list[str]) -> int | None:
@@ -246,7 +348,16 @@ def verified_program(spec: EngineSpec, source: Mapping[str, str] | None = None) 
     for root in _roots(spec, source):
         for version in _versions(root / spec.kind):
             program = version.joinpath(*inside)
-            if _digest_of(program) in pinned and _signed_by_maker(release, platform_key, program):
+            if asset is not None and asset.unpack:
+                if version.name != release.version:
+                    continue
+                if _digest_of(program) != asset.program_sha256 or not package_intact(
+                    version, asset
+                ):
+                    continue
+            elif _digest_of(program) not in pinned:
+                continue
+            if _signed_by_maker(release, platform_key, program):
                 return program
     return None
 
@@ -383,6 +494,8 @@ def _unpack(archive: Path, asset: ReleaseAsset, into: Path) -> None:
         raise InstallRefused("The download is not a package OpenAlgo can unpack.") from None
     if _digest_of(into / asset.program) != asset.program_sha256:
         raise InstallRefused("The program in the download did not match the one OpenAlgo checked.")
+    if not package_intact(into, asset):
+        raise InstallRefused("The package in the download did not match the one OpenAlgo checked.")
 
 
 def _make_folders(spec: EngineSpec, base: Path, source: Mapping[str, str] | None) -> None:
@@ -424,8 +537,10 @@ def install(
         if asset.unpack
         else version_folder / "bin" / program_name(spec, release_platform())
     )
-    if _digest_of(target) == asset.program_sha256 and _signed_by_maker(
-        release, release_platform(), target
+    if (
+        _digest_of(target) == asset.program_sha256
+        and (not asset.unpack or package_intact(version_folder, asset))
+        and _signed_by_maker(release, release_platform(), target)
     ):
         return target
     kind_folder = base / spec.kind

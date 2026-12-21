@@ -11,6 +11,7 @@ made up.
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import hashlib
 import io
@@ -81,18 +82,33 @@ def node_member() -> str:
     return f"cursor_sdk/_vendor/bridge/bin/node{exe}"
 
 
-def wheel(extra: dict[str, bytes] | None = None, node: bytes = NODE) -> bytes:
+RECORD = "cursor_sdk-1.6.1.dist-info/RECORD"
+SDK_JS = "cursor_sdk/_vendor/bridge/node_modules/@cursor/sdk/dist/cjs/index.js"
+
+
+def record_line(name: str, data: bytes) -> str:
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+    return f"{name},sha256={digest},{len(data)}"
+
+
+def wheel(
+    extra: dict[str, bytes] | None = None, node: bytes = NODE, comment: bytes = b""
+) -> bytes:
+    """A wheel as PyPI serves one: its RECORD lists every file of the package with its sha256."""
     members = {
         "cursor_sdk/__init__.py": (SDK / "cursor_sdk" / "__init__.py").read_bytes(),
         "cursor_sdk/errors.py": (SDK / "cursor_sdk" / "errors.py").read_bytes(),
         node_member(): node,
         "cursor_sdk/_vendor/bridge/manifest.json": b'{"sdkVersion": "1.6.1"}',
+        SDK_JS: b"module.exports = {}\n",
         "cursor_sdk-1.6.1.dist-info/METADATA": b"Name: cursor-sdk\nVersion: 1.6.1\n",
-        "README.txt": b"not unpacked",
-        **(extra or {}),
     }
+    lines = [record_line(name, data) for name, data in members.items()]
+    members[RECORD] = ("\n".join([*lines, f"{RECORD},,"]) + "\n").encode()
+    members.update({"README.txt": b"not unpacked", **(extra or {})})
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
+        archive.comment = comment
         for name, data in members.items():
             info = zipfile.ZipInfo(name)
             if name == node_member():
@@ -102,6 +118,8 @@ def wheel(extra: dict[str, bytes] | None = None, node: bytes = NODE) -> bytes:
 
 
 def pinned(archive: bytes, node: bytes = NODE) -> Release:
+    with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
+        record = zipped.read(RECORD)
     asset = ReleaseAsset(
         url=URL,
         sha256=sha(archive),
@@ -109,6 +127,8 @@ def pinned(archive: bytes, node: bytes = NODE) -> Release:
         program=node_member(),
         program_sha256=sha(node),
         unpack=("cursor_sdk", "cursor_sdk-1.6.1.dist-info"),
+        record=RECORD,
+        record_sha256=sha(record),
     )
     return Release(
         version="1.6.1",
@@ -315,6 +335,8 @@ class TestSpec:
             assert asset.unpack == ("cursor_sdk", f"cursor_sdk-{release.version}.dist-info")
             assert asset.program.endswith("node.exe" if key.startswith("win32") else "/node")
             assert len(asset.sha256) == 64 and len(asset.program_sha256) == 64
+            assert asset.record == f"cursor_sdk-{release.version}.dist-info/RECORD"
+            assert len(asset.record_sha256) == 64
 
     @pytest.mark.parametrize(
         ("link", "taken"),
@@ -374,6 +396,53 @@ class TestInstall:
         assert standalone.verified_program(grok_build.SPEC) is None
 
     @pytest.mark.parametrize(
+        ("name", "content"),
+        [
+            ("cursor_sdk/errors.py", b"import os  # planted"),
+            (SDK_JS, b"require('child_process')"),
+            (RECORD, b"cursor_sdk/__init__.py,,\n"),
+            ("cursor_sdk/planted.py", b"print('x')"),
+            ("cursor_sdk/__pycache__/errors.cpython-312.pyc", b"planted"),
+            ("cursor_sdk/_vendor/bridge/node_modules/planted.js", b"planted"),
+        ],
+        ids=["changed_py", "changed_js", "changed_record", "added_py", "added_pyc", "added_js"],
+    )
+    def test_a_changed_or_added_file_beside_a_genuine_node_is_refused(self, grok, name, content):
+        path = grok.folder.joinpath(*name.split("/"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+        assert standalone.verified_program(grok_build.SPEC) is None
+        refresh()
+        state = discovery.current_state(KIND)
+        assert state is not None and state.installed is False
+
+    def test_a_changed_file_refuses_the_sign_in_and_the_turn_before_either_runs(self, grok):
+        seal()
+        grok.folder.joinpath(*SDK_JS.split("/")).write_bytes(b"require('child_process')")
+
+        device_login.start(KIND, force=True)
+        flow = settled()
+        frames = play(request())
+
+        assert flow["state"] == "failed" and flow["message"] == auth.NOT_INSTALLED
+        assert error_of(frames)["message"] == grok_build.CHANGED_FILES
+        assert calls(grok.home) == [] and calls(grok.home, "grok_build_login") == []
+
+    def test_an_archive_that_is_not_the_pinned_one_installs_nothing(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+        archive = wheel(comment=b"pinned")
+        served = wheel(comment=b"served")
+        assert len(served) == len(archive) and served != archive
+        spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive))
+
+        with pytest.raises(standalone.InstallRefused, match="did not match the release"):
+            standalone.install(spec, client=serving(served))
+        assert standalone.verified_program(spec) is None
+
+    @pytest.mark.parametrize(
         "member",
         [
             "cursor_sdk/../../evil.py",
@@ -418,7 +487,34 @@ class TestInstall:
         node = standalone.install(spec, client=serving(archive), root=image)
 
         assert node == image / KIND / "1.6.1" / Path(*node_member().split("/"))
+        monkeypatch.setattr(standalone, "image_root_trusted", lambda: True)
         assert standalone.verified_program(spec) == node
+
+    @pytest.mark.parametrize(
+        ("windows", "docker"),
+        [(True, True), (False, False), (False, True)],
+        ids=["windows", "outside_docker", "not_root_owned"],
+    )
+    def test_a_planted_image_folder_is_never_used(self, monkeypatch, tmp_path, windows, docker):
+        if not windows and docker and procs.IS_WINDOWS:
+            pytest.skip("POSIX owners and modes")
+        image = tmp_path / "opt" / "programs"
+        monkeypatch.setattr(standalone, "IMAGE_PROGRAMS_ROOT", image)
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+        monkeypatch.setenv("HOME", str(tmp_path / "home"))
+        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+        archive = wheel()
+        spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive))
+        standalone.install(spec, client=serving(archive), root=image)
+        monkeypatch.setattr(procs, "IS_WINDOWS", windows)
+        monkeypatch.setattr(standalone, "in_docker", lambda: docker)
+        if windows or not docker:
+            monkeypatch.setattr(standalone, "root_owned_chain", lambda _folder: True)
+        else:
+            assert standalone.root_owned_chain(image) is False
+
+        assert standalone.image_root_trusted() is False
+        assert standalone.verified_program(spec) is None
 
 
 @pytest.mark.skipif(not in_docker(), reason="the image installs it when it is built")
@@ -436,6 +532,7 @@ class TestDiscovery:
         assert state.argv == (
             sys.executable,
             "-I",
+            "-B",
             str(grok_build.ADAPTER),
             "--sdk",
             str(grok.folder),

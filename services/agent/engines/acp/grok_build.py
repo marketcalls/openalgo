@@ -74,6 +74,10 @@ class _BrowserSignIn:
 
 TITLE = "Grok Build SDK"
 ACCOUNT = "Grok Build"
+CHANGED_FILES = (
+    f"{TITLE}'s files are not the ones OpenAlgo installed, so it was not started. "
+    "Install it again in Agent settings, Engines."
+)
 KIND = "grok_build"
 VERSION = "1.6.1"
 ADAPTER = Path(__file__).resolve().with_name("grok_build_agent.py")
@@ -92,6 +96,7 @@ _DIST_INFO = re.compile(r"cursor_sdk-(?P<version>\d+\.\d+\.\d+[0-9A-Za-z.+-]*)\.
 
 _WHEEL = "https://files.pythonhosted.org/packages/"
 _UNPACK = ("cursor_sdk", f"cursor_sdk-{VERSION}.dist-info")
+_RECORD = f"cursor_sdk-{VERSION}.dist-info/RECORD"
 _NODE = "cursor_sdk/_vendor/bridge/bin/node"
 
 # cursor-sdk 1.6.1 as PyPI lists it (uploaded 2026-12-18); each node's sha256
@@ -109,6 +114,8 @@ RELEASE = Release(
             program=f"{_NODE}.exe",
             program_sha256="48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e",
             unpack=_UNPACK,
+            record=_RECORD,
+            record_sha256="acf2a7da1b2e2b254e3a7929c915a90020f520fbfcdf137ed0be05eaaeb955ea",
         ),
         "darwin-arm64": ReleaseAsset(
             url=_WHEEL
@@ -119,6 +126,8 @@ RELEASE = Release(
             program=_NODE,
             program_sha256="83f766c7d54f39f0f8f99bf6ae4364c1db505399c2fb270155d3d975d2789c37",
             unpack=_UNPACK,
+            record=_RECORD,
+            record_sha256="ee77276bd28df6a962ef9a9166130180b8832924af201530258185c5600f0758",
         ),
         "darwin-x64": ReleaseAsset(
             url=_WHEEL
@@ -129,6 +138,8 @@ RELEASE = Release(
             program=_NODE,
             program_sha256="2e7ddcf69ddc3c213d7bf1e9d01cfa979e8b2d55473968f74c3f2f8d7de987b1",
             unpack=_UNPACK,
+            record=_RECORD,
+            record_sha256="d9dedcb7be7a033396a2f09ae6884ab986f33ae933c54a73d2074ece17683fe1",
         ),
         "linux-x64": ReleaseAsset(
             url=_WHEEL
@@ -139,6 +150,8 @@ RELEASE = Release(
             program=_NODE,
             program_sha256="33a44002e9325102d5c6b62ded489d780fa5de598991538bc3c83187718ce48f",
             unpack=_UNPACK,
+            record=_RECORD,
+            record_sha256="925e72f3b16b806d59b3bf19b12749023d860c9f698085fb544c687b7816e05a",
         ),
         "linux-arm64": ReleaseAsset(
             url=_WHEEL
@@ -149,6 +162,8 @@ RELEASE = Release(
             program=_NODE,
             program_sha256="b8f5804352b9aa4f85b08680b5f0f9d98b3fa1f8962ba6666b81bc9d4e1bc04d",
             unpack=_UNPACK,
+            record=_RECORD,
+            record_sha256="2a94a55b935782d5a52e19d8ebd44ed3393935ef8f7e2e93e4f1d0f2ddbc93d1",
         ),
     },
 )
@@ -173,8 +188,18 @@ def sdk_version(folder: Path) -> str | None:
 
 
 def adapter_argv(folder: Path) -> tuple[str, ...]:
-    """The turn's program: OpenAlgo's Python, isolated, running the adapter on the SDK."""
-    return (sys.executable, "-I", str(ADAPTER), "--sdk", str(folder))
+    """The turn's program: OpenAlgo's Python, isolated and writing no bytecode
+    into the package, running the adapter on the SDK."""
+    return (sys.executable, "-I", "-B", str(ADAPTER), "--sdk", str(folder))
+
+
+def turn_refusal(argv: tuple[str, ...]) -> str | None:
+    """Why a turn must not start: the package ``argv`` runs is no longer the
+    pinned one, checked file by file before anything of it runs. Real threads only."""
+    node = standalone.verified_program(SPEC)
+    if node is None or argv[-2:] != ("--sdk", str(sdk_folder(node))):
+        return CHANGED_FILES
+    return None
 
 
 def sign_in_status() -> SignInStatus:
@@ -361,6 +386,11 @@ SPEC = EngineSpec(
     private_home=True,
     private_home_kept=True,
     private_home_per_instance=True,
-    hooks={"probe": probe, "launched_files": launched_files, "models": list_models},
+    hooks={
+        "probe": probe,
+        "launched_files": launched_files,
+        "models": list_models,
+        "turn_refusal": turn_refusal,
+    },
     release=RELEASE,
 )
