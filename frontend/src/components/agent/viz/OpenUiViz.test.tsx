@@ -1371,6 +1371,39 @@ describe('a view that fails to draw', () => {
     quiet.mockRestore()
   })
 
+  it('keeps saying so when the renderer checks the view again and the part is still missing', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(agentViewLibrary.components.Chart, 'component').mockImplementation(() => {
+      throw new Error('bad rows')
+    })
+    answer({ funds: () => ({ availablecash: 5 }) })
+    const { container } = view(
+      [
+        'root = Col([Card([Title("Funds", "md"), cash, c])])',
+        'f = Query("funds", {}, {})',
+        'cash = Text(@Format(f.availablecash, "number", 2))',
+        'c = Chart("line", [{t: "a", v: 1}, {t: "b", v: 2}], "t", ["v"])',
+      ].join('\n')
+    )
+
+    expect(await screen.findByText('5.00')).toBeInTheDocument()
+    await act(async () => {})
+    expect(container).toHaveTextContent('Part of this view could not be drawn')
+    quiet.mockRestore()
+  })
+
+  it.each([
+    ['an argument past the last one', 'root = Col([t, b])\nt = Text("Gold.")\nb = Badge("Open", "success", "check", "extra")'],
+    ['a program with no root line, drawn from its first view', 'main = Col([Text("Gold.")])'],
+    ['an optional argument it drops', 'root = Col([t, c])\nt = Text("Gold.")\nc = Chart("bar", [{k: "a", v: 1}], "k", ["v"], null, "yes")'],
+  ])('adds no note for %s, which still draws', async (_case, markup) => {
+    const { container } = render(<OpenUiViz markup={markup} />)
+
+    expect(screen.getByText('Gold.')).toBeInTheDocument()
+    await act(async () => {})
+    expect(container).not.toHaveTextContent('Part of this view could not be drawn')
+  })
+
   it('adds no such note to a view that drew whole', async () => {
     const { container } = render(<OpenUiViz markup={FINISHED} />)
 

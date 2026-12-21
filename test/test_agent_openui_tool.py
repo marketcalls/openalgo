@@ -536,7 +536,14 @@ class TestAViewsArgumentsMatchTheLibrary:
     def test_more_arguments_than_the_component_takes_are_refused(self):
         said = self._refusal('root = Col([b])\nb = Badge("Open", "success", "check", "extra")')
 
-        assert "Badge takes 3 arguments" in said and "4" in said
+        assert "Badge in statement b takes 3 arguments" in said and "4" in said
+
+    def test_a_refusal_names_the_statement_even_one_root_does_not_show(self):
+        said = self._refusal(
+            f'root = Col([t])\nt = Text("Gold")\nspare = Chart("doughnut", {ROWS}, "k", ["v"])'
+        )
+
+        assert "Chart in statement spare sets type" in said
 
     def test_a_value_that_is_not_text_where_the_library_lists_words_is_refused(self):
         said = self._refusal('root = Col([t])\nt = Title("Funds", 2)')
