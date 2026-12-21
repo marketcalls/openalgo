@@ -650,6 +650,7 @@ def granted(
     if trades_alone or not context.user_id or not _offers_commands(context.surface):
         return replace(context, commands=None)
     level: str | None = None
+    approval: str | None = None
     if context.conversation_id is not None and str(context.conversation_id).isdigit():
         try:
             found = agent_commands_db.chat_level(int(context.conversation_id), context.user_id)
@@ -658,11 +659,17 @@ def granted(
             return replace(context, commands=None)
         if found is None:
             return replace(context, commands=None)
-        level = found.level
+        level, approval = found.level, found.approval
     try:
         stored = agent_commands_db.stored_commands(bot_id, context.user_id)
     except agent_commands_db.BotNotFound:
         return replace(context, commands=None)
+    context = replace(
+        context,
+        approval_level=approval_levels.resolve(
+            stored.approval, stored.level, approval, level
+        ).level,
+    )
     if not stored.on:
         off = context.switches_off | {Switch.BOT_COMMANDS.value}
         return replace(context, commands=None, switches_off=off)

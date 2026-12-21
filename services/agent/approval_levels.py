@@ -394,12 +394,14 @@ def for_api_run(toolkits: list[Any], context: Any) -> list[Any]:
     save it lets run is named on its toolkit under :data:`LEVEL_APPROVED`, and
     :func:`level_guard` reads the level again before it runs.
     """
-    levels = current(
-        str(getattr(context, "user_id", "") or ""),
-        getattr(context, "bot_id", None),
-        getattr(context, "conversation_id", None),
-    )
-    if levels.level != FULL:
+    level = getattr(context, "approval_level", None)
+    if level is None:
+        level = current(
+            str(getattr(context, "user_id", "") or ""),
+            getattr(context, "bot_id", None),
+            getattr(context, "conversation_id", None),
+        ).level
+    if level != FULL:
         return toolkits
     approvable = level_approvable()
     for toolkit in toolkits:

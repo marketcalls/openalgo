@@ -163,6 +163,13 @@
       "reason": "Table, column name and definition come from the module's COLUMNS constant (tables ag_bot, ag_builtin_bot and ag_conversation, columns commands_on, command_level and command_folder with fixed DDL); a migration reads no request."
     },
     {
+      "file": "upgrade/migrate_agent_approval_levels.py",
+      "function": "apply",
+      "sink": "sqlalchemy.text",
+      "count": 1,
+      "reason": "Table, column name and definition come from the module's COLUMNS constant (tables ag_bot, ag_builtin_bot and ag_conversation, column approval_level, VARCHAR(8)); a migration reads no request."
+    },
+    {
       "file": "upgrade/migrate_agent_needs_you.py",
       "function": "_count",
       "sink": "sqlalchemy.text",

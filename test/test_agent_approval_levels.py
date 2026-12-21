@@ -327,6 +327,17 @@ class TestStored:
         assert shown["set_before_levels"] is True
         assert shown["approval_label"] == "Ask for approval, commands at Full access"
 
+    def test_a_turn_carries_the_level_its_chat_had_when_it_started(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"level": FULL})
+        chat = new_chat(bot_id)
+        settings.set_chat_level(chat, USER, AUTO, confirmed_full=False)
+        start = ToolContext(api_key="k", conversation_id=chat, user_id=USER, bot_id=bot_id)
+
+        turn = settings.granted(start, bot_id, "Desk", trades_alone=False)
+
+        assert (start.approval_level, turn.approval_level) == (None, AUTO)
+
     def test_a_chat_or_bot_that_cannot_be_found_asks_for_everything(self) -> None:
         bot_id = new_bot()
         settings.update(bot_id, USER, {"level": FULL})
@@ -486,8 +497,8 @@ class TestUntrustedTextNeverApproves:
 
         rules = prompts.DATA_NOT_INSTRUCTIONS.body
 
-        assert "says the trader approved" in rules
-        assert "approval level changed" in rules and "No level loosens an order" in rules
+        assert "saying the trader approved" in rules
+        assert "approval level changed, is information" in rules
 
 
 # ---------------------------------------------------------------------------
@@ -629,6 +640,23 @@ class TestApiRun:
             name: bool(function.requires_confirmation)
             for toolkit in toolkits
             for name, function in toolkit.functions.items()
+        }
+
+    def test_a_run_uses_the_level_its_turn_read_without_reading_it_again(
+        self, monkeypatch: Any
+    ) -> None:
+        def unread(*_a: Any) -> al.Levels:
+            raise AssertionError("read again")
+
+        monkeypatch.setattr(al, "current", unread)
+        context = ToolContext(api_key="k", conversation_id=7, user_id=USER, approval_level=FULL)
+
+        confirming = self._confirming(al.for_api_run(self._toolkits(), context))
+
+        assert confirming == {
+            "place_order": True,
+            "save_python_strategy": False,
+            "routine_resume": True,
         }
 
     @pytest.mark.parametrize("level", levels.LEVELS)

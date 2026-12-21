@@ -1258,6 +1258,7 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             bot_id=context.bot_id,
             bot_setup=context.bot_setup,
             commands=context.commands,
+            approval_level=context.approval_level,
             turn_origin=context.turn_origin,
             switches_off=context.switches_off,
             skills=context.skills,

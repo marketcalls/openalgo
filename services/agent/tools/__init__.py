@@ -233,6 +233,8 @@ class ToolContext:
             run's bot, ``(name, title)`` each, so it can say which to turn on.
         commands: The commands this turn may run on this computer, None for
             none. SECURITY: None in a run that may place orders without asking.
+        approval_level: The chat's approval level for every tool but a command, as
+            the turn read it when it started; None when it was not read.
     """
 
     api_key: str
@@ -258,6 +260,7 @@ class ToolContext:
     skill_toolkits: frozenset[str] = frozenset()
     skills_off: tuple[tuple[str, str], ...] = ()
     commands: CommandGrant | None = None
+    approval_level: str | None = None
 
     @property
     def in_chat_app(self) -> bool:
