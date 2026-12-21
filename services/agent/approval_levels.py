@@ -13,13 +13,14 @@ read                      runs                  runs                   runs
 the bot's own settings    runs, in its history  runs, in its history   runs, in its history
 write (a save, a          a card                a card                 runs, approved by
 routine's code or                                                      the level
-delete, a connector
-tool OpenAlgo's review
-marks as changing
-something)
-connector, trader's own   Allow runs, Ask       as Ask                 as Ask
-setting                   first asks, Blocked
-                          is never offered
+delete)
+connector                 Allow runs, Ask       as Ask                 as Ask
+                          first asks, Blocked
+                          is never offered; a
+                          tool OpenAlgo's
+                          review marks as
+                          changing something
+                          asks
 command                   a card; a saved       the engine's own       runs
                           command runs          reviewer where it
                                                 has one, else a card
@@ -41,9 +42,8 @@ everything but its commands asks as it did then (:data:`ASK`), and its commands
 keep the level they had (:func:`resolve`).
 
 Every decision reads the level when it is made (:func:`current`), so a level
-changed while the bot works applies to its next call: an API model's commands,
-saves and connector calls, and every call an engine sends through OpenAlgo's
-bridge. An engine's own permission mode is set when its turn starts; a request
+changed while the bot works applies to its next call: an API model's commands
+and saves, and every call an engine sends through OpenAlgo's bridge. An engine's own permission mode is set when its turn starts; a request
 it still sends is answered at the new level, and the mode itself follows from
 its next turn.
 """
@@ -70,21 +70,22 @@ LABELS: Mapping[str, str] = {
 HINTS: Mapping[str, str] = {
     ASK: (
         "Asks you before anything that changes something: a save, a connector tool that "
-        "changes something, a command. A command you saved with Always allow runs without "
-        "asking."
+        "changes something, a command. Reads run. A command you saved with Always allow "
+        "runs without asking."
     ),
     AUTO: (
         "Claude Code and Codex let their own reviewer approve routine commands and ask you "
         "about the rest. Everything else asks you as with Ask for approval."
     ),
     FULL: (
-        "Runs saves, connector tools and commands without asking you. Orders still follow "
-        "their own rules: the bot's switch to place orders and your approval of each one."
+        "Runs saves, routine code and commands without asking you. A connector tool that "
+        "changes something still asks, and orders keep their own rules."
     ),
 }
 ORDERS_KEPT = (
-    "No level places an order on its own: an order asks you at every level, unless a routine "
-    "you set to trade on its own places it."
+    "Orders keep their own approval at every level: the bot's switch to place orders, the "
+    "order checks and your approval of each one, unless a routine you set to trade on its own "
+    "places it."
 )
 APPROVED_BY_LEVEL = "Approved by the chat's Full access level."
 
