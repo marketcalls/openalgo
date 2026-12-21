@@ -84,7 +84,7 @@ Links:
 | Git | any recent | https://git-scm.com/downloads |
 | Python | 3.12 or newer | `uv` can install it for you, so this is optional |
 | uv | latest | `pip install uv`, or the standalone installer from https://docs.astral.sh/uv/ |
-| Node.js | 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ | **Only needed if you work on the React frontend.** See section 5. |
+| Node.js | 22.24.0+ (22.x), 24.24.0+ (24.x), or 26.15.1+ | **Only needed if you work on the React frontend.** See section 5. |
 | Disk space | about 3 GB local, about 10 GB for the Docker route | `.git` is roughly 250 MB, `.venv` roughly 650 MB, `node_modules` roughly 700 MB |
 | RAM | 4 GB minimum, 8 GB comfortable | |
 | OS | Windows 10/11, macOS 11+, or Ubuntu 20.04+ | All three are supported and used by maintainers |
