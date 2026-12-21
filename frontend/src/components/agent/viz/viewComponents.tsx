@@ -114,7 +114,7 @@ export function drawnQueries(sources: DataSources | null): string[] {
   return Object.keys(sources.queries).filter((id) => used.has(id))
 }
 
-export const PART_UNDRAWN = 'Part of this view could not be drawn. Ask again to redraw it.'
+const PART_UNDRAWN = 'Part of this view could not be drawn. Ask again to redraw it.'
 export const TYPED_BY_ASSISTANT = 'Numbers typed by the assistant'
 export const FROM_THE_WEB = 'From the web'
 
