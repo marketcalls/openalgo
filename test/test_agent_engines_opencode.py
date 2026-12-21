@@ -18,6 +18,7 @@ import shutil
 import stat
 import sys
 import threading
+import time
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -3275,10 +3276,21 @@ def runs_of(home: Path, argv: list[str]) -> list[dict[str, Any]]:
     return [call for call in calls(home, "opencode") if call["argv"] == argv]
 
 
+QUICK_SETTLE_S = 0.5
+# Before Python 3.13, time.time() on Windows ticks every 15.6 ms.
+CLOCK_TICK_S = 0.016
+
+
+def sessions_opened_at(home: Path) -> list[float]:
+    """When the fake OpenCode opened each session of a refetch, as wall-clock seconds."""
+    path = home / ".oa-fake" / "opencode-sessions-opened.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    return [float(json.loads(line)["at"]) for line in lines if line]
+
+
 @pytest.fixture
 def quick_settle(monkeypatch):
-    """OpenCode 2's refetch settles for half a second, past the fake's 0.2."""
-    refresh = dataclasses.replace(opencode.CATALOG_REFRESH_2, settle_s=0.5)
+    refresh = dataclasses.replace(opencode.CATALOG_REFRESH_2, settle_s=QUICK_SETTLE_S)
     models = dataclasses.replace(opencode.SPEC_2.models, refresh=refresh)
     monkeypatch.setattr(opencode, "SPEC_2", dataclasses.replace(opencode.SPEC_2, models=models))
 
@@ -3297,10 +3309,13 @@ class TestModelCatalog:
         second_release(engines.home, models=[ZEN_FREE], fetched_models=FETCHED)
         before = len(runs_of(engines.home, ["acp"]))
         opened = len([m for m in sent_to_opencode(engines.home) if m["method"] == "session/new"])
+        asked_at = time.time()
 
         refetched()
 
         assert listed_ids(client) == FETCHED
+        _first, second = sessions_opened_at(engines.home)
+        assert second - asked_at >= QUICK_SETTLE_S - CLOCK_TICK_S
         (refetch,) = runs_of(engines.home, ["acp"])[before:]
         assert CACHE_ONLY not in refetch["env_names"]
         sent = sent_to_opencode(engines.home)
@@ -3312,7 +3327,7 @@ class TestModelCatalog:
     def test_a_refetch_that_fetched_nothing_keeps_the_first_sessions_models(
         self, client, engines, quick_settle
     ):
-        second_release(engines.home, models=[ZEN_FREE, GO], fetched_models=[], fetch_s=60)
+        second_release(engines.home, models=[ZEN_FREE, GO], fetched_models=[])
 
         refetched()
 
