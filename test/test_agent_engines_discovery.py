@@ -1068,7 +1068,8 @@ def test_a_copy_this_account_cannot_write_is_updated_by_a_per_user_install():
 
 WINDOWS_GROK = (
     "OpenAlgo does not support Grok Build on Windows yet. "
-    "On this system OpenAlgo offers Claude Code, Codex, OpenCode and Antigravity."
+    "On this system OpenAlgo offers Claude Code, Codex, OpenCode, Antigravity"
+    " and Grok Build SDK."
 )
 
 
