@@ -805,6 +805,15 @@ TOOLKITS: list[ToolkitSpec] = [
         description="Watch a price and come back to a chat when it gets there.",
     ),
     ToolkitSpec(
+        key="usage",
+        engines=True,
+        module="services.agent.tools.usage",
+        attr="UsageToolkit",
+        surfaces=CHAT_SURFACES,
+        order=79,
+        description="Read the agent's weekly usage report: tokens and spend by source and bot.",
+    ),
+    ToolkitSpec(
         key="websearch",
         engines=True,
         module="services.agent.tools.websearch",
