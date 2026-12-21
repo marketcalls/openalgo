@@ -22,7 +22,9 @@ fix, live in [docs/releases](releases/).
   package is proprietary, so it is never in this repository; the Docker
   image installs it when it is built. Every file of the package is checked
   again before each sign-in and each turn. If 1.6.1 leaves PyPI, a new
-  install fails while existing installs and the image keep working.
+  install fails while existing installs and images already built keep
+  working; a new `docker build` of this release then fails at its install
+  step.
 - **Sign in from the browser.** OpenAlgo shows Grok Build's sign-in link;
   signing in makes a key named OpenAlgo, sealed in the Agent's vault. **The
   key lasts 90 days: sign in again when the row asks** (from 7 days before

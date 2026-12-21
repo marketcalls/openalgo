@@ -784,6 +784,21 @@ class TestTurns:
         assert not [line for _name, line in raw_logs if KEY in line]
         assert KEY not in json.dumps(frames)
 
+    def test_a_vault_that_does_not_answer_refuses_the_turn_with_its_sentence(
+        self, grok, monkeypatch
+    ):
+        seal()
+
+        def times_out() -> None:
+            raise TimeoutError("the hub did not answer")
+
+        monkeypatch.setattr(auth, "held", times_out)
+
+        assert grok_build.secrets() == ()
+        error = error_of(play(request()))
+        assert error["kind"] == "signed_out" and error["message"] == auth.SIGNED_OUT
+        assert "create" not in ops(grok.home)
+
     def test_the_adapter_hands_the_key_to_the_sdk_and_writes_it_nowhere(self, grok):
         work = grok.root / "adapter cwd"
         work.mkdir()

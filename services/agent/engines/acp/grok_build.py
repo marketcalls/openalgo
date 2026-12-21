@@ -41,6 +41,7 @@ from services.agent.engines.spec import (
 )
 from services.agent.engines.status import SignInStatus
 from services.agent.frames import ErrorKind
+from utils.logging import get_logger
 
 
 def _auth() -> Any:
@@ -71,6 +72,8 @@ class _BrowserSignIn:
     def sign_out(self, kind: str) -> object:
         return _auth().sign_out(kind)
 
+
+logger = get_logger(__name__)
 
 TITLE = "Grok Build SDK"
 ACCOUNT = "Grok Build"
@@ -294,11 +297,27 @@ def launched_files(files: list[str]) -> list[str]:
     ]
 
 
+def _vault_key() -> Any:
+    """The key the vault holds, None when it holds none or did not answer.
+
+    Raises:
+        grok_build_auth.Unreadable: the row is there but does not open here.
+    """
+    auth = _auth()
+    try:
+        return auth.held()
+    except auth.Unreadable:
+        raise
+    except Exception:
+        logger.exception("The vault did not give the Grok Build SDK key for a turn")
+        return None
+
+
 def authenticate() -> Authentication:
     """The vault's key for this turn's ``authenticate``. Real threads only."""
     auth = _auth()
     try:
-        held = auth.held()
+        held = _vault_key()
     except auth.Unreadable as exc:
         return Authentication(refusal=(ErrorKind.SIGNED_OUT, exc.sentence))
     if held is None:
@@ -310,7 +329,7 @@ def secrets() -> tuple[str, ...]:
     """The sealed key, which a turn's stderr log must never hold."""
     auth = _auth()
     try:
-        held = auth.held()
+        held = _vault_key()
     except auth.Unreadable:
         return ()
     return (held.key,) if held is not None else ()
@@ -338,7 +357,7 @@ def _note_plan(plan: str) -> None:
     """What a turn learned of the sealed key's account, held as its answer."""
     auth = _auth()
     try:
-        held = auth.held()
+        held = _vault_key()
     except auth.Unreadable:
         return
     if held is not None:

@@ -112,8 +112,10 @@ Cursor removes that version from PyPI:
 
 - a new install fails, saying the download failed (usually with HTTP 404);
   nothing is half installed, and nothing else in OpenAlgo changes;
-- an install that is already on your machine keeps working, as does the
-  Docker image, which has the package already;
+- an install that is already on your machine keeps working, as does a
+  Docker image already built, which has the package already;
+- a new `docker build` of this release fails at the step that installs the
+  package, because the image downloads it from PyPI as it is built;
 - a later OpenAlgo release that pins a new version installs that one instead.
 
 OpenAlgo never falls back to another version or another source.
