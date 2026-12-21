@@ -12,9 +12,20 @@ and each had the same three defects, fixed here once:
 """
 
 import math
+from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
 from utils.position_read import broker_display_name
+
+
+_XTS_SEGMENT_BY_EXCHANGE = {
+    "NSE": "NSECM",
+    "BSE": "BSECM",
+    "NFO": "NSEFO",
+    "BFO": "BSEFO",
+    "MCX": "MCXFO",
+    "CDS": "NSECD",
+}
 
 
 def exact_order_id(value):
@@ -101,3 +112,42 @@ def position_rows(position_data, broker):
         f"{name} did not return your positions.{detail} "
         f"Refresh in a moment, and log in to {name} again if it keeps happening."
     )
+
+
+def open_position_quantity(
+    position_data: object,
+    token: object,
+    broker_symbol: object,
+    exchange: str,
+    product_type: str,
+) -> str:
+    """Return one position's net quantity from a successful XTS position book."""
+    if not isinstance(position_data, Mapping) or position_data.get("type") != "success":
+        return "0"
+
+    result = position_data.get("result")
+    if isinstance(result, Mapping):
+        raw_positions = result.get("positionList")
+        positions = raw_positions if isinstance(raw_positions, list) else []
+    elif isinstance(result, list):
+        positions = result
+    else:
+        positions = []
+
+    xts_exchange = _XTS_SEGMENT_BY_EXCHANGE.get(exchange, exchange)
+    for position in positions:
+        if not isinstance(position, Mapping):
+            continue
+        position_token = position.get("ExchangeInstrumentID", position.get("ExchangeInstrumentId"))
+        if position_token not in (None, "") and token:
+            same_instrument = str(position_token) == str(token)
+        else:
+            same_instrument = position.get("TradingSymbol") == broker_symbol
+        if (
+            same_instrument
+            and position.get("ExchangeSegment") == xts_exchange
+            and position.get("ProductType") == product_type
+        ):
+            return str(position.get("Quantity", 0))
+
+    return "0"

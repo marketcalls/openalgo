@@ -19,7 +19,7 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
-from utils.xts_order_data import exact_order_id
+from utils.xts_order_data import exact_order_id, open_position_quantity
 
 logger = get_logger(__name__)
 
@@ -122,16 +122,6 @@ def _invalidate_position_cache(auth):
 
 
 
-# OpenAlgo exchange -> XTS ExchangeSegment, as the position book reports it.
-_XTS_SEGMENT = {
-    "NSE": "NSECM",
-    "BSE": "BSECM",
-    "NFO": "NSEFO",
-    "BFO": "BSEFO",
-    "MCX": "MCXFO",
-    "CDS": "NSECD",
-}
-
 # XTS treats New, Replaced and PartiallyFilled as open; the Pending states are
 # still working at the exchange (Order Status enum in the XTS v2 docs).
 # PendingCancel is left out: a cancel is already on its way.
@@ -159,48 +149,10 @@ def _xts_message(data, fallback):
 
 
 def get_open_position(tradingsymbol, exchange, producttype, auth):
-    """Net quantity of one position, as text ("0" when none is held).
-
-    XTS answers {"type": "success", "result": {"positionList": [...]}} with
-    rows keyed TradingSymbol, ExchangeSegment, ExchangeInstrumentId and
-    ProductType. XTS names an F&O position its own way ("NIFTY 27OCT2026 CE
-    22400"), not as the contract list does, so a row is matched by instrument
-    and falls back to the name only when it carries no instrument id.
-    """
     token = get_token(tradingsymbol, exchange)
     br_symbol = get_br_symbol(tradingsymbol, exchange)
-    xts_exchange = _XTS_SEGMENT.get(exchange, exchange)
     positions_data = _get_cached_positions(auth)
-
-    net_qty = "0"
-    if not _position_book_ok(positions_data):
-        return net_qty
-
-    result = positions_data.get("result")
-    if isinstance(result, dict):
-        position_list = result.get("positionList") or []
-    elif isinstance(result, list):
-        position_list = result
-    else:
-        position_list = []
-
-    for position in position_list:
-        if not isinstance(position, dict):
-            continue
-        pos_token = position.get("ExchangeInstrumentID", position.get("ExchangeInstrumentId"))
-        if pos_token not in (None, "") and token:
-            same_instrument = str(pos_token) == str(token)
-        else:
-            same_instrument = position.get("TradingSymbol") == br_symbol
-        if (
-            same_instrument
-            and position.get("ExchangeSegment") == xts_exchange
-            and position.get("ProductType") == producttype
-        ):
-            net_qty = str(position.get("Quantity", 0))
-            break
-
-    return net_qty
+    return open_position_quantity(positions_data, token, br_symbol, exchange, producttype)
 
 
 def place_order_api(data, auth):
