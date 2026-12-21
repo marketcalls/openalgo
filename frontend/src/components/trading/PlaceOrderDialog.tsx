@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/select'
 import { useLiveQuote } from '@/hooks/useLiveQuote'
 import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
+import { parsePositiveIntInput } from '@/lib/quantityInput'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { currencySign } from '@/lib/trading/quoteCurrency'
 import { cn } from '@/lib/utils'
@@ -352,6 +353,7 @@ export function PlaceOrderDialog({
   const [isDepthExpanded, setIsDepthExpanded] = useState(false)
   const [quantityMode, setQuantityMode] = useState<'lots' | 'shares'>('lots')
   const [lotMultiplier, setLotMultiplier] = useState(1)
+  const [quantityDraft, setQuantityDraft] = useState<string | null>(null)
 
   // Equity trades on either cash exchange. The caller supplies the starting
   // exchange; for NSE/BSE the user may switch, since the same scrip is listed
@@ -430,6 +432,7 @@ export function PlaceOrderDialog({
       // for however many lots its pane asked for, and a box reading 1 over
       // an order of 150 is the mistake the ticket exists to prevent.
       setLotMultiplier(lotsFor(initialQuantity, lotSize))
+      setQuantityDraft(null)
       setFormExchange(exchange)
     }
   }
@@ -486,6 +489,7 @@ export function PlaceOrderDialog({
 
   // Submit order
   const handleSubmit = async () => {
+    setQuantityDraft(null)
     if (!isValid()) {
       showToast.error('Please fill all required fields')
       return
@@ -557,17 +561,19 @@ export function PlaceOrderDialog({
   }
 
   // Quantity change handler
-  const handleQuantityChange = (value: string) => {
-    const num = parseInt(value, 10) || 0
+  const handleQuantityChange = (raw: string) => {
+    const { value, draft } = parsePositiveIntInput(raw)
     if (quantityMode === 'lots') {
       // In lots mode, multiply by lot size
-      setFormQuantity(num * lotSize)
-      setLotMultiplier(num)
+      setFormQuantity(value * lotSize)
+      setLotMultiplier(value)
+      setQuantityDraft(draft)
     } else {
       // In shares mode, ensure it's a multiple of lot size
-      const roundedQty = Math.max(lotSize, Math.round(num / lotSize) * lotSize)
+      const roundedQty = Math.max(lotSize, Math.round(value / lotSize) * lotSize)
       setFormQuantity(roundedQty)
       setLotMultiplier(roundedQty / lotSize)
+      setQuantityDraft(raw === String(roundedQty) ? null : raw)
     }
   }
 
@@ -615,7 +621,10 @@ export function PlaceOrderDialog({
     <button
       type="button"
       aria-pressed={quantityMode === mode}
-      onClick={() => setQuantityMode(mode)}
+      onClick={() => {
+        setQuantityDraft(null)
+        setQuantityMode(mode)
+      }}
       className={cn(
         'relative inline-flex items-center rounded-sm border px-[7px] text-xs font-medium transition-colors duration-120 motion-reduce:transition-none',
         // A finger needs 44: the half draws 28 on a phone, at least 44 wide,
@@ -792,8 +801,10 @@ export function PlaceOrderDialog({
                   <Input
                     id={ids.quantity}
                     type="number"
-                    value={displayQuantity}
+                    inputMode="numeric"
+                    value={quantityDraft ?? String(displayQuantity)}
                     onChange={(e) => handleQuantityChange(e.target.value)}
+                    onBlur={() => setQuantityDraft(null)}
                     min={1}
                     aria-describedby={unit ? ids.unit : undefined}
                     className={cn(CONTROL_HEIGHT, 'text-right font-mono')}

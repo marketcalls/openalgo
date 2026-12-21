@@ -36,6 +36,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
+import { parsePositiveIntInput } from '@/lib/quantityInput'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
@@ -231,10 +232,12 @@ export default function Scalping() {
   const [searchQuery, setSearchQuery] = useState('')
   const [instrument, setInstrument] = useState<SearchInstrument | null>(null)
   const [equityShares, setEquityShares] = useState(1)
+  const [equitySharesDraft, setEquitySharesDraft] = useState<string | null>(null)
 
   // Order-entry controls. The One-Click arm state is captured/persisted across reloads.
   const [armed, setArmed] = useState<boolean>(loadArmed)
   const [lots, setLots] = useState(1)
+  const [lotsDraft, setLotsDraft] = useState<string | null>(null)
   const [product, setProduct] = useState<ScalpingProduct>('NRML')
   const [lastLatencyMs, setLastLatencyMs] = useState<number | null>(null)
 
@@ -776,6 +779,8 @@ export default function Scalping() {
       lastFireRef.current = now
       // Equity trades in whole shares (no lots); derivatives in lots * lot size.
       const isEquity = s.segment === 'EQUITY'
+      if (isEquity) setEquitySharesDraft(null)
+      else setLotsDraft(null)
       const quantity = isEquity ? s.equityShares : s.lots * leg.lotsize
       const sentLots = isEquity ? undefined : s.lots
       if (quantity <= 0) {
@@ -1344,26 +1349,39 @@ export default function Scalping() {
             variant="outline"
             size="icon-sm"
             className={STEP}
-            onClick={() => setEquityShares((q) => Math.max(1, q - 1))}
+            onClick={() => {
+              setEquitySharesDraft(null)
+              setEquityShares((q) => Math.max(1, q - 1))
+            }}
           >
             −
           </Button>
           <Input
             type="number"
             inputMode="numeric"
+            aria-label="Quantity"
             min={1}
-            value={equityShares}
-            onChange={(e) => setEquityShares(Math.max(1, Number(e.target.value) || 1))}
+            step={1}
+            value={equitySharesDraft ?? String(equityShares)}
+            onChange={(e) => {
+              const next = parsePositiveIntInput(e.target.value)
+              setEquityShares(next.value)
+              setEquitySharesDraft(next.draft)
+            }}
+            onBlur={() => setEquitySharesDraft(null)}
             className={cn(
               CONTROL_H,
-              'min-w-0 text-right font-mono max-md:flex-1 md:w-20 xl:text-xs'
+              'min-w-0 text-right font-mono tabular-nums max-md:flex-1 md:w-20 xl:text-xs'
             )}
           />
           <Button
             variant="outline"
             size="icon-sm"
             className={STEP}
-            onClick={() => setEquityShares((q) => q + 1)}
+            onClick={() => {
+              setEquitySharesDraft(null)
+              setEquityShares((q) => q + 1)
+            }}
           >
             +
           </Button>
@@ -1374,18 +1392,40 @@ export default function Scalping() {
             variant="outline"
             size="icon-sm"
             className={STEP}
-            onClick={() => setLots((n) => Math.max(1, n - 1))}
+            onClick={() => {
+              setLotsDraft(null)
+              setLots((n) => Math.max(1, n - 1))
+            }}
           >
             −
           </Button>
-          <span className="text-center font-mono text-base font-medium tabular-nums max-md:flex-1 md:w-10 md:text-sm">
-            {lots}
-          </span>
+          <Input
+            type="number"
+            inputMode="numeric"
+            aria-label="Lots"
+            min={1}
+            max={MAX_LOTS}
+            step={1}
+            value={lotsDraft ?? String(lots)}
+            onChange={(e) => {
+              const next = parsePositiveIntInput(e.target.value, MAX_LOTS)
+              setLots(next.value)
+              setLotsDraft(next.draft)
+            }}
+            onBlur={() => setLotsDraft(null)}
+            className={cn(
+              CONTROL_H,
+              'min-w-0 text-right font-mono tabular-nums max-md:flex-1 md:w-20 xl:text-xs'
+            )}
+          />
           <Button
             variant="outline"
             size="icon-sm"
             className={STEP}
-            onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
+            onClick={() => {
+              setLotsDraft(null)
+              setLots((n) => Math.min(MAX_LOTS, n + 1))
+            }}
           >
             +
           </Button>

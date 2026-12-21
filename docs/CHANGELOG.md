@@ -6,6 +6,24 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Direct lot keyboard entry and clear-and-type order inputs
+
+- **Scalping terminal derivative lots** (`frontend/src/pages/Scalping.tsx`)
+  replaces the static lot count display inside the `-/+` stepper with a direct
+  numeric input (`min={1}`, `max={MAX_LOTS}`) using the shared `Input`
+  component, so traders can type multi-digit lot counts directly while keeping
+  the existing 20-lot cap enforced.
+- **Clear-and-type ergonomics on order lot and quantity inputs**
+  (`frontend/src/lib/quantityInput.ts`, `frontend/src/pages/Scalping.tsx`,
+  `frontend/src/components/trading/PlaceOrderDialog.tsx`,
+  `frontend/src/components/trading/ExecuteBasketDialog.tsx`,
+  `frontend/src/components/trading/ChartPane.tsx`): clearing a lot or quantity
+  input no longer snaps back to `1` or `0` mid-keystroke when typing a
+  multi-digit count such as `50`, and empty or non-positive values normalize
+  to `1` (or one lot in units mode) on blur and submit.
+
 ## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release

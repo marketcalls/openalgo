@@ -23,6 +23,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { parsePositiveIntInput } from '@/lib/quantityInput'
 import { type ExecutableStrategyLeg, isLegExecutable, type StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
@@ -55,6 +56,8 @@ interface RowState {
   optionType?: 'CE' | 'PE'
   /** Lots the user buys/sells. Contract quantity = lots × lotSize. */
   lots: number
+  /** In-progress text while editing lots; null displays String(lots). */
+  lotsDraft: string | null
   /** Broker lot size (from the symbol / option-chain service). */
   lotSize: number
   price: number | null
@@ -130,6 +133,7 @@ function rowFromLeg(leg: StrategyLeg): RowState {
     segment: leg.segment,
     optionType: leg.optionType,
     lots: leg.lots,
+    lotsDraft: null,
     lotSize: leg.lotSize,
     price: roundToTick(leg.price, leg.tickSize),
     tickSize: leg.tickSize,
@@ -212,6 +216,11 @@ export function ExecuteBasketDialog({
 
   const handleExecute = async () => {
     if (!canSubmit) return
+    setRows((prev) =>
+      prev.some((r) => r.lotsDraft !== null)
+        ? prev.map((r) => (r.lotsDraft !== null ? { ...r, lotsDraft: null } : r))
+        : prev
+    )
 
     // Build payload per docs/prompt/services_documentation.md (BasketOrder).
     // Contract quantity = lots × lotSize — the broker API expects contracts.
@@ -436,15 +445,16 @@ export function ExecuteBasketDialog({
                         is computed at payload build time. */}
                     <Input
                       type="number"
+                      inputMode="numeric"
                       aria-label={`Lots for ${r.symbol}`}
                       min={1}
                       step={1}
-                      value={r.lots}
-                      onChange={(e) =>
-                        updateRow(r.legId, {
-                          lots: Math.max(1, Math.floor(Number(e.target.value) || 1)),
-                        })
-                      }
+                      value={r.lotsDraft ?? String(r.lots)}
+                      onChange={(e) => {
+                        const next = parsePositiveIntInput(e.target.value)
+                        updateRow(r.legId, { lots: next.value, lotsDraft: next.draft })
+                      }}
+                      onBlur={() => updateRow(r.legId, { lotsDraft: null })}
                       disabled={submitting || !!results || !r.include}
                       className="h-11 text-right font-mono text-sm max-sm:col-start-3 max-sm:row-start-2 md:h-8"
                     />
