@@ -361,39 +361,70 @@ def sandbox_close_position(
                     200,
                 )
 
+            from services.order_slicing_service import is_uncertain_code
+
             closed_count = 0
-            failed_count = 0
+            placed_ids: list = []
+            refused: list = []
 
             # Close each position
             for pos in positions:
                 pos_symbol = pos.get("symbol")
                 pos_exchange = pos.get("exchange")
                 pos_product = pos.get("product")
+                qty = abs(int(float(pos.get("quantity", 0) or 0)))
 
-                if pos.get("quantity", 0) != 0:
-                    success, _, _ = position_manager.close_position(
+                if qty != 0:
+                    ok, close_response, close_code = position_manager.close_position(
                         pos_symbol, pos_exchange, pos_product
                     )
-                    if success:
+                    close_response = close_response if isinstance(close_response, dict) else {}
+                    placed_ids.extend(
+                        close_response.get("orderids")
+                        or ([close_response["orderid"]] if close_response.get("orderid") else [])
+                    )
+                    if ok:
                         closed_count += 1
                     else:
-                        failed_count += 1
+                        uncertain_qty = close_response.get("uncertain_quantity", 0)
+                        if not uncertain_qty and is_uncertain_code(close_code):
+                            uncertain_qty = qty
+                        refused.append(
+                            {
+                                "symbol": pos_symbol,
+                                "exchange": pos_exchange,
+                                "message": close_response.get("message", "Close order not placed"),
+                                "unsent_quantity": close_response.get(
+                                    "unsent_quantity", 0 if uncertain_qty else qty
+                                ),
+                                "uncertain_quantity": uncertain_qty,
+                            }
+                        )
 
+            failed_count = len(refused)
             message = f"Closed {closed_count} positions"
             if failed_count > 0:
                 message += f" (Failed to close {failed_count} positions)"
 
-            return (
-                True,
-                {
-                    "status": "success",
-                    "message": message,
-                    "closed_positions": closed_count,
-                    "failed_closures": failed_count,
-                    "mode": "analyze",
-                },
-                200,
-            )
+            body: dict[str, Any] = {
+                "status": "success",
+                "message": message,
+                "closed_positions": closed_count,
+                "failed_closures": failed_count,
+                "mode": "analyze",
+            }
+            if failed_count == 0:
+                return True, body, 200
+
+            body["status"] = "partial" if (closed_count or placed_ids) else "error"
+            body["orderids"] = placed_ids
+            body["refused"] = refused
+            body["unsent_quantity"] = sum(r["unsent_quantity"] for r in refused)
+            uncertain = sum(r["uncertain_quantity"] for r in refused)
+            if uncertain:
+                body["uncertain_quantity"] = uncertain
+            status_out = 207 if body["status"] == "partial" else (500 if uncertain else 400)
+            return False, body, status_out
         else:
             # Close specific position
             success, response, status_code = position_manager.close_position(

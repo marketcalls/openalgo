@@ -791,6 +791,8 @@ def get_option_chain(
                 exercise_delivers_underlying(base_symbol, options_exchange),
             )
 
+        from database.qty_freeze_db import get_freeze_qty
+
         return (
             True,
             {
@@ -805,6 +807,7 @@ def get_option_chain(
                 # time to expiry, which otherwise silently biases every Greek.
                 "server_ts": int(datetime.now(UTC).timestamp()),
                 "atm_strike": atm_strike,
+                "freeze_qty": get_freeze_qty(base_symbol, options_exchange),
                 "quotes_included": with_quotes,
                 "greeks_included": bool(with_quotes and with_greeks),
                 "forward_price": forward_price,

@@ -6,6 +6,34 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Universal Freeze-Quantity Order Slicing
+
+- **Leaf-seam auto-slicing for derivative orders (`services/order_slicing_service.py`).**
+  Derivative orders (`NFO`, `BFO`, `MCX`, `CDS`, `BCD`, `NCO`) whose quantity
+  exceeds `floor(freeze / lot) * lot` from `qty_freeze` are sliced automatically
+  at both leaf seams: `import_broker_module` (wrapping `place_order_api` once
+  for live orders) and `sandbox/order_manager.py::OrderManager.place_order`
+  (under its position lock for Sandbox orders). Unknown freeze limits fall back
+  to 20 lots, orders needing more than 100 slices are refused before anything
+  is sent, slices are paced by `ORDER_RATE_LIMIT`, and execution halts on the
+  first refused or uncertain slice (returning HTTP 207 `status: "partial"` with
+  `orderids`, `unsent_quantity`, `uncertain_quantity`, and `results`).
+- **End-to-end order surface wiring.** Wired into `place_order_service`,
+  `place_smart_order_service`, `basket_order_service`, `split_order_service`,
+  `place_options_order_service`, `options_multiorder_service`,
+  `close_position_service` (including position-by-position closing for brokers
+  whose native `close_all_positions` does not pass standard payloads),
+  `blueprints/orders.py`, `pending_order_execution_service` (preserving
+  Semi-Auto approval and recording partial outcomes), and `blueprints/scalping.py`
+  (removing the artificial 20-lot cap now that orders auto-slice).
+- **O(1) `freeze_qty` exposure for UI slice previews.** Changed the missing
+  `freeze_qty` fallback in `blueprints/search.py` from `1` to `0`, and included
+  cached `freeze_qty` on `services/option_chain_service.py`,
+  `blueprints/scalping.py` MCX/CDS option chains, and
+  `services/arbitrage_service.py`.
+
 ## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release

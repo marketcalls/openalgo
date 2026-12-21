@@ -29,6 +29,7 @@ from database.symbol import SymToken
 from database.token_db import get_symbol_info
 from sandbox.fund_manager import FundManager
 from sandbox.position_locks import holds_position_lock
+from services.order_slicing_service import sandbox_sliced
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
@@ -88,6 +89,7 @@ class OrderManager:
     # netting) through the order's commit and any immediate fill, so a second
     # order on the same position decides on what this one left behind.
     @holds_position_lock(_order_position)
+    @sandbox_sliced
     def place_order(self, order_data, prefetched_quote=None):
         """
         Place a new order in sandbox mode

@@ -1,10 +1,18 @@
 import copy
-import importlib
 from typing import Any, Dict, Optional, Tuple
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, PositionClosedEvent
+from services.order_slicing_service import (
+    FACADE_CLOSE_BROKERS,
+    capture_runs,
+    combined_close_reply,
+    import_broker_module,
+    interrupted_close_reply,
+    record_unclosed,
+)
+from services.positionbook_service import get_positionbook
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
 from utils.logging import get_logger
@@ -13,6 +21,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 API_TYPE = "closeposition"
+EXIT_PRODUCTS = frozenset({"CNC", "NRML", "MIS"})
 
 
 def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dict[str, Any]:
@@ -43,23 +52,93 @@ def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dic
     return error_response
 
 
-def import_broker_module(broker_name: str) -> Any | None:
-    """
-    Dynamically import the broker-specific order API module.
+def _exit_rows(rows: list) -> tuple[list[tuple[dict, int]], int]:
+    """Extract open rows with signed quantities and record any unreadable open row."""
+    exits: list[tuple[dict, int]] = []
+    unclosed = 0
+    for row in rows:
+        item = row if isinstance(row, dict) else {}
+        symbol = item.get("symbol")
+        raw = item.get("quantity")
+        try:
+            if raw is None or raw == "":
+                raise ValueError("no quantity")
+            number = float(raw)
+            if number != int(number):
+                raise ValueError("fractional quantity")
+            quantity = int(number)
+        except (TypeError, ValueError, OverflowError):
+            reason, quantity = "its quantity could not be read", 0
+        else:
+            if quantity == 0:
+                continue
+            if not symbol or not item.get("exchange"):
+                reason = "its symbol or exchange could not be read"
+            elif str(item.get("product")).upper() not in EXIT_PRODUCTS:
+                reason = "its product is not one this close can send"
+            else:
+                exits.append((item, quantity))
+                continue
+        logger.error(f"Close all by position: row of {symbol} not closed, {reason}")
+        record_unclosed(
+            str(symbol or ""),
+            abs(quantity),
+            f"{symbol or 'A position'} was not closed: {reason}. Close it at your broker.",
+        )
+        unclosed += 1
+    return exits, unclosed
 
-    Args:
-        broker_name: Name of the broker
 
-    Returns:
-        The imported module or None if import fails
-    """
-    try:
-        module_path = f"broker.{broker_name}.api.order_api"
-        broker_module = importlib.import_module(module_path)
-        return broker_module
-    except ImportError as error:
-        logger.error(f"Error importing broker module '{module_path}': {error}")
-        return None
+def close_by_position(
+    broker_module: Any, broker: str, api_key: str, auth_token: str
+) -> tuple[dict[str, Any], int]:
+    """Close open positions one by one via standard payloads for FACADE_CLOSE_BROKERS."""
+    ok, book, code = get_positionbook(auth_token=auth_token, broker=broker)
+    if not ok or not isinstance(book, dict) or not isinstance(book.get("data"), list):
+        message = book.get("message") if isinstance(book, dict) else None
+        logger.error(f"Close all by position: position book of {broker} was not read: {message}")
+        return {
+            "status": "error",
+            "message": "The position book could not be read, so nothing was closed. Check your positions.",
+        }, (code if isinstance(code, int) and code >= 400 else 500)
+
+    exits, unclosed = _exit_rows(book["data"])
+    if not exits and not unclosed:
+        return {"message": "No Open Positions Found"}, 200
+
+    failed = unclosed
+    for row, signed in exits:
+        payload = {
+            "apikey": api_key,
+            "strategy": "Squareoff",
+            "symbol": row.get("symbol"),
+            "exchange": row.get("exchange"),
+            "action": "SELL" if signed > 0 else "BUY",
+            "pricetype": "MARKET",
+            "product": str(row.get("product")).upper(),
+            "quantity": str(abs(signed)),
+            "price": "0",
+            "trigger_price": "0",
+            "disclosed_quantity": "0",
+        }
+        try:
+            res, _, orderid = broker_module.place_order_api(payload, auth_token)
+            if not (getattr(res, "status", None) == 200 and orderid):
+                failed += 1
+        except BrokerBusyError:
+            raise
+        except Exception:
+            logger.exception(f"Close all by position: exit of {row.get('symbol')} raised")
+            failed += 1
+    if failed:
+        return {
+            "status": "error",
+            "message": (
+                f"{failed} of {len(exits) + unclosed} positions were not closed. "
+                "Check your positions."
+            ),
+        }, 500
+    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
 
 
 def close_position_with_auth(
@@ -136,46 +215,72 @@ def close_position_with_auth(
         ))
         return False, error_response, 404
 
+    runs: list = []
+    interrupted = None
     try:
         # Use the dynamically imported module's function to close all positions
         api_key = position_data.get("apikey", "")
-        response_code, status_code = broker_module.close_all_positions(api_key, auth_token)
+        with capture_runs() as runs:
+            if broker in FACADE_CLOSE_BROKERS:
+                response_code, status_code = close_by_position(
+                    broker_module, broker, api_key, auth_token
+                )
+            else:
+                response_code, status_code = broker_module.close_all_positions(api_key, auth_token)
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
         # eventlet or the development server.
         logger.warning(f"Close positions not sent, broker busy: {e}")
-        error_response = {"status": "error", "message": str(e)}
-        bus.publish(
-            PositionClosedEvent(
-                mode="live",
-                api_type=API_TYPE,
-                symbol=position_data.get("symbol", ""),
-                exchange=position_data.get("exchange", ""),
-                product=position_data.get("product_type", "") or position_data.get("product", ""),
-                orderid="",
-                message=str(e),
-                request_data=position_request_data,
-                response_data=error_response,
-                api_key=original_data.get("apikey", ""),
+        interrupted = interrupted_close_reply(runs)
+        if interrupted is None:
+            error_response = {"status": "error", "message": str(e)}
+            bus.publish(
+                PositionClosedEvent(
+                    mode="live",
+                    api_type=API_TYPE,
+                    symbol=position_data.get("symbol", ""),
+                    exchange=position_data.get("exchange", ""),
+                    product=position_data.get("product_type", "")
+                    or position_data.get("product", ""),
+                    orderid="",
+                    message=str(e),
+                    request_data=position_request_data,
+                    response_data=error_response,
+                    api_key=original_data.get("apikey", ""),
+                )
             )
-        )
-        return False, error_response, 429
+            return False, error_response, 429
     except Exception as e:
         logger.exception(f"Error in broker_module.close_all_positions: {e}")
-        error_response = {
-            "status": "error",
-            "message": "Failed to close positions due to internal error",
-        }
+        interrupted = interrupted_close_reply(runs)
+        if interrupted is None:
+            error_response = {
+                "status": "error",
+                "message": "Failed to close positions due to internal error",
+            }
+            bus.publish(PositionClosedEvent(
+                mode="live", api_type=API_TYPE,
+                symbol=position_data.get("symbol", ""), exchange=position_data.get("exchange", ""),
+                product=position_data.get("product_type", "") or position_data.get("product", ""),
+                orderid="", message="Failed to close positions due to internal error",
+                request_data=position_request_data, response_data=error_response,
+                api_key=original_data.get("apikey", ""),
+            ))
+            return False, error_response, 500
+
+    sliced_close = interrupted or combined_close_reply(runs)
+    if sliced_close is not None:
+        ok_close, response_data, status_code = sliced_close
         bus.publish(PositionClosedEvent(
             mode="live", api_type=API_TYPE,
             symbol=position_data.get("symbol", ""), exchange=position_data.get("exchange", ""),
             product=position_data.get("product_type", "") or position_data.get("product", ""),
-            orderid="", message="Failed to close positions due to internal error",
-            request_data=position_request_data, response_data=error_response,
+            orderid=str(response_data.get("orderid", "")), message=response_data["message"],
+            request_data=position_request_data, response_data=response_data,
             api_key=original_data.get("apikey", ""),
         ))
-        return False, error_response, 500
+        return ok_close, response_data, status_code
 
     if status_code == 200:
         response_data = {"status": "success", "message": "All Open Positions Squared Off"}

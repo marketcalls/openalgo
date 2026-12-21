@@ -53,12 +53,17 @@ def _parse_expiry(expiry: str) -> datetime:
 
 def _leg(contract: dict[str, Any]) -> dict[str, Any]:
     """Project a raw contract row into the compact leg shape sent to the UI."""
+    from database.qty_freeze_db import get_freeze_qty_for_option
+
+    symbol = contract.get("symbol")
+    exchange = contract.get("exchange")
     return {
-        "symbol": contract.get("symbol"),
-        "exchange": contract.get("exchange"),
+        "symbol": symbol,
+        "exchange": exchange,
         "expiry": contract.get("expiry"),
         "lotsize": contract.get("lotsize"),
         "tick_size": contract.get("tick_size"),
+        "freeze_qty": get_freeze_qty_for_option(symbol, exchange) if symbol and exchange else 0,
     }
 
 

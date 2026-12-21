@@ -1,5 +1,4 @@
 import copy
-import importlib
 from typing import Any
 
 from database.auth_db import get_auth_token_broker
@@ -9,6 +8,13 @@ from events import (
     OrderFailedEvent,
     OrderPlacedEvent,
     SmartOrderNoActionEvent,
+)
+from services.order_slicing_service import (
+    add_slice_detail,
+    capture_runs,
+    import_broker_module,
+    placed_quantity,
+    sliced_run,
 )
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
@@ -45,25 +51,6 @@ def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dic
     ))
 
     return error_response
-
-
-def import_broker_module(broker_name: str) -> Any | None:
-    """
-    Dynamically import the broker-specific order API module.
-
-    Args:
-        broker_name: Name of the broker
-
-    Returns:
-        The imported module or None if import fails
-    """
-    try:
-        module_path = f"broker.{broker_name}.api.order_api"
-        broker_module = importlib.import_module(module_path)
-        return broker_module
-    except ImportError as error:
-        logger.error(f"Error importing broker module '{module_path}': {error}")
-        return None
 
 
 def validate_smart_order(order_data: dict[str, Any]) -> tuple[bool, str | None]:
@@ -188,7 +175,7 @@ def place_smart_order_with_auth(
                 symbol=order_data.get("symbol", ""),
                 exchange=order_data.get("exchange", ""),
                 action=order_data.get("action", ""),
-                quantity=int(order_data.get("quantity", 0)),
+                quantity=placed_quantity(response_data, int(order_data.get("quantity", 0))),
                 pricetype=order_data.get("pricetype", ""),
                 product=order_data.get("product", ""),
                 orderid=response_data.get("orderid", ""),
@@ -210,8 +197,10 @@ def place_smart_order_with_auth(
         return False, error_response, 404
 
     unanswered: list[str] = []
+    runs: list = []
+    placed_ok, placed_code = True, 200
     try:
-        with watch_for_unanswered_writes() as unanswered:
+        with capture_runs() as runs, watch_for_unanswered_writes() as unanswered:
             res, response_data, order_id = broker_module.place_smartorder_api(
                 order_data, auth_token
             )
@@ -239,13 +228,20 @@ def place_smart_order_with_auth(
         # Log successful order immediately after placement
         if res and res.status == 200:
             order_response_data = {"status": "success", "orderid": order_id}
+            sliced = sliced_run(runs)
+            if sliced is not None:
+                placed_ok, order_response_data, placed_code = sliced.reply()
             bus.publish(OrderPlacedEvent(
                 mode="live", api_type="placesmartorder",
                 strategy=order_data.get("strategy", ""),
                 symbol=order_data.get("symbol", ""),
                 exchange=order_data.get("exchange", ""),
                 action=order_data.get("action", ""),
-                quantity=int(order_data.get("quantity", 0)),
+                quantity=(
+                    sum(r.quantity for r in sliced.placed)
+                    if sliced is not None
+                    else int(order_data.get("quantity", 0))
+                ),
                 pricetype=order_data.get("pricetype", ""),
                 product=order_data.get("product", ""),
                 orderid=str(order_id),
@@ -258,7 +254,7 @@ def place_smart_order_with_auth(
         # than a caller may wait under the gthread worker. Never raised under
         # eventlet or the development server.
         logger.warning(f"Smart order not sent, broker busy: {e}")
-        error_response = {"status": "error", "message": str(e)}
+        error_response = add_slice_detail({"status": "error", "message": str(e)}, runs)
         bus.publish(
             OrderFailedEvent(
                 mode="live",
@@ -272,12 +268,15 @@ def place_smart_order_with_auth(
         return False, error_response, 429
     except Exception as e:
         logger.exception(f"Error in broker_module.place_smartorder_api: {e}")
-        error_response = {
-            "status": "error",
-            "message": UNANSWERED_ORDER_MESSAGE
-            if unanswered
-            else "Failed to place smart order due to internal error",
-        }
+        error_response = add_slice_detail(
+            {
+                "status": "error",
+                "message": UNANSWERED_ORDER_MESSAGE
+                if unanswered
+                else "Failed to place smart order due to internal error",
+            },
+            runs,
+        )
         bus.publish(OrderFailedEvent(
             mode="live", api_type="placesmartorder",
             request_data=order_request_data, response_data=error_response,
@@ -286,7 +285,7 @@ def place_smart_order_with_auth(
         return False, error_response, 502 if unanswered else 500
 
     if res and res.status == 200:
-        return True, order_response_data, 200
+        return placed_ok, order_response_data, placed_code
     else:
         message = (
             response_data.get("message", "Failed to place smart order")
@@ -295,7 +294,7 @@ def place_smart_order_with_auth(
         )
         if unanswered:
             message = UNANSWERED_ORDER_MESSAGE
-        error_response = {"status": "error", "message": message}
+        error_response = add_slice_detail({"status": "error", "message": message}, runs)
         bus.publish(OrderFailedEvent(
             mode="live", api_type="placesmartorder",
             request_data=order_request_data, response_data=error_response,

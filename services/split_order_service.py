@@ -1,12 +1,20 @@
 import copy
-import importlib
-import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, OrderFailedEvent, SplitCompletedEvent
+from services.order_slicing_service import (
+    capture_runs,
+    classify_reply,
+    finish_multi,
+    get_order_rate_limit,
+    import_broker_module,
+    is_uncertain_code,
+    sliced_run,
+    split_limits,
+)
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
     REQUIRED_ORDER_FIELDS,
@@ -24,17 +32,6 @@ logger = get_logger(__name__)
 
 # Maximum number of orders allowed
 MAX_ORDERS = 100
-
-
-# Get rate limit from environment (default: 10 per second)
-def get_order_rate_limit():
-    """Parse ORDER_RATE_LIMIT and return delay in seconds between orders"""
-    rate_limit_str = os.getenv("ORDER_RATE_LIMIT", "10 per second")
-    try:
-        rate = int(rate_limit_str.split()[0])
-        return 1.0 / rate if rate > 0 else 0.1
-    except (ValueError, IndexError):
-        return 0.1  # Default 100ms delay
 
 
 def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dict[str, Any]:
@@ -68,23 +65,40 @@ def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dic
     return error_response
 
 
-def import_broker_module(broker_name: str) -> Any | None:
-    """
-    Dynamically import the broker-specific order API module.
+def _sandbox_child_failure(order_num: int, quantity: int, response: Any) -> dict[str, Any]:
+    body = response if isinstance(response, dict) else {}
+    partial = body.get("status") == "partial"
+    return {
+        "order_num": order_num,
+        "quantity": quantity,
+        "status": "partial" if partial else "error",
+        "message": body.get("message", "Order placement failed"),
+        **({"orderids": body.get("orderids", [])} if partial else {}),
+        **(
+            {
+                "unsent_quantity": body.get("unsent_quantity", quantity),
+                "uncertain_quantity": body.get("uncertain_quantity", 0),
+            }
+            if partial or "unsent_quantity" in body or "uncertain_quantity" in body
+            else {}
+        ),
+    }
 
-    Args:
-        broker_name: Name of the broker
 
-    Returns:
-        The imported module or None if import fails
-    """
-    try:
-        module_path = f"broker.{broker_name}.api.order_api"
-        broker_module = importlib.import_module(module_path)
-        return broker_module
-    except ImportError as error:
-        logger.error(f"Error importing broker module '{module_path}': {error}")
-        return None
+def _sandbox_child_unanswered(status_code: Any, response: Any) -> bool:
+    return is_uncertain_code(status_code) or bool(
+        isinstance(response, dict) and response.get("uncertain_quantity")
+    )
+
+
+def _sliced_child_row(order_num: int, quantity: int, run: Any, uncertain: bool) -> dict[str, Any]:
+    return {
+        "order_num": order_num,
+        "quantity": quantity,
+        **{k: v for k, v in run.row_keys().items() if k != "sliced"},
+        **({"orderid": run.orderids[0]} if run.orderids else {}),
+        **({"uncertain": True} if uncertain else {}),
+    }
 
 
 def place_single_order(
@@ -108,12 +122,31 @@ def place_single_order(
         Order result dictionary
     """
     unanswered: list[str] = []
+    runs: list = []
+
+    def _error_row(message: str, is_uncertain: bool) -> dict[str, Any]:
+        ids = list(dict.fromkeys(oid for r in runs for oid in r.orderids))
+        return {
+            "order_num": order_num,
+            "quantity": int(order_data["quantity"]),
+            "status": "error",
+            "message": UNANSWERED_ORDER_MESSAGE if is_uncertain else message,
+            **({"orderid": ids[0], "orderids": ids} if ids else {}),
+            **({"uncertain": True} if is_uncertain else {}),
+        }
+
     try:
         # Place the order using place_order_api
-        with watch_for_unanswered_writes() as unanswered:
+        with capture_runs() as runs, watch_for_unanswered_writes() as unanswered:
             res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
 
-        if res.status == 200:
+        run = sliced_run(runs)
+        uncertain = any(r.has_uncertain for r in runs)
+        if run is not None and not run.refusal and run.status != "success":
+            return _sliced_child_row(order_num, int(order_data["quantity"]), run, uncertain)
+
+        kind = "uncertain" if uncertain else classify_reply(res, response_data, order_id, unanswered)
+        if kind == "placed":
             # No per-order event emission - a summary event is emitted at the end of all orders
             return {
                 "order_num": order_num,
@@ -127,36 +160,18 @@ def place_single_order(
                 if isinstance(response_data, dict)
                 else "Failed to place order"
             )
-            if unanswered:
-                message = UNANSWERED_ORDER_MESSAGE
-            return {
-                "order_num": order_num,
-                "quantity": int(order_data["quantity"]),
-                "status": "error",
-                "message": message,
-            }
+            return _error_row(message, kind == "uncertain")
 
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
         # eventlet or the development server.
         logger.warning(f"Split order {order_num} not sent, broker busy: {e}")
-        return {
-            "order_num": order_num,
-            "quantity": int(order_data["quantity"]),
-            "status": "error",
-            "message": str(e),
-        }
+        return _error_row(str(e), bool(unanswered) or any(r.has_uncertain for r in runs))
     except Exception as e:
         logger.exception(f"Error placing order {order_num}: {e}")
-        return {
-            "order_num": order_num,
-            "quantity": int(order_data["quantity"]),
-            "status": "error",
-            "message": UNANSWERED_ORDER_MESSAGE
-            if unanswered
-            else "Failed to place order due to internal error",
-        }
+        uncertain = bool(unanswered) or any(r.has_uncertain for r in runs)
+        return _error_row("Failed to place order due to internal error", uncertain)
 
 
 def split_order_with_auth(
@@ -187,6 +202,11 @@ def split_order_with_auth(
         total_quantity = int(split_data["quantity"])
         if split_size <= 0:
             error_message = "Split size must be greater than 0"
+        elif total_quantity <= 0:
+            error_message = "Quantity must be greater than 0"
+        else:
+            error_message = None
+        if error_message is not None:
             if get_analyze_mode():
                 return False, emit_analyzer_error(original_data, error_message), 400
             error_response = {"status": "error", "message": error_message}
@@ -196,6 +216,27 @@ def split_order_with_auth(
                 request_data=split_request_data,
                 response_data=error_response,
                 error_message=error_message,
+                api_key=original_data.get("apikey", ""),
+            ))
+            return False, error_response, 400
+
+        # Cap split size at the whole-lot freeze limit and require whole lots on derivatives.
+        split_size, split_size_requested, split_refusal = split_limits(
+            split_data.get("symbol", ""),
+            str(split_data.get("exchange", "")).upper(),
+            total_quantity,
+            split_size,
+        )
+        if split_refusal:
+            if get_analyze_mode():
+                return False, emit_analyzer_error(original_data, split_refusal), 400
+            error_response = {"status": "error", "message": split_refusal}
+            bus.publish(OrderFailedEvent(
+                mode="live",
+                api_type="splitorder",
+                request_data=split_request_data,
+                response_data=error_response,
+                error_message=split_refusal,
                 api_key=original_data.get("apikey", ""),
             ))
             return False, error_response, 400
@@ -269,10 +310,21 @@ def split_order_with_auth(
         except Exception as e:
             logger.debug(f"Quote pre-fetch failed for split order, falling back to per-order fetch: {e}")
 
-        # Place full-size orders in sandbox
-        for i in range(num_full_orders):
+        chunks = [split_size] * num_full_orders + ([remaining_qty] if remaining_qty > 0 else [])
+        held_after = None
+        for i, chunk in enumerate(chunks):
+            if held_after is not None:
+                analyze_results.append(
+                    {
+                        "order_num": i + 1,
+                        "quantity": chunk,
+                        "status": "error",
+                        "message": f"Not sent: chunk {held_after} has no definite answer",
+                    }
+                )
+                continue
             order_data = copy.deepcopy(split_data)
-            order_data["quantity"] = str(split_size)
+            order_data["quantity"] = str(chunk)
             order_data["apikey"] = api_key
 
             # Place order in sandbox with pre-fetched quote
@@ -285,58 +337,28 @@ def split_order_with_auth(
                 analyze_results.append(
                     {
                         "order_num": i + 1,
-                        "quantity": split_size,
+                        "quantity": chunk,
                         "status": "success",
                         "orderid": response.get("orderid"),
                     }
                 )
             else:
-                analyze_results.append(
-                    {
-                        "order_num": i + 1,
-                        "quantity": split_size,
-                        "status": "error",
-                        "message": response.get("message", "Order placement failed"),
-                    }
-                )
-
-        # Place remaining quantity order if any
-        if remaining_qty > 0:
-            order_data = copy.deepcopy(split_data)
-            order_data["quantity"] = str(remaining_qty)
-            order_data["apikey"] = api_key
-
-            success, response, status_code = sandbox_place_order(
-                order_data, api_key, {"apikey": api_key, "order_type": "split"},
-                prefetched_quote=prefetched_quote,
-            )
-
-            if success:
-                analyze_results.append(
-                    {
-                        "order_num": num_full_orders + 1,
-                        "quantity": remaining_qty,
-                        "status": "success",
-                        "orderid": response.get("orderid"),
-                    }
-                )
-            else:
-                analyze_results.append(
-                    {
-                        "order_num": num_full_orders + 1,
-                        "quantity": remaining_qty,
-                        "status": "error",
-                        "message": response.get("message", "Order placement failed"),
-                    }
-                )
+                row = _sandbox_child_failure(i + 1, chunk, response)
+                if _sandbox_child_unanswered(status_code, response):
+                    held_after = i + 1
+                    if row["status"] == "error":
+                        row["uncertain"] = True
+                analyze_results.append(row)
 
         response_data = {
             "mode": "analyze",
             "status": "success",
             "total_quantity": total_quantity,
             "split_size": split_size,
+            **({"split_size_requested": split_size_requested} if split_size_requested else {}),
             "results": analyze_results,
         }
+        ok, response_data, status_code = finish_multi(response_data, analyze_results, "orders")
 
         # Store complete request data without apikey
         analyzer_request = split_request_data.copy()
@@ -362,7 +384,7 @@ def split_order_with_auth(
             api_key=split_data.get("apikey", ""),
         ))
 
-        return True, response_data, 200
+        return ok, response_data, status_code
 
     # Live mode - process actual orders
     broker_module = import_broker_module(broker)
@@ -381,34 +403,35 @@ def split_order_with_auth(
     # Process orders sequentially with rate limiting
     results = []
     order_delay = get_order_rate_limit()
+    chunks = [split_size] * num_full_orders + ([remaining_qty] if remaining_qty > 0 else [])
 
-    # Place full-size orders
-    for i in range(num_full_orders):
+    for i, chunk in enumerate(chunks):
+        first_uncertain = next((r["order_num"] for r in results if r.get("uncertain")), None)
+        if first_uncertain is not None:
+            results.append(
+                {
+                    "order_num": i + 1,
+                    "quantity": chunk,
+                    "status": "error",
+                    "message": f"Not sent: chunk {first_uncertain} has no definite answer from the broker",
+                }
+            )
+            continue
         if i > 0:
             time.sleep(order_delay)  # Rate limit delay between orders
         order_data = copy.deepcopy(split_data)
-        order_data["quantity"] = str(split_size)
-        result = place_single_order(order_data, broker_module, auth_token, i + 1, total_orders)
-        results.append(result)
-
-    # Place remaining quantity order if any
-    if remaining_qty > 0:
-        if num_full_orders > 0:
-            time.sleep(order_delay)  # Rate limit delay
-        order_data = copy.deepcopy(split_data)
-        order_data["quantity"] = str(remaining_qty)
-        result = place_single_order(
-            order_data, broker_module, auth_token, total_orders, total_orders
-        )
-        results.append(result)
+        order_data["quantity"] = str(chunk)
+        results.append(place_single_order(order_data, broker_module, auth_token, i + 1, total_orders))
 
     # Log the split order results
     response_data = {
         "status": "success",
         "total_quantity": total_quantity,
         "split_size": split_size,
+        **({"split_size_requested": split_size_requested} if split_size_requested else {}),
         "results": results,
     }
+    ok, response_data, status_code = finish_multi(response_data, results, "orders")
 
     successful_orders = sum(1 for r in results if r.get("status") == "success")
     bus.publish(SplitCompletedEvent(
@@ -430,7 +453,7 @@ def split_order_with_auth(
         api_key=original_data.get("apikey", ""),
     ))
 
-    return True, response_data, 200
+    return ok, response_data, status_code
 
 
 def split_order(
