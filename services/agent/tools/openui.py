@@ -397,7 +397,7 @@ def _check_argument(
     words = parameter.get("enum")
     if not isinstance(words, list) or not isinstance(arg, openui_lang.Lit):
         return
-    if arg.value not in words or not isinstance(arg.value, str):
+    if not isinstance(arg.value, str) or arg.value not in words:
         allowed = ", ".join(f'"{word}"' for word in words)
         _refuse(
             f"its {component} sets {name} to {json.dumps(arg.value)}, which {component} does "

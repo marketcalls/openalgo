@@ -1357,7 +1357,7 @@ describe('a view that fails to draw', () => {
     expect(note).toHaveTextContent('Part of this view could not be drawn')
   })
 
-  it('says so when a part throws while it draws, and not for a view that drew whole', async () => {
+  it('says so when a part throws while it draws', async () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
     const chart = agentViewLibrary.components.Chart
     vi.spyOn(chart, 'component').mockImplementation(() => {
