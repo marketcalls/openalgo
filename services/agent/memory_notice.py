@@ -187,6 +187,7 @@ def notice(chat: Chat, *, today: date | None = None) -> list[str]:
         instructions=INSTRUCTIONS,
         prompt=source,
         conversation_id=chat.conversation_id,
+        source=None,
         kind=usage_ledger.MEMORY,
     )
     where = memory.Where(

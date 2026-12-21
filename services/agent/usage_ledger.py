@@ -11,6 +11,12 @@ A month is the calendar month in IST, the month a trader in India counts in.
 Only ``metered`` usage is money the operator pays per token. A ChatGPT plan
 turn (``subscription``) and an engine CLI on its own sign-in (``engine``) are
 booked with their tokens and no cost.
+
+Every row names its source, who or what started the work (:func:`source_of`):
+the trader (the Agent page and the trading panel), a routine, a chat app, or
+another bot. A summary follows the chat's latest answer and a resumed run its
+first part. An engine's safety Test is the trader's: it runs because they
+turned the engine on.
 """
 
 from __future__ import annotations
@@ -37,7 +43,33 @@ COMPACTION = "compaction"
 MEMORY = "memory"
 SAFETY_TEST = "safety_test"
 
+SOURCE_YOU = "you"
+SOURCE_ROUTINE = "routine"
+SOURCE_CHAT_APP = "chat_app"
+SOURCE_BOT = "bot"
+SOURCES = agent_db.USAGE_SOURCES
+#: The source of a turn the server started, by the origin of the message that opens it.
+ORIGIN_SOURCES: Mapping[str, str] = {
+    agent_db.ROUTINE_ORIGIN: SOURCE_ROUTINE,
+    agent_db.CODE_RUN_ORIGIN: SOURCE_ROUTINE,
+    "check_back": SOURCE_ROUTINE,
+    "watch": SOURCE_ROUTINE,
+}
+
 _TOKEN_FIELDS = ("input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens")
+
+
+def source_of(origin: str | None, *, chat_app: bool) -> str | None:
+    """Who started a turn: a server turn's message ``origin``, else a chat app or the trader.
+
+    None for an origin with no source, which books the turn as not recorded.
+    """
+    if origin is not None:
+        source = ORIGIN_SOURCES.get(origin)
+        if source is None:
+            logger.warning("A turn of origin %r has no usage source", origin)
+        return source
+    return SOURCE_CHAT_APP if chat_app else SOURCE_YOU
 
 
 def book(
@@ -45,6 +77,7 @@ def book(
     *,
     kind: str,
     conversation_id: int | None,
+    source: str | None,
     run_id: str | None = None,
 ) -> bool:
     """Book what one usage frame reports; whether a row was written.
@@ -56,6 +89,8 @@ def book(
         usage: A ``usage`` frame as it went out on the wire, or None.
         kind: :data:`TURN`, :data:`COMPACTION`, :data:`MEMORY` or :data:`SAFETY_TEST`.
         conversation_id: The chat it was spent in; None for a safety Test.
+        source: One of :data:`SOURCES`; None follows the run's first part, else the
+            chat's latest answer.
         run_id: Agno's run id, when there was one.
     """
     if not usage:
@@ -76,6 +111,7 @@ def book(
             conversation_id=conversation_id,
             run_id=run_id or None,
             cost_usd=cost,
+            source=source,
             **tokens,
         )
     )
@@ -106,10 +142,16 @@ class Tokens:
 
 
 def book_summary(
-    model_id: str | None, tokens: Tokens, *, conversation_id: int, kind: str = COMPACTION
+    model_id: str | None,
+    tokens: Tokens,
+    *,
+    conversation_id: int,
+    source: str | None,
+    kind: str = COMPACTION,
 ) -> bool:
     """Book a model call made for a chat outside its turns, such as a summary of its earlier
-    turns, priced and billed as an answer on ``model_id`` is."""
+    turns, priced and billed as an answer on ``model_id`` is. ``source`` None follows the
+    chat's latest answer."""
     billing, cost = chatgpt_oauth.apply_billing(model_id, _price(model_id, tokens))
     return book(
         {
@@ -123,6 +165,7 @@ def book_summary(
         },
         kind=kind,
         conversation_id=conversation_id,
+        source=source,
     )
 
 

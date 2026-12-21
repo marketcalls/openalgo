@@ -6371,6 +6371,8 @@ def _record_stream(
     username: str,
     ticket: stream_registry.StreamTicket | None = None,
     on_recorded: Callable[[], None] | None = None,
+    *,
+    source: str | None,
 ):
     """Pass SSE text through untouched while recording what it carried.
 
@@ -6392,6 +6394,8 @@ def _record_stream(
         ticket: The stream's slot, released once the turn is persisted.
         on_recorded: Called once the turn is persisted (an engine turn frees
             its conversation then).
+        source: Who started the turn, as the usage ledger books it; None
+            follows the run's first part (:func:`usage_ledger.book`).
 
     Yields:
         Each chunk exactly as it arrived.
@@ -6430,6 +6434,7 @@ def _record_stream(
                 recorder.spent,
                 kind=usage_ledger.TURN,
                 conversation_id=conversation_id,
+                source=source,
                 run_id=recorder.run_id,
             )
         finally:
@@ -6507,6 +6512,12 @@ class _Unattended:
     also: report_delivery.AlsoSend | None = None
 
 
+def _usage_source(origin: str | None, body: Mapping[str, Any]) -> str | None:
+    """Who started a turn, for the usage ledger: the server for a turn with an ``origin``,
+    else a chat app or the trader, on the Agent page or the trading panel."""
+    return usage_ledger.source_of(origin, chat_app=body.get(CHAT_APP_FIELD) is True)
+
+
 def _stream_response(
     chunks,
     recorder,
@@ -6516,12 +6527,16 @@ def _stream_response(
     on_recorded=None,
     *,
     surface: str,
+    source: str | None,
     cancel: Callable[[str | None], None] = _cancel_api_run,
     unattended: _Unattended | None = None,
     trading: bool = False,
     read_mark: object | None = None,
 ) -> Response:
     """The SSE response for one turn, which the server drives to its end.
+
+    ``source`` is who started the turn, booked with its usage
+    (:func:`_usage_source`); None for a resumed run, which follows its first part.
 
     The turn holds ``ticket`` until its answer is stored, and the response only
     follows it. A chat turn, on the Agent page or the trading panel, goes on
@@ -6607,7 +6622,9 @@ def _stream_response(
 
     try:
         follower = turn.drive(
-            _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
+            _record_stream(
+                chunks, recorder, conversation_id, username, ticket, recorded, source=source
+            ),
             wrap=_carried,
             then=then,
         )
@@ -8116,6 +8133,7 @@ def _open_chat_turn(
             _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
         ),
         surface=surface,
+        source=_usage_source(origin, body),
         unattended=None if origin is None else _Unattended(origin, message, allowance, also),
         trading=context.trading_enabled,
         read_mark=read_mark,
@@ -8834,6 +8852,7 @@ def _signed_out_backup(
         username,
         ticket,
         surface=ask.surface,
+        source=_usage_source(ask.origin, body),
         cancel=cancel,
         unattended=None
         if ask.origin is None
@@ -9031,6 +9050,7 @@ def _engine_chat_turn(
                 run.recorded, _noticed_chat(conversation_id, username, ask.turn_bot)
             ),
             surface=ask.surface,
+            source=_usage_source(ask.origin, body),
             cancel=cancel,
             unattended=(
                 None
@@ -9246,6 +9266,7 @@ def _resume_paused_run(
                 _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
             ),
             surface=surface,
+            source=None,
             unattended=unattended,
             trading=context.trading_enabled,
         )
