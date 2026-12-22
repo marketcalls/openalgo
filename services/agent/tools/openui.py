@@ -532,12 +532,15 @@ def _check_queries(program: openui_lang.Program) -> None:
 
 
 #: A label that names a figure only a read may supply: a price, a candle or a
-#: figure worked out from them, volume, open interest, a Greek or P&L.
+#: figure worked out from them, volume, open interest, a Greek or P&L. The plain
+#: words among them name that figure only when they are the whole label.
 _MARKET_FIGURE = re.compile(
-    r"\b(?:ltp|last (?:traded )?price|price(?!s? to\b)|prices(?! to\b)|ohlc|open|high|low"
-    r"|close|vwap|candles?|volume|oi|open interest|delta|gamma|theta|vega|rho|iv"
-    r"|implied volatility|greeks?|p&l|pnl|p/l|mtm|52[- ]?week|gainers?|losers?|net change)\b"
-    r"|%\s*change|change\s*%",
+    r"\b(?:ltp|last (?:traded )?price|price(?!s? to\b)|prices(?! to\b)|ohlc|vwap|candles?"
+    r"|open interest|implied volatility|greeks?|p&l|pnl|p/l|mtm|52[- ]?week|gainers?|losers?"
+    r"|net change)\b"
+    r"|%\s*change|change\s*%"
+    r"|^\s*(?:(?:day'?s?|today'?s?|prev(?:ious)?|last|session|traded)\s+)?"
+    r"(?:open|high|low|close|volume|oi|delta|gamma|theta|vega|rho|iv)\s*(?:\([^)]*\))?\s*$",
     re.IGNORECASE,
 )
 #: The parameters of a dashboard component that hold its figures, and those that name them.
@@ -766,8 +769,10 @@ def _check_time_series(program: openui_lang.Program, args: dict[str, openui_lang
                 'compact strip: Donut(labels, values, "percent").',
             )
         return
-    if len({len(column) for column in columns}) == 1 and all(
-        _whole(sum(point)) for point in zip(*columns, strict=True)
+    if (
+        _literal(program, args.get("format")) == "percent"
+        and len({len(column) for column in columns}) == 1
+        and all(_whole(sum(point)) for point in zip(*columns, strict=True))
     ):
         _refuse(
             "its TimeSeries draws shares that add up to 100 percent at every point as "

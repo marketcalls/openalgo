@@ -1169,6 +1169,27 @@ class TestADashboardViewFollowsTheChooser:
 
         assert len(self._render(markup)) == 1
 
+    def test_money_series_that_total_100_at_each_point_are_drawn(self):
+        markup = _dashboard(
+            'c = Card("Revenue and costs", [TimeSeries(["Q1 FY27", "Q2 FY27"], '
+            '[Series("Revenue", [40, 50]), Series("Costs", [60, 50])], "line", '
+            '{type: "currency", currency: "INR"})])'
+        )
+
+        assert len(self._render(markup)) == 1
+
+    @pytest.mark.parametrize(
+        "card",
+        [
+            'c = Card("Open source adoption", [Bars(["2024", "2025"], [Series("Users", [120, 340])])])',
+            'c = Card("High and low seasons", [Bars(["Jun", "Dec"], [Series("Bookings", [12, 30])])])',
+            'c = Card("Sales", [Kpis([Kpi("Sales volume", 1200)])])',
+            'c = Card("Plan", [Table([Column("Task", ["a"]), Column("Revenue delta", [4])])])',
+        ],
+    )
+    def test_a_word_that_names_a_market_figure_only_on_its_own_is_drawn(self, card):
+        assert len(self._render(_dashboard(card))) == 1
+
     def test_shares_over_time_drawn_as_lines_are_refused_naming_stacked_percent(self):
         said = self._refusal(
             _dashboard(
