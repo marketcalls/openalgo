@@ -229,3 +229,28 @@ def test_every_scheduler_job_releases_its_sessions(monkeypatch):
     }
     assert not any(leftovers.values()), leftovers
     assert all(hasattr(job, "__wrapped__") for job in scheduler.jobs.values())
+
+
+def test_a_position_the_broker_does_not_offer_waits_and_closes_when_one_does(monkeypatch):
+    from sandbox import position_manager, squareoff_manager
+    from sandbox.position_manager import PositionManager
+
+    _seed_mis_long()
+    events = []
+    monkeypatch.setattr("utils.event_bus.bus.publish", events.append)
+    offered = squareoff_manager.get_symbol_info
+    for module in (squareoff_manager, position_manager):
+        monkeypatch.setattr(module, "get_symbol_info", lambda *_: None)
+    manager = _due_manager()
+
+    run_in_thread(manager.check_and_square_off)
+    run_in_thread(manager.check_and_square_off)
+    assert _state() == {"quantity": 50, "trades": []}
+    assert events == []
+    _, book, _ = run_in_thread(lambda: PositionManager(USER).get_open_positions(update_mtm=False))
+    assert [row["waiting"] for row in book["data"]] == [True]
+
+    for module in (squareoff_manager, position_manager):
+        monkeypatch.setattr(module, "get_symbol_info", offered)
+    run_in_thread(manager.check_and_square_off)
+    assert _state() == {"quantity": 0, "trades": [("SELL", 50)]}

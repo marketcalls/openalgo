@@ -22,6 +22,7 @@ import pytz
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.sandbox_db import SandboxPositions, db_session, get_config
+from database.token_db import get_symbol_info
 from sandbox.position_manager import PositionManager
 from utils.constants import CRYPTO_EXCHANGES
 from utils.logging import get_logger
@@ -41,6 +42,9 @@ SWEEP_WAIT_SECONDS = 120.0
 #: Taken only by scheduler threads, which are green under eventlet, so a
 #: plain lock is the right kind.
 _sweep_lock = threading.Lock()
+
+#: Waiting positions already named in the log. Touched only while sweeping.
+_announced_waiting: set[tuple[str, str, str, str]] = set()
 
 
 class SquareOffManager:
@@ -149,6 +153,7 @@ class SquareOffManager:
             else:
                 logger.debug("No MIS positions to square-off")
 
+            positions_to_close = self._without_waiting(positions_to_close)
             if positions_to_close:
                 logger.info(f"Found {len(positions_to_close)} MIS positions to square-off")
                 self._square_off_positions(positions_to_close)
@@ -178,6 +183,28 @@ class SquareOffManager:
 
         except Exception as e:
             logger.exception(f"Error checking square-off conditions: {e}")
+
+    @staticmethod
+    def _without_waiting(positions):
+        """The positions whose instrument the logged-in broker offers.
+
+        After a switch to a broker of another market the rest have no price to
+        close at. They stay as they are and are due again once a broker that
+        offers them is logged in.
+        """
+        offered = []
+        for position in positions:
+            key = (position.user_id, position.symbol, position.exchange, position.product)
+            if get_symbol_info(position.symbol, position.exchange):
+                offered.append(position)
+                _announced_waiting.discard(key)
+            elif key not in _announced_waiting:
+                _announced_waiting.add(key)
+                logger.info(
+                    f"{position.symbol} ({position.exchange}) is due for square-off but the "
+                    "logged-in broker does not offer it; it waits for a broker that does"
+                )
+        return offered
 
     def _cancel_expired_contract_orders(self):
         """Cancel open orders whose F&O contract has expired.

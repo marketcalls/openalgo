@@ -530,10 +530,13 @@ class PositionManager:
             total_pnl_today = Decimal("0.00")  # Today's total (realized + unrealized)
 
             # Build contract_value lookup map for all positions using in-memory cache
+            waiting = set()
             try:
                 _cv_map = {}
                 for p in positions:
                     sym_info = get_symbol_info(p.symbol, p.exchange)
+                    if sym_info is None and p.quantity != 0:
+                        waiting.add(p.id)
                     if sym_info and sym_info.contract_value:
                         _cv_map[p.symbol] = float(sym_info.contract_value)
             except Exception:
@@ -596,6 +599,8 @@ class PositionManager:
                         "today_realized_pnl": float(today_realized),
                         "total_pnl_today": float(position_total_pnl_today),
                         "lot_size": pos_cv,  # contract_value multiplier (e.g. 0.01 for ETHUSD.P)
+                        # Open, but not offered by the logged-in broker: no price until one is.
+                        "waiting": position.id in waiting,
                     }
                 )
 
