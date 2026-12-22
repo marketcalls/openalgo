@@ -1600,6 +1600,14 @@ def init_db() -> None:
     except Exception:
         logger.exception("Agent DB: could not settle the names of the uploaded skills")
     try:
+        from services.agent.engines.chat import turn_on_passed_engines
+
+        for kind in turn_on_passed_engines():
+            logger.info("Agent DB: engine %s passed its safety test, so it is on now", kind)
+    except Exception:
+        logger.exception("Agent DB: could not turn on the engines that passed their safety test")
+        db_session.rollback()
+    try:
         hold_secrets_for_masking()
     finally:
         db_session.remove()

@@ -241,7 +241,7 @@ def test_a_failed_test_switches_the_engine_off_and_leaves_one_inbox_line(engines
     after = saved()
     assert after["confinement"] == "cannot_confine" and after["enabled"] is False
     (line,) = engine_lines()
-    assert line["subject"] == f"{TITLE} {UPDATED} is switched off for chats"
+    assert line["subject"] == f"{TITLE} {UPDATED} did not pass its safety test"
     assert line["text"].startswith("OpenAlgo ran the safety test again by itself")
     assert line["link"] == retest.ENGINES_PAGE
     assert retest.check() is None
@@ -653,7 +653,7 @@ def test_an_engine_line_is_reported_from_the_safety_test_not_a_bot(engines, read
     (report,) = reports
     assert report.origin == inbox.ENGINE_ORIGIN
     assert report.bot == inbox.ENGINE_SENDER
-    assert report.subject == f"{TITLE} {UPDATED} is switched off for chats"
+    assert report.subject == f"{TITLE} {UPDATED} did not pass its safety test"
 
 
 def test_a_chat_while_the_test_cannot_start_yet_waits_and_keeps_the_engine_confined(

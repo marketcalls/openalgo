@@ -50,9 +50,10 @@ what breaks the compliance rules.
    - **approvals as cards**: order and connector approvals reach the trader
      while the turn is still running;
    - **stop** ends the turn and leaves no process behind.
-2. **Enabled only once confined.** Supported is not enabled. Each engine can be
-   enabled for turns only after its own confinement check passes for the exact
-   program installed (see **Confinement**). An engine that cannot be confined
+2. **Enabled only once confined, and then by itself.** Supported is not enabled.
+   Each engine answers turns only after its own confinement check passes for the
+   exact program installed (see **Confinement**), and passing is all it takes:
+   there is no switch to turn on. An engine that cannot be confined
    stays listed with the status "cannot be confined yet" and is never dropped.
 3. **One shared ACP core, one small module per engine.** The 18 ACP engines
    share one client that implements engines.md 2. Each engine adds an
@@ -306,8 +307,8 @@ As agreed for this work (decision 1 under **Risks and open questions**).
 
 ### Trading-server safety
 
-22. **Every engine starts disabled.** It can be enabled for turns only after
-    its own confinement check passes for the exact program installed. A
+22. **Every engine starts disabled.** Only its own confinement check passing
+    for the exact program installed enables it for turns. A
     changed program needs the check again.
 23. **An engine has no reachable built-in shell or file tool, and the only
     tools it can reach are the bridge's and the web tools its spec declares,
@@ -699,7 +700,7 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
      (true | false | null), account, sign_in_method (subscription | api_key |
      null), confinement (untested | confined | cannot_confine), retesting,
      testing, test_waiting, last_test, test_refusal, tests_after_sign_in,
-     turning_on_tests, reason, install_command, sign_in_command, sign_out_command,
+     reason, install_command, sign_in_command, sign_out_command,
      sign_in_per_provider, docs_url, checked_at`. "Installed" and "signed in" stay separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
      lock.
@@ -1947,11 +1948,10 @@ engines is new work, proven per engine by its batch spike.
      - **Consent:** a Test spends one short request on the trader's account,
        so it follows only something the trader did in OpenAlgo to use that
        engine: a sign-in OpenAlgo ran that ended signed in; an API key saved
-       for the engine; "Check again" at the terminal sign-in step of an engine
-       last seen signed out (`POST /engines/refresh` with `{signed_in: kind}`);
-       or turning on "Use for chats" for a signed-in engine that was never
-       tested, which starts the Test and leaves the switch off. An engine
-       discovery merely finds signed in is left alone. The sign-in step says
+       for the engine; or "Check again" at the terminal sign-in step of an engine
+       last seen signed out (`POST /engines/refresh` with `{signed_in: kind}`).
+       An engine discovery merely finds signed in waits for the trader to press
+       Test. The sign-in step says
        that the check follows and uses one short request, whenever
        `tests_after_sign_in` is true.
      - **Once:** each of these keeps one request per engine in `ag_setting`
@@ -1972,12 +1972,27 @@ engines is new work, proven per engine by its batch spike.
      - **At once:** the end of a discovery check or a sign-in wakes the agent
        clock (`clock_bell.ring_from_any_thread`) instead of waiting for its
        next tick.
-     - **Passing does not switch the engine on** for chats, as after a manual
-       Test. A failure switches it off with `cannot_confine`, and one Inbox
+     - **Passing turns the engine on** for chats, as every Test does (below).
+       A failure switches it off with `cannot_confine`, and one Inbox
        line is left for a Test that did not pass. The audit row carries
        `after_sign_in: true`.
      - **While it waits or runs** the card reads "Checking safety" and a chat
        on the engine is told that the check is running.
+   - **On once passed.** `record_confined` writes `enabled` true with
+     `confined`, for every engine and whoever started the Test, so an engine
+     signed in and passed is in the model picker at once. A failed Test or a
+     breach writes it false, and the next pass true again. Signing out takes the
+     engine out of the picker (`EngineModels`) while its state is kept. No page
+     has a switch: a trader stops using an engine by signing it out.
+     `PUT /engines/<kind> {enabled}` stays for older clients; an engine one of
+     them turns off reads "Off. Run the safety test" and is on again once it
+     passes. A default, bot or routine model never changes with any of this.
+     - **Installs from before this** may hold an engine that passed while its
+       switch was off. The first start turns those on, once
+       (`engine_chat.turn_on_passed_engines` from `agent_db.init_db`, marked by
+       the `engines_on_once_passed` setting), records their model rows as ready
+       and adds the default model's row to an engine that has none. An engine
+       that has not passed is left as it was.
    - **The Test button** is on the card of every engine this server
      can run, whatever its state. When
      the Test cannot run, the button is disabled and `test_refusal` says why.
@@ -3006,7 +3021,7 @@ SQL CHECKs (`database/agent_db.py:95-103`).
 | Table | Column | Notes |
 | --- | --- | --- |
 | `ag_engine` | `kind` PK | one of the 20 spec kinds |
-| | `enabled` bool | default false |
+| | `enabled` bool | default false; true once the Test passes |
 | | `cli_path` text null | an override; validated by a version probe when saved |
 | | `command_json` JSON null | Custom ACP only: the argv, split without a shell; an argument that looks like a key is refused, because argv is logged |
 | | `confinement` text | `untested`, `confined` or `cannot_confine` |
@@ -3040,7 +3055,7 @@ Changes to existing data:
     (`blueprints/agent.py:605`); only `engine_chat.add_engine_model` on a
     confined engine creates one, with `model_name = "<kind>/<model or
     default>"`: a pick in the chat's model menu, and the default row the
-    trader's switch-on or Test adds to an engine with no row.
+    trader's Test or sign-in adds to an engine with no row.
   - `resolve_model` re-checks `ag_engine.enabled` and the fingerprint at turn
     time; the chat route re-checks the switch, the Test, `cannot_confine`,
     the program and the fingerprint (`engine_chat.turn_refusal`).
@@ -3069,7 +3084,7 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | --- | --- |
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
 | `POST /engines/refresh` | `{signed_in?}`; start the single-flight refresh; 202. `signed_in` names a signed-out engine the trader just signed in to, whose first Test then follows |
-| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint, except that enabling a signed-in engine never tested starts its first Test and leaves it off; switching on an engine with no model row adds its `<kind>/default` row, once, and so does the Test button while it is on (never the Test after an update) |
+| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint; no page sends `enabled`, which older clients do; switching on an engine with no model row adds its `<kind>/default` row, once, and so does a passing Test the trader or their sign-in started (never the Test after an update) |
 | `POST /engines/<kind>/models` | `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 409 for a model that already has a row, so `{model: null}` is a 409 once the switch-on added the default row; 400 for an engine that is off or not `confined`. The chat's model menu adds through `POST /model-catalog/pick`, which calls the same function and answers with the existing row on that 409 |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |
 | `POST /engines/<kind>/sign-in` | specs with a started login: `{force?}` -> `{flow_id, verification_url, user_code?, expires_at}` |
@@ -3149,8 +3164,8 @@ either.
     | `not_installed` | copyable vendor command; "Check again" |
     | `signed_out` | the server-correct command, or "Sign in" with `DeviceCodeCard` for a started login |
     | `untested` | Test; the result sentence |
-    | `cannot_confine` | "OpenAlgo cannot yet keep <title>'s own file and shell tools switched off, so it cannot be turned on for chats." and the reason; no Enable |
-    | `ready` | version, path, Test again and Enable; its models are picked in the chat's model menu |
+    | `cannot_confine` | "OpenAlgo cannot yet keep <title>'s own file and shell tools switched off, so it answers no chat." and the reason |
+    | `ready` | Test again; version, path, models, Sign in again and Sign out under Details; its models are picked in the chat's model menu |
 
   - The copy says "on the machine running OpenAlgo" wherever a command is
     shown, and that the engine keeps its own history in its CLI.
@@ -3663,9 +3678,7 @@ filled in, with its confinement verdict beside it; and these cases:
     disables an engine row the route would refuse (preview off, chats that
     come later, kept off after a breach, switched off, not checked yet, not
     available, not installed, outdated or signed out), with the route's own
-    sentence. The panel offers "Use for chats (preview)" only for an engine
-    whose chats this release serves, and always for one that is on, so it
-    can be turned off from any state. An engine row's Edit offers only the
+    sentence. An engine row's Edit offers only the
     name, the switch and the reasoning effort.
     `frontend/src/lib/agent/engines.ts` keeps its own `CHAT_ENGINES` and
     those sentences, so a change to either in `services/agent/engines/chat.py`

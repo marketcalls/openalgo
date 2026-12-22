@@ -16,7 +16,6 @@ import {
   getEngineSignIn,
   getEngines,
   refreshEngines,
-  setEngineEnabled,
   signOutEngine,
   startEngineSignIn,
   testEngine,
@@ -291,21 +290,6 @@ describe('engine routes', () => {
     const read = await testEngine('claude_code')
     expect(read.result).toBe('inconclusive')
     expect(read.snapshot?.kind).toBe('claude_code')
-  })
-
-  it('turns an engine on for chats and keeps the server sentence', async () => {
-    client.put.mockResolvedValue({
-      data: {
-        status: 'success',
-        data: claudeSnapshot({ enabled: true }),
-        message: 'Claude Code is on for chats.',
-      },
-    })
-
-    const change = await setEngineEnabled('claude_code', true)
-    expect(client.put).toHaveBeenCalledWith('/agent/api/engines/claude_code', { enabled: true })
-    expect(change.data.enabled).toBe(true)
-    expect(change.message).toBe('Claude Code is on for chats.')
   })
 
   it('adds an engine model, its default or a listed one, and reads the new row', async () => {

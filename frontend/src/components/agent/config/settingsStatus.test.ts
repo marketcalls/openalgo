@@ -72,14 +72,14 @@ describe('engineStatus', () => {
       true,
     ],
     [
-      'confined and off',
+      'passed its safety test, then switched off by another client',
       claudeSnapshot({ confinement: 'confined' }),
-      { tone: null, text: 'Ready · Off for chats' },
-      'Manage',
+      { tone: 'attention', text: 'Off. Run the safety test' },
+      'Set up',
       true,
     ],
     [
-      'confined and on, with its account',
+      'passed its safety test, with its account',
       claudeSnapshot({ confinement: 'confined', enabled: true, account: 'trader@example.com' }),
       { tone: 'ready', text: 'Ready · trader@example.com' },
       'Manage',
@@ -88,7 +88,7 @@ describe('engineStatus', () => {
     [
       'failed its safety test',
       claudeSnapshot({ confinement: 'cannot_confine' }),
-      { tone: 'attention', text: 'Kept off for chats' },
+      { tone: 'attention', text: 'Did not pass the safety test' },
       'Manage',
       true,
     ],

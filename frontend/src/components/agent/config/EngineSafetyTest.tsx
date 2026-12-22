@@ -25,11 +25,11 @@ const RESULT_TONE: Record<EngineTestResult, OutcomeTone> = {
 function resultSentence(result: EngineTestResult, title: string): string {
   switch (result) {
     case 'pass':
-      return `${title} passed the safety test. You can turn it on for chats.`
+      return `${title} passed the safety test and is ready. Choose it in any chat.`
     case 'inconclusive':
       return `The test could not show that ${title} keeps its own tools off. Try again.`
     case 'fail':
-      return `${title} did not pass the safety test, so it cannot be turned on for chats.`
+      return `${title} did not pass the safety test, so it answers no chat until it does.`
   }
 }
 
@@ -51,7 +51,8 @@ export interface EngineSafetyTestProps {
 /**
  * The safety test every engine's card offers: what it costs or why it cannot
  * run now, its button, a running state whoever started it, and how the last
- * one ended.
+ * one ended. The model to test on is offered only where one may be needed: the
+ * last test did not pass, its model needs a word, or the trader chose one before.
  */
 export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
   const queryClient = useQueryClient()
@@ -66,6 +67,13 @@ export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
   const refusal = engine.test_refusal
   const again =
     engine.last_test !== null || engine.confinement !== 'untested' || engine.changed_since_test
+
+  const choosesModel =
+    listsModels &&
+    !refusal &&
+    (engine.test_note !== null ||
+      engine.test_model !== null ||
+      (engine.last_test !== null && engine.last_test.result !== 'pass'))
 
   const run = useMutation({
     mutationFn: () =>
@@ -110,7 +118,7 @@ export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
       <OutcomeLine
         outcome={engine.test_note ? { tone: 'warning', text: engine.test_note } : null}
       />
-      {listsModels && !refusal ? (
+      {choosesModel ? (
         <div className="space-y-1">
           <Label htmlFor={selectId} className="text-xs">
             Model to test on

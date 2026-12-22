@@ -28,7 +28,7 @@ _LAST = "engine_test_last:"
 
 @dataclass(frozen=True)
 class AutomaticTest:
-    """One automatic Test the trader's sign-in, or their turning an engine on, asked for.
+    """One automatic Test the trader's sign-in asked for.
 
     Attributes:
         id: Tells two requests made in the same moment apart.

@@ -82,7 +82,6 @@ SNAPSHOT_KEYS = {
     "last_test",
     "test_refusal",
     "tests_after_sign_in",
-    "turning_on_tests",
     "confinement_reason",
     "loads_personal_instructions",
     "tripped_by",

@@ -2541,7 +2541,6 @@ def _engine_snapshot(
         "last_test": engine_retest.last_test(spec.kind),
         "test_refusal": engine_chat.test_unready(spec),
         "tests_after_sign_in": engine_retest.tests_after_sign_in(spec, confinement),
-        "turning_on_tests": engine_retest.can_test_to_turn_on(spec, confinement),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2883,14 +2882,15 @@ def remove_engine_key(kind: str, env: str):
 @check_session_validity
 @_test_limit
 def update_engine(kind: str):
-    """Switch an engine on or off for chats, or save or clear its program path.
+    """Save or clear an engine's program path, or switch the engine on or off for chats.
 
-    The body is ``{enabled}`` alone or ``{cli_path}`` alone. Turning an engine
-    on needs an engine that answers chats in this release, whose program
-    passed the safety Test and has not changed since, and is installed,
-    current and not signed out. Turning on one that is signed in and was never
-    tested starts its Test and leaves it off, with a message saying so.
-    Turning it off leaves its model rows; a chat on one is refused.
+    The body is ``{enabled}`` alone or ``{cli_path}`` alone. An engine is on
+    once it passes the safety Test, so no page sends ``enabled``; it is kept
+    for clients that do. Turning an engine on needs an engine that answers
+    chats in this release, whose program passed the safety Test and has not
+    changed since, and is installed, current and not signed out. Turning it
+    off leaves its model rows; a chat on one is refused until it is turned on
+    or passes the Test again.
 
     A path is saved only when the program there answers ``--version`` as this
     engine, which refuses another program and a pasted install line. ``null``
@@ -2960,7 +2960,7 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
         logger.exception("Could not read the switch of engine %s", spec.kind)
         return _error(ENGINE_SETTINGS_UNREADABLE, 500)
     if refusal:
-        return _refused_or_tested(spec, refusal)
+        return _error(refusal, 400)
     saved = agent_engines_db.set_enabled(spec.kind, enabled)
     if saved is agent_engines_db.SwitchSaved.KEPT_OFF:
         return _error(engine_run.kept_off_sentence(spec.title), 400)
@@ -2974,11 +2974,6 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     except Exception:
         logger.exception("Could not record engine %s on its model rows", spec.kind)
 
-    message = f"{spec.title} is on for chats." if enabled else f"{spec.title} is off for chats."
-    return _switched(spec, message)
-
-
-def _switched(spec: EngineSpec, message: str) -> tuple[Response, int]:
     settings, refusal_response = _saved_engines()
     if refusal_response:
         return refusal_response
@@ -2987,20 +2982,8 @@ def _switched(spec: EngineSpec, message: str) -> tuple[Response, int]:
     except Exception:
         logger.exception("Could not read engine %s after switching it", spec.kind)
         return _error(ENGINE_SETTINGS_UNREADABLE, 500)
+    message = f"{spec.title} is on for chats." if enabled else f"{spec.title} is off for chats."
     return _ok({"data": snapshot, "message": message})
-
-
-def _refused_or_tested(spec: EngineSpec, refusal: str) -> tuple[Response, int]:
-    """Answer a turn-on that is refused: with ``refusal``, or by starting the first safety
-    Test when that is all it waits for. The engine stays off either way."""
-    try:
-        started = engine_retest.test_to_turn_on(spec)
-    except SQLAlchemyError:
-        logger.exception("Could not start the safety test of engine %s", spec.kind)
-        return _error(ENGINE_SETTINGS_UNREADABLE, 500)
-    if not started:
-        return _error(refusal, 400)
-    return _switched(spec, engine_confinement.check_started_sentence(spec.title))
 
 
 @agent_bp.route("/api/engines/<kind>/test", methods=["POST"])
@@ -3015,7 +2998,7 @@ def test_engine(kind: str):
     ``model`` to test on, one the engine lists or null for its own default,
     which later Tests keep once this one starts; an empty body or one without
     ``model`` tests on the model kept. A pass saves the
-    engine as confined for the program installed now; a fail switches it off
+    engine as confined for the program installed now and turns it on for chats; a fail switches it off
     with the reason; an inconclusive Test changes nothing.
 
     Returns:

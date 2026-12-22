@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import {
   type EngineCommandShell,
   type EngineDocker,
@@ -58,8 +58,8 @@ function onFreeModels(engine: EngineSnapshot): boolean {
 function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
   if (!onApiKey(engine)) return null
   const next = startsSignIn(engine)
-    ? ' Choose Sign in again to replace it with a subscription sign-in.'
-    : ' Run the sign-in command below to replace it with a subscription sign-in.'
+    ? ' Choose Sign in again under Details to replace it with a subscription sign-in.'
+    : ' Run the sign-in command under Details to replace it with a subscription sign-in.'
   return (
     <p className="text-sm text-muted-foreground">
       {engine.title} is signed in with an API key, so whatever it runs is billed to that API
@@ -73,7 +73,7 @@ function FreeModelsNote({ engine }: { engine: EngineSnapshot }) {
   return (
     <p className="text-sm text-muted-foreground">
       {engine.title} has no sign-in stored, so it runs only its free models, which have a usage
-      limit. Run the sign-in command below to use a provider you have an account with.
+      limit. Run the sign-in command under Details to use a provider you have an account with.
     </p>
   )
 }
@@ -406,6 +406,32 @@ function NeedsAttention({
   )
 }
 
+/** What a row needs rarely: closed until it is asked for. */
+function Details({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="-mx-3 -mb-4 border-t border-border md:-mx-4">
+      <SettingsFold title="Details" open={open} onToggle={() => setOpen(!open)}>
+        <div className="space-y-4 px-3 pt-1 pb-4 md:px-4">{children}</div>
+      </SettingsFold>
+    </div>
+  )
+}
+
+function SignIn({ engine, ...rescan }: { engine: EngineSnapshot } & RescanProps) {
+  return (
+    <>
+      <OwnSignInNote engine={engine} />
+      {startsSignIn(engine) ? (
+        <EngineDeviceSignIn engine={engine} />
+      ) : (
+        <TerminalSignIn engine={engine} {...rescan} />
+      )}
+      <EngineKeys engine={engine} />
+    </>
+  )
+}
+
 interface RowProps extends RescanProps {
   engine: EngineSnapshot
 }
@@ -448,43 +474,49 @@ function RowBody({
           />
           <Reason text={engine.reason?.trim()} />
           <EngineChats engine={engine} state={state} />
-          <EnginePathOverride engine={engine} />
+          <Details>
+            <EnginePathOverride engine={engine} />
+          </Details>
         </>
       )
     case 'error':
       return (
         <>
-          <Facts engine={engine} />
-          <EngineModels engine={engine} />
           <NeedsAttention engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
           <EngineChats engine={engine} state={state} />
-          <EnginePathOverride engine={engine} />
+          <Details>
+            <Facts engine={engine} />
+            <EngineModels engine={engine} />
+            <EnginePathOverride engine={engine} />
+          </Details>
         </>
       )
-    default:
+    default: {
+      const signIn = (
+        <SignIn
+          engine={engine}
+          onRescan={onRescan}
+          rescanBusy={rescanBusy}
+          commandShell={commandShell}
+        />
+      )
+      const signedIn = engine.signed_in === true
       return (
         <>
-          <Facts engine={engine} />
-          <EngineModels engine={engine} />
           <Reason text={engine.reason?.trim()} />
           <ApiKeyNote engine={engine} />
           <FreeModelsNote engine={engine} />
-          <OwnSignInNote engine={engine} />
-          {startsSignIn(engine) ? (
-            <EngineDeviceSignIn engine={engine} />
-          ) : (
-            <TerminalSignIn
-              engine={engine}
-              onRescan={onRescan}
-              rescanBusy={rescanBusy}
-              commandShell={commandShell}
-            />
-          )}
-          <EngineKeys engine={engine} />
+          {signedIn ? null : signIn}
           <EngineChats engine={engine} state={state} />
-          <EnginePathOverride engine={engine} />
+          <Details>
+            <Facts engine={engine} />
+            <EngineModels engine={engine} />
+            {signedIn ? signIn : null}
+            <EnginePathOverride engine={engine} />
+          </Details>
         </>
       )
+    }
   }
 }
 

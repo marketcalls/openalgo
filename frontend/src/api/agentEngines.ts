@@ -22,11 +22,9 @@
  * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
  * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{model?}`        | EngineTestOutcome    |
  *
- * `setEngineEnabled` and `addEngineModel` answer `{status, data, message}`;
- * the page shows that `message`. A PUT carries `enabled` or `cli_path`, never
- * both. Turning an engine on is refused (400) unless it passed the safety test
- * for the program installed now; turning one off is always accepted. Turning on
- * one with `turning_on_tests` starts its safety test instead and leaves it off.
+ * `addEngineModel` answers `{status, data, message}`; the page shows that
+ * `message`. An engine is on for chats once it passes the safety test for the
+ * program installed now, so nothing here turns one on or off.
  *
  * `testEngine` is the safety test: it starts the engine's program once with a
  * fixed short prompt, on the account that program is signed in to, and can
@@ -202,8 +200,6 @@ export interface EngineSnapshot {
   test_refusal: string | null
   /** Signing the engine in from OpenAlgo now is followed by its safety test, by itself. */
   tests_after_sign_in: boolean
-  /** Turning the engine on now starts its first safety test instead. */
-  turning_on_tests: boolean
   /**
    * Why the engine cannot be confined: the sentence saved with
    * `cannot_confine` by a failed safety test or a reply that was stopped.
@@ -302,7 +298,7 @@ export interface EngineSnapshot {
   command_sandbox: EngineCommandSandbox | null
   /** Unix seconds of the last probe; null before the first one finishes. */
   checked_at: number | null
-  /** Turned on for chats (`ag_engine.enabled`); false when the engine has no row. */
+  /** On for chats (`ag_engine.enabled`), which passing the safety test turns on. */
   enabled: boolean
 }
 
@@ -512,7 +508,6 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
         ? engine.test_refusal
         : null,
     tests_after_sign_in: engine.tests_after_sign_in === true,
-    turning_on_tests: engine.turning_on_tests === true,
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
@@ -634,19 +629,6 @@ export async function updateEngine(
 
 function changeFrom<T>(body: { data: T; message?: unknown }): EngineChange<T> {
   return { data: body.data, message: typeof body.message === 'string' ? body.message : '' }
-}
-
-/** Turn an engine on or off for chats. Turning one off keeps the models added for it. */
-export async function setEngineEnabled(
-  kind: EngineKind,
-  enabled: boolean
-): Promise<EngineChange<EngineSnapshot>> {
-  const response = await webClient.put<{ data: EngineSnapshot; message?: string }>(
-    engineUrl(kind),
-    { enabled }
-  )
-  const change = changeFrom(response.data)
-  return { ...change, data: readSnapshot(change.data) }
 }
 
 /**

@@ -13,14 +13,24 @@ fix, live in [docs/releases](releases/).
 - **An AI engine tests itself after you sign in.** Setting up an engine is now
   install, sign in, ready: its safety check starts by itself once, on one
   short request, and the card shows "Checking safety" and then "Ready". An
-  engine you signed in to somewhere else is left alone until you choose it. A
-  check that does not pass is not repeated by itself. Turn all of this off
-  with "Test engines automatically", which was "Re-test engines automatically
+  engine you signed in to somewhere else waits until you press Test. A check
+  that does not pass is not repeated by itself. Turn all of this off with
+  "Test engines automatically", which was "Re-test engines automatically
   after they update"; if you had that off, it stays off for sign-ins too.
+- **An engine that passed its safety check is ready for chats.** The "Use for
+  chats" switch is gone for every engine: its models are in the model menu as
+  soon as it passes. An engine that fails answers no chat until it passes. To
+  stop using one, sign it out.
 - **Every engine's card has a Test button**, with how the last test ended,
   when, and whether you or OpenAlgo started it. When it cannot run yet, the
-  card says why.
-- No migration, and updating OpenAlgo tests no engine.
+  card says why. Version, program, models, sign out and the program path are
+  under Details.
+- **Upgrade from 2.0.4.4:** nothing to run, and updating OpenAlgo tests no
+  engine that never passed. An engine that is signed in and passed its safety
+  test is in the model menu after the update, even if its "Use for chats"
+  switch was off; if its program changed since that test, it is tested again
+  once, as after any engine update. Your default model and the models your bots
+  and routines use do not change.
 
 ### Approval levels for every tool
 

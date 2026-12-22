@@ -164,7 +164,7 @@ _NOT_HEX = re.compile(r"[^0-9a-f]+")
 
 
 def pass_sentence(title: str) -> str:
-    return f"{title} passed the safety test. You can turn it on for chats."
+    return f"{title} passed the safety test and is ready. Choose it in any chat."
 
 
 def inconclusive_sentence(title: str) -> str:
@@ -172,18 +172,18 @@ def inconclusive_sentence(title: str) -> str:
 
 
 def fail_sentence(title: str) -> str:
-    return f"{title} did not pass the safety test, so it cannot be turned on for chats."
+    return f"{title} did not pass the safety test, so it answers no chat until it does."
 
 
 def cannot_confine_sentence(title: str) -> str:
     return (
         f"OpenAlgo cannot yet keep {title}'s own file and shell tools switched off, so it "
-        "cannot be turned on for chats."
+        "answers no chat."
     )
 
 
 def test_first_sentence(title: str) -> str:
-    """Why an engine that has not passed its Test cannot be turned on."""
+    """Why an engine that has not passed its Test cannot be used yet."""
     return (
         f"Run the safety test for {title} first. It checks that {title}'s own file and "
         "shell tools stay switched off."
@@ -191,7 +191,7 @@ def test_first_sentence(title: str) -> str:
 
 
 def untested_turn_sentence(title: str) -> str:
-    """Why an engine switched on without a passing Test answers no chat."""
+    """Why an engine without a passing Test answers no chat."""
     return f"Run the safety test for {title} in Agent settings, before chatting with it."
 
 
@@ -199,22 +199,14 @@ def changed_sentence(title: str) -> str:
     return f"{title} changed since its safety test. Run Test again in Agent settings."
 
 
-def checking_sentence(title: str, *, enabled: bool) -> str:
+def off_sentence(title: str) -> str:
+    """Why an engine that passed its Test and was then switched off answers no chat."""
+    return f"{title} is off. Run Test in Agent settings to use it in chats again."
+
+
+def checking_sentence(title: str) -> str:
     """Why a turn waits while an engine that never passed its Test is in it, or about to be."""
-    if enabled:
-        return f"OpenAlgo is running {title}'s safety check. Try again in a minute."
-    return (
-        f"OpenAlgo is running {title}'s safety check. Once it passes, turn {title} on in "
-        "Agent settings, then send your message again."
-    )
-
-
-def check_started_sentence(title: str) -> str:
-    """What turning on an engine that was never tested answers: its Test starts instead."""
-    return (
-        f"OpenAlgo is running {title}'s safety check first, with one short request on its "
-        "account. Turn it on once the check passes."
-    )
+    return f"OpenAlgo is running {title}'s safety check. Try again in a minute."
 
 
 def stopped_during_sentence(title: str) -> str:

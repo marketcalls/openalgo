@@ -69,9 +69,7 @@ logger = get_logger(__name__)
 ENGINE_PROVIDER_KIND = agent_db.ENGINE_PROVIDER_KIND
 DEFAULT_MODEL = agent_db.DEFAULT_MODEL
 API_MODELS = "API models"
-ENGINE_MODEL_REFUSED = (
-    "Turn an engine on for chats on the Engines page, then pick it in a chat's model menu."
-)
+ENGINE_MODEL_REFUSED = "Set an engine up on the Engines page, then pick it in a chat's model menu."
 CHAT_ONLY = builder.ENGINE_CHAT_ONLY
 ERROR_KIND_BUSY = "busy"
 #: The engines whose own shell the bot's command level governs.
@@ -81,7 +79,7 @@ COMMAND_ENGINES = frozenset({CLAUDE_CODE, CODEX})
 #: may include a cleanup child that runs up to its own limit.
 CLAIM_WAIT_S = engine_sessions.SETTLE_TIMEOUT_S + 10.0
 
-#: The engines that may be switched on for chats in this release.
+#: The engines that may answer chats in this release.
 CHAT_ENGINES = frozenset({"claude_code", "codex", "opencode", "antigravity"})
 #: The engines that read a PDF sent with the message. Codex's input takes text
 #: and images only.
@@ -216,7 +214,8 @@ def pin_sentence(current: str | None, wanted: str | None) -> str:
     )
 
 
-def _signed_out(spec: EngineSpec) -> str | None:
+def signed_out(spec: EngineSpec) -> str | None:
+    """What to do about ``spec`` when its last check found it signed out, or None."""
     state = discovery.current_state(spec.kind)
     sign_in = state.sign_in if state is not None else None
     if sign_in is None or sign_in.signed_in is not False:
@@ -230,7 +229,7 @@ def _signed_out(spec: EngineSpec) -> str | None:
 def program_refusal(spec: EngineSpec) -> str | None:
     """Why ``spec``'s program cannot answer now: not checked, unavailable, not
     installed, outdated, or signed out. None when it can."""
-    return engine_run.unavailable_sentence(spec) or _signed_out(spec)
+    return engine_run.unavailable_sentence(spec) or signed_out(spec)
 
 
 def model_sign_in(spec: EngineSpec, model: str | None) -> str | None:
@@ -328,7 +327,7 @@ def turn_refusal(spec: EngineSpec) -> str | None:
         return None
     switch = agent_engines_db.engine_switch(spec.kind)
     if switch.confinement == "untested" and retest.checking(spec.kind):
-        return confinement.checking_sentence(spec.title, enabled=switch.enabled)
+        return confinement.checking_sentence(spec.title)
     return refusal
 
 
@@ -343,10 +342,10 @@ def _standing_refusal(spec: EngineSpec) -> str | None:
     switch = agent_engines_db.engine_switch(spec.kind)
     if _unconfined(spec, switch):
         return engine_run.kept_off_sentence(spec.title)
-    if not switch.enabled:
-        return f"{spec.title} is switched off for chats. Turn it on in Agent settings."
     if switch.confinement != "confined":
         return confinement.untested_turn_sentence(spec.title)
+    if not switch.enabled:
+        return confinement.off_sentence(spec.title)
     return engine_keys.refusal(spec) or program_refusal(spec) or _changed(spec, switch)
 
 
@@ -380,7 +379,7 @@ def record_engine_rows(spec: EngineSpec, *, by_trader: bool = False) -> None:
     """Record the engine's state now as the last test of each of its model rows.
 
     Called after its safety Test and after it is switched on or off, so the
-    setup gate follows the switch.
+    setup gate follows both.
 
     Args:
         spec: The engine.
@@ -633,6 +632,61 @@ def _typed_label(spec: EngineSpec, typed: TypedModels, model: str) -> str | None
     return typed.label(model)
 
 
+def _row_config(spec: EngineSpec, model: str | None, label: str | None) -> dict[str, Any]:
+    if spec.row_name is not None:
+        display_name = spec.row_name(model)
+    elif model is None:
+        display_name = f"{spec.title}: its default model"
+    else:
+        display_name = f"{spec.title}: {label}"
+    return {
+        "provider_kind": ENGINE_PROVIDER_KIND,
+        "model_name": EngineModelName(spec.kind, model).model_name,
+        "display_name": display_name,
+        "base_url": None,
+        "default_reasoning_effort": "off",
+        "supports_reasoning": takes_effort(spec, model),
+        "supports_vision": False,
+        "tools_unreliable": False,
+        "enabled": True,
+    }
+
+
+def turn_on_passed_engines() -> list[str]:
+    """Once per install, turn on every engine that passed its safety Test while off.
+
+    An engine is on once it passes; an earlier release also asked for a switch. An
+    engine turned off later through the API stays off. Each engine's model rows are
+    recorded as ready first, or its default model added when it has none, so an
+    install with only that engine opens the chat. Default, bot and routine models are
+    not touched, and a chat still checks the engine before it answers.
+
+    Returns:
+        The kinds turned on.
+
+    Raises:
+        SQLAlchemyError: The tables could not be read or written; the next start tries again.
+    """
+    if agent_engines_db.passed_engines_settled():
+        return []
+    turned_on = []
+    for kind in agent_engines_db.passed_but_off():
+        try:
+            spec = get_spec(kind)
+        except UnknownEngine:
+            continue
+        if not any(_runs_on(row, spec) for row in agent_db.list_models()):
+            created, _failure = agent_db.create_model(_row_config(spec, None, None))
+            if created is None:
+                return turned_on
+        _record_rows(spec, None)
+        if agent_engines_db.set_enabled(kind, True) is agent_engines_db.SwitchSaved.FAILED:
+            return turned_on
+        turned_on.append(kind)
+    agent_engines_db.mark_passed_engines_settled()
+    return turned_on
+
+
 def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
     """Add ``kind`` as a model, with ``model`` or with the engine's own default.
 
@@ -664,10 +718,10 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
     if never is not None:
         raise EngineRefusal(never)
     switch = agent_engines_db.engine_switch(kind)
-    if not switch.enabled:
-        raise EngineRefusal(f"Turn {spec.title} on for chats on the Engines page first.")
     if switch.confinement != "confined":
         raise EngineRefusal(confinement.test_first_sentence(spec.title))
+    if not switch.enabled:
+        raise EngineRefusal(confinement.off_sentence(spec.title))
 
     label = None if model is None else _model_options(kind).get(model)
     typed = spec.models.typed
@@ -675,26 +729,10 @@ def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:
         label = _typed_label(spec, typed, model)
     if model is not None and label is None:
         raise not_listed
-    if spec.row_name is not None:
-        display_name = spec.row_name(model)
-    elif model is None:
-        display_name = f"{spec.title}: its default model"
-    else:
-        display_name = f"{spec.title}: {label}"
+    config = _row_config(spec, model, label)
+    display_name = config["display_name"]
 
-    created, failure = agent_db.create_model(
-        {
-            "provider_kind": ENGINE_PROVIDER_KIND,
-            "model_name": EngineModelName(kind, model).model_name,
-            "display_name": display_name,
-            "base_url": None,
-            "default_reasoning_effort": "off",
-            "supports_reasoning": takes_effort(spec, model),
-            "supports_vision": False,
-            "tools_unreliable": False,
-            "enabled": True,
-        }
-    )
+    created, failure = agent_db.create_model(config)
     if created is None:
         if failure and "already registered" in failure:
             raise EngineRefusal(f"{display_name} is already in the model list.", status=409)
@@ -910,8 +948,8 @@ def check_turn(
     _await_first_check(spec, target)
     refusal = turn_refusal(spec)
     if refusal is not None:
-        signed_out = refusal == _signed_out(spec)
-        raise EngineRefusal(refusal, kind=ErrorKind.SIGNED_OUT if signed_out else ErrorKind.CONFIG)
+        out = refusal == signed_out(spec)
+        raise EngineRefusal(refusal, kind=ErrorKind.SIGNED_OUT if out else ErrorKind.CONFIG)
     missing = model_sign_in(spec, target.model)
     if missing is not None:
         raise EngineRefusal(missing, kind=ErrorKind.SIGNED_OUT)

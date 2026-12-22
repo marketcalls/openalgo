@@ -17,10 +17,9 @@ same program waits :data:`REFUSED_RETRY_S`.
 for an engine the trader chose in OpenAlgo, on a request kept for it
 (``database.agent_engine_tests_db``). These acts make one, for an engine that
 answers chats and is saved ``untested``: a sign-in OpenAlgo started that ended
-signed in (:func:`_note_sign_ins`), an API key saved for the engine, Check again
-on the terminal sign-in step of a signed-out engine (:func:`ask_for_test`), and
-turning on an engine that is signed in (:func:`test_to_turn_on`). An engine only
-found signed in is left alone. A request is spent in the database before its Test
+signed in (:func:`_note_sign_ins`), an API key saved for the engine, and Check again
+on the terminal sign-in step of a signed-out engine (:func:`ask_for_test`). An engine
+only found signed in waits for the trader to press Test. A request is spent in the database before its Test
 starts, so none runs twice, a restart included; it lapses after
 :data:`REQUEST_LASTS_S` and is dropped by a sign-out, a removed key or a Test of
 the trader's own.
@@ -45,7 +44,7 @@ new version.
 
 How it ends:
 
-- pass: the engine is ready. The switch for chats is left as it was;
+- pass: the engine is on for chats;
 - fail: the Test switched the engine off, as a failed Test does, and one inbox
   line says so;
 - inconclusive or stopped at its time limit: the engine is saved ``untested``,
@@ -190,34 +189,6 @@ def ask_for_test(spec: EngineSpec, at: float | None = None) -> bool:
         return False
     clock_bell.ring_from_any_thread()
     return True
-
-
-def can_test_to_turn_on(spec: EngineSpec, confinement_state: str) -> bool:
-    """Whether turning ``spec`` on now would start its first Test: it is signed in, and
-    this program has not been tested yet, since only the trader repeats a Test. One
-    OpenAlgo stopping cut short counts as tested."""
-    if not tests_after_sign_in(spec, confinement_state):
-        return False
-    fingerprint = _testable(spec)
-    if fingerprint is None or _owner() is None:
-        return False
-    request = agent_engine_tests_db.kept_request(spec.kind)
-    if request is not None and request.started:
-        return False
-    last = agent_engine_tests_db.last_result(spec.kind)
-    return last is None or last.fingerprint != fingerprint
-
-
-def test_to_turn_on(spec: EngineSpec) -> bool:
-    """Start the first Test of an engine the trader turns on, unless one is on its way.
-
-    Returns:
-        False when turning it on starts none, so it is refused as untested.
-    """
-    switch = agent_engines_db.engine_switch(spec.kind)
-    if switch.confinement == "untested" and checking(spec.kind):
-        return True
-    return can_test_to_turn_on(spec, switch.confinement) and ask_for_test(spec)
 
 
 def reset_state() -> None:
@@ -640,7 +611,7 @@ def _tell(due: _Due, result: confinement.SafetyTestResult, unfinished: str) -> N
         inbox.engine_passed(spec.kind)
         return
     if result.result == confinement.FAIL:
-        subject = f"{named} is switched off for chats"
+        subject = f"{named} did not pass its safety test"
         text = failed_sentence(
             named, result.reason or result.message, first=due.request is not None
         )
@@ -656,7 +627,7 @@ def failed_sentence(named: str, reason: str, *, first: bool = False) -> str:
         else "OpenAlgo ran the safety test again by itself after the update"
     )
     return (
-        f"{ran}, and {named} did not pass: {reason} It stays switched off for chats. Run Test "
+        f"{ran}, and {named} did not pass: {reason} It answers no chat until it does. Run Test "
         "in Agent settings, Engines, once a newer version is installed."
     )
 

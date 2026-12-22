@@ -1,5 +1,5 @@
-"""The engine side of the agent tables: switching an engine on or off, and
-which engine a conversation runs on.
+"""The engine side of the agent tables: which engines are on, and which engine a
+conversation runs on.
 
 ``ag_engine`` and ``ag_engine_session`` are declared in ``database/agent_db.py``
 with the other agent tables, so one metadata creates and migrates them all.
@@ -16,12 +16,14 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from database import agent_db
-from database.agent_db import AgEngine, AgEngineSession, AgMessage
+from database.agent_db import AgEngine, AgEngineSession, AgMessage, AgSetting
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 MAX_CONFINEMENT_REASON_CHARS = 500
+#: Set once the engines that passed their safety Test while off were turned on.
+PASSED_ENGINES_ON_KEY = "engines_on_once_passed"
 
 
 @dataclass(frozen=True)
@@ -199,7 +201,8 @@ class EngineSwitch:
     """Whether an engine is on for chats, and what its confinement check found.
 
     Attributes:
-        enabled: On for chats. An engine with no row is off.
+        enabled: On for chats, which passing the safety Test turns on. An engine
+            with no row is off.
         confinement: ``untested``, ``confined`` or ``cannot_confine``.
         confinement_reason: The sentence saved with ``cannot_confine``.
         confined_fingerprint: The fingerprint of the program that passed the
@@ -352,7 +355,7 @@ def _save_confinement(kind: str, what: str, changes: dict[str, object]) -> bool:
 def record_confined(kind: str, fingerprint: str) -> bool:
     """Mark ``kind`` ``confined`` for the program whose fingerprint is ``fingerprint``.
 
-    Called when the safety Test passes. The switch is left as it was.
+    Called when the safety Test passes, which is what turns the engine on for chats.
 
     Returns:
         True once saved.
@@ -361,12 +364,45 @@ def record_confined(kind: str, fingerprint: str) -> bool:
         kind,
         "record the safety test of",
         {
+            "enabled": True,
             "confinement": "confined",
             "confinement_reason": None,
             "confined_fingerprint": fingerprint,
             "confined_at": agent_db.utcnow(),
         },
     )
+
+
+def passed_engines_settled() -> bool:
+    """Whether this install already turned on the engines that passed while off.
+
+    Raises:
+        SQLAlchemyError: The table could not be read.
+    """
+    return (
+        agent_db.db_session.query(AgSetting.key).filter_by(key=PASSED_ENGINES_ON_KEY).first()
+        is not None
+    )
+
+
+def mark_passed_engines_settled() -> bool:
+    """Keep :func:`passed_engines_settled` true from now on. True once saved."""
+    return agent_db.set_setting(PASSED_ENGINES_ON_KEY, "1")
+
+
+def passed_but_off() -> list[str]:
+    """The engines saved as having passed their safety Test that are off.
+
+    Raises:
+        SQLAlchemyError: The table could not be read.
+    """
+    rows = (
+        agent_db.db_session.query(AgEngine.kind)
+        .filter(AgEngine.confinement == "confined", AgEngine.enabled.is_(False))
+        .order_by(AgEngine.kind)
+        .all()
+    )
+    return [kind for (kind,) in rows]
 
 
 def mark_untested(kind: str) -> bool:

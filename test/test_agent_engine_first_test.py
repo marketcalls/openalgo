@@ -28,7 +28,7 @@ from agent_engines_harness import (
 )
 
 import blueprints.agent as agent_routes
-from database import agent_db, agent_engine_tests_db, agent_engines_db
+from database import agent_db, agent_engine_tests_db
 from limiter import limiter
 from services.agent import clock_bell, inbox
 from services.agent import settings as agent_settings
@@ -147,7 +147,7 @@ def connect(client, home: Path, **knobs: Any) -> None:
     check_again(client)
 
 
-def test_check_again_after_a_terminal_sign_in_runs_the_test_once_and_leaves_chats_off(
+def test_check_again_after_a_terminal_sign_in_runs_the_test_once_and_the_engine_answers(
     client, engines
 ):
     assert listed(client)["tests_after_sign_in"] is True
@@ -158,7 +158,10 @@ def test_check_again_after_a_terminal_sign_in_runs_the_test_once_and_leaves_chat
     finished()
 
     row = listed(client)
-    assert row["confinement"] == "confined" and row["enabled"] is False
+    assert row["confinement"] == "confined" and row["enabled"] is True
+    assert engine_chat.turn_refusal(get_spec(KIND)) is None
+    (model,) = agent_db.list_models()
+    assert model["last_test_ok"] is True and model["is_default"] is False
     assert row["last_test"]["result"] == "pass" and row["last_test"]["automatic"] is True
     assert row["testing"] is False and row["test_waiting"] is False
     assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
@@ -208,22 +211,6 @@ def test_an_engine_only_found_signed_in_is_not_tested(client, engines):
     assert turns(engines.home) == 0
 
 
-def test_turning_on_an_engine_only_found_signed_in_starts_its_test_and_leaves_it_off(
-    client, engines
-):
-    signs_in_at_the_terminal(engines.home)
-    refresh()
-    assert listed(client)["turning_on_tests"] is True
-
-    status, body = ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})
-
-    assert status == 200 and body["message"] == confinement.check_started_sentence(TITLE)
-    assert body["data"]["enabled"] is False and body["data"]["test_waiting"] is True
-    assert retest.check() == KIND
-    finished()
-    assert saved()["confinement"] == "confined" and saved()["enabled"] is False
-
-
 @pytest.mark.parametrize("turn", ["test-silent", "test-shell"])
 def test_a_test_that_did_not_pass_is_never_repeated_by_itself(client, engines, turn):
     connect(client, engines.home, turn=turn)
@@ -234,8 +221,8 @@ def test_a_test_that_did_not_pass_is_never_repeated_by_itself(client, engines, t
     assert line["text"].startswith("OpenAlgo ran the safety test after you connected the engine")
     row = listed(client)
     assert row["last_test"]["result"] == ("fail" if turn == "test-shell" else "inconclusive")
-    assert row["test_refusal"] is None and row["turning_on_tests"] is False
-    assert ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})[0] == 400
+    assert row["test_refusal"] is None and row["enabled"] is False
+    assert engine_chat.turn_refusal(get_spec(KIND)) is not None
 
     refresh()
     assert retest.check() is None
@@ -275,8 +262,7 @@ def test_a_test_openalgo_stopped_is_not_run_again_and_the_card_asks_for_it(
     assert retest.check() is None
     row = listed(client)
     assert row["last_test"]["message"] == confinement.stopped_during_sentence(TITLE)
-    assert row["turning_on_tests"] is False
-    assert ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})[0] == 400
+    assert row["enabled"] is False
     assert retest.check() is None
     assert turns(engines.home) == 1
 
@@ -379,11 +365,7 @@ def test_a_request_is_spent_by_one_of_many_at_the_same_moment(client, engines):
 def test_a_chat_sent_during_the_check_is_told_to_wait(client, engines, monkeypatch):
     connect(client, engines.home)
     spec = get_spec(KIND)
-    assert engine_chat.turn_refusal(spec) == confinement.checking_sentence(TITLE, enabled=False)
-
-    agent_db.db_session.add(agent_db.AgEngine(kind=KIND, enabled=True))
-    agent_db.db_session.commit()
-    assert engine_chat.turn_refusal(spec) == confinement.checking_sentence(TITLE, enabled=True)
+    assert engine_chat.turn_refusal(spec) == confinement.checking_sentence(TITLE)
 
 
 def test_a_sign_out_drops_a_request_not_started(client, engines):
@@ -555,11 +537,3 @@ def test_what_is_kept_of_a_test_holds_no_key_or_account(client, engines):
         "version",
         "fingerprint",
     }
-
-
-def test_the_switch_is_never_written_by_a_first_test(client, engines):
-    connect(client, engines.home)
-    assert agent_engines_db.engine_switch(KIND).enabled is False
-    assert retest.check() == KIND
-    finished()
-    assert agent_engines_db.engine_switch(KIND).enabled is False
