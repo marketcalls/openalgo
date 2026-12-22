@@ -1591,6 +1591,16 @@
    "why": "Claims on paused runs being resumed."
   },
   {
+   "id": "services/agent/discord_chat.py:_shared_client",
+   "role": "registry",
+   "why": "One shared HTTP client."
+  },
+  {
+   "id": "services/agent/slack_chat.py:_shared_client",
+   "role": "registry",
+   "why": "One shared HTTP client."
+  },
+  {
    "id": "services/agent/telegram_chat.py:_shared_client",
    "role": "registry",
    "why": "One shared HTTP client."

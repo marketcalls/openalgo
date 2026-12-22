@@ -31,9 +31,7 @@ SLACK_TOKENS = {
     "app_token": "xapp-not-a-real-app-level-token-for-evals",
     "bot_token": "xoxb-not-a-real-bot-token-for-evals",
 }
-DISCORD_TOKENS = {
-    "bot_token": "eval-not-a-real-discord-id.fakefk.not-a-real-discord-bot-token-x"
-}
+DISCORD_TOKENS = {"bot_token": "eval-not-a-real-discord-id.fakefk.not-a-real-discord-bot-token-x"}
 MEMBERS = {
     "slack": {"trader": ("U0TRADER", "D0TRADER"), "stranger": ("U0OTHER", "D0OTHER")},
     "discord": {
