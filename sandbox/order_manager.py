@@ -24,7 +24,13 @@ from sqlalchemy import null, or_, update
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from database.sandbox_db import SandboxOrders, SandboxPositions, SandboxTrades, db_session
+from database.sandbox_db import (
+    SandboxHoldings,
+    SandboxOrders,
+    SandboxPositions,
+    SandboxTrades,
+    db_session,
+)
 from database.symbol import SymToken
 from database.token_db import get_symbol_info
 from sandbox.fund_manager import FundManager
@@ -243,42 +249,7 @@ class OrderManager:
             # CNC (delivery) requires existing positions/holdings, MIS (intraday) allows short selling
             if action == "SELL":
                 if product == "CNC":
-                    # CNC SELL orders require existing long positions or holdings
-                    # Check existing position
-                    existing_position = SandboxPositions.query.filter_by(
-                        user_id=self.user_id, symbol=symbol, exchange=exchange, product=product
-                    ).first()
-
-                    # Check holdings (T+1 settled positions)
-                    from database.sandbox_db import SandboxHoldings
-
-                    existing_holdings = SandboxHoldings.query.filter_by(
-                        user_id=self.user_id, symbol=symbol, exchange=exchange
-                    ).first()
-
-                    # Calculate total available quantity
-                    # SIGNED on purpose. A CNC sell now leaves a negative day
-                    # position until T+1 reduces the holding, so the holding
-                    # still reads at full quantity for the rest of the session.
-                    # Counting only positive positions would let the same shares
-                    # be sold repeatedly: hold 70, sell 10 (position -10, holding
-                    # still 70), and a naive check would offer 70 more.
-                    position_qty = existing_position.quantity if existing_position else 0
-                    holdings_qty = (
-                        existing_holdings.quantity
-                        if existing_holdings and existing_holdings.quantity > 0
-                        else 0
-                    )
-                    total_available = position_qty + holdings_qty
-
-                    if total_available <= 0:
-                        cnc_sell_rejection_reason = f"Cannot sell {symbol} in CNC. No positions or holdings available. CNC (delivery) requires existing shares. Use MIS for intraday short selling."
-                    elif quantity > total_available:
-                        cnc_sell_rejection_reason = f"Cannot sell {quantity} shares of {symbol} in CNC. Only {total_available} shares available (Position: {position_qty}, Holdings: {holdings_qty})"
-                    else:
-                        logger.info(
-                            f"CNC SELL validation passed: {symbol} - Available: {total_available} (Pos: {position_qty}, Hold: {holdings_qty}), Requested: {quantity}"
-                        )
+                    cnc_sell_rejection_reason = self._undeliverable(symbol, exchange, quantity)
 
                 elif product == "MIS":
                     # MIS allows short selling (negative positions) since it's intraday
@@ -959,7 +930,7 @@ class OrderManager:
                     False,
                     {
                         "status": "error",
-                        "message": f"{refusal}. The order is unchanged.",
+                        "message": f"{refusal.rstrip('.')}. The order is unchanged.",
                         "mode": "analyze",
                     },
                     400,
@@ -1003,6 +974,11 @@ class OrderManager:
         Returns:
             Why the change is refused, or None when it was staged.
         """
+        if order.product == "CNC" and order.action == "SELL" and "quantity" in values:
+            undeliverable = self._undeliverable(order.symbol, order.exchange, values["quantity"])
+            if undeliverable:
+                return undeliverable
+
         old_margin = reserved_margin(order)
 
         values["update_timestamp"] = datetime.now(pytz.timezone("Asia/Kolkata"))
@@ -1023,6 +999,32 @@ class OrderManager:
             new_margin - old_margin, f"Order modified: {order.orderid}"
         )
         return None if staged else reason
+
+    def _undeliverable(self, symbol: str, exchange: str, quantity: int) -> str | None:
+        """Why a delivery sale of this many shares cannot be made, or None when it can.
+
+        The day's position counts with its sign: a delivery sale leaves it
+        negative until T+1 settlement reduces the holding, so the holding still
+        reads in full and the same shares could otherwise be sold again.
+        """
+        held = {"user_id": self.user_id, "symbol": symbol, "exchange": exchange}
+        position = (
+            db_session.query(SandboxPositions.quantity).filter_by(product="CNC", **held).scalar()
+            or 0
+        )
+        holding = max(db_session.query(SandboxHoldings.quantity).filter_by(**held).scalar() or 0, 0)
+        available = position + holding
+        if available <= 0:
+            return (
+                f"Cannot sell {symbol} in CNC. No positions or holdings available. CNC "
+                "(delivery) requires existing shares. Use MIS for intraday short selling."
+            )
+        if quantity > available:
+            return (
+                f"Cannot sell {quantity} shares of {symbol} in CNC. Only {available} shares "
+                f"available (Position: {position}, Holdings: {holding})"
+            )
+        return None
 
     @staticmethod
     def _write_order(order, values):
