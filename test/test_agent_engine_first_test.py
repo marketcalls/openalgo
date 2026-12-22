@@ -795,7 +795,8 @@ def test_an_engine_the_upgrade_turned_on_is_tested_after_an_update_once_a_chat_r
     (model,) = agent_db.list_models()
     body = {"message": "Hello", "model_id": model["id"]}
     answer = client.post("/agent/api/chat/stream", json=body)
-    assert answer.status_code == 200 and "Hello from fake Claude." in answer.get_data(as_text=True)
+    assert answer.status_code == 200
+    assert '"reason":"stop"' in answer.get_data(as_text=True)
     assert wait_until(lambda: not engine_run.running(), 30)
 
     signs_in_at_the_terminal(engines.home, version="2.1.301")
