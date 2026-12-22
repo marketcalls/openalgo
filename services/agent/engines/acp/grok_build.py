@@ -87,6 +87,7 @@ MCP_TOOLS = frozenset(
         "mcp_auth_tool_call",
     }
 )
+VAULT_SILENT = f"OpenAlgo could not read the {TITLE} sign-in just now. Try again."
 CHANGED_FILES = (
     f"{TITLE}'s files are not the ones OpenAlgo installed, so it was not started. "
     "Install it again in Agent settings, Engines."
@@ -297,42 +298,42 @@ def launched_files(files: list[str]) -> list[str]:
     ]
 
 
+class _VaultSilent(Exception):
+    """The vault did not answer, so whether a key is held is unknown."""
+
+
 def _vault_key() -> Any:
-    """The key the vault holds, None when it holds none or did not answer.
+    """The key the vault holds, None when it holds none.
 
     Raises:
         grok_build_auth.Unreadable: the row is there but does not open here.
+        _VaultSilent: the vault did not answer.
     """
     auth = _auth()
     try:
         return auth.held()
     except auth.Unreadable:
         raise
-    except Exception:
-        logger.exception("The vault did not give the Grok Build SDK key for a turn")
-        return None
+    except Exception as exc:
+        logger.warning(f"The vault did not give the {TITLE} key for a turn: {type(exc).__name__}")
+        raise _VaultSilent from exc
 
 
 def authenticate() -> Authentication:
-    """The vault's key for this turn's ``authenticate``. Real threads only."""
+    """The vault's key for this turn's ``authenticate``, read once: the key
+    sent is the key the turn's stderr log hides. Real threads only."""
     auth = _auth()
     try:
         held = _vault_key()
     except auth.Unreadable as exc:
         return Authentication(refusal=(ErrorKind.SIGNED_OUT, exc.sentence))
+    except _VaultSilent:
+        return Authentication(refusal=(ErrorKind.INTERNAL, VAULT_SILENT))
     if held is None:
         return Authentication(refusal=(ErrorKind.SIGNED_OUT, auth.SIGNED_OUT))
-    return Authentication(params={"methodId": AUTH_METHOD, "_meta": {"apiKey": held.key}})
-
-
-def secrets() -> tuple[str, ...]:
-    """The sealed key, which a turn's stderr log must never hold."""
-    auth = _auth()
-    try:
-        held = _vault_key()
-    except auth.Unreadable:
-        return ()
-    return (held.key,) if held is not None else ()
+    return Authentication(
+        params={"methodId": AUTH_METHOD, "_meta": {"apiKey": held.key}}, secrets=(held.key,)
+    )
 
 
 def turn_env(
@@ -358,7 +359,7 @@ def _note_plan(plan: str) -> None:
     auth = _auth()
     try:
         held = _vault_key()
-    except auth.Unreadable:
+    except (auth.Unreadable, _VaultSilent):
         return
     if held is not None:
         _account().note(held.key, plan)
@@ -441,7 +442,6 @@ SPEC = EngineSpec(
         "launched_files": launched_files,
         "models": list_models,
         "turn_refusal": turn_refusal,
-        "secrets": secrets,
     },
     release=RELEASE,
 )

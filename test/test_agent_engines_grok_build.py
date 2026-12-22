@@ -18,6 +18,7 @@ import io
 import json
 import logging
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -844,10 +845,29 @@ class TestTurns:
 
         monkeypatch.setattr(auth, "held", times_out)
 
-        assert grok_build.secrets() == ()
         error = error_of(play(request()))
-        assert error["kind"] == "signed_out" and error["message"] == auth.SIGNED_OUT
+        assert error["message"] == grok_build.VAULT_SILENT
+        assert error["kind"] != "signed_out"
         assert "create" not in ops(grok.home)
+
+    def test_the_key_sent_is_the_key_hidden_even_when_the_vault_changes(self, grok, monkeypatch):
+        seal()
+        sealed = auth.held()
+        assert sealed is not None
+        reads = iter(f"{KEY}-read{n}" for n in range(1, 100))
+
+        def each_read_a_new_key() -> Any:
+            return dataclasses.replace(sealed, key=next(reads))
+
+        monkeypatch.setattr(auth, "held", each_read_a_new_key)
+        set_knobs(grok.home, KIND, turn="leak")
+
+        assert text(play(request())) == ANSWER
+
+        logs = list((grok.root / "log" / "engines").glob(f"{KIND}-*.log"))
+        written = b"".join(path.read_bytes() for path in logs)
+        assert b"debug: api key " + engine_run.HIDDEN in written
+        assert KEY.encode() not in written
 
     def test_the_adapter_hands_the_key_to_the_sdk_and_writes_it_nowhere(self, grok):
         work = grok.root / "adapter cwd"
@@ -1055,10 +1075,133 @@ class TestSafetyTest:
         assert plain.facts()[0] is True
 
 
+class Adapter:
+    """The adapter as OpenAlgo starts it, spoken to line by line."""
+
+    def __init__(self, folder: Path, cwd: Path) -> None:
+        cwd.mkdir(exist_ok=True)
+        self.cwd = cwd
+        self.proc = subprocess.Popen(
+            list(grok_build.adapter_argv(folder)),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=os.name != "nt",
+        )
+        self.answers: queue.Queue[dict] = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        assert self.proc.stdout is not None
+        for line in self.proc.stdout:
+            self.answers.put(json.loads(line))
+
+    def write(self, *messages: dict) -> None:
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(b"".join(json.dumps(m).encode() + b"\n" for m in messages))
+        self.proc.stdin.flush()
+
+    def answer(self, request_id: int, timeout: float) -> dict:
+        deadline = time.monotonic() + timeout
+        while True:
+            message = self.answers.get(timeout=max(0.01, deadline - time.monotonic()))
+            if message.get("id") == request_id:
+                return message
+
+    def open(self) -> str:
+        self.write(
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "authenticate",
+                "params": {"methodId": grok_build.AUTH_METHOD, "_meta": {"apiKey": KEY}},
+            },
+            {
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/new",
+                "params": {"cwd": str(self.cwd), "mcpServers": []},
+            },
+        )
+        return self.answer(3, 30)["result"]["sessionId"]
+
+    @staticmethod
+    def prompt(session_id: str) -> dict:
+        return {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "session/prompt",
+            "params": {"sessionId": session_id, "prompt": [{"type": "text", "text": "hi"}]},
+        }
+
+    @staticmethod
+    def cancel(session_id: str) -> dict:
+        return {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}}
+
+    def close(self) -> bytes:
+        assert self.proc.stdin is not None and self.proc.stderr is not None
+        self.proc.stdin.close()
+        self.proc.wait(30)
+        return self.proc.stderr.read()
+
+
+class TestAdapter:
+    def test_a_prompt_and_its_cancel_in_one_write_stop_the_run(self, grok):
+        set_knobs(grok.home, KIND, turn="hang")
+        adapter = Adapter(grok.folder, grok.root / "adapter cwd")
+        session = adapter.open()
+
+        adapter.write(adapter.prompt(session), adapter.cancel(session))
+
+        assert adapter.answer(4, 20)["result"]["stopReason"] == "cancelled"
+        adapter.close()
+
+    def test_a_cancel_while_the_send_is_awaited_stops_the_run(self, grok):
+        set_knobs(grok.home, KIND, turn="hang", send_wait=2)
+        adapter = Adapter(grok.folder, grok.root / "adapter cwd")
+        session = adapter.open()
+        adapter.write(adapter.prompt(session))
+        assert wait_until(lambda: "sending" in ops(grok.home), 20)
+
+        adapter.write(adapter.cancel(session))
+
+        assert adapter.answer(4, 20)["result"]["stopReason"] == "cancelled"
+        assert "cancel" in ops(grok.home)
+        adapter.close()
+
+    def test_a_cancel_that_fails_untyped_is_logged_by_class_only(self, grok):
+        set_knobs(grok.home, KIND, turn="hang", cancel_fails=True)
+        adapter = Adapter(grok.folder, grok.root / "adapter cwd")
+        session = adapter.open()
+        adapter.write(adapter.prompt(session))
+        assert wait_until(lambda: "hanging" in ops(grok.home), 20)
+
+        adapter.write(adapter.cancel(session))
+        assert wait_until(lambda: "cancel_failed" in ops(grok.home), 20)
+        said = adapter.close()
+
+        assert b"grok-build-sdk: RuntimeError" in said
+        assert b"trader@example.com" not in said and b"Task exception" not in said
+
+    def test_a_hard_killed_adapter_takes_its_bridge_with_it(self, grok):
+        set_knobs(grok.home, KIND, turn="hang")
+        adapter = Adapter(grok.folder, grok.root / "adapter cwd")
+        session = adapter.open()
+        adapter.write(adapter.prompt(session))
+        assert wait_until(lambda: "hanging" in ops(grok.home), 20)
+        (launch,) = [call for call in calls(grok.home) if call["op"] == "launch"]
+
+        psutil.Process(adapter.proc.pid).kill()
+        adapter.proc.wait(15)
+
+        assert wait_until(lambda: not psutil.pid_exists(launch["bridge_pid"]), 15)
+
+
 REAL_BRIDGE = """
 import asyncio, importlib.util, json, sys
 import psutil
-adapter, folder, workspace = sys.argv[1:4]
+adapter, folder, workspace, hold = sys.argv[1:5]
 sys.argv = [adapter, "--sdk", folder]
 spec = importlib.util.spec_from_file_location("grok_build_agent", adapter)
 module = importlib.util.module_from_spec(spec)
@@ -1068,6 +1211,9 @@ async def main():
     server = module.Server()
     await server.client(workspace)
     started = [child.pid for child in psutil.Process().children(recursive=True)]
+    if hold == "hold":
+        print(json.dumps({"started": started}), flush=True)
+        await asyncio.sleep(120)
     await server.release()
     print(json.dumps({"started": started, "state_root": module.state_root()}))
 
@@ -1098,7 +1244,8 @@ class TestRealPackage:
     starts and stops through the adapter's own code, with no key and no
     account call, and leaves the package as it found it."""
 
-    def test_the_real_bridge_starts_and_leaves_no_process(self, tmp_path):
+    @staticmethod
+    def start(tmp_path: Path, hold: str) -> tuple[Path, Path, subprocess.Popen]:
         folder = real_sdk_folder()
         if folder is None:
             pytest.skip("cursor-sdk is not installed on this machine")
@@ -1111,28 +1258,48 @@ class TestRealPackage:
             if name.upper() in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "COMSPEC")
         }
         env.update({"HOME": str(home), "USERPROFILE": str(home)})
-        before = snapshot(folder)
-
-        done = subprocess.run(
+        script = subprocess.Popen(
             [
                 sys.executable,
                 "-I",
                 "-B",
                 "-c",
                 REAL_BRIDGE,
-                grok_build.ADAPTER,
+                str(grok_build.ADAPTER),
                 str(folder),
                 str(workspace),
+                hold,
             ],
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             env=env,
-            timeout=120,
-            check=False,
+            start_new_session=os.name != "nt",
         )
+        return folder, home, script
 
-        assert done.returncode == 0, done.stderr.decode(errors="replace")[-2000:]
-        answer = json.loads(done.stdout.decode().splitlines()[-1])
+    def test_the_real_bridge_starts_and_leaves_no_process(self, tmp_path):
+        folder = real_sdk_folder()
+        before = snapshot(folder) if folder is not None else {}
+        folder, home, script = self.start(tmp_path, "close")
+
+        out, err = script.communicate(timeout=120)
+
+        assert script.returncode == 0, err.decode(errors="replace")[-2000:]
+        answer = json.loads(out.decode().splitlines()[-1])
         assert answer["started"], "the bridge started no process"
         assert Path(answer["state_root"]).is_relative_to(home)
         assert wait_until(lambda: not any(map(psutil.pid_exists, answer["started"])), 15)
         assert snapshot(folder) == before
+
+    def test_the_real_bridge_dies_with_a_hard_killed_adapter(self, tmp_path):
+        _folder, _home, script = self.start(tmp_path, "hold")
+        assert script.stdout is not None
+        line = script.stdout.readline()
+        assert line, script.communicate(timeout=30)[1].decode(errors="replace")[-2000:]
+        started = json.loads(line)["started"]
+        assert started, "the bridge started no process"
+
+        psutil.Process(script.pid).kill()
+        script.wait(15)
+
+        assert wait_until(lambda: not any(map(psutil.pid_exists, started)), 15)

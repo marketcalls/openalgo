@@ -536,6 +536,7 @@ class AcpStream:
         self._holds_home = False
         self._commands: tuple[str, ...] | None = None
         self._auth: Authentication | None = None
+        self._secrets: tuple[bytes, ...] = ()
 
     def launch(
         self,
@@ -560,6 +561,7 @@ class AcpStream:
                 raise
         if self._launch.authenticate is not None:
             self._auth = self._launch.authenticate()
+            self._secrets = tuple(value.encode("utf-8") for value in self._auth.secrets if value)
         if self._launch.turn_env is not None:
             bridge_name = self._bridge.name if self._bridge is not None else None
             env.update(
@@ -607,6 +609,9 @@ class AcpStream:
                 return self._update(params)
             return Step()
         return self._reply(message)
+
+    def secrets(self) -> tuple[bytes, ...]:
+        return self._secrets
 
     def on_stderr(self, line: bytes) -> Step:
         hook = self._launch.stderr_failure

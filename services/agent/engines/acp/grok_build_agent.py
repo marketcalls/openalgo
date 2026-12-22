@@ -12,7 +12,8 @@ read on a thread of their own: cursor-sdk 1.6.1's sync bridge waits on its
 child's stderr with ``select``, which takes only sockets on Windows. The
 bridge is launched for the session's ``cwd``, its state kept in the private
 home this process is given, and closed, with every process it started, when
-the input ends.
+the input ends. Should this process die without closing it, the bridge dies
+with it (:func:`confine_children`).
 
 Security invariants, held here whatever the core asks: the model is offered
 MCP alone (``tools=["mcp"]``), with the one HTTP MCP server the session names
@@ -40,6 +41,7 @@ for _name in (
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
+import subprocess  # noqa: E402
 import threading  # noqa: E402
 import traceback  # noqa: E402
 from collections.abc import Awaitable, Callable, Mapping  # noqa: E402
@@ -145,6 +147,108 @@ def diagnose(exc: BaseException) -> None:
         parts.append(f"from {type(cause).__name__}")
     sys.stderr.write(" ".join(parts) + "\n")
     sys.stderr.flush()
+
+
+_kept: list[object] = []
+JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+
+#: Run by the POSIX watchdog: once the adapter's end of the pipe closes, however
+#: the adapter ended, every process left in its group is killed.
+WATCHDOG = "import os, sys\nsys.stdin.buffer.read()\nos.killpg(int(sys.argv[1]), 9)\n"
+
+
+def confine_children() -> None:
+    """Tie every process this adapter starts to its life, before the first
+    bridge starts: on Windows a job of its own that kills its processes when
+    its one handle, held here, closes; on POSIX, when this process leads its
+    group, a watchdog that kills the group once this process is gone. Where
+    neither can be made, one class-only line says so and the adapter goes on."""
+    if _kept:
+        return
+    try:
+        _kept.append(_job() if sys.platform == "win32" else _watchdog())
+    except OSError as exc:
+        _kept.append(None)
+        sys.stderr.write(f"grok-build-sdk: children not confined: {type(exc).__name__}\n")
+        sys.stderr.flush()
+
+
+def _job() -> object:
+    if sys.platform != "win32":
+        raise OSError("no job objects")
+    import ctypes
+    from ctypes import wintypes
+
+    class Basic(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", Basic),
+            ("IoInfo", ctypes.c_uint64 * 6),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    kernel32.SetInformationJobObject.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    job = kernel32.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    limits = Extended()
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel32.SetInformationJobObject(
+        job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION, ctypes.byref(limits), ctypes.sizeof(limits)
+    ) or not kernel32.AssignProcessToJobObject(job, kernel32.GetCurrentProcess()):
+        error = ctypes.WinError(ctypes.get_last_error())
+        kernel32.CloseHandle(job)
+        raise error
+    return job
+
+
+def _watchdog() -> object:
+    if sys.platform == "win32":
+        raise OSError("no process groups")
+    group = os.getpgid(0)
+    if group != os.getpid():
+        raise OSError("not the leader of its process group")
+    read, write = os.pipe()
+    try:
+        watchdog = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-c", WATCHDOG, str(group)],
+            stdin=read,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        os.close(write)
+        raise
+    finally:
+        os.close(read)
+    return (write, watchdog)
 
 
 def state_root() -> str:
@@ -368,6 +472,7 @@ class Server:
     async def client(self, cwd: str) -> Any:
         client = self.clients.get(cwd)
         if client is None:
+            confine_children()
             client = await AsyncClient.launch_bridge(
                 workspace=cwd, state_root=state_root(), allow_api_key_env_fallback=False
             )
@@ -408,7 +513,15 @@ class Server:
             fail(request_id, INVALID, "Session not found.")
             return
         message = prompt_message(params.get("prompt"))
-        session.cancelled = False
+        try:
+            await self.answer(request_id, session_id, session, message)
+        finally:
+            session.run = None
+            session.cancelled = False
+
+    async def answer(
+        self, request_id: object, session_id: str, session: Session, message: Any
+    ) -> None:
         try:
             run = await session.agent.send(
                 message, cursor_sdk.SendOptions(model=self.model, on_delta=delta_writer(session_id))
@@ -425,13 +538,11 @@ class Server:
                     )
             result = await run.wait()
         except sdk_errors.CursorAgentError as exc:
-            session.run = None
             if session.cancelled:
                 reply(request_id, {"stopReason": "cancelled"})
                 return
             fail_sdk(request_id, exc)
             return
-        session.run = None
         answer_run(request_id, result, cancelled=session.cancelled)
 
     def cancel(self, params: Mapping[str, Any]) -> None:
@@ -536,6 +647,8 @@ async def _cancel_run(run: Any) -> None:
         await run.cancel()
     except sdk_errors.CursorAgentError:
         pass
+    except Exception as exc:  # noqa: BLE001 - asyncio would print an untyped failure's message, which can name an account
+        diagnose(exc)
 
 
 def read_input(loop: asyncio.AbstractEventLoop, server: Server) -> None:
@@ -563,12 +676,13 @@ async def serve() -> None:
     )
     reader.start()
     worker = loop.create_task(server.work())
-    await server.ended.wait()
     try:
+        await server.ended.wait()
         await asyncio.wait_for(asyncio.shield(worker), CLOSE_WAIT_S)
     except TimeoutError:
         worker.cancel()
-    await server.release()
+    finally:
+        await server.release()
 
 
 def main() -> int:

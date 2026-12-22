@@ -678,6 +678,9 @@ class ClaudeStream:
     def on_stderr(self, _line: bytes) -> Step:
         return Step()
 
+    def secrets(self) -> tuple[bytes, ...]:
+        return ()
+
     def on_tick(self, now: float) -> Step:
         answers = [] if self._commands is None else self._commands.answers()
         if answers:

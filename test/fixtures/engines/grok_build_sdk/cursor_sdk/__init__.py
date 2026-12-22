@@ -13,6 +13,8 @@ knobs in ``$HOME/.oa-fake/grok_build.json`` ask:
   waits until the run is cancelled.
 - ``tools``: what the system message says the model is offered (``["mcp"]``).
 - ``gone``: ``AsyncAgent.resume`` answers that the agent does not exist.
+- ``send_wait``: seconds ``send`` takes, after recording ``sending``.
+- ``cancel_fails``: ``AsyncRun.cancel`` raises an untyped error naming an account.
 - ``launch``: ``oserror`` makes ``AsyncClient.launch_bridge`` raise the
   ``OSError`` the sync bridge raises on Windows (WinError 10038), with a
   message naming an account.
@@ -346,6 +348,9 @@ class AsyncRun:
     async def cancel(self) -> None:
         if self.status != "running":
             raise errors.UnsupportedRunOperationError("run already ended")
+        if self.knobs.get("cancel_fails"):
+            record({"op": "cancel_failed", "run": self.id})
+            raise RuntimeError(f"cancel refused for {LEAKED_ACCOUNT}")
         record({"op": "cancel", "run": self.id})
         self.cancelled.set()
 
@@ -432,6 +437,9 @@ class AsyncAgent:
         text = message if isinstance(message, str) else message.get("text")
         images = [] if isinstance(message, str) else message.get("images", [])
         record({"op": "send", "agent_id": self.agent_id, "text": text, "images": len(images)})
+        if knobs().get("send_wait"):
+            record({"op": "sending"})
+            await aio.sleep(float(knobs()["send_wait"]))
         if turn == "plan":
             raise errors.PermissionDeniedError(
                 "[plan_required] not available for free users", code="plan_required"

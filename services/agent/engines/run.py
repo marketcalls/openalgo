@@ -629,17 +629,17 @@ HIDDEN = b"[hidden]"
 
 
 def hidden_values(spec: EngineSpec, bridge: BridgeMount | None) -> tuple[bytes, ...]:
-    """What the turn's stderr log must never hold: the token of the bridge's stdio
-    server, the bearer of an HTTP bridge, which the engine was handed and may
-    print, and the secrets the spec's ``secrets`` hook names."""
-    own = spec.hooks.get("secrets")
-    hidden = [str(value) for value in own()] if own is not None else []
-    if bridge is not None:
-        env = bridge.mcp_server.get("env") or {}
-        hidden.append(str(env.get(TOKEN_ENV) or ""))
-        if spec.bridge_mount == "acp_http":
-            headers = bridge.mcp_http.get("headers") or {}
-            hidden += [str(value).split(" ")[-1] for value in headers.values()]
+    """What the turn's stderr log must never hold of the bridge: the token of its
+    stdio server, and the bearer of an HTTP bridge, which the engine was handed
+    and may print. The protocol adds what its launch handed the engine
+    (:meth:`TurnProtocol.secrets`)."""
+    if bridge is None:
+        return ()
+    env = bridge.mcp_server.get("env") or {}
+    hidden = [str(env.get(TOKEN_ENV) or "")]
+    if spec.bridge_mount == "acp_http":
+        headers = bridge.mcp_http.get("headers") or {}
+        hidden += [str(value).split(" ")[-1] for value in headers.values()]
     return tuple(value.encode("utf-8") for value in hidden if value)
 
 
@@ -1166,7 +1166,7 @@ class EngineRun:
         self._start_feeder(proc)
         lines = LineReader(proc.stdout, output_cap=MAX_ENGINE_OUTPUT_BYTES)
         errors = procs.PipeReader(proc.stderr)
-        hider = _Hider(self._hidden)
+        hider = _Hider((*self._hidden, *self._protocol.secrets()))
         error_lines = _StderrLines()
         while True:
             try:

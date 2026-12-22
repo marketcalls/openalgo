@@ -101,10 +101,13 @@ class Authentication:
             repeated or put in the environment, and ``repr`` never shows it.
         refusal: ``(kind, sentence)`` when there is nothing to sign in with,
             so the turn is refused before a session opens.
+        secrets: The values in ``params`` the turn's stderr log must never
+            hold, from the same read, so the key sent is the key hidden.
     """
 
     params: Mapping[str, Any] | None = field(default=None, repr=False)
     refusal: tuple[str, str] | None = None
+    secrets: tuple[str, ...] = field(default=(), repr=False)
 
 
 #: ``() -> authentication``: read once per turn, at launch. Real threads only.

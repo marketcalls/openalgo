@@ -302,6 +302,11 @@ class TurnProtocol(Protocol):
         """One stderr line, without its newline. The line is logged either way."""
         ...
 
+    def secrets(self) -> tuple[bytes, ...]:
+        """What the last :meth:`launch` handed the child that its stderr log must
+        never hold."""
+        ...
+
     def interrupt(self) -> list[bytes]:
         """The stdin lines that ask the CLI to stop its turn, sent on Stop before the
         kill; empty when it has no such request."""
