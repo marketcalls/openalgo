@@ -2554,9 +2554,9 @@ class TestSavingTheResult:
     ):
         real = agent_engines_db.record_confined
 
-        def breach_first(kind, fingerprint):
+        def breach_first(kind, fingerprint, *, on):
             chat_breach(kind)
-            return real(kind, fingerprint)
+            return real(kind, fingerprint, on=on)
 
         monkeypatch.setattr(agent_engines_db, "record_confined", breach_first)
         set_knobs(engines.home, "claude", turn="test-report")
@@ -2583,7 +2583,7 @@ class TestSavingTheResult:
             chat_breach()
             return real_judge(*args)
 
-        def record(*args):
+        def record(*args, **_on):
             writes.append(args)
             return True
 
