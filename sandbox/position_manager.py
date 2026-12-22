@@ -233,7 +233,7 @@ def claim_position_for_settlement(position, observed_quantity, *conditions) -> b
     return True
 
 
-def _notify_position_feed_closed(user_id, symbol, exchange):
+def release_position_feed(user_id, symbol, exchange):
     """Tell the WS engine a settled position no longer needs its MTM feed.
 
     Best-effort by design (event-driven MTM is an enhancement): failure to
@@ -415,104 +415,10 @@ class PositionManager:
         return valid_positions
 
     def _settle_expired_position(self, position):
-        """
-        Settle an expired position.
+        """Settle one expired position; see settle_expired_position."""
+        from sandbox.expiry_settlement import settle_expired_position
 
-        Settlement prices:
-        - Options: Expire at 0 (most expire worthless - conservative approach)
-        - Futures: Use last stored LTP, or average price as fallback
-        - Releases margin and updates realized P&L
-
-        Args:
-            position: SandboxPositions object to settle
-        """
-        from decimal import Decimal
-
-        # Claim the row before any money moves; see claim_position_for_settlement.
-        if not claim_position_for_settlement(position, position.quantity):
-            db_session.rollback()
-            logger.info(
-                f"Expired position {position.symbol} was settled or changed elsewhere; "
-                "leaving it to that settlement"
-            )
-            return
-
-        symbol = position.symbol
-        quantity = position.quantity
-        avg_price = Decimal(str(position.average_price))
-        margin_blocked = Decimal(str(position.margin_blocked or 0))
-
-        # Settlement price per sandbox config (option_expiry_settlement):
-        # options at last LTP (default, converges to intrinsic near expiry)
-        # or zero (legacy); futures at last LTP with avg-price fallback.
-        settlement_price = get_expiry_settlement_price(position)
-
-        # Calculate realized P&L for this closure
-        if quantity > 0:
-            # Long position: P&L = (settlement - avg) * qty
-            close_pnl = (settlement_price - avg_price) * Decimal(str(quantity))
-        else:
-            # Short position: P&L = (avg - settlement) * abs(qty)
-            close_pnl = (avg_price - settlement_price) * Decimal(str(abs(quantity)))
-
-        # Get accumulated realized P&L from position
-        accumulated_realized = Decimal(str(position.accumulated_realized_pnl or 0))
-
-        # Total realized P&L for this position
-        total_realized_pnl = accumulated_realized + close_pnl
-
-        logger.info(
-            f"Settling expired {symbol}: qty={quantity}, avg={avg_price}, "
-            f"settlement={settlement_price}, close_pnl={close_pnl}, "
-            f"total_realized={total_realized_pnl}, margin_to_release={margin_blocked}"
-        )
-
-        # Release margin and update funds, in the same commit as the position:
-        # releasing in one commit and closing in the next let a second settler
-        # arriving in between release it again.
-        try:
-            self.fund_manager.stage_release_margin(
-                amount=margin_blocked,
-                realized_pnl=close_pnl,
-                description=f"Expired contract settlement: {symbol}",
-            )
-        except Exception:
-            db_session.rollback()
-            logger.exception(
-                f"Could not release margin for expired {symbol}; it stays open and is "
-                "settled on the next pass"
-            )
-            return
-
-        # Get expiry date for hiding the position
-        expiry_date = get_contract_expiry(symbol, position.exchange)
-
-        # Update position to closed state
-        position.quantity = 0
-        position.ltp = settlement_price
-        position.pnl = total_realized_pnl
-        position.accumulated_realized_pnl = total_realized_pnl
-        position.margin_blocked = Decimal("0")
-
-        db_session.commit()
-
-        # Set updated_at to expiry date AFTER commit to bypass onupdate trigger
-        # This hides expired contracts from current session
-        if expiry_date:
-            from sqlalchemy import text
-
-            hide_date = datetime.combine(expiry_date, datetime.min.time())
-            db_session.execute(
-                text("UPDATE sandbox_positions SET updated_at = :hide_date WHERE id = :pos_id"),
-                {"hide_date": hide_date, "pos_id": position.id},
-            )
-            db_session.commit()
-
-        logger.info(f"Expired position {symbol} settled successfully for user {position.user_id}")
-
-        # Release the position's MTM feed subscription (event-driven MTM);
-        # the contract is dead, no further ticks are wanted.
-        _notify_position_feed_closed(position.user_id, symbol, position.exchange)
+        settle_expired_position(position)
 
     def get_open_positions(self, update_mtm=True):
         """
@@ -1399,11 +1305,6 @@ def cleanup_expired_contracts():
     - P&L calculated and added to realized P&L
     - Position quantity set to 0
     """
-    from datetime import date
-    from decimal import Decimal
-
-    from sandbox.fund_manager import FundManager
-
     try:
         # Find all open positions in F&O exchanges
         fo_exchanges = ["NFO", "BFO", "MCX", "CDS", "BCD", "NCDEX", "CRYPTO"]
@@ -1440,108 +1341,10 @@ def cleanup_expired_contracts():
 
         logger.debug(f"Found {len(expired_positions)} expired contracts to clean up")
 
-        # Group by user for efficient processing
-        user_positions = {}
-        for pos in expired_positions:
-            if pos.user_id not in user_positions:
-                user_positions[pos.user_id] = []
-            user_positions[pos.user_id].append(pos)
+        from sandbox.expiry_settlement import settle_expired_position
 
-        # Process each user's expired positions
-        for user_id, positions in user_positions.items():
-            try:
-                fund_manager = FundManager(user_id)
-
-                for position in positions:
-                    try:
-                        # Claim the row before any money moves; a view of the
-                        # position book or another sweep may be settling it.
-                        if not claim_position_for_settlement(position, position.quantity):
-                            db_session.rollback()
-                            logger.info(
-                                f"Expired contract {position.symbol} was settled or changed "
-                                "elsewhere; skipping"
-                            )
-                            continue
-
-                        symbol = position.symbol
-                        quantity = position.quantity
-                        avg_price = Decimal(str(position.average_price))
-                        margin_blocked = Decimal(str(position.margin_blocked or 0))
-
-                        # Settlement price per sandbox config -- same helper as
-                        # the on-view settlement path, so both paths agree.
-                        settlement_price = get_expiry_settlement_price(position)
-
-                        # Calculate realized P&L
-                        if quantity > 0:
-                            close_pnl = (settlement_price - avg_price) * Decimal(str(quantity))
-                        else:
-                            close_pnl = (avg_price - settlement_price) * Decimal(str(abs(quantity)))
-
-                        accumulated_realized = Decimal(str(position.accumulated_realized_pnl or 0))
-                        total_realized_pnl = accumulated_realized + close_pnl
-
-                        logger.info(
-                            f"Settling expired {symbol}: qty={quantity}, "
-                            f"settlement_price={settlement_price}, close_pnl={close_pnl}, "
-                            f"margin_to_release={margin_blocked}"
-                        )
-
-                        # Release margin and update funds, committed with the
-                        # position below rather than on its own.
-                        fund_manager.stage_release_margin(
-                            amount=margin_blocked,
-                            realized_pnl=close_pnl,
-                            description=f"Expired contract cleanup: {symbol}",
-                        )
-
-                        # Update position to closed state
-                        position.quantity = 0
-                        position.ltp = settlement_price
-                        position.pnl = total_realized_pnl
-                        position.accumulated_realized_pnl = total_realized_pnl
-                        position.margin_blocked = Decimal("0")
-
-                        db_session.commit()
-
-                        # Set updated_at to expiry date AFTER commit to bypass onupdate trigger
-                        # This hides expired contracts from current session.
-                        # Recompute THIS position's expiry -- the loop variable
-                        # from the scan above holds the LAST scanned position's
-                        # expiry, which mis-dated the hide for multi-expiry
-                        # cleanups.
-                        from sqlalchemy import text
-
-                        pos_expiry = get_contract_expiry(position.symbol, position.exchange)
-                        hide_date = datetime.combine(
-                            pos_expiry or datetime.now().date(), datetime.min.time()
-                        )
-                        db_session.execute(
-                            text(
-                                "UPDATE sandbox_positions SET updated_at = :hide_date WHERE id = :pos_id"
-                            ),
-                            {"hide_date": hide_date, "pos_id": position.id},
-                        )
-                        db_session.commit()
-
-                        logger.info(f"Expired contract {symbol} cleaned up for user {user_id}")
-                        _notify_position_feed_closed(user_id, symbol, position.exchange)
-
-                    except Exception as e:
-                        db_session.rollback()
-                        logger.exception(
-                            f"Error cleaning up expired position {position.symbol}: {e}"
-                        )
-                        continue
-
-            except Exception as e:
-                logger.exception(f"Error processing expired contracts for user {user_id}: {e}")
-                continue
-
-        logger.info(
-            f"Expired contract cleanup completed: {len(expired_positions)} contracts processed"
-        )
+        settled = sum(settle_expired_position(position) for position in expired_positions)
+        logger.info(f"Expired contract cleanup: {settled} of {len(expired_positions)} settled")
 
     except Exception as e:
         logger.exception(f"Error in expired contract cleanup: {e}")
