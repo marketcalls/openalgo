@@ -2,7 +2,7 @@ import type { EngineSnapshot } from '@/api/agentEngines'
 import { CHAT_ENGINES, changedSinceTestSentence } from '@/lib/agent/engines'
 import { OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
-import type { EngineRowState } from './engineRowState'
+import { changedSinceTest, type EngineRowState } from './engineRowState'
 
 const TESTABLE: ReadonlySet<EngineRowState> = new Set(['untested', 'cannot_confine', 'ready'])
 
@@ -40,7 +40,7 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
         )
       }
       if (engine.switched_off) return <SwitchedOff title={title} />
-      if (engine.changed_since_test) {
+      if (changedSinceTest(engine)) {
         return <p className="text-sm text-muted-foreground">{changedSinceTestSentence(title)}</p>
       }
       return (

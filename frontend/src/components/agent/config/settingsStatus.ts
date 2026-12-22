@@ -8,7 +8,7 @@ import type {
 import type { EngineSnapshot } from '@/api/agentEngines'
 import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
-import { engineRowState } from './engineRowState'
+import { changedSinceTest, engineRowState } from './engineRowState'
 
 /** A row's one line: a few plain words, with a dot when it is ready or needs the trader. */
 export interface RowStatus {
@@ -42,6 +42,7 @@ export function engineStatus(engine: EngineSnapshot): {
   const state = engineRowState(engine)
   const chats = CHAT_ENGINES.has(engine.kind)
   const featured = state !== 'unavailable' && state !== 'not_installed'
+  const signedIn = engine.signed_in === true ? 'Signed in' : 'Sign-in not known'
   const setUp = (status: RowStatus) => ({ status, action: 'Set up' as const, featured })
   const manage = (status: RowStatus) => ({ status, action: 'Manage' as const, featured })
   switch (state) {
@@ -61,7 +62,7 @@ export function engineStatus(engine: EngineSnapshot): {
     case 'cannot_confine':
       return manage({ tone: 'attention', text: 'Did not pass the safety test' })
     case 'untested':
-      if (!chats) return manage({ tone: null, text: withAccount('Signed in', engine.account) })
+      if (!chats) return manage({ tone: null, text: withAccount(signedIn, engine.account) })
       if (engine.retesting) return manage({ tone: null, text: 'Testing after an update' })
       if (engine.testing || engine.test_waiting) {
         return manage({ tone: null, text: 'Checking safety' })
@@ -74,7 +75,7 @@ export function engineStatus(engine: EngineSnapshot): {
           text: `The safety test could not start. ${engine.last_test.message} ${refusedNextStep(engine)}`,
         })
       }
-      if (engine.changed_since_test) {
+      if (changedSinceTest(engine)) {
         return setUp({ tone: 'attention', text: 'Changed since its safety test' })
       }
       if (engine.last_test) {
@@ -84,14 +85,14 @@ export function engineStatus(engine: EngineSnapshot): {
         tone: 'attention',
         text: engine.tests_on_set_up
           ? 'Signed in, not set up yet. Set up sends one short test request on its account.'
-          : 'Signed in, not set up yet',
+          : `${signedIn}, not set up yet`,
       })
     case 'ready':
       if (engine.switched_off) return setUp(OFF)
       if (engine.changed_since_test) {
         return setUp({ tone: 'attention', text: 'Changed since its safety test' })
       }
-      if (!chats) return manage({ tone: null, text: withAccount('Signed in', engine.account) })
+      if (!chats) return manage({ tone: null, text: withAccount(signedIn, engine.account) })
       return manage({ tone: 'ready', text: withAccount('Ready', engine.account) })
   }
 }

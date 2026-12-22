@@ -70,6 +70,27 @@ describe('engineStatus', () => {
       true,
     ],
     [
+      'a chat engine that could not say whether it is signed in',
+      claudeSnapshot({ signed_in: null }),
+      { tone: 'attention', text: 'Sign-in not known, not set up yet' },
+      'Set up',
+      true,
+    ],
+    [
+      'an engine with no chats that could not say whether it is signed in',
+      grokSnapshot({ signed_in: null }),
+      { tone: null, text: 'Sign-in not known' },
+      'Manage',
+      true,
+    ],
+    [
+      'a chat engine that passed on the program at another path',
+      claudeSnapshot({ last_test: { ...REFUSED, result: 'pass', message: '', refused: false } }),
+      { tone: 'attention', text: 'Changed since its safety test' },
+      'Set up',
+      true,
+    ],
+    [
       'a chat engine whose safety test did not finish',
       claudeSnapshot({
         last_test: { ...REFUSED, message: '', refused: false },

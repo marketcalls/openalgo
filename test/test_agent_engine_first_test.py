@@ -888,5 +888,25 @@ def test_a_switch_off_before_the_first_test_starts_drops_it(client, engines):
     assert retest.check() is None and turns(engines.home) == 0
 
 
+@pytest.mark.parametrize("has_model", [True, False])
+def test_after_a_program_path_change_the_card_knows_the_engine_passed_another_program(
+    client, engines, has_model
+):
+    signs_in_at_the_terminal(engines.home)
+    refresh()
+    assert ask(client, "post", f"{ENGINES}/{KIND}/test")[0] == 200
+    (model,) = agent_db.list_models()
+    if not has_model:
+        assert agent_db.delete_model(int(model["id"]))[0]
+
+    assert agent_db.set_engine_cli_path(KIND, listed(client)["path"])[0]
+
+    row = listed(client)
+    assert (row["confinement"], row["enabled"]) == ("untested", False)
+    assert row["last_test"]["result"] == "pass" and row["tests_on_set_up"] is False
+    assert row["switched_off"] is has_model
+    assert retest.check() is None
+
+
 def test_set_up_names_an_engine_openalgo_knows(client, engines):
     assert ask(client, "post", f"{ENGINES}/another_engine/set-up")[0] == 404

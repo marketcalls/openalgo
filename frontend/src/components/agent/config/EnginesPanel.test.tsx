@@ -1490,6 +1490,60 @@ describe('EnginesPanel safety test', () => {
     expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
   })
 
+  it.each<[string, Partial<EngineSnapshot>, string, RegExp]>([
+    [
+      'a model set to it, which turns it off',
+      { switched_off: true },
+      'Off. Run its safety test to use it again',
+      /^Claude Code is off, and OpenAlgo does not test it by itself/,
+    ],
+    [
+      'no model set to it',
+      {},
+      'Changed since its safety test',
+      /^Claude Code changed since its safety test/,
+    ],
+  ])('agrees on the row and the card after a program path change with %s', async (_with, state, line, said) => {
+    served = listing([
+      claudeSnapshot({
+        cli_path: '/opt/claude',
+        last_test: {
+          result: 'pass',
+          message: 'It passed.',
+          at: Math.round(Date.now() / 1000),
+          automatic: false,
+          version: '2.1.40',
+          refused: false,
+        },
+        ...state,
+      }),
+    ])
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText(line, { selector: '[data-settings-status]' })).toBeVisible()
+    expect(within(claude).getByText(said)).toBeVisible()
+    expect(
+      within(claude).getByText('Last test passed, just now (manual, version 2.1.40).')
+    ).toBeVisible()
+    expect(within(claude).queryByText(/Before Claude Code answers any chat/)).toBeNull()
+    expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
+  })
+
+  it('says the sign-in is not known on the row and on the card', async () => {
+    served = listing([claudeSnapshot({ signed_in: null })])
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(
+      within(claude).getByText('Sign-in not known, not set up yet', {
+        selector: '[data-settings-status]',
+      })
+    ).toBeVisible()
+    expect(claude.textContent).not.toMatch(/signed in, not set up/i)
+    expect(within(claude).getByText('Unknown')).toBeVisible()
+  })
+
   it('shows Testing after an update while OpenAlgo re-tests an engine, then how it ended', async () => {
     served = listing([
       claudeSnapshot({
