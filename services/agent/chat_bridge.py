@@ -89,6 +89,7 @@ READ_CODE = (
     "Your bot asks to:\n{what}\n\nOpen OpenAlgo to read all of it and approve it there. "
     "You can deny it here."
 )
+LEVEL_LINE = "Approval level in this chat: {level}."
 SAVES_CODE = "Save Python code for a routine"
 DELETE_GOES = "It stops running, and its run history goes with it."
 #: Calls that save what the trader reads whole before approving: approved in OpenAlgo only.
@@ -346,15 +347,18 @@ class Offer:
     missing: list[str]
     whole: bool
     code: bool = False
+    level: str = ""
 
     def text(self) -> str:
         if self.code:
-            return READ_CODE.format(what=self.waiting.text)
-        if self.missing:
-            return LACKS.format(what=self.waiting.text, missing=", ".join(self.missing))
-        if not self.whole:
-            return TOO_LONG.format(what=self.waiting.text)
-        return ASKS.format(what=self.waiting.text)
+            said = READ_CODE.format(what=self.waiting.text)
+        elif self.missing:
+            said = LACKS.format(what=self.waiting.text, missing=", ".join(self.missing))
+        elif not self.whole:
+            said = TOO_LONG.format(what=self.waiting.text)
+        else:
+            said = ASKS.format(what=self.waiting.text)
+        return f"{said}\n{LEVEL_LINE.format(level=self.level)}" if self.level else said
 
 
 def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
@@ -388,6 +392,7 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
             missing,
             shown.whole,
             code=shown.code,
+            level=str(frame.get("level") or ""),
         )
     asked = [item for item in frame.get("requirements") or () if isinstance(item, dict)]
     missing = [str(name) for item in asked for name in item.get("missing") or ()]
@@ -411,6 +416,7 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
         missing,
         whole,
         code=any(line.code for line in lines),
+        level=str(frame.get("level") or ""),
     )
 
 
@@ -470,7 +476,7 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
             reading.step_since_text = True
         elif kind == "question":
             reading.questions.append(question_lines(frame))
-        elif kind in ("confirm", "engine_request"):
+        elif kind in ("confirm", "engine_request") and frame.get("answered_by") is None:
             reading.flush(messenger)
             offer(frame, turn, messenger)
         elif kind == "media":

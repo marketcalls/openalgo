@@ -1023,6 +1023,31 @@ month, not in a bot's journal. `GET /agent/api/usage` returns the month. Not
 booked yet: the browser's realtime voice session, which talks to the provider
 directly, and the model Test.
 
+**Each row also keeps its `source`**, who or what started the work: `you` (the
+Agent page and the /trading panel, an engine's safety Test, a summary asked for
+by hand), `routine` (a routine's schedule, check, webhook or order event, and a
+bot's check-backs and watches), `chat_app` (Telegram and WhatsApp) or `bot`
+(another bot handing work on). The turn's entry decides it
+(`blueprints/agent.py` `_usage_source`, `usage_ledger.source_of`), and a turn
+whose origin has no source is booked as not recorded. Work that continues other
+work books `usage_ledger.FOLLOW`: a resumed run takes its first part's source and
+an automatic summary or noticing pass its chat's latest answer's. Rows from
+before the column read as "Not recorded", except safety Tests, which are given
+`you`. The app adds the column and its indexes when it starts
+(`database/agent_usage_db.py` `settle_source_column`), as does
+`upgrade/migrate_agent.py`, so an install updated by a plain `git pull` keeps
+booking its usage.
+
+**The Usage page** (Agent settings, Usage; `GET /agent/api/usage/week?weeks_ago=N`,
+`blueprints/agent_usage.py`, `services/agent/usage_report.py`) shows one IST week,
+Monday to Sunday, up to 52 weeks back, with the month's API spend kept beside
+it: totals, tokens per day stacked by source, billed tokens against tokens on
+your plan per day, and each bot's tokens, API spend and runs. Plan and engine
+tokens are "on your plan", with no per-token cost. The same figures as text are
+the usage report: the `usage_report` tool (offered to every bot, on every
+surface and on engines) gives it to a routine to send to a channel, and
+`/usage` in Telegram or WhatsApp answers with this week's.
+
 **The monthly spend limit** (`monthly_spend_limit_usd`, zero by default, which
 is no limit; `services/agent/spend_cap.py`) is checked before an API-model chat
 turn opens its conversation row, so a refused turn leaves nothing behind. Once
@@ -4156,8 +4181,8 @@ which `services/whatsapp_bot_service.py` does).
   four, then a line saying the rest are in OpenAlgo.
 - **Commands**: `/bots` offers one button per bot (the built-in one first,
   archived ones left out), and the pressed bot gets the next message, in a new
-  chat. `/new` starts a new chat with the same bot, and `/stop` stops the
-  answer running.
+  chat. `/new` starts a new chat with the same bot, `/stop` stops the
+  answer running, and `/usage` answers with this week's usage report.
 - **On and off**: each linked app has its own switch (Agent settings, Chat
   apps, "Answer in Telegram" or "Answer in WhatsApp", on by default; the
   `enabled` column of `ag_channel`, set with `PATCH /channels/<kind>`
@@ -4221,7 +4246,7 @@ yourself") reaches the agent.
   is refused and the call kept; with nothing offered the word goes to the
   bot.
 - **Commands**: `/bots` lists the bots numbered, the built-in one first, and
-  `/bot N` picks one; `/new` and `/stop` work as on Telegram. Any other slash
+  `/bot N` picks one; `/new`, `/stop` and `/usage` work as on Telegram. Any other slash
   command stays with OpenAlgo's WhatsApp bot.
 
 | method | path | purpose |
@@ -4656,6 +4681,67 @@ A bot can run commands on the computer OpenAlgo runs on
   `/dev/shm`, and that on macOS only the check every half second holds it.
 - **The record.** Every command run or refused is an `ag_command_run` row,
   shown in the bot's details.
+
+## Approval levels
+
+One approval level per bot decides when any of its tools asks the trader:
+OpenAlgo's own tools, connector tools and commands
+(`services/agent/approval_levels.py`). A chat can choose its own level in
+its composer, and the /trading Assistant panel shows the built-in bot's.
+The command levels above are the same setting: choosing a level writes
+`approval_level` and `command_level` together.
+
+| Tool class | Ask for approval | Approve for me | Full access |
+| --- | --- | --- | --- |
+| Read | runs | runs | runs |
+| The bot's own memory, skills, profile and routines | runs | runs | runs |
+| Save (strategy, OpenScript, flow) | card | card | runs, approved by the level |
+| A routine's code, deleting a routine | card | card | card |
+| Connector tool | the trader's own setting: Allow runs, Ask first asks, Blocked is never offered; a tool the module review marks as changing something asks | same | same |
+| Command | card; a saved command runs | the engine's own reviewer (Claude Code, Codex), else a card | runs |
+| Order, money, a trading routine's resume | order rules | order rules | order rules |
+
+Per model kind: an API model applies the table in its own tool hooks (a save
+at Full access is let through for that run, and the level is read again when
+the save runs). Claude Code and Codex take the level as their permission mode
+for commands and send every OpenAlgo tool through the bridge, which applies
+the table. OpenCode, Antigravity and Grok Build run no commands and send every
+OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
+`MODEL_KINDS`.
+
+- **Orders are never loosened.** Placing, modifying, cancelling or closing an
+  order, resuming a routine that places orders, and a connector tool named
+  for an order or a transfer keep `may_trade`, the order guard, the holds and
+  the card at every level. `approvals.allow_by_level` refuses anything but a
+  strategy, OpenScript or flow save, whatever its caller read.
+- **A routine's code and its delete always ask.** Routine code runs as
+  OpenAlgo's own user, outside any sandbox, so only code the trader approved
+  on its card runs, and a delete removes any of the trader's routines for
+  good. No level answers either (`ToolClass.ROUTINE`), and a routine's code is
+  approved in OpenAlgo only, never in a chat app.
+- **Read when decided.** Each decision reads the chat's level then
+  (`approval_levels.current`), so a change while the bot works applies to its
+  next call. A level that cannot be read is Ask for approval. One exception:
+  agno decides whether an API model's call pauses from the run's tools before
+  any hook runs, so on an API model a level raised to Full access lets saves
+  run from the next message; a save in the current run still shows its card,
+  labelled with the new level. A level lowered mid-run refuses the next save.
+- **Only the trader sets it**, on the signed-in bot settings and chat level
+  routes. No tool takes a level, `approval_level` is not a bot field, and
+  text from another bot, a webhook or a web page that claims an approval or
+  a level change is information (the prompt's first rule says so).
+- **Bots from before.** A bot or chat whose `approval_level` is null was
+  saved before approval levels: everything but its commands asks, and its
+  commands keep their level. Its Approval level page says so until a level is
+  chosen. `upgrade/migrate_agent_approval_levels.py` adds the three columns
+  empty.
+- **Unattended runs.** A routine's run follows its bot's level. Where its
+  level asks, the card goes to the Inbox and expires as before; it never
+  hangs.
+- **Where the level shows.** The bot panel's Approval level page and row,
+  the chat composer, every approval card (engine and API) and the Telegram
+  and WhatsApp approval texts. A save the level ran is marked `answered_by:
+  "level"` and is never offered in a chat app.
 
 ## Inbox
 

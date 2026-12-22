@@ -400,7 +400,8 @@ class AlsoSend:
 
 
 #: A server-started turn's option, set when its answer or report also goes out
-#: as text: a connector's view is not shown in it, since the text cannot carry it.
+#: as text: a connector's view is not shown in it, since the text cannot carry it,
+#: and the model is told which figures it must write out.
 SENT_AS_TEXT = "sent_as_text"
 
 

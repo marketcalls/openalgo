@@ -55,6 +55,7 @@ from blueprints.agent_commands import agent_commands_bp  # Bots run commands
 from blueprints.agent_apps import agent_apps_bp  # Connector views (MCP Apps) in the Agent chat
 from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
 from blueprints.agent_transfer import agent_transfer_bp
+from blueprints.agent_usage import agent_usage_bp  # The agent's usage by week
 from blueprints.agent_views import agent_views_bp  # Data and values of Agent chat views
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
@@ -384,6 +385,7 @@ def create_app():
     app.register_blueprint(agent_transfer_bp)
     app.register_blueprint(agent_views_bp)  # Data and values of Agent chat views
     app.register_blueprint(agent_backtests_bp)  # The agent's backtest files
+    app.register_blueprint(agent_usage_bp)  # The agent's usage by week
     app.register_blueprint(broker_credentials_bp)  # Register Broker credentials blueprint
     app.register_blueprint(broker_config_bp)  # Broker Configuration and Select Broker
     app.register_blueprint(system_permissions_bp)  # Register System permissions blueprint

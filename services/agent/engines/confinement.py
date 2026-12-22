@@ -919,7 +919,13 @@ def _test(plan: _Plan) -> SafetyTestResult:
 def _book(frames: Sequence[Mapping[str, Any]], run_id: str) -> None:
     """Book the Test's turn, which the engine's sign-in paid for, from its last usage frame."""
     spent = next((frame for frame in reversed(frames) if frame.get("type") == "usage"), None)
-    usage_ledger.book(spent, kind=usage_ledger.SAFETY_TEST, conversation_id=None, run_id=run_id)
+    usage_ledger.book(
+        spent,
+        kind=usage_ledger.SAFETY_TEST,
+        conversation_id=None,
+        source=usage_ledger.SOURCE_YOU,
+        run_id=run_id,
+    )
 
 
 def _judge(

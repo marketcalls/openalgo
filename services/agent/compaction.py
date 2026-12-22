@@ -401,9 +401,13 @@ def _prompt(work: _Work) -> str:
     return "\n\n".join(parts)
 
 
-def _ask(model: Any, prompt: str, conversation_id: int) -> str:
+def _ask(model: Any, prompt: str, conversation_id: int, *, by: str) -> str:
     return ask_once(
-        model, instructions=SUMMARY_INSTRUCTIONS, prompt=prompt, conversation_id=conversation_id
+        model,
+        instructions=SUMMARY_INSTRUCTIONS,
+        prompt=prompt,
+        conversation_id=conversation_id,
+        source=usage_ledger.SOURCE_YOU if by == BY_HAND else usage_ledger.FOLLOW,
     )
 
 
@@ -413,9 +417,11 @@ def ask_once(
     instructions: str,
     prompt: str,
     conversation_id: int,
+    source: str | usage_ledger.Follow | None,
     kind: str = usage_ledger.COMPACTION,
 ) -> str:
-    """One model call for a chat outside its turns, its tokens booked as ``kind``.
+    """One model call for a chat outside its turns, its tokens booked as ``kind``, from
+    ``source`` (:func:`usage_ledger.book`).
 
     Runs on a real thread: it is a network call. Streamed, because a ChatGPT
     plan model answers on the streaming path only.
@@ -447,7 +453,11 @@ def ask_once(
                 text.append(response.content)
     finally:
         usage_ledger.book_summary(
-            getattr(model, "id", None), spent, conversation_id=conversation_id, kind=kind
+            getattr(model, "id", None),
+            spent,
+            conversation_id=conversation_id,
+            source=source,
+            kind=kind,
         )
     return "".join(text).strip()
 
@@ -479,7 +489,7 @@ def fold(conversation_id: int, model_id: int | str | None, *, keep: int, by: str
         return None
     prompt = _prompt(work)
     try:
-        summary = _ask(_summary_model(model_id, prompt), prompt, conversation_id)
+        summary = _ask(_summary_model(model_id, prompt), prompt, conversation_id, by=by)
     except Exception:
         logger.exception(f"Could not summarise the earlier turns of conversation {conversation_id}")
         return None

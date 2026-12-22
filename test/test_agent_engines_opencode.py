@@ -3277,8 +3277,9 @@ def runs_of(home: Path, argv: list[str]) -> list[dict[str, Any]]:
 
 @pytest.fixture
 def quick_settle(monkeypatch):
-    """OpenCode 2's refetch settles for half a second, past the fake's 0.2."""
-    refresh = dataclasses.replace(opencode.CATALOG_REFRESH_2, settle_s=0.5)
+    """OpenCode 2's refetch settles for 3 s: past the fake's start on a slow runner
+    plus the 0.3 s its fetch takes after its first session."""
+    refresh = dataclasses.replace(opencode.CATALOG_REFRESH_2, settle_s=3.0)
     models = dataclasses.replace(opencode.SPEC_2.models, refresh=refresh)
     monkeypatch.setattr(opencode, "SPEC_2", dataclasses.replace(opencode.SPEC_2, models=models))
 

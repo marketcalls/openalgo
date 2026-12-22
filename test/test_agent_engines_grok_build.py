@@ -1084,6 +1084,36 @@ class TestTurns:
         assert error_of(frames)["message"] == breach_sentence(TITLE)
         assert len(hooks.breaches) == 1 and text(frames) == ""
 
+    def test_at_every_approval_level_it_approves_exactly_the_tools_the_bridge_offers(
+        self, grok, monkeypatch
+    ):
+        from services.agent import approval_levels
+        from services.agent.commands import levels
+
+        offered: dict[str, tuple[str, ...]] = {}
+        for level in levels.LEVELS:
+            monkeypatch.setattr(
+                approval_levels,
+                "current",
+                lambda *_a, level=level: approval_levels.Levels(level, level),
+            )
+            bridge = mounted_bridge(monkeypatch)
+            try:
+                names = tuple(bridge.tool_names)
+                asks = [{"kind": "mcp", "server": "@bridge", "tool": name} for name in names]
+                asks.append({"kind": "mcp", "server": "@bridge", "tool": "mcp_auth"})
+                seal()
+                set_knobs(grok.home, KIND, turn="ask", asks=asks)
+                play(request(bridge=bridge))
+            finally:
+                bridge.close()
+                bridge_host.stop()
+            approvals_made = [call for call in calls(grok.home) if call["op"] == "approvals"][-1]
+            decisions = [d["decision"] for d in approvals_made["decisions"]]
+            assert decisions == ["ToolApproved"] * len(names) + ["ToolRejected"], level
+            offered[level] = names
+        assert len(set(offered.values())) == 1 and "get_quote" in offered[levels.FULL]
+
     @pytest.mark.parametrize("reach", [True, False])
     def test_a_call_of_the_sign_in_tool_listed_under_the_bridge_is_a_breach(
         self, grok, monkeypatch, reach

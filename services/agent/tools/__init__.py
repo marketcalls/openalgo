@@ -128,6 +128,7 @@ __all__ = [
     "CHAT_APP_KEY",
     "CHAT_SURFACES",
     "NOT_ON_CHART",
+    "SENT_AS_TEXT_KEY",
     "SURFACE_VOICE",
     "SURFACE_CHART",
     "SURFACE_CHAT",
@@ -150,6 +151,10 @@ __all__ = [
 #: Set True in a run's ``extras`` when a paired chat app started the turn. Its
 #: answer is read as text in Telegram or WhatsApp, which shows no view or card.
 CHAT_APP_KEY = "chat_app"
+
+#: Set True in a run's ``extras`` when a server-started turn's answer or report
+#: also goes to the trader's chat apps as text.
+SENT_AS_TEXT_KEY = "sent_as_text"
 
 #: The toolkits a chat app's turn is not offered: a view the model writes shows
 #: only in OpenAlgo's chat. show_data stays, its table sent as text.
@@ -233,6 +238,8 @@ class ToolContext:
             run's bot, ``(name, title)`` each, so it can say which to turn on.
         commands: The commands this turn may run on this computer, None for
             none. SECURITY: None in a run that may place orders without asking.
+        approval_level: The chat's approval level for every tool but a command, as
+            the turn read it when it started; None when it was not read.
     """
 
     api_key: str
@@ -258,11 +265,17 @@ class ToolContext:
     skill_toolkits: frozenset[str] = frozenset()
     skills_off: tuple[tuple[str, str], ...] = ()
     commands: CommandGrant | None = None
+    approval_level: str | None = None
 
     @property
     def in_chat_app(self) -> bool:
         """Whether a paired chat app started the turn (:data:`CHAT_APP_KEY`)."""
         return self.extras.get(CHAT_APP_KEY) is True
+
+    @property
+    def sent_as_text(self) -> bool:
+        """Whether the turn's answer also goes to chat apps as text (:data:`SENT_AS_TEXT_KEY`)."""
+        return self.extras.get(SENT_AS_TEXT_KEY) is True
 
     @property
     def offered_toolkits(self) -> frozenset[str] | None:
@@ -803,6 +816,15 @@ TOOLKITS: list[ToolkitSpec] = [
         surfaces=CHAT_SURFACES,
         order=78,
         description="Watch a price and come back to a chat when it gets there.",
+    ),
+    ToolkitSpec(
+        key="usage",
+        engines=True,
+        module="services.agent.tools.usage",
+        attr="UsageToolkit",
+        surfaces=CHAT_SURFACES,
+        order=79,
+        description="Read the agent's weekly usage report: tokens and spend by source and bot.",
     ),
     ToolkitSpec(
         key="websearch",
