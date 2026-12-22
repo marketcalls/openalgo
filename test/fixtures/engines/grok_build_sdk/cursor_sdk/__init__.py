@@ -96,10 +96,41 @@ class HttpMcpServerConfig:
 
 
 @dataclass(frozen=True)
+class SandboxOptions:
+    enabled: bool | None = None
+
+
+@dataclass(frozen=True)
 class LocalAgentOptions:
     cwd: str | None = None
     setting_sources: Any = None
+    sandbox_options: Any = None
+    auto_review: bool | None = None
     on_tool_approval: Any = None
+
+
+def _approval_mode(local: Any) -> str:
+    """The approval mode cursor-sdk 1.6.1 picks for a local agent (``dist/esm/679.js``):
+    ``<home>/.cursor/sandbox.json`` applies unless sandboxing is switched off, and a
+    sandbox policy or auto review leaves ask-every-time."""
+    if getattr(local, "on_tool_approval", None) is None:
+        return "none"
+    sandbox = getattr(local, "sandbox_options", None)
+    policy = None
+    if getattr(sandbox, "enabled", None) is not False:
+        try:
+            path = os.path.join(os.path.expanduser("~"), ".cursor", "sandbox.json")
+            with open(path, encoding="utf-8") as handle:
+                loaded = json.load(handle)
+        except (OSError, ValueError):
+            loaded = None
+        if isinstance(loaded, dict) and loaded.get("type") not in (None, "insecure_none"):
+            policy = loaded
+        elif getattr(sandbox, "enabled", None) is True:
+            policy = {"type": "workspace_readwrite"}
+    if policy is not None or getattr(local, "auto_review", None) is True:
+        return "sandboxed"
+    return "ask-every-time"
 
 
 @dataclass(frozen=True)
@@ -168,6 +199,7 @@ class _Update:
     text: str = ""
     call_id: str = ""
     tool_call: dict[str, Any] = field(default_factory=dict)
+    step_id: int = 0
 
 
 @dataclass(frozen=True)
@@ -239,6 +271,9 @@ def _options_shape(options: AgentOptions) -> dict[str, Any]:
         "cwd": getattr(local, "cwd", None),
         "setting_sources": getattr(local, "setting_sources", "unset"),
         "approval": getattr(local, "on_tool_approval", None) is not None,
+        "sandbox_enabled": getattr(getattr(local, "sandbox_options", None), "enabled", "unset"),
+        "auto_review": getattr(local, "auto_review", "unset"),
+        "approval_mode": _approval_mode(local),
         "key_sha256": _digest(options.api_key),
     }
 
@@ -302,6 +337,10 @@ class AsyncRun:
         if turn == "leak":
             sys.stderr.write(f"debug: api key {self.agent.options.api_key}\n")
             sys.stderr.flush()
+        if turn == "updates":
+            for update in self.knobs.get("updates", []):
+                await self._delta(_Update(**update))
+            return
         if turn == "hang":
             record({"op": "hanging"})
             try:

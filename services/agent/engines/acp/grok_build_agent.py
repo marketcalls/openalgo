@@ -419,11 +419,31 @@ def prompt_message(blocks: object) -> Any:
     return {"text": text, "images": images} if images else text
 
 
+def paragraph_before(said: str, text: str) -> str:
+    """The line breaks that make ``text``, the start of an assistant message after
+    ``said``, a paragraph of its own: the SDK streams every message of a turn as one
+    text, and the tool listing call between two of them is never shown."""
+    if not said:
+        return ""
+    breaks = len(said) - len(said.rstrip("\n")) + len(text) - len(text.lstrip("\n"))
+    return "\n" * max(0, 2 - breaks)
+
+
 def delta_writer(session_id: str) -> Callable[[Any], None]:
+    said = ""
+    new_message = False
+
     def delta(update: Any) -> None:
+        nonlocal said, new_message
         kind = getattr(update, "type", None)
         text = _text(getattr(update, "text", None))
-        if kind == "text-delta" and text:
+        if kind == "step-started":
+            new_message = bool(said)
+        elif kind == "text-delta" and text:
+            if new_message:
+                text = paragraph_before(said, text) + text
+                new_message = False
+            said = (said + text)[-2:]
             notify(
                 session_id,
                 {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}},
@@ -515,7 +535,11 @@ class Server:
             api_key=self.key,
             name="OpenAlgo",
             local=cursor_sdk.LocalAgentOptions(
-                cwd=cwd, setting_sources=[], on_tool_approval=approve
+                cwd=cwd,
+                setting_sources=[],
+                sandbox_options=cursor_sdk.SandboxOptions(enabled=False),
+                auto_review=False,
+                on_tool_approval=approve,
             ),
             mcp_servers=mcp or None,
             tools=list(OFFERED_TOOLS),

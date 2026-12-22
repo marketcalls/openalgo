@@ -85,8 +85,9 @@ MODEL_TOOLS = ("GetDynamicTools", "CallDynamicTool")
 #: The sign-in tool Grok Build's model is offered under the bridge's own server
 #: name whatever ``disallowed_tools`` says; cursor-sdk 1.6.1 tells Cursor its
 #: client supports MCP sign-in (``supportsMcpAuth: true``, fixed in
-#: ``dist/cjs/679.js``). The bridge does not serve it, its approval is refused,
-#: and a call of it is a breach.
+#: ``dist/esm/679.js``). The bridge does not serve it; a call of it is refused
+#: by the approval callback or by the SDK, which does not support MCP sign-in
+#: in local runs, and is a breach.
 LISTED_ONLY = ("mcp_auth",)
 VAULT_SILENT = f"OpenAlgo could not read the {TITLE} sign-in just now. Try again."
 CHANGED_FILES = (

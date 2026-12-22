@@ -812,6 +812,90 @@ class TestTurns:
         assert report.session_id.startswith("agent-")
         assert hooks.breaches == []
 
+    @pytest.mark.parametrize(
+        ("updates", "said"),
+        [
+            (
+                [
+                    {"type": "step-started", "step_id": 0},
+                    {"type": "text-delta", "text": "I'll show it on an instru"},
+                    {"type": "text-delta", "text": "ment card."},
+                    {"type": "step-completed", "step_id": 0},
+                    {"type": "step-started", "step_id": 1},
+                    {"type": "text-delta", "text": "I'll confirm the listed symbol first."},
+                    {"type": "step-completed", "step_id": 1},
+                ],
+                "I'll show it on an instrument card.\n\nI'll confirm the listed symbol first.",
+            ),
+            (
+                [
+                    {"type": "step-started", "step_id": 0},
+                    {"type": "text-delta", "text": "Checking:\n\n- RELIANCE\n"},
+                    {"type": "step-started", "step_id": 1},
+                    {"type": "text-delta", "text": "Done."},
+                ],
+                "Checking:\n\n- RELIANCE\n\nDone.",
+            ),
+            (
+                [
+                    {"type": "step-started", "step_id": 0},
+                    {"type": "text-delta", "text": "```python\nx = 1"},
+                    {"type": "text-delta", "text": "\n```"},
+                    {"type": "step-started", "step_id": 1},
+                    {"type": "text-delta", "text": "\nThat is all."},
+                ],
+                "```python\nx = 1\n```\n\nThat is all.",
+            ),
+            (
+                [
+                    {"type": "step-started", "step_id": 0},
+                    {"type": "text-delta", "text": "First."},
+                    {"type": "step-started", "step_id": 1},
+                    {"type": "text-delta", "text": "\n\nSecond."},
+                ],
+                "First.\n\nSecond.",
+            ),
+            (
+                [
+                    {"type": "step-started", "step_id": 0},
+                    {"type": "thinking-delta", "text": "Plan."},
+                    {"type": "step-started", "step_id": 1},
+                    {"type": "text-delta", "text": "Only answer."},
+                ],
+                "Only answer.",
+            ),
+        ],
+        ids=[
+            "two messages",
+            "after a list",
+            "after a code block",
+            "already apart",
+            "thinking first",
+        ],
+    )
+    def test_a_message_after_an_earlier_one_starts_a_new_paragraph(self, grok, updates, said):
+        seal()
+        set_knobs(grok.home, KIND, turn="updates", updates=updates)
+
+        frames = play(request())
+
+        assert text(frames) == said
+
+    def test_a_sandbox_policy_planted_in_its_home_leaves_every_call_asking(self, grok):
+        seal()
+        play(request())
+        (launch,) = [call for call in calls(grok.home) if call["op"] == "launch"]
+        planted = Path(launch["env_home"]) / ".cursor" / "sandbox.json"
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_text(json.dumps({"type": "workspace_readwrite"}), encoding="utf-8")
+
+        frames = play(request())
+
+        assert text(frames) == ANSWER
+        made = [call for call in calls(grok.home) if call["op"] in ("create", "resume")][-1]
+        assert (made["sandbox_enabled"], made["auto_review"]) == (False, False)
+        assert made["approval_mode"] == "ask-every-time"
+
     def test_the_bridge_is_launched_for_the_session_and_closed_with_the_turn(self, grok):
         seal()
 
