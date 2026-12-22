@@ -492,6 +492,103 @@ class TestAViewIsCheckedBeforeItIsDrawn:
         assert {"Format", "Clamp", "Toggle", "GroupBy"} <= set(names["functions"])
 
 
+ROWS = '[{k: "Gold", v: 20}, {k: "Silver", v: 80}]'
+
+
+@requires_agno
+class TestAViewsArgumentsMatchTheLibrary:
+    """A call the browser would draw blank is refused, naming what to write instead."""
+
+    def _render(self, markup: str) -> list:
+        from services.agent.tools.openui import OpenUiToolkit
+
+        sink = viz_sink.new_sink()
+        extras = {viz_sink.SINK_KEY: sink, web_sources.KEY: web_sources.WebPageLog()}
+        OpenUiToolkit(ToolContext(api_key="k", surface=SURFACE_CHAT, extras=extras)).render_ui(
+            markup
+        )
+        return viz_sink.drain(sink)
+
+    def _refusal(self, markup: str) -> str:
+        from agno.exceptions import RetryAgentRun
+
+        with pytest.raises(RetryAgentRun) as caught:
+            self._render(markup)
+        return str(caught.value)
+
+    def test_a_chart_type_the_library_lacks_is_refused_naming_pie_and_donut(self):
+        said = self._refusal(f'root = Col([c])\nc = Chart("doughnut", {ROWS}, "k", ["v"])')
+
+        assert "Chart" in said and "type" in said and '"doughnut"' in said
+        assert '"pie"' in said and '"donut"' in said
+
+    def test_a_missing_required_argument_is_refused_naming_it(self):
+        said = self._refusal('root = Col([c])\nc = Chart("bar")')
+
+        assert "Chart" in said and "data" in said
+        assert "Chart(type, data, x?" in said
+
+    def test_a_required_argument_written_as_null_is_refused(self):
+        said = self._refusal('root = Col([t])\nt = Title(null, "lg")')
+
+        assert "Title" in said and "text" in said
+
+    def test_more_arguments_than_the_component_takes_are_refused(self):
+        said = self._refusal('root = Col([b])\nb = Badge("Open", "success", "check", "extra")')
+
+        assert "Badge in statement b takes 3 arguments" in said and "4" in said
+
+    def test_a_refusal_names_the_statement_even_one_root_does_not_show(self):
+        said = self._refusal(
+            f'root = Col([t])\nt = Text("Gold")\nspare = Chart("doughnut", {ROWS}, "k", ["v"])'
+        )
+
+        assert "Chart in statement spare sets type" in said
+
+    def test_a_value_that_is_not_text_where_the_library_lists_words_is_refused(self):
+        said = self._refusal('root = Col([t])\nt = Title("Funds", 2)')
+
+        assert '"sm"' in said and '"3xl"' in said and "size" in said
+
+    @pytest.mark.parametrize(
+        "markup",
+        [
+            f'root = Col([c])\nc = Chart("donut", {ROWS}, "k", ["v"])',
+            f'root = Col([c])\nc = Chart("pie", {ROWS})',
+            f'root = Col([c])\n$kind = "bar"\nc = Chart($kind, {ROWS}, "k")',
+            'root = Col([c])\nq = Query("positions", {}, {})\n'
+            'c = Chart(q.kind, q.rows, "symbol", ["pnl"])',
+            'root = Col([b])\nb = Badge("Open", null, "check")',
+            "root = Col([Divider(), Spacer()])",
+        ],
+    )
+    def test_a_program_the_library_accepts_still_draws(self, markup):
+        assert len(self._render(markup)) == 1
+
+    def test_the_parameters_it_checks_are_the_browser_library_s(self):
+        from services.agent.tools.openui import library
+
+        chart = library()["parameters"]["Chart"]
+
+        assert [parameter["name"] for parameter in chart] == [
+            "type",
+            "data",
+            "x",
+            "series",
+            "format",
+            "stacked",
+            "height",
+            "labels",
+        ]
+        assert chart[0] == {
+            "name": "type",
+            "required": True,
+            "enum": ["bar", "line", "area", "pie", "donut", "scatter"],
+        }
+        assert chart[1] == {"name": "data", "required": True}
+        assert chart[2] == {"name": "x", "required": False}
+
+
 # ---------------------------------------------------------------------------
 # Web pages a view cites: only the ones this turn's web steps returned
 # ---------------------------------------------------------------------------

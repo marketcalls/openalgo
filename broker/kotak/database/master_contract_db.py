@@ -90,17 +90,24 @@ def copy_from_dataframe(df):
 def replace_symtoken_table(frames):
     """Swap the master contract in one transaction.
 
-    ``frames`` is a list of (segment, DataFrame). A row whose token was already
-    taken by an earlier segment is dropped, matching what the old per-segment
-    copy_from_dataframe calls produced. The delete and the insert commit
+    ``frames`` is a list of (segment, DataFrame). A row is dropped only when an
+    earlier segment already supplied the same token on the same exchange.
+    Kotak numbers each exchange on its own, so one token names a BSE share and
+    an MCX contract at once (590145 was SILVERBEES on BSE and
+    NATURALGAS27APR27FUT on MCX, seen 2026-12-21); matching on the token alone
+    kept the first and lost the other. The delete and the insert commit
     together, so any failure rolls back to the previous contract instead of
     leaving the table empty or half-filled.
     """
     records = []
-    seen_tokens = set()
+    seen = set()
     for _segment, df in frames:
-        rows = [row for row in df.to_dict(orient="records") if str(row["token"]) not in seen_tokens]
-        seen_tokens.update(str(row["token"]) for row in rows)
+        rows = [
+            row
+            for row in df.to_dict(orient="records")
+            if (row["exchange"], str(row["token"])) not in seen
+        ]
+        seen.update((row["exchange"], str(row["token"])) for row in rows)
         records.extend(rows)
 
     try:

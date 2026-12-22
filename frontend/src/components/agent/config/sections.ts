@@ -16,6 +16,7 @@ export const CONFIG_SECTIONS = [
     hint: 'Quick model, memory, usage, spend',
     wide: false,
   },
+  { slug: 'usage', title: 'Usage', hint: 'Tokens and spend by week', wide: true },
   { slug: 'trading', title: 'Trading', hint: 'Orders from the agent', wide: false },
   { slug: 'chat-apps', title: 'Chat apps', hint: 'Telegram and WhatsApp', wide: false },
   { slug: 'connectors', title: 'Connectors', hint: 'Tools from MCP servers', wide: false },

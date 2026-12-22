@@ -79,6 +79,8 @@ export interface Stacked extends Labelled {
   stacked?: true | 'percent'
   /** The label of a last period still in progress, drawn dashed. */
   forecastFrom?: string | null
+  /** How an area runs between points; the library's smoothed curve when omitted. */
+  curve?: 'linear'
 }
 
 export interface Lines extends Labelled {
@@ -534,7 +536,7 @@ function seriesOf(lines: Series[]): Call[] {
   return lines.map((line) => new Call('Series', [line.name, line.values]))
 }
 
-/** TimeSeries' arguments up to `forecastFrom`, the last, which it takes only when a period is in progress. */
+/** TimeSeries' arguments, its `curve` and `forecastFrom` (the last two) only when the chart sets one. */
 function timeSeries(chart: Lines | Stacked): Call {
   const stacked = chart.view === 'stacked_bars' ? (chart.stacked ?? true) : false
   const args: Lang[] = [
@@ -544,7 +546,9 @@ function timeSeries(chart: Lines | Stacked): Call {
     chartFormat(chart, chart.view === 'lines' && chart.rebased),
     stacked,
   ]
-  if (chart.forecastFrom) args.push(null, null, null, null, chart.forecastFrom)
+  const curve = chart.view === 'stacked_bars' ? (chart.curve ?? null) : null
+  if (curve || chart.forecastFrom) args.push(null, null, null, curve)
+  if (chart.forecastFrom) args.push(chart.forecastFrom)
   return new Call('TimeSeries', args)
 }
 

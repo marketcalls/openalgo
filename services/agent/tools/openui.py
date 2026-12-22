@@ -13,7 +13,8 @@ The component vocabulary and the guide the model reads both come from
 ``frontend/src/lib/agent/openuiLibrary.ts``, the library the browser renders
 with: ``docs/prompt/openui-lang.md`` is generated from it and read through the
 ``read_ui_guide`` tool, and ``docs/prompt/openui-components.json`` lists its
-component, action and function names for the checks below.
+component, action and function names, and each component's positional
+parameters, for the checks below.
 
 What this file refuses, so the model can fix it in one retry
 -------------------------------------------------------------
@@ -45,6 +46,11 @@ What this file refuses, so the model can fix it in one retry
   browser's own socket; a server read reruns no faster than
   :data:`services.agent.views.MIN_REFRESH_SECONDS`.
 * **A reference to a name that is never defined**, which draws as a hole.
+* **A call the library's schema refuses**: more arguments than the component
+  takes, a required one missing or written as ``null``, or a literal outside
+  the words a parameter takes (``Chart("doughnut", ...)``). The browser would
+  drop that part and draw the rest; the refusal names the parameter and its
+  signature, and the words it takes.
 
 * **A program nested deeper than the reader follows**
   (:data:`services.agent.openui_lang.MAX_DEPTH`).
@@ -91,8 +97,8 @@ __all__ = [
 #: down the wire.
 MAX_MARKUP_CHARS = 20_000
 
-#: The library's component, action and function names, written by
-#: ``frontend/scripts/generate-openui-prompt.mjs``.
+#: The library's component, action and function names and each component's
+#: parameters, written by ``frontend/scripts/generate-openui-prompt.mjs``.
 COMPONENTS_DOC = Path(__file__).resolve().parents[3] / "docs" / "prompt" / "openui-components.json"
 
 #: A fetchable URL anywhere in the markup: ``http(s)://``, or a
@@ -138,12 +144,19 @@ def library() -> dict[str, Any]:
             COMPONENTS_DOC,
             exc,
         )
-        return {"root": "Col", "components": [], "actions": [], "functions": []}
+        return {
+            "root": "Col",
+            "components": [],
+            "actions": [],
+            "functions": [],
+            "parameters": {},
+        }
     return {
         "root": str(data.get("root") or "Col"),
         "components": [str(name) for name in data.get("components") or []],
         "actions": [str(name) for name in data.get("actions") or []],
         "functions": [str(name) for name in data.get("functions") or []],
+        "parameters": dict(data.get("parameters") or {}),
     }
 
 
@@ -205,6 +218,7 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
         )
     _check_cited(cited, pages)
     _check_calls(program, known)
+    _check_arguments(program, known["parameters"])
     _check_queries(program)
     if program.unresolved:
         names = ", ".join(sorted(set(program.unresolved))[:6])
@@ -342,6 +356,53 @@ def _check_calls(program: openui_lang.Program, known: dict[str, Any]) -> None:
         _refuse(
             "it writes a Query inside another expression",
             "Give each Query its own line, e.g. q = Query(...), and read q in the component.",
+        )
+
+
+def _signature(name: str, parameters: list[dict[str, Any]]) -> str:
+    listed = ", ".join(
+        parameter["name"] + ("" if parameter.get("required") else "?") for parameter in parameters
+    )
+    return f"{name}({listed})"
+
+
+def _check_arguments(program: openui_lang.Program, signatures: dict[str, Any]) -> None:
+    for statement, call in program.calls():
+        parameters = signatures.get(call.name)
+        if call.at or not isinstance(parameters, list):
+            continue
+        signature = _signature(call.name, parameters)
+        where = f"{call.name} in statement {statement}"
+        if len(call.args) > len(parameters):
+            _refuse(
+                f"the {where} takes {len(parameters)} arguments and it passes {len(call.args)}",
+                f"Pass them in this order: {signature}.",
+            )
+        for position, parameter in enumerate(parameters):
+            arg = call.args[position] if position < len(call.args) else None
+            _check_argument(where, parameter, arg, signature)
+
+
+def _check_argument(
+    where: str, parameter: dict[str, Any], arg: openui_lang.Node | None, signature: str
+) -> None:
+    name = parameter["name"]
+    missing = arg is None or (isinstance(arg, openui_lang.Lit) and arg.value is None)
+    if missing:
+        if parameter.get("required"):
+            _refuse(
+                f"the {where} has no {name}, which it needs",
+                f"Pass every argument without a ?, in this order: {signature}.",
+            )
+        return
+    words = parameter.get("enum")
+    if not isinstance(words, list) or not isinstance(arg, openui_lang.Lit):
+        return
+    if not isinstance(arg.value, str) or arg.value not in words:
+        allowed = ", ".join(f'"{word}"' for word in words)
+        _refuse(
+            f"the {where} sets {name} to {json.dumps(arg.value)}, which it does not draw",
+            f"Write one of {allowed} for {name}.",
         )
 
 
