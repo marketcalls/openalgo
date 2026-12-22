@@ -176,9 +176,9 @@ def tests_after_sign_in(spec: EngineSpec, confinement_state: str) -> bool:
     )
 
 
-def ask_for_test(spec: EngineSpec) -> bool:
-    """Keep the trader's act on ``spec`` as a request for its first Test, which starts
-    once discovery finds the engine signed in.
+def ask_for_test(spec: EngineSpec, at: float | None = None) -> bool:
+    """Keep the trader's act on ``spec``, now or ``at``, as a request for its first Test,
+    which starts once discovery finds the engine signed in.
 
     Returns:
         False when no Test would follow, or the request could not be saved.
@@ -186,7 +186,7 @@ def ask_for_test(spec: EngineSpec) -> bool:
     switch = agent_engines_db.engine_switch(spec.kind)
     if not tests_after_sign_in(spec, switch.confinement):
         return False
-    if not agent_engine_tests_db.request_test(spec.kind):
+    if not agent_engine_tests_db.request_test(spec.kind, at):
         return False
     clock_bell.ring_from_any_thread()
     return True
@@ -194,11 +194,15 @@ def ask_for_test(spec: EngineSpec) -> bool:
 
 def can_test_to_turn_on(spec: EngineSpec, confinement_state: str) -> bool:
     """Whether turning ``spec`` on now would start its first Test: it is signed in, and
-    this program has not been tested yet, since only the trader repeats a Test."""
+    this program has not been tested yet, since only the trader repeats a Test. One
+    OpenAlgo stopping cut short counts as tested."""
     if not tests_after_sign_in(spec, confinement_state):
         return False
     fingerprint = _testable(spec)
     if fingerprint is None or _owner() is None:
+        return False
+    request = agent_engine_tests_db.kept_request(spec.kind)
+    if request is not None and request.started:
         return False
     last = agent_engine_tests_db.last_result(spec.kind)
     return last is None or last.fingerprint != fingerprint
@@ -288,7 +292,7 @@ def _note_sign_ins(*, ask: bool) -> None:
                 continue
             _sign_ins_noted[kind] = flow.flow_id
         if ask:
-            ask_for_test(get_spec(kind))
+            ask_for_test(get_spec(kind), flow.ended_at)
 
 
 def _work(due: _Due, now: datetime, started: list[str]) -> run_queue.Work:
@@ -384,8 +388,13 @@ def _due(kind: str, saved: str) -> _Due | None:
 
 
 def _open_request(kind: str) -> AutomaticTest | None:
+    """The request ``kind`` may still be tested on: not spent, not lapsed, and with no Test
+    begun since the trader's act, whether or not the clock had seen that act by then."""
     request = agent_engine_tests_db.kept_request(kind)
     if request is None or request.started:
+        return None
+    last = agent_engine_tests_db.last_result(kind)
+    if last is not None and last.began >= request.at:
         return None
     return request if 0 <= time.time() - request.at <= REQUEST_LASTS_S else None
 

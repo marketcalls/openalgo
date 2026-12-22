@@ -881,10 +881,10 @@ def _keep(plan: _Plan, result: SafetyTestResult, began: float) -> None:
             message=result.message,
             at=time.time(),
             automatic=plan.started_by is not StartedBy.TRADER,
+            began=began,
             version=result.version,
             fingerprint=result.fingerprint,
         ),
-        began,
     )
 
 

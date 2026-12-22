@@ -50,6 +50,7 @@ class LastTest:
         message: What the trader reads.
         at: When it ended, in Unix seconds.
         automatic: OpenAlgo started it, not the Test button.
+        began: When it began, in Unix seconds.
         version: The program's version, when it was known.
         fingerprint: The program it ran on; None when that is not known.
     """
@@ -58,6 +59,7 @@ class LastTest:
     message: str
     at: float
     automatic: bool
+    began: float = 0.0
     version: str | None = None
     fingerprint: str | None = None
 
@@ -89,13 +91,14 @@ def _stored(key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def request_test(kind: str) -> bool:
-    """Record that the trader's own act asks for one automatic Test of ``kind``.
+def request_test(kind: str, at: float | None = None) -> bool:
+    """Record that the trader's own act ``at`` (now by default) asks for one automatic
+    Test of ``kind``.
 
     Returns:
         True once saved.
     """
-    asked = AutomaticTest(uuid.uuid4().hex, time.time())
+    asked = AutomaticTest(uuid.uuid4().hex, time.time() if at is None else at)
     return bool(agent_db.set_setting(_REQUEST + kind, _dump(asked)))
 
 
@@ -140,12 +143,12 @@ def withdraw_request(kind: str) -> None:
         _change(kind, asked, None)
 
 
-def record_last(kind: str, last: LastTest, began: float) -> None:
+def record_last(kind: str, last: LastTest) -> None:
     """Keep how a Test of ``kind`` ended, and drop the request it answers: any made before
-    the Test ``began`` or started by it. One made during it stands."""
+    the Test began or started by it. One made during it stands."""
     agent_db.set_setting(_LAST + kind, _dump(last))
     asked = kept_request(kind)
-    if asked is not None and (asked.started or asked.at <= began):
+    if asked is not None and (asked.started or asked.at <= last.began):
         _change(kind, asked, None)
 
 

@@ -1958,7 +1958,8 @@ engines is new work, proven per engine by its batch spike.
        (`database/agent_engine_tests_db.py`, no migration). It is marked spent
        by a compare-and-set before the Test starts, so a repeated callback, a
        second tick or a restart starts no second one, and any manual Test
-       answers it too. However the Test ended (failed, inconclusive, timed
+       begun after the trader's act answers it too, even before the clock saw
+       that act. However the Test ended (failed, inconclusive, timed
        out, or cut off by OpenAlgo stopping), it is not run again by itself.
        Signing in again allows one more. A request refused before anything was
        sent is handed back.

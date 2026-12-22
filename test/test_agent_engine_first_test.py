@@ -275,6 +275,9 @@ def test_a_test_openalgo_stopped_is_not_run_again_and_the_card_asks_for_it(
     assert retest.check() is None
     row = listed(client)
     assert row["last_test"]["message"] == confinement.stopped_during_sentence(TITLE)
+    assert row["turning_on_tests"] is False
+    assert ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})[0] == 400
+    assert retest.check() is None
     assert turns(engines.home) == 1
 
     assert ask(client, "post", f"{ENGINES}/{KIND}/test")[1]["data"]["result"] == "pass"
@@ -486,6 +489,28 @@ def test_every_engine_that_answers_chats_is_tested_by_itself_once_after_a_sign_i
     assert last["automatic"] is True and last["result"] == "inconclusive"
 
 
+@pytest.mark.parametrize("ended_after_the_test", [False, True])
+def test_a_manual_test_answers_a_sign_in_the_clock_had_not_seen_yet(
+    client, monkeypatch, tmp_path, ended_after_the_test
+):
+    found(monkeypatch, tmp_path, signed_in=True)
+    monkeypatch.setattr(retest, "_look_again", lambda: None)
+    monkeypatch.setattr(confinement, "_test", ends("inconclusive"))
+    ended = time.time() + (60 if ended_after_the_test else -1)
+    flow = device_login.LoginStatus("codex", "signed_in", "flow-1", ended_at=ended)
+    idle = device_login.LoginStatus
+    monkeypatch.setattr(
+        device_login, "status", lambda asked: flow if asked == "codex" else idle(asked)
+    )
+
+    assert ask(client, "post", f"{ENGINES}/codex/test")[0] == 200
+    clock = SimpleNamespace(monotonic=time.monotonic, time=lambda: ended + 1)
+    monkeypatch.setattr(retest, "time", clock)
+
+    assert retest.check() == ("codex" if ended_after_the_test else None)
+    finished("codex")
+
+
 @pytest.mark.parametrize("kind", ENGINE_KINDS)
 def test_every_engine_says_why_it_cannot_be_tested_before_its_sign_in(
     client, monkeypatch, tmp_path, kind
@@ -526,6 +551,7 @@ def test_what_is_kept_of_a_test_holds_no_key_or_account(client, engines):
         "message",
         "at",
         "automatic",
+        "began",
         "version",
         "fingerprint",
     }
