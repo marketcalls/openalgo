@@ -29,6 +29,7 @@ from database.sandbox_db import (
     set_config,
 )
 from limiter import limiter
+from sandbox.charges import MARKET_CRYPTO
 from utils.logging import get_logger
 from utils.runtime import gthread_active
 from utils.session import check_session_validity
@@ -47,6 +48,21 @@ def ratelimit_handler(e):
     return jsonify(
         {"status": "error", "message": "Rate limit exceeded. Please try again later."}
     ), 429
+
+
+def _crypto_settings(categories: dict) -> dict:
+    """The setting groups without the ones only an Indian exchange uses."""
+    shown = {key: group for key, group in categories.items() if key != "square_off"}
+    leverage = shown["leverage"]
+    shown["leverage"] = {
+        **leverage,
+        "configs": {
+            key: value
+            for key, value in leverage["configs"].items()
+            if key not in ("equity_mis_leverage", "equity_cnc_leverage")
+        },
+    }
+    return shown
 
 
 @sandbox_bp.route("/")
@@ -210,6 +226,9 @@ def api_get_configs():
                 },
             },
         }
+
+        if _charge_market() == MARKET_CRYPTO:
+            organized_configs = _crypto_settings(organized_configs)
 
         return jsonify({"status": "success", "configs": organized_configs})
     except Exception as e:
