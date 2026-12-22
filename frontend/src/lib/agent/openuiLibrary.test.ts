@@ -214,7 +214,7 @@ describe('the dashboard library', () => {
 
   it('is every dashboard component, drawn as the library ships it, with WebSources, rooted at Dashboard', () => {
     const names = Object.keys(dashboardViewLibrary.components)
-    expect(dashboardComponents).toHaveLength(46)
+    expect(dashboardComponents).toHaveLength(45)
     expect(names).toEqual([...dashboardComponents.map((component) => component.name), WEB_SOURCES])
     expect(dashboardViewLibrary.root).toBe('Dashboard')
     for (const component of dashboardComponents) {

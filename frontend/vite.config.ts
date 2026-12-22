@@ -46,11 +46,6 @@ export default defineConfig({
         __dirname,
         './src/lib/agent/viewIcons.ts'
       ),
-      'us-atlas/states-10m.json': path.resolve(__dirname, './src/lib/agent/dashboardNoMaps.ts'),
-      'world-atlas/countries-110m.json': path.resolve(
-        __dirname,
-        './src/lib/agent/dashboardNoMaps.ts'
-      ),
     },
   },
   server: {

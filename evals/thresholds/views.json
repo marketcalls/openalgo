@@ -7,8 +7,8 @@
   "budget": [
     {
       "measurement": "tool_calls",
-      "max": 114,
-      "reason": "The scripted cases make 114 tool calls in all, in each repetition of the run; one more means a route or tool now calls twice."
+      "max": 126,
+      "reason": "The scripted cases make 126 tool calls in all, in each repetition of the run; one more means a route or tool now calls twice."
     }
   ]
 }

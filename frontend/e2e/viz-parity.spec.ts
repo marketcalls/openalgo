@@ -1,6 +1,7 @@
 import { expect, type Locator, test } from '@playwright/test'
 import { CHART_CASES } from './viz-parity/cases'
 import { DASHBOARD_CASES } from './viz-parity/dashboardCases'
+import { VIEW_DASHBOARD_CASES } from './viz-parity/viewDashboardCases'
 
 /**
  * A view's Chart against the OpenUI reference, in a browser.
@@ -190,6 +191,51 @@ for (const mode of ['light', 'dark', 'analyzer'] as const) {
       if (item.marked) expect(paints.length, `${item.name} marks`).toBeGreaterThan(0)
       expect(
         paints.filter((paint) => paint.openalgo !== paint.reference),
+        `${item.name} mark colours`
+      ).toEqual([])
+      if (process.env.PARITY_SHOTS) {
+        await pair.screenshot({ path: `${process.env.PARITY_SHOTS}/${item.name}-${mode}.png` })
+      }
+    }
+  })
+}
+
+interface CardDrawn {
+  title: string
+  marks: number
+  rows: number
+}
+
+async function cardsOf(side: Locator): Promise<CardDrawn[]> {
+  return side.evaluate((node) =>
+    [...node.querySelectorAll('.openui-dashboard-card')].map((card) => ({
+      title: card.querySelector('.openui-dashboard-card-title')?.textContent ?? '',
+      marks: card.querySelectorAll('svg path, svg rect, svg circle').length,
+      rows: card.querySelectorAll('tbody tr').length,
+    }))
+  )
+}
+
+/**
+ * A `render_ui` program rooted at Dashboard against the dashboard library as
+ * OpenUI ships it: the same Cards, titles, marks and rows, every mark in the
+ * library's own palette, and the label saying whose figures they are.
+ */
+for (const mode of ['light', 'dark'] as const) {
+  test(`every Dashboard view is drawn by the dashboard library in ${mode}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1250, height: 900 })
+    await page.goto(`/e2e/viz-parity/index.html?set=views&mode=${mode}`)
+    for (const item of VIEW_DASHBOARD_CASES) {
+      const pair = page.locator(`[data-case="${item.name}"]`)
+      const reference = pair.locator('[data-side="reference"]')
+      const openalgo = pair.locator('[data-side="openalgo"]')
+      await expect(reference.locator('.openui-dashboard-card').first()).toBeVisible()
+      await expect(openalgo.locator('.openui-dashboard-card').first()).toBeVisible()
+      await expect(openalgo.getByText('Numbers typed by the assistant')).toBeVisible()
+
+      expect(await cardsOf(openalgo), item.name).toEqual(await cardsOf(reference))
+      expect(
+        (await markPaints(pair)).filter((paint) => paint.openalgo !== paint.reference),
         `${item.name} mark colours`
       ).toEqual([])
       if (process.env.PARITY_SHOTS) {

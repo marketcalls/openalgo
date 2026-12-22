@@ -367,10 +367,18 @@ def test_the_scripted_run_draws_every_view_through_the_real_chat_route(tmp_path)
         assert view["view"] == "ui" and view["pages"], web
     for dashboard in ("dashboard-web-shareholding", "dashboard-web-shareholding-chart"):
         (view,) = rows[dashboard]["views"]
-        assert view == {"view": "ui", "pages": [SHAREHOLDING_PAGE], "root": "Dashboard"}, dashboard
-    for typed in ("dashboard-typed-trend", "dashboard-typed-trend-chart", "dashboard-typed-ranking"):
+        assert (view["view"], view["pages"], view["root"]) == (
+            "ui",
+            [SHAREHOLDING_PAGE],
+            "Dashboard",
+        ), dashboard
+    for typed in (
+        "dashboard-typed-trend",
+        "dashboard-typed-trend-chart",
+        "dashboard-typed-ranking",
+    ):
         (view,) = rows[typed]["views"]
-        assert view == {"view": "ui", "pages": [], "root": "Dashboard"}, typed
+        assert (view["view"], view["pages"], view["root"]) == ("ui", [], "Dashboard"), typed
     compare = rows["web-sources-compare"]
     assert compare["web"][0]["call"] == "web_fetch" and compare["web"][0]["ok"]
     assert [p.split("/company/")[1] for p in compare["views"][0]["pages"]] == [

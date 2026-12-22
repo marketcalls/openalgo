@@ -19,6 +19,7 @@ import {
 } from '@openuidev/react-lang'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useId, useMemo, useSyncExternalStore } from 'react'
+import { buildDashboardLibrary } from '@/lib/agent/dashboardViews'
 import { buildAgentLibrary, type ViewRenderers } from '@/lib/agent/openuiViews'
 import {
   passingFailure,
@@ -57,8 +58,35 @@ function nodes(value: unknown): NodeLike[] {
 // Sources
 // ---------------------------------------------------------------------------
 
-/** Props that hold figures: a Chart's or a Sparkline's data, a Table's rows, a Sparkline's reference. */
-const ROW_PROPS = new Set(['data', 'rows', 'reference', 'value', 'values'])
+/**
+ * Props that hold figures: a Chart's or a Sparkline's data, a Table's rows, a
+ * Sparkline's reference, and the dashboard library's values, previous values,
+ * targets, coordinates and ranges.
+ */
+const ROW_PROPS = new Set([
+  'data',
+  'rows',
+  'reference',
+  'value',
+  'values',
+  'previous',
+  'target',
+  'xs',
+  'ys',
+  'sizes',
+  'before',
+  'after',
+  'estimates',
+  'lows',
+  'highs',
+  'mins',
+  'q1s',
+  'medians',
+  'q3s',
+  'maxes',
+  'lats',
+  'lons',
+])
 /** A figure in text: three digits or more, a decimal, digits grouped with commas, or a percentage. */
 const FIGURE = /\d{3,}|\d\.\d|\d,\d|\d\s*%/
 const STRINGS = /"(?:[^"\\]|\\.)*"/g
@@ -674,5 +702,8 @@ const VIEW_RENDERERS: ViewRenderers = {
   Chart: AgentChart,
 }
 
-/** The library views are drawn with in the browser. */
+/** The library views rooted at `Col` are drawn with in the browser. */
 export const agentViewLibrary = buildAgentLibrary(VIEW_RENDERERS)
+
+/** The library views rooted at `Dashboard` are drawn with in the browser. */
+export const dashboardViewLibrary = buildDashboardLibrary(VIEW_RENDERERS)

@@ -18,13 +18,14 @@ import { cardHead, chartMarkup, tableMarkup } from '@/lib/agent/dataViewParts'
 import { useThemeStore } from '@/stores/themeStore'
 import { CHART_CASES, type ParityCase } from './cases'
 import { DASHBOARD_CASES, type DashboardCase } from './dashboardCases'
+import { VIEW_DASHBOARD_CASES, type ViewDashboardCase } from './viewDashboardCases'
 
 type Mode = 'light' | 'dark' | 'analyzer'
 
 const params = new URLSearchParams(window.location.search)
 const mode = (params.get('mode') ?? 'light') as Mode
 const only = params.get('case')
-const set = params.get('set') === 'dashboard' ? 'dashboard' : 'chart'
+const set = params.get('set') === 'dashboard' || params.get('set') === 'views' ? params.get('set') : 'chart'
 const dark = mode !== 'light'
 
 document.documentElement.classList.remove('dark', 'analyzer')
@@ -102,9 +103,32 @@ function DashboardPair({ item }: { item: DashboardCase }) {
   )
 }
 
+function ViewDashboardPair({ item }: { item: ViewDashboardCase }) {
+  return (
+    <section data-case={item.name} style={{ marginBottom: 24 }}>
+      <h2 className="text-foreground" style={{ font: '600 13px system-ui', margin: '0 0 8px' }}>
+        {item.name}
+      </h2>
+      <div style={{ display: 'flex', gap: 24, alignItems: 'flex-start' }}>
+        <div data-side="reference">
+          <DashboardTheme mode={dark ? 'dark' : 'light'}>
+            <div style={PANEL}>
+              <Renderer response={item.markup} library={dashboardLibrary} />
+            </div>
+          </DashboardTheme>
+        </div>
+        <div data-side="openalgo">
+          <OpenAlgo markup={item.markup} />
+        </div>
+      </div>
+    </section>
+  )
+}
+
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 const cases = CHART_CASES.filter((item) => !only || item.name === only)
 const dashboards = DASHBOARD_CASES.filter((item) => !only || item.name === only)
+const views = VIEW_DASHBOARD_CASES.filter((item) => !only || item.name === only)
 
 const root = document.getElementById('root')
 if (root) {
@@ -112,9 +136,13 @@ if (root) {
     <StrictMode>
       <QueryClientProvider client={client}>
         <main className="bg-background" style={{ padding: 24 }} data-mode={mode}>
-          {set === 'chart'
-            ? cases.map((item) => <Pair key={item.name} item={item} />)
-            : dashboards.map((item) => <DashboardPair key={item.name} item={item} />)}
+          {set === 'chart' ? cases.map((item) => <Pair key={item.name} item={item} />) : null}
+          {set === 'dashboard'
+            ? dashboards.map((item) => <DashboardPair key={item.name} item={item} />)
+            : null}
+          {set === 'views'
+            ? views.map((item) => <ViewDashboardPair key={item.name} item={item} />)
+            : null}
         </main>
       </QueryClientProvider>
     </StrictMode>

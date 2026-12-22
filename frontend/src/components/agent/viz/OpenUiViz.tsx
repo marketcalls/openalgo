@@ -11,18 +11,23 @@
  * - **A view with an id arrives whole**, so it reads while the rest of the
  *   answer streams. Only the single view an older server streamed in pieces
  *   is drawn with `isStreaming`, which holds the unresolved tail back.
- * - **Drawn by the Intelligent UI library**, Chart included (`AgentChart.tsx`).
- *   Its `ThemeProvider` scopes its variables to the view, follows OpenAlgo's
- *   light or dark mode (the analyzer's is dark) and sits on OpenAlgo's card
- *   and text colours (`VIEW_SURFACE`); charts keep the library's palette.
+ * - **Drawn by the library its root names.** `root = Col(...)` is drawn by the
+ *   Intelligent UI library, Chart included (`AgentChart.tsx`);
+ *   `root = Dashboard(...)` by the dashboard library, under its own
+ *   `ThemeProvider` on OpenAlgo's surfaces (`DASHBOARD_THEME`), so Row, Card and
+ *   Table are the ones the program was written for. Each `ThemeProvider` scopes
+ *   its variables to the view and follows OpenAlgo's light or dark mode (the
+ *   analyzer's is dark); charts keep the library's palette.
  * - **No URL is fetched** (`lib/agent/viewGuard.ts`).
  * - **A part the renderer could not draw is said** on the Sources line
  *   rather than left as a gap, until the program changes; `render_ui` refuses
  *   most such programs first.
  */
 
+import { ThemeProvider as DashboardThemeProvider } from '@openuidev/dashboard-library'
 import { ThemeProvider } from '@openuidev/intelligent-ui-library'
 import {
+  type Library,
   type LibraryActionEvent,
   type OpenUIError,
   Renderer,
@@ -43,6 +48,8 @@ import {
 } from 'react'
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { prefillComposer } from '@/lib/agent/composer'
+import { DASHBOARD_THEME } from '@/lib/agent/dashboardTheme'
+import { DASHBOARD_ROOT } from '@/lib/agent/dashboardViews'
 import { componentParameters } from '@/lib/agent/openuiLibrary'
 import { composerTextFor, type ViewActionEvent } from '@/lib/agent/viewActions'
 import {
@@ -59,10 +66,13 @@ import { useViewHost, useViewScope, ViewScopeContext } from '@/lib/agent/viewSco
 import { VIEW_SURFACE } from '@/lib/agent/viewTokens'
 import { OPEN_WEB_PAGE, openWebPage } from '@/lib/agent/webSources'
 import { cn } from '@/lib/utils'
-import { agentViewLibrary, ViewSources } from './viewComponents'
+import { agentViewLibrary, dashboardViewLibrary, ViewSources } from './viewComponents'
 
 /** How long a picker must rest before its value is kept. */
 const SAVE_DELAY_MS = 800
+
+/** A dashboard in a message sits on the message's own edge, as a data view does. */
+const DASHBOARD_FRAME = '[&_.openui-dashboard-dashboard]:p-0!'
 
 interface BoundaryProps {
   /** Clearing the caught error whenever this changes is what allows recovery. */
@@ -180,21 +190,48 @@ function useOnScreen(frame: RefObject<HTMLDivElement | null>, visibility: ViewVi
   useEffect(() => () => visibility.close(), [visibility])
 }
 
-const REQUIRED = new Map(
-  Object.entries(componentParameters(agentViewLibrary)).map(([name, parameters]) => [
-    name,
-    new Set(parameters.filter((parameter) => parameter.required).map((parameter) => parameter.name)),
-  ])
-)
+type Required = Map<string, Set<string>>
+
+function requiredOf(library: Library): Required {
+  return new Map(
+    Object.entries(componentParameters(library)).map(([name, parameters]) => [
+      name,
+      new Set(parameters.filter((parameter) => parameter.required).map((parameter) => parameter.name)),
+    ])
+  )
+}
+
+interface ViewLibrary {
+  library: Library
+  required: Required
+  dashboard: boolean
+}
+
+const COL_VIEW: ViewLibrary = {
+  library: agentViewLibrary,
+  required: requiredOf(agentViewLibrary),
+  dashboard: false,
+}
+const DASHBOARD_VIEW: ViewLibrary = {
+  library: dashboardViewLibrary,
+  required: requiredOf(dashboardViewLibrary),
+  dashboard: true,
+}
+const DASHBOARD_ROOT_LINE = new RegExp(`^\\s*root\\s*=\\s*${DASHBOARD_ROOT}\\s*\\(`, 'm')
+
+/** The library a program is drawn with, by the component its root names. */
+function viewLibraryOf(markup: string): ViewLibrary {
+  return DASHBOARD_ROOT_LINE.test(markup) ? DASHBOARD_VIEW : COL_VIEW
+}
 
 /**
  * Whether a value of the wrong type dropped its component: lang-core prunes an
  * optional argument or a list item and draws the rest, but not a required one.
  */
-function dropsItsPart(error: OpenUIError): boolean {
+function dropsItsPart(error: OpenUIError, required: Required): boolean {
   const name = error.path?.slice(1)
   if (!error.component || !name || name.includes('/')) return false
-  return REQUIRED.get(error.component)?.has(name) ?? false
+  return required.get(error.component)?.has(name) ?? false
 }
 
 /**
@@ -202,11 +239,11 @@ function dropsItsPart(error: OpenUIError): boolean {
  * render error. A read that failed is said beside its source, and a warning,
  * an argument past the last one or one the renderer drops still draws.
  */
-function leftUndrawn(errors: readonly OpenUIError[]): boolean {
+function leftUndrawn(errors: readonly OpenUIError[], required: Required): boolean {
   return errors.some((error) => {
     if (error.severity === 'warning' || error.code === 'excess-args') return false
     if (error.source !== 'parser' && error.source !== 'runtime') return false
-    return error.code !== 'type-mismatch' || dropsItsPart(error)
+    return error.code !== 'type-mismatch' || dropsItsPart(error, required)
   })
 }
 
@@ -293,14 +330,15 @@ export const OpenUiViz = memo(function OpenUiViz({
     [conversationId, sources, visibility]
   )
   const { keep, problem } = useKeptState(conversationId, view, writing)
+  const drawnWith = viewLibraryOf(markup)
   const failedToRender = useRef({ markup, failed: false })
   const onError = useCallback(
     (errors: OpenUIError[]) => {
       if (failedToRender.current.markup !== markup) failedToRender.current = { markup, failed: false }
       if (errors.some((error) => error.code === 'render-error')) failedToRender.current.failed = true
-      sources.setUndrawn(failedToRender.current.failed || leftUndrawn(errors))
+      sources.setUndrawn(failedToRender.current.failed || leftUndrawn(errors, drawnWith.required))
     },
-    [markup, sources]
+    [markup, sources, drawnWith]
   )
   const onAction = useCallback(
     (event: LibraryActionEvent<typeof agentViewLibrary>) => onViewAction(event, sources),
@@ -318,29 +356,43 @@ export const OpenUiViz = memo(function OpenUiViz({
 
   if (!drawn) return null
 
+  const rendered = (
+    <Renderer
+      response={markup}
+      library={drawnWith.library}
+      isStreaming={streaming}
+      toolProvider={provider}
+      onAction={onAction}
+      onStateUpdate={keep}
+      initialState={state}
+      onError={onError}
+    >
+      <ViewContent />
+      <ViewSources />
+    </Renderer>
+  )
+
   return (
     <ThemeProvider mode={mode} lightTheme={VIEW_SURFACE} darkTheme={VIEW_SURFACE}>
       <div
         ref={frame}
-        className={cn('my-3 min-w-0', className)}
+        className={cn('my-3 min-w-0', drawnWith.dashboard && DASHBOARD_FRAME, className)}
         data-view={view || undefined}
         data-view-mode={mode}
       >
         <OpenUiBoundary resetKey={markup}>
           <ViewScopeContext.Provider value={scope}>
-            <Renderer
-              response={markup}
-              library={agentViewLibrary}
-              isStreaming={streaming}
-              toolProvider={provider}
-              onAction={onAction}
-              onStateUpdate={keep}
-              initialState={state}
-              onError={onError}
-            >
-              <ViewContent />
-              <ViewSources />
-            </Renderer>
+            {drawnWith.dashboard ? (
+              <DashboardThemeProvider
+                mode={mode}
+                lightTheme={DASHBOARD_THEME}
+                darkTheme={DASHBOARD_THEME}
+              >
+                {rendered}
+              </DashboardThemeProvider>
+            ) : (
+              rendered
+            )}
           </ViewScopeContext.Provider>
         </OpenUiBoundary>
         {problem ? (

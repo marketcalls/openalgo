@@ -6,8 +6,10 @@ way, times as dates, and rows of every result the view drew.
 
 A report also carries the figures of a data tool's card (its read's rows; a
 book's price, totals and both sides) and of a ``render_ui`` view whose
-``Table`` or ``Chart`` rows the model wrote out, labelled as typed or with the
-sites the view cites. A view that reads its figures with a Query, or a market
+``Table`` or ``Chart`` rows the model wrote out, or, in a view rooted at
+``Dashboard``, whose labels and values, series, Columns, KPIs and key values
+it wrote out, each under its Card's title, labelled as typed or with the sites
+the view cites. A view that reads its figures with a Query, or a market
 component, has no figures in its program, so it adds nothing. A card's title
 says when it was read, and that it was read in the analyzer, as the card does.
 """
@@ -297,23 +299,36 @@ def _book(depth: Any, title: str) -> str:
     )
 
 
+#: Dashboard components drawn from a list of labels and one value each.
+_LABELLED_VALUES = frozenset(
+    {"Donut", "SegmentedBar", "Leaderboard", "Treemap", "Funnel", "Waterfall", "Split"}
+)
+#: Dashboard components drawn from labels and a list of Series.
+_LABELLED_SERIES = frozenset({"TimeSeries", "Bars", "SmallMultiples"})
+#: Dashboard components drawn from a list of label and value parts.
+_LABELLED_PARTS = {"Kpis": "Kpi", "KeyValues": "KeyValue"}
+_LABEL_VALUE = ["Label", "Value"]
+
+
 def _typed_view(markup: str, pages: Sequence[Any]) -> str:
-    """The Tables and Charts a view's program writes its rows out for, as Markdown; else empty."""
+    """The figures a view's program writes out, as Markdown tables; else empty."""
     program = openui_lang.parse(markup)
     if program.entry is None or any(code == "too-deep" for code, _ in program.errors):
         return ""
     view = _Typed(program)
-    for call in view.shown_calls():
-        if call.name == "Title" and not view.title and call.args:
-            view.title = view.text(call.args[0])
-        elif call.name == "Table":
-            view.add_table(call)
-        elif call.name == "Chart":
-            view.add_chart(call)
+    entry = program.statements[program.entry].value
+    if isinstance(entry, openui_lang.Call) and entry.name == "Dashboard":
+        view.read_dashboard()
+    else:
+        view.read_view()
     if not view.tables:
         return ""
     each = max(_ROWS_EACH, TEXT_ROWS // len(view.tables))
-    return _markdown(view.title, [_one(table, each) for table in view.tables], [_provenance(pages)])
+    return _markdown(
+        view.title,
+        [_one(table, each, str(table.get("heading") or "")) for table in view.tables],
+        [_provenance(pages)],
+    )
 
 
 @dataclass
@@ -323,6 +338,89 @@ class _Typed:
     program: openui_lang.Program
     title: str = ""
     tables: list[dict[str, Any]] = field(default_factory=list)
+    heading: str = ""
+
+    def read_view(self) -> None:
+        """The Tables and Charts of a view rooted at Col."""
+        for call in self.shown_calls():
+            if call.name == "Title" and not self.title and call.args:
+                self.title = self.text(call.args[0])
+            elif call.name == "Table":
+                self.add_table(call)
+            elif call.name == "Chart":
+                self.add_chart(call)
+
+    def read_dashboard(self) -> None:
+        """The figures of a dashboard, each table under the title of the Card it is in."""
+        for call in self.shown_calls():
+            if call.name == "Card":
+                self.heading = self.text(call.args[0]) if call.args else ""
+            elif call.name in ("Section", "Kpis"):
+                self.heading = ""
+            try:
+                rows, headers = self._dashboard_rows(call)
+            except openui_lang.NotConstant:
+                continue
+            if rows:
+                columns = [{"key": text, "label": text} for text in headers]
+                self.tables.append({"columns": columns, "rows": rows, "heading": self.heading})
+                self.heading = ""
+
+    def _dashboard_rows(self, call: openui_lang.Call) -> tuple[list[list[Any]], list[str]]:
+        """The rows and headers of one dashboard component the model wrote its figures out for.
+
+        Raises:
+            NotConstant: A figure, a label or a part is not written out, or the lists
+                that go together differ in length.
+        """
+        if call.name in _LABELLED_VALUES and len(call.args) >= 2:
+            labels, values = self._scalars(call.args[0]), self._scalars(call.args[1])
+            return _zipped([labels, values]), _LABEL_VALUE
+        if call.name in _LABELLED_SERIES and len(call.args) >= 2:
+            labels = self._scalars(call.args[0])
+            parts = self._parts(call.args[1], "Series")
+            names = [self.text(part.args[0]) or "Series" for part in parts]
+            values = [self._scalars(part.args[1]) for part in parts]
+            return _zipped([labels, *values]), ["Label", *names]
+        if call.name in _LABELLED_PARTS and call.args:
+            parts = self._parts(call.args[0], _LABELLED_PARTS[call.name])
+            labels = [self._cell(part.args[0]) for part in parts]
+            values = [self._cell(part.args[1]) for part in parts]
+            return _zipped([labels, values]), _LABEL_VALUE
+        if call.name == "Table" and call.args:
+            parts = self._parts(call.args[0], "Column")
+            headers = [self.text(part.args[0]) for part in parts]
+            return _zipped([self._scalars(part.args[1]) for part in parts]), headers
+        return [], []
+
+    def _scalars(self, node: openui_lang.Node) -> list[Any]:
+        values = self.literal(node)
+        if not isinstance(values, list) or not all(_scalar(value) for value in values):
+            raise openui_lang.NotConstant("list")
+        return values
+
+    def _parts(self, node: openui_lang.Node, name: str) -> list[openui_lang.Call]:
+        """The written-out calls of ``name`` a list holds, each with a label and a value."""
+        items = self._resolved(node)
+        if not isinstance(items, openui_lang.Arr) or not items.items:
+            raise openui_lang.NotConstant(name)
+        parts = [self._resolved(item) for item in items.items]
+        if not all(
+            isinstance(part, openui_lang.Call) and part.name == name and len(part.args) >= 2
+            for part in parts
+        ):
+            raise openui_lang.NotConstant(name)
+        return [part for part in parts if isinstance(part, openui_lang.Call)]
+
+    def _resolved(self, node: openui_lang.Node) -> openui_lang.Node:
+        seen: set[str] = set()
+        while isinstance(node, openui_lang.Ref):
+            statement = self.program.statements.get(node.name)
+            if statement is None or statement.kind != "value" or node.name in seen:
+                raise openui_lang.NotConstant(node.name)
+            seen.add(node.name)
+            node = statement.value
+        return node
 
     def literal(self, node: openui_lang.Node) -> Any:
         """``node``'s value when the model wrote it out, through named values; else NotConstant.
@@ -459,6 +557,13 @@ class _Typed:
         self.tables.append(
             {"columns": columns, "rows": [[row[i] for i in picked] for row in table.rows]}
         )
+
+
+def _zipped(columns: Sequence[list[Any]]) -> list[list[Any]]:
+    """Rows of columns that go together; NotConstant when they differ in length."""
+    if not columns or len({len(column) for column in columns}) != 1:
+        raise openui_lang.NotConstant("ragged")
+    return [list(row) for row in zip(*columns, strict=True)]
 
 
 def _chart_category(first: Mapping[str, Any], x: Any) -> str:

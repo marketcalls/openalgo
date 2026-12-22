@@ -1,7 +1,10 @@
 """The rendering tool: views the model composes, on data OpenAlgo supplies.
 
-The markup is OpenUI Lang 1.x, drawn with OpenUI's Intelligent UI library.
-The model writes the *view*: cards, tables, charts, inputs and ``Query``
+The markup is OpenUI Lang 1.x. A view rooted at ``Col`` is drawn with OpenUI's
+Intelligent UI library and OpenAlgo's market components; a view rooted at
+``Dashboard`` is drawn with OpenUI's dashboard library, its KPIs, charts and
+tables, and is checked against that library's names and parameters. The model
+writes the *view*: cards, tables, charts, inputs and ``Query``
 statements that name a read in :mod:`services.agent.views`. The browser runs each Query against
 ``/agent/api/view-data`` and binds the answer, so a view of positions, an
 option chain or a connector's screener carries numbers OpenAlgo read, not
@@ -11,16 +14,17 @@ fetch or stream their own data.
 
 The component vocabulary and the guide the model reads both come from
 ``frontend/src/lib/agent/openuiLibrary.ts``, the library the browser renders
-with: ``docs/prompt/openui-lang.md`` is generated from it and read through the
-``read_ui_guide`` tool, and ``docs/prompt/openui-components.json`` lists its
-component, action and function names, and each component's positional
-parameters, for the checks below.
+with: ``docs/prompt/openui-lang.md`` and ``docs/prompt/openui-dashboard.md`` are
+generated from them and read through the ``read_ui_guide`` tool, and
+``docs/prompt/openui-components.json`` lists each library's component, action
+and function names, and each component's positional parameters, for the checks
+below.
 
 What this file refuses, so the model can fix it in one retry
 -------------------------------------------------------------
 
-* **No entry.** A program must begin ``root = Col(...)``; without an entry it
-  renders nothing at all.
+* **No entry.** A program must begin ``root = Col(...)`` or
+  ``root = Dashboard(...)``; without an entry it renders nothing at all.
 * **A component written as an object literal**, ``{type: "element",
   typeName: ...}``. The renderer draws such a value as the component it names,
   so ``WebSources`` written that way would skip every check below.
@@ -51,6 +55,15 @@ What this file refuses, so the model can fix it in one retry
   the words a parameter takes (``Chart("doughnut", ...)``). The browser would
   drop that part and draw the rest; the refusal names the parameter and its
   signature, and the words it takes.
+
+* **A dashboard that breaks the chooser the trader agreed to.** In a view
+  rooted at ``Dashboard``: a Column, Series, Kpi, KeyValue, Goal, Stat or Card
+  named for a price, a candle, volume, open interest, a Greek or P&L that holds
+  written numbers (those come from a Query); a TimeSeries of more than
+  :data:`MAX_TIME_SERIES` series (SmallMultiples draws them); parts of a whole
+  drawn as a line (a Donut, or stacked ``"percent"`` over time); a
+  ``WebSources`` anywhere but among the Dashboard's own parts, where it is
+  drawn; and a Column of kind ``"link"``.
 
 * **A program nested deeper than the reader follows**
   (:data:`services.agent.openui_lang.MAX_DEPTH`).
@@ -131,10 +144,16 @@ _ALLOWED_ACTIONS = frozenset({"Set", "Reset", "Run", "ToAssistant"})
 WEB_SOURCES = "WebSources"
 MAX_CITED_PAGES = 8
 
+#: The roots of the two libraries a view is drawn with.
+COL = "Col"
+DASHBOARD = "Dashboard"
+
+#: The most series one TimeSeries draws before its lines cannot be told apart.
+MAX_TIME_SERIES = 8
+
 
 @cache
-def library() -> dict[str, Any]:
-    """The browser library's root, component names, custom actions and functions."""
+def _components_doc() -> dict[str, Any]:
     try:
         data = json.loads(COMPONENTS_DOC.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -144,15 +163,20 @@ def library() -> dict[str, Any]:
             COMPONENTS_DOC,
             exc,
         )
-        return {
-            "root": "Col",
-            "components": [],
-            "actions": [],
-            "functions": [],
-            "parameters": {},
-        }
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def library(root: str = COL) -> dict[str, Any]:
+    """The root, component names, custom actions and functions, and each component's
+    parameters, of the browser library a view rooted at ``root`` is drawn with: the
+    dashboard library for ``Dashboard``, the agent library for anything else."""
+    data = _components_doc()
+    if root == DASHBOARD:
+        nested = data.get("dashboard")
+        data = nested if isinstance(nested, dict) else {}
     return {
-        "root": str(data.get("root") or "Col"),
+        "root": str(data.get("root") or (DASHBOARD if root == DASHBOARD else COL)),
         "components": [str(name) for name in data.get("components") or []],
         "actions": [str(name) for name in data.get("actions") or []],
         "functions": [str(name) for name in data.get("functions") or []],
@@ -179,13 +203,10 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
         _refuse("it opens a page, and a view never does", "Remove the OpenUrl action.")
 
     known = library()
-    program = openui_lang.parse(
-        text,
-        components=known["components"],
-        root_component=known["root"],
-        functions=known["functions"],
-        actions=known["actions"],
-    )
+    program = _parse(text, known)
+    if _entry_component(program) == DASHBOARD:
+        known = library(DASHBOARD)
+        program = _parse(text, known)
     codes = {code for code, _ in program.errors}
     if "too-deep" in codes:
         _refuse(
@@ -199,7 +220,8 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
             _refuse_url()
         _refuse(
             "it is not an OpenUI Lang program",
-            f"Call {UI_GUIDE_TOOL} with topic openui and write the program the way it shows.",
+            f"Call {UI_GUIDE_TOOL} with topic openui, or topic dashboard for a "
+            "root = Dashboard( view, and write the program the way it shows.",
         )
     _check_element_literals(program)
     cited, cited_nodes = _web_citations(program)
@@ -220,6 +242,8 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
     _check_calls(program, known)
     _check_arguments(program, known["parameters"])
     _check_queries(program)
+    if known["root"] == DASHBOARD:
+        _check_dashboard(program, known["parameters"])
     if program.unresolved:
         names = ", ".join(sorted(set(program.unresolved))[:6])
         _refuse(
@@ -227,6 +251,22 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
             "Define every name you use, once, outside any cycle.",
         )
     return program
+
+
+def _parse(text: str, known: dict[str, Any]) -> openui_lang.Program:
+    return openui_lang.parse(
+        text,
+        components=known["components"],
+        root_component=known["root"],
+        functions=known["functions"],
+        actions=known["actions"],
+    )
+
+
+def _entry_component(program: openui_lang.Program) -> str | None:
+    entry = program.statements.get(program.entry) if program.entry else None
+    value = entry.value if entry is not None else None
+    return value.name if isinstance(value, openui_lang.Call) and not value.at else None
 
 
 def cited_pages(program: openui_lang.Program) -> list[str]:
@@ -350,13 +390,24 @@ def _check_calls(program: openui_lang.Program, known: dict[str, Any]) -> None:
     if unknown:
         _refuse(
             f"it uses {', '.join(sorted(unknown)[:6])}, which this chat cannot draw",
-            f"Use only the components {UI_GUIDE_TOOL} lists.",
+            _unknown_fix(unknown, known["root"]),
         )
     if any(code == "inline-reserved" for code, _ in program.errors):
         _refuse(
             "it writes a Query inside another expression",
             "Give each Query its own line, e.g. q = Query(...), and read q in the component.",
         )
+
+
+def _unknown_fix(unknown: set[str], root: str) -> str:
+    other, topic = (COL, "openui") if root == DASHBOARD else (DASHBOARD, "dashboard")
+    if unknown <= set(library(other)["components"]):
+        return (
+            f"Those are parts of the other library: write the view as root = {other}([...]), "
+            f"as {UI_GUIDE_TOOL} topic {topic} shows, or use only the components "
+            f"{UI_GUIDE_TOOL} lists for root = {root}(."
+        )
+    return f"Use only the components {UI_GUIDE_TOOL} lists."
 
 
 def _signature(name: str, parameters: list[dict[str, Any]]) -> str:
@@ -456,7 +507,9 @@ def _check_queries(program: openui_lang.Program) -> None:
         if defaults is openui_lang.NotConstant or not openui_lang.empty_shape(defaults):
             _refuse(
                 f"{where} has defaults that hold data, which the card would show as if read",
-                "Leave the defaults empty: {} or [] or null.",
+                "Give the default its result's shape with empty lists and no figures, as "
+                "Default values for Query results lists it: {positions: []} for positions, "
+                "or {} or [].",
             )
         refresh = _constant(args[3], 0)
         if refresh is None:
@@ -476,6 +529,234 @@ def _check_queries(program: openui_lang.Program) -> None:
                 f"Use 0, or {views.MIN_REFRESH_SECONDS} or more; for ticking prices read "
                 "live_quote or live_ltp with refresh 1.",
             )
+
+
+#: A label that names a figure only a read may supply: a price, a candle or a
+#: figure worked out from them, volume, open interest, a Greek or P&L.
+_MARKET_FIGURE = re.compile(
+    r"\b(?:ltp|last (?:traded )?price|price(?!s? to\b)|prices(?! to\b)|ohlc|open|high|low"
+    r"|close|vwap|candles?|volume|oi|open interest|delta|gamma|theta|vega|rho|iv"
+    r"|implied volatility|greeks?|p&l|pnl|p/l|mtm|52[- ]?week|gainers?|losers?|net change)\b"
+    r"|%\s*change|change\s*%",
+    re.IGNORECASE,
+)
+#: The parameters of a dashboard component that hold its figures, and those that name them.
+_FIGURE_PARAMETERS = frozenset(
+    {
+        "values",
+        "value",
+        "previous",
+        "target",
+        "xs",
+        "ys",
+        "sizes",
+        "before",
+        "after",
+        "estimates",
+        "lows",
+        "highs",
+        "mins",
+        "q1s",
+        "medians",
+        "q3s",
+        "maxes",
+    }
+)
+_LABEL_PARAMETERS = frozenset({"label", "name", "title"})
+#: Parts whose title names every figure inside them.
+_TITLED_PARTS = frozenset({"Card", "Section"})
+
+
+def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -> None:
+    _check_dashboard_sources(program)
+    for _statement, call in program.calls():
+        if call.at:
+            continue
+        parameters = signatures.get(call.name)
+        if not isinstance(parameters, list):
+            continue
+        args = dict(zip((parameter["name"] for parameter in parameters), call.args, strict=False))
+        _check_market_figures(program, call, args, signatures)
+        if call.name == "Column" and _constant(args.get("kind")) == "link":
+            _refuse(
+                "its Column draws links, and a view opens no page",
+                'Use kind "text" and name the page in words, or cite it in WebSources.',
+            )
+        if call.name == "TimeSeries":
+            _check_time_series(program, args)
+
+
+def _check_dashboard_sources(program: openui_lang.Program) -> None:
+    root = program.statements[program.entry].value if program.entry else None
+    listed = root.args[0] if isinstance(root, openui_lang.Call) and root.args else None
+    drawn = {
+        id(part)
+        for item in (listed.items if isinstance(listed, openui_lang.Arr) else ())
+        if isinstance(part := _resolved(program, item), openui_lang.Call)
+    }
+    for _statement, call in program.calls():
+        if not call.at and call.name == WEB_SOURCES and id(call) not in drawn:
+            _refuse(
+                "its WebSources sits inside another part, and a dashboard draws it only "
+                "among its own parts",
+                "List it last among the dashboard's parts: root = Dashboard([lead, src]) "
+                "with src = WebSources([...]).",
+            )
+
+
+def _resolved(program: openui_lang.Program, node: openui_lang.Node) -> openui_lang.Node:
+    for _step in range(openui_lang.LITERAL_CHAIN):
+        if not isinstance(node, openui_lang.Ref) or node.name not in program.statements:
+            break
+        node = program.statements[node.name].value
+    return node
+
+
+def _literal(program: openui_lang.Program, node: openui_lang.Node | None) -> Any:
+    if node is None:
+        return None
+    try:
+        return openui_lang.constant(node, program.statements)
+    except openui_lang.NotConstant:
+        return None
+
+
+def _holds_numbers(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, (int, float)):
+        return True
+    if isinstance(value, (list, tuple)):
+        return any(_holds_numbers(item) for item in value)
+    return False
+
+
+def _typed_figures(
+    program: openui_lang.Program, call: openui_lang.Call, signatures: dict[str, Any]
+) -> bool:
+    parameters = signatures.get(call.name)
+    if not isinstance(parameters, list):
+        return False
+    return any(
+        parameter["name"] in _FIGURE_PARAMETERS and _holds_numbers(_literal(program, arg))
+        for parameter, arg in zip(parameters, call.args, strict=False)
+    )
+
+
+def _parts_hold_typed_figures(
+    program: openui_lang.Program, call: openui_lang.Call, signatures: dict[str, Any]
+) -> bool:
+    seen: set[str] = set()
+    pending: list[openui_lang.Node] = list(call.args[1:])
+    while pending:
+        for node in openui_lang.walk(pending.pop()):
+            if isinstance(node, openui_lang.Call) and not node.at:
+                if node.name == "Query":
+                    continue
+                if _typed_figures(program, node, signatures):
+                    return True
+            elif isinstance(node, openui_lang.Ref) and node.name not in seen:
+                statement = program.statements.get(node.name)
+                if statement is not None and statement.kind == "value":
+                    seen.add(node.name)
+                    pending.append(statement.value)
+    return False
+
+
+def _check_market_figures(
+    program: openui_lang.Program,
+    call: openui_lang.Call,
+    args: dict[str, openui_lang.Node],
+    signatures: dict[str, Any],
+) -> None:
+    for parameter in _LABEL_PARAMETERS & args.keys():
+        label = _literal(program, args[parameter])
+        if not isinstance(label, str) or not _MARKET_FIGURE.search(label):
+            continue
+        typed = (
+            _parts_hold_typed_figures(program, call, signatures)
+            if call.name in _TITLED_PARTS
+            else _typed_figures(program, call, signatures)
+        )
+        if typed:
+            _refuse(
+                f"its {call.name} {label[:60]!r} holds typed figures, and a price, a candle or "
+                "anything worked out from them, volume, open interest, a Greek or P&L is "
+                "never typed",
+                'Read it with a Query and pass what it read, e.g. q = Query("multi_quotes", '
+                '{symbols: [...]}, {results: []}) and Column("LTP", q.results.ltp); or draw '
+                "it with a market component in a root = Col( view.",
+            )
+
+
+def _series_values(program: openui_lang.Program, node: openui_lang.Node | None) -> list[Any]:
+    listed = _resolved(program, node) if node is not None else None
+    if not isinstance(listed, openui_lang.Arr):
+        return []
+    values = []
+    for item in listed.items:
+        series = _resolved(program, item)
+        if isinstance(series, openui_lang.Call) and series.name == "Series" and series.args[1:]:
+            values.append(_literal(program, series.args[1]))
+        else:
+            values.append(None)
+    return values
+
+
+def _shares(values: Any) -> list[float] | None:
+    if not isinstance(values, list) or not values:
+        return None
+    if not all(
+        isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100
+        for value in values
+    ):
+        return None
+    return [float(value) for value in values]
+
+
+def _whole(total: float) -> bool:
+    return abs(total - 100) <= 1
+
+
+def _check_time_series(program: openui_lang.Program, args: dict[str, openui_lang.Node]) -> None:
+    listed = _resolved(program, args["series"]) if "series" in args else None
+    count = len(listed.items) if isinstance(listed, openui_lang.Arr) else 0
+    if count > MAX_TIME_SERIES:
+        _refuse(
+            f"its TimeSeries draws {count} series, more than the {MAX_TIME_SERIES} one chart "
+            "can tell apart",
+            "Many series of one measure -> SmallMultiples(labels, series), one small chart "
+            f"each; or keep the {MAX_TIME_SERIES} that matter.",
+        )
+    kind = _literal(program, args.get("type")) or "line"
+    if kind == "bar" or _literal(program, args.get("stacked")):
+        return
+    shares = [_shares(values) for values in _series_values(program, args.get("series"))]
+    if not shares or any(share is None for share in shares):
+        return
+    columns = [share for share in shares if share is not None]
+    if len(columns) == 1:
+        (only,) = columns
+        if (
+            len(only) > 1
+            and _literal(program, args.get("format")) == "percent"
+            and _whole(sum(only))
+        ):
+            _refuse(
+                "its TimeSeries draws the parts of a whole, adding up to 100 percent, as a line",
+                "Part of a whole -> Donut when the total is the headline, SegmentedBar for a "
+                'compact strip: Donut(labels, values, "percent").',
+            )
+        return
+    if len({len(column) for column in columns}) == 1 and all(
+        _whole(sum(point)) for point in zip(*columns, strict=True)
+    ):
+        _refuse(
+            "its TimeSeries draws shares that add up to 100 percent at every point as "
+            "separate lines",
+            'Share over time -> a TimeSeries stacked "percent": '
+            'TimeSeries(labels, series, "area", "percent", "percent").',
+        )
 
 
 class OpenUiToolkit(OpenAlgoToolkit):
@@ -500,14 +781,14 @@ class OpenUiToolkit(OpenAlgoToolkit):
         Greek, P&L or an account figure. Literal numbers, such as a
         shareholding from the web, come from a page this turn's web steps
         returned, cited in WebSources, or from the operator or your own
-        working, labelled as typed. Read the openui guide first.
+        working, labelled as typed. Read its guide first.
 
         Several calls draw several views, in order. Ordinary answers stay markdown.
 
         Args:
             markup: The whole OpenUI Lang program, starting with
-                ``root = Col([...])``. Query defaults must be empty. Send the
-                program alone, with no code fence around it.
+                ``root = Dashboard([...])`` or ``root = Col([...])``. Query
+                defaults hold no figures. Send it alone, unfenced.
 
         Returns:
             One line confirming what was rendered.
@@ -516,7 +797,8 @@ class OpenUiToolkit(OpenAlgoToolkit):
             invalid_argument(
                 "markup",
                 "it is empty",
-                "Send the whole OpenUI Lang program, starting with root = Col([...]).",
+                "Send the whole OpenUI Lang program, starting with root = Dashboard([...]) or "
+                "root = Col([...]).",
             )
 
         text = strip_code_fence(markup)

@@ -834,7 +834,7 @@ def test_every_model_draws_a_dashboard_of_web_figures_cited(model: Any) -> None:
     ran, said, frames = model.said("render_ui", {"markup": SHAREHOLDING_DASHBOARD})
 
     assert guide == prompts.tools_in_full(prompts.UI_GUIDES["dashboard"], model.prefix)
-    assert "Donut(labels, values" in guide and "WebSources(" in guide
+    assert "Donut(labels: string[], values: number[]" in guide and "WebSources(" in guide
     assert ran, said
     assert [type(frame) for frame in frames] == [Ui]
     assert frames[0].pages == (SHAREHOLDING_PAGE,)
