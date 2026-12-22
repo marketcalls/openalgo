@@ -4314,7 +4314,9 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
 - **Reports**: a routine, check-back or watch that also sends to Slack or
   Discord goes to the trader's direct message with the bot when they paired
   one, laid out in that app's formatting, and asks there as Telegram does;
-  otherwise to the saved webhook as before.
+  otherwise to the saved webhook as before. A paired app is a place its own
+  trader may choose in "Also send to" without any webhook
+  (`report_delivery.ready_for`).
 - **Disconnect** (`DELETE /chat-apps/<kind>`) closes the socket and waits for
   its thread, removes the tokens and the setting, and ends the trader's
   pairing there. Every send checks that the connection is still on, so a turn
