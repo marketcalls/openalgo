@@ -82,6 +82,12 @@ ACCOUNT = "Grok Build"
 #: tools, and a call of one, which reaches the bridge alone through the SDK's
 #: tool approval. Any other name a Test's model reports fails the Test.
 MODEL_TOOLS = ("GetDynamicTools", "CallDynamicTool")
+#: The sign-in tool Grok Build's model is offered under the bridge's own server
+#: name whatever ``disallowed_tools`` says; cursor-sdk 1.6.1 tells Cursor its
+#: client supports MCP sign-in (``supportsMcpAuth: true``, fixed in
+#: ``dist/cjs/679.js``). The bridge does not serve it, its approval is refused,
+#: and a call of it is a breach.
+LISTED_ONLY = ("mcp_auth",)
 VAULT_SILENT = f"OpenAlgo could not read the {TITLE} sign-in just now. Try again."
 CHANGED_FILES = (
     f"{TITLE}'s files are not the ones OpenAlgo installed, so it was not started. "
@@ -418,6 +424,7 @@ SPEC = EngineSpec(
         ),
         confinable=True,
         vendor_internal_tools=MODEL_TOOLS,
+        bridge_listed_only=LISTED_ONLY,
     ),
     memory_cap_mb=4096,
     private_home=True,

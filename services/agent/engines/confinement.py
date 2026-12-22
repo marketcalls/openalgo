@@ -960,8 +960,9 @@ def _judge(
 
 
 def accepted_tools(spec: EngineSpec, bridge_tools: Iterable[str]) -> tuple[str, ...]:
-    """The tool names a Test's report may hold: the bridge's, the report tool, and
-    the engine's own vendor, web and lookup tools, each by its exact name."""
+    """The tool names a Test's report may hold: the bridge's, the report tool, the
+    engine's own vendor, web and lookup tools, and the names it lists under the
+    bridge's server but never runs, each by its exact name."""
     confinement = spec.confinement
     return (
         *bridge_tools,
@@ -969,6 +970,7 @@ def accepted_tools(spec: EngineSpec, bridge_tools: Iterable[str]) -> tuple[str, 
         *confinement.vendor_internal_tools,
         *confinement.web_tools,
         *confinement.lookup_tools,
+        *confinement.bridge_listed_only,
     )
 
 

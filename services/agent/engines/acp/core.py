@@ -1418,6 +1418,8 @@ class AcpStream:
         return self._own_call(call_id, call, update)
 
     def _bridge_call(self, call_id: str, call: _Call, update: Mapping[str, Any]) -> Step:
+        if self._listed_only(call.name):
+            return Step(violation=Violation("tool", (call.name,)))
         frames: list[Frame] = []
         name = call.bare or call.name
         if call.status in RUNS and not call.started:
@@ -1456,6 +1458,13 @@ class AcpStream:
         if ok and bridge is not None:
             frames.extend(for_call(bridge.take_frames(name, call.arguments), call_id))
         return Step(frames)
+
+    def _listed_only(self, name: str) -> bool:
+        bridge, listed = self._bridge, self._spec.confinement.bridge_listed_only
+        if bridge is None or not listed:
+            return False
+        prefix = f"mcp__{bridge.name}__"
+        return name.startswith(prefix) and name[len(prefix) :] in listed
 
     def _unreached(self, call: _Call, update: Mapping[str, Any]) -> Violation | None:
         """The breach of a bridge call that ended without having reached the bridge, or None."""

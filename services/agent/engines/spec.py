@@ -627,6 +627,12 @@ class Confinement:
     ``tripped_by`` are tools of its own the engine keeps whatever OpenAlgo
     sets, any call of which ends the turn as a breach and keeps the engine off
     until its Test passes again; Agent settings names them.
+
+    ``bridge_listed_only`` are exact names the engine's model is offered under
+    the bridge's own MCP server that the bridge does not serve and the engine
+    must never run. Security invariant: the Test accepts one only as a listing,
+    bare or as ``mcp__<this bridge>__<name>`` (under any other server it fails
+    the Test), and a call of one under the bridge's name is a breach at once.
     """
 
     lever: str = ""
@@ -640,6 +646,7 @@ class Confinement:
     tool_prefix: str = ""
     test_wording: SafetyTestWording | None = None
     tripped_by: tuple[str, ...] = ()
+    bridge_listed_only: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

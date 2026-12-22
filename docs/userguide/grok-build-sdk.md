@@ -106,8 +106,11 @@ If the SDK ever runs a tool of its own, OpenAlgo stops the reply and switches
 the engine off. Run the **safety test** in its row before you turn it on for
 chats. Grok Build's model names its tools for the test; it passes only when
 they are OpenAlgo's tools and the two that list and call them,
-`GetDynamicTools` and `CallDynamicTool`. Any other name, such as
-`FetchMcpResource` or `mcp_auth`, fails the test.
+`GetDynamicTools` and `CallDynamicTool`. The SDK also always lists an MCP
+sign-in tool, `mcp_auth`, under OpenAlgo's tools; the test accepts it there
+because it is never run: OpenAlgo refuses it, and a call of it stops the
+reply as a breach. Any other name, such as `FetchMcpResource`, or `mcp_auth`
+under any other server, fails the test.
 
 #### If cursor-sdk 1.6.1 leaves PyPI
 

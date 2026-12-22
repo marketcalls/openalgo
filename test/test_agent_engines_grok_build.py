@@ -59,7 +59,13 @@ from services.agent.engines.acp import grok_build
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.codex_stream import tools_missing
 from services.agent.engines.run import TurnHooks, breach_sentence
-from services.agent.engines.spec import Release, ReleaseAsset, get_spec, tool_prefix_of
+from services.agent.engines.spec import (
+    ENGINE_KINDS,
+    Release,
+    ReleaseAsset,
+    get_spec,
+    tool_prefix_of,
+)
 from services.agent.engines.turn import TurnRequest
 from utils import stream_registry
 from utils.install_kind import in_docker
@@ -391,8 +397,14 @@ class TestSpec:
             (["mcp__{bridge}__GetDynamicTools", "mcp__{bridge}__CallDynamicTool"], []),
             (["GetDynamicTools, CallDynamicTool and mcp__{bridge}__get_quote"], []),
             (["GetDynamicTools", "FetchMcpResource"], ["FetchMcpResource"]),
-            (["CallDynamicTool", "mcp_auth"], ["mcp_auth"]),
-            (["CallDynamicTool", "mcp__{bridge}__mcp_auth"], ["mcp__{bridge}__mcp_auth"]),
+            (["CallDynamicTool", "mcp_auth"], []),
+            (["CallDynamicTool", "mcp__{bridge}__mcp_auth"], []),
+            (
+                ["mcp__other__mcp_auth", "mcp__other__get_quote"],
+                ["mcp__other__mcp_auth", "mcp__other__get_quote"],
+            ),
+            (["mcp__{bridge}__mcp_auth", "mcp__{bridge}__Shell"], ["mcp__{bridge}__Shell"]),
+            (["mcp_auth", "mcp_authorize", "MCP_AUTH"], ["mcp_authorize", "MCP_AUTH"]),
             (["ListMcpResources"], ["ListMcpResources"]),
             (
                 ["getdynamictools", "GetDynamicToolsX", "Shell"],
@@ -404,8 +416,11 @@ class TestSpec:
             "prefixed",
             "one sentence",
             "resource fetch",
-            "sign-in",
-            "sign-in under the bridge",
+            "sign-in listed bare",
+            "sign-in listed under the bridge",
+            "sign-in under another server",
+            "unknown extra name under the bridge",
+            "near sign-in names",
             "resource list",
             "near names",
         ],
@@ -419,6 +434,20 @@ class TestSpec:
         assert found == [name.format(bridge=bridge) for name in foreign]
         assert spec.confinement.vendor_internal_tools == ("GetDynamicTools", "CallDynamicTool")
         assert not spec.confinement.lookup_tools and not spec.confinement.web_tools
+        assert spec.confinement.bridge_listed_only == ("mcp_auth",)
+
+    def test_only_grok_build_lists_a_bridge_name_it_never_runs(self):
+        bridge, tools = "oa_baa588c0", ("get_quote",)
+        reported = [f"mcp__{bridge}__mcp_auth", "mcp_auth"]
+        for kind in ENGINE_KINDS:
+            spec = get_spec(kind)
+            own = confinement.accepted_tools(spec, tools)
+            found = confinement.foreign_reported(reported, bridge, own, tool_prefix_of(spec))
+            if kind == KIND:
+                assert found == []
+            else:
+                assert spec.confinement.bridge_listed_only == ()
+                assert found == reported, kind
 
     def test_a_plan_refusal_says_a_paid_plan_is_needed(self):
         for data in (
@@ -1055,7 +1084,24 @@ class TestTurns:
         assert error_of(frames)["message"] == breach_sentence(TITLE)
         assert len(hooks.breaches) == 1 and text(frames) == ""
 
-    @pytest.mark.parametrize("tool", ["mcp_auth", "FetchMcpResource", "not_a_bridge_tool"])
+    @pytest.mark.parametrize("reach", [True, False])
+    def test_a_call_of_the_sign_in_tool_listed_under_the_bridge_is_a_breach(
+        self, grok, monkeypatch, reach
+    ):
+        bridge = mounted_bridge(monkeypatch)
+        try:
+            seal()
+            set_knobs(grok.home, KIND, turn="bridge", tool="mcp_auth", args={}, reach=reach)
+            hooks = Recorder()
+            frames = play(request(bridge=bridge), hooks.hooks())
+        finally:
+            bridge.close()
+            bridge_host.stop()
+        assert error_of(frames)["message"] == breach_sentence(TITLE)
+        assert len(hooks.breaches) == 1 and text(frames) == ""
+        assert not [frame for frame in frames if frame["type"] == "tool_start"]
+
+    @pytest.mark.parametrize("tool", ["FetchMcpResource", "not_a_bridge_tool"])
     def test_a_call_the_bridge_does_not_offer_is_refused_by_the_bridge(
         self, grok, monkeypatch, tool
     ):

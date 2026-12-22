@@ -35,7 +35,9 @@ fix, live in [docs/releases](releases/).
 - **Only OpenAlgo's tools.** The SDK's built-in tools are off, and of its MCP
   tools only listing and calling OpenAlgo's are on; no Cursor settings are
   read, every other tool approval is refused, and the safety test fails on any
-  tool the model names beyond OpenAlgo's and those two. As with
+  tool the model names beyond OpenAlgo's and those two, except the SDK's MCP
+  sign-in tool listed under OpenAlgo's tools, which is always refused and
+  whose call is a breach. As with
   Antigravity, its chats get no order tools.
 - **Telemetry.** The SDK reports usage events to Cursor, Grok Build's
   provider, under your key (runs created and completed, timings, errors).
