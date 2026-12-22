@@ -16,7 +16,6 @@ import {
   getEngineSignIn,
   getEngines,
   refreshEngines,
-  setEngineEnabled,
   signOutEngine,
   startEngineSignIn,
   testEngine,
@@ -219,21 +218,24 @@ describe('engine routes', () => {
     ])
   })
 
-  it('reads an automatic re-test while it runs, and how the last one ended', async () => {
-    const { retesting: _retesting, last_retest: _last, ...older } = codexSnapshot()
+  it('reads a safety test while it runs, and how the last one ended', async () => {
+    const { retesting: _retesting, testing: _testing, last_test: _last, ...older } = codexSnapshot()
     const ended = {
       result: 'pass' as const,
       message: 'Claude Code 2.1.341 passed.',
       at: 1765000000,
+      automatic: true,
+      version: '2.1.341',
+      refused: true,
     }
     client.get.mockResolvedValue({
       data: {
         status: 'success',
         data: {
           engines: [
-            claudeSnapshot({ retesting: true, last_retest: ended }),
+            claudeSnapshot({ retesting: true, testing: true, last_test: ended }),
             older,
-            codexSnapshot({ kind: 'grok', last_retest: { ...ended, message: '   ' } }),
+            codexSnapshot({ kind: 'grok', last_test: { ...ended, message: '   ' } }),
           ],
         },
       },
@@ -241,7 +243,8 @@ describe('engine routes', () => {
 
     const read = await getEngines()
     expect(read.engines.map((engine) => engine.retesting)).toEqual([true, false, false])
-    expect(read.engines.map((engine) => engine.last_retest)).toEqual([ended, null, null])
+    expect(read.engines.map((engine) => engine.last_test)).toEqual([ended, null, null])
+    expect(read.engines.map((engine) => engine.testing)).toEqual([true, false, false])
   })
 
   it('runs the safety test and reads its result, sentence and snapshot', async () => {
@@ -288,21 +291,6 @@ describe('engine routes', () => {
     const read = await testEngine('claude_code')
     expect(read.result).toBe('inconclusive')
     expect(read.snapshot?.kind).toBe('claude_code')
-  })
-
-  it('turns an engine on for chats and keeps the server sentence', async () => {
-    client.put.mockResolvedValue({
-      data: {
-        status: 'success',
-        data: claudeSnapshot({ enabled: true }),
-        message: 'Claude Code is on for chats.',
-      },
-    })
-
-    const change = await setEngineEnabled('claude_code', true)
-    expect(client.put).toHaveBeenCalledWith('/agent/api/engines/claude_code', { enabled: true })
-    expect(change.data.enabled).toBe(true)
-    expect(change.message).toBe('Claude Code is on for chats.')
   })
 
   it('adds an engine model, its default or a listed one, and reads the new row', async () => {
