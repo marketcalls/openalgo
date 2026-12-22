@@ -380,8 +380,8 @@ LEVEL_LOWERED = (
 )
 UNSHOWN = (
     "{name} was not run: its {missing} cannot be shown whole (missing, too long, of the wrong "
-    "type, holding a character that reorders how it reads, writing out a credential, or a "
-    "routine this chat does not own), and Full access runs only what a card could show. "
+    "type, holding a character that reorders how it reads, or writing out a credential), "
+    "and Full access runs only what a card could show. "
     "Call it again with that fixed."
 )
 
@@ -425,8 +425,7 @@ def level_guard(
     SECURITY: the level is read again here, so a trader who lowered it while the
     bot worked is asked from the next save on: this one is refused, and the
     model is told to end its turn. A save runs only when its card could show it
-    whole, under the card a trader would have approved (``routines.approved_cards``),
-    and its decision is written to the audit trail as approved by the level.
+    whole, and its decision is written to the audit trail as approved by the level.
     """
     toolkit = next(
         (
@@ -449,7 +448,6 @@ def _run_by_level(
 ) -> Any:
     from services.agent.approval_views import VIEWS
     from services.agent.safety import audit
-    from services.agent.tools.routines import APPROVAL_VIEWS, approved_cards
 
     context = toolkit.context
     conversation_id = getattr(context, "conversation_id", None)
@@ -472,9 +470,6 @@ def _run_by_level(
         actor="level",
         note=APPROVED_BY_LEVEL,
     )
-    if name in APPROVAL_VIEWS:
-        with approved_cards([(name, shown)]):
-            return function_call(**arguments)
     return function_call(**arguments)
 
 
