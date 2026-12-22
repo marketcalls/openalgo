@@ -15,7 +15,9 @@ the engine server-side and is fully event-driven — there is NO polling:
 
 On breach the monitor fires a freeze-safe, whole-lot risk-reducing exit
 (blueprints.scalping._reducing_exit) sized to the CURRENT live position, then
-clears the SL only on a confirmed exit.
+clears the SL only when the broker accepted all of it. When only part went out,
+or its answer was lost, the SL stays with a record of what was sent, and a retry
+sends no more than is still open (services/scalping_exit_plan.py).
 
 FD / thread hygiene:
   * One shared WebSocket connection via the websocket_client singleton (subscribe
@@ -45,7 +47,15 @@ import atexit
 import threading
 import time
 
+from services.scalping_exit_plan import (
+    ExitPlan,
+    ExitRecord,
+    ExitResult,
+    plan_retry,
+    read_result,
+)
 from utils import real_threading as _real_threading
+from utils.httpx_client import watch_for_doubtful_writes
 from utils.logging import get_logger
 from utils.order_priority_limiter import order_read
 
@@ -54,7 +64,9 @@ logger = get_logger(__name__)
 MIN_TRAIL_PROFIT = 1.0  # don't trail until >= 1 in profit (matches the UI engine)
 PERSIST_THROTTLE_SEC = 1.5  # rate-limit trailing-SL writes (latest value, bounds restart staleness)
 EMIT_THROTTLE_SEC = 1.0  # debounce browser SL-update pushes
-EXIT_RETRY_COOLDOWN_SEC = 3.0  # throttle retries for a leg whose exit keeps failing
+EXIT_RETRY_COOLDOWN_SEC = 3.0  # first wait of a leg whose exit failed, doubled each time
+EXIT_RETRY_MAX_SEC = 15.0  # longest wait between two tries of the same exit
+POSITION_SETTLE_SEC = 15.0  # how long a position book may take to show a finished order
 SUBSCRIBE_MODE = "LTP"
 
 
@@ -140,6 +152,16 @@ def evaluate_trail(state: dict, ltp: float) -> dict:
     }
 
 
+def _leg(state: dict) -> dict[str, str]:
+    """The columns that name a stop's row."""
+    return {
+        "symbol": state["symbol"],
+        "exchange": state["exchange"],
+        "product": state["product"],
+        "mode": state.get("mode") or "analyze",
+    }
+
+
 class ScalpingRiskMonitor:
     """Singleton event-driven monitor for scalping SL / target / trailing stops."""
 
@@ -166,6 +188,10 @@ class ScalpingRiskMonitor:
         self._callbacks_registered = False
         self._exit_inflight: set[str] = set()
         self._last_exit_attempt: dict[str, float] = {}
+        self._failed_exits: dict[str, int] = {}  # slkey -> tries in a row that sent nothing
+        self._exit_records: dict[str, tuple[ExitRecord, bool]] = {}  # (record, stored)
+        self._finished_since: dict[str, tuple[int, float]] = {}  # slkey -> (open, when)
+        self._last_notice: dict[str, str] = {}
         self._last_persist: dict[str, float] = {}
         self._last_emit: dict[str, float] = {}
         # A stop cleared while sync() was reading the database must not be
@@ -293,6 +319,15 @@ class ScalpingRiskMonitor:
             self._states = {
                 _slkey(r["symbol"], r["exchange"], r["product"]): dict(r) for r in rows
             }
+            # A stop the trader removed takes its retry history with it.
+            for history in (
+                self._failed_exits,
+                self._finished_since,
+                self._last_notice,
+                self._exit_records,
+            ):
+                for key in history.keys() - self._states.keys() - self._exit_inflight:
+                    del history[key]
             wanted_syms = {_symkey(r["symbol"], r["exchange"]) for r in rows}
             to_remove = self._subscribed - wanted_syms
 
@@ -489,7 +524,10 @@ class ScalpingRiskMonitor:
                 return
             if key in self._exit_inflight:
                 return
-            if now - self._last_exit_attempt.get(key, 0.0) < EXIT_RETRY_COOLDOWN_SEC:
+            waited = now - self._last_exit_attempt.get(key, 0.0)
+            if waited > 2 * EXIT_RETRY_MAX_SEC:
+                self._failed_exits.pop(key, None)
+            if waited < self._retry_wait(key):
                 return
             self._last_exit_attempt[key] = now
             self._exit_inflight.add(key)
@@ -506,6 +544,7 @@ class ScalpingRiskMonitor:
         symbol = state["symbol"]
         exchange = state["exchange"]
         product = state["product"]
+        attempted = sent_something = False
         try:
             # Guard the detection->exit race: only act if the GLOBAL mode still matches
             # this SL's mode. Exit routing (place_order/positionbook) follows the live
@@ -529,28 +568,49 @@ class ScalpingRiskMonitor:
                     "Scalping auto-exit for %s: no auth (not logged in) — will retry", symbol
                 )
                 return
+            attempted = True
             exit_api_key, auth_token, broker = auth
+            mode = state.get("mode")
+            record = self._exit_record(key, state)
+            order_book = self._order_book(auth) if record else None
+            if record and order_book is None:
+                self._keep_stop(key, symbol, "Your order book could not be read.")
+                return
             net_qty = self._live_net_qty(symbol, exchange, product, exit_api_key, auth_token, broker)
             if net_qty is None:
-                logger.error(
-                    "Scalping auto-exit for %s: the position could not be read, will retry",
-                    symbol,
-                )
+                self._keep_stop(key, symbol, "Your position could not be read.")
                 return
-            mode = state.get("mode")
             if net_qty == 0:
                 self._clear_state(key, symbol, exchange, product, mode)
                 logger.info("Scalping SL for %s already flat — cleared", symbol)
                 return
 
             action = "SELL" if net_qty > 0 else "BUY"
-            qty = abs(net_qty)
+            open_qty = abs(net_qty)
+            plan = ExitPlan(open_qty)
+            if record and record.action == action:
+                plan = plan_retry(
+                    record, order_book, open_qty, self._position_is_current(key, open_qty)
+                )
+                self._note_finished(key, open_qty, plan.finished)
+            qty = plan.quantity
+            if qty == 0:
+                self._keep_stop(key, symbol, plan.reason)
+                return
             from blueprints.scalping import _reducing_exit
 
-            ok, resp, _code = _reducing_exit(
-                symbol, exchange, product, action, qty, auth_token, broker, exit_api_key
-            )
-            if ok:
+            with watch_for_doubtful_writes() as doubtful:
+                try:
+                    ok, resp, _code = _reducing_exit(
+                        symbol, exchange, product, action, qty, auth_token, broker, exit_api_key
+                    )
+                    result = read_result(resp, qty, len(doubtful))
+                except Exception:
+                    logger.exception("Scalping auto-exit for %s failed", symbol)
+                    ok, resp = False, {"message": "The exit order failed."}
+                    result = ExitResult(unanswered=qty if doubtful else 0)
+            sent_something = bool(result.orders)
+            if ok and qty + plan.working >= open_qty:
                 self._clear_state(key, symbol, exchange, product, mode)
                 logger.info(
                     "Scalping auto-exit (%s) %s %s %d @~%.2f",
@@ -561,16 +621,112 @@ class ScalpingRiskMonitor:
                     ltp,
                 )
             else:
-                msg = resp.get("message") if isinstance(resp, dict) else resp
-                logger.error(
-                    "Scalping auto-exit FAILED for %s — still OPEN, will retry: %s", symbol, msg
-                )
+                if not result.nothing_sent:
+                    record = plan.record or ExitRecord(action, open_qty)
+                    self._save_exit_record(key, state, record.with_result(result))
+                self._keep_stop(key, symbol, str(plan.reason if ok else resp.get("message", "")))
         except Exception as e:
             logger.exception("Scalping auto-exit error for %s: %s", symbol, e)
         finally:
             with self._lock:
                 self._exit_inflight.discard(key)
+                if attempted and key in self._states:
+                    self._last_exit_attempt[key] = time.monotonic()
+                    self._failed_exits[key] = (
+                        0 if sent_something else self._failed_exits.get(key, 0) + 1
+                    )
             self._remove_sessions()
+
+    def _retry_wait(self, key: str) -> float:
+        """Seconds between two tries of an exit. Called with the lock held."""
+        doublings = min(max(self._failed_exits.get(key, 0) - 1, 0), 10)
+        return min(EXIT_RETRY_COOLDOWN_SEC * 2**doublings, EXIT_RETRY_MAX_SEC)
+
+    def _keep_stop(self, key: str, symbol: str, reason: str) -> None:
+        """Log that an exit is not finished, and tell the trader once per reason."""
+        logger.error("Scalping auto-exit for %s not finished, stop kept: %s", symbol, reason)
+        with self._lock:
+            if self._last_notice.get(key) == reason:
+                return
+            self._last_notice[key] = reason
+        try:
+            from extensions import socketio
+
+            socketio.emit(
+                "order_notification",
+                {
+                    "symbol": symbol,
+                    "status": "error",
+                    "message": f"Stop exit not finished, the stop stays on. {reason}",
+                },
+            )
+        except Exception as e:
+            logger.debug("Stop exit notice emit failed: %s", e)
+
+    # ---------------------------------------------------------- unfinished exits
+    def _exit_record(self, key: str, state: dict) -> ExitRecord | None:
+        """What this stop's earlier exit sent, or None.
+
+        The database is asked first because deleting a stop deletes its record
+        there. A database that cannot answer must not keep a stop from firing,
+        so what this process remembers is used instead.
+        """
+        from database.scalping_db import get_exit_record
+
+        with self._lock:
+            remembered, is_stored = self._exit_records.get(key, (None, True))
+        if remembered is not None and not is_stored:
+            return None if remembered.expired else remembered
+        try:
+            stored = get_exit_record(**_leg(state))
+            record = ExitRecord.from_dict(stored) if stored else None
+        except Exception:
+            logger.exception("Scalping exit record for %s could not be read", state["symbol"])
+            record = remembered
+        return None if record is None or record.expired else record
+
+    def _save_exit_record(self, key: str, state: dict, record: ExitRecord) -> None:
+        from database.scalping_db import save_exit_record
+
+        try:
+            save_exit_record(**_leg(state), sent=record.to_dict())
+            is_stored = True
+        except Exception:
+            logger.exception("Scalping exit record for %s kept in memory only", state["symbol"])
+            is_stored = False
+        with self._lock:
+            self._exit_records[key] = (record, is_stored)
+            self._finished_since.pop(key, None)
+
+    def _order_book(self, auth: tuple) -> list[dict] | None:
+        """The order book rows, or None when it could not be read."""
+        from services.orderbook_service import get_orderbook
+
+        api_key, auth_token, broker = auth
+        with order_read():
+            ok, resp, _code = get_orderbook(api_key=api_key, auth_token=auth_token, broker=broker)
+        if not ok or not isinstance(resp, dict):
+            return None
+        return (resp.get("data") or {}).get("orders") or []
+
+    def _position_is_current(self, key: str, open_qty: int) -> bool:
+        """Whether every earlier order has been over, with the same quantity
+        open, for long enough that the position book is not just late."""
+        with self._lock:
+            seen = self._finished_since.get(key)
+        return (
+            seen is not None
+            and seen[0] == open_qty
+            and time.monotonic() - seen[1] >= POSITION_SETTLE_SEC
+        )
+
+    def _note_finished(self, key: str, open_qty: int, finished: bool) -> None:
+        with self._lock:
+            seen = self._finished_since.get(key)
+            if not finished:
+                self._finished_since.pop(key, None)
+            elif seen is None or seen[0] != open_qty:
+                self._finished_since[key] = (open_qty, time.monotonic())
 
     def _clear_state(
         self, key: str, symbol: str, exchange: str, product: str, mode: str | None = None
@@ -587,6 +743,10 @@ class ScalpingRiskMonitor:
             self._last_persist.pop(key, None)
             self._last_exit_attempt.pop(key, None)
             self._last_emit.pop(key, None)
+            self._failed_exits.pop(key, None)
+            self._exit_records.pop(key, None)
+            self._finished_since.pop(key, None)
+            self._last_notice.pop(key, None)
             # A sync reading the database right now may have read this row
             # before the delete above; tell it not to bring the stop back.
             self._clear_gen += 1

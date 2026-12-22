@@ -78,6 +78,37 @@ def watch_for_unanswered_writes():
         _watch.lost = previous
 
 
+#: Statuses a gateway answers when the broker behind it did not reply, so a
+#: write may have arrived. 520 and 524 are Cloudflare's.
+_GATEWAY_LOST_STATUSES = frozenset({502, 504, 520, 524})
+
+
+@contextmanager
+def watch_for_doubtful_writes() -> Iterator[list[str]]:
+    """Collect writes made in this thread that may or may not have arrived.
+
+    Wider than ``watch_for_unanswered_writes``: it also counts a gateway error,
+    and a watch opened inside this one does not hide a write from it. For a
+    caller that repeats an order by itself and must not place it twice.
+
+    Yields:
+        list[str]: "METHOD host" for each such write.
+    """
+    previous = getattr(_watch, "doubtful", None)
+    doubtful: list[str] = []
+    _watch.doubtful = doubtful
+    try:
+        yield doubtful
+    finally:
+        _watch.doubtful = previous
+
+
+def _note_doubtful_write(request: httpx.Request) -> None:
+    doubtful = getattr(_watch, "doubtful", None)
+    if doubtful is not None:
+        doubtful.append(f"{request.method} {request.url.host}")
+
+
 #: Phrases brokers put in the body when they refuse a token, matched in lower
 #: case. Many answer a dead token with HTTP 200 or 400 and one of these, as the
 #: plugins handle them: Noren "Session Expired :  Invalid Session Key", Dhan
@@ -197,6 +228,15 @@ def _note_refused_token(response: httpx.Response) -> None:
         refused.append(f"{response.request.url.host}: {reason}")
 
 
+def _note_gateway_loss(response: httpx.Response) -> None:
+    """Response hook: record a write a gateway could not get an answer to."""
+    if (
+        response.status_code in _GATEWAY_LOST_STATUSES
+        and response.request.method not in _READ_METHODS
+    ):
+        _note_doubtful_write(response.request)
+
+
 def request_may_have_been_sent(error: httpx.TransportError) -> bool:
     """Whether a failed write may have reached its remote endpoint."""
     return not isinstance(error, _NOT_SENT_ERRORS)
@@ -227,6 +267,7 @@ class _BrokerTransport(httpx.HTTPTransport):
         lost = getattr(_watch, "lost", None)
         if lost is not None:
             lost.append(f"{request.method} {request.url.host}")
+        _note_doubtful_write(request)
 
 
 class _BrokerClient(httpx.Client):
@@ -477,7 +518,7 @@ def _create_http_client() -> httpx.Client:
             # Add event hooks for latency tracking
             event_hooks={
                 "request": [log_request],
-                "response": [log_response, _note_refused_token],
+                "response": [log_response, _note_refused_token, _note_gateway_loss],
             },
         )
 
