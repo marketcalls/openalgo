@@ -27,7 +27,6 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.auth_db import get_auth_token_broker
 from database.sandbox_db import (
-    SandboxHoldings,
     SandboxOrders,
     SandboxPositions,
     SandboxTrades,
@@ -35,17 +34,25 @@ from database.sandbox_db import (
 )
 from database.token_db import get_symbol_info
 from sandbox.charges import CHARGE_COLUMNS, NO_CHARGES
-from sandbox.fund_manager import FundManager, reconcile_margin, validate_margin_consistency
+from sandbox.fund_manager import (
+    FUNDS_BUSY_MESSAGE,
+    FundManager,
+    reconcile_margin,
+    validate_margin_consistency,
+)
+from sandbox.resting_orders import (
+    PENDING_ORDER_STATUSES,
+    awaits_trigger,
+    opening_quantity,
+    position_quantity,
+    required_margin,
+    reserved_margin,
+    to_paisa,
+)
 from services.quotes_service import get_multiquotes, get_quotes
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
-
-#: Order statuses in which an order still rests and can be filled, cancelled
-#: or modified. Every transition out of them is a conditional UPDATE on this
-#: set, so exactly one of a fill, a cancel and a trigger release wins an order.
-PENDING_ORDER_STATUSES = ("open", "trigger pending")
-
 
 def claim_order_fill(order, execution_price, now):
     """Mark an order complete if, and only if, it is still pending.
@@ -510,7 +517,7 @@ class ExecutionEngine:
             # not the regular book) only ever get a trigger check here - never
             # the full open-order price-type logic below, which assumes an
             # order that is already live in the regular book.
-            if order.order_status == "trigger pending":
+            if awaits_trigger(order):
                 self._process_trigger_pending_order(order, ltp)
                 return
 
@@ -535,13 +542,9 @@ class ExecutionEngine:
                 # In real exchanges, limit orders sit on the book at the limit price
                 # and fill at that price when the market crosses through
                 #
-                # An SL order only ever reaches "open" AFTER its trigger has fired:
-                # place_order starts an untriggered SL as "trigger pending", and
-                # _process_trigger_pending_order is the only other writer of "open".
-                # Once released from the Stop-Loss book it IS a plain limit order, so
-                # it must not be re-tested against its trigger -- doing so strands it
-                # whenever the price retreats back past the trigger without ever
-                # printing inside the trigger..limit band.
+                # An SL order past awaits_trigger is one of these: its trigger
+                # was touched, and what the price does to the trigger after
+                # that no longer matters.
                 if order.action == "BUY" and ltp <= order.price:
                     should_execute = True
                     execution_price = order.price  # Fill at limit price
@@ -550,12 +553,15 @@ class ExecutionEngine:
                     execution_price = order.price  # Fill at limit price
 
             elif order.price_type == "SL-M":
-                # Stop Loss Market order. Same invariant as SL above: reaching "open"
-                # means the trigger already fired (normally SL-M goes straight to
-                # "complete", but the stale-quote guard can defer that fill), so it is
-                # now an unconditional market order.
-                should_execute = True
-                execution_price = ltp
+                # Stop Loss Market order
+                # BUY: Execute at market when LTP >= trigger price
+                # SELL: Execute at market when LTP <= trigger price
+                if order.action == "BUY" and ltp >= order.trigger_price:
+                    should_execute = True
+                    execution_price = ltp
+                elif order.action == "SELL" and ltp <= order.trigger_price:
+                    should_execute = True
+                    execution_price = ltp
 
             # Execute the order if conditions are met
             if should_execute:
@@ -582,6 +588,7 @@ class ExecutionEngine:
         is itself the record that the trigger has fired.
         """
         try:
+            evaluated_terms = _order_terms(order)
             trigger_met = False
             if order.action == "BUY" and ltp >= order.trigger_price:
                 trigger_met = True
@@ -617,14 +624,14 @@ class ExecutionEngine:
                 f"(trigger={order.trigger_price}) but limit {order.price} not yet "
                 f"satisfiable - now resting open in the regular book"
             )
-            # Only from "trigger pending": written from a stale copy, this used
-            # to put back "open" on an order another thread had just filled or
-            # cancelled.
+            # Only from the status it was evaluated in: written from a stale
+            # copy, this used to put back "open" on an order another thread
+            # had just filled or cancelled.
             released = db_session.execute(
                 update(SandboxOrders)
                 .where(
                     SandboxOrders.id == order.id,
-                    SandboxOrders.order_status == "trigger pending",
+                    SandboxOrders.order_status == order.order_status,
                 )
                 .values(
                     order_status="open",
@@ -636,6 +643,19 @@ class ExecutionEngine:
                 db_session.rollback()
                 logger.info(
                     f"SL order {order.orderid} left the Stop-Loss book elsewhere; not reopening it"
+                )
+                return
+
+            # The update holds the write lock, so this is the row as it will be
+            # committed. Nothing checks the trigger again once the order is
+            # open, so a trigger moved since it was compared must not be
+            # recorded as touched.
+            db_session.refresh(order)
+            if _order_terms(order) != evaluated_terms:
+                db_session.rollback()
+                logger.info(
+                    f"SL order {order.orderid} was modified while its trigger was being "
+                    "checked; re-evaluating on the next price"
                 )
                 return
             db_session.commit()
@@ -651,6 +671,11 @@ class ExecutionEngine:
         The fill is claimed on the order row first (see claim_order_fill), so an
         order another thread has already filled, or a user has cancelled, is
         left alone instead of being filled a second time.
+
+        The order, its trade, the position and the funds land in one commit.
+        Committed apart, there was a moment when the order no longer held its
+        margin and the position did not hold it yet, and a reconciliation
+        landing there gave it back.
         """
         fill_committed = False
         try:
@@ -661,72 +686,20 @@ class ExecutionEngine:
             # Generate trade ID
             tradeid = self._generate_trade_id()
 
-            evaluated_terms = _order_terms(order)
-            if not claim_order_fill(
-                order, execution_price, datetime.now(pytz.timezone("Asia/Kolkata"))
-            ):
-                db_session.rollback()
-                logger.info(
-                    f"Order {order.orderid} is no longer open (filled or cancelled "
-                    "elsewhere); not filling it again"
-                )
-                return
+            # Taken before the claim, so a thread never waits for this lock
+            # while it holds the database's write lock.
+            with self._position_lock:
+                charges = self._stage_fill(order, execution_price, tradeid)
+                if charges is None:
+                    db_session.rollback()
+                    return
+                db_session.commit()
+                fill_committed = True
+                feed_change = self._position_feed_change(order)
+                self._reconcile_after_fill(order)
 
-            # The claim holds the write lock, so this is the row as it will be
-            # committed. A modify that landed after the fill was decided would
-            # otherwise fill new terms at a price chosen for the old ones:
-            # undo the claim and let the next tick decide again.
-            db_session.refresh(order)
-            if _order_terms(order) != evaluated_terms:
-                db_session.rollback()
-                logger.info(
-                    f"Order {order.orderid} was modified while its fill was being "
-                    "decided; re-evaluating on the next price"
-                )
-                return
-
-            # Brokerage and statutory charges for this fill, under the plan
-            # saved on /sandbox/commissions.
-            charges = self._charges_for_fill(order, execution_price)
-
-            # Create trade record
-            trade = SandboxTrades(
-                tradeid=tradeid,
-                orderid=order.orderid,
-                user_id=order.user_id,
-                symbol=order.symbol,
-                exchange=order.exchange,
-                action=order.action,
-                quantity=order.quantity,
-                price=execution_price,
-                product=order.product,
-                strategy=order.strategy,
-                trade_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
-                **charges.as_columns(),
-            )
-
-            db_session.add(trade)
-
-            # The charge leaves the balance in the commit that records it on
-            # the trade. The claim above already holds the write transaction,
-            # so nothing can change the funds row between this read and the
-            # commit. If the balance cannot be debited the trade must not
-            # claim a charge nobody paid, so it is recorded as uncharged.
-            if charges.total > 0:
-                debited, reason = FundManager(order.user_id).stage_charges(
-                    charges.total, f"Order {order.orderid}: {order.symbol}", log=False
-                )
-                if not debited:
-                    for column in CHARGE_COLUMNS:
-                        setattr(trade, column, Decimal("0.00"))
-                    logger.warning(
-                        f"Order {order.orderid} filled without charges: {reason}. "
-                        f"The ₹{charges.total} it would have paid was not taken from the balance."
-                    )
-                    charges = NO_CHARGES
-
-            db_session.commit()
-            fill_committed = True
+            if feed_change is not None:
+                self._apply_position_feed_change(order, *feed_change)
 
             if charges.total > 0:
                 logger.info(
@@ -734,9 +707,6 @@ class ExecutionEngine:
                     f"(brokerage ₹{charges.brokerage}, statutory "
                     f"₹{charges.total - charges.brokerage})"
                 )
-
-            # Update position
-            self._update_position(order, execution_price)
 
             logger.info(f"Order {order.orderid} executed successfully. Trade ID: {tradeid}")
 
@@ -761,42 +731,121 @@ class ExecutionEngine:
 
         except Exception as e:
             db_session.rollback()
+            if fill_committed:
+                logger.exception(f"Order {order.orderid} filled, but announcing it failed: {e}")
+                return
             logger.exception(f"Error executing order {order.orderid}: {e}")
+            self._reject_unfilled_order(order, f"Execution error: {str(e)}")
 
-            # Mark order as rejected
-            rejection_reason = f"Execution error: {str(e)}"
-            try:
-                if fill_committed:
-                    # This call owns the row: it committed the fill itself.
-                    order.order_status = "rejected"
-                    order.rejection_reason = rejection_reason
-                    order.update_timestamp = datetime.now(pytz.timezone("Asia/Kolkata"))
-                    db_session.commit()
-                else:
-                    # Only while still pending: another thread may have filled
-                    # or cancelled it, and that outcome must stand.
-                    rejected = db_session.execute(
-                        update(SandboxOrders)
-                        .where(
-                            SandboxOrders.id == order.id,
-                            SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES),
-                        )
-                        .values(
-                            order_status="rejected",
-                            rejection_reason=rejection_reason,
-                            update_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
-                        ),
-                        execution_options={"synchronize_session": False},
-                    )
-                    db_session.commit()
-                    if rejected.rowcount != 1:
-                        return
-            except Exception:
-                db_session.rollback()
+    def _stage_fill(self, order, execution_price, tradeid):
+        """Claim the order and stage its trade, charges, position and margin.
 
-            self._publish_order_update_event(
-                order, order_status="rejected", rejection_reason=rejection_reason
+        Nothing is committed. The caller holds the position lock.
+
+        Returns:
+            The charges the fill pays, or None when the order is no longer the
+            one the fill was decided for and the caller must roll back.
+        """
+        evaluated_terms = _order_terms(order)
+        if not claim_order_fill(
+            order, execution_price, datetime.now(pytz.timezone("Asia/Kolkata"))
+        ):
+            logger.info(
+                f"Order {order.orderid} is no longer open (filled or cancelled "
+                "elsewhere); not filling it again"
             )
+            return None
+
+        # The claim holds the write lock, so this is the row as it will be
+        # committed. A modify that landed after the fill was decided would
+        # otherwise fill new terms at a price chosen for the old ones:
+        # undo the claim and let the next tick decide again.
+        db_session.refresh(order)
+        if _order_terms(order) != evaluated_terms:
+            logger.info(
+                f"Order {order.orderid} was modified while its fill was being "
+                "decided; re-evaluating on the next price"
+            )
+            return None
+
+        # Brokerage and statutory charges for this fill, under the plan
+        # saved on /sandbox/commissions.
+        charges = self._charges_for_fill(order, execution_price)
+
+        # Create trade record
+        trade = SandboxTrades(
+            tradeid=tradeid,
+            orderid=order.orderid,
+            user_id=order.user_id,
+            symbol=order.symbol,
+            exchange=order.exchange,
+            action=order.action,
+            quantity=order.quantity,
+            price=execution_price,
+            product=order.product,
+            strategy=order.strategy,
+            trade_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
+            **charges.as_columns(),
+        )
+
+        db_session.add(trade)
+
+        # The charge leaves the balance in the commit that records it on
+        # the trade. The claim above already holds the write transaction,
+        # so nothing can change the funds row between this read and the
+        # commit. If the balance cannot be debited the trade must not
+        # claim a charge nobody paid, so it is recorded as uncharged.
+        if charges.total > 0:
+            debited, reason = FundManager(order.user_id).stage_charges(
+                charges.total, f"Order {order.orderid}: {order.symbol}", log=False
+            )
+            if not debited:
+                for column in CHARGE_COLUMNS:
+                    setattr(trade, column, Decimal("0.00"))
+                logger.warning(
+                    f"Order {order.orderid} filled without charges: {reason}. "
+                    f"The ₹{charges.total} it would have paid was not taken from the balance."
+                )
+                charges = NO_CHARGES
+
+        self._stage_position(order, execution_price)
+        return charges
+
+    def _reject_unfilled_order(self, order, rejection_reason):
+        """Reject an order whose fill was rolled back, and give its margin back.
+
+        Only while it is still pending: another thread may have filled or
+        cancelled it, and that outcome must stand.
+        """
+        try:
+            funds = FundManager(order.user_id)
+            reserved = reserved_margin(funds, order, position_quantity(order))
+            rejected = db_session.execute(
+                update(SandboxOrders)
+                .where(
+                    SandboxOrders.id == order.id,
+                    SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES),
+                )
+                .values(
+                    order_status="rejected",
+                    rejection_reason=rejection_reason,
+                    update_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
+                ),
+                execution_options={"synchronize_session": False},
+            )
+            if rejected.rowcount != 1:
+                db_session.rollback()
+                return
+            if reserved > 0:
+                funds.stage_release_margin(reserved, 0, f"Order rejected: {order.orderid}")
+            db_session.commit()
+        except Exception as e:
+            db_session.rollback()
+            logger.exception(f"Error rejecting order {order.orderid}: {e}")
+
+        self._publish_order_update_event(
+            order, order_status="rejected", rejection_reason=rejection_reason
+        )
 
     @staticmethod
     def _charges_for_fill(order, execution_price):
@@ -855,321 +904,172 @@ class ExecutionEngine:
             logger.debug(f"Failed to publish OrderUpdateEvent for {order.orderid}: {pub_err}")
 
     def _update_position(self, order, execution_price):
-        """
-        Update or create position after trade execution
-        Handle netting for opposite positions
-
-        Note: Margin was already blocked when order was placed (for pending orders like LIMIT/SL/SL-M)
-        or during immediate execution (for MARKET orders). We only need to release margin when
-        positions are closed/reduced.
-        """
-        # Serialize the position RMW (issue #1808). Without this lock two
-        # concurrent same-symbol fills can both read the same old_quantity,
-        # each compute old + its own delta, and last-write-wins -- silently
-        # losing one increment. The lock is released even when the function
-        # raises or rolls back its transaction.
+        """Book one filled order into its position and funds, and commit."""
         feed_change = None
-        self._position_lock.acquire()
-        try:
-            fund_manager = FundManager(order.user_id)
+        with self._position_lock:
+            try:
+                self._stage_position(order, execution_price)
+                db_session.commit()
+                feed_change = self._position_feed_change(order)
+                self._reconcile_after_fill(order)
+            except Exception as e:
+                db_session.rollback()
+                logger.exception(f"Error updating position for order {order.orderid}: {e}")
+                raise
+        if feed_change is not None:
+            self._apply_position_feed_change(order, *feed_change)
 
-            # A CNC SELL takes the same route as every other fill: it nets
-            # against any open position and, beyond that, leaves a negative CNC
-            # carry-forward position. T+1 settlement then reduces the holding and
-            # credits the proceeds (holdings_manager.process_t1_settlement, which
-            # already handles negative positions).
-            #
-            # It deliberately does NOT reduce the holding at fill time. Real
-            # delivery selling settles on T+1, and the buy side already behaves
-            # that way. Reducing instantly made the two halves of one product
-            # disagree.
-            #
-            # Issue #1640 was the opposite failure: a short was opened for shares
-            # the user owned AND the holding was left untouched, so nothing could
-            # square it off. What makes the negative position safe now is that
-            # settlement nets it against the holding, and order validation counts
-            # the signed position so the same shares cannot be sold twice.
-            effective_qty = order.quantity
+    def _stage_position(self, order, execution_price):
+        """Net a fill into its position and settle its margin, WITHOUT committing.
 
-            # Check if position exists
-            position = SandboxPositions.query.filter_by(
+        The caller holds the position lock (issue #1808): without it two
+        concurrent same-symbol fills can both read the same quantity, and the
+        second write loses the first one's increment.
+
+        The order gives up what it reserved and the position takes the margin
+        of the quantity the fill opens now. The two differ when the position
+        changed while the order rested: placement reserved for the part that
+        opened exposure then.
+
+        A CNC SELL takes the same route as every other fill: it nets against
+        any open position and, beyond that, leaves a negative CNC carry-forward
+        position, which holds no margin. T+1 settlement then reduces the holding
+        and credits the proceeds (holdings_manager.process_t1_settlement). It
+        deliberately does NOT reduce the holding at fill time: real delivery
+        selling settles on T+1, and the buy side already behaves that way.
+        """
+        # populate_existing: a copy this session loaded before the lock could
+        # carry a quantity another fill has since changed.
+        position = (
+            SandboxPositions.query.filter_by(
                 user_id=order.user_id,
                 symbol=order.symbol,
                 exchange=order.exchange,
                 product=order.product,
-            ).first()
+            )
+            .populate_existing()
+            .first()
+        )
+        old_quantity = position.quantity if position else 0
+        opening = opening_quantity(old_quantity, order.action, order.quantity)
+        closing = order.quantity - opening
+        final_quantity = old_quantity + (
+            order.quantity if order.action == "BUY" else -order.quantity
+        )
 
-            if not position:
-                # Create new position
-                # Store the exact margin that was blocked at order placement time
-                order_margin = (
-                    order.margin_blocked
-                    if hasattr(order, "margin_blocked") and order.margin_blocked
-                    else Decimal("0.00")
-                )
-                position = SandboxPositions(
-                    user_id=order.user_id,
-                    symbol=order.symbol,
-                    exchange=order.exchange,
-                    product=order.product,
-                    quantity=effective_qty if order.action == "BUY" else -effective_qty,
-                    average_price=execution_price,
-                    ltp=execution_price,
-                    pnl=Decimal("0.00"),
-                    pnl_percent=Decimal("0.00"),
-                    accumulated_realized_pnl=Decimal("0.00"),
-                    margin_blocked=order_margin,  # Store exact margin from order
-                    created_at=datetime.now(pytz.timezone("Asia/Kolkata")),
-                )
-                db_session.add(position)
-                logger.info(
-                    f"Created new position: {order.symbol} {order.action} {order.quantity} (margin blocked: ₹{order_margin})"
-                )
+        position_margin = Decimal("0.00")
+        released = Decimal("0.00")
+        realized_pnl = Decimal("0.00")
+        if old_quantity != 0:
+            position_margin = position.margin_blocked or Decimal("0.00")
+        if closing > 0:
+            released = to_paisa(position_margin * closing / abs(old_quantity))
+            realized_pnl = self._calculate_realized_pnl(
+                old_quantity,
+                position.average_price,
+                closing,
+                execution_price,
+                contract_value=self._contract_value(order),
+            )
 
-            else:
-                # Update existing position (netting logic)
-                old_quantity = position.quantity
-                new_quantity = effective_qty if order.action == "BUY" else -effective_qty
-                final_quantity = old_quantity + new_quantity
+        opened_margin = self._settle_fill_margin(order, old_quantity, released, realized_pnl)
 
-                # Special case: Reopening a closed position (old_quantity = 0)
-                if old_quantity == 0:
-                    # Keep accumulated realized P&L from previous trades, start fresh unrealized P&L
-                    position.quantity = new_quantity
-                    position.average_price = execution_price
-                    position.ltp = execution_price
-                    position.pnl = Decimal("0.00")  # Reset current P&L (will be updated by MTM)
-                    position.pnl_percent = Decimal("0.00")
-                    # accumulated_realized_pnl stays as is from previous closed trades
-                    # today_realized_pnl: Keep current value (already reset at session boundary)
-                    # Store the exact margin that was blocked at order placement time
-                    order_margin = (
-                        order.margin_blocked
-                        if hasattr(order, "margin_blocked") and order.margin_blocked
-                        else Decimal("0.00")
-                    )
-                    position.margin_blocked = order_margin
-                    logger.info(
-                        f"Reopened position: {order.symbol} {order.action} {order.quantity} (accumulated realized P&L: ₹{position.accumulated_realized_pnl}) (margin blocked: ₹{order_margin})"
-                    )
+        if position is None:
+            position = SandboxPositions(
+                user_id=order.user_id,
+                symbol=order.symbol,
+                exchange=order.exchange,
+                product=order.product,
+                pnl=Decimal("0.00"),
+                pnl_percent=Decimal("0.00"),
+                accumulated_realized_pnl=Decimal("0.00"),
+                created_at=datetime.now(pytz.timezone("Asia/Kolkata")),
+            )
+            db_session.add(position)
 
-                elif final_quantity == 0:
-                    # Position closed completely
-                    # Calculate realized P&L
-                    _sym_cv_info = get_symbol_info(order.symbol, order.exchange)
-                    _cv = (
-                        float(_sym_cv_info.contract_value)
-                        if _sym_cv_info and _sym_cv_info.contract_value
-                        else 1.0
-                    )
-                    realized_pnl = self._calculate_realized_pnl(
-                        old_quantity,
-                        position.average_price,
-                        abs(new_quantity),
-                        execution_price,
-                        contract_value=_cv,
-                    )
+        if closing > 0:
+            # All-time for this position, and today's, which resets at the
+            # session boundary.
+            position.accumulated_realized_pnl = (
+                position.accumulated_realized_pnl or Decimal("0.00")
+            ) + realized_pnl
+            position.today_realized_pnl = (
+                position.today_realized_pnl or Decimal("0.00")
+            ) + realized_pnl
 
-                    # Release the EXACT margin that was stored in the position
-                    # This prevents over-release when execution price differs from order placement price
-                    margin_to_release = (
-                        position.margin_blocked
-                        if hasattr(position, "margin_blocked") and position.margin_blocked
-                        else Decimal("0.00")
-                    )
+        if old_quantity == 0:
+            position.average_price = execution_price
+            position.pnl = Decimal("0.00")
+            position.pnl_percent = Decimal("0.00")
+        elif final_quantity == 0:
+            # The row stays at zero to show the position was closed, with
+            # today's realized P&L.
+            position.pnl = position.today_realized_pnl
+            position.pnl_percent = Decimal("0.00")
+        elif closing == 0:
+            total_value = (abs(old_quantity) * position.average_price) + (
+                order.quantity * execution_price
+            )
+            position.average_price = total_value / abs(final_quantity)
+        elif opening > 0:
+            position.average_price = execution_price
 
-                    if margin_to_release > 0:
-                        fund_manager.release_margin(
-                            margin_to_release, realized_pnl, f"Position closed: {order.symbol}"
-                        )
-                        logger.info(
-                            f"Released exact margin ₹{margin_to_release} for closed position (from position.margin_blocked)"
-                        )
+        position.quantity = final_quantity
+        position.margin_blocked = position_margin - released + opened_margin
+        position.ltp = execution_price
 
-                    # Keep position with 0 quantity to show it was closed
-                    # Add realized P&L to accumulated realized P&L (all-time)
-                    position.accumulated_realized_pnl += realized_pnl
-                    # Add realized P&L to today's realized P&L (resets daily at session boundary)
-                    position.today_realized_pnl = (
-                        position.today_realized_pnl or Decimal("0.00")
-                    ) + realized_pnl
+        logger.info(
+            f"Position {order.symbol}: {old_quantity} to {final_quantity} "
+            f"(margin blocked: ₹{position.margin_blocked}, realized P&L: ₹{realized_pnl})"
+        )
 
-                    position.quantity = 0
-                    position.margin_blocked = Decimal(
-                        "0.00"
-                    )  # Reset margin to 0 when position fully closed
-                    position.ltp = execution_price
-                    position.pnl = (
-                        position.today_realized_pnl
-                    )  # Display today's realized P&L for closed positions
-                    position.pnl_percent = Decimal("0.00")
-                    logger.info(
-                        f"Position closed: {order.symbol}, Realized P&L: ₹{realized_pnl}, Today's Realized P&L: ₹{position.today_realized_pnl}"
-                    )
+    @staticmethod
+    def _settle_fill_margin(order, old_quantity, released, realized_pnl):
+        """Stage a fill's funds change and return the margin its position now holds for it."""
+        funds = FundManager(order.user_id)
+        reserved = reserved_margin(funds, order, old_quantity)
+        opened_margin = required_margin(funds, order, old_quantity)
+        if opened_margin is None:
+            logger.warning(
+                f"Could not work out the margin of order {order.orderid}; its position "
+                f"holds the ₹{reserved} the order reserved"
+            )
+            opened_margin = reserved
 
-                elif (old_quantity > 0 and final_quantity > old_quantity) or (
-                    old_quantity < 0 and final_quantity < old_quantity
-                ):
-                    # Adding to existing position (same direction, position size increasing)
-                    # Calculate new average price
-                    total_value = (abs(old_quantity) * position.average_price) + (
-                        abs(new_quantity) * execution_price
-                    )
-                    total_quantity = abs(old_quantity) + abs(new_quantity)
-                    new_average_price = total_value / total_quantity
+        ok, reason = funds.stage_fill_margin(
+            released + reserved, opened_margin, realized_pnl, f"Fill: {order.symbol}"
+        )
+        if not ok:
+            if reason == FUNDS_BUSY_MESSAGE:
+                raise RuntimeError(reason)
+            logger.warning(f"No funds changed for order {order.orderid}: {reason}")
+            return reserved
+        return opened_margin
 
-                    position.quantity = final_quantity
-                    position.average_price = new_average_price
-                    position.ltp = execution_price
+    @staticmethod
+    def _contract_value(order):
+        """The P&L multiplier of an order's instrument, 1 where it has none."""
+        info = get_symbol_info(order.symbol, order.exchange)
+        return float(info.contract_value) if info and info.contract_value else 1.0
 
-                    # Accumulate margin - add the margin blocked for this order to existing position margin
-                    order_margin = (
-                        order.margin_blocked
-                        if hasattr(order, "margin_blocked") and order.margin_blocked
-                        else Decimal("0.00")
-                    )
-                    position.margin_blocked = (
-                        position.margin_blocked
-                        if hasattr(position, "margin_blocked") and position.margin_blocked
-                        else Decimal("0.00")
-                    ) + order_margin
-                    logger.info(
-                        f"Added to position: {order.symbol}, New qty: {final_quantity}, Avg: {new_average_price} (total margin blocked: ₹{position.margin_blocked})"
-                    )
-
-                else:
-                    # Reducing position (opposite direction) or position reversal
-                    reduced_quantity = min(abs(old_quantity), abs(new_quantity))
-
-                    # Calculate realized P&L for reduced portion
-                    _sym_cv_info = get_symbol_info(order.symbol, order.exchange)
-                    _cv = (
-                        float(_sym_cv_info.contract_value)
-                        if _sym_cv_info and _sym_cv_info.contract_value
-                        else 1.0
-                    )
-                    realized_pnl = self._calculate_realized_pnl(
-                        old_quantity,
-                        position.average_price,
-                        reduced_quantity,
-                        execution_price,
-                        contract_value=_cv,
-                    )
-
-                    # Add realized P&L to accumulated realized P&L (all-time)
-                    # This tracks all partial closes
-                    position.accumulated_realized_pnl = (
-                        position.accumulated_realized_pnl or Decimal("0.00")
-                    ) + realized_pnl
-                    # Add realized P&L to today's realized P&L (resets daily at session boundary)
-                    position.today_realized_pnl = (
-                        position.today_realized_pnl or Decimal("0.00")
-                    ) + realized_pnl
-
-                    # Release margin PROPORTIONALLY for reduced quantity
-                    # Use exact margin stored in position, release proportionally
-                    current_margin = (
-                        position.margin_blocked
-                        if hasattr(position, "margin_blocked") and position.margin_blocked
-                        else Decimal("0.00")
-                    )
-
-                    if abs(old_quantity) > 0:
-                        # Calculate proportion of position being reduced
-                        reduction_proportion = Decimal(str(reduced_quantity)) / Decimal(
-                            str(abs(old_quantity))
-                        )
-                        margin_to_release = current_margin * reduction_proportion
-                    else:
-                        margin_to_release = Decimal("0.00")
-
-                    if margin_to_release > 0:
-                        fund_manager.release_margin(
-                            margin_to_release, realized_pnl, f"Position reduced: {order.symbol}"
-                        )
-                        logger.info(
-                            f"Released proportional margin ₹{margin_to_release} for reduced position ({reduction_proportion * 100:.1f}% of ₹{current_margin})"
-                        )
-
-                    # Update remaining margin after proportional release
-                    remaining_margin = current_margin - margin_to_release
-
-                    # If position reversed, set margin for new reversed position
-                    if abs(new_quantity) > abs(old_quantity):
-                        # Position reversed - remaining quantity creates opposite position
-                        remaining_quantity = abs(new_quantity) - abs(old_quantity)
-                        position.quantity = (
-                            remaining_quantity if order.action == "BUY" else -remaining_quantity
-                        )
-                        position.average_price = execution_price
-
-                        # For reversed position, the new margin comes from the excess quantity in the order
-                        # The old position's margin was fully released, new position gets fresh margin
-                        # Note: order.margin_blocked contains margin for the FULL order quantity
-                        # We need to calculate what portion corresponds to the excess quantity
-                        if abs(new_quantity) > 0:
-                            excess_proportion = Decimal(str(remaining_quantity)) / Decimal(
-                                str(abs(new_quantity))
-                            )
-                            order_margin = (
-                                order.margin_blocked
-                                if hasattr(order, "margin_blocked") and order.margin_blocked
-                                else Decimal("0.00")
-                            )
-                            new_position_margin = order_margin * excess_proportion
-                            position.margin_blocked = new_position_margin
-                            logger.info(
-                                f"Position reversed: {order.symbol}, New qty: {position.quantity} (new margin: ₹{new_position_margin})"
-                            )
-                        else:
-                            position.margin_blocked = Decimal("0.00")
-                    else:
-                        # Position reduced but not reversed - keep remaining margin
-                        position.quantity = final_quantity
-                        position.margin_blocked = remaining_margin
-                        logger.info(
-                            f"Position reduced: {order.symbol}, New qty: {final_quantity}, Remaining margin: ₹{remaining_margin}"
-                        )
-
-                    position.ltp = execution_price
-                    logger.info(
-                        f"Partial close: {order.symbol}, New qty: {final_quantity}, Realized P&L: ₹{realized_pnl}"
-                    )
-
-            db_session.commit()
-
-            # Event-driven MTM: keep the WS engine's position-feed refs in
-            # sync with the position book. After any fill, either the symbol
-            # has open quantity (subscribe so MarketDataService stays warm and
-            # the MTM loop reads ticks instead of REST) or it just went flat
-            # (release the subscription). Never allowed to break a fill.
-            # Decided here, sent after the lock is released: a subscribe can
-            # wait many seconds on the feed, and every other sandbox fill in
-            # the process would wait behind it.
-            feed_change = self._position_feed_change(order)
-
-            # Validate margin consistency after position update
-            is_consistent, discrepancy = validate_margin_consistency(order.user_id)
-            if not is_consistent:
-                logger.warning(
-                    f"Margin inconsistency detected after position update for {order.symbol}: "
-                    f"discrepancy={discrepancy}. Auto-reconciling..."
-                )
-                # Auto-reconcile to prevent margin leaks
-                reconcile_margin(order.user_id, auto_fix=True)
-
-        except Exception as e:
-            db_session.rollback()
-            logger.exception(f"Error updating position for order {order.orderid}: {e}")
-            raise
-        finally:
-            self._position_lock.release()
-            if feed_change is not None:
-                self._apply_position_feed_change(order, *feed_change)
+    @staticmethod
+    def _reconcile_after_fill(order):
+        """Release margin a committed fill left behind, if it left any."""
+        is_consistent, discrepancy = validate_margin_consistency(order.user_id)
+        if not is_consistent:
+            logger.warning(
+                f"Margin inconsistency detected after position update for {order.symbol}: "
+                f"discrepancy={discrepancy}. Auto-reconciling..."
+            )
+            reconcile_margin(order.user_id, auto_fix=True)
 
     @staticmethod
     def _position_feed_change(order):
         """Work out, from the committed book, which feed notice this fill needs.
+
+        Decided under the position lock and sent after it is released: a
+        subscribe can wait many seconds on the feed, and every other sandbox
+        fill in the process would wait behind it.
 
         Returns:
             ``(engine, has_open)`` when a running websocket engine exists, else

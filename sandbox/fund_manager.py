@@ -33,41 +33,16 @@ from sqlalchemy import Float, inspect, select, type_coerce, update
 from database.sandbox_db import (
     SandboxFunds,
     SandboxHoldings,
-    SandboxOrders,
     SandboxPositions,
     db_session,
     get_config,
 )
 from database.token_db import get_symbol_info
+from sandbox.resting_orders import to_paisa, total_reserved_margin
 from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
 
 logger = get_logger(__name__)
-
-
-def _resting_order_margin(user_id, populate=False):
-    """Margin still held by orders that rest unfilled.
-
-    The order manager blocks margin when an order is placed and moves it to
-    the position only as the order fills, so the unfilled share of a resting
-    order is a legitimate reservation, not a leak. Counted pro rata to the
-    unfilled quantity, since a fill has already moved its share.
-    """
-    query = SandboxOrders.query.filter(
-        SandboxOrders.user_id == user_id,
-        SandboxOrders.order_status.in_(("open", "trigger pending")),
-    )
-    if populate:
-        query = query.populate_existing()
-    total = Decimal("0")
-    for order in query.all():
-        blocked = Decimal(str(order.margin_blocked or 0))
-        quantity = Decimal(str(order.quantity or 0))
-        pending = order.pending_quantity if order.pending_quantity is not None else order.quantity
-        pending = Decimal(str(pending or 0))
-        if blocked > 0 and quantity > 0:
-            total += blocked * min(pending, quantity) / quantity
-    return total
 
 
 #: Every money column of a funds row. A write is applied only if none of them
@@ -389,6 +364,9 @@ class FundManager:
             try:
                 logger.info(f"Resetting funds for user {self.user_id}")
 
+                SandboxPositions.query.filter_by(user_id=self.user_id).delete()
+                SandboxHoldings.query.filter_by(user_id=self.user_id).delete()
+
                 # Reset all fund values
                 funds.total_capital = self.starting_capital
                 funds.available_balance = self.starting_capital
@@ -404,10 +382,9 @@ class FundManager:
 
                 db_session.commit()
 
-                # Clear all positions and holdings
-                SandboxPositions.query.filter_by(user_id=self.user_id).delete()
-                SandboxHoldings.query.filter_by(user_id=self.user_id).delete()
-                db_session.commit()
+                # Orders and GTTs still rest after a reset, so they still hold
+                # their margin out of the new capital.
+                reconcile_margin(self.user_id)
 
                 logger.info(
                     f"Funds reset successfully for user {self.user_id} (Reset #{funds.reset_count})"
@@ -644,6 +621,40 @@ class FundManager:
         ok, message = self._apply(compute)
         if ok and log:
             self._log_release(amount, realized_pnl, description)
+        return ok, message
+
+    def stage_fill_margin(
+        self, freed: Decimal, held: Decimal, realized_pnl: Decimal, description: str = ""
+    ) -> tuple[bool, str]:
+        """Settle one fill's margin and P&L, WITHOUT committing.
+
+        The fill has happened, so nothing here is a refusal. A position that
+        needs more margin than its order reserved (the position it was to
+        close went away first) takes the balance below zero if it must, as a
+        charge does. An account holding less used margin than the fill frees
+        gives up only what it holds: the rest is already in its available
+        balance, and paying it out again would invent it.
+
+        Args:
+            freed: What the order had reserved plus what the closed part of
+                the position held.
+            held: What the position holds for the quantity this fill opened.
+            realized_pnl: P&L of the closed part; a loss is negative.
+            description: For the log line.
+
+        Returns:
+            ``(ok, message)``. Nothing is committed.
+        """
+
+        def compute(funds: dict) -> tuple[bool, str, dict]:
+            used = max(funds["used_margin"] - freed, Decimal("0.00")) + held
+            new_values = _released(funds, funds["used_margin"] - used, realized_pnl, True)
+            return True, f"Margin freed: ₹{freed}, held: ₹{held}, P&L: ₹{realized_pnl}", new_values
+
+        # No ensure, for the reason stage_charges gives.
+        ok, message = apply_funds_change(self.user_id, compute)
+        if ok:
+            logger.info(f"{message} for user {self.user_id}. {description}")
         return ok, message
 
     def _log_release(self, amount, realized_pnl, description):
@@ -947,7 +958,10 @@ class FundManager:
                 return None, "Unable to determine leverage"
 
             # Calculate margin (always use leverage-based calculation)
-            margin = trade_value / Decimal(str(leverage))
+            # To the paisa, the precision the order, the position and the funds
+            # row are all read back with: a finer reservation could never be
+            # released again as the amount it was recorded as.
+            margin = to_paisa(trade_value / Decimal(str(leverage)))
 
             logger.debug(
                 f"Margin for {symbol} {exchange} {product} {action}: ₹{margin} (Trade value: ₹{trade_value}, Leverage: {leverage}x)"
@@ -1095,10 +1109,12 @@ def rebase_starting_capital(new_capital) -> int:
 
 def reconcile_margin(user_id, auto_fix=True):
     """
-    Reconcile used_margin in funds with actual margin blocked in positions.
+    Reconcile used_margin in funds with the margin its reservations hold: open
+    positions, resting orders and GTTs that have not fired.
 
-    This function detects and optionally fixes margin discrepancies that can occur
-    when position closures don't properly release margin.
+    A surplus is margin nothing holds any more and goes back to the available
+    balance. A shortfall is margin released while an order, a GTT or a position
+    still held it, and is taken out of the available balance again.
 
     Args:
         user_id: User ID to reconcile
@@ -1139,64 +1155,26 @@ def _reconcile_once(user_id, auto_fix):
         between the read and the write and the pass must be repeated.
     """
 
-    # Funds first. Every writer that moves position or GTT margin moves the
-    # funds row in the same commit (settlement, T+1, a GTT reserving or
-    # releasing), so any such commit landing between these reads changes the
-    # funds row after it was read, and the compare-and-set below refuses the
-    # write. Read the other way round, a settlement between the reads moved
-    # both while the funds row still matched its snapshot, and the correction
-    # re-blocked the margin the settlement had just released. A fill that opens
-    # or adds to a position moves margin from its order to the position without
-    # touching funds, and read in this order it cannot make a discrepancy
-    # appear either.
+    # Funds first. A writer that changes what is reserved in total moves the
+    # funds row in the same commit, so one landing between these two reads
+    # makes the compare-and-set below refuse the write. Read the other way
+    # round, the funds row would still match its snapshot, and the correction
+    # would re-block margin a settlement had just released.
     snapshot = read_funds_snapshot(user_id)
     if snapshot is None:
         return False, Decimal("0"), "No funds record found for user"
 
-    # Calculate total margin blocked across all open positions. populate_existing
-    # so the margins are the committed ones, not copies this session loaded
-    # earlier (a second pass, a pooled thread).
-    positions = SandboxPositions.query.filter_by(user_id=user_id).populate_existing().all()
-    total_position_margin = sum(
-        Decimal(str(pos.margin_blocked or 0))
-        for pos in positions
-        if pos.quantity != 0  # Only count open positions
-    )
-
-    # Active GTTs hold margin too. Without counting them a resting GTT looks
-    # exactly like a leaked reservation, and with auto_fix on that would
-    # release the very margin the GTT needs to place its order when it
-    # fires.
-    try:
-        from database.sandbox_db import SandboxGTT
-
-        total_gtt_margin = sum(
-            Decimal(str(gtt.margin_blocked or 0))
-            for gtt in SandboxGTT.query.filter_by(user_id=user_id, gtt_status="active")
-            .populate_existing()
-            .all()
-        )
-    except Exception:
-        logger.exception(
-            "Could not total active GTT margin during reconciliation; "
-            "skipping reconciliation rather than risk releasing it"
-        )
-        return False, Decimal("0"), "GTT margin unavailable; reconciliation skipped"
-
-    total_position_margin += total_gtt_margin
-
-    # Orders still resting hold their margin until they fill or are
-    # cancelled. Without counting them, the first fill of any other order
-    # auto-fixes their reservation away as "stuck", and cancelling them later
-    # fails with "Cannot release X: only Y is reserved".
-    total_position_margin += _resting_order_margin(user_id, populate=True)
+    reserved = total_reserved_margin(FundManager(user_id))
+    if reserved is None:
+        db_session.rollback()
+        return None
 
     # used_margin as read above, fresh from the database: a copy read earlier
     # would decide the discrepancy on a balance that has since moved.
     current_used_margin = Decimal(str(snapshot.values["used_margin"] or 0))
 
     # Calculate discrepancy
-    discrepancy = current_used_margin - total_position_margin
+    discrepancy = current_used_margin - reserved
 
     if discrepancy == 0:
         return False, Decimal("0"), "No margin discrepancy detected"
@@ -1204,7 +1182,7 @@ def _reconcile_once(user_id, auto_fix):
     # Log the discrepancy
     logger.warning(
         f"Margin discrepancy detected for user {user_id}: "
-        f"used_margin={current_used_margin}, position_margin={total_position_margin}, "
+        f"used_margin={current_used_margin}, reserved={reserved}, "
         f"discrepancy={discrepancy}"
     )
 
@@ -1219,7 +1197,7 @@ def _reconcile_once(user_id, auto_fix):
     # only if the funds row is still what was read: an order that blocked
     # margin in between would otherwise have its block erased.
     new_values = {
-        "used_margin": total_position_margin,
+        "used_margin": reserved,
         "available_balance": snapshot.values["available_balance"] + discrepancy,
     }
     if not write_funds_if_unchanged(user_id, snapshot, new_values):
@@ -1227,13 +1205,14 @@ def _reconcile_once(user_id, auto_fix):
         return None
     db_session.commit()
 
-    logger.info(
-        f"Margin reconciled for user {user_id}: "
-        f"Released {discrepancy} stuck margin, "
-        f"new used_margin={total_position_margin}"
+    outcome = (
+        f"Released {discrepancy} stuck margin."
+        if discrepancy > 0
+        else f"Blocked {-discrepancy} again for what still holds it."
     )
+    logger.info(f"Margin reconciled for user {user_id}: {outcome} New used_margin={reserved}")
 
-    return True, discrepancy, f"Margin reconciled. Released {discrepancy} stuck margin."
+    return True, discrepancy, f"Margin reconciled. {outcome}"
 
 
 def reconcile_all_users_margin():
@@ -1284,41 +1263,11 @@ def reconcile_all_users_margin():
 
 def validate_margin_consistency(user_id):
     """
-    Validate that used_margin equals sum of position margins.
+    Validate that used_margin equals what the positions, resting orders and GTTs hold.
     Call this after position updates to detect issues early.
 
     Returns:
         tuple: (is_consistent: bool, discrepancy: Decimal)
     """
-    try:
-        # Calculate total margin blocked across all open positions
-        positions = SandboxPositions.query.filter_by(user_id=user_id).all()
-        total_position_margin = sum(
-            Decimal(str(pos.margin_blocked or 0))
-            for pos in positions
-            if pos.quantity != 0  # Only count open positions
-        )
-        # Resting orders hold their margin too (see reconcile_margin).
-        total_position_margin += _resting_order_margin(user_id)
-
-        # Get current used_margin from funds
-        funds = SandboxFunds.query.filter_by(user_id=user_id).first()
-        if not funds:
-            return True, Decimal("0")  # No funds = no discrepancy to report
-
-        current_used_margin = Decimal(str(funds.used_margin or 0))
-        discrepancy = current_used_margin - total_position_margin
-
-        if discrepancy != 0:
-            logger.warning(
-                f"Margin inconsistency for user {user_id}: "
-                f"used_margin={current_used_margin}, position_margin={total_position_margin}, "
-                f"discrepancy={discrepancy}"
-            )
-            return False, discrepancy
-
-        return True, Decimal("0")
-
-    except Exception as e:
-        logger.exception(f"Error validating margin for user {user_id}: {e}")
-        return True, Decimal("0")  # Don't block operations on validation error
+    found, discrepancy, _message = reconcile_margin(user_id, auto_fix=False)
+    return not found, discrepancy
