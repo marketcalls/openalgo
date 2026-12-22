@@ -31,6 +31,14 @@ from .dhan_websocket import DhanWebSocket
 class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
     """Dhan-specific implementation of the WebSocket adapter"""
 
+    # A depth level can be asked for in the symbol itself ("TCS:200"), which is
+    # the only way from the Python SDK. The suffixed symbol is a subscription of
+    # its own, so it runs beside LTP, Quote or another depth of the plain symbol.
+    DEPTH_SUFFIXES = {":20": 20, ":200": 200}
+
+    # Subscription mode to Dhan packet type on the 5-level connection
+    WIRE_MODES = {1: "TICKER", 2: "QUOTE", 3: "FULL"}
+
     # Seconds a new 200-level subscription may stay silent before it is moved
     # to 20-level depth
     DEPTH_200_FIRST_DATA_TIMEOUT = 30
@@ -338,6 +346,14 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
             except Exception as e:
                 self.logger.warning(f"ZMQ cleanup error: {e}")
 
+    @classmethod
+    def _split_depth_suffix(cls, symbol: str) -> tuple[str, int | None]:
+        """Split "TCS:200" into ("TCS", 200); a plain symbol gives (symbol, None)."""
+        for suffix, level in cls.DEPTH_SUFFIXES.items():
+            if symbol.endswith(suffix):
+                return symbol[: -len(suffix)], level
+        return symbol, None
+
     def subscribe(
         self, symbol: str, exchange: str, mode: int = 2, depth_level: int = 5
     ) -> dict[str, Any]:
@@ -345,7 +361,7 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
         Subscribe to market data with Dhan-specific implementation
 
         Args:
-            symbol: Trading symbol (e.g., 'RELIANCE' or 'RELIANCE:20' for 20-level depth)
+            symbol: Trading symbol (e.g., 'RELIANCE', or 'RELIANCE:20' / 'RELIANCE:200' for that depth)
             exchange: Exchange code (e.g., 'NSE', 'BSE', 'NFO')
             mode: Subscription mode - 1:LTP, 2:Quote, 3:Depth
             depth_level: Market depth level (5, 20 or 200)
@@ -353,22 +369,22 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
         Returns:
             Dict: Response with status and error message if applicable
         """
+        _, suffix_level = self._split_depth_suffix(symbol)
+        return self._subscribe(symbol, exchange, mode, suffix_level or depth_level)
+
+    def _subscribe(self, symbol: str, exchange: str, mode: int, depth_level: int) -> dict[str, Any]:
+        """Subscribe at exactly depth_level, whatever suffix the symbol carries.
+
+        The depth fallbacks call this, so "TCS:200" can be served 20 levels.
+        """
         # Validate mode
         if mode not in [1, 2, 3]:
             return self._create_error_response(
                 "INVALID_MODE", f"Invalid mode {mode}. Must be 1 (LTP), 2 (Quote), or 3 (Depth)"
             )
 
-        # Check for :20 suffix to determine depth level (allows differentiation without modifying feed.py)
         original_symbol = symbol  # Keep original for ZeroMQ topic matching
-        actual_symbol = symbol
-        use_20_depth = False
-
-        if symbol.endswith(":20"):
-            # Strip the :20 suffix and use 20-level depth
-            actual_symbol = symbol[:-3]
-            use_20_depth = True
-            self.logger.debug(f"20-level depth requested via symbol suffix for {actual_symbol}")
+        actual_symbol, _ = self._split_depth_suffix(symbol)
 
         # Map symbol to token (use actual symbol without suffix)
         self.logger.debug(f"Looking up token for {actual_symbol}.{exchange}")
@@ -396,16 +412,8 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
         actual_depth = depth_level
 
         if mode == 3:  # Depth mode
-            # Check if 20-level depth is requested via symbol suffix
-            if (
-                use_20_depth
-                and exchange in ["NSE", "NFO"]
-                and DhanCapabilityRegistry.is_depth_level_supported(exchange, 20)
-            ):
-                actual_depth = 20
-                self.logger.debug(f"Using 20-level depth for {exchange}:{actual_symbol}")
             # Check if requested depth level is supported for this exchange
-            elif not DhanCapabilityRegistry.is_depth_level_supported(exchange, depth_level):
+            if not DhanCapabilityRegistry.is_depth_level_supported(exchange, depth_level):
                 actual_depth = DhanCapabilityRegistry.get_fallback_depth_level(
                     exchange, depth_level
                 )
@@ -579,8 +587,9 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
         Returns:
             Dict: Response with status
         """
-        # Map symbol to token
-        token_info = SymbolMapper.get_token_from_symbol(symbol, exchange)
+        # Map symbol to token. Tracking keeps the symbol as it was subscribed.
+        actual_symbol, _ = self._split_depth_suffix(symbol)
+        token_info = SymbolMapper.get_token_from_symbol(actual_symbol, exchange)
         if not token_info:
             return self._create_error_response(
                 "SYMBOL_NOT_FOUND", f"Symbol {symbol} not found for exchange {exchange}"
@@ -624,6 +633,9 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     del self.subscriptions_5depth[correlation_id]
                     if self.ws_client_5depth:
                         self.ws_client_5depth.unsubscribe([instrument])
+                        self._restore_shared_instrument(
+                            self.ws_client_5depth, self.subscriptions_5depth, token, exchange
+                        )
                     removed = True
 
                 if correlation_id in self.subscriptions_20depth:
@@ -637,12 +649,17 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         del self.depth_20_fallbacks[correlation_id]
                     if self.ws_client_20depth:
                         self.ws_client_20depth.unsubscribe([instrument])
+                        self._restore_shared_instrument(
+                            self.ws_client_20depth, self.subscriptions_20depth, token, exchange
+                        )
                     removed = True
 
                 if correlation_id in self.subscriptions:
                     del self.subscriptions[correlation_id]
 
-            entry_200depth = self.subscriptions_200depth.pop(f"{symbol}_{exchange}_{mode}_200", None)
+            entry_200depth = self.subscriptions_200depth.pop(
+                f"{symbol}_{exchange}_{mode}_200", None
+            )
             if entry_200depth:
                 removed = True
 
@@ -811,18 +828,19 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         }
                         return
                     prev = self.prev_close_data.get(prev_key)
+                    names = self._names_of(
+                        self.subscriptions_5depth, subscription["token"], subscription["exchange"]
+                    )
 
             if not subscription:
                 # self.logger.warning(f"Received data for unsubscribed token: {security_id}, segment: {exchange_segment}")
                 return
 
-            # Get symbol and exchange from subscription
-            symbol = subscription["symbol"]
             exchange = subscription["exchange"]
 
             # Normalize and publish data
-            market_data = self._normalize_5depth_data(data, symbol, exchange, prev)
-            if market_data:
+            for symbol in names:
+                market_data = self._normalize_5depth_data(data, symbol, exchange, prev)
                 # Determine topic based on data type
                 # Only publish modes the server understands (LTP, QUOTE, DEPTH)
                 # OI and prev_close are Dhan-specific packet types already
@@ -908,6 +926,10 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         ):
                             subscription = sub
                             break
+                    if subscription:
+                        names = self._names_of(
+                            self.subscriptions_20depth, security_id, subscription["exchange"]
+                        )
 
                 if not subscription:
                     # Debug level - this is expected during disconnect
@@ -918,34 +940,25 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     del self.depth_20_accumulator[security_id]
                     return
 
-                # Get symbol and exchange from subscription
-                symbol = subscription["symbol"]
+                book = self.depth_20_accumulator.pop(security_id)
                 exchange = subscription["exchange"]
+                for symbol in names:
+                    self.publish_market_data(
+                        f"{exchange}_{symbol}_DEPTH",
+                        {
+                            "symbol": symbol,
+                            "exchange": exchange,
+                            "mode": 3,  # Depth mode
+                            "timestamp": int(time.time() * 1000),
+                            "depth": {"buy": book["buy"], "sell": book["sell"]},
+                            "depth_level": 20,
+                        },
+                    )
 
-                # Create combined depth data
-                market_data = {
-                    "symbol": symbol,
-                    "exchange": exchange,
-                    "mode": 3,  # Depth mode
-                    "timestamp": int(time.time() * 1000),
-                    "depth": {
-                        "buy": self.depth_20_accumulator[security_id]["buy"],
-                        "sell": self.depth_20_accumulator[security_id]["sell"],
-                    },
-                    "depth_level": 20,
-                }
-
-                # Publish with standard DEPTH topic (mode 3)
-                topic = f"{exchange}_{symbol}_DEPTH"
-                self.publish_market_data(topic, market_data)
-
-                # Clear accumulator
-                del self.depth_20_accumulator[security_id]
-
-                # Update data received timestamp for fallback monitoring
-                correlation_id = f"{symbol}_{exchange}_3_20"
-                if correlation_id in self.depth_20_timeouts:
-                    self.depth_20_data_received[correlation_id] = time.time()
+                    # Update data received timestamp for fallback monitoring
+                    correlation_id = f"{symbol}_{exchange}_3_20"
+                    if correlation_id in self.depth_20_timeouts:
+                        self.depth_20_data_received[correlation_id] = time.time()
 
         except Exception as e:
             self.logger.error(f"Error processing 20-depth data: {e}", exc_info=True)
@@ -1059,9 +1072,9 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
         # Register the replacement first, so an unsubscribe arriving meanwhile
         # always finds something to remove.
-        result = self.subscribe(symbol, exchange, 3, 20)
+        result = self._subscribe(symbol, exchange, 3, 20)
         if result.get("status") != "success":
-            result = self.subscribe(symbol, exchange, 3, 5)
+            result = self._subscribe(symbol, exchange, 3, 5)
         if result.get("status") != "success":
             self.logger.error(f"Depth fallback failed for {symbol}.{exchange}: {result}")
 
@@ -1075,6 +1088,38 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
         if not still_wanted:
             # Unsubscribed while falling back: undo the replacement
             self.unsubscribe(symbol, exchange, 3)
+
+    @staticmethod
+    def _names_of(subscriptions: dict, token: str, exchange: str) -> list[str]:
+        """Symbols one instrument is subscribed under, such as TCS and TCS:200."""
+        return list(
+            dict.fromkeys(
+                sub["symbol"]
+                for sub in subscriptions.values()
+                if sub["token"] == token and sub["exchange"] == exchange
+            )
+        )
+
+    def _restore_shared_instrument(
+        self, client, subscriptions: dict, token: str, exchange: str
+    ) -> None:
+        """Subscribe an instrument again if another symbol name still uses it.
+
+        Dhan unsubscribes the instrument, not one of the names it is held under.
+        """
+        modes = [
+            "20_DEPTH" if client is self.ws_client_20depth else self.WIRE_MODES[sub["mode"]]
+            for sub in subscriptions.values()
+            if sub["token"] == token and sub["exchange"] == exchange
+        ]
+        if not modes or not client.connected:
+            return
+        instrument = {
+            "ExchangeSegment": DhanExchangeMapper.get_dhan_exchange(exchange),
+            "SecurityId": token,
+        }
+        for wire_mode in dict.fromkeys(modes):
+            client.subscribe([instrument], wire_mode)
 
     @staticmethod
     def _prev_close_key(exchange: str, token) -> tuple:

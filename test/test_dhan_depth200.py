@@ -261,6 +261,55 @@ def test_subscribe_during_idle_close_reconnects(adapter):
     assert client.connect.called
 
 
+@pytest.mark.parametrize(
+    "suffix,exchange,level", [("200", "NSE", 200), ("20", "NFO", 20), ("200", "BSE", 5)]
+)
+def test_level_in_the_symbol(adapter, monkeypatch, suffix, exchange, level):
+    asked = []
+    monkeypatch.setattr(
+        mod.SymbolMapper,
+        "get_token_from_symbol",
+        lambda s, e: asked.append(s) or {"token": str(SEC_ID), "brexchange": e},
+    )
+    name = f"HDFCBANK:{suffix}"
+    assert adapter.subscribe(name, exchange, 3)["actual_depth"] == level
+    assert adapter.unsubscribe(name, exchange, 3)["status"] == "success"
+    assert set(asked) == {"HDFCBANK"}
+    for held in (5, 20, 200):
+        assert not getattr(adapter, f"subscriptions_{held}depth")
+
+
+def test_suffixed_symbol_falls_back_to_20(adapter):
+    adapter.subscribe("HDFCBANK:200", "NSE", 3)
+    (entry,) = adapter.subscriptions_200depth.values()
+    entry["started"] -= 31
+    adapter._check_200depth_fallbacks()
+    assert not adapter.subscriptions_200depth
+    assert list(adapter.subscriptions_20depth) == ["HDFCBANK:200_NSE_3_20"]
+
+
+def test_two_names_of_one_instrument_share_a_connection(adapter):
+    adapter.subscribe("HDFCBANK", "BSE", 1)
+    adapter.subscribe("HDFCBANK:200", "BSE", 3)
+    tick = {"type": "ticker", "security_id": str(SEC_ID), "exchange_segment": 4, "ltp": 9.0}
+    adapter._on_data_5depth(None, tick)
+    assert [t for t, _ in adapter.published] == ["BSE_HDFCBANK_LTP", "BSE_HDFCBANK:200_LTP"]
+
+    adapter.ws_client_5depth.subscribe.reset_mock()
+    adapter.unsubscribe("HDFCBANK:200", "BSE", 3)
+    assert adapter.ws_client_5depth.subscribe.call_args[0][1] == "TICKER"
+
+
+def test_20_level_book_reaches_both_names(adapter):
+    adapter.subscribe("HDFCBANK", "NSE", 3, 20)
+    adapter.subscribe("HDFCBANK:20", "NSE", 3)
+    part = {"type": "depth_20", "security_id": str(SEC_ID), "exchange_segment": 1, "levels": []}
+    for book_side in ("buy", "sell"):
+        adapter._on_data_20depth(None, {**part, "side": book_side})
+    assert [t for t, _ in adapter.published] == ["NSE_HDFCBANK_DEPTH", "NSE_HDFCBANK:20_DEPTH"]
+    assert not adapter.depth_20_accumulator
+
+
 def test_unsubscribe_code_for_20_level():
     assert mod.DhanWebSocket.REQUEST_CODES["UNSUBSCRIBE_20_DEPTH"] == 25
 

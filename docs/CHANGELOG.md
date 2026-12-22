@@ -15,7 +15,11 @@ fix, live in [docs/releases](releases/).
   one symbol per connection, so up to 3 symbols can have 200 levels at once.
 - A symbol past the third gets 20 levels, and so does one whose 200-level feed
   is refused or sends nothing for 30 seconds. Other exchanges stay at 5.
-- `/websocket/test/200` shows the 200-level book.
+- `/websocket/test/200` shows the 200-level book, and the API Playground has
+  200-level subscribe and unsubscribe requests.
+- From the Python SDK, add `:200` to the symbol (`TCS:200`); see
+  `examples/python/depth_200_example.py`. `TCS:200` streams beside LTP or Quote
+  of `TCS`, in any order. Unsubscribing a `:20` symbol now works as well.
 - Dhan's 5, 20 and 200-level feeds are separate endpoints, and each is now
   connected only when a subscription needs it and closed when nothing uses
   it. The 5-level one used to be opened every time.
