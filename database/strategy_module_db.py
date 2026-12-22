@@ -2439,6 +2439,41 @@ def record_event(
         return None
 
 
+def record_event_once_per_run(
+    strategy_id: int,
+    user_id: str,
+    kind: str,
+    message: str,
+    *,
+    run_id: int,
+    severity: str = "info",
+) -> SmStrategyEvent | None:
+    """Serialize an append-only alert by its run before checking for a prior row."""
+    try:
+        claimed = (
+            db_session.query(SmStrategyRun)
+            .filter(
+                SmStrategyRun.id == run_id,
+                SmStrategyRun.strategy_id == strategy_id,
+                SmStrategyRun.stopped_at.is_(None),
+            )
+            .update({SmStrategyRun.id: SmStrategyRun.id}, synchronize_session=False)
+        )
+        if (
+            claimed != 1
+            or db_session.query(
+                exists().where(SmStrategyEvent.run_id == run_id, SmStrategyEvent.kind == kind)
+            ).scalar()
+        ):
+            db_session.rollback()
+            return None
+        return record_event(strategy_id, user_id, kind, message, run_id=run_id, severity=severity)
+    except Exception:
+        db_session.rollback()
+        logger.exception("Could not append one-time event %s for run %s", kind, run_id)
+        return None
+
+
 def list_events(
     strategy_id: int,
     run_id: int | None = None,

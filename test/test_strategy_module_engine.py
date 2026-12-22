@@ -1366,3 +1366,211 @@ def test_synchronous_signal_risk_exit_fill_does_not_end_the_session_run(api_key)
     live = state.get_run_state(run_id)
     assert live is not None
     assert live["legs"]["1"]["status"] == "closed"
+
+
+@pytest.mark.parametrize("expired_legs", [1, 2])
+def test_sandbox_stop_does_not_retry_fully_expiry_settled_positions(
+    api_key, monkeypatch, expired_legs
+):
+    """Two owned paper legs settled by the position manager need no exit orders."""
+    from datetime import date
+
+    from database import sandbox_db
+    from sandbox import position_manager
+
+    sandbox_db.init_db()
+    monkeypatch.setattr(engine, "_subscribe_run", lambda *_: None)
+    legs = [_config()["legs"][0], {**_config()["legs"][0], "id": 2, "option_type": "PE"}]
+    sid = _make(_config(legs=legs))
+    symbols = ["NIFTY28MAY2624000CE", "NIFTY28MAY2624000PE"]
+    manager = position_manager.PositionManager(USER)
+    monkeypatch.setattr(
+        engine,
+        "_known_expired_index_option",
+        lambda symbol, exchange: exchange == "NFO" and symbol in symbols[:expired_legs],
+    )
+    # No movement in any real funds or broker account; the example owns only
+    # its two disposable sandbox rows in the isolated test database.
+    manager.fund_manager = Mock()
+    monkeypatch.setattr(position_manager, "get_expiry_settlement_price", lambda _: 80)
+    monkeypatch.setattr(position_manager, "get_contract_expiry", lambda *_: date(2026, 5, 28))
+    monkeypatch.setattr(position_manager, "_notify_position_feed_closed", lambda *_: None)
+
+    def clear_test_rows():
+        sandbox_db.db_session.query(sandbox_db.SandboxPositions).filter_by(user_id=USER).delete()
+        sandbox_db.db_session.commit()
+
+    clear_test_rows()
+    try:
+        ids = iter(["DEMO-ENTRY-1", "DEMO-ENTRY-2"])
+        started = _start(
+            sid,
+            dispatch=lambda **_: DispatchResult(ok=True, broker_order_id=next(ids), response={}),
+            resolved=[_resolved(1, symbols[0]), _resolved(2, symbols[1])],
+        )
+        assert started.ok
+        run_id = started.run_id
+        for leg_id, symbol in enumerate(symbols, 1):
+            order = next(row for row in store.list_orders(run_id) if row["leg_id"] == leg_id)
+            assert store.update_order(order["id"], "complete", avg_fill_price=100, filled_qty=75)
+            engine.apply_fill(run_id, leg_id, 100.0, is_entry=True, filled_qty=75)
+            sandbox_db.db_session.add(
+                sandbox_db.SandboxPositions(
+                    user_id=USER,
+                    symbol=symbol,
+                    exchange="NFO",
+                    product="NRML",
+                    quantity=-75,
+                    average_price=100,
+                    margin_blocked=0,
+                )
+            )
+        sandbox_db.db_session.commit()
+        rows = sandbox_db.db_session.query(sandbox_db.SandboxPositions).filter_by(user_id=USER)
+        for position in rows.all():
+            if position.symbol in symbols[:expired_legs]:
+                manager._settle_expired_position(position)
+        assert {row.symbol: row.quantity for row in rows.all()} == {
+            symbol: (0 if symbol in symbols[:expired_legs] else -75) for symbol in symbols
+        }
+        assert sum(row.accumulated_realized_pnl for row in rows.all()) == 1500 * expired_legs
+        assert manager.fund_manager.stage_release_margin.call_count == expired_legs
+
+        with patch.object(
+            engine.order_dispatch,
+            "dispatch_order",
+            return_value=DispatchResult(ok=False, error="expired instrument"),
+        ) as exit_dispatch:
+            first = engine.stop_run(run_id, USER, reason="scheduler")
+            second = engine.reconcile_pending_stop(run_id)
+            # Rebuild from persisted run/orders with no in-memory owner state.
+            from services.strategy_module import recovery
+
+            state.clear_run_state(run_id)
+            assert recovery.recover_run(run_id).ok
+            third = engine.reconcile_pending_stop(run_id)
+        assert first["stop_pending"] is True
+        assert second["stop_pending"] is True
+        assert third["stop_pending"] is True
+        expected = symbols[expired_legs:] * 3
+        assert [call.kwargs["order"]["symbol"] for call in exit_dispatch.call_args_list] == expected
+        assert store.get_run(run_id).stopped_at is None
+        assert store.get_run(run_id).pnl_realized == 0
+        alerts = store.list_events(sid, run_id=run_id, kind="expired_paper_exit_pending")
+        assert len(alerts) == 1
+        assert alerts[0]["severity"] == "critical"
+        assert len(store.list_orders(run_id)) == 2 + len(expected)
+    finally:
+        clear_test_rows()
+
+
+@pytest.mark.parametrize(
+    ("clock", "underlying", "has_master", "has_session", "expected"),
+    [
+        ("15:29:59", "NIFTY", True, True, False),
+        ("15:30:00", "NIFTY", True, True, True),
+        ("15:30:00", "SYNTHETICSTOCK", True, True, False),
+        ("15:45:01", "SYNTHETICSTOCK", True, True, False),
+        ("16:17:00", "NIFTY", False, True, False),
+        ("16:17:00", "NIFTY", True, False, False),
+    ],
+)
+def test_paper_expiry_uses_exact_contract_session(
+    clock, underlying, has_master, has_session, expected, monkeypatch
+):
+    from datetime import date, datetime, time
+
+    from services import contract_session
+
+    expiry = date(2031, 1, 7)
+    market_now = contract_session.IST.localize(datetime.combine(expiry, time.fromisoformat(clock)))
+    monkeypatch.setattr(engine, "datetime", SimpleNamespace(now=lambda tz: market_now))
+    terms = contract_session.ContractTerms.from_master(underlying, "PE", expiry)
+    monkeypatch.setattr(
+        contract_session, "contract_terms", lambda *_: terms if has_master else None
+    )
+    regular = {
+        "start_ms": contract_session._epoch_ms(expiry, time(9, 15)),
+        "end_ms": contract_session._epoch_ms(expiry, time(15, 45)),
+        "is_special": False,
+    }
+    monkeypatch.setattr(
+        contract_session,
+        "get_effective_session_window",
+        lambda *_: regular if has_session else None,
+    )
+    assert engine._known_expired_index_option("SYNTHETIC", "NFO") is expected
+
+
+@pytest.mark.parametrize(("mode", "scheduled"), [("live", True), ("sandbox", False)])
+def test_expiry_guard_does_not_change_other_exit_paths(api_key, mode, scheduled, monkeypatch):
+    monkeypatch.setattr(engine, "_subscribe_run", lambda *_: None)
+    monkeypatch.setattr(engine, "_binding_for", lambda *_: None)
+    expires = Mock(return_value=True)
+    monkeypatch.setattr(engine, "_known_expired_index_option", expires)
+    sid = _make()
+    run_id = _start(sid).run_id
+    engine.apply_fill(run_id, 1, 100.0, is_entry=True)
+    strategy = store.strategy_to_dict(store.get_strategy(sid, USER))
+    with patch.object(
+        engine.order_dispatch,
+        "dispatch_order",
+        return_value=DispatchResult(ok=True, broker_order_id="DEMO-EXIT"),
+    ) as dispatch:
+        outcomes = engine._exit_legs(
+            run_id,
+            strategy,
+            [1],
+            "exit_close_all",
+            mode,
+            "synthetic",
+            USER,
+            scheduled_stop=scheduled,
+        )
+    expires.assert_not_called()
+    dispatch.assert_called_once()
+    assert dispatch.call_args.kwargs["mode"] == mode
+    assert outcomes[0]["ok"] is True
+    assert store.list_events(sid, run_id=run_id, kind="expired_paper_exit_pending") == []
+
+
+def test_expiry_guard_keeps_polling_a_working_exit_without_replacement(api_key, monkeypatch):
+    from services.strategy_module.order_dispatch import OrderStatusResult
+
+    monkeypatch.setattr(engine, "_subscribe_run", lambda *_: None)
+    expiry = Mock(return_value=False)
+    monkeypatch.setattr(engine, "_known_expired_index_option", expiry)
+    sid = _make()
+    run_id = _start(sid).run_id
+    entry = store.list_orders(run_id)[0]
+    assert store.update_order(entry["id"], "complete", avg_fill_price=100, filled_qty=75)
+    engine.apply_fill(run_id, 1, 100.0, is_entry=True, filled_qty=75)
+    status = OrderStatusResult(
+        ok=True,
+        order={
+            "orderid": "DEMO-WORKING-EXIT",
+            "order_status": "cancelled",
+            "filled_quantity": 0,
+            "average_price": 0,
+        },
+    )
+    with (
+        patch.object(
+            engine.order_dispatch,
+            "dispatch_order",
+            return_value=DispatchResult(ok=True, broker_order_id="DEMO-WORKING-EXIT"),
+        ) as dispatch,
+        patch.object(engine.order_dispatch, "fetch_order_status", return_value=status) as poll,
+    ):
+        assert engine.stop_run(run_id, USER, reason="scheduler")["stop_pending"] is True
+        dispatch.assert_called_once()
+        poll.assert_not_called()
+        expiry.return_value = True
+        assert engine.reconcile_pending_stop(run_id)["stop_pending"] is True
+        poll.assert_called_once()
+        assert poll.call_args.kwargs["broker_order_id"] == "DEMO-WORKING-EXIT"
+        dispatch.assert_called_once()
+
+    assert [row["status"] for row in store.list_orders(run_id)] == ["complete", "cancelled"]
+    assert len(store.list_events(sid, run_id=run_id, kind="expired_paper_exit_pending")) == 1
+    assert store.get_run(run_id).stopped_at is None
