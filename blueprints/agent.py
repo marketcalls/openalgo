@@ -2545,7 +2545,7 @@ def _engine_snapshot(
         "testing": engine_confinement.testing(spec.kind) or engine_retest.running(spec.kind),
         "test_waiting": engine_retest.waiting(spec.kind),
         "last_test": engine_retest.last_test(spec.kind),
-        "test_refusal": engine_chat.test_unready(spec),
+        "test_refusal": engine_chat.test_unready(spec) or engine_retest.no_api_key(),
         "tests_after_sign_in": engine_retest.tests_after_sign_in(spec, confinement),
         "tests_on_set_up": not changed and engine_retest.tests_on_set_up(spec, confinement),
         "confinement_reason": (

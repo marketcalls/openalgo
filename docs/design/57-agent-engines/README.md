@@ -1958,6 +1958,9 @@ engines is new work, proven per engine by its batch spike.
        makes no request. The sign-in step says that the check follows and uses
        one short request, whenever `tests_after_sign_in` is true, and the row
        says the same of Set up before the press, whenever `tests_on_set_up` is.
+     - **Without an OpenAlgo API key** no Test can run, so no request is made
+       and neither step promises one. `test_refusal` names the missing key and
+       where to generate it, and the row shows it.
      - **Set up asks once.** The server keeps the request only when the program
        can run a Test, no Test runs or is asked for, and no Test was sent
        before. Opening the row again after a Test that failed or did not finish

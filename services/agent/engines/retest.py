@@ -97,6 +97,10 @@ logger = get_logger(__name__)
 ENGINES_PAGE = "/agent/config/engines"
 #: How long a Test after an update waits once it was refused twice in a row for the same program.
 REFUSED_RETRY_S = 3600.0
+NO_API_KEY = (
+    "There is no OpenAlgo API key yet, and the safety test needs one. Generate it on the API "
+    "Key page (/apikey), then press Set up or Test."
+)
 #: How long after the trader's act its first Test may still start by itself.
 REQUEST_LASTS_S = 3600.0
 
@@ -179,7 +183,8 @@ def last_test(kind: str) -> dict[str, Any] | None:
 
 def tests_after_sign_in(spec: EngineSpec, confinement_state: str) -> bool:
     """Whether signing ``spec`` in from OpenAlgo now is followed by its first Test. Never
-    for an engine the trader switched off, which only the trader's own Test turns on.
+    without an OpenAlgo API key to run it, nor for an engine the trader switched off,
+    which only the trader's own Test turns on.
 
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
@@ -189,8 +194,14 @@ def tests_after_sign_in(spec: EngineSpec, confinement_state: str) -> bool:
         and confinement_state == "untested"
         and not engine_run.tripped(spec.kind)
         and agent_settings.retests_engines_after_update()
+        and _owner() is not None
         and not engine_chat.switched_off(spec)
     )
+
+
+def no_api_key() -> str | None:
+    """What to do when there is no OpenAlgo API key for a Test to run with, or None."""
+    return NO_API_KEY if _owner() is None else None
 
 
 def ask_for_test(spec: EngineSpec, at: float | None = None) -> bool:

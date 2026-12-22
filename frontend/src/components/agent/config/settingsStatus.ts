@@ -67,6 +67,7 @@ export function engineStatus(engine: EngineSnapshot): {
         return manage({ tone: null, text: 'Checking safety' })
       }
       if (engine.switched_off) return setUp(OFF)
+      if (engine.test_refusal) return setUp({ tone: 'attention', text: engine.test_refusal })
       if (engine.last_test?.refused) {
         return setUp({
           tone: 'attention',

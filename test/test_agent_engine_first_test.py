@@ -594,6 +594,35 @@ def test_set_up_with_the_setting_off_leaves_the_test_button(client, engines):
     assert turns(engines.home) == 0
 
 
+@pytest.mark.parametrize("act", ["sign-in", "set-up"])
+def test_without_an_openalgo_api_key_nothing_is_promised_and_the_row_says_what_is_missing(
+    client, engines, monkeypatch, act
+):
+    with monkeypatch.context() as patched:
+        patched.setattr(retest, "get_api_key_for_tradingview", lambda _user: None)
+        assert listed(client)["tests_after_sign_in"] is False
+        if act == "sign-in":
+            connect(client, engines.home)
+        else:
+            signs_in_at_the_terminal(engines.home)
+            refresh()
+        assert set_up(client)["test_waiting"] is False
+        row = listed(client)
+        assert row["test_refusal"] == retest.NO_API_KEY and "/apikey" in retest.NO_API_KEY
+        assert row["tests_on_set_up"] is False
+        assert agent_engine_tests_db.kept_request(KIND) is None
+        assert retest.check() is None
+
+    row = listed(client)
+    assert row["test_refusal"] is None and row["tests_on_set_up"] is True
+    assert retest.check() is None and turns(engines.home) == 0
+
+    set_up(client)
+    assert retest.check() == KIND
+    finished()
+    assert listed(client)["enabled"] is True and turns(engines.home) == 1
+
+
 def refusing(asked: list[str], sentence: str = "OpenAlgo could not prepare the safety test."):
     """A Test that cannot start, which sends nothing."""
 

@@ -79,6 +79,13 @@ describe('engineStatus', () => {
       true,
     ],
     [
+      'a chat engine whose safety test needs something first',
+      claudeSnapshot({ test_refusal: 'There is no OpenAlgo API key yet.', last_test: REFUSED }),
+      { tone: 'attention', text: 'There is no OpenAlgo API key yet.' },
+      'Set up',
+      true,
+    ],
+    [
       'a chat engine whose first safety test could not start',
       claudeSnapshot({ tests_on_set_up: true, last_test: REFUSED }),
       {
