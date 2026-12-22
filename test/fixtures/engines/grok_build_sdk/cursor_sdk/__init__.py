@@ -21,7 +21,8 @@ knobs in ``$HOME/.oa-fake/grok_build.json`` ask:
 
 Only the async API is offered, as the adapter must use it on every platform:
 cursor-sdk 1.6.1's sync bridge cannot start on Windows. ``launch_bridge``
-starts a sleeping child in the bridge's place, which ``aclose`` stops.
+starts a sleeping child in the bridge's place, which ``aclose`` stops; the
+child reports whether its stdin or stdout is a pipe it inherited.
 
 A run first initializes each HTTP MCP server the agent was given and lists its
 tools, as the SDK does when a run starts.
@@ -245,6 +246,22 @@ def _options_shape(options: AgentOptions) -> dict[str, Any]:
 
 LEAKED_ACCOUNT = "trader@example.com"
 
+#: The bridge's stand-in. Started, as cursor-sdk starts its bridge, with stdin
+#: unset, and here stdout too, so it reports whether it was handed a pipe of
+#: the adapter's.
+BRIDGE_CHILD = """
+import json, os, stat, sys, time
+def pipe(fd):
+    try:
+        return stat.S_ISFIFO(os.fstat(fd).st_mode)
+    except OSError:
+        return None
+with open(sys.argv[1] + ".tmp", "w", encoding="utf-8") as handle:
+    json.dump({"stdin_pipe": pipe(0), "stdout_pipe": pipe(1)}, handle)
+os.replace(sys.argv[1] + ".tmp", sys.argv[1])
+time.sleep(600)
+"""
+
 
 async def _maybe_await(value: Any) -> Any:
     return await value if inspect.isawaitable(value) else value
@@ -371,14 +388,18 @@ class AsyncClient:
     ) -> AsyncClient:
         if knobs().get("launch") == "oserror":
             raise OSError(10038, f"not a socket for {LEAKED_ACCOUNT}", None, 10038)
+        os.makedirs(os.path.join(_home(), ".oa-fake"), exist_ok=True)
+        report = os.path.join(_home(), ".oa-fake", f"bridge-{uuid.uuid4().hex}.json")
         process = await aio.create_subprocess_exec(
-            sys.executable,
-            "-c",
-            "import time; time.sleep(600)",
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            sys.executable, "-I", "-c", BRIDGE_CHILD, report, stderr=subprocess.DEVNULL
         )
+        found: dict[str, Any] = {}
+        for _ in range(400):
+            if os.path.exists(report):
+                with open(report, encoding="utf-8") as handle:
+                    found = json.load(handle)
+                break
+            await aio.sleep(0.025)
         record(
             {
                 "op": "launch",
@@ -386,6 +407,8 @@ class AsyncClient:
                 "state_root": None if state_root is None else os.fspath(state_root),
                 "allow_env": allow_api_key_env_fallback,
                 "bridge_pid": process.pid,
+                "stdin_pipe": found.get("stdin_pipe"),
+                "stdout_pipe": found.get("stdout_pipe"),
                 "env_home": os.path.expanduser("~"),
             }
         )

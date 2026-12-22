@@ -5,7 +5,10 @@ Run as ``python -I grok_build_agent.py --sdk <folder holding cursor_sdk>``. It
 speaks ACP protocol version 1: ``initialize``, ``authenticate`` (the key in
 ``_meta.apiKey``), ``session/new``, ``session/load``, ``session/prompt`` and the
 ``session/cancel`` notification. One Grok Build local agent backs each session;
-its id is the session id, so a later turn resumes it.
+its id is the session id, so a later turn resumes it. ``_openalgo/launch``
+starts the bridge for a ``cwd`` and answers once it is up, with no key, no
+agent and no account call, so a test can prove the bridge starts from the
+real input loop.
 
 It drives the SDK's public async API on one event loop, with the ACP lines
 read on a thread of their own: cursor-sdk 1.6.1's sync bridge waits on its
@@ -14,6 +17,13 @@ bridge is launched for the session's ``cwd``, its state kept in the private
 home this process is given, and closed, with every process it started, when
 the input ends. Should this process die without closing it, the bridge dies
 with it (:func:`confine_children`).
+
+Security invariant: the ACP input carries the key in ``authenticate``, so no
+child ever holds it. Before anything is read or started, the ACP input and
+output move to descriptors no child inherits, and descriptors 0 and 1 become
+the null device (:func:`take_wire`). The bridge, which the SDK starts with its
+stdin unset, gets the null device; on Windows it also hangs at start-up while
+it shares a pipe this process is reading.
 
 Security invariants, held here whatever the core asks: the model is offered
 MCP alone (``tools=["mcp"]``), with the one HTTP MCP server the session names
@@ -43,9 +53,10 @@ import asyncio  # noqa: E402
 import json  # noqa: E402
 import subprocess  # noqa: E402
 import threading  # noqa: E402
+import time  # noqa: E402
 import traceback  # noqa: E402
 from collections.abc import Awaitable, Callable, Mapping  # noqa: E402
-from typing import Any  # noqa: E402
+from typing import Any, BinaryIO  # noqa: E402
 
 PROTOCOL_VERSION = 1
 AUTH_METHOD = "openalgo"
@@ -91,11 +102,33 @@ from cursor_sdk.asyncio import AsyncAgent, AsyncClient  # noqa: E402
 _write_lock = threading.Lock()
 
 
+class Wire:
+    """Where the ACP lines come from and go to (:func:`take_wire`)."""
+
+    source: BinaryIO = sys.stdin.buffer
+    sink: BinaryIO = sys.stdout.buffer
+
+
+def take_wire() -> None:
+    """Move the ACP input and output to descriptors of their own, which no child
+    inherits, and leave the null device on descriptors 0 and 1."""
+    source = os.fdopen(os.dup(0), "rb")
+    sink = os.fdopen(os.dup(1), "wb")
+    sys.stdout.flush()
+    null = os.open(os.devnull, os.O_RDWR)
+    try:
+        os.dup2(null, 0)
+        os.dup2(null, 1)
+    finally:
+        os.close(null)
+    Wire.source, Wire.sink = source, sink
+
+
 def send(message: Mapping[str, Any]) -> None:
     line = json.dumps(message, separators=(",", ":"), ensure_ascii=False) + "\n"
     with _write_lock:
-        sys.stdout.write(line)
-        sys.stdout.flush()
+        Wire.sink.write(line.encode("utf-8"))
+        Wire.sink.flush()
 
 
 def reply(request_id: object, result: Mapping[str, Any]) -> None:
@@ -479,6 +512,19 @@ class Server:
             self.clients[cwd] = client
         return client
 
+    async def launch(self, request_id: object, params: Mapping[str, Any]) -> None:
+        cwd = _text(params.get("cwd"))
+        if cwd is None or not os.path.isabs(cwd):
+            fail(request_id, INVALID, "cwd must be an absolute path.")
+            return
+        started = time.monotonic()
+        try:
+            await self.client(cwd)
+        except sdk_errors.CursorAgentError as exc:
+            fail_sdk(request_id, exc)
+            return
+        reply(request_id, {"seconds": round(time.monotonic() - started, 2)})
+
     async def open(
         self, request_id: object, params: Mapping[str, Any], resumed: str | None
     ) -> None:
@@ -601,6 +647,8 @@ class Server:
                 fail(request_id, INVALID, "Session not found.")
                 return
             self.jobs.put_nowait((request_id, lambda: self.open(request_id, params, resumed)))
+        elif method == "_openalgo/launch":
+            self.jobs.put_nowait((request_id, lambda: self.launch(request_id, params)))
         elif method == "session/prompt":
             self.jobs.put_nowait((request_id, lambda: self.prompt(request_id, params)))
         else:
@@ -652,7 +700,7 @@ async def _cancel_run(run: Any) -> None:
 
 
 def read_input(loop: asyncio.AbstractEventLoop, server: Server) -> None:
-    stdin = sys.stdin.buffer
+    stdin = Wire.source
     try:
         while True:
             line = stdin.readline(MAX_LINE_BYTES + 1)
@@ -686,6 +734,7 @@ async def serve() -> None:
 
 
 def main() -> int:
+    take_wire()
     asyncio.run(serve())
     return 0
 

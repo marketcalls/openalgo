@@ -775,6 +775,7 @@ class TestTurns:
         (launch,) = [call for call in calls(grok.home) if call["op"] == "launch"]
         assert launch["workspace"] == str(procs.conversation_dir(1))
         assert launch["allow_env"] is False
+        assert (launch["stdin_pipe"], launch["stdout_pipe"]) == (False, False)
         home = Path(launch["env_home"])
         assert Path(launch["state_root"]).is_relative_to(home)
         assert home.is_relative_to(procs.private_home_path(get_spec(KIND)))
@@ -1221,7 +1222,7 @@ asyncio.run(asyncio.wait_for(main(), 60))
 """
 
 
-def real_sdk_folder() -> Path | None:
+def _real_sdk_folder() -> Path | None:
     named = os.environ.get("OPENALGO_REAL_GROK_BUILD_SDK")
     tail = Path("engines", "programs", KIND, grok_build.VERSION)
     found = [Path(named)] if named else []
@@ -1229,6 +1230,14 @@ def real_sdk_folder() -> Path | None:
         found.append(Path(os.environ["LOCALAPPDATA"], "OpenAlgo", tail))
     found += [Path.home() / ".local" / "state" / "openalgo" / tail, Path("/opt/openalgo") / tail]
     return next((each for each in found if (each / "cursor_sdk" / "asyncio.py").is_file()), None)
+
+
+REAL_SDK = _real_sdk_folder()
+REAL_SPAWN = procs.spawn
+
+
+def real_sdk_folder() -> Path | None:
+    return REAL_SDK
 
 
 def snapshot(folder: Path) -> dict[str, tuple[int, int]]:
@@ -1303,3 +1312,56 @@ class TestRealPackage:
         script.wait(15)
 
         assert wait_until(lambda: not any(map(psutil.pid_exists, started)), 15)
+
+    def test_the_real_adapter_starts_its_bridge_from_its_input_loop(self, grok):
+        folder = real_sdk_folder()
+        if folder is None:
+            pytest.skip("cursor-sdk is not installed on this machine")
+        before = snapshot(folder)
+        cwd = procs.conversation_dir(1)
+        tmp = grok.root / "turn tmp"
+        tmp.mkdir()
+        proc = REAL_SPAWN(
+            list(grok_build.adapter_argv(folder)),
+            env=discovery.env_for(get_spec(KIND), "turn", tmp_dir=tmp),
+            cwd=cwd,
+            purpose="turn",
+            stdio=procs.Stdio(stdin=procs.PIPE, stdout=procs.PIPE, stderr=procs.PIPE),
+        )
+        answers: queue.Queue[dict] = queue.Queue()
+
+        def read() -> None:
+            for line in proc.stdout:
+                answers.put(json.loads(line))
+
+        threading.Thread(target=read, daemon=True).start()
+        lines = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+            {
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "authenticate",
+                "params": {
+                    "methodId": grok_build.AUTH_METHOD,
+                    "_meta": {"apiKey": "not-a-real-key-for-a-test"},
+                },
+            },
+            {"jsonrpc": "2.0", "id": 3, "method": "_openalgo/launch", "params": {"cwd": str(cwd)}},
+        ]
+        proc.stdin.write(b"".join(json.dumps(line).encode() + b"\n" for line in lines))
+        proc.stdin.flush()
+
+        found: dict = {}
+        deadline = time.monotonic() + 45
+        while found.get("id") != 3 and time.monotonic() < deadline:
+            found = answers.get(timeout=max(0.01, deadline - time.monotonic()))
+        started = [child.pid for child in psutil.Process(proc.pid).children(recursive=True)]
+        proc.stdin.close()
+        proc.wait(30)
+        said = proc.stderr.read().decode(errors="replace")
+
+        assert "result" in found, (found, said[-2000:])
+        assert found["result"]["seconds"] < 15, found
+        assert started, "the bridge started no process"
+        assert wait_until(lambda: not any(map(psutil.pid_exists, started)), 15)
+        assert snapshot(folder) == before
