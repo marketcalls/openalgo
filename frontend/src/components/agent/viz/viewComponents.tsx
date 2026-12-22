@@ -221,7 +221,7 @@ export function ViewSources({ program }: { program: ViewProgram }) {
     return Boolean(entry?.problem) && passingFailure(entry?.state)
   })
   const pages = scope.sources.webPages()
-  const typed = sources && writesFigures(program, sources.state) ? typedLabel(pages) : ''
+  const typed = writesFigures(program, sources?.state ?? {}) ? typedLabel(pages) : ''
   const undrawn = scope.sources.partUndrawn()
   if (labels.length === 0 && !typed && pages.length === 0 && !undrawn) return null
   return (

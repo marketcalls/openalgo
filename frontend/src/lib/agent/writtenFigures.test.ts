@@ -133,8 +133,8 @@ describe('what a view writes', () => {
   })
 
   it('labels a program too large to read whole', () => {
-    const steps = Array.from({ length: 40 }, (_, at) => `n${at} = [n${at + 1}, n${at + 1}]`)
-    const markup = ['root = Col([Table(["A"], n0)])', ...steps, 'n40 = "x"'].join('\n')
+    const steps = Array.from({ length: 17 }, (_, at) => `n${at} = [n${at + 1}, n${at + 1}]`)
+    const markup = ['root = Col([Table(["A"], n0)])', ...steps, 'n17 = "x"'].join('\n')
 
     expect(typed(markup)).toBe(true)
   })

@@ -103,11 +103,13 @@ const FIGURE = new RegExp(
 )
 /** Text that is a number: `24,500.50`, `Rs 24k`, `(24.5)`. */
 const NUMBER_FIRST = new RegExp(
-  `^[\\s(+~<>\u2212-]*(?:rs\\.?|inr|usd|[₹$])?\\s*[+\u2212-]?\\s*\\p{Nd}[\\p{Nd},.]*(?:%|(?:${UNIT})(?![\\p{L}\\p{Nd}])|(?!\\p{L}))`,
+  `^[\\s(+~<>\u2212-]*(?:(?:rs\\.?|inr|usd|[₹$])[\\s+\u2212-]*)?\\p{Nd}[\\p{Nd},.]*(?:%|(?:${UNIT})(?![\\p{L}\\p{Nd}])|(?!\\p{L}))`,
   'iu'
 )
+/** A figure's name that starts with its period, not a figure: `52-week high`. */
+const PERIOD_NAME = /^\s*\p{Nd}+[\s-]?(?:day|week|wk|month|year|yr|w)[\s-]+\p{L}/iu
 const NUMBER_ONLY = new RegExp(
-  `^[\\s(+~<>\u2212-]*(?:rs\\.?|inr|usd|[₹$])?\\s*[+\u2212-]?\\s*\\p{Nd}[\\p{Nd},.]*\\s*(?:%|${UNIT})?[\\s)]*$`,
+  `^[(+~<>\u2212-]*(?:(?:rs\\.?|inr|usd|[₹$])[\\s+\u2212-]*)?\\p{Nd}[\\p{Nd},.]*(?:\\s*(?:%|${UNIT}))?\\)*$`,
   'iu'
 )
 /** Dates and times, which are not figures: 2026-12-11, 11 Dec 2026, 30-DEC-26, Dec 11, 2026, 09:15. */
@@ -129,7 +131,7 @@ export function figureInProse(text: string): boolean {
 /** Whether text drawn where a figure belongs is one. */
 export function isFigureText(text: string): boolean {
   const rest = withoutNames(text)
-  return NUMBER_FIRST.test(rest) || FIGURE.test(rest)
+  return (NUMBER_FIRST.test(rest) && !PERIOD_NAME.test(rest)) || FIGURE.test(rest)
 }
 
 function isExpr(value: unknown): value is ExprNode {
@@ -210,11 +212,13 @@ class TooLarge extends Error {}
 class Reader {
   readonly parts: Part[] = []
   private steps = 0
+  private readonly components: ReadonlySet<string>
+  private readonly state: Readonly<Record<string, unknown>>
 
-  constructor(
-    private readonly components: ReadonlySet<string>,
-    private readonly state: Readonly<Record<string, unknown>>
-  ) {}
+  constructor(components: ReadonlySet<string>, state: Readonly<Record<string, unknown>>) {
+    this.components = components
+    this.state = state
+  }
 
   /** The written text and numbers `value` can show; the components inside it join `parts`. */
   shown(value: unknown, loops: Loops, formatted = false): Shown[] {
@@ -383,7 +387,7 @@ function isWritten(part: Part, prop: string, { value, formatted }: Shown): boole
     )
   }
   if (figure) return isFigureText(value)
-  return figureInProse(value) || (SHOWN_TEXT.has(prop) && NUMBER_ONLY.test(value))
+  return figureInProse(value) || (SHOWN_TEXT.has(prop) && NUMBER_ONLY.test(value.trim()))
 }
 
 /** Whether a prop is one value, not text joined from pieces. */

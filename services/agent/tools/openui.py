@@ -245,7 +245,13 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
     _check_arguments(program, known["parameters"])
     _check_queries(program)
     if known["root"] == DASHBOARD:
-        _check_dashboard(program, known["parameters"])
+        try:
+            _check_dashboard(program, known["parameters"])
+        except written_figures.TooLarge:
+            _refuse(
+                "it reuses its lists and names in too many places to check",
+                "Write a smaller view: fewer parts, each reading its own list.",
+            )
     if program.unresolved:
         names = ", ".join(sorted(set(program.unresolved))[:6])
         _refuse(
@@ -536,7 +542,8 @@ def _check_queries(program: openui_lang.Program) -> None:
 
 def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -> None:
     _check_dashboard_sources(program)
-    refused = written_figures.refusal(program, signatures)
+    figures = written_figures.Figures(program, signatures)
+    refused = figures.refusal()
     if refused is not None:
         _refuse(*refused)
     for _statement, call in program.calls():
@@ -546,7 +553,7 @@ def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -
         if not isinstance(parameters, list):
             continue
         args = dict(zip((parameter["name"] for parameter in parameters), call.args, strict=False))
-        if call.name == "Column" and "link" in written_figures.texts(program, args.get("kind")):
+        if call.name == "Column" and "link" in figures.texts(args.get("kind")):
             _refuse(
                 "its Column draws links, and a view opens no page",
                 'Use kind "text" and name the page in words, or cite it in WebSources.',
@@ -554,7 +561,7 @@ def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -
         if call.name == "TimeSeries":
             _check_time_series(program, args)
         if call.name == "PointMap":
-            _check_point_map(program, args)
+            _check_point_map(figures, args)
 
 
 def _check_dashboard_sources(program: openui_lang.Program) -> None:
@@ -631,8 +638,8 @@ def _names_periods(labels: Any) -> bool:
     return any(isinstance(label, str) and _PERIOD.search(label) for label in labels)
 
 
-def _check_point_map(program: openui_lang.Program, args: dict[str, openui_lang.Node]) -> None:
-    values = [part.value for part in written_figures.held(program, args.get("values"))]
+def _check_point_map(figures: written_figures.Figures, args: dict[str, openui_lang.Node]) -> None:
+    values = [part.value for part in figures.held(args.get("values"))]
     if any(isinstance(value, (int, float)) and value < 0 for value in values):
         _refuse(
             "its PointMap holds a value below zero, and a point's size cannot show one",

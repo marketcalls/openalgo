@@ -866,11 +866,24 @@ class TestViewsInAReport:
             "rows = more\nmore = rows",
             'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
             'c = Card("Odd", [Table([Column("A", [1, 2]), Column("B", [1])])])',
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            'c = Card("x", [Table(rows)])\nrows = more\nmore = rows',
         ],
-        ids=["query", "ragged-grid", "ragged-lists", "cycle", "ragged-table"],
+        ids=["query", "ragged-grid", "ragged-lists", "cycle", "ragged-table", "column-cycle"],
     )
     def test_a_dashboard_figure_it_cannot_read_is_skipped_safely(self, markup: str) -> None:
         assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
+
+    def test_lists_of_uneven_length_leave_the_other_cards_in_the_report(self) -> None:
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Row([odd, good])])\n'
+            'odd = Card("Odd", [Leaderboard(["A", "B"], [1])])\n'
+            'good = Card("Good", [Leaderboard(["A"], [1])])'
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert "**Good**" in sent_text and "Odd" not in sent_text
 
     def test_a_card_s_title_heads_its_own_table_and_no_later_one(self) -> None:
         markup = (

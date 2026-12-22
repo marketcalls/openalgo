@@ -9,7 +9,7 @@ read. ``frontend/src/lib/agent/writtenFigures.ts`` answers the same question in
 the browser, and ``test/fixtures/agent_views/typed_figures.json`` holds both to
 the same cases.
 
-:func:`refusal` is the rule ``render_ui`` applies to a dashboard:
+:meth:`Figures.refusal` is the rule ``render_ui`` applies to a dashboard:
 
 * a price, a candle, volume, open interest, a Greek or P&L is never written
   (:mod:`services.agent.market_labels` reads the label);
@@ -19,7 +19,8 @@ the same cases.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -31,7 +32,7 @@ from services.agent.market_labels import (
 )
 from services.agent.openui_lang import Node, Program
 
-__all__ = ["Held", "held", "is_figure_text", "refusal", "resolved", "texts"]
+__all__ = ["Figures", "Held", "TooLarge", "is_figure_text", "resolved"]
 
 #: The parameters of a dashboard component that hold its figures.
 _FIGURE_PARAMETERS = frozenset(
@@ -85,19 +86,23 @@ _UNIT = (
     r"|points?|lots?|shares?|contracts?|rs|inr|rupees"
 )
 _NUMBER_FIRST = re.compile(
-    rf"[\s(+~<>\u2212-]*(?:rs\.?|inr|usd|[\u20b9$])?\s*[+\u2212-]?\s*\d[\d,.]*(?:(?:{_UNIT})\b|(?![^\W\d_]))",
+    rf"[\s(+~<>\u2212-]*(?:(?:rs\.?|inr|usd|[\u20b9$])[\s+\u2212-]*)?\d[\d,.]*(?:(?:{_UNIT})\b|(?![^\W\d_]))",
     re.IGNORECASE,
 )
 _NAME_AFTER = re.compile(rf"\s*(?!(?:{_UNIT})\b)(?:[A-Z]{{3,}}|CE|PE)\b")
+#: A figure's name that starts with its period: "52-week high", "50 day average".
+_PERIOD_NAME = re.compile(
+    r"\s*\d+[\s-]?(?:day|week|wk|month|year|yr|w)[\s-]+[^\W\d_]", re.IGNORECASE
+)
 
 
 def is_figure_text(text: str) -> bool:
     """Whether text drawn as a figure is a number: ``"24,500.50"``, ``"Rs 24k"``.
 
-    A date, a time and a name that begins with digits (``"360 ONE"``, a strike's
-    ``"24000 CE"``) are not.
+    A date, a time and a name that begins with digits (``"52-week high"``, ``"360 ONE"``,
+    a strike's ``"24000 CE"``) are not.
     """
-    if _DATE.match(text.strip()):
+    if _DATE.match(text.strip()) or _PERIOD_NAME.match(text):
         return False
     number = _NUMBER_FIRST.match(text)
     return number is not None and _NAME_AFTER.match(text, number.end()) is None
@@ -127,13 +132,48 @@ def _value_parts(node: Node) -> Iterator[Node]:
         yield from openui_lang.children(node)
 
 
+class TooLarge(Exception):
+    """The program reuses its lists and names more than one check may follow."""
+
+
+#: Nodes one program's check may visit. A view of the longest markup visits a
+#: tenth of this; a list reused by hundreds of parts would multiply without end.
+MAX_STEPS = 300_000
+#: How long a chain of ``$variables``, each starting as the next, is read.
+MAX_VARIABLE_CHAIN = 4
+
+
+@dataclass
+class _Budget:
+    left: int = MAX_STEPS
+
+    def spend(self, steps: int = 1) -> None:
+        self.left -= steps
+        if self.left < 0:
+            raise TooLarge
+
+
 @dataclass
 class _Reader:
+    """Reads what one expression can show, each name once for each way it is reached."""
+
     program: Program
+    budget: _Budget
     seen: set[tuple[str, str | None, bool]] = field(default_factory=set)
+    variables: int = 0
+
+    @contextmanager
+    def following(self, node: Node) -> Iterator[None]:
+        """Holds the chain of ``$variables`` being read to :data:`MAX_VARIABLE_CHAIN`."""
+        link = isinstance(node, openui_lang.State)
+        self.variables += link
+        if self.variables > MAX_VARIABLE_CHAIN:
+            raise TooLarge
+        yield
+        self.variables -= link
 
     def named(self, node: Node, key: str | None, state: bool) -> tuple[Node, bool] | None:
-        """What a name or a ``$variable`` stands for, once for each way it is reached."""
+        """What a name or a ``$variable`` stands for, and whether a ``$variable`` led there."""
         is_state = isinstance(node, openui_lang.State)
         name = f"${node.name}" if is_state else node.name  # type: ignore[union-attr]
         statement = self.program.statements.get(name)
@@ -144,12 +184,14 @@ class _Reader:
         return statement.value, state or is_state
 
     def values(self, node: Node, state: bool = False) -> Iterator[Held]:
+        self.budget.spend()
         if isinstance(node, openui_lang.Lit):
             yield Held(node.value, state)
         elif isinstance(node, openui_lang.Ref | openui_lang.State):
             target = self.named(node, None, state)
             if target is not None:
-                yield from self.values(*target)
+                with self.following(node):
+                    yield from self.values(*target)
         elif isinstance(node, openui_lang.Binary):
             yield from self._binary(node, state)
         elif isinstance(node, openui_lang.Member):
@@ -168,17 +210,30 @@ class _Reader:
             yield from self.values(node.right, state)
             return
         if node.op == "+":
-            try:
-                yield Held(openui_lang.constant(node, self.program.statements), state)
+            joined = self._joined(node)
+            if joined is not None:
+                yield Held(joined, state)
                 return
-            except openui_lang.NotConstant:
-                pass
-        if node.op in _SCALES and (
-            _reads(self.program, node.left) or _reads(self.program, node.right)
-        ):
+        if node.op in _SCALES and (self.reads(node.left) or self.reads(node.right)):
             return
         yield from self.values(node.left, state)
         yield from self.values(node.right, state)
+
+    def _joined(self, node: Node) -> str | float | None:
+        """Literals added or joined by ``+``; None when anything else is among them."""
+        self.budget.spend()
+        node = resolved(self.program, node)
+        if isinstance(node, openui_lang.Lit):
+            written = isinstance(node.value, (str, int, float)) and not isinstance(node.value, bool)
+            return node.value if written else None
+        if not isinstance(node, openui_lang.Binary) or node.op != "+":
+            return None
+        left, right = self._joined(node.left), self._joined(node.right)
+        if left is None or right is None:
+            return None
+        if isinstance(left, str) or isinstance(right, str):
+            return f"{left}{right}"
+        return left + right
 
     def _function(self, node: openui_lang.Call, state: bool) -> Iterator[Held]:
         if node.name in _PASSES_ON and node.args:
@@ -195,6 +250,7 @@ class _Reader:
 
     def fields(self, node: Node, key: str, state: bool) -> Iterator[Held]:
         """What ``node.key`` can show: that field of an object, or of each object in a list."""
+        self.budget.spend()
         if isinstance(node, openui_lang.Obj):
             for name, value in node.entries:
                 if name == key:
@@ -202,48 +258,33 @@ class _Reader:
         elif isinstance(node, openui_lang.Ref | openui_lang.State):
             target = self.named(node, key, state)
             if target is not None:
-                yield from self.fields(target[0], key, target[1])
+                with self.following(node):
+                    yield from self.fields(target[0], key, target[1])
         elif isinstance(node, openui_lang.Member | openui_lang.Index):
             yield from self.fields(node.target, key, state)
         elif not isinstance(node, openui_lang.Call) or node.at:
             for child in openui_lang.children(node):
                 yield from self.fields(child, key, state)
 
-
-def _reads(program: Program, node: Node) -> bool:
-    """Whether a Query's answer can reach ``node``'s value."""
-    seen: set[str] = set()
-    pending = [node]
-    while pending:
-        part = pending.pop()
-        if isinstance(part, openui_lang.Ref | openui_lang.State):
-            name = f"${part.name}" if isinstance(part, openui_lang.State) else part.name
-            statement = program.statements.get(name)
-            if statement is None or name in seen:
-                continue
-            if statement.kind == "query":
-                return True
-            seen.add(name)
-            pending.append(statement.value)
-        elif isinstance(part, openui_lang.Binary) and part.op in _COMPARISONS:
-            continue
-        else:
-            pending += _value_parts(part)
-    return False
-
-
-def held(program: Program, node: Node | None) -> list[Held]:
-    """Every literal of the program that ``node`` can show as its value, or part of it."""
-    return [] if node is None else list(_Reader(program).values(node))
-
-
-def texts(program: Program, node: Node | None) -> list[str]:
-    """Every piece of written text ``node`` can show."""
-    return [part.value for part in held(program, node) if isinstance(part.value, str)]
-
-
-def _holds_figure(program: Program, node: Node | None) -> bool:
-    return any(part.is_figure for part in held(program, node))
+    def reads(self, node: Node) -> bool:
+        """Whether a Query's answer can reach ``node``'s value."""
+        seen: set[str] = set()
+        pending = [node]
+        while pending:
+            self.budget.spend()
+            part = pending.pop()
+            if isinstance(part, openui_lang.Ref | openui_lang.State):
+                name = f"${part.name}" if isinstance(part, openui_lang.State) else part.name
+                statement = self.program.statements.get(name)
+                if statement is None or name in seen:
+                    continue
+                if statement.kind == "query":
+                    return True
+                seen.add(name)
+                pending.append(statement.value)
+            elif not (isinstance(part, openui_lang.Binary) and part.op in _COMPARISONS):
+                pending += _value_parts(part)
+        return False
 
 
 def resolved(program: Program, node: Node) -> Node:
@@ -255,157 +296,196 @@ def resolved(program: Program, node: Node) -> Node:
     return node
 
 
-def _items(program: Program, node: Node | None) -> tuple[Node, ...]:
-    listed = resolved(program, node) if node is not None else None
-    return listed.items if isinstance(listed, openui_lang.Arr) else ()
+@dataclass
+class Figures:
+    """The figures of one dashboard, read within one budget for the whole program.
 
+    Every method may raise :class:`TooLarge`.
+    """
 
-@dataclass(frozen=True)
-class _Rule:
     program: Program
+    #: Each dashboard component's parameters, in order.
     signatures: dict[str, Any]
+    budget: _Budget = field(default_factory=_Budget)
+    _written: dict[int, tuple[bool, bool]] = field(default_factory=dict)
+    _named_parts: dict[str, bool] = field(default_factory=dict)
+    _entries: dict[int, tuple[bool, ...]] = field(default_factory=dict)
+    _markets: dict[int, list[tuple[int, str]]] = field(default_factory=dict)
 
-    def arguments(self, call: openui_lang.Call) -> dict[str, Node]:
+    def held(self, node: Node | None) -> list[Held]:
+        """Every literal of the program that ``node`` can show as its value, or part of it."""
+        if node is None:
+            return []
+        return list(_Reader(self.program, self.budget).values(node))
+
+    def texts(self, node: Node | None) -> list[str]:
+        """Every piece of written text ``node`` can show."""
+        return [part.value for part in self.held(node) if isinstance(part.value, str)]
+
+    def refusal(self) -> tuple[str, str] | None:
+        """Why the dashboard may not show the figures it writes, and how to fix it.
+
+        Returns:
+            The reason and the fix, or None when every written figure may be drawn.
+        """
+        for _statement, call in self.program.calls():
+            if not openui_lang.is_component(call):
+                continue
+            label = self._market_label(call)
+            if label is not None:
+                return (
+                    f"its {call.name} {label[:60]!r} holds typed figures, and a price, a candle "
+                    "or anything worked out from them, volume, open interest, a Greek or P&L is "
+                    "never typed",
+                    'Read it with a Query and pass what it read, e.g. q = Query("multi_quotes", '
+                    '{symbols: [...]}, {results: []}) and Column("LTP", q.results.ltp), with no '
+                    "number as a fallback; or draw it with a market component in a root = Col( "
+                    "view.",
+                )
+            parameter = self._state_figure(call)
+            if parameter is not None:
+                return (
+                    f"its {call.name} takes {parameter} from a $variable that starts as a number, "
+                    "and a $variable holds what the trader picks, never a figure",
+                    "Read the figure with a Query. If it came from a web page or the operator, "
+                    f"write it in {parameter} itself, where it is labelled.",
+                )
+        return None
+
+    def _writes(self, node: Node | None) -> tuple[bool, bool]:
+        """Whether ``node`` can show a written figure, and one that came through a $variable."""
+        if node is None:
+            return False, False
+        node = resolved(self.program, node)
+        if id(node) not in self._written:
+            figures = [part for part in self.held(node) if part.is_figure]
+            through_state = any(part.through_state for part in figures)
+            self._written[id(node)] = (bool(figures), through_state)
+        return self._written[id(node)]
+
+    def _items(self, node: Node | None) -> tuple[Node, ...]:
+        listed = resolved(self.program, node) if node is not None else None
+        return listed.items if isinstance(listed, openui_lang.Arr) else ()
+
+    def _arguments(self, call: openui_lang.Call) -> dict[str, Node]:
         parameters = self.signatures.get(call.name)
         if call.at or not isinstance(parameters, list):
             return {}
         return dict(zip((entry["name"] for entry in parameters), call.args, strict=False))
 
-    def figures(self, call: openui_lang.Call) -> dict[str, Node]:
+    def _figures(self, call: openui_lang.Call) -> dict[str, Node]:
         if call.name in _CONTROLS:
             return {}
-        args = self.arguments(call)
+        args = self._arguments(call)
         return {name: node for name, node in args.items() if name in _FIGURE_PARAMETERS}
 
-    def writes(self, call: openui_lang.Call) -> bool:
-        return any(_holds_figure(self.program, node) for node in self.figures(call).values())
+    def _state_figure(self, call: openui_lang.Call) -> str | None:
+        figures = self._figures(call).items()
+        return next((name for name, node in figures if self._writes(node)[1]), None)
 
-    def parts(self, node: Node) -> Iterator[openui_lang.Call]:
-        """The components drawn under ``node``, each name followed once."""
-        seen: set[str] = set()
-        pending = [node]
-        while pending:
-            for part in openui_lang.walk(pending.pop()):
-                if isinstance(part, openui_lang.Call) and openui_lang.is_component(part):
-                    yield part
-                elif isinstance(part, openui_lang.Ref) and part.name not in seen:
-                    seen.add(part.name)
-                    statement = self.program.statements.get(part.name)
-                    if statement is not None and statement.kind == "value":
-                        pending.append(statement.value)
+    def _part_writes(self, call: openui_lang.Call) -> bool:
+        return any(self._writes(node)[0] for node in self._figures(call).values())
 
-    def named_ordinary(self, call: openui_lang.Call) -> bool:
-        args = self.arguments(call)
-        return any(
-            names_ordinary_figure(text)
-            for name in ("label", "name")
-            for text in texts(self.program, args.get(name))
-        )
+    def _names_ordinary(self, call: openui_lang.Call) -> bool:
+        args = self._arguments(call)
+        labels = (*self.texts(args.get("label")), *self.texts(args.get("name")))
+        return any(names_ordinary_figure(label) for label in labels)
 
-    def market_label(self, call: openui_lang.Call) -> str | None:
+    def _written_inside(self, node: Node) -> bool:
+        """Whether a component drawn under ``node`` writes a figure its own label does not
+        already name as an ordinary one."""
+        for part in openui_lang.walk(node):
+            self.budget.spend()
+            if isinstance(part, openui_lang.Call) and openui_lang.is_component(part):
+                if self._part_writes(part) and not self._names_ordinary(part):
+                    return True
+            elif isinstance(part, openui_lang.Ref) and self._named_part_writes(part.name):
+                return True
+        return False
+
+    def _named_part_writes(self, name: str) -> bool:
+        if name not in self._named_parts:
+            # A name read in a loop is refused as undefined, so False only ends the walk.
+            self._named_parts[name] = False
+            statement = self.program.statements.get(name)
+            if statement is not None and statement.kind == "value":
+                self._named_parts[name] = self._written_inside(statement.value)
+        return self._named_parts[name]
+
+    def _market_label(self, call: openui_lang.Call) -> str | None:
         """The first label of ``call`` that names a market figure whose number is written."""
-        args = self.arguments(call)
+        args = self._arguments(call)
         for name in _NAMES:
-            for text in texts(self.program, args.get(name)):
-                if names_market_figure(text) and any(
-                    self.writes(part) and (part is call or not self.named_ordinary(part))
-                    for part in self.parts(call)
+            for text in self.texts(args.get(name)):
+                if names_market_figure(text) and (
+                    self._part_writes(call) or any(self._written_inside(arg) for arg in call.args)
                 ):
                     return text
         for name, figures in _AXIS_NAMES.items():
-            for text in texts(self.program, args.get(name)):
-                if names_market_figure(text) and _holds_figure(self.program, args.get(figures)):
+            for text in self.texts(args.get(name)):
+                if names_market_figure(text) and self._writes(args.get(figures))[0]:
                     return text
-        return self.market_entry(call, args)
+        return self._market_entry(call, args)
 
-    def market_entry(self, call: openui_lang.Call, args: dict[str, Node]) -> str | None:
+    def _market_entry(self, call: openui_lang.Call, args: dict[str, Node]) -> str | None:
         """The first row, column or entry label that names a market figure written beside it."""
-        lists = [
-            *self.figures(call).values(),
-            *(
-                node
-                for part in _items(self.program, args.get("series"))
-                if isinstance(series := resolved(self.program, part), openui_lang.Call)
-                for node in self.figures(series).values()
-            ),
-        ]
+        lists = list(self._figures(call).values())
+        for part in self._items(args.get("series")):
+            series = resolved(self.program, part)
+            if isinstance(series, openui_lang.Call):
+                lists += self._figures(series).values()
         for name in _ENTRY_NAMES:
-            for position, text in self.market_positions(args.get(name)):
-                if any(self.entry_written(node, position) for node in lists):
-                    return text
+            found = self._written_beside(args.get(name), lists)
+            if found is not None:
+                return found
         if call.name == "Heatmap":
-            for position, text in self.market_positions(args.get("columns")):
-                rows = _items(self.program, args.get("values"))
-                if any(self.entry_written(row, position) for row in rows):
-                    return text
+            return self._written_beside(args.get("columns"), self._items(args.get("values")))
         if call.name == "Table":
-            return self.market_row(args)
+            return self._market_row(args)
         return None
 
-    def market_row(self, args: dict[str, Node]) -> str | None:
+    def _market_row(self, args: dict[str, Node]) -> str | None:
         columns = [
-            self.arguments(column).get("values")
-            for part in _items(self.program, args.get("columns"))
+            values
+            for part in self._items(args.get("columns"))
             if isinstance(column := resolved(self.program, part), openui_lang.Call)
+            and (values := self._arguments(column).get("values")) is not None
         ]
         for labels in columns:
-            for position, text in self.market_positions(labels):
-                if any(
-                    self.entry_written(values, position)
-                    for values in columns
-                    if values is not None and values is not labels
-                ):
+            found = self._written_beside(labels, columns)
+            if found is not None:
+                return found
+        return None
+
+    def _written_beside(self, labels: Node | None, lists: Iterable[Node]) -> str | None:
+        """The first market label of a list whose entry in one of ``lists`` is written."""
+        if labels is None:
+            return None
+        positions = self._market_positions(labels)
+        if not positions:
+            return None
+        distinct = {id(resolved(self.program, node)): node for node in lists}
+        for node in distinct.values():
+            self.budget.spend(len(positions))
+            entries = self._written_entries(node)
+            one_answer = not self._items(node)
+            for at, text in positions:
+                if (one_answer and entries[0]) or (at < len(entries) and entries[at]):
                     return text
         return None
 
-    def market_positions(self, node: Node | None) -> list[tuple[int, str]]:
-        labels = [" ".join(texts(self.program, item)[:1]) for item in _items(self.program, node)]
-        flags = names_market_figures(labels)
-        return [(at, labels[at]) for at, market in enumerate(flags) if market]
+    def _written_entries(self, node: Node) -> tuple[bool, ...]:
+        """Which entries of a list are written figures; one answer for anything else."""
+        listed = resolved(self.program, node)
+        if id(listed) not in self._entries:
+            items = self._items(listed) or (listed,)
+            self._entries[id(listed)] = tuple(self._writes(item)[0] for item in items)
+        return self._entries[id(listed)]
 
-    def entry_written(self, node: Node, position: int) -> bool:
-        items = _items(self.program, node)
-        if not items:
-            return _holds_figure(self.program, node)
-        return position < len(items) and _holds_figure(self.program, items[position])
-
-    def state_figure(self, call: openui_lang.Call) -> str | None:
-        for name, node in self.figures(call).items():
-            if any(part.through_state and part.is_figure for part in held(self.program, node)):
-                return name
-        return None
-
-
-def refusal(program: Program, signatures: dict[str, Any]) -> tuple[str, str] | None:
-    """Why a dashboard may not show the figures it writes, and how to fix it.
-
-    Args:
-        program: The parsed program.
-        signatures: Each dashboard component's parameters, in order.
-
-    Returns:
-        The reason and the fix, or None when every written figure may be drawn.
-    """
-    rule = _Rule(program, signatures)
-    for _statement, call in program.calls():
-        if not openui_lang.is_component(call):
-            continue
-        label = rule.market_label(call)
-        if label is not None:
-            return (
-                f"its {call.name} {label[:60]!r} holds typed figures, and a price, a candle or "
-                "anything worked out from them, volume, open interest, a Greek or P&L is "
-                "never typed",
-                'Read it with a Query and pass what it read, e.g. q = Query("multi_quotes", '
-                '{symbols: [...]}, {results: []}) and Column("LTP", q.results.ltp), with no '
-                "number as a fallback; or draw it with a market component in a root = Col( view.",
-            )
-        parameter = rule.state_figure(call)
-        if parameter is not None:
-            return (
-                f"its {call.name} takes {parameter} from a $variable that starts as a number, "
-                "and a $variable holds what the trader picks, never a figure",
-                "Read the figure with a Query. If it came from a web page or the operator, "
-                f"write it in {parameter} itself, where it is labelled.",
-            )
-    return None
+    def _market_positions(self, node: Node) -> list[tuple[int, str]]:
+        listed = resolved(self.program, node)
+        if id(listed) not in self._markets:
+            labels = [" ".join(self.texts(item)[:1]) for item in self._items(listed)]
+            flags = names_market_figures(labels)
+            self._markets[id(listed)] = [(at, labels[at]) for at, one in enumerate(flags) if one]
+        return self._markets[id(listed)]

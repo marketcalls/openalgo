@@ -9,6 +9,7 @@ labels every written figure of it, refused or not.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ import pytest
 from services.agent import openui_lang, viz_sink, web_sources
 from services.agent.market_labels import names_market_figure, names_market_figures
 from services.agent.tools import SURFACE_CHAT, ToolContext, agno_available
-from services.agent.written_figures import held, is_figure_text
+from services.agent.written_figures import Figures, is_figure_text
 
 requires_agno = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
 
@@ -96,7 +97,15 @@ class TestAFigureInText:
         assert is_figure_text(text)
 
     @pytest.mark.parametrize(
-        "text", [*CASES["texts"]["notFigure"], "360 ONE", "24000 CE", "5PAISA"]
+        "text",
+        [
+            *CASES["texts"]["notFigure"],
+            "360 ONE",
+            "52-week high",
+            "50 day average",
+            "24000 CE",
+            "5PAISA",
+        ],
     )
     def test_a_date_a_time_or_a_name_is_not(self, text):
         assert not is_figure_text(text)
@@ -149,7 +158,7 @@ class TestLabelsAndPartsByName:
         [
             'Goal("LTP", q.quote.ltp, 25000)',
             'Kpis([Kpi("LTP", q.quote.ltp, "number", 24000)])',
-            'TimeSeries(["a"], [Series("Close", q.quote.ltp, null, "line", [1], [2])])',
+            'TimeSeries(["a"], [Series("Close", q.quote.ltp, null, "line", [1])])',
             'TimeSeries(["a"], [Series("Close", q.quote.ltp, null, "line", null, [2])])',
             'TimeSeries(["a"], [Series("Close", q.quote.ltp, [3])])',
         ],
@@ -222,7 +231,39 @@ class TestTheChooserLimits:
 class TestReadingAProgram:
     def _held(self, markup: str) -> list:
         program = openui_lang.parse(markup)
-        return [part.value for part in held(program, program.statements["v"].value)]
+        return [part.value for part in Figures(program, {}).held(program.statements["v"].value)]
+
+    @requires_agno
+    @pytest.mark.timeout(20)
+    @pytest.mark.parametrize(
+        "markup",
+        [
+            "root = Dashboard(all)\nk = [" + ", ".join(['Kpi("LTP", q.a)'] * 400) + "]\n"
+            "all = [" + ", ".join(['Section("LTP", [Kpis(k)])'] * 300) + "]",
+            'root = Dashboard([Section("", [Row([Card("x", [Table(['
+            + ", ".join(['Column("LTP", l)'] * 400)
+            + "])])])])])\nl = ["
+            + ", ".join(['"LTP"'] * 900)
+            + "]",
+            "root = Dashboard(all)\nl = [" + ", ".join(["1"] * 4000) + "]\n"
+            "all = [" + ", ".join(['Section("", [Kpis([Kpi("a", l + 1)])])'] * 180) + "]",
+            'root = Dashboard([Section("", [Kpis([Kpi("a", $n0)])])])\n'
+            + "\n".join(f"$n{at} = $n{at + 1}" for at in range(900)),
+        ],
+        ids=["shared-parts", "shared-labels", "shared-list", "long-chain"],
+    )
+    def test_a_program_made_to_be_slow_is_answered_quickly(self, markup):
+        from agno.exceptions import RetryAgentRun
+
+        from services.agent.tools.openui import MAX_MARKUP_CHARS
+
+        assert len(markup) <= MAX_MARKUP_CHARS
+        started = time.perf_counter()
+        try:
+            _render(markup + '\nq = Query("positions", {}, {positions: []})')
+        except RetryAgentRun:
+            pass
+        assert time.perf_counter() - started < 5
 
     def test_variables_in_a_loop_end(self):
         assert self._held("v = $a\n$a = $b\n$b = $a") == []

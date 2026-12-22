@@ -808,13 +808,11 @@ describe('a view on real data', () => {
     view(
       [
         'root = Col([p, t])',
-        '$n = 250',
-        'p = Select($n, ["100", "250"])',
+        '$n = 50',
+        'p = Slider($n, 10, 90, 10, "Bars")',
         'h = Query("history", {symbol: "INFY", exchange: "NSE", interval: "D", bars: $n}, {candles: []})',
         't = Table(["Close"], @Each(h.candles, "r", [r.close]))',
-      ]
-        .join('\n')
-        .replace('$n = 250', '$n = "10"')
+      ].join('\n')
     )
 
     expect(await screen.findByText(/^Sources:/)).toBeInTheDocument()

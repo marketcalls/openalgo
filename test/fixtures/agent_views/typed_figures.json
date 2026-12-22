@@ -297,6 +297,12 @@
       "typed": true
     },
     {
+      "name": "a table of read prices with a 52-week high row",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([c])])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})\nc = Card(\"NIFTY price\", [Table([Column(\"Field\", [\"LTP\", \"52-week high\", \"50 day average\"]), Column(\"Value\", [q.quote.ltp, q.quote.high, q.quote.low])])])",
+      "refused": false,
+      "typed": false
+    },
+    {
       "name": "OHLC in a table's rows",
       "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([c])])\nc = Card(\"NIFTY\", [Table([Column(\"Field\", [\"Open\", \"High\", \"Low\", \"Close\"]), Column(\"Value\", [1, 2, 3, 4])])])",
       "refused": true,
@@ -492,6 +498,7 @@
       "+1.2%",
       "(24.5)",
       "24 thousand",
+      "50 days",
       "13 L Cr",
       "२४५००",
       "5 lots",
@@ -507,6 +514,8 @@
       "22 Dec",
       "09:15",
       "NIFTY30DEC2624000CE",
+      "52-week high",
+      "50 day average",
       "Above",
       "N/A",
       "-",
