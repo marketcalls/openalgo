@@ -292,6 +292,36 @@ def test_a_request_the_endpoint_does_not_serve_is_refused(bridge, change, status
         assert session.listed is False
 
 
+def test_the_clients_event_stream_get_is_a_quiet_405_and_a_stranger_still_warns(bridge, caplog):
+    caplog.set_level(logging.WARNING)
+    with open_http() as session:
+        port, _path, bearer = endpoint(session)
+
+        got, headers, _body = exchange(port, post(port, None, bearer=bearer, method="GET"))
+        quiet = "refused an HTTP request" not in caplog.text
+        stranger, _headers, _body = exchange(port, post(port, rpc(1, "tools/list"), bearer=None))
+
+        assert got == 405 and headers.get("allow") == "POST" and quiet
+        assert stranger == 401 and "refused an HTTP request" in caplog.text
+
+
+def test_the_bridge_serves_no_resources_and_says_so(bridge):
+    with open_http() as session:
+        port, _path, bearer = endpoint(session)
+        opened = json.loads(exchange(port, post(port, rpc(1, "initialize"), bearer=bearer))[2])
+        asked = {
+            method: json.loads(exchange(port, post(port, rpc(2, method, params), bearer=bearer))[2])
+            for method, params in (
+                ("resources/list", {}),
+                ("resources/templates/list", {}),
+                ("resources/read", {"uri": "file:///etc/passwd"}),
+            )
+        }
+
+        assert set(opened["result"]["capabilities"]) == {"tools"}
+        assert all(answer["error"]["code"] == -32601 for answer in asked.values())
+
+
 def test_a_body_over_the_frame_cap_is_refused_before_it_is_read(bridge):
     with open_http() as session:
         port, _path, bearer = endpoint(session)

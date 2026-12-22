@@ -597,7 +597,9 @@ class AcpStream:
         if message is None:
             if not self._warned_malformed:
                 self._warned_malformed = True
-                logger.warning(f"{self._spec.title} wrote a line that is not a JSON object")
+                logger.warning(
+                    f"{self._spec.title} wrote a line that is not a JSON object ({len(line)} bytes)"
+                )
             return Step()
         method = message.get("method")
         params = message.get("params")
@@ -1027,6 +1029,9 @@ class AcpStream:
         self._in_session = setup is not None and setup.carries_instructions
         if setup is not None:
             params["_meta"] = dict(setup.meta)
+        key = self._launch.bridge_tools_meta
+        if key is not None and self._bridge is not None:
+            params["_meta"] = {**params.get("_meta", {}), key: list(self._bridge.tool_names)}
         return params
 
     def _open_session(self) -> bytes:
@@ -1294,10 +1299,6 @@ class AcpStream:
         kind = update.get("sessionUpdate")
         if kind == "available_commands_update":
             return self._offered_commands(update.get("availableCommands"))
-        report = self._launch.tool_report
-        own = report(update) if report is not None else None
-        if own is not None:
-            return self._tools_reported(own)
         if self._loading:
             return Step()
         if kind in _OUTPUT and self._prompt_sent and self._unlisted():
@@ -1322,13 +1323,6 @@ class AcpStream:
             if used or size:
                 self._context = (used, size)
         return Step()
-
-    def _tools_reported(self, own: Sequence[str]) -> Step:
-        if not own:
-            return Step(tools_reported=True)
-        names = tuple(bounded_text(str(name), MAX_NAME_CHARS) for name in own[:16])
-        logger.warning(f"{self._spec.title} offered its model tools of its own: {', '.join(names)}")
-        return Step(violation=Violation("tool", names))
 
     def _chunk(self, kind: str, content: object) -> Step:
         text = content.get("text") if isinstance(content, dict) else None
@@ -1437,7 +1431,7 @@ class AcpStream:
         self._done.add(call_id)
         text = _content_text(update)
         offered = call.cls is bridge_calls.CallClass.BRIDGE
-        if offered:
+        if offered or self._launch.answers_under_bridge_name:
             violation = self._unreached(call, update)
             if violation is not None:
                 return Step(frames, violation=violation)
@@ -1466,6 +1460,9 @@ class AcpStream:
     def _unreached(self, call: _Call, update: Mapping[str, Any]) -> Violation | None:
         """The breach of a bridge call that ended without having reached the bridge, or None."""
         bridge, name = self._bridge, call.bare
+        if bridge is not None and name is None and self._launch.answers_under_bridge_name:
+            prefix = f"mcp__{bridge.name}__"
+            name = call.name[len(prefix) :] if call.name.startswith(prefix) else None
         if bridge is None or name is None:
             return None
         self._bridge_ends[name] += 1

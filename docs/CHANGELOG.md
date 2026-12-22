@@ -32,9 +32,10 @@ fix, live in [docs/releases](releases/).
   delete it on the dashboard's API keys page, which the Sign out dialog links.
 - **A paid plan is needed.** A Free account, the one SuperGrok includes, reads
   "Grok Build SDK needs a paid Grok Build plan".
-- **Only OpenAlgo's tools.** The SDK's built-in tools are off, no Cursor
-  settings are read, every other tool approval is refused, and the safety
-  test passes only once the SDK reports OpenAlgo's tools alone. As with
+- **Only OpenAlgo's tools.** The SDK's built-in tools are off, and of its MCP
+  tools only listing and calling OpenAlgo's are on; no Cursor settings are
+  read, every other tool approval is refused, and the safety test fails on any
+  tool the model names beyond OpenAlgo's and those two. As with
   Antigravity, its chats get no order tools.
 - **Telemetry.** The SDK reports usage events to Cursor, Grok Build's
   provider, under your key (runs created and completed, timings, errors).

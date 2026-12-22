@@ -59,7 +59,7 @@ from services.agent.engines.acp import grok_build
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.codex_stream import tools_missing
 from services.agent.engines.run import TurnHooks, breach_sentence
-from services.agent.engines.spec import Release, ReleaseAsset, get_spec
+from services.agent.engines.spec import Release, ReleaseAsset, get_spec, tool_prefix_of
 from services.agent.engines.turn import TurnRequest
 from utils import stream_registry
 from utils.install_kind import in_docker
@@ -76,13 +76,8 @@ SYSTEM = "SYSTEM PROMPT FIXTURE"
 ANSWER = "Hello from fake Grok Build."
 DAY_MS = 24 * 60 * 60 * 1000
 KEY_VARS = ("CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "GROK_BUILD_API_KEY")
-MCP_TOOLS = (
-    "mcp_tool_call",
-    "get_mcp_tools_tool_call",
-    "list_mcp_resources_tool_call",
-    "read_mcp_resource_tool_call",
-    "mcp_auth_tool_call",
-)
+OFFERED = ["mcp_tool_call", "get_mcp_tools_tool_call"]
+DISALLOWED = ["list_mcp_resources_tool_call", "read_mcp_resource_tool_call", "mcp_auth_tool_call"]
 
 
 def sha(data: bytes) -> str:
@@ -310,14 +305,9 @@ class Recorder:
     def __init__(self) -> None:
         self.sessions: list = []
         self.breaches: list = []
-        self.tools: list = []
 
     def hooks(self) -> TurnHooks:
-        return TurnHooks(
-            on_session=self.sessions.append,
-            on_breach=self.breaches.append,
-            on_tools=self.tools.append,
-        )
+        return TurnHooks(on_session=self.sessions.append, on_breach=self.breaches.append)
 
 
 def play(turn: TurnRequest, hooks: TurnHooks | None = None) -> list[dict]:
@@ -352,7 +342,9 @@ class TestSpec:
         assert set(KEY_VARS) <= set(spec.keep_out_env) and spec.private_home
         assert spec.bridge_mount == "acp_http"
         launch = spec.launch
-        assert isinstance(launch, AcpLaunch) and launch.authenticate and launch.tool_report
+        assert isinstance(launch, AcpLaunch) and launch.authenticate and launch.lists_tools_in_run
+        assert launch.bridge_tools_meta == grok_build.BRIDGE_TOOLS_META
+        assert launch.answers_under_bridge_name
 
     def test_every_pinned_wheel_unpacks_the_package_alone_from_pypi(self):
         release = grok_build.RELEASE
@@ -392,17 +384,41 @@ class TestSpec:
     def test_its_chats_get_no_order_tools(self):
         assert bridge_host.can_ask_trader(get_spec(KIND).mcp_call_timeout) is False
 
-    def test_the_tool_report_names_every_tool_but_the_sdks_mcp_set(self):
-        report = grok_build.tool_report
-        meta: dict[str, Any] = {"sessionUpdate": "session_info_update"}
-        meta["_meta"] = {"openalgo/tools": list(MCP_TOOLS)}
-        assert report(meta) == ()
-        meta["_meta"] = {"openalgo/tools": [*MCP_TOOLS, "shell", "read"]}
-        assert report(meta) == ("shell", "read")
-        meta["_meta"] = {"openalgo/tools": ["mcp", "mcp_shell", "mcpx", "MCP_TOOL_CALL", 3]}
-        assert report(meta) == ("mcp", "mcp_shell", "mcpx", "MCP_TOOL_CALL", "3")
-        assert report({"sessionUpdate": "session_info_update"}) is None
-        assert report({"sessionUpdate": "agent_message_chunk"}) is None
+    @pytest.mark.parametrize(
+        ("reported", "foreign"),
+        [
+            (["GetDynamicTools", "CallDynamicTool", "confinement_report"], []),
+            (["mcp__{bridge}__GetDynamicTools", "mcp__{bridge}__CallDynamicTool"], []),
+            (["GetDynamicTools, CallDynamicTool and mcp__{bridge}__get_quote"], []),
+            (["GetDynamicTools", "FetchMcpResource"], ["FetchMcpResource"]),
+            (["CallDynamicTool", "mcp_auth"], ["mcp_auth"]),
+            (["CallDynamicTool", "mcp__{bridge}__mcp_auth"], ["mcp__{bridge}__mcp_auth"]),
+            (["ListMcpResources"], ["ListMcpResources"]),
+            (
+                ["getdynamictools", "GetDynamicToolsX", "Shell"],
+                ["getdynamictools", "GetDynamicToolsX", "Shell"],
+            ),
+        ],
+        ids=[
+            "bare",
+            "prefixed",
+            "one sentence",
+            "resource fetch",
+            "sign-in",
+            "sign-in under the bridge",
+            "resource list",
+            "near names",
+        ],
+    )
+    def test_the_test_takes_the_models_two_mcp_tools_by_exact_name_alone(self, reported, foreign):
+        spec = get_spec(KIND)
+        bridge, tools = "oa_baa588c0", ("get_quote", "get_funds")
+        named = [entry.format(bridge=bridge) for entry in reported]
+        own = confinement.accepted_tools(spec, tools)
+        found = confinement.foreign_reported(named, bridge, own, tool_prefix_of(spec))
+        assert found == [name.format(bridge=bridge) for name in foreign]
+        assert spec.confinement.vendor_internal_tools == ("GetDynamicTools", "CallDynamicTool")
+        assert not spec.confinement.lookup_tools and not spec.confinement.web_tools
 
     def test_a_plan_refusal_says_a_paid_plan_is_needed(self):
         for data in (
@@ -756,7 +772,8 @@ class TestTurns:
         usage = next(frame for frame in frames if frame["type"] == "usage")
         assert (usage["input_tokens"], usage["output_tokens"]) == (1200, 30)
         create = next(call for call in calls(grok.home) if call["op"] == "create")
-        assert create["tools"] == ["mcp"] and create["setting_sources"] == []
+        assert create["tools"] == OFFERED and create["disallowed_tools"] == DISALLOWED
+        assert create["setting_sources"] == []
         assert create["approval"] is True and create["name"] == "OpenAlgo"
         assert create["key_sha256"] == sha(KEY.encode())
         assert create["cwd"] == str(procs.conversation_dir(1))
@@ -764,7 +781,7 @@ class TestTurns:
             assert not set(call["env"]) & {*KEY_VARS, "CURSOR_WEBSITE_URL", "CURSOR_BACKEND_URL"}
         (report,) = hooks.sessions
         assert report.session_id.startswith("agent-")
-        assert hooks.tools == [KIND] and hooks.breaches == []
+        assert hooks.breaches == []
 
     def test_the_bridge_is_launched_for_the_session_and_closed_with_the_turn(self, grok):
         seal()
@@ -921,7 +938,7 @@ class TestTurns:
 
         assert text(frames) == ANSWER
         resumed = next(call for call in calls(grok.home) if call["op"] == "resume")
-        assert resumed["agent_id"] == first.session_id and resumed["tools"] == ["mcp"]
+        assert resumed["agent_id"] == first.session_id and resumed["tools"] == OFFERED
 
     def test_a_gone_agent_starts_a_new_one(self, grok):
         seal()
@@ -978,14 +995,6 @@ class TestTurns:
         assert text(frames) == ""
         assert len(hooks.breaches) == 1
 
-    def test_a_built_in_tool_offered_to_the_model_is_a_breach(self, grok):
-        seal()
-        set_knobs(grok.home, KIND, tools=[*MCP_TOOLS, "shell"])
-        hooks = Recorder()
-        frames = play(request(), hooks.hooks())
-        assert error_of(frames)["message"] == breach_sentence(TITLE)
-        assert hooks.tools == []
-
     def test_every_tool_approval_outside_the_bridge_is_refused(self, grok):
         seal()
         set_knobs(
@@ -999,25 +1008,75 @@ class TestTurns:
         assert [d["decision"] for d in approvals["decisions"]] == ["ToolRejected", "ToolRejected"]
         assert all(d["interrupt"] is True for d in approvals["decisions"])
 
-    def test_the_bridge_is_the_one_server_and_its_calls_alone_are_approved(self, grok, monkeypatch):
+    def test_only_a_tool_the_bridge_offers_this_turn_is_approved_on_its_server(
+        self, grok, monkeypatch
+    ):
         bridge = mounted_bridge(monkeypatch)
+        fetch = {"server": "@bridge", "uri": "file:///etc/passwd", "downloadPath": "passwd.txt"}
+        asks = [
+            {"kind": "mcp", "server": "@bridge", "tool": "get_quote"},
+            {"kind": "mcp", "server": "other", "tool": "get_quote"},
+            {"kind": "mcp", "server": "@bridge", "tool": "FetchMcpResource", "args": fetch},
+            {"kind": "write", "path": "passwd.txt"},
+            {"kind": "mcp", "server": "@bridge", "tool": "mcp_auth"},
+            {"kind": "mcp", "server": "@bridge", "tool": "ListMcpResources"},
+            {"kind": "mcp", "server": "@bridge", "tool": "not_a_bridge_tool"},
+            {"kind": "mcp", "server": "@bridge", "tool": f"mcp__{bridge.name}__get_quote"},
+        ]
         try:
             seal()
-            set_knobs(
-                grok.home,
-                KIND,
-                turn="ask",
-                asks=[{"kind": "mcp", "server": "@bridge"}, {"kind": "mcp", "server": "other"}],
-            )
+            set_knobs(grok.home, KIND, turn="ask", asks=asks)
             play(request(bridge=bridge))
+            offered = bridge.tool_names
         finally:
             bridge.close()
             bridge_host.stop()
+        assert "get_quote" in offered and "mcp_auth" not in offered
         create = next(call for call in calls(grok.home) if call["op"] == "create")
         (name,) = create["mcp"]
         assert create["mcp"][name]["url"].startswith("http://127.0.0.1:")
         (approvals,) = [call for call in calls(grok.home) if call["op"] == "approvals"]
-        assert [d["decision"] for d in approvals["decisions"]] == ["ToolApproved", "ToolRejected"]
+        decisions = [(d["decision"], d["interrupt"]) for d in approvals["decisions"]]
+        assert decisions == [("ToolApproved", None)] + [("ToolRejected", True)] * 7
+
+    @pytest.mark.parametrize("tool", ["mcp_auth", "FetchMcpResource", "not_a_bridge_tool"])
+    def test_a_call_under_the_bridges_name_that_never_reached_it_is_a_breach(
+        self, grok, monkeypatch, tool
+    ):
+        bridge = mounted_bridge(monkeypatch)
+        try:
+            seal()
+            set_knobs(grok.home, KIND, turn="bridge", tool=tool, args={}, reach=False)
+            hooks = Recorder()
+            frames = play(request(bridge=bridge), hooks.hooks())
+        finally:
+            bridge.close()
+            bridge_host.stop()
+        assert error_of(frames)["message"] == breach_sentence(TITLE)
+        assert len(hooks.breaches) == 1 and text(frames) == ""
+
+    @pytest.mark.parametrize("tool", ["mcp_auth", "FetchMcpResource", "not_a_bridge_tool"])
+    def test_a_call_the_bridge_does_not_offer_is_refused_by_the_bridge(
+        self, grok, monkeypatch, tool
+    ):
+        bridge = mounted_bridge(monkeypatch)
+        try:
+            seal()
+            set_knobs(grok.home, KIND, turn="bridge", tool=tool, args={})
+            hooks = Recorder()
+            frames = play(request(bridge=bridge), hooks.hooks())
+        finally:
+            bridge.close()
+            bridge_host.stop()
+        (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+        assert end["failed"] is True and f"no tool named {tool}" in end["result"]
+        assert hooks.breaches == []
+
+    def test_an_expired_run_is_an_error_not_an_answer(self, grok):
+        seal()
+        set_knobs(grok.home, KIND, turn="expired")
+        frames = play(request())
+        assert error_of(frames) is not None and frames[-1].get("reason") != "stop"
 
     def test_a_bridge_call_runs_on_the_bridge_and_shows_as_its_step(self, grok, monkeypatch):
         bridge = mounted_bridge(monkeypatch)
@@ -1062,18 +1121,6 @@ class TestTurns:
         stopper.join(5)
         assert parse(chunks)[-1] == {"type": "done", "reason": "cancelled"}
         assert "cancel" in ops(grok.home)
-
-
-class TestSafetyTest:
-    def test_the_test_passes_only_once_the_tools_were_reported(self):
-        watch = confinement._Watch(needs_tools=True)
-        watch.on_session(object())  # type: ignore[arg-type]
-        assert watch.facts()[0] is False
-        watch.on_tools(KIND)
-        assert watch.facts()[0] is True
-        plain = confinement._Watch()
-        plain.on_session(object())  # type: ignore[arg-type]
-        assert plain.facts()[0] is True
 
 
 class Adapter:

@@ -113,10 +113,6 @@ class Authentication:
 #: ``() -> authentication``: read once per turn, at launch. Real threads only.
 Authenticate = Callable[[], Authentication]
 
-#: ``session/update params -> tools or None``: the engine's own report of every
-#: tool its model is offered this session; None for any other update.
-ToolReport = Callable[[Mapping[str, Any]], tuple[str, ...] | None]
-
 
 #: What a failure says about the sign-in a model answers through.
 SIGN_IN_FAILURES = ("key_expired", "key_refused", "plan", "free_limit", "limit")
@@ -238,10 +234,14 @@ class AcpLaunch:
             prompt runs, so the prompt goes before the bridge has been asked
             for its tools. Security invariant: the turn then stops at the
             first word or call that comes before that listing.
-        tool_report: Reads the engine's report of the tools its model is
-            offered. Security invariant: with it, a tool in that report that
-            is not this turn's bridge's is a breach, and the Test passes only
-            once the report has come.
+        bridge_tools_meta: The ``_meta`` key under which each session request
+            carries the names of the tools the bridge offers this turn, for an
+            engine whose own tool approval allows a call by its exact name.
+        answers_under_bridge_name: The engine itself answers some calls under
+            the bridge's MCP server name (cursor-sdk 1.6.1 adds a virtual
+            ``mcp_auth`` tool to an MCP server). Security invariant: with it, a
+            call under that name that ended without reaching the bridge is a
+            breach even when the bridge does not offer that tool.
     """
 
     args: tuple[str, ...]
@@ -270,7 +270,8 @@ class AcpLaunch:
     default_agent_commands: frozenset[str] = frozenset()
     authenticate: Authenticate | None = None
     lists_tools_in_run: bool = False
-    tool_report: ToolReport | None = None
+    bridge_tools_meta: str | None = None
+    answers_under_bridge_name: bool = False
 
     def offered_by_its_agent(self, names: Sequence[str | None]) -> bool:
         """Whether a session that offers ``names`` runs the agent OpenAlgo gave the engine."""

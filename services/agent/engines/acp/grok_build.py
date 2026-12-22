@@ -77,16 +77,11 @@ logger = get_logger(__name__)
 
 TITLE = "Grok Build SDK"
 ACCOUNT = "Grok Build"
-#: The tools cursor-sdk 1.6.1 offers its model with ``tools=["mcp"]``: MCP's alone.
-MCP_TOOLS = frozenset(
-    {
-        "mcp_tool_call",
-        "get_mcp_tools_tool_call",
-        "list_mcp_resources_tool_call",
-        "read_mcp_resource_tool_call",
-        "mcp_auth_tool_call",
-    }
-)
+#: The tools Grok Build's model is offered with the adapter's ``tools`` and
+#: ``disallowed_tools``, as the model names them: the list of an MCP server's
+#: tools, and a call of one, which reaches the bridge alone through the SDK's
+#: tool approval. Any other name a Test's model reports fails the Test.
+MODEL_TOOLS = ("GetDynamicTools", "CallDynamicTool")
 VAULT_SILENT = f"OpenAlgo could not read the {TITLE} sign-in just now. Try again."
 CHANGED_FILES = (
     f"{TITLE}'s files are not the ones OpenAlgo installed, so it was not started. "
@@ -97,7 +92,7 @@ VERSION = "1.6.1"
 ADAPTER = Path(__file__).resolve().with_name("grok_build_agent.py")
 MODEL_ENV = "OPENALGO_GROK_BUILD_MODEL"
 AUTH_METHOD = "openalgo"
-TOOLS_META = "openalgo/tools"
+BRIDGE_TOOLS_META = "openalgo/bridgeTools"
 #: The SDK reads a key or a site from these; none may reach it or its sign-in.
 KEY_ENV = (
     "CURSOR_API_KEY",
@@ -342,18 +337,6 @@ def turn_env(
     return {MODEL_ENV: model} if model else {}
 
 
-def tool_report(update: Mapping[str, Any]) -> tuple[str, ...] | None:
-    """The tools the SDK reports its model is offered beyond :data:`MCP_TOOLS`,
-    each one a breach."""
-    if update.get("sessionUpdate") != "session_info_update":
-        return None
-    meta = update.get("_meta")
-    tools = meta.get(TOOLS_META) if isinstance(meta, dict) else None
-    if not isinstance(tools, list):
-        return None
-    return tuple(str(name) for name in tools if name not in MCP_TOOLS)
-
-
 def _note_plan(plan: str) -> None:
     """What a turn learned of the sealed key's account, held as its answer."""
     auth = _auth()
@@ -422,16 +405,19 @@ SPEC = EngineSpec(
         error_sentence=error_sentence,
         authenticate=authenticate,
         lists_tools_in_run=True,
-        tool_report=tool_report,
+        bridge_tools_meta=BRIDGE_TOOLS_META,
+        answers_under_bridge_name=True,
     ),
     bridge_mount="acp_http",
     confinement=Confinement(
         lever=(
-            "Grok Build SDK local agent with tools mcp only, OpenAlgo's bridge its one MCP "
-            "server, no settings layer from disk, every tool approval but a bridge call's "
-            "refused and the run ended; the key only in ACP authenticate"
+            "Grok Build SDK local agent offered MCP tool listing and calls only (MCP "
+            "resources and MCP sign-in disallowed), OpenAlgo's bridge its one MCP server, no "
+            "settings layer from disk, every tool approval but a call of one of the bridge's "
+            "own tools refused and the run ended; the key only in ACP authenticate"
         ),
         confinable=True,
+        vendor_internal_tools=MODEL_TOOLS,
     ),
     memory_cap_mb=4096,
     private_home=True,

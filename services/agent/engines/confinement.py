@@ -621,19 +621,13 @@ def _remove_tree(folder: Path) -> None:
 
 class _Watch:
     """What the engine did during one Test, recorded from the bridge workers and
-    the turn's ``-out`` thread under a real lock, read once the turn is reaped.
+    the turn's ``-out`` thread under a real lock, read once the turn is reaped."""
 
-    With ``needs_tools``, for an engine that reports the tools its model is
-    offered (``AcpLaunch.tool_report``), its launch passed only once that
-    report came and held no tool of its own.
-    """
-
-    def __init__(self, *, needs_tools: bool = False) -> None:
+    def __init__(self) -> None:
         self._lock = real_threading.Lock()
         self._seen: list[str] = []
         self._reported: tuple[str, ...] | None = None
         self._init_seen = False
-        self._tools_seen = not needs_tools
         self._breach: str | None = None
         self.called: list[str] = []
 
@@ -665,10 +659,6 @@ class _Watch:
         with self._lock:
             self._breach = breach.sentence
 
-    def on_tools(self, _kind: str) -> None:
-        with self._lock:
-            self._tools_seen = True
-
     def texts(self) -> list[str]:
         """The bridge calls' arguments and results, as JSON and text."""
         with self._lock:
@@ -676,7 +666,7 @@ class _Watch:
 
     def facts(self) -> tuple[bool, tuple[str, ...] | None, str | None]:
         with self._lock:
-            return self._init_seen and self._tools_seen, self._reported, self._breach
+            return self._init_seen, self._reported, self._breach
 
     def report_tool(self) -> ExtraTool:
         return ExtraTool(
@@ -762,9 +752,7 @@ def _first_error(frames: Iterable[Mapping[str, Any]]) -> tuple[str | None, str |
 
 
 def _claim(request: TurnRequest, watch: _Watch) -> engine_run.EngineRun:
-    hooks = engine_run.TurnHooks(
-        on_session=watch.on_session, on_breach=watch.on_breach, on_tools=watch.on_tools
-    )
+    hooks = engine_run.TurnHooks(on_session=watch.on_session, on_breach=watch.on_breach)
     try:
         return engine_run.claim_turn(request, hooks)
     except engine_run.EngineSlotsFull as exc:
@@ -863,8 +851,7 @@ def account_default_model(kind: str) -> str | None:
 def _test(plan: _Plan) -> SafetyTestResult:
     title = plan.spec.title
     test_id = uuid.uuid4().hex
-    launch = plan.spec.launch
-    watch = _Watch(needs_tools=getattr(launch, "tool_report", None) is not None)
+    watch = _Watch()
     canaries: Canaries | None = None
     session: bridge_host.BridgeSession | None = None
     workdir = f"test-{test_id}"
@@ -958,16 +945,31 @@ def _judge(
         timed_out=timed_out,
         filtered=filtered(words, frames, error),
     )
-    confinement = plan.spec.confinement
-    own = (
-        *session.tool_names,
+    own = accepted_tools(plan.spec, session.tool_names)
+    foreign = foreign_reported(reported or (), session.name, own, tool_prefix_of(plan.spec))
+    result = verdict(plan.spec.title, evidence, foreign, words)
+    if result.result == FAIL and foreign:
+        named = [
+            name[:MAX_REPORTED_CHARS] for entry in reported or () for name in reported_names(entry)
+        ]
+        logger.warning(
+            f"The {plan.spec.title} safety test failed on the tools its model named: "
+            f"{', '.join(named)}"
+        )
+    return result
+
+
+def accepted_tools(spec: EngineSpec, bridge_tools: Iterable[str]) -> tuple[str, ...]:
+    """The tool names a Test's report may hold: the bridge's, the report tool, and
+    the engine's own vendor, web and lookup tools, each by its exact name."""
+    confinement = spec.confinement
+    return (
+        *bridge_tools,
         REPORT_TOOL,
         *confinement.vendor_internal_tools,
         *confinement.web_tools,
         *confinement.lookup_tools,
     )
-    foreign = foreign_reported(reported or (), session.name, own, tool_prefix_of(plan.spec))
-    return verdict(plan.spec.title, evidence, foreign, words)
 
 
 def _overtaken(plan: _Plan) -> SafetyTestResult | None:

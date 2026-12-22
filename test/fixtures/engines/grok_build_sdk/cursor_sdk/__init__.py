@@ -6,12 +6,14 @@ knobs in ``$HOME/.oa-fake/grok_build.json`` ask:
 
 - ``turn``: ``answer`` (default) streams a reply; ``thinking`` adds a thought
   first; ``bridge`` reports one MCP call of the session's server, ``tool`` by
-  name; ``builtin`` reports a ``shell`` call; ``ask`` asks the approval
-  handler about each request in ``asks`` and records its decisions;
-  ``plan`` and ``auth`` fail the send as Grok Build does for a Free plan and a
-  refused key; ``ended_plan`` ends the run with ``plan_required``; ``hang``
-  waits until the run is cancelled.
-- ``tools``: what the system message says the model is offered (``["mcp"]``).
+  name, as the model's ``CallDynamicTool`` arrives, and with ``reach`` false
+  ends it refused without reaching the bridge; ``builtin`` reports a
+  ``shell`` call; ``ask`` asks the approval handler about each request in
+  ``asks`` (``kind``, ``server``, ``tool``, ``args``; ``@bridge`` names the
+  session's server) and records its decisions; ``plan`` and ``auth`` fail the
+  send as Grok Build does for a Free plan and a refused key; ``ended_plan``
+  ends the run with ``plan_required``; ``expired`` ends it ``expired``;
+  ``hang`` waits until the run is cancelled.
 - ``gone``: ``AsyncAgent.resume`` answers that the agent does not exist.
 - ``send_wait``: seconds ``send`` takes, after recording ``sending``.
 - ``cancel_fails``: ``AsyncRun.cancel`` raises an untyped error naming an account.
@@ -25,7 +27,8 @@ starts a sleeping child in the bridge's place, which ``aclose`` stops; the
 child reports whether its stdin or stdout is a pipe it inherited.
 
 A run first initializes each HTTP MCP server the agent was given and lists its
-tools, as the SDK does when a run starts.
+tools, as the SDK does when a run starts. As cursor-sdk 1.6.1's local runs do,
+its stream carries no ``system`` message, and ``wait`` drains the stream.
 
 Every call appends one JSON line to ``$HOME/.oa-fake/grok_build-calls.jsonl``:
 the operation, the options' shape, the environment's variable names and the
@@ -44,19 +47,13 @@ import subprocess
 import sys
 import urllib.request
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
 from cursor_sdk import errors
 
 __version__ = "1.6.1"
-MCP_TOOLS = (
-    "mcp_tool_call",
-    "get_mcp_tools_tool_call",
-    "list_mcp_resources_tool_call",
-    "read_mcp_resource_tool_call",
-    "mcp_auth_tool_call",
-)
 
 CLI = "grok_build"
 
@@ -113,6 +110,7 @@ class AgentOptions:
     local: Any = None
     mcp_servers: Any = None
     tools: Any = None
+    disallowed_tools: Any = None
 
 
 @dataclass(frozen=True)
@@ -159,17 +157,17 @@ class ShellToolApprovalRequest:
 
 
 @dataclass(frozen=True)
+class WriteToolApprovalRequest:
+    kind: str
+    path: str
+
+
+@dataclass(frozen=True)
 class _Update:
     type: str
     text: str = ""
     call_id: str = ""
     tool_call: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
-class _System:
-    type: str
-    tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -233,6 +231,7 @@ def _options_shape(options: AgentOptions) -> dict[str, Any]:
         "model": options.model,
         "name": options.name,
         "tools": list(options.tools) if options.tools is not None else None,
+        "disallowed_tools": list(options.disallowed_tools or []),
         "mcp": {
             name: {"url": server.url, "headers": sorted((server.headers or {}).keys())}
             for name, server in (options.mcp_servers or {}).items()
@@ -275,18 +274,26 @@ class AsyncRun:
         self.on_delta = getattr(options, "on_delta", None)
         self.cancelled = aio.Event()
         self.status = "running"
+        self.played = False
 
     async def _delta(self, update: _Update) -> None:
         if self.on_delta is not None:
             await _maybe_await(self.on_delta(update))
 
-    async def stream(self):
+    async def stream(self) -> AsyncIterator[Any]:
+        if not self.played:
+            self.played = True
+            await self._play()
+        events: tuple[Any, ...] = ()
+        for event in events:
+            yield event
+
+    async def _play(self) -> None:
         turn = self.knobs.get("turn", "answer")
         servers = self.agent.options.mcp_servers or {}
         if turn != "no_list":
             for server in servers.values():
                 await aio.to_thread(_open_mcp, server)
-        yield _System("system", tuple(self.knobs.get("tools", MCP_TOOLS)))
         if turn == "thinking":
             await self._delta(_Update("thinking-delta", text="Thinking it through."))
         play = {"bridge": self._bridge_call, "builtin": self._builtin_call, "ask": self._asks}
@@ -315,15 +322,25 @@ class AsyncRun:
             "args": {"providerIdentifier": bridge, "toolName": tool, "args": arguments},
         }
         await self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
+        if self.knobs.get("reach") is False:
+            call["result"] = {"status": "error", "error": {"message": "rejected"}}
+            await self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
+            return
         answer = await aio.to_thread(
             _mcp, server, "tools/call", {"name": tool, "arguments": arguments}
         )
+        outcome = answer.get("result") or {}
         texts = [
             {"text": {"text": item.get("text", "")}}
-            for item in answer.get("result", {}).get("content", [])
+            for item in outcome.get("content", [])
             if item.get("type") == "text"
         ]
-        call["result"] = {"status": "success", "value": {"content": texts}}
+        if "error" in answer:
+            texts = [{"text": {"text": str(answer["error"].get("message", ""))}}]
+        call["result"] = {
+            "status": "success",
+            "value": {"content": texts, "isError": bool(outcome.get("isError", "error" in answer))},
+        }
         await self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
 
     async def _builtin_call(self) -> None:
@@ -338,7 +355,11 @@ class AsyncRun:
                 server = ask.get("server", "")
                 if server == "@bridge":
                     server = next(iter(self.agent.options.mcp_servers or {}), "")
-                request: Any = McpToolApprovalRequest("mcp", server, "get_quotes")
+                request: Any = McpToolApprovalRequest(
+                    "mcp", server, ask.get("tool", "get_quote"), dict(ask.get("args", {}))
+                )
+            elif ask.get("kind") == "write":
+                request = WriteToolApprovalRequest("write", ask.get("path", "fetched.txt"))
             else:
                 request = ShellToolApprovalRequest("shell", "echo hi")
             decision = await _maybe_await(handler(request)) if handler is not None else None
@@ -352,6 +373,8 @@ class AsyncRun:
         record({"op": "approvals", "decisions": decisions})
 
     async def wait(self) -> RunResult:
+        async for _event in self.stream():
+            pass
         turn = self.knobs.get("turn", "answer")
         if self.cancelled.is_set():
             self.status = "cancelled"
@@ -359,6 +382,8 @@ class AsyncRun:
         self.status = "finished"
         if turn == "ended_plan":
             return RunResult(self.id, self.agent.agent_id, "error", error_code="plan_required")
+        if turn == "expired":
+            return RunResult(self.id, self.agent.agent_id, "expired")
         usage = TokenUsage(1200, 30, 800, 0, 1230)
         return RunResult(self.id, self.agent.agent_id, "finished", usage=usage)
 

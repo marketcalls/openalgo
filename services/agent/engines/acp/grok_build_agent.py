@@ -26,13 +26,14 @@ stdin unset, gets the null device; on Windows it also hangs at start-up while
 it shares a pipe this process is reading.
 
 Security invariants, held here whatever the core asks: the model is offered
-MCP alone (``tools=["mcp"]``), with the one HTTP MCP server the session names
-and no settings layer from disk; every tool call the SDK asks about is
-approved only when it is that server's, and any other is refused and ends the
-run. The key arrives only in ``authenticate`` and is never written, logged or
-put in the environment; the variables the SDK would read a key or a site from
-are removed before it loads. The tools the SDK says it offers the model are
-reported to the core (``_meta["openalgo/tools"]`` of a ``session_info_update``).
+MCP tool listing and MCP tool calls alone (:data:`OFFERED_TOOLS`, MCP
+resources and MCP sign-in disallowed), with the one HTTP MCP server the
+session names and no settings layer from disk; a tool call the SDK asks about
+is approved only when it is that server's and names one of the tools the
+bridge offers this turn (``_meta["openalgo/bridgeTools"]`` of the session
+request), and any other is refused and ends the run. The key arrives only in
+``authenticate`` and is never written, logged or put in the environment; the
+variables the SDK would read a key or a site from are removed before it loads.
 """
 
 from __future__ import annotations
@@ -62,7 +63,15 @@ PROTOCOL_VERSION = 1
 AUTH_METHOD = "openalgo"
 MODEL_ENV = "OPENALGO_GROK_BUILD_MODEL"
 DEFAULT_MODEL = "default"
-TOOLS_META = "openalgo/tools"
+BRIDGE_TOOLS_META = "openalgo/bridgeTools"
+#: cursor-sdk 1.6.1's names for the model's MCP tool listing and MCP tool calls.
+OFFERED_TOOLS = ("mcp_tool_call", "get_mcp_tools_tool_call")
+#: MCP resources, which can write a fetched one into the workspace, and MCP sign-in.
+DISALLOWED_TOOLS = (
+    "list_mcp_resources_tool_call",
+    "read_mcp_resource_tool_call",
+    "mcp_auth_tool_call",
+)
 REFUSED_TOOL = "OpenAlgo allows only its own tools here."
 SIGNED_OUT = -32000
 INTERNAL = -32603
@@ -361,9 +370,11 @@ def tool_update(call_id: str, call: Mapping[str, Any], done: bool) -> dict[str, 
         update["status"] = "in_progress"
         return update
     result = _record(call.get("result"))
-    update["status"] = "failed" if result.get("status") == "error" else "completed"
+    value = _record(result.get("value"))
+    failed = result.get("status") == "error" or value.get("isError") is True
+    update["status"] = "failed" if failed else "completed"
     blocks = []
-    for item in _record(result.get("value")).get("content") or ():
+    for item in value.get("content") or ():
         text = _record(_record(item).get("text")).get("text")
         if isinstance(text, str):
             blocks.append({"type": "content", "content": {"type": "text", "text": text}})
@@ -439,7 +450,7 @@ def answer_run(request_id: object, result: Any, *, cancelled: bool) -> None:
         answer["usage"] = usage
     if status == "cancelled" or cancelled:
         answer["stopReason"] = "cancelled"
-    elif status == "error":
+    elif status in ("error", "expired"):
         code = getattr(result, "error_code", None)
         code = code if isinstance(code, str) and len(code) <= 80 else None
         if code in PLAN_CODES:
@@ -470,7 +481,7 @@ class Server:
         self.ended = asyncio.Event()
         self.pending: set[asyncio.Task[None]] = set()
 
-    def options(self, cwd: str, servers: object) -> Any:
+    def options(self, cwd: str, servers: object, bridge_tools: object) -> Any:
         mcp: dict[str, Any] = {}
         for entry in servers if isinstance(servers, list) else []:
             entry = _record(entry)
@@ -484,11 +495,19 @@ class Server:
             }
             mcp[name] = cursor_sdk.HttpMcpServerConfig(url=url, headers=headers)
         bridge = next(iter(mcp), None)
+        offered = (
+            frozenset(name for name in bridge_tools if isinstance(name, str) and name)
+            if isinstance(bridge_tools, list) and bridge is not None
+            else frozenset()
+        )
 
         def approve(request: Any) -> Any:
-            if getattr(request, "kind", None) == "mcp" and bridge is not None:
-                if getattr(request, "server_name", None) == bridge:
-                    return cursor_sdk.ToolApproved()
+            if (
+                getattr(request, "kind", None) == "mcp"
+                and getattr(request, "server_name", None) == bridge
+                and getattr(request, "tool_name", None) in offered
+            ):
+                return cursor_sdk.ToolApproved()
             return cursor_sdk.ToolRejected(reason=REFUSED_TOOL, interrupt=True)
 
         return cursor_sdk.AgentOptions(
@@ -499,7 +518,8 @@ class Server:
                 cwd=cwd, setting_sources=[], on_tool_approval=approve
             ),
             mcp_servers=mcp or None,
-            tools=["mcp"],
+            tools=list(OFFERED_TOOLS),
+            disallowed_tools=list(DISALLOWED_TOOLS),
         )
 
     async def client(self, cwd: str) -> Any:
@@ -536,7 +556,9 @@ class Server:
             fail(request_id, INVALID, "cwd must be an absolute path.")
             return
         try:
-            options = self.options(cwd, params.get("mcpServers"))
+            options = self.options(
+                cwd, params.get("mcpServers"), _record(params.get("_meta")).get(BRIDGE_TOOLS_META)
+            )
             client = await self.client(cwd)
             if resumed is None:
                 agent = await AsyncAgent.create(options, client=client)
@@ -575,13 +597,6 @@ class Server:
             session.run = run
             if session.cancelled:
                 await _cancel_run(run)
-            async for event in run.stream():
-                if getattr(event, "type", None) == "system":
-                    tools = [str(name) for name in getattr(event, "tools", ()) or ()]
-                    notify(
-                        session_id,
-                        {"sessionUpdate": "session_info_update", "_meta": {TOOLS_META: tools}},
-                    )
             result = await run.wait()
         except sdk_errors.CursorAgentError as exc:
             if session.cancelled:

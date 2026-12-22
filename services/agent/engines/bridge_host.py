@@ -1209,7 +1209,11 @@ def _read_requests(host: _Host, conn: _Conn, endpoint: _Endpoint) -> None:
             if length > MAX_FRAME_BYTES:
                 raise bridge_http.Refused(413)
         except bridge_http.Refused as refused:
-            _warn_peer(host, "The engine bridge refused an HTTP request it does not serve")
+            # Only the session's own client reaches a 405: its host, token and path
+            # matched. The MCP Streamable HTTP client opens its event stream with a
+            # GET and expects 405 from a server that has none (MCP 2025-06-18).
+            if refused.status != 405:
+                _warn_peer(host, "The engine bridge refused an HTTP request it does not serve")
             _answer_http(host, conn, bridge_http.refusal(refused.status), close=True)
             return
         if len(conn.inbox) < head.size + length:

@@ -85,12 +85,14 @@ Grok Build until it ends: to end it now, delete the key named OpenAlgo on
 The same as every engine: only OpenAlgo's own tools. Each turn starts the
 SDK's local agent with:
 
-- its built-in tools off (no shell, no file reads or edits, no web);
+- its built-in tools off (no shell, no file reads or edits, no web), and of
+  its MCP tools only the two that list and call OpenAlgo's tools (no MCP
+  resources, no MCP sign-in);
 - OpenAlgo's tools as its one MCP server;
 - no Cursor settings, rules or MCP servers read from disk, and a home folder
   of OpenAlgo's own;
 - every tool approval the SDK asks for refused, and the run ended, unless it
-  is a call of OpenAlgo's tools.
+  is a call of one of the OpenAlgo tools that chat offers, by its exact name.
 
 Grok Build SDK chats get **no order tools**, as with Antigravity: it can read
 quotes, positions, holdings and the rest, but it cannot place, modify or cancel
@@ -100,10 +102,12 @@ offers it one. To act
 on its answer, place the order yourself or use an engine that offers order
 tools.
 
-If the SDK ever reports or runs a tool of its own, OpenAlgo stops the reply
-and switches the engine off. Run the **safety test** in its row before you
-turn it on for chats; it passes only once the SDK has reported that its model
-is offered OpenAlgo's tools alone.
+If the SDK ever runs a tool of its own, OpenAlgo stops the reply and switches
+the engine off. Run the **safety test** in its row before you turn it on for
+chats. Grok Build's model names its tools for the test; it passes only when
+they are OpenAlgo's tools and the two that list and call them,
+`GetDynamicTools` and `CallDynamicTool`. Any other name, such as
+`FetchMcpResource` or `mcp_auth`, fails the test.
 
 #### If cursor-sdk 1.6.1 leaves PyPI
 

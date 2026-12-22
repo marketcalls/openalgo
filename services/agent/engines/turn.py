@@ -234,8 +234,6 @@ class Step:
         engine_said: The engine's own words for the failure an error frame in
             ``frames`` explains, keys and account ids masked: for the log,
             never for the trader.
-        tools_reported: The engine reported the tools its model is offered,
-            and none is its own (``AcpLaunch.tool_report``).
     """
 
     frames: list[Frame] = field(default_factory=list)
@@ -246,7 +244,6 @@ class Step:
     send: list[bytes] = field(default_factory=list)
     relaunch: bool = False
     engine_said: str | None = None
-    tools_reported: bool = False
 
 
 #: How long a stopped turn usually gets to end itself before its tree is killed.
