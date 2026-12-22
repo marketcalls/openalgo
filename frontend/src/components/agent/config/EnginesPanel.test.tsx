@@ -1591,12 +1591,12 @@ describe('EnginesPanel automatic safety test', () => {
       [
         { last_test: { ...last, result: 'inconclusive' } },
         'Test again',
-        'It ended. Check the sign-in and the model to test on, then test again.',
+        'Last test did not finish, just now (manual, version 1.2.3). If it happens again, check the sign-in and the model to test on.',
       ],
       [
         { confinement: 'cannot_confine', last_test: { ...last, result: 'fail' } },
         'Test again',
-        `It ended. Update ${engine.title} once a newer version is out, then test again.`,
+        `Last test did not pass, just now (manual, version 1.2.3). Update ${engine.title} once a newer version is out, then test again.`,
       ],
     ]
     for (const [state, label, said] of states) {
@@ -1629,6 +1629,17 @@ describe('EnginesPanel automatic safety test', () => {
     expect(within(codex).getByRole('switch', { name: 'Use for chats' })).toBeEnabled()
     expect(api.testEngine).not.toHaveBeenCalled()
   })
+
+  it('reads the end of a test again by itself when the push that says so never came', async () => {
+    served = listing([codexSnapshot({ testing: true })])
+    renderPanel()
+    const codex = await row('Codex')
+    served = listing([codexSnapshot({ confinement: 'confined' })])
+
+    expect(
+      await within(codex).findByRole('switch', { name: 'Use for chats' }, { timeout: 7_000 })
+    ).toBeEnabled()
+  }, 10_000)
 
   it('says at the sign-in step that a check follows, only when one does', async () => {
     served = listing([

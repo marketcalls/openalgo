@@ -383,10 +383,30 @@ def test_a_chat_sent_during_the_check_is_told_to_wait(client, engines, monkeypat
     assert engine_chat.turn_refusal(spec) == confinement.checking_sentence(TITLE, enabled=True)
 
 
-def test_a_sign_out_or_a_removed_key_drops_a_request_not_started(engines):
+def test_a_sign_out_drops_a_request_not_started(client, engines):
     assert agent_engine_tests_db.request_test("codex")
-    agent_engine_tests_db.withdraw_request("codex")
+
+    status, body = ask(client, "post", f"{ENGINES}/codex/sign-out")
+
+    assert status == 200, body
     assert agent_engine_tests_db.kept_request("codex") is None
+
+
+def test_saving_a_key_asks_for_the_test_and_removing_it_drops_the_request(
+    client, engines, monkeypatch
+):
+    spec = next(get_spec(kind) for kind in ENGINE_KINDS if get_spec(kind).keys)
+    env = spec.keys[0].env
+    monkeypatch.setattr(agent_routes.engine_keys, "save", lambda spec, _env, _key: spec.keys[0])
+    monkeypatch.setattr(agent_routes.engine_keys, "remove", lambda spec, _env: spec.keys[0])
+
+    status, body = ask(client, "put", f"{ENGINES}/{spec.kind}/keys/{env}", {"key": "made-up"})
+    assert status == 200, body
+    assert agent_engine_tests_db.kept_request(spec.kind) is not None
+
+    status, body = ask(client, "delete", f"{ENGINES}/{spec.kind}/keys/{env}")
+    assert status == 200, body
+    assert agent_engine_tests_db.kept_request(spec.kind) is None
 
 
 def test_an_upgraded_install_with_engines_signed_in_tests_none(client, engines):

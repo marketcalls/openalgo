@@ -16,6 +16,7 @@ import {
 } from '@/api/agentEngines'
 
 const INSTALL_POLL_MS = 1500
+const TEST_POLL_MS = 5_000
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -226,6 +227,13 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
       )}
     </div>
   )
+}
+
+/** How often to read the listing while something runs whose pushed end a dropped socket could lose. */
+function pollMs(engines: EngineSnapshot[]): number | false {
+  if (engines.some((engine) => engine.own_copy?.state === 'installing')) return INSTALL_POLL_MS
+  if (engines.some((engine) => engine.testing || engine.test_waiting)) return TEST_POLL_MS
+  return false
 }
 
 function signedInHere(engine: EngineSnapshot, onRescan: RescanProps['onRescan']) {
@@ -540,10 +548,7 @@ export function EngineRows() {
     queryKey: engineQueryKeys.list(),
     queryFn: getEngines,
     retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.engines.some((engine) => engine.own_copy?.state === 'installing')
-        ? INSTALL_POLL_MS
-        : false,
+    refetchInterval: (query) => pollMs(query.state.data?.engines ?? []),
   })
 
   const rescan = useMutation({

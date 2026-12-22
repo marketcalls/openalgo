@@ -17,9 +17,9 @@ function nextStep(result: EngineTestResult, title: string): string {
     case 'pass':
       return ''
     case 'inconclusive':
-      return 'Check the sign-in and the model to test on, then test again.'
+      return ' If it happens again, check the sign-in and the model to test on.'
     case 'fail':
-      return `Update ${title} once a newer version is out, then test again.`
+      return ` Update ${title} once a newer version is out, then test again.`
   }
 }
 
@@ -41,12 +41,15 @@ export function EngineLastTest({ engine, told }: EngineLastTestProps) {
   if (!last) return null
   return (
     <div className="space-y-2">
-      <p className="text-xs text-muted-foreground">{lastTestLine(last)}</p>
+      <p className="text-xs text-muted-foreground">
+        {lastTestLine(last)}
+        {nextStep(last.result, engine.title)}
+      </p>
       {last.result === 'pass' || told ? null : (
         <OutcomeLine
           outcome={{
             tone: last.result === 'fail' ? 'error' : 'warning',
-            text: `${last.message} ${nextStep(last.result, engine.title)}`,
+            text: last.message,
           }}
         />
       )}
