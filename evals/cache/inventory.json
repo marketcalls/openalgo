@@ -1278,14 +1278,14 @@
    "why": "When each engine's Test came due, its place in line."
   },
   {
-   "id": "services/agent/engines/retest.py:_outcomes",
-   "role": "state",
-   "why": "Each engine's last automatic Test outcome."
-  },
-  {
    "id": "services/agent/engines/retest.py:_refused",
    "role": "throttle",
    "why": "How long each engine's refused automatic Test waits before it is tried again."
+  },
+  {
+   "id": "services/agent/engines/retest.py:_sign_ins_noted",
+   "role": "state",
+   "why": "The last sign-in of each engine already followed by its Test request."
   },
   {
    "id": "services/agent/engines/run.py:_conversations",
