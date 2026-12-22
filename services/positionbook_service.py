@@ -142,8 +142,8 @@ def get_positionbook_with_auth(
 
         return True, {"status": "success", "data": formatted_positions}, 200
     except BrokerBusyError as e:
-        # Raised only under the gthread worker, when the broker's rate limit
-        # would have kept this request waiting too long.
+        # The broker's rate limit would have kept this request waiting too long
+        # (gthread), or kept refusing a read an order was waiting for.
         return broker_busy_result(e, "Positions request")
     except Exception as e:
         logger.exception(f"Error processing positions data: {e}")

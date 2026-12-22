@@ -45,7 +45,7 @@ Every `/api/v1` call is timed, not only orders. The monitor reports them one gro
 │  T4: Response Sent ─────────────────────────────────────────────────────►   │
 │                                                                              │
 │  total_latency_ms = T4 - T0                                                 │
-│  overhead_ms = validation_ms + response_ms                                  │
+│  overhead_ms = total_latency_ms - rtt_ms - queue_wait_ms                    │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -55,10 +55,12 @@ Every `/api/v1` call is timed, not only orders. The monitor reports them one gro
 
 | Metric | Description |
 |--------|-------------|
-| rtt_ms | Broker API round-trip time |
+| rtt_ms | Broker time: every call the request made to the broker, added up |
+| broker_calls | How many calls rtt_ms adds up |
+| queue_wait_ms | Time spent waiting for the broker's request limit, retries after a refusal included |
 | validation_latency_ms | Pre-request validation |
 | response_latency_ms | Post-response processing |
-| overhead_ms | Total OpenAlgo overhead |
+| overhead_ms | What is left of the total: OpenAlgo's own time |
 | total_latency_ms | End-to-end time |
 
 ### Database Schema
@@ -80,6 +82,8 @@ Every `/api/v1` call is timed, not only orders. The monitor reports them one gro
 │ validation_ms    │ FLOAT        │ Validation time  │
 │ response_ms      │ FLOAT        │ Response time    │
 │ overhead_ms      │ FLOAT        │ OpenAlgo overhead│
+│ queue_wait_ms    │ FLOAT        │ Wait for limit   │
+│ broker_calls     │ INTEGER      │ Broker calls     │
 │ total_latency_ms │ FLOAT        │ Total time       │
 │ request_body     │ JSON         │ Original request │
 │ response_body    │ JSON         │ Broker response  │
@@ -87,6 +91,8 @@ Every `/api/v1` call is timed, not only orders. The monitor reports them one gro
 │ error            │ VARCHAR(500) │ Error message    │
 └──────────────────┴──────────────┴──────────────────┘
 ```
+
+`queue_wait_ms` and `broker_calls` are empty on records written before they were measured. On those, `rtt_ms` is the last broker call alone and any wait is inside `overhead_ms`; an average wait leaves them out. A plugin that calls its broker outside the shared HTTP client, or on a pool of threads, is not counted call by call: with no counted call, the whole request is `rtt_ms`.
 
 `order_type` holds the endpoint the call was to (`PLACE`, `HISTORY`, `FUNDS` and so on), not the price type of an order. The column name is from when only orders were recorded.
 

@@ -29,8 +29,10 @@ export interface LatencyFigures {
   total_orders: number
   failed_orders: number
   success_rate: number
-  /** Time spent waiting on the broker. */
+  /** Time spent waiting on the broker's answers, every call added up. */
   avg_rtt: number
+  /** Time spent waiting for the broker's request limit, or null when never measured. */
+  avg_queue_wait: number | null
   /** Time spent inside OpenAlgo. */
   avg_overhead: number
   avg_total: number
@@ -91,6 +93,9 @@ export interface LatencyLog {
   validation_latency_ms: number
   response_latency_ms: number
   overhead_ms: number
+  /** Null on records written before the wait was measured. */
+  queue_wait_ms: number | null
+  broker_calls: number | null
   total_latency_ms: number
   status: string
   error: string | null
@@ -120,6 +125,7 @@ function completeStats(group: string, raw: Partial<LatencyStats> | null | undefi
     success_rate: 0,
     avg_rtt: 0,
     avg_overhead: 0,
+    avg_queue_wait: null,
     avg_total: 0,
     p50_total: 0,
     p90_total: 0,
@@ -158,6 +164,8 @@ export const latencyApi = {
       ...log,
       endpoint: log.endpoint ?? log.order_type ?? 'Unknown',
       group: log.group ?? group,
+      queue_wait_ms: log.queue_wait_ms ?? null,
+      broker_calls: log.broker_calls ?? null,
     }))
   },
 

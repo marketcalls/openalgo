@@ -4,12 +4,14 @@ with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
 """
 
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
+from utils import broker_timing
 from utils.lazy import LazyInit
 from utils.logging import get_logger
 
@@ -230,6 +232,14 @@ class _BrokerTransport(httpx.HTTPTransport):
 class _BrokerClient(httpx.Client):
     """HTTPX client using the broker transport while retaining env proxy mounts."""
 
+    def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        """Send ``request``, adding its time to the latency monitor's broker time."""
+        started = time.monotonic()
+        try:
+            return super().send(request, **kwargs)
+        finally:
+            broker_timing.add_broker_call(time.monotonic() - started)
+
     def _init_transport(
         self,
         verify=True,
@@ -337,22 +347,8 @@ def request(method: str, url: str, **kwargs) -> httpx.Response:
     Raises:
         httpx.HTTPError: If the request fails
     """
-    import time
-
-    from flask import g
-
     client = get_httpx_client()
-
-    # Track actual broker API call time for latency monitoring
-    broker_api_start = time.time()
     response = client.request(method, url, **kwargs)
-    broker_api_end = time.time()
-
-    # Store broker API time in Flask's g object for latency tracking
-    if hasattr(g, "latency_tracker"):
-        broker_api_time_ms = (broker_api_end - broker_api_start) * 1000
-        g.broker_api_time = broker_api_time_ms
-        logger.debug(f"Broker API call took {broker_api_time_ms:.2f}ms")
 
     # Log the actual HTTP version used (info level for visibility)
     if response.http_version:
@@ -427,9 +423,6 @@ def _create_http_client() -> httpx.Client:
         httpx.Client: A configured HTTP client with protocol auto-negotiation and timing hooks
     """
     import os
-    import time
-
-    from flask import g
 
     # Event hooks for tracking broker API timing
     def log_request(request):
@@ -445,17 +438,6 @@ def _create_http_client() -> httpx.Client:
             start_time = response.request.extensions.get("start_time")
             if start_time:
                 duration_ms = (time.time() - start_time) * 1000
-
-                # Store broker API time in Flask's g object for latency tracking
-                try:
-                    from flask import has_request_context
-
-                    if has_request_context() and hasattr(g, "latency_tracker"):
-                        g.broker_api_time = duration_ms
-                        logger.debug(f"Broker API call took {duration_ms:.2f}ms")
-                except (RuntimeError, AttributeError):
-                    # Not in Flask request context or g not available
-                    pass
 
                 logger.debug(f"Request completed in {duration_ms:.2f}ms")
         except Exception as e:

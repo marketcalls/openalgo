@@ -309,7 +309,6 @@ test/test_samco_socket_close_race.py                 # unreviewed
 test/test_sandbox_pnl_snapshot_days.py               # unreviewed
 test/test_sandbox_stop_loss_cancel_modify.py         # unreviewed
 test/test_scalping_futures_contracts.py              # unreviewed
-test/test_scalping_risk_monitor.py                   # unreviewed
 test/test_scheduler_session_cleanup.py               # unreviewed
 test/test_sector_rotation.py                         # unreviewed
 test/test_sector_rotation_api.py                     # unreviewed

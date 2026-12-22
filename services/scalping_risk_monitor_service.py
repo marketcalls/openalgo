@@ -47,6 +47,7 @@ import time
 
 from utils import real_threading as _real_threading
 from utils.logging import get_logger
+from utils.order_priority_limiter import order_read
 
 logger = get_logger(__name__)
 
@@ -530,6 +531,12 @@ class ScalpingRiskMonitor:
                 return
             exit_api_key, auth_token, broker = auth
             net_qty = self._live_net_qty(symbol, exchange, product, exit_api_key, auth_token, broker)
+            if net_qty is None:
+                logger.error(
+                    "Scalping auto-exit for %s: the position could not be read, will retry",
+                    symbol,
+                )
+                return
             mode = state.get("mode")
             if net_qty == 0:
                 self._clear_state(key, symbol, exchange, product, mode)
@@ -637,18 +644,26 @@ class ScalpingRiskMonitor:
             logger.debug("scalping_sl_update emit failed: %s", e)
 
     # ------------------------------------------------------------------ helpers
-    def _live_net_qty(self, symbol, exchange, product, api_key, auth_token, broker) -> int:
+    def _live_net_qty(
+        self, symbol: str, exchange: str, product: str, api_key: str, auth_token: str, broker: str
+    ) -> int | None:
+        """The signed open quantity, or None when it could not be read.
+
+        None is never "flat": a caller that took it for flat would delete the
+        stop of a position that is still open.
+        """
         from services.positionbook_service import get_positionbook
 
         try:
-            ok, resp, _code = get_positionbook(
-                api_key=api_key, auth_token=auth_token, broker=broker
-            )
+            with order_read():
+                ok, resp, _code = get_positionbook(
+                    api_key=api_key, auth_token=auth_token, broker=broker
+                )
         except Exception as e:
-            logger.debug("Positionbook fetch error: %s", e)
-            return 0
+            logger.exception("Positionbook fetch error: %s", e)
+            return None
         if not ok or not isinstance(resp, dict):
-            return 0
+            return None
         ex = (exchange or "").upper()
         pr = (product or "").upper()
         for p in resp.get("data") or []:
@@ -660,7 +675,7 @@ class ScalpingRiskMonitor:
                 try:
                     return int(float(p.get("quantity") or 0))
                 except (TypeError, ValueError):
-                    return 0
+                    return None
         return 0
 
     def _mode(self) -> str | None:

@@ -6,12 +6,14 @@ from decimal import Decimal
 
 from broker.flattrade.api.data import BrokerData
 from database.token_db import get_br_symbol, get_symbol_info
+from utils.broker_backpressure import BrokerBusyError
 from utils.logging import get_logger
 from utils.mpp_slab import (
     calculate_protected_price,
     get_instrument_type_from_symbol,
     get_mpp_percentage,
 )
+from utils.order_priority_limiter import order_read
 
 logger = get_logger(__name__)
 
@@ -84,6 +86,10 @@ def transform_data(data, token, auth_token=None):
         data: Order data dictionary
         token: Instrument token
         auth_token: Authentication token for fetching quotes (passed from order_api)
+
+    Raises:
+        BrokerBusyError: A MARKET order's quote got no turn within the broker's
+            request limit. The order must not be sent.
     """
     symbol = get_br_symbol(data["symbol"], data["exchange"])
     # Handle special characters in symbol
@@ -109,11 +115,9 @@ def transform_data(data, token, auth_token=None):
         if auth_token:
             try:
                 # Flattrade's quote carries the exchange tick ("ti").
-                tick_size = (
-                    BrokerData(auth_token)
-                    .get_quotes(data["symbol"], data["exchange"])
-                    .get("tick_size")
-                )
+                with order_read():
+                    quote = BrokerData(auth_token).get_quotes(data["symbol"], data["exchange"])
+                tick_size = quote.get("tick_size")
             except Exception:
                 logger.exception(
                     f"SL-M: quote for the tick size failed for Symbol={data['symbol']}; "
@@ -148,7 +152,8 @@ def transform_data(data, token, auth_token=None):
                 broker_data = BrokerData(auth_token)
 
                 # Fetch quotes for the symbol (includes tick_size from API)
-                quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
+                with order_read():
+                    quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
                 logger.info(
                     f"MPP Quote Response: Symbol={data['symbol']}, Exchange={data['exchange']}, "
                     f"LTP={quote_data.get('ltp')}, Bid={quote_data.get('bid')}, Ask={quote_data.get('ask')}, "
@@ -194,6 +199,8 @@ def transform_data(data, token, auth_token=None):
                     f"MPP Warning: No auth token available for Symbol={data['symbol']}. "
                     f"Cannot fetch quotes for MPP adjustment"
                 )
+        except BrokerBusyError:
+            raise
         except Exception as e:
             logger.error(
                 f"MPP Error: Failed to apply MPP for Symbol={data['symbol']}, "

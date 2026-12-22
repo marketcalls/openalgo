@@ -42,8 +42,10 @@ import threading
 import time
 from collections import deque
 
-from utils.broker_backpressure import check_queue_wait
+from utils import broker_timing
+from utils.broker_backpressure import BrokerBusyError, check_queue_wait
 from utils.logging import get_logger
+from utils.order_priority_limiter import OrderPriorityLimiter, in_order_read
 
 logger = get_logger(__name__)
 
@@ -162,6 +164,7 @@ class SlidingWindowLimiter:
                 "before Flattrade API call"
             )
             time.sleep(sleep_time)
+            broker_timing.add_queue_wait(sleep_time)
 
     async def acquire_async(self) -> None:
         """Same reservation, awaiting asyncio.sleep so the loop is not blocked."""
@@ -233,8 +236,12 @@ class SlidingWindowLimiter:
 # Second") should raise these with FLATTRADE_MAX_PER_SECOND /
 # FLATTRADE_MAX_PER_MINUTE — the clamp only ever ratchets down, so a raised cap
 # is still protected by it.
-DATA_LIMITER = SlidingWindowLimiter(
-    "data",
+#
+# Order reads (utils.order_priority_limiter.order_read) go ahead of polling
+# here, because a market order's protection quote and an exit's position read
+# are billed to this same allowance.
+DATA_LIMITER = OrderPriorityLimiter(
+    "Flattrade data",
     max_per_second=_env_int("FLATTRADE_MAX_PER_SECOND", 9, ceiling=40),
     max_per_minute=_env_int("FLATTRADE_MAX_PER_MINUTE", 110, ceiling=200),
 )
@@ -250,6 +257,12 @@ ORDER_LIMITER = SlidingWindowLimiter(
 )
 
 
+def wait_before_retry(seconds: float) -> None:
+    """Sleep out a rate-limit rejection, counted as waiting for the limit."""
+    time.sleep(seconds)
+    broker_timing.add_queue_wait(seconds)
+
+
 def is_rate_limit_error(response) -> bool:
     """Return True when a parsed Flattrade response is a rate-limit rejection."""
     if not isinstance(response, dict):
@@ -263,10 +276,17 @@ def is_rate_limit_error(response) -> bool:
 MAX_RATE_LIMIT_RETRIES = 3
 RATE_LIMIT_BASE_DELAY = 2.0  # seconds, doubled per attempt: 2, 4, 8
 
+#: An order is waiting for this read, so it asks again as soon as the broker's
+#: one-second window has passed, and twice at most.
+ORDER_READ_RETRIES = 2
+ORDER_READ_RETRY_DELAY = 1.0
+
+Limiter = SlidingWindowLimiter | OrderPriorityLimiter
+
 
 def rate_limit_retry_delay(
     response,
-    limiter: SlidingWindowLimiter,
+    limiter: Limiter,
     retry_count: int,
     context: str = "",
 ) -> float | None:
@@ -275,6 +295,10 @@ def rate_limit_retry_delay(
     Returns None when the response was not a rate-limit rejection, or when the
     retry budget is spent — in both cases the caller returns the response.
 
+    A read an order is waiting for retries sooner and fewer times, and raises
+    when its budget is spent: the order is then refused rather than sent late
+    or without the price or position it asked for.
+
     The recursive re-issue stays at the call site because each one has a
     different signature and one of them is async; everything that was actually
     duplicated (detection, clamping, the attempt count, the backoff curve and
@@ -282,9 +306,20 @@ def rate_limit_retry_delay(
     of the five copies this replaced.
 
     Order endpoints deliberately do not use this: see clamp_from_response.
+
+    Raises:
+        BrokerBusyError: Flattrade kept refusing a read an order is waiting for.
     """
     if not clamp_from_response(response, limiter):
         return None
+    if in_order_read():
+        if retry_count >= ORDER_READ_RETRIES:
+            raise BrokerBusyError
+        logger.warning(
+            f"Flattrade rate limit hit on {context} for an order. "
+            f"Asking again in {ORDER_READ_RETRY_DELAY}s"
+        )
+        return ORDER_READ_RETRY_DELAY
     if retry_count >= MAX_RATE_LIMIT_RETRIES:
         logger.warning(
             f"Flattrade rate limit still hit after {MAX_RATE_LIMIT_RETRIES} "
@@ -303,7 +338,7 @@ def rate_limit_retry_delay(
     return delay
 
 
-def clamp_from_response(response, limiter: SlidingWindowLimiter) -> bool:
+def clamp_from_response(response, limiter: Limiter) -> bool:
     """Learn from `response` if it is a rate-limit rejection.
 
     Returns True when it was one, so the caller can decide whether to retry.
@@ -323,7 +358,7 @@ def clamp_from_response(response, limiter: SlidingWindowLimiter) -> bool:
     return True
 
 
-def note_rate_limit_rejection(response, limiter: SlidingWindowLimiter) -> None:
+def note_rate_limit_rejection(response, limiter: Limiter) -> None:
     """Teach `limiter` the ceiling Flattrade just named in its rejection.
 
     A no-op unless the message actually carries a "Limit N", so an unparseable

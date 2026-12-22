@@ -150,6 +150,10 @@ jobs:
             test/test_coindcx_plugin.py \
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
+            test/test_latency_queue_wait.py \
+            test/test_order_priority_limiter.py \
+            test/test_flattrade_order_delay.py \
+            test/test_scalping_risk_monitor.py \
             test/sandbox/test_charges.py \
             test/test_migrate_sandbox_charges.py \
             test/test_sandbox_charges_api.py \

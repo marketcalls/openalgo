@@ -223,9 +223,7 @@ def place_order_with_auth(
         with watch_for_unanswered_writes() as unanswered:
             res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
     except BrokerBusyError as e:
-        # Refused before it was sent: the broker's request queue was longer
-        # than a caller may wait under the gthread worker. Never raised under
-        # eventlet or the development server.
+        # Nothing was sent: the broker's request limit left no turn in time.
         logger.warning(f"Order not sent, broker busy: {e}")
         error_response = {"status": "error", "message": str(e)}
         bus.publish(

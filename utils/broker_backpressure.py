@@ -94,7 +94,9 @@ class BusyResponse:
 # that throttled a request it may already have accepted, and only the first
 # proves that nothing reached the broker. A caller that must know which (the
 # Action Center, to offer an order back for approval) records refusals on its
-# own thread while it calls the service. Refusals happen only under gthread.
+# own thread while it calls the service. A refusal happens when a wait is over
+# the gthread ceiling, and under any worker when the broker itself keeps
+# refusing a read an order is waiting for.
 
 _refusals = threading.local()
 

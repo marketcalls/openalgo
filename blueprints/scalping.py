@@ -28,6 +28,7 @@ from services.option_chain_service import get_option_chain
 from services.option_symbol_service import no_underlying_future_message, resolve_underlying_quote
 from utils.latency_monitor import track_latency
 from utils.logging import get_logger
+from utils.order_priority_limiter import order_read
 from utils.session import check_session_validity
 
 # Note: order/close/cancel services are imported lazily inside their routes to
@@ -846,7 +847,8 @@ def close_all():
 
     from services.positionbook_service import get_positionbook
 
-    ok, posresp, _pc = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
+    with order_read():
+        ok, posresp, _pc = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
     if not ok or not isinstance(posresp, dict):
         # Do NOT report success when we can't read positions — they may still be open.
         msg = posresp.get("message") if isinstance(posresp, dict) else "positionbook unavailable"

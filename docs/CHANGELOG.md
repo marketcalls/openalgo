@@ -8,6 +8,33 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Flattrade orders no longer wait behind quotes and option chains
+
+A market order reads a live price first, to send a protected limit order, and
+closing a position reads the position book. Flattrade counts both against the
+limit that quotes, option chains and books use, so with an option chain page
+open an order could wait many seconds for its turn (#2871).
+
+- **Orders go first.** What an order needs to read passes every page still
+  waiting, and pages leave part of the limit free for it. Pages keep a share of
+  their own, so many orders slow them down and never stop them. When you are at
+  Flattrade's limit, pages with many symbols refresh a little more slowly.
+- **A market order that gets no turn for its price is refused**, with "No order
+  was sent", and nothing reaches Flattrade. It used to go out without price
+  protection. If Flattrade itself refuses the price for its limit, OpenAlgo asks
+  twice more within about two seconds, where it used to wait up to 14.
+- **Scalping stop losses stay in place when your position cannot be read**, and
+  the exit is tried again, for every broker. The stop used to be removed as if
+  the position were closed.
+- **Latency Monitor** shows the time spent waiting for the broker's limit apart
+  from OpenAlgo's own time, and Broker now adds up every broker call of the
+  request, where it showed only the last. The CSV gains two columns at the end.
+- **Not changed:** the price, quantity and order type sent for the same quote,
+  orders are never sent twice, and other brokers' request limits.
+- **Upgrade from 2.0.4.4:** nothing to do. Two empty columns are added to the
+  latency database at startup or by `upgrade/migrate_all.py`; records already
+  there keep their figures and show a dash for the wait.
+
 ### Approval levels for every tool
 
 Each bot has one approval level, Ask for approval, Approve for me or Full

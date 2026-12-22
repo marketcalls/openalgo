@@ -141,9 +141,8 @@ def close_position_with_auth(
         api_key = position_data.get("apikey", "")
         response_code, status_code = broker_module.close_all_positions(api_key, auth_token)
     except BrokerBusyError as e:
-        # Refused before it was sent: the broker's request queue was longer
-        # than a caller may wait under the gthread worker. Never raised under
-        # eventlet or the development server.
+        # Nothing was sent: the broker's request limit left no turn for the
+        # position read in time.
         logger.warning(f"Close positions not sent, broker busy: {e}")
         error_response = {"status": "error", "message": str(e)}
         bus.publish(

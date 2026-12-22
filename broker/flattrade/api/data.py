@@ -16,6 +16,7 @@ from broker.flattrade.api.rate_limit import (
     DATA_LIMITER,
     is_rate_limit_error,
     rate_limit_retry_delay,
+    wait_before_retry,
 )
 from database.market_calendar_db import get_market_timings_for_date
 from database.token_db import get_br_symbol, get_oa_symbol, get_token
@@ -227,7 +228,7 @@ def get_api_response(endpoint, auth, method="POST", payload=None, retry_count=0)
     # to make.
     retry_delay = rate_limit_retry_delay(parsed, DATA_LIMITER, retry_count, endpoint)
     if retry_delay is not None:
-        time.sleep(retry_delay)
+        wait_before_retry(retry_delay)
         return get_api_response(endpoint, auth, method, payload, retry_count + 1)
 
     return parsed
@@ -391,7 +392,7 @@ class BrokerData:
                     response, DATA_LIMITER, retry_count, f"{symbol}@{exchange}"
                 )
                 if retry_delay is not None:
-                    time.sleep(retry_delay)
+                    wait_before_retry(retry_delay)
                     return self._fetch_single_quote_sync(
                         symbol, exchange, api_exchange, token, api_key, retry_count + 1
                     )

@@ -113,6 +113,7 @@ MIGRATIONS = [
     ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
     ("migrate_fo_close_dec_2026.py", "NFO and BFO Close at 15:45 (7 December 2026)"),
     ("migrate_alert_openalgo_updates.py", "OpenAlgo Updates Alert Group on Saved Channels"),
+    ("migrate_latency_queue_wait.py", "Latency Monitor: time waiting for the broker's limit"),
     ("migrate_agent_approval_levels.py", "Agent Approval Levels for Every Tool"),
 ]
 

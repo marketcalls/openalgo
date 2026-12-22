@@ -47,6 +47,7 @@ function figures(total: number, avg: number) {
     success_rate: total ? 100 : 0,
     avg_rtt: avg * 0.8,
     avg_overhead: avg * 0.2,
+    avg_queue_wait: null,
     avg_total: avg,
     p50_total: avg,
     p99_total: avg * 2,
@@ -92,6 +93,8 @@ function log(id: number, group: string, endpoint: string, total: number): Latenc
     validation_latency_ms: 0,
     response_latency_ms: 0,
     overhead_ms: total * 0.2,
+    queue_wait_ms: null,
+    broker_calls: null,
     total_latency_ms: total,
     status: 'SUCCESS',
     error: null,
@@ -238,6 +241,45 @@ describe('LatencyDashboard', () => {
     expect(within(dialog).getByText('Total Response Time')).toBeInTheDocument()
     expect(within(dialog).queryByText(/Order ID/)).not.toBeInTheDocument()
     expect(within(dialog).queryByText('Slow')).not.toBeInTheDocument()
+  })
+
+  it('names the wait for the broker limit apart from OpenAlgo time', async () => {
+    const counts = { orders: 1, all: 1 }
+    const place = { type: 'PLACE', label: 'Place order', ...figures(1, 9600) }
+    serve({
+      orders: {
+        stats: stats('orders', counts, { endpoints: [{ ...place, avg_queue_wait: 9380 }] }),
+        logs: [
+          { ...log(1, 'orders', 'Place order', 9600), queue_wait_ms: 9380, broker_calls: 2 },
+        ],
+      },
+    })
+
+    renderWithQuery(<LatencyDashboard />)
+
+    expect(await screen.findByText('Waiting for limit')).toBeInTheDocument()
+    expect(screen.getByText('9380.00ms')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('9380.00ms')).toBeInTheDocument()
+    expect(within(dialog).getByText(/calls to the broker: 2$/)).toBeInTheDocument()
+  })
+
+  it('shows no wait for a record written before it was measured', async () => {
+    serve({
+      orders: {
+        stats: stats('orders', { orders: 1, all: 1 }),
+        logs: [log(1, 'orders', 'Place order', 60)],
+      },
+    })
+
+    renderWithQuery(<LatencyDashboard />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Details' }))
+
+    const dialog = await screen.findByRole('dialog')
+    const heading = within(dialog).getByText("Waiting for the broker's limit")
+    const card = heading.parentElement?.parentElement as HTMLElement
+    expect(within(card).queryByText(/ms$/)).not.toBeInTheDocument()
   })
 
   it('still shows the figures of a server from before groups', async () => {

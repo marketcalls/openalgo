@@ -2,11 +2,10 @@
 
 import json
 import os
-import time
 
 import httpx
 
-from broker.flattrade.api.rate_limit import DATA_LIMITER, rate_limit_retry_delay
+from broker.flattrade.api.rate_limit import DATA_LIMITER, rate_limit_retry_delay, wait_before_retry
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -46,7 +45,7 @@ def fetch_data(endpoint, payload, headers, client, retry_count=0):
     # zero PnL, while the cap stays too high for every later call.
     delay = rate_limit_retry_delay(parsed, DATA_LIMITER, retry_count, endpoint)
     if delay is not None:
-        time.sleep(delay)
+        wait_before_retry(delay)
         return fetch_data(endpoint, payload, headers, client, retry_count + 1)
 
     return parsed
