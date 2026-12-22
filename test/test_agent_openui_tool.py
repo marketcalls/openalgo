@@ -1070,6 +1070,17 @@ class TestADashboardViewFollowsTheChooser:
             self._render(markup)
         return str(caught.value)
 
+    def test_a_dashboard_listing_its_parts_through_a_name_keeps_its_web_sources(self):
+        searched = web_sources.WebPageLog()
+        searched.note([SHAREHOLDING_PAGE])
+        named = CITED_DONUT.replace(
+            "root = Dashboard([lead, src])", "root = Dashboard(parts)\nparts = [lead, src]"
+        )
+
+        (frame,) = self._render(named, searched)
+
+        assert frame.pages == (SHAREHOLDING_PAGE,)
+
     def test_a_cited_shareholding_donut_is_accepted_and_stored(self):
         searched = web_sources.WebPageLog()
         searched.note([SHAREHOLDING_PAGE])
@@ -1149,6 +1160,14 @@ class TestADashboardViewFollowsTheChooser:
         )
 
         assert "Part of a whole" in said and "Donut" in said
+
+    def test_a_percent_trend_over_periods_that_happens_to_total_100_is_drawn(self):
+        markup = _dashboard(
+            'c = Card("TCS operating margin", [TimeSeries(["Q3 FY26", "Q4 FY26", "Q1 FY27", '
+            '"Q2 FY27"], [Series("Margin", [24, 25, 25, 26])], "line", "percent")])'
+        )
+
+        assert len(self._render(markup)) == 1
 
     def test_shares_over_time_drawn_as_lines_are_refused_naming_stacked_percent(self):
         said = self._refusal(

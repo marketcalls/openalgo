@@ -588,7 +588,11 @@ def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -
 
 def _check_dashboard_sources(program: openui_lang.Program) -> None:
     root = program.statements[program.entry].value if program.entry else None
-    listed = root.args[0] if isinstance(root, openui_lang.Call) and root.args else None
+    listed = (
+        _resolved(program, root.args[0])
+        if isinstance(root, openui_lang.Call) and root.args
+        else None
+    )
     drawn = {
         id(part)
         for item in (listed.items if isinstance(listed, openui_lang.Arr) else ())
@@ -718,6 +722,19 @@ def _whole(total: float) -> bool:
     return abs(total - 100) <= 1
 
 
+_PERIOD = re.compile(
+    r"\d|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|mon|tue|wed|thu|fri|sat"
+    r"|sun|q[1-4]|h[12]|fy|ytd|mtd|today|yesterday|week|month|quarter|year)\b",
+    re.IGNORECASE,
+)
+
+
+def _names_periods(labels: Any) -> bool:
+    if not isinstance(labels, list):
+        return True
+    return any(isinstance(label, str) and _PERIOD.search(label) for label in labels)
+
+
 def _check_time_series(program: openui_lang.Program, args: dict[str, openui_lang.Node]) -> None:
     listed = _resolved(program, args["series"]) if "series" in args else None
     count = len(listed.items) if isinstance(listed, openui_lang.Arr) else 0
@@ -741,6 +758,7 @@ def _check_time_series(program: openui_lang.Program, args: dict[str, openui_lang
             len(only) > 1
             and _literal(program, args.get("format")) == "percent"
             and _whole(sum(only))
+            and not _names_periods(_literal(program, args.get("labels")))
         ):
             _refuse(
                 "its TimeSeries draws the parts of a whole, adding up to 100 percent, as a line",
