@@ -12,7 +12,14 @@ knobs in ``$HOME/.oa-fake/grok_build.json`` ask:
   refused key; ``ended_plan`` ends the run with ``plan_required``; ``hang``
   waits until the run is cancelled.
 - ``tools``: what the system message says the model is offered (``["mcp"]``).
-- ``gone``: ``Agent.resume`` answers that the agent does not exist.
+- ``gone``: ``AsyncAgent.resume`` answers that the agent does not exist.
+- ``launch``: ``oserror`` makes ``AsyncClient.launch_bridge`` raise the
+  ``OSError`` the sync bridge raises on Windows (WinError 10038), with a
+  message naming an account.
+
+Only the async API is offered, as the adapter must use it on every platform:
+cursor-sdk 1.6.1's sync bridge cannot start on Windows. ``launch_bridge``
+starts a sleeping child in the bridge's place, which ``aclose`` stops.
 
 A run first initializes each HTTP MCP server the agent was given and lists its
 tools, as the SDK does when a run starts.
@@ -24,12 +31,14 @@ sha256 of the key it was given, never the key.
 
 from __future__ import annotations
 
+import asyncio as aio
 import base64
 import hashlib
+import inspect
 import json
 import os
+import subprocess
 import sys
-import threading
 import urllib.request
 import uuid
 from dataclasses import dataclass, field
@@ -232,43 +241,53 @@ def _options_shape(options: AgentOptions) -> dict[str, Any]:
     }
 
 
-class Run:
-    def __init__(self, agent: Agent, message: Any, options: SendOptions | None) -> None:
+LEAKED_ACCOUNT = "trader@example.com"
+
+
+async def _maybe_await(value: Any) -> Any:
+    return await value if inspect.isawaitable(value) else value
+
+
+class AsyncRun:
+    def __init__(self, agent: AsyncAgent, options: SendOptions | None) -> None:
         self.agent = agent
         self.id = f"run-{uuid.uuid4().hex[:8]}"
         self.knobs = knobs()
         self.on_delta = getattr(options, "on_delta", None)
-        self.cancelled = threading.Event()
+        self.cancelled = aio.Event()
         self.status = "running"
 
-    def _delta(self, update: _Update) -> None:
+    async def _delta(self, update: _Update) -> None:
         if self.on_delta is not None:
-            self.on_delta(update)
+            await _maybe_await(self.on_delta(update))
 
-    def stream(self):
+    async def stream(self):
         turn = self.knobs.get("turn", "answer")
         servers = self.agent.options.mcp_servers or {}
         if turn != "no_list":
             for server in servers.values():
-                _open_mcp(server)
+                await aio.to_thread(_open_mcp, server)
         yield _System("system", tuple(self.knobs.get("tools", MCP_TOOLS)))
         if turn == "thinking":
-            self._delta(_Update("thinking-delta", text="Thinking it through."))
-        {"bridge": self._bridge_call, "builtin": self._builtin_call, "ask": self._asks}.get(
-            turn, lambda: None
-        )()
+            await self._delta(_Update("thinking-delta", text="Thinking it through."))
+        play = {"bridge": self._bridge_call, "builtin": self._builtin_call, "ask": self._asks}
+        if turn in play:
+            await play[turn]()
         if turn == "leak":
             sys.stderr.write(f"debug: api key {self.agent.options.api_key}\n")
             sys.stderr.flush()
         if turn == "hang":
             record({"op": "hanging"})
-            self.cancelled.wait(60)
+            try:
+                await aio.wait_for(self.cancelled.wait(), 60)
+            except TimeoutError:
+                pass
         for word in ("Hello from ", "fake Grok Build."):
             if self.cancelled.is_set():
                 break
-            self._delta(_Update("text-delta", text=word))
+            await self._delta(_Update("text-delta", text=word))
 
-    def _bridge_call(self) -> None:
+    async def _bridge_call(self) -> None:
         bridge, server = next(iter((self.agent.options.mcp_servers or {}).items()))
         tool = self.knobs.get("tool", "get_quote")
         arguments = self.knobs.get("args", {"symbol": "NIFTY", "exchange": "NSE"})
@@ -276,21 +295,23 @@ class Run:
             "type": "mcp",
             "args": {"providerIdentifier": bridge, "toolName": tool, "args": arguments},
         }
-        self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
-        answer = _mcp(server, "tools/call", {"name": tool, "arguments": arguments})
+        await self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
+        answer = await aio.to_thread(
+            _mcp, server, "tools/call", {"name": tool, "arguments": arguments}
+        )
         texts = [
             {"text": {"text": item.get("text", "")}}
             for item in answer.get("result", {}).get("content", [])
             if item.get("type") == "text"
         ]
         call["result"] = {"status": "success", "value": {"content": texts}}
-        self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
+        await self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
 
-    def _builtin_call(self) -> None:
+    async def _builtin_call(self) -> None:
         call = {"type": "shell", "args": {"command": "echo hi"}}
-        self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
+        await self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
 
-    def _asks(self) -> None:
+    async def _asks(self) -> None:
         handler = getattr(self.agent.options.local, "on_tool_approval", None)
         decisions = []
         for ask in self.knobs.get("asks", []):
@@ -301,7 +322,7 @@ class Run:
                 request: Any = McpToolApprovalRequest("mcp", server, "get_quotes")
             else:
                 request = ShellToolApprovalRequest("shell", "echo hi")
-            decision = handler(request) if handler is not None else None
+            decision = await _maybe_await(handler(request)) if handler is not None else None
             decisions.append(
                 {
                     "asked": ask,
@@ -311,40 +332,102 @@ class Run:
             )
         record({"op": "approvals", "decisions": decisions})
 
-    def wait(self) -> RunResult:
+    async def wait(self) -> RunResult:
         turn = self.knobs.get("turn", "answer")
         if self.cancelled.is_set():
+            self.status = "cancelled"
             return RunResult(self.id, self.agent.agent_id, "cancelled")
+        self.status = "finished"
         if turn == "ended_plan":
             return RunResult(self.id, self.agent.agent_id, "error", error_code="plan_required")
         usage = TokenUsage(1200, 30, 800, 0, 1230)
         return RunResult(self.id, self.agent.agent_id, "finished", usage=usage)
 
-    def cancel(self) -> None:
+    async def cancel(self) -> None:
+        if self.status != "running":
+            raise errors.UnsupportedRunOperationError("run already ended")
         record({"op": "cancel", "run": self.id})
         self.cancelled.set()
 
 
-class Agent:
-    def __init__(self, agent_id: str, options: AgentOptions) -> None:
+class AsyncClient:
+    def __init__(self, process: aio.subprocess.Process) -> None:
+        self.process: aio.subprocess.Process | None = process
+
+    @classmethod
+    async def launch_bridge(
+        cls,
+        command: Any = None,
+        *,
+        workspace: Any = None,
+        state_root: Any = None,
+        allow_api_key_env_fallback: bool | None = None,
+        **_rest: Any,
+    ) -> AsyncClient:
+        if knobs().get("launch") == "oserror":
+            raise OSError(10038, f"not a socket for {LEAKED_ACCOUNT}", None, 10038)
+        process = await aio.create_subprocess_exec(
+            sys.executable,
+            "-c",
+            "import time; time.sleep(600)",
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        record(
+            {
+                "op": "launch",
+                "workspace": None if workspace is None else os.fspath(workspace),
+                "state_root": None if state_root is None else os.fspath(state_root),
+                "allow_env": allow_api_key_env_fallback,
+                "bridge_pid": process.pid,
+                "env_home": os.path.expanduser("~"),
+            }
+        )
+        return cls(process)
+
+    async def aclose(self) -> None:
+        process, self.process = self.process, None
+        if process is None:
+            return
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+        record({"op": "bridge_closed", "bridge_pid": process.pid})
+
+
+def _launched(client: object) -> AsyncClient:
+    if not isinstance(client, AsyncClient) or client.process is None:
+        raise errors.CursorSDKError("no bridge")
+    return client
+
+
+class AsyncAgent:
+    def __init__(self, client: AsyncClient, agent_id: str, options: AgentOptions) -> None:
+        self.client = client
         self.agent_id = agent_id
         self.options = options
 
     @classmethod
-    def create(cls, options: AgentOptions) -> Agent:
+    async def create(cls, options: AgentOptions, *, client: AsyncClient) -> AsyncAgent:
         record({"op": "create", **_options_shape(options)})
+        _launched(client)
         if not options.api_key:
             raise errors.AuthenticationError("no key")
-        return cls(f"agent-{uuid.uuid4().hex[:12]}", options)
+        return cls(client, f"agent-{uuid.uuid4().hex[:12]}", options)
 
     @classmethod
-    def resume(cls, agent_id: str, options: AgentOptions) -> Agent:
+    async def resume(
+        cls, agent_id: str, options: AgentOptions, *, client: AsyncClient
+    ) -> AsyncAgent:
         record({"op": "resume", "agent_id": agent_id, **_options_shape(options)})
+        _launched(client)
         if knobs().get("gone"):
             raise errors.AgentNotFoundError("agent not found", code="not_found")
-        return cls(agent_id, options)
+        return cls(client, agent_id, options)
 
-    def send(self, message: Any, options: SendOptions | None = None) -> Run:
+    async def send(self, message: Any, options: SendOptions | None = None) -> AsyncRun:
+        _launched(self.client)
         turn = knobs().get("turn", "answer")
         text = message if isinstance(message, str) else message.get("text")
         images = [] if isinstance(message, str) else message.get("images", [])
@@ -355,7 +438,7 @@ class Agent:
             )
         if turn == "auth":
             raise errors.AuthenticationError("bad key", code="unauthenticated")
-        return Run(self, message, options)
+        return AsyncRun(self, options)
 
-    def close(self) -> None:
+    async def close(self) -> None:
         record({"op": "close", "agent_id": self.agent_id})

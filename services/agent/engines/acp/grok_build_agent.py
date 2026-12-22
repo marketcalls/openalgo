@@ -7,6 +7,13 @@ speaks ACP protocol version 1: ``initialize``, ``authenticate`` (the key in
 ``session/cancel`` notification. One Grok Build local agent backs each session;
 its id is the session id, so a later turn resumes it.
 
+It drives the SDK's public async API on one event loop, with the ACP lines
+read on a thread of their own: cursor-sdk 1.6.1's sync bridge waits on its
+child's stderr with ``select``, which takes only sockets on Windows. The
+bridge is launched for the session's ``cwd``, its state kept in the private
+home this process is given, and closed, with every process it started, when
+the input ends.
+
 Security invariants, held here whatever the core asks: the model is offered
 MCP alone (``tools=["mcp"]``), with the one HTTP MCP server the session names
 and no settings layer from disk; every tool call the SDK asks about is
@@ -31,10 +38,11 @@ for _name in (
 ):
     os.environ.pop(_name, None)
 
+import asyncio  # noqa: E402
 import json  # noqa: E402
-import queue  # noqa: E402
 import threading  # noqa: E402
-from collections.abc import Callable, Mapping  # noqa: E402
+import traceback  # noqa: E402
+from collections.abc import Awaitable, Callable, Mapping  # noqa: E402
 from typing import Any  # noqa: E402
 
 PROTOCOL_VERSION = 1
@@ -48,6 +56,7 @@ INTERNAL = -32603
 INVALID = -32602
 NOT_FOUND = -32601
 MAX_LINE_BYTES = 32 * 1024 * 1024
+CLOSE_WAIT_S = 5.0
 PLAN_CODES = frozenset({"plan_required", "PRO_USER_ONLY", "FREE_TIER_UPGRADE_REQUIRED"})
 KINDS = {
     "shell": "execute",
@@ -70,10 +79,12 @@ def _sdk_folder(argv: list[str]) -> str:
     raise SystemExit("usage: grok_build_agent.py --sdk <folder>")
 
 
-sys.path.insert(0, _sdk_folder(sys.argv[1:]))
+SDK_FOLDER = os.path.abspath(_sdk_folder(sys.argv[1:]))
+sys.path.insert(0, SDK_FOLDER)
 
 import cursor_sdk  # noqa: E402
 from cursor_sdk import errors as sdk_errors  # noqa: E402
+from cursor_sdk.asyncio import AsyncAgent, AsyncClient  # noqa: E402
 
 _write_lock = threading.Lock()
 
@@ -108,6 +119,40 @@ def notify(session_id: str, update: Mapping[str, Any]) -> None:
     )
 
 
+def _where(frame: traceback.FrameSummary) -> str:
+    path = os.path.abspath(frame.filename)
+    try:
+        inside = os.path.commonpath([path, SDK_FOLDER]) == SDK_FOLDER
+    except ValueError:
+        inside = False
+    name = os.path.relpath(path, SDK_FOLDER) if inside else os.path.basename(path)
+    return f"{name.replace(os.sep, '/')}:{frame.lineno}"
+
+
+def diagnose(exc: BaseException) -> None:
+    """One stderr line on an unexpected failure: the class, ``errno`` and
+    ``winerror``, and where it was raised. Never the message, which can name
+    an account."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    parts = [f"grok-build-sdk: {type(exc).__name__}"]
+    for name in ("errno", "winerror"):
+        value = getattr(exc, name, None)
+        if isinstance(value, int):
+            parts.append(f"{name}={value}")
+    parts.append(f"at {_where(frames[-1]) if frames else 'unknown'}")
+    cause = exc.__cause__ or exc.__context__
+    if cause is not None:
+        parts.append(f"from {type(cause).__name__}")
+    sys.stderr.write(" ".join(parts) + "\n")
+    sys.stderr.flush()
+
+
+def state_root() -> str:
+    """Where the bridge keeps its agents: under the private home this process
+    is given, the same for every turn so a session resumes."""
+    return os.path.join(os.path.expanduser("~"), ".cursor", "sdk-agent-store", "openalgo")
+
+
 def error_of(exc: BaseException) -> tuple[int, str, dict[str, Any]]:
     """The JSON-RPC error for an SDK failure, in OpenAlgo's own words: the SDK's
     message can carry an account, so only its class and code go on."""
@@ -132,6 +177,13 @@ def error_of(exc: BaseException) -> tuple[int, str, dict[str, Any]]:
     if isinstance(exc, sdk_errors.NetworkError):
         return INTERNAL, "Grok Build could not be reached.", {"grokBuild": "network", "code": code}
     return INTERNAL, "Grok Build stopped.", {"grokBuild": "other", "code": code}
+
+
+def fail_sdk(request_id: object, exc: BaseException) -> None:
+    code, message, data = error_of(exc)
+    if data.get("grokBuild") == "other":
+        diagnose(exc)
+    fail(request_id, code, message, data)
 
 
 def _text(value: object) -> str | None:
@@ -201,7 +253,7 @@ class Session:
     def __init__(self, agent: Any) -> None:
         self.agent = agent
         self.run: Any = None
-        self.cancelled = threading.Event()
+        self.cancelled = False
 
 
 def prompt_message(blocks: object) -> Any:
@@ -266,12 +318,20 @@ def answer_run(request_id: object, result: Any, *, cancelled: bool) -> None:
     reply(request_id, answer)
 
 
+Job = tuple[object, Callable[[], Awaitable[None]]]
+
+
 class Server:
+    """Every method runs on the event loop."""
+
     def __init__(self) -> None:
         self.key: str | None = None
         self.model = os.environ.get(MODEL_ENV) or DEFAULT_MODEL
         self.sessions: dict[str, Session] = {}
-        self.jobs: queue.Queue[tuple[object, Callable[[], None]] | None] = queue.Queue()
+        self.clients: dict[str, Any] = {}
+        self.jobs: asyncio.Queue[Job | None] = asyncio.Queue()
+        self.ended = asyncio.Event()
+        self.pending: set[asyncio.Task[None]] = set()
 
     def options(self, cwd: str, servers: object) -> Any:
         mcp: dict[str, Any] = {}
@@ -305,7 +365,18 @@ class Server:
             tools=["mcp"],
         )
 
-    def open(self, request_id: object, params: Mapping[str, Any], resumed: str | None) -> None:
+    async def client(self, cwd: str) -> Any:
+        client = self.clients.get(cwd)
+        if client is None:
+            client = await AsyncClient.launch_bridge(
+                workspace=cwd, state_root=state_root(), allow_api_key_env_fallback=False
+            )
+            self.clients[cwd] = client
+        return client
+
+    async def open(
+        self, request_id: object, params: Mapping[str, Any], resumed: str | None
+    ) -> None:
         if self.key is None:
             fail(request_id, SIGNED_OUT, "Not signed in.", {"grokBuild": "auth"})
             return
@@ -315,64 +386,64 @@ class Server:
             return
         try:
             options = self.options(cwd, params.get("mcpServers"))
+            client = await self.client(cwd)
             if resumed is None:
-                agent = cursor_sdk.Agent.create(options)
+                agent = await AsyncAgent.create(options, client=client)
             else:
-                agent = cursor_sdk.Agent.resume(resumed, options)
+                agent = await AsyncAgent.resume(resumed, options, client=client)
         except ValueError:
             fail(request_id, INVALID, "Only one HTTP MCP server is taken.")
             return
         except sdk_errors.CursorAgentError as exc:
-            fail(request_id, *error_of(exc))
+            fail_sdk(request_id, exc)
             return
         session_id = resumed or str(agent.agent_id)
         self.sessions[session_id] = Session(agent)
         reply(request_id, {"sessionId": session_id} if resumed is None else {})
 
-    def prompt(self, request_id: object, params: Mapping[str, Any]) -> None:
+    async def prompt(self, request_id: object, params: Mapping[str, Any]) -> None:
         session_id = _text(params.get("sessionId"))
         session = self.sessions.get(session_id or "")
         if session is None or session_id is None:
             fail(request_id, INVALID, "Session not found.")
             return
         message = prompt_message(params.get("prompt"))
-        session.cancelled.clear()
+        session.cancelled = False
         try:
-            run = session.agent.send(
+            run = await session.agent.send(
                 message, cursor_sdk.SendOptions(model=self.model, on_delta=delta_writer(session_id))
             )
             session.run = run
-            if session.cancelled.is_set():
-                run.cancel()
-            for event in run.stream():
+            if session.cancelled:
+                await _cancel_run(run)
+            async for event in run.stream():
                 if getattr(event, "type", None) == "system":
                     tools = [str(name) for name in getattr(event, "tools", ()) or ()]
                     notify(
                         session_id,
                         {"sessionUpdate": "session_info_update", "_meta": {TOOLS_META: tools}},
                     )
-            result = run.wait()
+            result = await run.wait()
         except sdk_errors.CursorAgentError as exc:
             session.run = None
-            if session.cancelled.is_set():
+            if session.cancelled:
                 reply(request_id, {"stopReason": "cancelled"})
                 return
-            fail(request_id, *error_of(exc))
+            fail_sdk(request_id, exc)
             return
         session.run = None
-        answer_run(request_id, result, cancelled=session.cancelled.is_set())
+        answer_run(request_id, result, cancelled=session.cancelled)
 
     def cancel(self, params: Mapping[str, Any]) -> None:
         session = self.sessions.get(_text(params.get("sessionId")) or "")
         if session is None:
             return
-        session.cancelled.set()
+        session.cancelled = True
         run = session.run
         if run is not None:
-            try:
-                run.cancel()
-            except sdk_errors.CursorAgentError:
-                pass
+            task = asyncio.get_running_loop().create_task(_cancel_run(run))
+            self.pending.add(task)
+            task.add_done_callback(self.pending.discard)
 
     def handle(self, message: Mapping[str, Any]) -> None:
         method = message.get("method")
@@ -412,29 +483,28 @@ class Server:
             self.key = key
             reply(request_id, {})
         elif method == "session/new":
-            self.jobs.put((request_id, lambda: self.open(request_id, params, None)))
+            self.jobs.put_nowait((request_id, lambda: self.open(request_id, params, None)))
         elif method == "session/load":
             resumed = _text(params.get("sessionId"))
             if resumed is None:
                 fail(request_id, INVALID, "Session not found.")
                 return
-            self.jobs.put((request_id, lambda: self.open(request_id, params, resumed)))
+            self.jobs.put_nowait((request_id, lambda: self.open(request_id, params, resumed)))
         elif method == "session/prompt":
-            self.jobs.put((request_id, lambda: self.prompt(request_id, params)))
+            self.jobs.put_nowait((request_id, lambda: self.prompt(request_id, params)))
         else:
             fail(request_id, NOT_FOUND, "Method not found")
 
-    def work(self) -> None:
+    async def work(self) -> None:
         while True:
-            job = self.jobs.get()
+            job = await self.jobs.get()
             if job is None:
                 return
             request_id, run = job
             try:
-                run()
+                await run()
             except Exception as exc:  # noqa: BLE001 - the SDK's failures are not all typed; each answers its request
-                sys.stderr.write(f"grok-build-sdk: {type(exc).__name__}\n")
-                sys.stderr.flush()
+                diagnose(exc)
                 fail(
                     request_id,
                     INTERNAL,
@@ -442,39 +512,67 @@ class Server:
                     {"grokBuild": "other", "code": None},
                 )
 
-    def close(self) -> None:
+    def end(self) -> None:
         for session_id in list(self.sessions):
             self.cancel({"sessionId": session_id})
-        self.jobs.put(None)
+        self.jobs.put_nowait(None)
+        self.ended.set()
 
-    def release(self) -> None:
+    async def release(self) -> None:
         for session in self.sessions.values():
             try:
-                session.agent.close()
-            except (sdk_errors.CursorAgentError, OSError):
+                await asyncio.wait_for(session.agent.close(), CLOSE_WAIT_S)
+            except (sdk_errors.CursorAgentError, OSError, TimeoutError):
                 continue
+        for client in self.clients.values():
+            try:
+                await asyncio.wait_for(client.aclose(), CLOSE_WAIT_S)
+            except (sdk_errors.CursorAgentError, OSError, TimeoutError) as exc:
+                diagnose(exc)
+
+
+async def _cancel_run(run: Any) -> None:
+    try:
+        await run.cancel()
+    except sdk_errors.CursorAgentError:
+        pass
+
+
+def read_input(loop: asyncio.AbstractEventLoop, server: Server) -> None:
+    stdin = sys.stdin.buffer
+    try:
+        while True:
+            line = stdin.readline(MAX_LINE_BYTES + 1)
+            if not line or len(line) > MAX_LINE_BYTES:
+                return
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                loop.call_soon_threadsafe(server.handle, message)
+    finally:
+        loop.call_soon_threadsafe(server.end)
+
+
+async def serve() -> None:
+    server = Server()
+    loop = asyncio.get_running_loop()
+    reader = threading.Thread(
+        target=read_input, args=(loop, server), name="grok-build-sdk-input", daemon=True
+    )
+    reader.start()
+    worker = loop.create_task(server.work())
+    await server.ended.wait()
+    try:
+        await asyncio.wait_for(asyncio.shield(worker), CLOSE_WAIT_S)
+    except TimeoutError:
+        worker.cancel()
+    await server.release()
 
 
 def main() -> int:
-    server = Server()
-    worker = threading.Thread(target=server.work, name="grok-build-sdk-work", daemon=True)
-    worker.start()
-    stdin = sys.stdin.buffer
-    while True:
-        line = stdin.readline(MAX_LINE_BYTES + 1)
-        if not line:
-            break
-        if len(line) > MAX_LINE_BYTES:
-            break
-        try:
-            message = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(message, dict):
-            server.handle(message)
-    server.close()
-    worker.join(timeout=5)
-    server.release()
+    asyncio.run(serve())
     return 0
 
 

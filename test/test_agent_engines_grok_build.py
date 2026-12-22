@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import subprocess
 import sys
 import threading
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import psutil
 import pytest
 from agent_engines_harness import (
     FIXTURES,
@@ -105,6 +107,7 @@ def wheel(extra: dict[str, bytes] | None = None, node: bytes = NODE, comment: by
     members = {
         "cursor_sdk/__init__.py": (SDK / "cursor_sdk" / "__init__.py").read_bytes(),
         "cursor_sdk/errors.py": (SDK / "cursor_sdk" / "errors.py").read_bytes(),
+        "cursor_sdk/asyncio.py": (SDK / "cursor_sdk" / "asyncio.py").read_bytes(),
         node_member(): node,
         "cursor_sdk/_vendor/bridge/manifest.json": b'{"sdkVersion": "1.6.1"}',
         SDK_JS: b"module.exports = {}\n",
@@ -762,6 +765,53 @@ class TestTurns:
         assert report.session_id.startswith("agent-")
         assert hooks.tools == [KIND] and hooks.breaches == []
 
+    def test_the_bridge_is_launched_for_the_session_and_closed_with_the_turn(self, grok):
+        seal()
+
+        frames = play(request())
+
+        assert text(frames) == ANSWER
+        (launch,) = [call for call in calls(grok.home) if call["op"] == "launch"]
+        assert launch["workspace"] == str(procs.conversation_dir(1))
+        assert launch["allow_env"] is False
+        home = Path(launch["env_home"])
+        assert Path(launch["state_root"]).is_relative_to(home)
+        assert home.is_relative_to(procs.private_home_path(get_spec(KIND)))
+        assert wait_until(lambda: "bridge_closed" in ops(grok.home), 10)
+        assert wait_until(lambda: not psutil.pid_exists(launch["bridge_pid"]), 10)
+
+    @pytest.mark.parametrize("turn", ["hang", "builtin"])
+    def test_no_bridge_outlives_a_stopped_or_breached_turn(self, grok, turn):
+        seal()
+        set_knobs(grok.home, KIND, turn=turn)
+        run = engine_run.claim_turn(request())
+
+        def stop_once_hanging() -> None:
+            if wait_until(lambda: "hanging" in ops(grok.home), 60):
+                run.cancel()
+
+        if turn == "hang":
+            threading.Thread(target=stop_once_hanging, daemon=True).start()
+        list(agent_stream.stream_engine_turn(run))
+
+        (launch,) = [call for call in calls(grok.home) if call["op"] == "launch"]
+        assert wait_until(lambda: not psutil.pid_exists(launch["bridge_pid"]), 15)
+
+    def test_an_unexpected_failure_is_logged_by_class_and_place_never_by_message(self, grok):
+        seal()
+        set_knobs(grok.home, KIND, launch="oserror")
+
+        frames = play(request())
+
+        assert error_of(frames)["kind"] == "provider"
+        logs = list((grok.root / "log" / "engines").glob(f"{KIND}-*.log"))
+        written = b"".join(path.read_bytes() for path in logs).decode()
+        line = next(line for line in written.splitlines() if line.startswith("grok-build-sdk:"))
+        assert line.startswith("grok-build-sdk: OSError errno=")
+        assert " at cursor_sdk/__init__.py:" in line
+        assert ("winerror=10038" in line) is (os.name == "nt")
+        assert "trader@example.com" not in written and "socket" not in written
+
     def test_the_key_is_in_no_argument_and_no_variable(self, grok):
         seal()
         play(request())
@@ -857,7 +907,7 @@ class TestTurns:
         set_knobs(grok.home, KIND, gone=True)
         frames = play(request(session_id="agent-gone0001"))
         assert text(frames) == ANSWER
-        assert ops(grok.home)[:2] == ["resume", "create"]
+        assert [op for op in ops(grok.home) if op in ("resume", "create")] == ["resume", "create"]
 
     def test_without_a_sign_in_the_turn_is_refused_before_an_agent(self, grok):
         frames = play(request())
@@ -1003,3 +1053,86 @@ class TestSafetyTest:
         plain = confinement._Watch()
         plain.on_session(object())  # type: ignore[arg-type]
         assert plain.facts()[0] is True
+
+
+REAL_BRIDGE = """
+import asyncio, importlib.util, json, sys
+import psutil
+adapter, folder, workspace = sys.argv[1:4]
+sys.argv = [adapter, "--sdk", folder]
+spec = importlib.util.spec_from_file_location("grok_build_agent", adapter)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+async def main():
+    server = module.Server()
+    await server.client(workspace)
+    started = [child.pid for child in psutil.Process().children(recursive=True)]
+    await server.release()
+    print(json.dumps({"started": started, "state_root": module.state_root()}))
+
+asyncio.run(asyncio.wait_for(main(), 60))
+"""
+
+
+def real_sdk_folder() -> Path | None:
+    named = os.environ.get("OPENALGO_REAL_GROK_BUILD_SDK")
+    tail = Path("engines", "programs", KIND, grok_build.VERSION)
+    found = [Path(named)] if named else []
+    if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
+        found.append(Path(os.environ["LOCALAPPDATA"], "OpenAlgo", tail))
+    found += [Path.home() / ".local" / "state" / "openalgo" / tail, Path("/opt/openalgo") / tail]
+    return next((each for each in found if (each / "cursor_sdk" / "asyncio.py").is_file()), None)
+
+
+def snapshot(folder: Path) -> dict[str, tuple[int, int]]:
+    return {
+        str(path.relative_to(folder)): (path.stat().st_size, path.stat().st_mtime_ns)
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+class TestRealPackage:
+    """The installed cursor-sdk itself, where this machine has it: its bridge
+    starts and stops through the adapter's own code, with no key and no
+    account call, and leaves the package as it found it."""
+
+    def test_the_real_bridge_starts_and_leaves_no_process(self, tmp_path):
+        folder = real_sdk_folder()
+        if folder is None:
+            pytest.skip("cursor-sdk is not installed on this machine")
+        home, workspace = tmp_path / "home", tmp_path / "workspace"
+        home.mkdir()
+        workspace.mkdir()
+        env = {
+            name: value
+            for name, value in os.environ.items()
+            if name.upper() in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "COMSPEC")
+        }
+        env.update({"HOME": str(home), "USERPROFILE": str(home)})
+        before = snapshot(folder)
+
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                REAL_BRIDGE,
+                grok_build.ADAPTER,
+                str(folder),
+                str(workspace),
+            ],
+            capture_output=True,
+            env=env,
+            timeout=120,
+            check=False,
+        )
+
+        assert done.returncode == 0, done.stderr.decode(errors="replace")[-2000:]
+        answer = json.loads(done.stdout.decode().splitlines()[-1])
+        assert answer["started"], "the bridge started no process"
+        assert Path(answer["state_root"]).is_relative_to(home)
+        assert wait_until(lambda: not any(map(psutil.pid_exists, answer["started"])), 15)
+        assert snapshot(folder) == before

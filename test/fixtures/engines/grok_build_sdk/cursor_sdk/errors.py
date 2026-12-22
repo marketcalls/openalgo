@@ -36,3 +36,11 @@ class NotFoundError(CursorSDKError):
 
 class AgentNotFoundError(NotFoundError):
     pass
+
+
+class ConfigurationError(CursorSDKError):
+    pass
+
+
+class UnsupportedRunOperationError(ConfigurationError):
+    pass
