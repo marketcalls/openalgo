@@ -270,8 +270,9 @@ async function rowChartOf(view: Locator): Promise<RowChart> {
       .map((tick) => tick.getBoundingClientRect())
       .sort((a, b) => a.left - b.left)
     const spillOf = (row: Element) => {
-      const value = row.lastElementChild
-      return value ? value.scrollWidth - value.clientWidth : 0
+      const text = document.createRange()
+      text.selectNodeContents(row.lastElementChild ?? row)
+      return Math.ceil(text.getBoundingClientRect().right - row.getBoundingClientRect().right)
     }
     const scrolls = getComputedStyle(chart).overflowX !== 'visible'
     const tip = chart.querySelector<HTMLElement>('.openui-dashboard-rowtip')
