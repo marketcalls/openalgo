@@ -21,6 +21,8 @@ one-time code. Neither needs a public address.
 - **Also send to** Slack or Discord says where it goes: your direct message
   when you had paired one, otherwise the alert channel. A report for your
   direct message is never sent to the alert channel instead.
+- Disconnect or unpair while a bot is still answering, and nothing more of that
+  answer is sent. It stays in the chat in OpenAlgo.
 - **Upgrade from 2.0.4.4:** run `upgrade/migrate_all.py`. Routines, check-backs
   and watches that already send to Slack or Discord keep going to the alert
   channel they use now.

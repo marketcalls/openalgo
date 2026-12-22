@@ -3,17 +3,21 @@ cannot read, answer a stranger, skip the sign-in, or send where the trader no lo
 
 from __future__ import annotations
 
+import json
 import types
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+import test_agent_bots as bot_tests
 import test_agent_chat_app_routes as route_tests
 import test_agent_chat_app_socket as socket_tests
 import test_agent_discord_chat as discord_tests
 import test_agent_slack_chat as slack_tests
 from agent_engines_harness import agent_app
 from chat_app_fakes import Platform
+from sqlalchemy.exc import SQLAlchemyError
 from test_agent_chat_app_socket import wait_until
 
 from blueprints.agent_chat_apps import agent_chat_apps_bp
@@ -166,6 +170,8 @@ class TestSlackMethods:
     def test_a_second_failed_press_replaces_what_the_first_said(
         self, slack_platform: Platform, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        slack_tests.pair()
+        slack_platform.calls.clear()
         slack_chat.SlackMessenger(slack_tests.DM).ask("ls", "tok", True)
         (card,) = slack_platform.made("chat.postMessage")
         monkeypatch.setattr(
@@ -310,11 +316,176 @@ class TestPresses:
         assert slack_platform.calls == []
 
 
+def _slack_asks() -> None:
+    slack_chat.on_event(slack_tests.dm("How am I doing?"), "UBOT", "Ev-ask")
+
+
+def _discord_asks() -> None:
+    discord_chat.on_message(discord_tests.message("How am I doing?"), discord_tests.CONFIG)
+
+
+def _discord_asks_in_the_picked_channel() -> None:
+    discord_chat.on_message(
+        discord_tests.message(
+            "How am I doing?", channel=discord_tests.PICKED, guild=discord_tests.GUILD
+        ),
+        discord_tests.CONFIG,
+    )
+
+
+ASKS = {
+    "slack": ("slack", _slack_asks),
+    "discord": ("discord", _discord_asks),
+    "discord-picked-channel": ("discord", _discord_asks_in_the_picked_channel),
+}
+THEIRS = {
+    "slack": agent_db.ChannelAccount("slack", slack_tests.STRANGER, slack_tests.THEIR_DM, "@o"),
+    "discord": agent_db.ChannelAccount(
+        "discord", discord_tests.STRANGER, discord_tests.THEIR_DM, "@o"
+    ),
+}
+
+
+class TestAfterThePairingEnds:
+    """The connection stays up when the trader unpairs, so the pairing itself is checked."""
+
+    @pytest.fixture
+    def platforms(
+        self, slack_platform: Platform, discord_platform: Platform
+    ) -> dict[str, Platform]:
+        slack_tests.pair()
+        discord_tests.pair()
+        slack_platform.calls.clear()
+        discord_platform.calls.clear()
+        return {"slack": slack_platform, "discord": discord_platform}
+
+    def sent(self, platform: Platform) -> list[Any]:
+        return [call.body for call in platform.calls if not call.path.endswith("/typing")]
+
+    @pytest.mark.parametrize("ask", ASKS.values(), ids=list(ASKS))
+    def test_a_turn_still_running_says_and_offers_nothing_more(
+        self, platforms: dict[str, Platform], bridge: Any, ask: tuple[str, Callable[[], None]]
+    ) -> None:
+        kind, send = ask
+
+        def turn() -> Iterator[str]:
+            assert channels.unpair(USER, kind)
+            yield slack_tests.data(slack_tests.ENGINE_ORDER)
+            yield from (*slack_tests.TOKENS, slack_tests.DONE)
+
+        bridge.chunks = turn()
+        send()
+
+        assert len(bridge.started) == 1 and bridge.frames.closed
+        assert self.sent(platforms[kind]) == []
+
+    @pytest.mark.parametrize("ask", ASKS.values(), ids=list(ASKS))
+    def test_another_account_paired_meanwhile_gets_none_of_it(
+        self, platforms: dict[str, Platform], bridge: Any, ask: tuple[str, Callable[[], None]]
+    ) -> None:
+        kind, send = ask
+
+        def turn() -> Iterator[str]:
+            assert channels.pair(THEIRS[kind], channels.new_code(USER, kind).text).user_id == USER
+            yield from (*slack_tests.TOKENS, slack_tests.DONE)
+
+        bridge.chunks = turn()
+        send()
+
+        assert self.sent(platforms[kind]) == []
+
+    @pytest.mark.parametrize("ask", ASKS.values(), ids=list(ASKS))
+    def test_a_pairing_that_cannot_be_read_sends_nothing(
+        self,
+        platforms: dict[str, Platform],
+        bridge: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        ask: tuple[str, Callable[[], None]],
+    ) -> None:
+        kind, send = ask
+
+        def unreadable(*_args: Any) -> None:
+            raise SQLAlchemyError("disk I/O error")
+
+        def turn() -> Iterator[str]:
+            monkeypatch.setattr(agent_db, "channel_link", unreadable)
+            yield from (*slack_tests.TOKENS, slack_tests.DONE)
+
+        bridge.chunks = turn()
+        send()
+
+        assert self.sent(platforms[kind]) == []
+
+    @pytest.mark.parametrize("kind", ["slack", "discord"])
+    def test_the_answer_to_a_message_that_waited_is_not_sent(
+        self, platforms: dict[str, Platform], kind: str
+    ) -> None:
+        tests = {"slack": slack_tests, "discord": discord_tests}[kind]
+        waited = {
+            "kind": kind,
+            "external_id": getattr(tests, "MEMBER", "") or getattr(tests, "TRADER", ""),
+            "chat_id": tests.DM,
+            "trading": False,
+        }
+        messenger = chat_bridge.messenger_for(waited)
+        assert messenger is not None
+        messenger.say("While paired")
+        assert len(self.sent(platforms[kind])) == 1
+
+        assert channels.unpair(USER, kind)
+        messenger.say("P&L -42,000")
+
+        assert len(self.sent(platforms[kind])) == 1
+
+    def test_a_send_waiting_out_a_rate_limit_is_not_sent_again(
+        self, platforms: dict[str, Platform], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            discord_chat.time, "sleep", lambda _seconds: channels.unpair(USER, "discord")
+        )
+        platforms["discord"].rate_limited = 1
+        account = agent_db.ChannelAccount("discord", discord_tests.TRADER, discord_tests.DM, "@t")
+
+        assert not discord_chat.messenger_of(account).post("P&L -42,000")
+
+        assert len(self.sent(platforms["discord"])) == 1
+
+    @pytest.mark.parametrize("kind", ["slack", "discord"])
+    def test_a_run_resumed_by_a_press_says_nothing_more(
+        self,
+        platforms: dict[str, Platform],
+        bridge: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        kind: str,
+    ) -> None:
+        monkeypatch.setattr(chat_bridge, "run_in_app", lambda work, _name: work())
+        chat = bot_tests.conversation()
+        token = channel_approvals.hold(
+            channel_approvals.Waiting(USER, chat, "run-1", "Save it", True, True)
+        )
+
+        def turn() -> Iterator[str]:
+            assert channels.unpair(USER, kind)
+            yield from (*slack_tests.TOKENS, slack_tests.DONE)
+
+        bridge.chunks = turn()
+        press = f"{chat_app_commands.APPROVE_PREFIX}{token}"
+        if kind == "slack":
+            slack_chat.on_action(slack_tests.action(press))
+        else:
+            discord_chat.on_interaction(discord_tests.press(press), discord_tests.CONFIG)
+
+        assert len(bridge.resumed) == 1 and bridge.frames.closed
+        assert "NIFTY is up." not in json.dumps(self.sent(platforms[kind]))
+
+
 class TestThePickedChannel:
     @pytest.mark.parametrize("now", ["", discord_tests.ELSEWHERE])
     def test_an_answer_ready_after_it_was_removed_goes_to_the_direct_message(
         self, discord_platform: Platform, now: str
     ) -> None:
+        discord_tests.pair()
+        discord_platform.calls.clear()
         queued = {
             "kind": "discord",
             "external_id": discord_tests.TRADER,

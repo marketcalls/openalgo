@@ -4348,8 +4348,14 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   pairing there. It succeeds only once the thread has ended and the database
   confirms no token or setting is left; otherwise the page keeps Disconnect.
   One app's Connect, channel change and Disconnect run one at a time, and a
-  Connect still checking its tokens when Disconnect is pressed saves nothing. Every send checks that the connection is still on, so a turn
-  still running says nothing more.
+  Connect still checking its tokens when Disconnect is pressed saves nothing.
+  Every send checks that the connection is still on, so a turn still running
+  says nothing more.
+- **Unpairing** leaves the connection on, so each send of a bot's words, its
+  approval cards and its media also checks that the account the turn answers is
+  still paired, and sends nothing when it is not or that cannot be read
+  (`channels.still_paired`). A command's own reply, such as the one to `unpair`,
+  is sent without that check.
 - Turns from either app book usage source `chat_app`, as Telegram's do.
 
 | method | path | purpose |

@@ -566,7 +566,8 @@ def chat_for(link: dict[str, Any], words: str) -> int:
 def _keep_working(messenger: Messenger, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
-            messenger.working()
+            with session_cleanup():
+                messenger.working()
         except Exception:
             logger.exception("Could not show the bot working")
         stop.wait(WORKING_EVERY_SECONDS)
@@ -786,14 +787,24 @@ def messenger_for(channel: Mapping[str, Any]) -> Messenger | None:
     if kind == "slack":
         from services.agent.slack_chat import SlackMessenger
 
-        return SlackMessenger(str(channel.get("chat_id") or ""))
+        account = _account_of(channel)
+        return SlackMessenger(account.chat_id, account=account)
     if kind == "discord":
-        from services.agent.discord_chat import DiscordMessenger
+        from services.agent.discord_chat import messenger_of
 
-        direct = str(channel.get("chat_id") or "")
-        picked = str(channel.get("reply_to") or "")
-        return DiscordMessenger(picked, direct=direct) if picked else DiscordMessenger(direct)
+        return messenger_of(_account_of(channel))
     return None
+
+
+def _account_of(channel: Mapping[str, Any]) -> ChannelAccount:
+    """The account a queued message came from, as :func:`channel_of` kept it."""
+    return ChannelAccount(
+        kind=str(channel.get("kind") or ""),
+        external_id=str(channel.get("external_id") or ""),
+        chat_id=str(channel.get("chat_id") or ""),
+        label="",
+        reply_to=str(channel.get("reply_to") or ""),
+    )
 
 
 def _answers_in(channel: Mapping[str, Any], user_id: str) -> bool:

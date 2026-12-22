@@ -32,6 +32,7 @@ from database import agent_db
 from database.agent_db import ChannelAccount
 from services.agent import (
     card_text,
+    channels,
     chat_app_commands,
     chat_app_store,
     chat_bridge,
@@ -223,11 +224,19 @@ class SlackMessenger:
     """Sends a bot's words to one Slack direct message, in Slack's own formatting.
 
     Each send checks the connection is still on, so a turn still running after
-    Disconnect says nothing more.
+    Disconnect says nothing more. A bot's words are for one ``account``: each
+    send checks it is still paired too, since unpairing leaves the connection on.
     """
 
-    def __init__(self, channel: str, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        channel: str,
+        client: httpx.Client | None = None,
+        *,
+        account: ChannelAccount | None = None,
+    ) -> None:
         self.channel = channel
+        self._account = account
         self._client = client or _shared_client()
 
     @functools.cached_property
@@ -237,6 +246,9 @@ class SlackMessenger:
     def _post(self, method: str, payload: Mapping[str, Any]) -> dict[str, Any] | None:
         if not _connection_active():
             logger.warning("Slack is disconnected, so an agent's %s was not sent", method)
+            return None
+        if self._account is not None and not channels.still_paired(self._account):
+            logger.warning("A Slack pairing ended, so an agent's %s was not sent", method)
             return None
         return self._api.call(method, payload)
 
@@ -363,7 +375,8 @@ def on_event(event: Mapping[str, Any], bot_user_id: str = "", event_id: str = ""
     elif command is None:
         return
     if command is None:
-        chat_bridge.take(_account(user, channel), words, messenger)
+        account = _account(user, channel)
+        chat_bridge.take(account, words, SlackMessenger(channel, account=account))
         return
     label = _label(user) if command.name == "pair" else ""
     reply = chat_app_commands.reply(_account(user, channel, label), command, private=True)
@@ -417,10 +430,9 @@ def on_action(payload: Mapping[str, Any]) -> None:
     if not actions or not isinstance(actions[0], dict):
         return
     user_id, channel_id = str(user.get("id") or ""), str(channel.get("id") or "")
-    messenger = SlackMessenger(channel_id)
-    pressed = chat_app_commands.press(
-        _account(user_id, channel_id), str(actions[0].get("value") or ""), messenger
-    )
+    account = _account(user_id, channel_id)
+    messenger = SlackMessenger(channel_id, account=account)
+    pressed = chat_app_commands.press(account, str(actions[0].get("value") or ""), messenger)
     if not pressed.edit:
         _respond(str(payload.get("response_url") or ""), pressed.text)
         return

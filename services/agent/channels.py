@@ -16,6 +16,8 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from database import agent_db
 from database.agent_db import ChannelAccount
 from services.agent import events
@@ -157,6 +159,15 @@ def unpair(user_id: str, kind: str) -> bool | None:
     if removed:
         events.channels_changed()
     return removed
+
+
+def still_paired(account: ChannelAccount) -> bool:
+    """Whether ``account`` is paired now; False when that could not be read."""
+    try:
+        return agent_db.channel_link(account.kind, account.external_id, account.chat_id) is not None
+    except SQLAlchemyError:
+        logger.exception("Could not read whether a %s account is still paired", account.kind)
+        return False
 
 
 def set_trading(user_id: str, kind: str, trading: bool) -> bool | None:

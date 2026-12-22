@@ -36,6 +36,7 @@ from database import agent_db
 from database.agent_db import ChannelAccount
 from services.agent import (
     card_text,
+    channels,
     chat_app_commands,
     chat_app_store,
     chat_bridge,
@@ -158,16 +159,24 @@ class DiscordMessenger:
     """Sends a bot's words to one Discord channel, in Discord's own markdown.
 
     Each send checks the connection is still on, so a turn still running after
-    Disconnect says nothing more. ``direct`` is the trader's direct message,
-    given when ``channel`` is the server channel they picked: what is sent after
-    they cleared or changed that channel goes there instead.
+    Disconnect says nothing more. A bot's words are for one ``account``: each
+    send checks it is still paired too, since unpairing leaves the connection on.
+    ``direct`` is the trader's direct message, given when ``channel`` is the
+    server channel they picked: what is sent after they cleared or changed that
+    channel goes there instead.
     """
 
     def __init__(
-        self, channel: str, client: httpx.Client | None = None, *, direct: str = ""
+        self,
+        channel: str,
+        client: httpx.Client | None = None,
+        *,
+        direct: str = "",
+        account: ChannelAccount | None = None,
     ) -> None:
         self._channel = channel
         self._direct = direct
+        self._account = account
         self._client = client or _shared_client()
 
     @property
@@ -183,20 +192,31 @@ class DiscordMessenger:
     def _token(self) -> str | None:
         return chat_app_store.token(KIND, chat_app_store.BOT_TOKEN)
 
+    def _may_send(self, what: str) -> bool:
+        if not _connection_active():
+            logger.warning("Discord is disconnected, so an agent's %s was not sent", what)
+            return False
+        if self._account is not None and not channels.still_paired(self._account):
+            logger.warning("A Discord pairing ended, so an agent's %s was not sent", what)
+            return False
+        return True
+
     def _send(self, path: str, what: str, **request: Any) -> httpx.Response | None:
         """Discord's answer to one POST, sent again once after a rate limit it names."""
-        if not self._token or not _connection_active():
-            logger.warning("Discord is disconnected, so an agent's %s was not sent", what)
+        token = self._token
+        if not token:
+            logger.warning("No Discord token, so an agent's %s was not sent", what)
+            return None
+        if not self._may_send(what):
             return None
         url = f"{API_BASE}{path}"
         try:
-            response = self._client.post(url, headers=_headers(self._token), **request)
+            response = self._client.post(url, headers=_headers(token), **request)
             if response.status_code == 429:
                 time.sleep(min(_retry_after(response), RETRY_AFTER_MAX_S))
-                if not _connection_active():
-                    logger.warning("Discord was disconnected, so an agent's %s was not sent", what)
+                if not self._may_send(what):
                     return None
-                response = self._client.post(url, headers=_headers(self._token), **request)
+                response = self._client.post(url, headers=_headers(token), **request)
         except (httpx.HTTPError, OSError) as exc:
             logger.warning("Discord %s failed: %s", what, type(exc).__name__)
             return None
@@ -263,10 +283,11 @@ def _retry_after(response: httpx.Response) -> float:
         return 1.0
 
 
-def _messenger(account: ChannelAccount) -> DiscordMessenger:
+def messenger_of(account: ChannelAccount) -> DiscordMessenger:
+    """What sends a bot's words to ``account``: where it wrote, while it stays paired."""
     if account.reply_to:
-        return DiscordMessenger(account.reply_to, direct=account.chat_id)
-    return DiscordMessenger(account.chat_id)
+        return DiscordMessenger(account.reply_to, direct=account.chat_id, account=account)
+    return DiscordMessenger(account.chat_id, account=account)
 
 
 def _account(
@@ -318,17 +339,18 @@ def on_message(message: Mapping[str, Any], config: Mapping[str, str]) -> None:
     words = _words(str(message.get("content") or ""), bot_user_id)
     if account is None or not words:
         return
-    messenger = _messenger(account)
     command = chat_app_commands.parse(words)
     paired = agent_db.channel_link(KIND, account.external_id, account.chat_id) is not None
     if command is None:
         if paired:
-            chat_bridge.take(account, words, messenger)
+            chat_bridge.take(account, words, messenger_of(account))
         return
     if guild and not paired and command.name != "pair":
         return
     reply = chat_app_commands.reply(account, command, private=not guild)
-    messenger.post(reply.text, bot_buttons(reply) if reply.bots else None)
+    DiscordMessenger(account.reply_to or account.chat_id).post(
+        reply.text, bot_buttons(reply) if reply.bots else None
+    )
 
 
 def _command_of(data: Mapping[str, Any]) -> Command | None:
@@ -400,7 +422,7 @@ def on_interaction(interaction: Mapping[str, Any], config: Mapping[str, str]) ->
         else chat_app_commands.press(
             account,
             str(data.get("custom_id") or ""),
-            _messenger(account),
+            messenger_of(account),
         )
     )
     if not pressed.edit:
