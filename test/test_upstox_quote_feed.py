@@ -5,6 +5,7 @@ strings, proto3 defaults omitted), following upstox-api-docs/21a. Publish and
 the websocket client are mocked.
 """
 
+import json
 import logging
 import threading
 from unittest.mock import MagicMock, patch
@@ -30,6 +31,14 @@ def adapter():
     ad.batch_timer = None
     ad._batch_generation = 0
     ad._snapshots = {}
+    ad.connected = True
+    ad.running = True
+    ad.batch_delay = 60
+    ad._start_batch_timer = lambda: None
+    ad._depth_downgrade_warned = False
+    ad._d30_pending = False
+    ad._d30_confirmed = False
+    ad._d30_refused = False
     ad.ws_client = MagicMock()
     ad.ws_client._connected = True
     ad.ws_client.subscribe.return_value = True
@@ -279,3 +288,114 @@ def test_a_failed_mode_change_on_unsubscribe_is_reported(adapter):
 
     assert result["status"] == "error"
     assert "NIFTY28NOV2423000CE_NFO_2" in adapter.subscriptions, "kept for a retry"
+
+
+# --- 30-level depth -------------------------------------------------------------
+
+
+def _subscribe(ad, symbol, exchange="NSE", mode=3, depth=30):
+    with patch(
+        "broker.upstox.streaming.upstox_adapter.SymbolMapper.get_token_from_symbol",
+        return_value={"token": symbol, "brexchange": f"{exchange}_SEG"},
+    ):
+        return ad.subscribe(symbol, exchange, mode, depth)
+
+
+def _levels(count):
+    return [
+        {"bidQ": "10", "bidP": 100.0 - i, "askQ": "20", "askP": 101.0 + i} for i in range(count)
+    ]
+
+
+@pytest.mark.parametrize("exchange", ["NSE", "NFO"])
+def test_depth_30_uses_full_d30_and_publishes_30_levels(adapter, exchange):
+    result = _subscribe(adapter, "SBIN", exchange)
+    adapter._process_batch_subscriptions()
+
+    key = f"{exchange}_SEG|SBIN"
+    assert result["actual_depth"] == 30
+    adapter.ws_client.subscribe.assert_called_once_with([key], "full_d30")
+
+    tick = {
+        "requestMode": "full_d30",
+        "fullFeed": {"marketFF": {"marketLevel": {"bidAskQuote": _levels(30)}}},
+    }
+    adapter._on_market_data({"feeds": {key: tick}, "currentTs": "1"})
+    depth = adapter.published[-1][1]["depth"]
+    assert len(depth["buy"]) == 30
+    assert len(depth["sell"]) == 30
+    assert depth["buy"][29]["price"] == 71.0
+    assert depth["sell"][29]["price"] == 130.0
+
+
+@pytest.mark.parametrize(
+    ("exchange", "depth"), [("NSE", 5), ("BSE", 30), ("BFO", 30), ("MCX", 30), ("CDS", 30)]
+)
+def test_other_depth_requests_stay_on_full(adapter, exchange, depth):
+    result = _subscribe(adapter, "SBIN", exchange, depth=depth)
+    adapter._process_batch_subscriptions()
+
+    assert result["actual_depth"] == 5
+    adapter.ws_client.subscribe.assert_called_once_with([f"{exchange}_SEG|SBIN"], "full")
+
+
+def test_symbol_past_the_50th_gets_5_levels_until_one_is_freed(adapter):
+    granted = [_subscribe(adapter, f"S{i}")["actual_depth"] for i in range(51)]
+    assert granted == [30] * 50 + [5]
+
+    with patch(
+        "broker.upstox.streaming.upstox_adapter.SymbolMapper.get_token_from_symbol",
+        return_value={"token": "S0", "brexchange": "NSE_SEG"},
+    ):
+        adapter.unsubscribe("S0", "NSE", 3)
+    assert _subscribe(adapter, "S51")["actual_depth"] == 30
+
+
+def test_leaving_depth_30_returns_the_key_to_full_for_quote(adapter):
+    _subscribe(adapter, "SBIN", mode=2)
+    _subscribe(adapter, "SBIN")
+    with patch(
+        "broker.upstox.streaming.upstox_adapter.SymbolMapper.get_token_from_symbol",
+        return_value={"token": "SBIN", "brexchange": "NSE_SEG"},
+    ):
+        adapter.unsubscribe("SBIN", "NSE", 3)
+    adapter.ws_client.subscribe.assert_called_once_with(["NSE_SEG|SBIN"], "full")
+    adapter.ws_client.unsubscribe.assert_not_called()
+
+
+def test_a_close_before_any_30_level_tick_falls_back_to_full(adapter):
+    _subscribe(adapter, "SBIN")
+    adapter._process_batch_subscriptions()
+    adapter._on_close()
+    adapter.ws_client.subscribe.reset_mock()
+
+    adapter._on_connect()
+    adapter.ws_client.subscribe.assert_called_once_with(["NSE_SEG|SBIN"], "full")
+    assert _subscribe(adapter, "TCS")["actual_depth"] == 5
+
+
+def test_our_own_disconnect_is_not_read_as_a_refusal(adapter):
+    _subscribe(adapter, "SBIN")
+    adapter._process_batch_subscriptions()
+    adapter.running = False
+    adapter._on_close()
+    assert _subscribe(adapter, "TCS")["actual_depth"] == 30
+
+
+def test_a_close_after_30_level_ticks_keeps_depth_30(adapter):
+    _subscribe(adapter, "SBIN")
+    adapter._process_batch_subscriptions()
+    adapter._on_market_data({"feeds": {"NSE_SEG|SBIN": {"requestMode": "full_d30"}}})
+    adapter._on_close()
+    adapter.ws_client.subscribe.reset_mock()
+
+    adapter._on_connect()
+    adapter.ws_client.subscribe.assert_called_once_with(["NSE_SEG|SBIN"], "full_d30")
+
+
+def test_client_sends_full_before_full_d30():
+    client = _client()
+    assert client.subscribe([KEY], "full_d30")
+    sent = [json.loads(call.args[0])["data"]["mode"] for call in client.ws.send.call_args_list]
+    assert sent == ["full", "full_d30"]
+    assert client._keys_by_mode == {"full_d30": {KEY}}
