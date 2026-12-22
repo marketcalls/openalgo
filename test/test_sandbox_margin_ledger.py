@@ -251,6 +251,36 @@ def test_a_rejected_fill_gives_its_margin_back(
     ledger.assert_books(used="0.00")
 
 
+def test_a_rejection_releases_what_a_modify_just_before_it_reserved(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The modify lands after the fill rolled back and before the rejection claims the order."""
+    from sandbox import execution_engine
+    from sandbox.execution_engine import ExecutionEngine
+
+    rejected = ledger.place("BUY", 50, 100, ltp=110)
+    other = ledger.place("BUY", 25, 100, ltp=110)
+    real_update = execution_engine.update
+
+    def modify_first(*args: Any) -> Any:
+        monkeypatch.setattr(execution_engine, "update", real_update)
+        ok, response, _ = ledger.modify(rejected, quantity=25)
+        assert ok, response
+        return real_update(*args)
+
+    def fail(*_: Any) -> None:
+        monkeypatch.setattr(execution_engine, "update", modify_first)
+        raise RuntimeError("no position for you")
+
+    monkeypatch.setattr(ExecutionEngine, "_stage_position", fail)
+    ledger.tick(100, rejected)
+
+    assert ledger.order(rejected)["status"] == "rejected"
+    ledger.assert_books(used="500.00")
+    ok, response, _ = ledger.cancel(other)
+    assert ok, response
+
+
 # ---------------------------------------------------------------------------
 # Reconciliation against other writers, resets and upgrades
 # ---------------------------------------------------------------------------

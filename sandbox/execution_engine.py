@@ -820,7 +820,6 @@ class ExecutionEngine:
         """
         try:
             funds = FundManager(order.user_id)
-            reserved = reserved_margin(funds, order, position_quantity(order))
             rejected = db_session.execute(
                 update(SandboxOrders)
                 .where(
@@ -837,12 +836,17 @@ class ExecutionEngine:
             if rejected.rowcount != 1:
                 db_session.rollback()
                 return
+            # Read after the claim, which holds the write lock: a modify that
+            # landed before it moved the reservation.
+            db_session.refresh(order)
+            reserved = reserved_margin(funds, order, position_quantity(order))
             if reserved > 0:
                 funds.stage_release_margin(reserved, 0, f"Order rejected: {order.orderid}")
             db_session.commit()
         except Exception as e:
             db_session.rollback()
             logger.exception(f"Error rejecting order {order.orderid}: {e}")
+            return
 
         self._publish_order_update_event(
             order, order_status="rejected", rejection_reason=rejection_reason
