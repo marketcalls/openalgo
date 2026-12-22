@@ -33,6 +33,12 @@ REST resources generally accept `apikey` in JSON for POST or query parameters fo
 
 `app.py` exempts the `/api/v1` blueprint from CSRF because these calls do not use the browser form/session trust boundary. API-key verification remains mandatory unless an endpoint has a separate external authentication contract.
 
+### Signed-In Devices
+
+One `before_request` hook on `api_v1_bp` (`utils/device_auth/api_gate.py`) runs before every resource and its `@limiter.limit`. It returns at once, and the request runs exactly as before, when there is no `Authorization: Bearer` header, when the method is `OPTIONS`, or when the request carries an API key anywhere (JSON `apikey`, query `apikey` or `X-API-KEY`); a Bearer header next to a key is ignored, never verified. Only a Bearer request without any key takes the device path: switch on, token valid, the endpoint's scope granted, the device still signed in. The gate then puts the account's own API key into the parsed JSON (POST) or a copy of `request.args` (GET), and the resource, schema and service run unchanged. A token in a query string or body is never read.
+
+Every registered pair is mapped in `utils/device_auth/api_scope_map.py`: 17 `write:orders`, 17 `read:account`, 25 `read:market`, 1 any scope (`POST /ping`) and 17 not for devices; anything unmapped, including restx's own two routes and `HEAD`, is refused. A test walks the URL map and fails when a new resource is in neither list, so **a new `/api/v1` resource must be added to the scope map**. Refusals are 401 `invalid_request`/`invalid_token`, 403 `insufficient_scope`, or 400 for a non-object body, with `WWW-Authenticate: Bearer realm="openalgo"`. See [62 Device Sign-in and Chart Sync](../62-device-sign-in-and-chart-sync/README.md).
+
 ## Rate-Limit Classes
 
 | Class | Default | Examples |
@@ -64,7 +70,7 @@ All are environment/configuration values; compound limits are supported.
 
 ## Response Boundaries
 
-OpenAlgo normalizes wrapper status and core fields, but broker-specific payload data is not exhaustively identical for all 39 plugins. Some endpoints intentionally return CSV, plain text, or empty webhook acknowledgements. Clients must use the endpoint contract rather than assuming every response is `{status,data}`.
+OpenAlgo normalizes wrapper status and core fields, but broker-specific payload data is not exhaustively identical for all 40 plugins. Some endpoints intentionally return CSV, plain text, or empty webhook acknowledgements. Clients must use the endpoint contract rather than assuming every response is `{status,data}`.
 
 ## Adding A Resource
 
