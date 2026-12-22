@@ -57,6 +57,7 @@ CALLBACK_START_BROKERS = frozenset(
         "indmoney",
         "coindcx",
         "deltaexchange",
+        "xt",
         "jainamxts",
         "dhan_sandbox",
         "definedge",

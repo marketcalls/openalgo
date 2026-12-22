@@ -106,6 +106,7 @@ BROKER_NAMES = {
     "tradesmart": "TradeSmart",
     "upstox": "Upstox",
     "wisdom": "Wisdom Capital",
+    "xt": "XT.com",
     "zebu": "Zebu",
     "zerodha": "Zerodha",
 }
