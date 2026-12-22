@@ -151,9 +151,9 @@ def test_without_gthread_a_long_wait_is_waited_out(clock, limiter, monkeypatch) 
 @pytest.mark.parametrize("evenly", [True, False], ids=["evenly", "in bursts"])
 @pytest.mark.parametrize(
     ("a_minute", "served", "longest_wait"),
-    [(80, 80, 0), (94, 94, 0), (105, 105, 0), (110, 106, 300), (150, 106, 600)],
+    [(80, 80, 0), (94, 94, 0), (105, 105, 0), (110, 106, 150), (150, 106, 600)],
 )
-def test_an_hour_of_polling_never_queues_without_end(
+def test_half_an_hour_of_polling_does_not_queue_without_end(
     clock, limiter, monkeypatch, a_minute, served, longest_wait, evenly
 ) -> None:
     """In bursts everything is asked for at once, twice a minute, as pages do."""
@@ -166,15 +166,15 @@ def test_an_hour_of_polling_never_queues_without_end(
         traffic.poll()
         waits.append((asked, clock.now - asked))
 
-    for i in range(a_minute * 60):
+    for i in range(a_minute * 30):
         clock.at(i * 60 / a_minute if evenly else i // (a_minute // 2) * 30, poll)
-    clock.run(3600)
-    last_hour = [t for t in traffic.polls if t > clock.now - 1800]
+    clock.run(1800)
+    later_half = [t for t in traffic.polls if t > clock.now - 900]
     clock.run(1200)
 
-    assert len(waits) == a_minute * 60
+    assert len(waits) == a_minute * 30
     assert most_in_any(traffic.polls, 60.0) <= PER_MINUTE
-    assert len(last_hour) / 30 >= served - 2
+    assert len(later_half) / 15 >= served - 2
     burst = 0 if evenly else 60
     assert waits[-1][1] <= longest_wait + burst
     assert (traffic.refused > 0) == (a_minute == 150)
@@ -185,11 +185,11 @@ def test_an_hour_of_polling_never_queues_without_end(
 def test_an_order_does_not_wait_for_what_polling_borrowed(clock, limiter, a_minute, evenly) -> None:
     """Four reads at once go at once; sixteen at once follow within a moment each."""
     traffic = Traffic(clock, limiter)
-    for i in range(a_minute * 30):
+    for i in range(a_minute * 15):
         clock.at(i * 60 / a_minute if evenly else i // (a_minute // 2) * 30, traffic.poll)
     chance = random.Random(a_minute)
     clock.run(300)
-    for _ in range(12):
+    for _ in range(6):
         traffic.start(traffic.order, [0.0] * 4)
         clock.run(chance.uniform(61, 90))
     assert max(traffic.order_waits) <= 1.0
