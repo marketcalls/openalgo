@@ -8,6 +8,8 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### AI engines: install, sign in, ready
+
 - **An AI engine tests itself after you sign in.** Setting up an engine is now
   install, sign in, ready: its safety check starts by itself once, on one
   short request, and the card shows "Checking safety" and then "Ready". An
@@ -19,6 +21,28 @@ fix, live in [docs/releases](releases/).
   when, and whether you or OpenAlgo started it. When it cannot run yet, the
   card says why.
 - No migration, and updating OpenAlgo tests no engine.
+
+### Approval levels for every tool
+
+Each bot has one approval level, Ask for approval, Approve for me or Full
+access, that decides when any of its tools asks you: OpenAlgo's own tools,
+connector tools and commands. A chat can choose its own level from its
+composer, also while the bot is working, and the /trading Assistant panel
+shows the built-in bot's. The command levels are now this one setting.
+
+- **Full access** runs strategy, OpenScript and flow saves and commands
+  without a card. A routine's code, deleting a routine and a connector tool
+  that changes something still ask, and your Allow, Ask first and Blocked
+  choices hold at every level.
+- **Orders keep their own approval at every level**: May place orders, the
+  order checks, the holds and the card, or a trading routine's own allowance.
+- Every approval card, and the Telegram and WhatsApp approval texts, show the
+  chat's level. Text from another bot, a webhook or a web page that claims an
+  approval or a level change approves nothing.
+- **Upgrade from 2.0.4.4:** run `upgrade/migrate_all.py` (it adds three empty
+  columns). Every existing bot and chat works exactly as before: everything
+  but commands asks, and commands keep their level. The bot's Approval level
+  page says "Set before approval levels" until you choose a level.
 
 ## [2.0.4.4] - 2026-12-20
 

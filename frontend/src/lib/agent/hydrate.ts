@@ -316,6 +316,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
               runId: toText(entry.run_id),
               sessionId: toText(entry.session_id),
               requirements: Array.isArray(entry.requirements) ? entry.requirements : [],
+              level: entry.level || null,
             }
           : null
         break

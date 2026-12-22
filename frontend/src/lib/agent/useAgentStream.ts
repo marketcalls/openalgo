@@ -133,6 +133,8 @@ export interface AgentPendingConfirm {
   runId: string
   sessionId: string
   requirements: ConfirmRequirement[]
+  /** The chat's approval level in words when the run paused; null when not sent. */
+  level?: string | null
 }
 
 export interface AgentMessage {
@@ -712,6 +714,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             runId: frame.run_id,
             sessionId: frame.session_id,
             requirements: frame.requirements ?? [],
+            level: frame.level ?? null,
           }
           draft.streaming = false
           scheduleFlush()

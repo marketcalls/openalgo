@@ -1,8 +1,10 @@
-"""A bot's command switch, level and working folder, and the grant one turn runs under.
+"""A bot's command switch, approval level and working folder, and the grant one turn runs under.
 
 Commands are off for every bot, the built-in bot included, until the trader
-turns them on; turning them on starts at Ask for approval, and Full access is a
-second choice of its own. A chat may run at its own level
+turns them on. They run at the bot's approval level
+(:mod:`services.agent.approval_levels`), the one level every tool asks at; a
+bot saved before approval levels starts at Ask for approval when they are
+turned on, as it did. A chat may run at its own level
 (``ag_conversation.command_level``), and follows its bot's when it has none;
 the bot's switch is the master, so a chat never runs commands for a bot that
 has them off. Only a surface that shows the approval card runs commands: never
@@ -31,6 +33,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database import agent_commands_db, agent_db
 from database.agent_commands_db import StoredCommands
+from services.agent import approval_levels
 from services.agent.commands import sandbox
 from services.agent.commands.levels import ASK, BUILTIN_REF, FULL, LEVELS, CommandGrant
 from services.agent.switches import Switch
@@ -221,7 +224,7 @@ class FullAccessUnconfirmed(Exception):
 
 CHANGE_FIELDS: Mapping[str, str] = {
     "commands_on": "Commands",
-    "command_level": "Command approval",
+    "command_level": "Approval level",
     "command_folder": "Command folder",
 }
 
@@ -384,9 +387,13 @@ def view(bot_id: int | None, user_id: str) -> dict[str, Any]:
         BotNotFound: ``bot_id`` names no bot of ``user_id``.
     """
     stored = agent_commands_db.stored_commands(bot_id, user_id)
+    levels = approval_levels.resolve(stored.approval, stored.level)
     return {
         "on": stored.on,
         "level": stored.level,
+        "approval_level": levels.level,
+        "approval_label": levels.label,
+        "set_before_levels": stored.approval is None,
         "folder": folder_of(bot_id, stored),
         "own_folder": stored.folder is None,
         "default_folder": default_folder(bot_id),
@@ -395,9 +402,11 @@ def view(bot_id: int | None, user_id: str) -> dict[str, Any]:
                 "level": level,
                 "label": LEVEL_LABELS[level],
                 "hint": full_risk() if level == FULL else LEVEL_HINTS[level],
+                "approval_hint": approval_levels.HINTS[level],
             }
             for level in LEVELS
         ],
+        "orders_kept": approval_levels.ORDERS_KEPT,
         "warning": WARNING,
         "notes": platform_notes(),
         "sandbox": sandbox.status().state,
@@ -436,17 +445,17 @@ def _checked(body: Mapping[str, Any], stored: StoredCommands) -> StoredCommands:
     unknown = sorted(set(body) - {"on", "level", "folder", CONFIRMED_FIELD})
     if unknown:
         raise ValueError(f"Unknown command settings: {', '.join(unknown)}")
-    on, level, folder = stored.on, stored.level, stored.folder
+    on, level, folder, approval = stored.on, stored.level, stored.folder, stored.approval
     if "on" in body:
         if not isinstance(body["on"], bool):
             raise ValueError("on must be true or false")
         on = body["on"]
-        if on and not stored.on:
+        if on and not stored.on and stored.approval is None:
             level = ASK
     if "level" in body:
         if body["level"] not in LEVELS:
             raise ValueError(f"level must be one of {', '.join(LEVELS)}")
-        level = body["level"]
+        level = approval = body["level"]
     if "folder" in body:
         raw = body["folder"]
         if raw is not None and not isinstance(raw, str):
@@ -456,7 +465,7 @@ def _checked(body: Mapping[str, Any], stored: StoredCommands) -> StoredCommands:
             if refusal is not None:
                 raise ValueError(refusal)
         folder = raw
-    return StoredCommands(on=on, level=level, folder=folder)
+    return StoredCommands(on=on, level=level, folder=folder, approval=approval)
 
 
 def _changes(
@@ -467,7 +476,10 @@ def _changes(
             "on" if before.on else "off",
             "on" if after.on else "off",
         ),
-        "command_level": (LEVEL_LABELS[before.level], LEVEL_LABELS[after.level]),
+        "command_level": (
+            approval_levels.resolve(before.approval, before.level).label,
+            approval_levels.resolve(after.approval, after.level).label,
+        ),
         "command_folder": (folder_of(bot_id, before), folder_of(bot_id, after)),
     }
     changes = []
@@ -638,6 +650,7 @@ def granted(
     if trades_alone or not context.user_id or not _offers_commands(context.surface):
         return replace(context, commands=None)
     level: str | None = None
+    approval: str | None = None
     if context.conversation_id is not None and str(context.conversation_id).isdigit():
         try:
             found = agent_commands_db.chat_level(int(context.conversation_id), context.user_id)
@@ -646,11 +659,17 @@ def granted(
             return replace(context, commands=None)
         if found is None:
             return replace(context, commands=None)
-        level = found.level
+        level, approval = found.level, found.approval
     try:
         stored = agent_commands_db.stored_commands(bot_id, context.user_id)
     except agent_commands_db.BotNotFound:
         return replace(context, commands=None)
+    context = replace(
+        context,
+        approval_level=approval_levels.resolve(
+            stored.approval, stored.level, approval, level
+        ).level,
+    )
     if not stored.on:
         off = context.switches_off | {Switch.BOT_COMMANDS.value}
         return replace(context, commands=None, switches_off=off)
