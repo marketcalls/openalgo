@@ -66,7 +66,7 @@ def get_feed_token():
 
 ### 2. api/order_api.py
 
-Order management operations. All 37 plugins expose the same set.
+Order management operations. All 40 plugins expose the same set.
 
 ```python
 # Required functions
@@ -343,7 +343,7 @@ VALID_BROKERS = 'zerodha,dhan,angel,newbroker'
 | nubra | gRPC-based streaming, `protos` directory |
 | deltaexchange | Crypto derivatives, `broker_type: crypto`, leverage config |
 | coindcx | Crypto spot and perpetuals signed with a key and secret, per-host pacing with a cooldown after HTTP 429 |
-| dhan_sandbox | Paper trading against Dhan sandbox endpoints |
+| dhan_sandbox | Sandbox trading against Dhan sandbox endpoints |
 
 ### Code Reference
 
