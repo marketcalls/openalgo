@@ -42,11 +42,9 @@ class DhanWebSocket:
     # MCX_COMM/581725 with code 15 delivered ticks, and code 16 stopped them
     # dead (issue #1924).
     #
-    # UNSUBSCRIBE_20_DEPTH is the one code not confirmed here. Dhan's live
-    # annexure documents 24, but the vendored copy in broker-api-docs says 25,
-    # and it could not be settled on the wire because 20-depth returns no
-    # packets outside NSE market hours. 24 follows the live documentation;
-    # re-check against a live depth feed before relying on it.
+    # UNSUBSCRIBE_20_DEPTH is 25 in Dhan's annexure and on its 20-level depth
+    # page (read 2026-12-22; the annexure used to say 24). It has not been
+    # confirmed on the wire.
     REQUEST_CODES = {
         "SUBSCRIBE_TICKER": 15,
         "UNSUBSCRIBE_TICKER": 16,
@@ -55,7 +53,7 @@ class DhanWebSocket:
         "SUBSCRIBE_FULL": 21,
         "UNSUBSCRIBE_FULL": 22,
         "SUBSCRIBE_20_DEPTH": 23,
-        "UNSUBSCRIBE_20_DEPTH": 24,
+        "UNSUBSCRIBE_20_DEPTH": 25,
         "DISCONNECT": 12,
     }
 
