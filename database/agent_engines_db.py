@@ -398,29 +398,36 @@ def record_confined(kind: str, fingerprint: str, *, on: bool = True) -> bool:
     )
 
 
-def has_model(kind: str) -> bool:
-    """Whether a model row runs on ``kind``, which an engine gets once it is on.
+def has_run_chats(kind: str) -> bool:
+    """Whether a conversation that is still kept ran on ``kind``.
 
     Raises:
         SQLAlchemyError: The table could not be read.
     """
-    return (
-        agent_db.db_session.query(AgProviderModel.id)
-        .filter(
-            AgProviderModel.provider_kind == agent_db.ENGINE_PROVIDER_KIND,
-            AgProviderModel.model_name.startswith(f"{kind}/", autoescape=True),
-        )
-        .first()
-        is not None
+    query = agent_db.db_session.query(AgEngineSession.id)
+    return query.filter(AgEngineSession.engine_kind == kind).first() is not None
+
+
+def was_on(kind: str) -> bool:
+    """Whether ``kind`` was ever on for chats: a model row runs on it, which an engine gets
+    once it is on, or a conversation ran on it.
+
+    Raises:
+        SQLAlchemyError: The tables could not be read.
+    """
+    model = agent_db.db_session.query(AgProviderModel.id).filter(
+        AgProviderModel.provider_kind == agent_db.ENGINE_PROVIDER_KIND,
+        AgProviderModel.model_name.startswith(f"{kind}/", autoescape=True),
     )
+    return model.first() is not None or has_run_chats(kind)
 
 
 def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list[str]:
     """Once per install, turn on each engine that passed its safety Test but was never on,
     and add ``model_of(kind)`` as its model; a kind it answers None for is left alone.
 
-    Security invariant: an engine that is off and has a model row was turned off, and
-    bots, routines and the default may still point at that row, so it stays off.
+    Security invariant: an engine that is off and was on before was turned off, and bots,
+    routines and the default may still point at its model row, so it stays off.
 
     The last model picked is forgotten when its row is gone: SQLite gives the highest row's
     id out again once that row is deleted, so a new row would take its place.
@@ -449,7 +456,7 @@ def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list
         if pick is not None and pick.value not in ids:
             session.delete(pick)
         for row in passed:
-            model = None if has_model(row.kind) else model_of(row.kind)
+            model = None if was_on(row.kind) else model_of(row.kind)
             if model is None:
                 continue
             row.enabled = True

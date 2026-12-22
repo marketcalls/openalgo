@@ -2008,7 +2008,8 @@ engines is new work, proven per engine by its batch spike.
        saved as `confined` and the engine stays off. One sent before a first
        Test starts drops its request.
      - **Off is not the same as never set up.** An engine that is off with a
-       model row was on once, and one that is off and passed was kept off
+       model row or a conversation that ran on it was on once
+       (`agent_engines_db.was_on`), and one that is off and passed was kept off
        (`engine_chat.switched_off`, `switched_off` in the snapshot). Bots,
        routines and the default may still point at it, so nothing but a Test
        the trader starts turns it on: no sign-in, key, Check again, Set up,
@@ -2016,14 +2017,15 @@ engines is new work, proven per engine by its batch spike.
        to it runs again once it passes.
      - **Installs from before this** may hold an engine that passed while its
        switch was off. The first start turns on, once, only those that were
-       never on, which have no model row (`engine_chat.turn_on_passed_engines`
+       never on, which have neither (`engine_chat.turn_on_passed_engines`
        from `agent_db.init_db`, marked by the `engines_on_once_passed`
        setting), and adds each one's default model's row in the same
        transaction. An engine the trader switched off stays off, one that was on
        stays on with its models, and one that has not passed is left as it was.
        The start spends no request: the setting keeps which engines it turned
        on, and when one's program changed since its Test, the clock leaves it
-       alone until the trader chats on it or tests it. A last model picked whose
+       alone until the trader chats on it or tests it, and covers it like any
+       other from then on. A last model picked whose
        row was deleted is forgotten in the same transaction, since SQLite can
        give that id to the row just added and a routine with no default would
        follow it.

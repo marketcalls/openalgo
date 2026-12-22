@@ -214,8 +214,23 @@ def test_a_name_that_only_looks_like_the_engine_s_does_not_count_as_its_model(si
     model_row("engine", "claudeXcode/default")
     model_row("openai", "claude_code/default")
 
-    assert agent_engines_db.has_model("claude_code") is False
-    assert agent_engines_db.has_model("claudeXcode") is True
+    assert agent_engines_db.was_on("claude_code") is False
+    assert agent_engines_db.was_on("claudeXcode") is True
+
+
+def test_an_engine_switched_off_whose_models_the_trader_deleted_stays_off(starts):
+    saved_engine("codex", enabled=False, confinement="confined")
+    chat, failure = agent_db.create_conversation(USER, title="Earlier")
+    assert chat is not None, failure
+    agent_db.db_session.add(
+        agent_db.AgEngineSession(conversation_id=int(chat["id"]), engine_kind="codex")
+    )
+    agent_db.db_session.commit()
+
+    starts()
+
+    assert agent_engines_db.engine_switch("codex").enabled is False
+    assert in_the_picker() == set() and agent_db.list_models() == []
 
 
 def test_the_upgrade_turns_on_no_engine_that_has_not_passed(signed_in):

@@ -397,12 +397,13 @@ def _passed(row: Mapping[str, Any]) -> bool:
 
 
 def _on_unasked(kind: str) -> bool:
-    """Whether an upgrade turned ``kind`` on and it had no Test since. A chat on it starts
-    the Test its changed program needs; the clock, which no act of the trader precedes,
-    does not."""
+    """Whether an upgrade turned ``kind`` on and nothing has run on it since. A chat on it
+    starts the Test its changed program needs; the clock, which no act of the trader
+    precedes, does not."""
     return (
         kind in agent_engines_db.turned_on_by_upgrade()
         and agent_engine_tests_db.last_result(kind) is None
+        and not agent_engines_db.has_run_chats(kind)
     )
 
 

@@ -305,7 +305,7 @@ def switched_off(spec: EngineSpec) -> bool:
     switch = agent_engines_db.engine_switch(spec.kind)
     if switch.enabled or switch.confinement == "cannot_confine":
         return False
-    return switch.confinement == "confined" or agent_engines_db.has_model(spec.kind)
+    return switch.confinement == "confined" or agent_engines_db.was_on(spec.kind)
 
 
 def enable_refusal(spec: EngineSpec) -> str | None:

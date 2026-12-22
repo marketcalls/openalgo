@@ -122,6 +122,7 @@ def store(monkeypatch, tmp_path):
     engine = create_engine(f"sqlite:///{(tmp_path / 'agent.db').as_posix()}", poolclass=NullPool)
     agent_db.AgEngine.__table__.create(engine)
     agent_db.AgProviderModel.__table__.create(engine)
+    agent_db.AgEngineSession.__table__.create(engine)
     session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
     monkeypatch.setattr(agent_db, "db_session", session)
     yield session

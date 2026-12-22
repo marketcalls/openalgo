@@ -776,19 +776,43 @@ def switched_off_before_the_upgrade(client, monkeypatch, *, confinement_state: s
     assert row["enabled"] is False and row["switched_off"] is True
 
 
+def passed_and_never_on_before_the_upgrade(monkeypatch, home: Path) -> None:
+    """Claude Code signed in and passed, then the first start of this release."""
+    signs_in_at_the_terminal(home)
+    refresh()
+    confine()
+    assert agent_engines_db.set_enabled(KIND, False) is agent_engines_db.SwitchSaved.SAVED
+    monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
+    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
+    agent_db.init_db()
+
+
+def test_an_engine_the_upgrade_turned_on_is_tested_after_an_update_once_a_chat_ran_on_it(
+    client, engines, monkeypatch
+):
+    passed_and_never_on_before_the_upgrade(monkeypatch, engines.home)
+    set_knobs(engines.home, "claude", turn="happy")
+    (model,) = agent_db.list_models()
+    body = {"message": "Hello", "model_id": model["id"]}
+    answer = client.post("/agent/api/chat/stream", json=body)
+    assert answer.status_code == 200 and "Hello from fake Claude." in answer.get_data(as_text=True)
+    assert wait_until(lambda: not engine_run.running(), 30)
+
+    signs_in_at_the_terminal(engines.home, version="2.1.301")
+    refresh()
+
+    assert retest.check() == KIND
+    finished()
+    assert listed(client)["last_test"]["result"] == "pass"
+
+
 @pytest.mark.parametrize("by", ["chat", "test"])
 def test_an_engine_the_upgrade_turned_on_is_not_tested_again_until_the_trader_uses_it(
     client, engines, monkeypatch, by
 ):
-    signs_in_at_the_terminal(engines.home)
-    refresh()
-    confine()
-    assert agent_engines_db.set_enabled(KIND, False) is agent_engines_db.SwitchSaved.SAVED
+    passed_and_never_on_before_the_upgrade(monkeypatch, engines.home)
     signs_in_at_the_terminal(engines.home, version="2.1.301")
     refresh()
-    monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
-    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
-    agent_db.init_db()
     row = listed(client)
     assert row["enabled"] is True and row["changed_since_test"] is True
     assert [retest.check() for _ in range(3)] == [None] * 3 and turns(engines.home) == 0
