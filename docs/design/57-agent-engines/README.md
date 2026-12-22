@@ -1977,7 +1977,8 @@ engines is new work, proven per engine by its batch spike.
        `after_sign_in: true`.
      - **While it waits or runs** the card reads "Checking safety" and a chat
        on the engine is told that the check is running.
-   - **The Test button** is on every engine's card, whatever its state. When
+   - **The Test button** is on the card of every engine this server
+     can run, whatever its state. When
      the Test cannot run, the button is disabled and `test_refusal` says why.
      `testing` is true during any Test, so no second one starts. `last_test`
      is `{result, message, at, automatic, version}` of the last one, whoever

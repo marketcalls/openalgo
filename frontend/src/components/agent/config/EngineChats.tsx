@@ -141,8 +141,8 @@ export interface EngineChatsProps {
 }
 
 /**
- * What a row offers for chats: the safety test on every engine, with why it
- * cannot run when it cannot; the chat switch once the engine passed, or when
+ * What a row offers for chats: the safety test on every engine this server can
+ * run, with why it cannot run yet when it cannot; the chat switch once the engine passed, or when
  * turning it on starts its first test; and once it is on, where its models are:
  * the chat's model menu lists them. An engine already on keeps its switch,
  * whatever its state, so it can be turned off.
@@ -154,11 +154,13 @@ export function EngineChats({ engine, state }: EngineChatsProps) {
   const ready = served && state === 'ready'
   const startsTest = engine.turning_on_tests && !engine.testing && !engine.test_waiting
   const onNote = served ? switchedOnNote(engine, state) : null
+  const neverRunsHere = state === 'unavailable'
+  if (neverRunsHere && !engine.enabled) return null
 
   return (
     <div className="space-y-3 rounded-md border border-border p-3">
       {testable ? <Standing engine={engine} state={state} /> : null}
-      <EngineSafetyTest engine={engine} />
+      {neverRunsHere ? null : <EngineSafetyTest engine={engine} />}
       <CommandSandboxLine engine={engine} />
       {ready || engine.enabled || startsTest ? (
         <ChatSwitch engine={engine} canTurnOn={ready || startsTest} onOutcome={setSwitchOutcome} />
