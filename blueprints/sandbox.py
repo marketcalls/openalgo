@@ -17,6 +17,8 @@ from flask import (
 
 from database.sandbox_db import (
     SandboxFunds,
+    SandboxGTT,
+    SandboxGTTLeg,
     SandboxHoldings,
     SandboxOrders,
     SandboxPositions,
@@ -380,7 +382,7 @@ def _reset_config_locked():
         return jsonify(
             {
                 "status": "success",
-                "message": "Configuration and data reset to defaults successfully. All orders, trades, positions, holdings, and P&L history have been cleared.",
+                "message": "Configuration and data reset to defaults successfully. All orders, GTT orders, trades, positions, holdings, and P&L history have been cleared.",
             }
         )
 
@@ -432,7 +434,7 @@ def _resume_sandbox_engines(paused):
 
 
 def _wipe_sandbox_account(user_id, starting_capital_value):
-    """Delete a user's sandbox orders, trades, positions, holdings and P&L; reset funds.
+    """Delete a user's sandbox orders, GTTs, trades, positions, holdings and P&L; reset funds.
 
     One transaction: either all of it is cleared or none of it is. The first
     DELETE takes the database's write lock and it is held to the commit, so no
@@ -443,6 +445,15 @@ def _wipe_sandbox_account(user_id, starting_capital_value):
         # Delete all orders
         deleted_orders = SandboxOrders.query.filter_by(user_id=user_id).delete()
         logger.info(f"Deleted {deleted_orders} sandbox orders for user {user_id}")
+
+        # The legs go first and by name: a bulk delete skips the ORM cascade, and
+        # SQLite does not enforce the foreign key's own.
+        user_gtt_ids = db_session.query(SandboxGTT.gtt_id).filter_by(user_id=user_id)
+        SandboxGTTLeg.query.filter(SandboxGTTLeg.gtt_id.in_(user_gtt_ids)).delete(
+            synchronize_session=False
+        )
+        deleted_gtts = SandboxGTT.query.filter_by(user_id=user_id).delete()
+        logger.info(f"Deleted {deleted_gtts} sandbox GTT orders for user {user_id}")
 
         # Delete all trades
         deleted_trades = SandboxTrades.query.filter_by(user_id=user_id).delete()

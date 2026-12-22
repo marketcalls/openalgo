@@ -204,3 +204,69 @@ def test_outside_gthread_a_reset_leaves_the_engines_alone(monkeypatch):
 
     assert status == 200 and payload["status"] == "success", payload
     assert events == ["wipe"]
+
+
+def _add_gtt(gtt_id, user_id):
+    """Store an active one-leg GTT that holds margin."""
+    from database.sandbox_db import SandboxGTT, SandboxGTTLeg, db_session
+
+    db_session.add(
+        SandboxGTT(
+            gtt_id=gtt_id,
+            user_id=user_id,
+            trigger_type="single",
+            symbol="SBIN",
+            exchange="NSE",
+            last_price=Decimal("800.00"),
+            gtt_status="active",
+            margin_blocked=Decimal("790.00"),
+        )
+    )
+    db_session.add(
+        SandboxGTTLeg(
+            gtt_id=gtt_id,
+            leg_number=1,
+            trigger_price=Decimal("790.00"),
+            trigger_direction="below",
+            action="BUY",
+            quantity=1,
+            price=Decimal("790.00"),
+            pricetype="LIMIT",
+            product="CNC",
+            leg_status="pending",
+            leg_margin=Decimal("790.00"),
+        )
+    )
+    db_session.commit()
+
+
+def _gtt_rows(gtt_id):
+    """How many GTT rows and leg rows carry ``gtt_id``."""
+    from database.sandbox_db import SandboxGTT, SandboxGTTLeg
+
+    return tuple(
+        model.query.filter_by(gtt_id=gtt_id).count() for model in (SandboxGTT, SandboxGTTLeg)
+    )
+
+
+def test_a_reset_deletes_the_users_gtts_and_legs_and_nobody_elses(monkeypatch):
+    import blueprints.sandbox as sandbox_views
+    from database.sandbox_db import SandboxGTT, SandboxGTTLeg, db_session
+
+    monkeypatch.setattr(sandbox_views, "gthread_active", lambda: False)
+    mine, theirs = "RESET-GTT-MINE", "RESET-GTT-THEIRS"
+    try:
+        _add_gtt(mine, USER)
+        _add_gtt(theirs, f"{USER}_other")
+
+        payload, status = _call("reset_config", {})
+
+        assert status == 200 and payload["status"] == "success", payload
+        assert _gtt_rows(mine) == (0, 0)
+        assert _gtt_rows(theirs) == (1, 1)
+        funds = funds_of(USER)
+        assert funds["available"] == CAPITAL and funds["used"] == 0
+    finally:
+        for model in (SandboxGTTLeg, SandboxGTT):
+            model.query.filter(model.gtt_id.in_([mine, theirs])).delete(synchronize_session=False)
+        db_session.commit()
