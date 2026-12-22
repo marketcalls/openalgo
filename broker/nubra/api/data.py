@@ -4,7 +4,8 @@ import json
 import threading
 import time
 from contextlib import nullcontext
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from urllib.parse import quote as url_quote
 
 import pandas as pd
 
@@ -15,7 +16,7 @@ from broker.nubra.api.baseurl import (
     get_url,
 )
 from database.market_calendar_db import get_market_timings_for_date
-from database.token_db import get_br_symbol, get_token
+from database.token_db import get_br_symbol, get_symbol_info, get_token
 from utils import runtime
 from utils.broker_backpressure import BrokerBusyError, max_queue_wait
 from utils.httpx_client import get_httpx_client
@@ -374,8 +375,12 @@ class BrokerData:
         
         Strategy:
         1. Try WebSocket index channel first (works for indices AND instruments)
-        2. Fall back to REST API /orderbooks/{ref_id} for instruments
-        3. Return zeros if nothing works (e.g. index with no WS)
+        2. Fall back to the REST API, which still answers after the close:
+           /orderbooks/{ref_id} for instruments, /optionchains/{name}/price
+           for indices
+        3. Return zeros if nothing works
+
+        An option whose open interest is still 0 has it read from the option chain.
         
         Args:
             symbol: Trading symbol
@@ -383,17 +388,20 @@ class BrokerData:
         Returns:
             dict: Quote data with required fields
         """
+        return self._with_option_oi(self._read_quote(symbol, exchange), symbol, exchange)
+
+    def _read_quote(self, symbol: str, exchange: str) -> dict:
+        """get_quotes without the option chain read, which a batch does once per expiry."""
         try:
             # --- Attempt 1: WebSocket index channel ---
             ws_quote = self._get_quotes_via_websocket(symbol, exchange)
             if ws_quote:
                 return self._with_prev_close(ws_quote, symbol, exchange)
 
-            # --- Attempt 2: REST API (only for non-index symbols) ---
-            if not exchange.endswith('_INDEX'):
-                rest_quote = self._get_quotes_via_rest(symbol, exchange)
-                if rest_quote:
-                    return rest_quote
+            # --- Attempt 2: REST API ---
+            rest_quote = self._get_quotes_via_rest(symbol, exchange)
+            if rest_quote:
+                return rest_quote
 
             # --- Fallback: return zeros ---
             logger.info(f"No quote data available for {symbol} on {exchange}")
@@ -417,15 +425,14 @@ class BrokerData:
             raise Exception(f"Error fetching quotes: {str(e)}")
 
     def _with_prev_close(self, quote: dict, symbol: str, exchange: str) -> dict:
-        """Fill a zero prev_close of an instrument quote from the REST orderbook.
+        """Fill a zero prev_close from the REST quote.
 
-        The index feed carries the previous close and the orderbook feed does
-        not, so a quote answered from the orderbook feed (whichever feed delivers
-        first wins) left it 0, intermittently. /orderbooks sends it with every
-        reply. An index has no REST quote, so its previous close comes from the
-        index feed alone.
+        The index feed carries the previous close and the orderbook and candle
+        feeds do not, so a quote answered from one of those (whichever feed
+        delivers first wins) left it 0, intermittently. The REST quote sends it
+        with every reply.
         """
-        if quote.get("prev_close") or exchange.endswith("_INDEX"):
+        if quote.get("prev_close"):
             return quote
         try:
             rest_quote = self._get_quotes_via_rest(symbol, exchange)
@@ -437,6 +444,103 @@ class BrokerData:
         if rest_quote and rest_quote.get("prev_close"):
             return {**quote, "prev_close": rest_quote["prev_close"]}
         return quote
+
+    def _with_option_oi(self, answer: dict, symbol: str, exchange: str) -> dict:
+        """Fill an option quote's or depth's zero open interest from the option chain."""
+        if not answer.get("oi"):
+            self._fill_from_option_chain([(symbol, exchange, answer)])
+        return answer
+
+    def _fill_from_option_chain(self, entries: list[tuple[str, str, dict]]) -> None:
+        """Fill the open interest the feed did not send, in place, from Nubra's option chain.
+
+        Open interest comes over the greeks feed, which is silent once the
+        exchange has closed, and /orderbooks carries none, so every option read
+        0 after the close. /optionchains still answers then, with a whole expiry
+        in one request. A zero LTP or volume is filled from the same row; a value
+        already present is kept. Entries that are not options are left alone.
+
+        Args:
+            entries: (symbol, exchange, quote or depth dict) for each option.
+        """
+        chains: dict[tuple[str, str, str], dict[str, dict]] = {}
+        for symbol, exchange, answer in entries:
+            if exchange.endswith("_INDEX"):
+                continue
+            info = get_symbol_info(symbol, exchange)
+            if not info or info.instrumenttype not in ("CE", "PE") or not info.name or not info.expiry:
+                continue
+            key = (info.name, info.brexchange, info.expiry)
+            if key not in chains:
+                chains[key] = self._option_chain_rows(*key)
+            row = chains[key].get(str(info.token))
+            if not row:
+                continue
+            answer["oi"] = answer.get("oi") or int(row.get("oi") or 0)
+            answer["ltp"] = answer.get("ltp") or float(row.get("ltp") or 0) / 100
+            answer["volume"] = answer.get("volume") or int(row.get("volume") or 0)
+
+    def _option_chain_rows(self, name: str, api_exchange: str, expiry: str) -> dict[str, dict]:
+        """One expiry's option rows from GET /optionchains/{name}, keyed by ref_id.
+
+        Empty when Nubra does not answer: the quotes already read are still good,
+        so a failed chain leaves them as they are.
+        """
+        try:
+            day = datetime.strptime(expiry, "%d-%b-%y").strftime("%Y%m%d")
+            response = get_api_response(
+                f"/optionchains/{url_quote(name, safe='')}?exchange={api_exchange}&expiry={day}",
+                self.auth_token,
+                "GET",
+            )
+            chain = response.get("chain")
+            if not chain:
+                logger.warning(f"No option chain for {name} {expiry}: {response.get('error')}")
+                return {}
+            rows = (chain.get("ce") or []) + (chain.get("pe") or [])
+            return {str(row["ref_id"]): row for row in rows if row.get("ref_id")}
+        except NubraSessionExpired:
+            raise
+        except Exception:
+            logger.exception(f"Option chain for {name} {expiry} could not be read")
+            return {}
+
+    def _get_index_quote_via_rest(self, symbol: str, exchange: str) -> dict | None:
+        """An index's last value and previous close from GET /optionchains/{name}/price.
+
+        The feed sends an index nothing after the close, while this keeps
+        answering with the closing value. It knows some indices by their feed
+        name (INDIA_VIX) and others only by their option underlying (MIDCPNIFTY,
+        whose feed name is NIFTY MID SELECT), so both are tried. It carries no
+        open, high or low, which stay 0.
+
+        Returns:
+            dict: Quote data in OpenAlgo format, or None when Nubra serves no
+                price for the index.
+        """
+        api_exchange = exchange.removesuffix("_INDEX")
+        br_symbol = get_br_symbol(symbol, exchange) or symbol
+        for name in dict.fromkeys((br_symbol, symbol)):
+            response = get_api_response(
+                f"/optionchains/{url_quote(name, safe='')}/price?exchange={api_exchange}",
+                self.auth_token,
+                "GET",
+            )
+            price = response.get("price")
+            if price:
+                return {
+                    "bid": 0,
+                    "ask": 0,
+                    "open": 0,
+                    "high": 0,
+                    "low": 0,
+                    "ltp": float(price) / 100,
+                    "prev_close": float(response.get("prev_close") or 0) / 100,
+                    "volume": 0,
+                    "oi": 0,
+                }
+        logger.warning(f"Nubra serves no REST price for {symbol} on {exchange}")
+        return None
 
     @_feed_gated(on_busy=lambda self, symbol, exchange: None)
     def _get_quotes_via_websocket(self, symbol: str, exchange: str) -> dict:
@@ -583,21 +687,17 @@ class BrokerData:
 
     def _get_quotes_via_rest(self, symbol: str, exchange: str) -> dict:
         """
-        Get quotes via Nubra's REST orderbooks API.
-        Original REST implementation preserved as fallback.
-        
-        Nubra API: GET /orderbooks/{ref_id}?levels=1
-        
-        Note: Nubra's orderbook API requires numeric ref_id. Index symbols 
-        don't have ref_id in Nubra's API, so quotes are not available for indices.
-        
+        Get quotes via Nubra's REST API.
+
+        Instruments: GET /orderbooks/{ref_id}?levels=1, which needs a numeric
+        ref_id. An index has none, so it is read from its price endpoint instead.
+
         Returns:
             dict: Quote data in OpenAlgo format, or None if failed
         """
         try:
-            # Indices not supported by REST orderbook API
-            if exchange.endswith('_INDEX'):
-                return None
+            if exchange.endswith("_INDEX"):
+                return self._get_index_quote_via_rest(symbol, exchange)
 
             # Get token (ref_id) for the symbol
             token = get_token(symbol, exchange)
@@ -675,7 +775,8 @@ class BrokerData:
 
         Instead of subscribing/waiting/unsubscribing per symbol (2s+ each), this method
         batch-subscribes ALL symbols at once, waits a single 2s window, then retrieves
-        all cached data. Falls back to REST for any symbols that didn't get WS data.
+        all cached data. Falls back to REST for any symbols that didn't get WS data,
+        and to the option chain for options whose open interest the feed did not send.
         Uses try/finally to guarantee batch unsubscribe even on exceptions.
 
         Args:
@@ -701,6 +802,7 @@ class BrokerData:
 
             results = []
             failed_symbols = []
+            without_oi = []  # (symbol, exchange, data) the greeks feed sent no OI for
 
             # Classify symbols: orderbook (instruments) vs OHLCV (indices)
             orderbook_items = []  # (symbol, exchange, token_int)
@@ -771,6 +873,8 @@ class BrokerData:
                             "oi": int(depth.get("oi", 0)),
                         }
                     })
+                    if "oi" not in depth:
+                        without_oi.append((symbol, exchange, results[-1]["data"]))
                 else:
                     failed_symbols.append({"symbol": symbol, "exchange": exchange})
 
@@ -804,7 +908,7 @@ class BrokerData:
                     sym = item["symbol"]
                     exch = item["exchange"]
                     try:
-                        rest_quote = self._get_quotes_via_rest(sym, exch) if not exch.endswith("_INDEX") else None
+                        rest_quote = self._get_quotes_via_rest(sym, exch)
                         results.append({
                             "symbol": sym,
                             "exchange": exch,
@@ -813,6 +917,7 @@ class BrokerData:
                                 "low": 0, "ltp": 0, "prev_close": 0, "volume": 0, "oi": 0,
                             }
                         })
+                        without_oi.append((sym, exch, results[-1]["data"]))
                     except NubraSessionExpired:
                         # Not a per-symbol failure -- every remaining symbol
                         # would fail identically, and the zeroed placeholder
@@ -829,6 +934,8 @@ class BrokerData:
                                 "low": 0, "ltp": 0, "prev_close": 0, "volume": 0, "oi": 0,
                             }
                         })
+
+            self._fill_from_option_chain(without_oi)
 
             logger.info(f"Batch multiquotes: {len(results)} results for {len(symbols)} symbols")
             return results
@@ -869,7 +976,7 @@ class BrokerData:
         import concurrent.futures
 
         results = []
-        fetch = self.get_quotes if use_ws else self._get_quotes_rest_only
+        fetch = self._read_quote if use_ws else self._get_quotes_rest_only
 
         def fetch_single_quote(item):
             symbol = item["symbol"]
@@ -895,15 +1002,21 @@ class BrokerData:
                 except Exception as e:
                     logger.error(f"Generate quote exception: {e}")
 
+        self._fill_from_option_chain(
+            [
+                (item["symbol"], item["exchange"], item["data"])
+                for item in results
+                if "data" in item and not item["data"].get("oi")
+            ]
+        )
         return results
 
     def _get_quotes_rest_only(self, symbol: str, exchange: str) -> dict:
-        """get_quotes without the feed attempt: REST, then zeros, as get_quotes falls back."""
+        """_read_quote without the feed attempt: REST, then zeros, as _read_quote falls back."""
         try:
-            if not exchange.endswith("_INDEX"):
-                rest_quote = self._get_quotes_via_rest(symbol, exchange)
-                if rest_quote:
-                    return rest_quote
+            rest_quote = self._get_quotes_via_rest(symbol, exchange)
+            if rest_quote:
+                return rest_quote
             logger.info(f"No quote data available for {symbol} on {exchange}")
             return {
                 "bid": 0,
@@ -1328,12 +1441,12 @@ class BrokerData:
             if not exchange.endswith('_INDEX'):
                 ws_depth = self._get_depth_via_websocket(symbol, exchange)
                 if ws_depth:
-                    return ws_depth
+                    return self._with_option_oi(ws_depth, symbol, exchange)
 
                 # --- Attempt 2: REST API fallback ---
                 rest_depth = self._get_depth_via_rest(symbol, exchange)
                 if rest_depth:
-                    return rest_depth
+                    return self._with_option_oi(rest_depth, symbol, exchange)
 
             # --- Fallback: return zeros (indices or no data) ---
             if exchange.endswith('_INDEX'):

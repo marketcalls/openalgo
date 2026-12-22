@@ -182,6 +182,13 @@ finally:
 
 - Depth mode provides the requested number of order-book levels when the
   broker supports it; `5` is the default
+- A symbol can carry the level as a suffix, such as `TCS:200`. This is how the
+  Python SDK asks for more than 5 levels, and it is a subscription of its own, so
+  it streams beside LTP or Quote of the plain `TCS`. Dhan takes `:20` and `:200`,
+  Fyers `:50`. Unsubscribe with the same suffix
+- 200 levels need Dhan's Data APIs Pro plan: NSE and NFO only, 3 symbols at a
+  time. A symbol that cannot get 200 is sent 20, or 5 on other exchanges. Dhan's
+  20 and 200-level frames carry no `ltp`
 - Highest bandwidth consumption among streaming modes
 - Cadence and field availability depend on the broker and instrument; updates are not a guarantee of every exchange order-book change
 - Quote fields, OI, total buy/sell quantities and order counts can be absent in raw Depth frames. Some brokers publish a book before a positive LTP is available

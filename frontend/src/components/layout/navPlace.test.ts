@@ -189,6 +189,7 @@ describe('pageHeading', () => {
     ['/websocket/test/20', 'WebSocket Console'],
     ['/websocket/test/30', 'WebSocket Console'],
     ['/websocket/test/50', 'WebSocket Console'],
+    ['/websocket/test/200', 'WebSocket Console'],
     ['/python', 'Python Strategies'],
     ['/python/new', 'Add Python Strategy'],
     ['/python/7/edit', 'Edit Strategy'],

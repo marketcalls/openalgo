@@ -81,6 +81,7 @@ Valid string modes: `"LTP"`, `"Quote"`, `"Depth"`
 | ws_subscribe_depth_20.bru | subscribe | Subscribe to Depth 20 levels |
 | ws_subscribe_depth_30.bru | subscribe | Subscribe to Depth 30 levels |
 | ws_subscribe_depth_50.bru | subscribe | Subscribe to Depth 50 levels |
+| ws_subscribe_depth_200.bru | subscribe | Subscribe to Depth 200 levels (Dhan Pro plan) |
 | ws_subscribe_multiple.bru | subscribe | Subscribe multiple symbols |
 | ws_unsubscribe.bru | unsubscribe | Unsubscribe from symbol |
 | ws_unsubscribe_all.bru | unsubscribe_all | Unsubscribe from all |
