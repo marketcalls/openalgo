@@ -9,8 +9,8 @@ first; what finds no free slot stays due for a later tick. A webhook call or an
 event that records a routine run rings the bell, so that run starts at once
 rather than on the next tick, and so does a background run that ends while
 others wait. The clock also wakes when the spacing between starts lets the next
-one go. What it offers includes the safety Test of an engine whose program
-changed since it passed (``services.agent.engines.retest``). Each tick also
+one go. What it offers includes the safety Test of an engine the trader
+just signed in, or whose program changed since it passed (``services.agent.engines.retest``). Each tick also
 writes the routine reports held for a chat whose turn has ended
 (``services.agent.reports``), and asks whether an engine's own model catalog
 is due to be read again (``services.agent.engines.catalogs``). At start it also listens for order updates and

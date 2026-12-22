@@ -2312,7 +2312,7 @@ def is_memory_notice_enabled(*, fresh: bool = False) -> bool:
 
 
 def retests_engines_after_update(*, fresh: bool = False) -> bool:
-    """Whether an engine whose program updated is safety-tested again without the trader.
+    """Whether OpenAlgo safety-tests an engine by itself, after a sign-in or an update.
 
     Returns:
         False when the store cannot be read: the engine then waits for the
