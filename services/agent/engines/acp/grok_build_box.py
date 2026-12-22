@@ -37,6 +37,7 @@ import shutil
 import sys
 import threading
 import time
+import traceback
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -381,12 +382,26 @@ def run(sdk: Path, runtime: Path) -> int:
         shutil.rmtree(canary, ignore_errors=True)
 
 
+def _note_failure(exc: BaseException) -> None:
+    """One stderr line: the class, OS error numbers and place, never the message."""
+    frame = traceback.extract_tb(exc.__traceback__)[-1] if exc.__traceback__ else None
+    place = f" at {Path(frame.filename).name}:{frame.lineno}" if frame else ""
+    numbers = f" errno={getattr(exc, 'errno', None)} winerror={getattr(exc, 'winerror', None)}"
+    sys.stderr.write(f"grok-build-box: {type(exc).__name__}{numbers}{place}\n")
+    sys.stderr.flush()
+
+
 def main() -> int:
     sdk, runtime = _arguments(sys.argv[1:])
     try:
         return run(sdk, runtime)
     except Refused as exc:
+        if exc.__cause__ is not None:
+            _note_failure(exc.__cause__)
         return refuse(exc.label)
+    except (OSError, ValueError, LookupError, RuntimeError, TypeError, AttributeError) as exc:
+        _note_failure(exc)
+        return refuse("start")
 
 
 if __name__ == "__main__":

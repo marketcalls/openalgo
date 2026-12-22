@@ -48,6 +48,8 @@ def container(tmp_path: Path) -> Iterator[str]:
 def _findstr(
     target: Path, sid: str, out_folder: Path, capabilities: tuple[str, ...] = ()
 ) -> tuple[int, str]:
+    if sys.platform != "win32":
+        pytest.skip("AppContainers are Windows only")
     import msvcrt
 
     out_path = out_folder / f"{uuid.uuid4().hex}.txt"
@@ -155,7 +157,10 @@ with urllib.request.urlopen(request, timeout=30) as answer:
 def test_an_mcp_request_from_the_container_reaches_only_the_bridge_with_its_own_host(
     tmp_path: Path, container: str, runtime: Path
 ) -> None:
+    if sys.platform != "win32":
+        pytest.skip("AppContainers are Windows only")
     import json
+    import msvcrt
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -193,7 +198,6 @@ def test_an_mcp_request_from_the_container_reaches_only_the_bridge_with_its_own_
     threading.Thread(
         target=grok_build_box._serve_pipe, args=(pipe, container, job, port), daemon=True
     ).start()
-    import msvcrt
 
     try:
         with (out / "said.txt").open("wb") as said:
@@ -289,6 +293,8 @@ else:
 def test_the_job_refuses_a_process_beyond_its_limit(
     tmp_path: Path, container: str, runtime: Path
 ) -> None:
+    if sys.platform != "win32":
+        pytest.skip("AppContainers are Windows only")
     import msvcrt
 
     capability = win_box.capability_sid(f"openAlgoTest{uuid.uuid4().hex[:8]}")

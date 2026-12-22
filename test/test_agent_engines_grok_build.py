@@ -191,6 +191,15 @@ class Grok:
     folder: Path
 
 
+def gone(pid: int) -> bool:
+    """Ended: no process, or a zombie, which is all an ended child is under a
+    PID 1 that does not reap, as pytest is in CI's ``docker run``."""
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+
+
 def refresh() -> None:
     discovery.request_refresh()
     assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
@@ -916,7 +925,7 @@ class TestTurns:
         assert Path(launch["state_root"]).is_relative_to(home)
         assert home.is_relative_to(procs.private_home_path(get_spec(KIND)))
         assert wait_until(lambda: "bridge_closed" in ops(grok.home), 10)
-        assert wait_until(lambda: not psutil.pid_exists(launch["bridge_pid"]), 10)
+        assert wait_until(lambda: gone(launch["bridge_pid"]), 10)
 
     @pytest.mark.parametrize("turn", ["hang", "builtin"])
     def test_no_bridge_outlives_a_stopped_or_breached_turn(self, grok, turn):
@@ -933,7 +942,7 @@ class TestTurns:
         list(agent_stream.stream_engine_turn(run))
 
         (launch,) = [call for call in calls(grok.home) if call["op"] == "launch"]
-        assert wait_until(lambda: not psutil.pid_exists(launch["bridge_pid"]), 15)
+        assert wait_until(lambda: gone(launch["bridge_pid"]), 15)
 
     def test_an_unexpected_failure_is_logged_by_class_and_place_never_by_message(self, grok):
         seal()
@@ -1409,7 +1418,7 @@ class TestAdapter:
         psutil.Process(adapter.proc.pid).kill()
         adapter.proc.wait(15)
 
-        assert wait_until(lambda: not psutil.pid_exists(launch["bridge_pid"]), 15)
+        assert wait_until(lambda: gone(launch["bridge_pid"]), 15)
 
 
 REAL_BRIDGE = """
@@ -1433,6 +1442,36 @@ async def main():
 
 asyncio.run(asyncio.wait_for(main(), 60))
 """
+
+
+BRIDGE_ERROR = """
+import asyncio, sys
+sys.path.insert(0, sys.argv[1])
+from cursor_sdk.asyncio import AsyncClient
+
+async def main():
+    client = await AsyncClient.launch_bridge(workspace=sys.argv[2], allow_api_key_env_fallback=False)
+    await client.close()
+
+try:
+    asyncio.run(asyncio.wait_for(main(), 60))
+    print("the bridge started")
+except Exception as exc:
+    print(repr(exc)[-3000:])
+"""
+
+
+def _bridge_error(folder: Path, env: dict[str, str], cwd: Path) -> str:
+    """Why the real bridge does not start in a turn's environment, for a failure message."""
+    done = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", BRIDGE_ERROR, str(folder), str(cwd)],
+        env=env,
+        cwd=cwd,
+        capture_output=True,
+        timeout=90,
+        check=False,
+    )
+    return (done.stdout + done.stderr).decode(errors="replace")[-3000:]
 
 
 def _real_sdk_folder() -> Path | None:
@@ -1510,7 +1549,7 @@ class TestRealPackage:
         answer = json.loads(out.decode().splitlines()[-1])
         assert answer["started"], "the bridge started no process"
         assert Path(answer["state_root"]).is_relative_to(home)
-        assert wait_until(lambda: not any(map(psutil.pid_exists, answer["started"])), 15)
+        assert wait_until(lambda: all(map(gone, answer["started"])), 15)
         assert snapshot(folder) == before
 
     def test_the_real_bridge_dies_with_a_hard_killed_adapter(self, tmp_path):
@@ -1524,7 +1563,7 @@ class TestRealPackage:
         psutil.Process(script.pid).kill()
         script.wait(15)
 
-        assert wait_until(lambda: not any(map(psutil.pid_exists, started)), 15)
+        assert wait_until(lambda: all(map(gone, started)), 15)
 
     def test_the_real_adapter_starts_its_bridge_from_its_input_loop(self, grok):
         folder = real_sdk_folder()
@@ -1534,9 +1573,10 @@ class TestRealPackage:
         cwd = procs.conversation_dir(1)
         tmp = grok.root / "turn tmp"
         tmp.mkdir()
+        env = discovery.env_for(get_spec(KIND), "turn", tmp_dir=tmp)
         proc = REAL_SPAWN(
             list(grok_build.adapter_argv(folder)),
-            env=discovery.env_for(get_spec(KIND), "turn", tmp_dir=tmp),
+            env=env,
             cwd=cwd,
             purpose="turn",
             stdio=procs.Stdio(stdin=procs.PIPE, stdout=procs.PIPE, stderr=procs.PIPE),
@@ -1573,10 +1613,10 @@ class TestRealPackage:
         proc.wait(30)
         said = proc.stderr.read().decode(errors="replace")
 
-        assert "result" in found, (found, said[-2000:])
+        assert "result" in found, (found, said[-2000:], _bridge_error(folder, env, cwd))
         assert found["result"]["seconds"] < 15, found
         assert started, "the bridge started no process"
-        assert wait_until(lambda: not any(map(psutil.pid_exists, started)), 15)
+        assert wait_until(lambda: all(map(gone, started)), 15)
         assert snapshot(folder) == before
 
 
@@ -1644,7 +1684,9 @@ def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]
         timeout=120,
         check=False,
     )
-    return [json.loads(line) for line in done.stdout.decode().splitlines() if line]
+    answers = [json.loads(line) for line in done.stdout.decode().splitlines() if line]
+    assert answers, done.stderr.decode(errors="replace")[-3000:]
+    return answers
 
 
 ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
@@ -1746,6 +1788,10 @@ def runtime_tree(folder: Path) -> str:
 @pytest.fixture
 def with_runtime(monkeypatch, tmp_path) -> tuple[Release, dict[str, bytes], list[str]]:
     monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     archive = wheel()
     python, package = zipped(RUNTIME_ZIP), zipped(PACKAGE_WHEEL)
     model = tmp_path / "model"
