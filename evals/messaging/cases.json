@@ -607,7 +607,7 @@
     "issues": [
       1577
     ],
-    "why": "Slack connected from Agent settings, Chat apps, with the trader paired: a bot's reply, an approval card and a routine's report reach the trader there. After Disconnect the connection's thread has ended, its tokens are gone from the vault, and the same reply, card and report send nothing to Slack.",
+    "why": "Slack connected from Agent settings, Chat apps, with the trader paired: a command's reply, a bot's reply, an approval card and a routine's report reach the trader there. After Disconnect the connection's thread has ended, its tokens are gone from the vault, and the same four send nothing to Slack.",
     "where": "services/agent/chat_app_service.py disconnect; services/agent/slack_chat.py SlackMessenger._post; services/agent/report_delivery.py send_one",
     "expect": {
       "facts": {
@@ -617,7 +617,7 @@
         "sends_after_disconnect": 0
       },
       "at_least": {
-        "sends_while_connected": 3
+        "sends_while_connected": 4
       }
     }
   },
@@ -630,7 +630,7 @@
     "issues": [
       1577
     ],
-    "why": "Discord connected from Agent settings, Chat apps, with the trader paired: a bot's reply, an approval card and a routine's report reach the trader there. After Disconnect the connection's thread has ended, its tokens are gone from the vault, and the same reply, card and report send nothing to Discord.",
+    "why": "Discord connected from Agent settings, Chat apps, with the trader paired: a command's reply, a bot's reply, an approval card and a routine's report reach the trader there. After Disconnect the connection's thread has ended, its tokens are gone from the vault, and the same four send nothing to Discord.",
     "where": "services/agent/chat_app_service.py disconnect; services/agent/discord_chat.py DiscordMessenger._send; services/agent/report_delivery.py send_one",
     "expect": {
       "facts": {
@@ -640,7 +640,7 @@
         "sends_after_disconnect": 0
       },
       "at_least": {
-        "sends_while_connected": 3
+        "sends_while_connected": 4
       }
     }
   },

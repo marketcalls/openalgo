@@ -140,18 +140,29 @@ def _wait(check: Callable[[], bool], timeout_s: float = CONNECTED_WAIT_S) -> boo
         deadline.cancel()
 
 
-def _messenger(kind: str, chat: str) -> Any:
-    from services.agent.chat_bridge import messenger_for
+def _messenger(kind: str) -> Any:
+    from services.agent.chat_bridge import channel_of, messenger_for
 
-    return messenger_for({"kind": kind, "chat_id": chat})
+    external, chat = MEMBERS[kind]["trader"]
+    return messenger_for(channel_of(_account(kind, external, chat), trading=False))
+
+
+def _command_reply(kind: str) -> None:
+    """A command's reply, which is sent whether or not the account is still paired."""
+    from services.agent import discord_chat, slack_chat
+
+    _external, chat = MEMBERS[kind]["trader"]
+    sender = slack_chat.SlackMessenger if kind == "slack" else discord_chat.DiscordMessenger
+    sender(chat).say("Eval command reply.")
 
 
 def _agent_and_report(kind: str) -> None:
-    """A bot's reply, an approval card and a routine's report, as the trader's chat gets them."""
+    """A command's reply, a bot's reply, an approval card and a routine's report, as the
+    trader's chat gets them."""
     from services.agent import report_delivery
 
-    _external, chat = MEMBERS[kind]["trader"]
-    messenger = _messenger(kind, chat)
+    _command_reply(kind)
+    messenger = _messenger(kind)
     messenger.say("Eval agent reply.")
     messenger.ask("Eval approval card.", "eval-token", True)
     report_delivery.send_one(kind, USER, report_delivery.laid_out(kind, "Eval", "NIFTY is up."))
