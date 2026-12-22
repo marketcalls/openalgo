@@ -72,6 +72,12 @@ def saved_engine(kind: str, *, enabled: bool, confinement: str) -> None:
     agent_db.db_session.commit()
 
 
+def saved_on(kind: str, enabled: bool) -> None:
+    row = agent_db.db_session.query(agent_db.AgEngine).filter_by(kind=kind).one()
+    row.enabled = enabled
+    agent_db.db_session.commit()
+
+
 def model_row(provider: str, name: str) -> int:
     created, failure = agent_db.create_model(
         {"provider_kind": provider, "model_name": name, "display_name": name, "enabled": True}
@@ -101,12 +107,41 @@ def test_a_pass_turns_it_on_a_fail_blocks_it_and_a_later_pass_restores_it(signed
     assert engine_chat.turn_refusal(spec) is None
 
     assert agent_engines_db.switch_off_unconfined(kind, "It ran a command.")
-    assert in_the_picker() == set()
-    assert engine_chat.turn_refusal(spec) == engine_run.kept_off_sentence(spec.title)
+    for enabled in (False, True):
+        saved_on(kind, enabled)
+        assert in_the_picker() == set()
+        assert engine_chat.turn_refusal(spec) == engine_run.kept_off_sentence(spec.title)
 
     assert agent_engines_db.record_confined(kind, PROGRAM)
     assert in_the_picker() == {kind}
     assert engine_chat.turn_refusal(spec) is None
+
+
+@pytest.mark.parametrize("state", ["untested", "cannot_confine"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_engine_that_has_not_passed_is_not_offered_even_while_on(signed_in, kind, state):
+    saved_engine(kind, enabled=True, confinement=state)
+    row = model_row("engine", f"{kind}/default")
+    agent_db.record_model_test(row, True, None)
+    spec = get_spec(kind)
+
+    assert in_the_picker() == set()
+    assert agent_db.ready_engine_fingerprints() == {}
+    assert engine_chat.turn_refusal(spec) == {
+        "untested": confinement.untested_turn_sentence(spec.title),
+        "cannot_confine": engine_run.kept_off_sentence(spec.title),
+    }[state]
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_updated_engine_waiting_for_its_test_leaves_the_picker_while_on(signed_in, kind):
+    assert agent_engines_db.record_confined(kind, PROGRAM)
+    assert in_the_picker() == {kind}
+
+    assert agent_engines_db.mark_untested(kind)
+
+    assert agent_engines_db.engine_switch(kind).enabled is True
+    assert in_the_picker() == set()
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -189,7 +224,10 @@ def test_the_upgrade_turns_on_no_engine_that_has_not_passed(signed_in):
 
     assert not agent_engines_db.engine_switch("codex").enabled
     assert not agent_engines_db.engine_switch("claude_code").enabled
-    assert in_the_picker() == set() and agent_db.list_models() == []
+    assert agent_db.list_models() == []
+    for kind in ("codex", "claude_code"):
+        saved_on(kind, True)
+    assert in_the_picker() == set()
 
 
 def test_the_upgrade_runs_once_so_an_engine_a_client_turns_off_later_stays_off(signed_in):
