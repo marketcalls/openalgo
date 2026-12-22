@@ -11,7 +11,10 @@ chain that asked first.
 * **Order reads go first.** A read made inside :func:`order_read` takes the next
   free slot, ahead of every polling request still waiting.
 * **Polling never fills a window.** It leaves a small share of each window free,
-  so an order read finds a slot even when polling has used all of its own.
+  so an order read finds a slot even when polling has used all of its own. It
+  may borrow most of the minute's free share, but only while older requests are
+  leaving the window fast enough to give it back: the first few order reads
+  still go at once, and each one after them within a moment of the last.
 * **Order reads never take a whole minute.** Polling keeps a share too, so a
   burst of orders slows it down and cannot stop it.
 
@@ -35,7 +38,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from utils import broker_timing
-from utils.broker_backpressure import check_queue_wait
+from utils.broker_backpressure import BrokerBusyError, check_queue_wait
 from utils.logging import get_logger
 from utils.real_threading import Lock
 
@@ -45,10 +48,20 @@ _SECOND = 1.0
 _MINUTE = 60.0
 
 #: Shares are ratios, so they follow a cap the broker lowers. At the usual 9 a
-#: second and 110 a minute polling leaves 2 and 16 free, and keeps 33 a minute.
+#: second and 110 a minute polling leaves 2 and 16 free, of which it may borrow
+#: 12 of the 16, and keeps 33 a minute.
 _FREE_SECOND_SHARE = 5
 _FREE_MINUTE_SHARE = 7
+_NEVER_BORROWED_SHARE = 4
 _POLLING_MINUTE_PERCENT = 30
+
+#: How much slower than an evenly used minute borrowed slots may come back.
+_BORROW_SLACK = 1.1
+
+#: Longest a polling request waits under any worker. Asked for faster than the
+#: broker allows, the queue would grow for as long as OpenAlgo runs. Ten minutes
+#: still lets about a thousand quotes asked for at once all be answered.
+LONGEST_POLLING_WAIT_SECONDS = 600.0
 
 #: A wait that rounds to nothing still has to let the clock move.
 _SHORTEST_SLEEP = 0.001
@@ -135,8 +148,9 @@ class OrderPriorityLimiter:
         """Wait for this caller's turn.
 
         Raises:
-            BrokerBusyError: Under the gthread worker only, when the turn is
-                further away than the ceiling. Nothing is counted.
+            BrokerBusyError: The turn is further away than the ceiling of the
+                gthread worker, or for polling than
+                LONGEST_POLLING_WAIT_SECONDS. Nothing is counted.
         """
         waiting = self._join()
         try:
@@ -204,7 +218,10 @@ class OrderPriorityLimiter:
                 self._sent.add(now, waiting.for_order)
                 (self._orders if waiting.for_order else self._polling).remove(waiting)
                 return 0.0
-        check_queue_wait(now - waiting.since + wait, self.kind)
+        whole_wait = now - waiting.since + wait
+        check_queue_wait(whole_wait, self.kind)
+        if whole_wait > LONGEST_POLLING_WAIT_SECONDS and not waiting.for_order:
+            raise BrokerBusyError(retry_after=whole_wait)
         return max(wait, _SHORTEST_SLEEP)
 
     def _planned(self, waiting: _Waiting, now: float) -> float:
@@ -219,7 +236,9 @@ class OrderPriorityLimiter:
                 _opens_at(plan.every, self.max_per_minute, _MINUTE),
             )
             order_at = max(open_at, self._order_share_opens(plan)) if orders else float("inf")
-            polling_at = max(open_at, self._polling_share_opens(plan)) if polling else float("inf")
+            polling_at = (
+                max(open_at, self._polling_share_opens(plan, open_at)) if polling else float("inf")
+            )
             for_order = order_at <= polling_at
             when = order_at if for_order else polling_at
             if (orders if for_order else polling).popleft() is waiting:
@@ -232,10 +251,16 @@ class OrderPriorityLimiter:
         )
         return _opens_at(sent.orders, self.max_per_minute - kept, _MINUTE)
 
-    def _polling_share_opens(self, sent: _Sent) -> float:
+    def _polling_share_opens(self, sent: _Sent, when: float) -> float:
         per_second = self.max_per_second - _share(self.max_per_second, _FREE_SECOND_SHARE)
-        per_minute = self.max_per_minute - _share(self.max_per_minute, _FREE_MINUTE_SHARE)
-        return max(
-            _opens_at(sent.polling, per_second, _SECOND),
-            _opens_at(sent.polling, per_minute, _MINUTE),
-        )
+        opens = _opens_at(sent.polling, per_second, _SECOND)
+
+        free = _share(self.max_per_minute, _FREE_MINUTE_SHARE)
+        never_borrowed = -(-free // _NEVER_BORROWED_SHARE)
+        used = sum(when - _MINUTE < t for t in sent.orders)
+        for nth_order in range(1, free - used + 1):
+            borrowed = max(nth_order - never_borrowed, 0)
+            may_wait = borrowed * _MINUTE / self.max_per_minute * _BORROW_SLACK
+            still_free = _opens_at(sent.every, self.max_per_minute - nth_order, _MINUTE)
+            opens = max(opens, still_free - may_wait)
+        return opens

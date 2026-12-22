@@ -60,7 +60,7 @@ def test_an_order_read_passes_a_queue_that_is_minutes_long(clock, limiter) -> No
     traffic = Traffic(clock, limiter)
     traffic.start(traffic.poll, [0.0] * 300)
     traffic.start(traffic.order, [20.0])
-    clock.run(59)
+    clock.run(50)
 
     assert traffic.order_waits == [0.0]
     assert len(traffic.polls) == 94
@@ -143,6 +143,66 @@ def test_without_gthread_a_long_wait_is_waited_out(clock, limiter, monkeypatch) 
     traffic.start(traffic.poll, [0.0] * 300)
     clock.run(400)
     assert (len(traffic.polls), traffic.refused) == (300, 0)
+
+
+@pytest.mark.parametrize("evenly", [True, False], ids=["evenly", "in bursts"])
+@pytest.mark.parametrize(
+    ("a_minute", "served", "longest_wait"),
+    [(80, 80, 0), (94, 94, 0), (105, 105, 0), (110, 106, 300), (150, 106, 600)],
+)
+def test_an_hour_of_polling_never_queues_without_end(
+    clock, limiter, monkeypatch, a_minute, served, longest_wait, evenly
+) -> None:
+    """In bursts everything is asked for at once, twice a minute, as pages do."""
+    monkeypatch.setattr(runtime, "gthread_active", lambda: False)
+    traffic = Traffic(clock, limiter)
+    waits: list[tuple[float, float]] = []
+
+    def poll() -> None:
+        asked = clock.now
+        traffic.poll()
+        waits.append((asked, clock.now - asked))
+
+    for i in range(a_minute * 60):
+        clock.at(i * 60 / a_minute if evenly else i // (a_minute // 2) * 30, poll)
+    clock.run(3600)
+    last_hour = [t for t in traffic.polls if t > clock.now - 1800]
+    clock.run(1200)
+
+    assert len(waits) == a_minute * 60
+    assert most_in_any(traffic.polls, 60.0) <= PER_MINUTE
+    assert len(last_hour) / 30 >= served - 2
+    burst = 0 if evenly else 60
+    assert waits[-1][1] <= longest_wait + burst
+    assert (traffic.refused > 0) == (a_minute == 150)
+
+
+@pytest.mark.parametrize("a_minute", [80, 94, 105, 110, 150])
+@pytest.mark.parametrize("evenly", [True, False], ids=["evenly", "in bursts"])
+def test_an_order_does_not_wait_for_what_polling_borrowed(clock, limiter, a_minute, evenly) -> None:
+    """Four reads at once go at once; sixteen at once follow within a moment each."""
+    traffic = Traffic(clock, limiter)
+    for i in range(a_minute * 30):
+        clock.at(i * 60 / a_minute if evenly else i // (a_minute // 2) * 30, traffic.poll)
+    chance = random.Random(a_minute)
+    clock.run(300)
+    for _ in range(12):
+        traffic.start(traffic.order, [0.0] * 4)
+        clock.run(chance.uniform(61, 90))
+    assert max(traffic.order_waits) <= 1.0
+
+    traffic.order_waits.clear()
+    traffic.start(traffic.order, [0.0] * 16)
+    clock.run(60)
+    assert max(traffic.order_waits) <= 12 * 0.6 + 1.0
+    assert most_in_any(traffic.polls + traffic.orders, 60.0) <= PER_MINUTE
+
+
+def test_a_thousand_quotes_asked_for_at_once_are_all_answered(clock, limiter) -> None:
+    traffic = Traffic(clock, limiter)
+    traffic.start(traffic.poll, [0.0] * 1000)
+    clock.run(700)
+    assert (len(traffic.polls), traffic.refused) == (1000, 0)
 
 
 def test_a_lowered_cap_applies_to_requests_already_waiting(clock, limiter) -> None:
