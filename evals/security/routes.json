@@ -726,6 +726,7 @@
     "react.react_websocket_order /websocket/order": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_websocket_test /websocket/test": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_websocket_test_20 /websocket/test/20": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
+    "react.react_websocket_test_200 /websocket/test/200": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_websocket_test_30 /websocket/test/30": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_websocket_test_50 /websocket/test/50": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_whatsapp_index /whatsapp": {"methods": ["GET"], "auth": "public", "why": "react-shell"},

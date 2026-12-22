@@ -541,7 +541,10 @@ class BrokerData:
 
             # Determine chunk size based on resolution
             if resolution == "1D":
-                chunk_days = 300  # For daily data
+                # The most Fyers takes in one daily request. Every chunk is a
+                # call against the plan's per-minute limit (50 on Standard),
+                # so fewer, longer chunks leave room for more charts.
+                chunk_days = 366
             elif resolution.endswith("S"):
                 chunk_days = 25  # For seconds data - max 30 trading days, use 25 to be safe
             else:
@@ -620,21 +623,18 @@ class BrokerData:
                 # Get candles from response
                 candles = response.get("candles", [])
                 if candles:
-                    # Handle dynamic column count based on whether OI is enabled
-                    if enable_oi and len(candles[0]) == 7:
-                        # Derivatives with OI: [timestamp, open, high, low, close, volume, oi]
-                        df = pd.DataFrame(
-                            candles,
-                            columns=["timestamp", "open", "high", "low", "close", "volume", "oi"],
-                        )
-                    else:
-                        # Equity without OI: [timestamp, open, high, low, close, volume]
-                        df = pd.DataFrame(
-                            candles,
-                            columns=["timestamp", "open", "high", "low", "close", "volume"],
-                        )
-                        # Add zero OI column for consistency
-                        df["oi"] = 0
+                    # A derivative candle carries open interest as a seventh
+                    # value, but not every candle has it: older ones in the
+                    # same reply can stop at volume. Each row is sized on its
+                    # own, since taking the width from the first row failed
+                    # the whole request when a later row was longer.
+                    df = pd.DataFrame(
+                        [
+                            [*candle[:6], (candle[6] or 0) if len(candle) > 6 else 0]
+                            for candle in candles
+                        ],
+                        columns=["timestamp", "open", "high", "low", "close", "volume", "oi"],
+                    )
 
                     dfs.append(df)
                     logger.debug(
