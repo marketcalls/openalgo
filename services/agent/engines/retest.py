@@ -226,14 +226,13 @@ def ask_for_test(spec: EngineSpec, at: float | None = None) -> bool:
 def tests_on_set_up(spec: EngineSpec, confinement_state: str) -> bool:
     """Whether the trader pressing Set up on ``spec`` starts its first Test: found able to
     run one, never sent one, and with no Test running or asked for."""
-    last = last_test(spec.kind)
     return (
         tests_after_sign_in(spec, confinement_state)
         and _testable(spec) is not None
         and not confinement.testing(spec.kind)
         and not running(spec.kind)
         and _open_request(spec.kind) is None
-        and (last is None or last["refused"])
+        and ((last := last_test(spec.kind)) is None or last["refused"])
     )
 
 

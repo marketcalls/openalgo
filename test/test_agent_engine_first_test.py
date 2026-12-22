@@ -536,6 +536,7 @@ def test_what_is_kept_of_a_test_holds_no_key_or_account(client, engines):
         "began",
         "version",
         "fingerprint",
+        "refused",
     }
 
 
@@ -638,7 +639,8 @@ def refusing(asked: list[str], sentence: str = "OpenAlgo could not prepare the s
 def test_a_first_test_refused_twice_says_why_and_set_up_or_test_works(
     client, engines, monkeypatch, act, again
 ):
-    real, asked = confinement._test, []
+    real = confinement._test
+    asked: list[str] = []
     monkeypatch.setattr(confinement, "_test", refusing(asked))
     if act == "sign-in":
         connect(client, engines.home)
@@ -677,7 +679,8 @@ def test_a_first_test_refused_twice_says_why_and_set_up_or_test_works(
 
 
 def test_a_first_test_refused_once_runs_on_the_next_tick(client, engines, monkeypatch):
-    real, asked = confinement._test, []
+    real = confinement._test
+    asked: list[str] = []
     monkeypatch.setattr(confinement, "_test", refusing(asked))
     connect(client, engines.home)
     assert retest.check() == KIND
@@ -781,7 +784,7 @@ def test_an_engine_the_upgrade_turned_on_is_not_tested_again_until_the_trader_us
     refresh()
     confine()
     assert agent_engines_db.set_enabled(KIND, False) is agent_engines_db.SwitchSaved.SAVED
-    set_knobs(engines.home, "claude", version="2.1.301")
+    signs_in_at_the_terminal(engines.home, version="2.1.301")
     refresh()
     monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
     monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
@@ -799,7 +802,7 @@ def test_an_engine_the_upgrade_turned_on_is_not_tested_again_until_the_trader_us
         assert ask(client, "post", f"{ENGINES}/{KIND}/test")[0] == 200
 
     assert engine_chat.turn_refusal(get_spec(KIND)) is None and turns(engines.home) == 1
-    set_knobs(engines.home, "claude", version="2.1.302")
+    signs_in_at_the_terminal(engines.home, version="2.1.302")
     refresh()
     assert retest.check() == KIND
     finished()
@@ -854,8 +857,8 @@ def switch_off(client) -> None:
 def stays_off(client, home: Path) -> None:
     row = listed(client)
     assert row["last_test"]["result"] == "pass"
-    assert row["last_test"]["message"] == confinement.passed_but_off_sentence(TITLE)
     assert (row["enabled"], row["switched_off"]) == (False, True)
+    assert row["last_test"]["message"] == confinement.passed_but_off_sentence(TITLE)
     assert engine_chat.turn_refusal(get_spec(KIND)) == confinement.off_sentence(TITLE)
     assert not any(model["last_test_ok"] for model in agent_db.list_models())
     assert retest.check() is None and turns(home) == 1
@@ -882,7 +885,7 @@ def test_an_engine_switched_off_while_its_test_runs_stays_off(
             refresh()
             confine()
             engine_chat.record_engine_rows(get_spec(KIND), by_trader=True)
-            set_knobs(engines.home, "claude", version="2.1.301")
+            signs_in_at_the_terminal(engines.home, version="2.1.301")
             refresh()
         else:
             check_again(client)

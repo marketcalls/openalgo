@@ -296,7 +296,8 @@ def _changed(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> str | N
 
 def switched_off(spec: EngineSpec) -> bool:
     """Whether ``spec`` was on or passed its safety Test, and is off with no breach keeping
-    it off. Only a Test the trader starts turns it on again; one never set up is not off.
+    it off. Only a Test the trader starts, or a client's switch, turns it on again; one
+    never set up is not off.
 
     Raises:
         SQLAlchemyError: The tables could not be read.

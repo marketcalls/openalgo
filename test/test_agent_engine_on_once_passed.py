@@ -124,14 +124,15 @@ def test_an_engine_that_has_not_passed_is_not_offered_even_while_on(signed_in, k
     saved_engine(kind, enabled=True, confinement=state)
     row = model_row("engine", f"{kind}/default")
     agent_db.record_model_test(row, True, None)
-    spec = get_spec(kind)
+    title = get_spec(kind).title
+    refusal = {
+        "untested": confinement.untested_turn_sentence(title),
+        "cannot_confine": engine_run.kept_off_sentence(title),
+    }
 
     assert in_the_picker() == set()
     assert agent_db.ready_engine_fingerprints() == {}
-    assert engine_chat.turn_refusal(spec) == {
-        "untested": confinement.untested_turn_sentence(spec.title),
-        "cannot_confine": engine_run.kept_off_sentence(spec.title),
-    }[state]
+    assert engine_chat.turn_refusal(get_spec(kind)) == refusal[state]
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -315,7 +316,8 @@ def test_no_default_bot_or_routine_model_changes(starts, pinned_to):
     agent_db.db_session.expire_all()
     assert default_id() == pin
     assert agent_db.db_session.query(agent_db.AgBot).one().model_id == pin
-    assert agent_db.get_conversation(int(chat["id"]), USER).model_id == pin
+    kept = agent_db.get_conversation(int(chat["id"]), USER)
+    assert kept is not None and kept.model_id == pin
     assert agent_db.db_session.query(agent_db.AgRoutine).one().options == options
     assert in_the_picker() == {"claude_code", "opencode"}
     if pinned_to == "engine":
