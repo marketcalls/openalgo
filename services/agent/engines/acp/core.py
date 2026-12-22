@@ -562,6 +562,8 @@ class AcpStream:
         if self._launch.authenticate is not None:
             self._auth = self._launch.authenticate()
             self._secrets = tuple(value.encode("utf-8") for value in self._auth.secrets if value)
+        if self._launch.bridge_url_env is not None and self._bridge is not None:
+            env[self._launch.bridge_url_env] = str(self._bridge.mcp_http["url"])
         if self._launch.turn_env is not None:
             bridge_name = self._bridge.name if self._bridge is not None else None
             env.update(

@@ -18,6 +18,8 @@ answers to ``/v1/me`` and ``/v1/models`` (:mod:`services.agent.grok_build_accoun
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import sys
 from collections.abc import Mapping
@@ -97,6 +99,33 @@ CHANGED_FILES = (
 KIND = "grok_build"
 VERSION = "1.6.1"
 ADAPTER = Path(__file__).resolve().with_name("grok_build_agent.py")
+BOX = Path(__file__).resolve().with_name("grok_build_box.py")
+PROJECT_ROOT = Path(__file__).resolve().parents[4]
+BRIDGE_URL_ENV = "OPENALGO_BRIDGE_URL"
+CHECKS_ENV = "OPENALGO_BOX_CHECKS"
+RUNTIME_FOLDER = "runtime"
+BOUNDARY_FAILED = (
+    f"{TITLE} was not started: Windows could not set up the boundary that keeps it out of "
+    "your other files. Try again, and restart the computer if it keeps failing."
+)
+#: What a check inside the boundary could read, as the trader is told.
+READABLE = {
+    "env": "OpenAlgo's .env file",
+    "database": "OpenAlgo's database",
+    "vault": "OpenAlgo's key vault",
+    "openalgo": "OpenAlgo's own folder",
+    "profile": "your user folder",
+    "canary": "another conversation's folder",
+    "other_conversation": "another conversation's folder",
+}
+SHARED_FOLDER_HINT = (
+    " Windows lets every app read a folder such as Program Files: move OpenAlgo to a folder "
+    "of your own."
+)
+IN_GIT = (
+    f"{TITLE} was not started: its working folder is inside a git repository, and it would "
+    "send that repository's file names and branch to Grok Build."
+)
 MODEL_ENV = "OPENALGO_GROK_BUILD_MODEL"
 AUTH_METHOD = "openalgo"
 BRIDGE_TOOLS_META = "openalgo/bridgeTools"
@@ -203,17 +232,64 @@ def sdk_version(folder: Path) -> str | None:
     return None
 
 
+def runtime_folder(folder: Path) -> Path:
+    """The engine's own Python and the SDK's packages, beside the SDK's version folder."""
+    return folder.parent / RUNTIME_FOLDER
+
+
 def adapter_argv(folder: Path) -> tuple[str, ...]:
     """The turn's program: OpenAlgo's Python, isolated and writing no bytecode
-    into the package, running the adapter on the SDK."""
+    into the package, running the adapter on the SDK; on Windows the launcher,
+    which runs the adapter in a container of its own (:mod:`grok_build_box`)."""
+    if sys.platform == "win32":
+        return (
+            sys.executable,
+            "-I",
+            "-B",
+            str(BOX),
+            "--sdk",
+            str(folder),
+            "--runtime",
+            str(runtime_folder(folder)),
+        )
+    return unboxed_argv(folder)
+
+
+def unboxed_argv(folder: Path) -> tuple[str, ...]:
+    """The adapter run by OpenAlgo's Python directly."""
     return (sys.executable, "-I", "-B", str(ADAPTER), "--sdk", str(folder))
+
+
+def boundary_checks(source: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """What the adapter must fail to read inside its boundary: OpenAlgo's
+    ``.env``, folder, database and key vault, and the user's own folder."""
+    from database import agent_vault
+
+    source = os.environ if source is None else source
+    checks: list[dict[str, Any]] = [
+        {"label": "env", "path": str(PROJECT_ROOT / ".env"), "folder": False},
+        {"label": "openalgo", "path": str(PROJECT_ROOT), "folder": True},
+        {"label": "profile", "path": str(Path.home()), "folder": True},
+    ]
+    url = source.get("DATABASE_URL", "")
+    found = re.match(r"sqlite:///(.+)", url)
+    if found is not None:
+        database = Path(found.group(1))
+        database = database if database.is_absolute() else PROJECT_ROOT / database
+        checks.append({"label": "database", "path": str(database), "folder": False})
+    vault = agent_vault.folder_for(url or None)
+    vault = vault if vault.is_absolute() else PROJECT_ROOT / vault
+    checks.append({"label": "vault", "path": str(vault), "folder": True})
+    return checks
 
 
 def turn_refusal(argv: tuple[str, ...]) -> str | None:
     """Why a turn must not start: the package ``argv`` runs is no longer the
     pinned one, checked file by file before anything of it runs. Real threads only."""
     node = standalone.verified_program(SPEC)
-    if node is None or argv[-2:] != ("--sdk", str(sdk_folder(node))):
+    if node is None or argv != adapter_argv(sdk_folder(node)):
+        return CHANGED_FILES
+    if sys.platform == "win32" and not (runtime_folder(sdk_folder(node)) / "python.exe").is_file():
         return CHANGED_FILES
     return None
 
@@ -341,7 +417,24 @@ def authenticate() -> Authentication:
 def turn_env(
     _env: Mapping[str, str], _bridge: str | None, _web: bool, model: str | None
 ) -> dict[str, str]:
-    return {MODEL_ENV: model} if model else {}
+    values = {MODEL_ENV: model} if model else {}
+    if sys.platform == "win32":
+        values[CHECKS_ENV] = json.dumps(boundary_checks())
+    return values
+
+
+def boundary_sentence(check: object) -> str:
+    """Why the boundary refused a turn, from the label the launcher or adapter sent."""
+    if check == "git":
+        return IN_GIT
+    what = READABLE.get(str(check))
+    if what is None:
+        return BOUNDARY_FAILED
+    hint = SHARED_FOLDER_HINT if check in ("env", "database", "vault", "openalgo") else ""
+    return (
+        f"{TITLE} was not started: inside its boundary it could still read {what}, and "
+        f"OpenAlgo runs it only where it cannot.{hint}"
+    )
 
 
 def _note_plan(plan: str) -> None:
@@ -371,6 +464,10 @@ def error_sentence(error: Mapping[str, Any], _model: str | None) -> tuple[str, s
             ErrorKind.LIMIT,
             f"{ACCOUNT} says this account's usage limit has been reached. Wait for it to reset, "
             "then try again.",
+        )
+    if said == "boundary":
+        return ErrorKind.CONFIG, boundary_sentence(
+            data.get("check") if isinstance(data, dict) else None
         )
     if said == "network":
         return ErrorKind.PROVIDER, f"{TITLE} could not reach {ACCOUNT}. Try again."
@@ -414,6 +511,7 @@ SPEC = EngineSpec(
         lists_tools_in_run=True,
         bridge_tools_meta=BRIDGE_TOOLS_META,
         answers_under_bridge_name=True,
+        bridge_url_env=BRIDGE_URL_ENV,
     ),
     bridge_mount="acp_http",
     confinement=Confinement(

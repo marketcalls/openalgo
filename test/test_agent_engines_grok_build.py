@@ -67,6 +67,7 @@ from services.agent.engines.spec import (
     tool_prefix_of,
 )
 from services.agent.engines.turn import TurnRequest
+from services.agent.frames import ErrorKind
 from utils import stream_registry
 from utils.install_kind import in_docker
 
@@ -110,6 +111,7 @@ def wheel(extra: dict[str, bytes] | None = None, node: bytes = NODE, comment: by
         "cursor_sdk/__init__.py": (SDK / "cursor_sdk" / "__init__.py").read_bytes(),
         "cursor_sdk/errors.py": (SDK / "cursor_sdk" / "errors.py").read_bytes(),
         "cursor_sdk/asyncio.py": (SDK / "cursor_sdk" / "asyncio.py").read_bytes(),
+        "cursor_sdk/_async_bridge.py": (SDK / "cursor_sdk" / "_async_bridge.py").read_bytes(),
         node_member(): node,
         "cursor_sdk/_vendor/bridge/manifest.json": b'{"sdkVersion": "1.6.1"}',
         SDK_JS: b"module.exports = {}\n",
@@ -218,6 +220,11 @@ def grok(monkeypatch, tmp_path) -> Iterator[Grok]:
     spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive))
     monkeypatch.setattr(grok_build, "SPEC", spec)
     node = standalone.install(spec, client=serving(archive))
+    if sys.platform == "win32":
+        monkeypatch.setattr(grok_build, "adapter_argv", grok_build.unboxed_argv)
+        runtime = grok_build.runtime_folder(grok_build.sdk_folder(node))
+        runtime.mkdir(exist_ok=True)
+        (runtime / "python.exe").write_bytes(b"")
     stub = Account()
     account.use_fetch(stub)
     account.forget()
@@ -1572,3 +1579,112 @@ class TestRealPackage:
         assert started, "the bridge started no process"
         assert wait_until(lambda: not any(map(psutil.pid_exists, started)), 15)
         assert snapshot(folder) == before
+
+
+def _copy_runtime(into: Path) -> None:
+    """This Python without its packages, as the engine's own runtime."""
+    import shutil
+
+    base = Path(sys.base_prefix)
+    shutil.rmtree(into, ignore_errors=True)
+    into.mkdir()
+    for item in base.iterdir():
+        if item.is_file() and item.suffix.lower() in (".exe", ".dll"):
+            shutil.copy2(item, into / item.name)
+    shutil.copytree(base / "DLLs", into / "DLLs")
+    shutil.copytree(
+        base / "Lib",
+        into / "Lib",
+        ignore=shutil.ignore_patterns("site-packages", "test", "tests", "idlelib", "tkinter"),
+    )
+
+
+def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    runtime = grok_build.runtime_folder(grok.folder)
+    if not (runtime / "Lib").is_dir():
+        _copy_runtime(runtime)
+    cwd = procs.conversation_dir(f"boxed-{len(checks)}")
+    env = {
+        name: os.environ[name]
+        for name in ("SystemRoot", "LOCALAPPDATA", "USERNAME")
+        if name in os.environ
+    }
+    env[grok_build.BRIDGE_URL_ENV] = "http://127.0.0.1:9/mcp"
+    env[grok_build.CHECKS_ENV] = json.dumps(checks)
+    lines = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "authenticate",
+            "params": {"methodId": grok_build.AUTH_METHOD, "_meta": {"apiKey": KEY}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "session/new",
+            "params": {"cwd": str(cwd), "mcpServers": []},
+        },
+    ]
+    argv = [
+        sys.executable,
+        "-I",
+        "-B",
+        str(grok_build.BOX),
+        "--sdk",
+        str(grok.folder),
+        "--runtime",
+        str(runtime),
+    ]
+    done = subprocess.run(
+        argv,
+        input="".join(json.dumps(line) + "\n" for line in lines).encode(),
+        capture_output=True,
+        cwd=cwd,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    return [json.loads(line) for line in done.stdout.decode().splitlines() if line]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the container is Windows only")
+class TestWindowsBoundary:
+    def test_the_adapter_answers_from_its_own_container(self, grok):
+        checks = [
+            *grok_build.boundary_checks(),
+            {"label": "profile", "path": str(grok.root), "folder": True},
+        ]
+
+        answers = _boxed_turn(grok, checks)
+
+        assert [answer.get("id") for answer in answers] == [1, 2, 3], answers
+        assert "sessionId" in answers[2]["result"]
+
+    def test_a_path_it_can_read_inside_refuses_the_turn_in_plain_words(self, grok):
+        planted = procs.conversation_dir("boxed-1") / "planted.txt"
+        planted.write_text("planted", encoding="utf-8")
+
+        answers = _boxed_turn(grok, [{"label": "env", "path": str(planted), "folder": False}])
+
+        assert len(answers) == 1
+        error = answers[0]["error"]
+        assert error["data"] == {"grokBuild": "boundary", "check": "env"}
+        kind, sentence = grok_build.error_sentence(error, None) or ("", "")
+        assert kind == ErrorKind.CONFIG
+        assert sentence.startswith("Grok Build SDK was not started: inside its boundary it could")
+        assert "Program Files" in sentence
+
+    def test_a_git_repository_above_the_working_folder_refuses_the_turn(self, grok):
+        root = procs.conversation_dir("boxed-0").parent
+        (root / ".git").mkdir()
+        try:
+            answers = _boxed_turn(grok, grok_build.boundary_checks())
+        finally:
+            (root / ".git").rmdir()
+
+        assert answers[0]["error"]["data"] == {"grokBuild": "boundary", "check": "git"}
+        assert grok_build.error_sentence(answers[0]["error"], None) == (
+            ErrorKind.CONFIG,
+            grok_build.IN_GIT,
+        )

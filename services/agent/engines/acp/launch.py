@@ -242,6 +242,9 @@ class AcpLaunch:
             ``mcp_auth`` tool to an MCP server). Security invariant: with it, a
             call under that name that ended without reaching the bridge is a
             breach even when the bridge does not offer that tool.
+        bridge_url_env: The variable a turn's environment gives the bridge's
+            HTTP address in, for a program that relays the engine's MCP
+            requests to it and to no other address.
     """
 
     args: tuple[str, ...]
@@ -272,6 +275,7 @@ class AcpLaunch:
     lists_tools_in_run: bool = False
     bridge_tools_meta: str | None = None
     answers_under_bridge_name: bool = False
+    bridge_url_env: str | None = None
 
     def offered_by_its_agent(self, names: Sequence[str | None]) -> bool:
         """Whether a session that offers ``names`` runs the agent OpenAlgo gave the engine."""

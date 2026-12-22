@@ -114,3 +114,112 @@ def test_revoking_removes_the_containers_entry(tmp_path: Path, container: str) -
     win_box.revoke(granted, container)
 
     assert _findstr(granted / "ok.txt", container, out)[0] != 0
+
+
+@pytest.fixture(scope="module")
+def runtime(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A copy of this Python without its packages, which a container may be let into."""
+    import shutil
+
+    base = Path(sys.base_prefix)
+    copy = tmp_path_factory.mktemp("runtime")
+    for item in base.iterdir():
+        if item.is_file() and item.suffix.lower() in (".exe", ".dll"):
+            shutil.copy2(item, copy / item.name)
+    shutil.copytree(base / "DLLs", copy / "DLLs")
+    shutil.copytree(
+        base / "Lib",
+        copy / "Lib",
+        ignore=shutil.ignore_patterns("site-packages", "test", "tests", "idlelib", "tkinter"),
+    )
+    return copy
+
+
+RELAY_CLIENT = """
+import json, os, sys, urllib.request
+sys.path.append(sys.argv[1])
+import grok_build_inside as inside
+relay = inside.McpRelay(os.environ[inside.PIPE_ENV])
+request = urllib.request.Request(
+    relay.url,
+    data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode(),
+    headers={"Authorization": "Bearer turn-token", "Content-Type": "application/json"},
+    method="POST",
+)
+with urllib.request.urlopen(request, timeout=30) as answer:
+    print(answer.status, answer.read().decode())
+"""
+
+
+@windows
+def test_an_mcp_request_from_the_container_reaches_only_the_bridge_with_its_own_host(
+    tmp_path: Path, container: str, runtime: Path
+) -> None:
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from services.agent.engines.acp import grok_build_box
+
+    seen: list[tuple[str | None, str | None, bytes]] = []
+
+    class Bridge(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+        def do_POST(self) -> None:
+            body = self.rfile.read(int(self.headers.get("content-length") or 0))
+            seen.append((self.headers.get("host"), self.headers.get("authorization"), body))
+            data = json.dumps({"jsonrpc": "2.0", "id": 1, "result": {"tools": []}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+    bridge = ThreadingHTTPServer(("127.0.0.1", 0), Bridge)
+    threading.Thread(target=bridge.serve_forever, daemon=True).start()
+    port = bridge.server_address[1]
+    capability = win_box.capability_sid(f"openAlgoTest{uuid.uuid4().hex[:8]}")
+    code_folder = Path(grok_build_box.__file__).parent
+    for folder in (runtime, code_folder):
+        win_box.allow(folder, capability, win_box.READ)
+    out = tmp_path / "out"
+    out.mkdir()
+    win_box.allow(out, container, win_box.MODIFY)
+    (out / "client.py").write_text(RELAY_CLIENT)
+    job = win_box.new_job(1)
+    pipe = rf"\\.\pipe\openalgo-test-{uuid.uuid4().hex}"
+    threading.Thread(
+        target=grok_build_box._serve_pipe, args=(pipe, container, job, port), daemon=True
+    ).start()
+    import msvcrt
+
+    try:
+        with (out / "said.txt").open("wb") as said:
+            handle = msvcrt.get_osfhandle(said.fileno())
+            os.set_handle_inheritable(handle, True)
+            started = win_box.start(
+                [str(runtime / "python.exe"), "-I", "-B", str(out / "client.py"), str(code_folder)],
+                win_box.Box(container, (capability,), job),
+                env={"SystemRoot": os.environ["SystemRoot"], "OPENALGO_BOX_PIPE": pipe},
+                cwd=out,
+                handles=(handle, handle, handle),
+            )
+            try:
+                assert win_box.wait(started) == 0
+            finally:
+                win_box.close_handle(started.handle)
+    finally:
+        win_box.close_handle(job)
+        win_box.revoke(code_folder, capability)
+        bridge.shutdown()
+
+    assert (out / "said.txt").read_text().startswith('200 {"jsonrpc": "2.0", "id": 1')
+    assert seen == [
+        (
+            f"127.0.0.1:{port}",
+            "Bearer turn-token",
+            b'{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}',
+        )
+    ]

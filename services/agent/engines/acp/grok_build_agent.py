@@ -103,8 +103,12 @@ def _sdk_folder(argv: list[str]) -> str:
 
 SDK_FOLDER = os.path.abspath(_sdk_folder(sys.argv[1:]))
 sys.path.insert(0, SDK_FOLDER)
+if os.environ.get("OPENALGO_BOX_SITE"):
+    sys.path.insert(1, os.environ["OPENALGO_BOX_SITE"])
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 import cursor_sdk  # noqa: E402
+import grok_build_inside as inside  # noqa: E402
 from cursor_sdk import errors as sdk_errors  # noqa: E402
 from cursor_sdk.asyncio import AsyncAgent, AsyncClient  # noqa: E402
 
@@ -500,6 +504,7 @@ class Server:
         self.jobs: asyncio.Queue[Job | None] = asyncio.Queue()
         self.ended = asyncio.Event()
         self.pending: set[asyncio.Task[None]] = set()
+        self.mcp_relay: Any = None
 
     def options(self, cwd: str, servers: object, bridge_tools: object) -> Any:
         mcp: dict[str, Any] = {}
@@ -513,6 +518,8 @@ class Server:
                 for item in entry.get("headers") or ()
                 if isinstance(item, Mapping)
             }
+            if inside.boxed():
+                url = self.relay().url
             mcp[name] = cursor_sdk.HttpMcpServerConfig(url=url, headers=headers)
         bridge = next(iter(mcp), None)
         offered = (
@@ -546,12 +553,20 @@ class Server:
             disallowed_tools=list(DISALLOWED_TOOLS),
         )
 
+    def relay(self) -> Any:
+        if self.mcp_relay is None:
+            self.mcp_relay = inside.McpRelay(os.environ[inside.PIPE_ENV])
+        return self.mcp_relay
+
     async def client(self, cwd: str) -> Any:
         client = self.clients.get(cwd)
         if client is None:
             confine_children()
             client = await AsyncClient.launch_bridge(
-                workspace=cwd, state_root=state_root(), allow_api_key_env_fallback=False
+                inside.bridge_command(SDK_FOLDER) if inside.boxed() else None,
+                workspace=cwd,
+                state_root=state_root(),
+                allow_api_key_env_fallback=False,
             )
             self.clients[cwd] = client
         return client
@@ -772,8 +787,32 @@ async def serve() -> None:
         await server.release()
 
 
+def refuse_boundary(label: str) -> None:
+    """Answer ``initialize`` with the boundary's refusal: this process could read
+    what it must not, or could not tell."""
+    line = Wire.source.readline(MAX_LINE_BYTES + 1)
+    try:
+        message = json.loads(line)
+    except ValueError:
+        message = {}
+    request_id = message.get("id") if isinstance(message, dict) else None
+    fail(
+        request_id,
+        INTERNAL,
+        "The boundary check failed.",
+        {"grokBuild": "boundary", "check": label},
+    )
+
+
 def main() -> int:
     take_wire()
+    if inside.boxed():
+        breached = inside.breached_check(inside.checks_from_env())
+        if breached is not None:
+            refuse_boundary(breached)
+            return 0
+        inside.local_pipes()
+        inside.stop_without_taskkill()
     asyncio.run(serve())
     return 0
 

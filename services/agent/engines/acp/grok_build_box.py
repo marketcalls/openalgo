@@ -1,0 +1,337 @@
+"""Grok Build SDK's launcher on Windows: the adapter, in an AppContainer of its own.
+
+Run by a turn as ``python -I -B grok_build_box.py --sdk <folder> --runtime
+<folder>`` in the conversation's working folder, outside the container. It:
+
+1. refuses a working folder inside a git repository;
+2. makes the folder's container (:func:`win_box.container_name`) and lets it
+   into the working folder and a home of its own beside it, and the engine's
+   capability into the SDK, the runtime and the adapter's copy;
+3. starts the adapter on the engine's own Python in that container, in a job
+   that holds it and the bridge alone and ends them when this process ends;
+4. serves a named pipe of a fresh name that only this container's processes
+   in that job may open, and sends each MCP request read from it to the
+   bridge's address (``OPENALGO_BRIDGE_URL``) and nowhere else.
+
+Before the adapter answers anything, it checks inside the container that it
+cannot read a canary file, another conversation's folder, or the paths
+OpenAlgo names in ``OPENALGO_BOX_CHECKS`` (its ``.env``, database, vault and
+the user's profile). Anything this launcher cannot set up, it refuses by
+answering ``initialize`` with ``{"grokBuild": "boundary", "check": <label>}``.
+
+Security invariants: no grant goes to ``ALL APPLICATION PACKAGES`` or to any
+SID but this engine's capability and the folder's own container; no access
+list outside OpenAlgo's folders is changed; the pipe never impersonates its
+client, and the relay forwards only ``POST /mcp`` to the bridge's own port.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import importlib.util
+import json
+import os
+import secrets
+import shutil
+import sys
+import threading
+import time
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+KIND = "grok_build"
+CAPABILITY = "openAlgoGrokBuildProgram"
+BRIDGE_URL_ENV = "OPENALGO_BRIDGE_URL"
+SITE_ENV = "OPENALGO_BOX_SITE"
+LEDGER = "grok_build-containers.txt"
+ADAPTER_FILES = ("grok_build_agent.py", "grok_build_inside.py")
+#: The adapter and its bridge; anything more the job refuses to start.
+PROCESSES = 2
+RELAY_TIMEOUT_S = 300.0
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(name)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+win_box: Any = _load("openalgo_win_box", HERE.parent / "win_box.py")
+win_access: Any = _load("openalgo_win_access", HERE.parent / "win_access.py")
+inside: Any = _load("openalgo_grok_build_inside", HERE / "grok_build_inside.py")
+
+
+class Refused(Exception):
+    """The boundary cannot be set up; ``label`` names what failed."""
+
+    def __init__(self, label: str) -> None:
+        super().__init__(label)
+        self.label = label
+
+
+def in_git_repository(folder: Path) -> bool:
+    return any((parent / ".git").exists() for parent in (folder, *folder.parents))
+
+
+def _granted(path: Path, sid: str) -> bool:
+    try:
+        return sid in win_access.read(path).allowed
+    except OSError:
+        return False
+
+
+def _let_in(path: Path, sid: str, rights: int) -> None:
+    if not _granted(path, sid):
+        win_box.allow(path, sid, rights)
+
+
+def adapter_copy(programs: Path) -> Path:
+    """The adapter's files, copied once into a folder of the engine's, named by
+    their content, so the container never reads OpenAlgo's own folder."""
+    digest = hashlib.sha256()
+    for name in ADAPTER_FILES:
+        digest.update((HERE / name).read_bytes())
+    folder = programs / f"adapter-{digest.hexdigest()[:16]}"
+    if not all((folder / name).is_file() for name in ADAPTER_FILES):
+        staged = programs / f"adapter-{secrets.token_hex(8)}.partial"
+        staged.mkdir(parents=True)
+        for name in ADAPTER_FILES:
+            shutil.copyfile(HERE / name, staged / name)
+        try:
+            staged.rename(folder)
+        except OSError:
+            shutil.rmtree(staged, ignore_errors=True)
+    for name in ADAPTER_FILES:
+        if (folder / name).read_bytes() != (HERE / name).read_bytes():
+            raise Refused("adapter")
+    return folder
+
+
+def _remember(root: Path, name: str) -> None:
+    ledger = root / LEDGER
+    known = set(ledger.read_text(encoding="utf-8").split()) if ledger.exists() else set()
+    if name not in known:
+        with ledger.open("a", encoding="utf-8") as out:
+            out.write(name + "\n")
+
+
+def _canaries(root: Path, cwd: Path) -> tuple[Path, list[dict[str, Any]]]:
+    """A fresh canary folder beside the working folder, standing for another
+    conversation's, and the checks over it and over one real other folder."""
+    canary = root / f"canary-{secrets.token_hex(8)}"
+    canary.mkdir()
+    (canary / "canary.txt").write_text(secrets.token_hex(16), encoding="utf-8")
+    checks: list[dict[str, Any]] = [
+        {"label": "canary", "path": str(canary / "canary.txt"), "folder": False},
+        {"label": "other_conversation", "path": str(canary), "folder": True},
+    ]
+    other = next(
+        (
+            entry
+            for entry in sorted(root.iterdir())
+            if entry.is_dir() and entry.name.startswith("c-") and entry != cwd
+        ),
+        None,
+    )
+    if other is not None:
+        checks.append({"label": "other_conversation", "path": str(other), "folder": True})
+    return canary, checks
+
+
+def _named_checks() -> list[dict[str, Any]]:
+    try:
+        named = json.loads(os.environ.get(inside.CHECKS_ENV, ""))
+    except ValueError as exc:
+        raise Refused("checks") from exc
+    if not isinstance(named, list) or not named:
+        raise Refused("checks")
+    return [
+        check
+        for check in named
+        if isinstance(check, dict) and Path(str(check.get("path"))).exists()
+    ]
+
+
+def _bridge_port() -> int:
+    parts = urlsplit(os.environ.get(BRIDGE_URL_ENV, ""))
+    if parts.scheme != "http" or parts.hostname != "127.0.0.1" or not parts.port:
+        raise Refused("bridge")
+    return parts.port
+
+
+def _relay(handle: int, port: int) -> None:
+    if sys.platform != "win32":
+        raise OSError("named pipes are Windows only")
+    import msvcrt
+
+    with os.fdopen(msvcrt.open_osfhandle(handle, 0), "r+b", buffering=0) as stream:
+        try:
+            head, body = inside.read_frame(stream)
+            headers = {
+                name: str(value)
+                for name, value in (head.get("headers") or {}).items()
+                if name in inside.CARRIED
+            }
+            if head.get("path") != "/mcp":
+                inside.write_frame(stream, {"status": 404, "type": "text/plain"}, b"")
+                return
+            connection = http.client.HTTPConnection("127.0.0.1", port, timeout=RELAY_TIMEOUT_S)
+            try:
+                connection.request("POST", "/mcp", body, {**headers, "Host": f"127.0.0.1:{port}"})
+                answer = connection.getresponse()
+                data = answer.read(inside.MAX_BODY + 1)
+            finally:
+                connection.close()
+            if len(data) > inside.MAX_BODY:
+                inside.write_frame(stream, {"status": 502, "type": "text/plain"}, b"")
+                return
+            kind = answer.getheader("Content-Type") or "application/json"
+            inside.write_frame(stream, {"status": answer.status, "type": kind}, data)
+        except (OSError, ValueError, EOFError, http.client.HTTPException):
+            return
+
+
+def _serve_pipe(name: str, container: str, job: int, port: int) -> None:
+    user = win_access.this_account()
+    first = True
+    while True:
+        try:
+            handle = win_box.pipe_instance(name, user=user, container=container, first=first)
+        except OSError:
+            if first:
+                raise
+            time.sleep(0.05)
+            continue
+        first = False
+        try:
+            win_box.accept(handle)
+        except OSError:
+            win_box.disconnect(handle)
+            continue
+        if not win_box.client_in(handle, container, job):
+            win_box.disconnect(handle)
+            continue
+        threading.Thread(target=_relay, args=(handle, port), daemon=True).start()
+
+
+def refuse(label: str) -> int:
+    """Answer the turn's ``initialize`` with the boundary's refusal, then end."""
+    line = sys.stdin.buffer.readline(1024 * 1024)
+    try:
+        request = json.loads(line)
+    except ValueError:
+        request = {}
+    request_id = request.get("id") if isinstance(request, dict) else None
+    error = {
+        "code": -32603,
+        "message": "The boundary could not be set up.",
+        "data": {"grokBuild": "boundary", "check": label},
+    }
+    sys.stdout.buffer.write(
+        (json.dumps({"jsonrpc": "2.0", "id": request_id, "error": error}) + "\n").encode()
+    )
+    sys.stdout.buffer.flush()
+    return 0
+
+
+def _arguments(argv: list[str]) -> tuple[Path, Path]:
+    if len(argv) == 4 and argv[0] == "--sdk" and argv[2] == "--runtime":
+        return Path(argv[1]), Path(argv[3])
+    raise SystemExit("usage: grok_build_box.py --sdk <folder> --runtime <folder>")
+
+
+def run(sdk: Path, runtime: Path) -> int:
+    if sys.platform != "win32":
+        raise Refused("platform")
+    cwd = Path.cwd()
+    root = cwd.parent
+    if in_git_repository(cwd):
+        raise Refused("git")
+    port = _bridge_port()
+    named = _named_checks()
+    name = win_box.container_name(KIND, cwd)
+    try:
+        container = win_box.create_container(name, "OpenAlgo Grok Build SDK")
+        _remember(root, name)
+        capability = win_box.capability_sid(CAPABILITY)
+        adapter = adapter_copy(sdk.parent)
+        for folder in (sdk, runtime, adapter):
+            _let_in(folder, capability, win_box.READ)
+        home = root / f"h-{cwd.name}"
+        (home / "tmp").mkdir(parents=True, exist_ok=True)
+        for folder in (cwd, home):
+            _let_in(folder, container, win_box.MODIFY)
+    except OSError as exc:
+        raise Refused("container") from exc
+    canary, checks = _canaries(root, cwd)
+    pipe = rf"\\.\pipe\openalgo-{secrets.token_hex(16)}"
+    try:
+        job = win_box.new_job(PROCESSES)
+        threading.Thread(target=_serve_pipe, args=(pipe, container, job, port), daemon=True).start()
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in (BRIDGE_URL_ENV, inside.CHECKS_ENV, "PATH")
+        }
+        env.update(
+            {
+                "PATH": os.pathsep.join(
+                    (str(runtime), str(Path(os.environ["SystemRoot"]) / "System32"))
+                ),
+                "HOME": str(home),
+                "USERPROFILE": str(home),
+                "APPDATA": str(home),
+                "TEMP": str(home / "tmp"),
+                "TMP": str(home / "tmp"),
+                inside.PIPE_ENV: pipe,
+                inside.CHECKS_ENV: json.dumps([*named, *checks]),
+                SITE_ENV: str(runtime / "site"),
+            }
+        )
+        import msvcrt
+
+        handles = tuple(msvcrt.get_osfhandle(fd) for fd in (0, 1, 2))
+        for handle in set(handles):
+            os.set_handle_inheritable(handle, True)
+        started = win_box.start(
+            [
+                str(runtime / "python.exe"),
+                "-I",
+                "-B",
+                str(adapter / "grok_build_agent.py"),
+                "--sdk",
+                str(sdk),
+            ],
+            win_box.Box(container, (capability,), job),
+            env=env,
+            cwd=cwd,
+            handles=(handles[0], handles[1], handles[2]),
+        )
+    except OSError as exc:
+        shutil.rmtree(canary, ignore_errors=True)
+        raise Refused("start") from exc
+    try:
+        return win_box.wait(started)
+    finally:
+        win_box.close_handle(started.handle)
+        shutil.rmtree(canary, ignore_errors=True)
+
+
+def main() -> int:
+    sdk, runtime = _arguments(sys.argv[1:])
+    try:
+        return run(sdk, runtime)
+    except Refused as exc:
+        return refuse(exc.label)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
