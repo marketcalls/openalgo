@@ -9,20 +9,28 @@ its scoped session and its release in ``utils/db_sessions.py``.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from database import agent_db
-from database.agent_db import AgEngine, AgEngineSession, AgMessage, AgSetting
+from database.agent_db import (
+    AgEngine,
+    AgEngineSession,
+    AgMessage,
+    AgProviderModel,
+    AgSetting,
+)
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 MAX_CONFINEMENT_REASON_CHARS = 500
-#: Set once the engines that passed their safety Test while off were turned on.
+#: Set once the engines that passed their safety Test and were never on were turned on.
 PASSED_ENGINES_ON_KEY = "engines_on_once_passed"
 
 
@@ -373,36 +381,67 @@ def record_confined(kind: str, fingerprint: str) -> bool:
     )
 
 
-def passed_engines_settled() -> bool:
-    """Whether this install already turned on the engines that passed while off.
+def has_model(kind: str) -> bool:
+    """Whether a model row runs on ``kind``, which an engine gets once it is on.
 
     Raises:
         SQLAlchemyError: The table could not be read.
     """
     return (
-        agent_db.db_session.query(AgSetting.key).filter_by(key=PASSED_ENGINES_ON_KEY).first()
+        agent_db.db_session.query(AgProviderModel.id)
+        .filter(
+            AgProviderModel.provider_kind == agent_db.ENGINE_PROVIDER_KIND,
+            AgProviderModel.model_name.startswith(f"{kind}/", autoescape=True),
+        )
+        .first()
         is not None
     )
 
 
-def mark_passed_engines_settled() -> bool:
-    """Keep :func:`passed_engines_settled` true from now on. True once saved."""
-    return agent_db.set_setting(PASSED_ENGINES_ON_KEY, "1")
+def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list[str]:
+    """Once per install, turn on each engine that passed its safety Test but was never on,
+    and add ``model_of(kind)`` as its model; a kind it answers None for is left alone.
 
+    Security invariant: an engine that is off and has a model row was turned off, and
+    bots, routines and the default may still point at that row, so it stays off.
 
-def passed_but_off() -> list[str]:
-    """The engines saved as having passed their safety Test that are off.
+    Everything is one transaction, so a start cut short leaves all of it to the next.
+
+    Returns:
+        The kinds turned on.
 
     Raises:
-        SQLAlchemyError: The table could not be read.
+        SQLAlchemyError: The tables could not be read or written.
     """
-    rows = (
-        agent_db.db_session.query(AgEngine.kind)
-        .filter(AgEngine.confinement == "confined", AgEngine.enabled.is_(False))
-        .order_by(AgEngine.kind)
-        .all()
-    )
-    return [kind for (kind,) in rows]
+    session = agent_db.db_session
+    turned_on = []
+    try:
+        if session.query(AgSetting.key).filter_by(key=PASSED_ENGINES_ON_KEY).first() is not None:
+            return []
+        passed = (
+            session.query(AgEngine)
+            .filter(AgEngine.confinement == "confined", AgEngine.enabled.is_(False))
+            .order_by(AgEngine.kind)
+            .all()
+        )
+        for row in passed:
+            model = None if has_model(row.kind) else model_of(row.kind)
+            if model is None:
+                continue
+            row.enabled = True
+            session.add(
+                AgProviderModel(
+                    **model, is_default=False, last_test_ok=True, last_tested_at=agent_db.utcnow()
+                )
+            )
+            turned_on.append(row.kind)
+        session.add(AgSetting(key=PASSED_ENGINES_ON_KEY, value="1"))
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        raise
+    agent_db.forget_cached_settings([PASSED_ENGINES_ON_KEY])
+    return turned_on
 
 
 def mark_untested(kind: str) -> bool:

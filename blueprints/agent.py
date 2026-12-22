@@ -2555,6 +2555,7 @@ def _engine_snapshot(
         "tripped_by": list(spec.confinement.tripped_by),
         "sandbox_blocked": bool(row["sandbox_blocked"]),
         "enabled": bool(saved.get("enabled")),
+        "switched_off": engine_chat.switched_off(spec),
         "reason": row["reason"],
         "install_command": install,
         "sign_in_kind": sign_in.kind,

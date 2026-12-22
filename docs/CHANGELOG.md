@@ -29,11 +29,16 @@ fix, live in [docs/releases](releases/).
 - **An engine another OpenAlgo version saved no longer stops the Agent.** Going
   back a version skips an engine that version does not know and keeps its row.
 - **Upgrade from 2.0.4.4:** nothing to run, and updating OpenAlgo tests no
-  engine that never passed. An engine that is signed in and passed its safety
-  test is in the model menu after the update, even if its "Use for chats"
-  switch was off; if its program changed since that test, it is tested again
-  once, as after any engine update. Your default model and the models your bots
-  and routines use do not change.
+  engine that never passed.
+  - An engine you had turned on stays on, with its models.
+  - An engine you had turned off stays off. No chat, bot or routine set to it
+    runs, and OpenAlgo never tests it by itself, even after its program updates.
+    Its row says "Off". Press Test on its card to use it again: once it passes,
+    everything set to it runs on it again.
+  - An engine that passed its safety test and was never turned on is in the
+    model menu after the update; if its program changed since that test, it is
+    tested again once, as after any engine update.
+  - Your default model and the models your bots and routines use do not change.
 
 ### 200-level market depth on Dhan
 

@@ -194,7 +194,7 @@ export function checkingSentence(title: string): string {
   return `OpenAlgo is running ${title}'s safety check. Try again in a minute.`
 }
 
-/** The chat route's sentence for an engine that passed its safety test and was then switched off. */
+/** The chat route's sentence for an engine that was switched off. */
 export function offSentence(title: string): string {
   return `${title} is off. Run Test in Agent settings to use it in chats again.`
 }
@@ -231,6 +231,7 @@ export function turnRefusal(
   ) {
     return checkingSentence(title)
   }
+  if (engine.switched_off) return offSentence(title)
   if (engine.changed_since_test) {
     return (
       programRefusal(engine) ??
@@ -240,7 +241,6 @@ export function turnRefusal(
   if (engine.confinement !== 'confined') {
     return `Run the safety test for ${title} in Agent settings, before chatting with it.`
   }
-  if (!engine.enabled) return offSentence(title)
   return programRefusal(engine)
 }
 

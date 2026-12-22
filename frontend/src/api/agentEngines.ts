@@ -303,6 +303,11 @@ export interface EngineSnapshot {
   checked_at: number | null
   /** On for chats (`ag_engine.enabled`), which passing the safety test turns on. */
   enabled: boolean
+  /**
+   * It was on or passed its safety test, and was then turned off. It answers no chat,
+   * and OpenAlgo starts no test of it, until the trader tests it.
+   */
+  switched_off: boolean
 }
 
 /** The last check of an engine's own command sandbox on this computer. */
@@ -501,6 +506,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
   return {
     ...engine,
     enabled: engine.enabled === true,
+    switched_off: engine.switched_off === true,
     changed_since_test: engine.changed_since_test === true,
     retesting: engine.retesting === true,
     testing: engine.testing === true,

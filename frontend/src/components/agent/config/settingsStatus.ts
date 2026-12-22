@@ -23,6 +23,8 @@ function withAccount(text: string, account: string | null | undefined): string {
   return account ? `${text} · ${account}` : text
 }
 
+const OFF: RowStatus = { tone: 'attention', text: 'Off. Run its safety test to use it again' }
+
 /** An engine's line, and whether it belongs among the providers set up on this machine. */
 export function engineStatus(engine: EngineSnapshot): {
   status: RowStatus
@@ -56,6 +58,7 @@ export function engineStatus(engine: EngineSnapshot): {
       if (engine.testing || engine.test_waiting) {
         return manage({ tone: null, text: 'Checking safety' })
       }
+      if (engine.switched_off) return setUp(OFF)
       if (engine.changed_since_test) {
         return setUp({ tone: 'attention', text: 'Changed since its safety test' })
       }
@@ -69,11 +72,11 @@ export function engineStatus(engine: EngineSnapshot): {
           : 'Signed in, not set up yet',
       })
     case 'ready':
+      if (engine.switched_off) return setUp(OFF)
       if (engine.changed_since_test) {
         return setUp({ tone: 'attention', text: 'Changed since its safety test' })
       }
       if (!chats) return manage({ tone: null, text: withAccount('Signed in', engine.account) })
-      if (!engine.enabled) return setUp({ tone: 'attention', text: 'Off. Run the safety test' })
       return manage({ tone: 'ready', text: withAccount('Ready', engine.account) })
   }
 }

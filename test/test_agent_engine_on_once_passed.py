@@ -1,7 +1,8 @@
 """An engine that passed its safety Test is on for chats, with no switch to turn on.
 
-Every engine that answers chats follows one rule, an install that kept an engine off
-before the rule included. Nothing here changes a default, bot or routine model.
+Every engine that answers chats follows one rule. An upgrade turns on an engine that
+passed and was never on; one the trader switched off stays off, whatever is set to it.
+Nothing here changes a default, bot or routine model.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from typing import Any
 
 import pytest
 from agent_engines_harness import scratch_agent_db
+from sqlalchemy.exc import OperationalError
 
 from database import agent_db, agent_engines_db
 from services.agent import model_catalog
@@ -47,6 +49,14 @@ def signed_in(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[dict[s
     monkeypatch.setattr(confinement, "fingerprint_matches", lambda _kind, saved: saved == PROGRAM)
     yield states
     cleanup()
+
+
+@pytest.fixture
+def starts(signed_in, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Start OpenAlgo's agent tables as an update's first start does."""
+    monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
+    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
+    return agent_db.init_db
 
 
 def saved_engine(kind: str, *, enabled: bool, confinement: str) -> None:
@@ -111,29 +121,64 @@ def test_signing_out_takes_it_out_of_the_picker_and_signing_in_brings_it_back(si
     assert in_the_picker() == {kind}
 
 
+@pytest.mark.parametrize("model", ["default", "a-model-the-trader-picked"])
 @pytest.mark.parametrize("kind", KINDS)
-def test_an_engine_an_earlier_release_kept_off_is_on_after_the_upgrade(signed_in, kind):
+def test_an_engine_the_trader_switched_off_stays_off_after_the_upgrade(starts, kind, model):
     saved_engine(kind, enabled=False, confinement="confined")
-    row = model_row("engine", f"{kind}/default")
+    row = model_row("engine", f"{kind}/{model}")
     agent_db.record_model_test(row, False, "It is switched off.")
 
-    assert engine_chat.turn_on_passed_engines() == [kind]
+    starts()
+    starts()
+
+    spec = get_spec(kind)
+    assert agent_engines_db.engine_switch(kind).enabled is False
+    assert engine_chat.switched_off(spec) is True
+    assert engine_chat.turn_refusal(spec) == confinement.off_sentence(spec.title)
+    assert in_the_picker() == set() and agent_db.ready_engine_fingerprints() == {}
+    (kept,) = agent_db.list_models()
+    assert (int(kept["id"]), kept["last_test_ok"]) == (row, False)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_engine_that_passed_and_was_never_on_is_on_after_the_upgrade(starts, kind):
+    saved_engine(kind, enabled=False, confinement="confined")
+    assert agent_db.ready_engine_fingerprints() == {}
+
+    starts()
 
     assert in_the_picker() == {kind}
     assert engine_chat.turn_refusal(get_spec(kind)) is None
-    assert agent_db.ready_engine_fingerprints() == {kind: PROGRAM}
-    assert [int(found["id"]) for found in agent_db.list_models()] == [row]
-
-
-def test_an_install_with_only_that_engine_can_chat_after_the_upgrade(signed_in):
-    saved_engine("codex", enabled=False, confinement="confined")
-    assert agent_db.ready_engine_fingerprints() == {}
-
-    engine_chat.turn_on_passed_engines()
-
     (row,) = agent_db.list_models()
-    assert row["model_name"] == "codex/default" and row["is_default"] is False
-    assert agent_db.ready_engine_fingerprints() == {"codex": PROGRAM}
+    assert row["model_name"] == f"{kind}/default" and row["is_default"] is False
+    assert agent_db.ready_engine_fingerprints() == {kind: PROGRAM}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_engine_on_before_the_upgrade_stays_on_with_its_models(starts, kind):
+    saved_engine(kind, enabled=True, confinement="confined")
+    rows = [model_row("engine", f"{kind}/{model}") for model in ("default", "picked")]
+    for row in rows:
+        agent_db.record_model_test(row, True, None)
+    assert agent_db.set_default_model(rows[1])[0]
+    before = agent_db.list_models()
+
+    starts()
+
+    assert agent_db.list_models() == before
+    assert default_id() == rows[1]
+    assert agent_engines_db.engine_switch(kind).enabled is True
+    assert engine_chat.switched_off(get_spec(kind)) is False
+    assert engine_chat.turn_refusal(get_spec(kind)) is None
+    assert in_the_picker() == {kind}
+
+
+def test_a_name_that_only_looks_like_the_engine_s_does_not_count_as_its_model(signed_in):
+    model_row("engine", "claudeXcode/default")
+    model_row("openai", "claude_code/default")
+
+    assert agent_engines_db.has_model("claude_code") is False
+    assert agent_engines_db.has_model("claudeXcode") is True
 
 
 def test_the_upgrade_turns_on_no_engine_that_has_not_passed(signed_in):
@@ -158,45 +203,56 @@ def test_the_upgrade_runs_once_so_an_engine_a_client_turns_off_later_stays_off(s
     assert engine_chat.turn_refusal(get_spec("codex")) == confinement.off_sentence("Codex")
 
 
-def test_an_upgrade_cut_short_is_finished_by_the_next_start(signed_in, monkeypatch):
+def test_an_upgrade_cut_short_is_finished_by_the_next_start(starts, monkeypatch):
     saved_engine("codex", enabled=False, confinement="confined")
+    session = agent_db.db_session()
     with monkeypatch.context() as patched:
-        patched.setattr(
-            agent_engines_db, "set_enabled", lambda *_: agent_engines_db.SwitchSaved.FAILED
-        )
-        assert engine_chat.turn_on_passed_engines() == []
 
-    assert engine_chat.turn_on_passed_engines() == ["codex"]
+        def disk_full() -> None:
+            raise OperationalError("COMMIT", None, Exception("database or disk is full"))
+
+        patched.setattr(session, "commit", disk_full)
+        with pytest.raises(OperationalError):
+            engine_chat.turn_on_passed_engines()
+    assert agent_db.list_models() == []
+    assert agent_engines_db.engine_switch("codex").enabled is False
+
+    starts()
+
+    assert agent_engines_db.engine_switch("codex").enabled is True
     assert len(agent_db.list_models()) == 1
 
 
-def test_starting_openalgo_runs_the_upgrade(signed_in, monkeypatch):
-    saved_engine("codex", enabled=False, confinement="confined")
-    monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
-    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
-
-    agent_db.init_db()
-
-    assert agent_engines_db.engine_switch("codex").enabled is True
-
-
-def test_no_default_bot_or_routine_model_changes(signed_in):
-    api_model = model_row("openai", "gpt-5.4")
-    agent_db.record_model_test(api_model, True, None)
-    assert default_id() == api_model
-    bot = agent_db.AgBot(user_id=USER, name="Scanner", model_id=api_model)
-    routine = agent_db.AgRoutine(
-        user_id=USER, name="Open", task="Look", schedule={}, options={"model_id": api_model}
-    )
-    agent_db.db_session.add_all([bot, routine])
+@pytest.mark.parametrize("pinned_to", ["openai", "engine"])
+def test_no_default_bot_or_routine_model_changes(starts, pinned_to):
+    pin = model_row("openai", "gpt-5.4") if pinned_to == "openai" else None
+    if pin is None:
+        pin = model_row("engine", "codex/default")
+        saved_engine("codex", enabled=True, confinement="confined")
+    agent_db.record_model_test(pin, True, None)
+    assert agent_db.set_default_model(pin)[0]
+    agent_engines_db.set_enabled("codex", False)
+    saved_engine("opencode", enabled=False, confinement="confined")
+    bot = agent_db.AgBot(user_id=USER, name="Scanner", model_id=pin)
+    agent_db.db_session.add(bot)
     agent_db.db_session.commit()
-    saved_engine("codex", enabled=False, confinement="confined")
+    chat, failure = agent_db.create_conversation(USER, title="Open", model_id=pin)
+    assert chat is not None, failure
+    options = {"model_id": pin, "trading": True}
+    agent_db.db_session.add(
+        agent_db.AgRoutine(user_id=USER, name="Open", task="Look", schedule={}, options=options)
+    )
+    agent_db.db_session.commit()
 
-    engine_chat.turn_on_passed_engines()
+    starts()
     agent_engines_db.record_confined("claude_code", PROGRAM)
     engine_chat.record_engine_rows(get_spec("claude_code"), by_trader=True)
 
     agent_db.db_session.expire_all()
-    assert default_id() == api_model
-    assert agent_db.db_session.query(agent_db.AgBot).one().model_id == api_model
-    assert agent_db.db_session.query(agent_db.AgRoutine).one().options == {"model_id": api_model}
+    assert default_id() == pin
+    assert agent_db.db_session.query(agent_db.AgBot).one().model_id == pin
+    assert agent_db.get_conversation(int(chat["id"]), USER).model_id == pin
+    assert agent_db.db_session.query(agent_db.AgRoutine).one().options == options
+    assert in_the_picker() == {"claude_code", "opencode"}
+    if pinned_to == "engine":
+        assert engine_chat.turn_refusal(get_spec("codex")) == confinement.off_sentence("Codex")

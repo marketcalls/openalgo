@@ -56,6 +56,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     command_sandbox: null,
     checked_at: 1_800_000_000,
     enabled: false,
+    switched_off: false,
     ...overrides,
   }
 }

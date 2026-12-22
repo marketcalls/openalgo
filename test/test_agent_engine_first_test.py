@@ -28,7 +28,7 @@ from agent_engines_harness import (
 )
 
 import blueprints.agent as agent_routes
-from database import agent_db, agent_engine_tests_db
+from database import agent_db, agent_engine_tests_db, agent_engines_db
 from limiter import limiter
 from services.agent import clock_bell, inbox
 from services.agent import settings as agent_settings
@@ -660,6 +660,60 @@ def test_a_saved_engine_this_version_does_not_know_is_skipped(client, engines, s
     assert retest._first_check_asked is False
     engine_chat.turn_on_passed_engines()
     assert saved(kind)["enabled"] is True
+
+
+def switched_off_before_the_upgrade(client, monkeypatch, *, confinement_state: str) -> None:
+    """Claude Code signed in, on once and switched off, then the first start of this release."""
+    confine()
+    engine_chat.record_engine_rows(get_spec(KIND), by_trader=True)
+    assert ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": False})[0] == 200
+    if confinement_state == "untested":
+        assert agent_engines_db.mark_untested(KIND)
+    monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
+    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
+    agent_db.init_db()
+    row = listed(client)
+    assert row["enabled"] is False and row["switched_off"] is True
+
+
+@pytest.mark.parametrize("confinement_state", ["confined", "untested"])
+def test_nothing_tests_an_engine_the_trader_switched_off_until_the_trader_presses_test(
+    client, engines, monkeypatch, confinement_state
+):
+    signs_in_at_the_terminal(engines.home)
+    refresh()
+    switched_off_before_the_upgrade(client, monkeypatch, confinement_state=confinement_state)
+
+    def nothing_runs() -> None:
+        assert retest.check() is None
+        assert turns(engines.home) == 0 and listed(client)["enabled"] is False
+
+    nothing_runs()
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+    nothing_runs()
+    status, body = ask(client, "post", f"{ENGINES}/{KIND}/set-up")
+    assert status == 202 and body["data"]["tests_on_set_up"] is False
+    nothing_runs()
+    set_knobs(engines.home, "claude", status="out")
+    refresh()
+    assert listed(client)["tests_after_sign_in"] is False
+    signs_in_at_the_terminal(engines.home, version="2.1.301")
+    check_again(client)
+    assert listed(client)["test_waiting"] is False
+    nothing_runs()
+    for surface in ("chat", "chart"):
+        body = {"message": "Hello", "surface": surface, "model_id": agent_db.list_models()[0]["id"]}
+        assert ask(client, "post", "/agent/api/chat/stream", body)[0] == 400
+    nothing_runs()
+
+    status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
+
+    assert status == 200 and body["data"]["result"] == "pass", body
+    row = listed(client)
+    assert (row["enabled"], row["switched_off"]) == (True, False)
+    assert engine_chat.turn_refusal(get_spec(KIND)) is None
+    assert turns(engines.home) == 1
 
 
 def test_set_up_names_an_engine_openalgo_knows(client, engines):

@@ -294,6 +294,19 @@ def _changed(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> str | N
     return confinement.changed_sentence(spec.title)
 
 
+def switched_off(spec: EngineSpec) -> bool:
+    """Whether ``spec`` was on or passed its safety Test, and is off with no breach keeping
+    it off. Only a Test the trader starts turns it on again; one never set up is not off.
+
+    Raises:
+        SQLAlchemyError: The tables could not be read.
+    """
+    switch = agent_engines_db.engine_switch(spec.kind)
+    if switch.enabled or switch.confinement == "cannot_confine":
+        return False
+    return switch.confinement == "confined" or agent_engines_db.has_model(spec.kind)
+
+
 def enable_refusal(spec: EngineSpec) -> str | None:
     """Why ``spec`` may not be switched on for chats now, or None.
 
@@ -342,10 +355,10 @@ def _standing_refusal(spec: EngineSpec) -> str | None:
     switch = agent_engines_db.engine_switch(spec.kind)
     if _unconfined(spec, switch):
         return engine_run.kept_off_sentence(spec.title)
+    if switched_off(spec):
+        return confinement.off_sentence(spec.title)
     if switch.confinement != "confined":
         return confinement.untested_turn_sentence(spec.title)
-    if not switch.enabled:
-        return confinement.off_sentence(spec.title)
     return engine_keys.refusal(spec) or program_refusal(spec) or _changed(spec, switch)
 
 
@@ -653,13 +666,13 @@ def _row_config(spec: EngineSpec, model: str | None, label: str | None) -> dict[
 
 
 def turn_on_passed_engines() -> list[str]:
-    """Once per install, turn on every engine that passed its safety Test while off.
+    """Once per install, turn on every engine that passed its safety Test but was never on.
 
-    An engine is on once it passes; an earlier release also asked for a switch. An
-    engine turned off later through the API stays off. Each engine's model rows are
-    recorded as ready first, or its default model added when it has none, so an
-    install with only that engine opens the chat. Default, bot and routine models are
-    not touched, and a chat still checks the engine before it answers.
+    An engine is on once it passes; an earlier release also asked for a switch. One the
+    trader switched off stays off until its next Test (:func:`switched_off`). Each engine
+    turned on gets its default model's row, so an install with only that engine opens the
+    chat. Default, bot and routine models are not touched, and a chat still checks the
+    engine before it answers.
 
     Returns:
         The kinds turned on.
@@ -667,24 +680,14 @@ def turn_on_passed_engines() -> list[str]:
     Raises:
         SQLAlchemyError: The tables could not be read or written; the next start tries again.
     """
-    if agent_engines_db.passed_engines_settled():
-        return []
-    turned_on = []
-    for kind in agent_engines_db.passed_but_off():
+
+    def default_model(kind: str) -> dict[str, Any] | None:
         try:
-            spec = get_spec(kind)
+            return _row_config(get_spec(kind), None, None)
         except UnknownEngine:
-            continue
-        if not any(_runs_on(row, spec) for row in agent_db.list_models()):
-            created, _failure = agent_db.create_model(_row_config(spec, None, None))
-            if created is None:
-                return turned_on
-        _record_rows(spec, None)
-        if agent_engines_db.set_enabled(kind, True) is agent_engines_db.SwitchSaved.FAILED:
-            return turned_on
-        turned_on.append(kind)
-    agent_engines_db.mark_passed_engines_settled()
-    return turned_on
+            return None
+
+    return agent_engines_db.turn_on_never_used(default_model)
 
 
 def add_engine_model(kind: str, model: Any) -> tuple[dict[str, Any], str]:

@@ -93,8 +93,13 @@ describe('turnRefusal', () => {
       'Run the safety test for Claude Code in Agent settings, before chatting with it.',
     ],
     [
-      'switched off by another client after it passed, before its program is looked at',
-      { enabled: false, signed_in: false },
+      'switched off after it passed, before its program is looked at',
+      { enabled: false, switched_off: true, signed_in: false },
+      'Claude Code is off. Run Test in Agent settings to use it in chats again.',
+    ],
+    [
+      'switched off, with another program since',
+      { confinement: 'untested', changed_since_test: true, enabled: false, switched_off: true },
       'Claude Code is off. Run Test in Agent settings to use it in chats again.',
     ],
   ]

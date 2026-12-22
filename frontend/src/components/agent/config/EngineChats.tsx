@@ -1,10 +1,19 @@
 import type { EngineSnapshot } from '@/api/agentEngines'
-import { CHAT_ENGINES, changedSinceTestSentence, offSentence } from '@/lib/agent/engines'
+import { CHAT_ENGINES, changedSinceTestSentence } from '@/lib/agent/engines'
 import { OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
 import type { EngineRowState } from './engineRowState'
 
 const TESTABLE: ReadonlySet<EngineRowState> = new Set(['untested', 'cannot_confine', 'ready'])
+
+function SwitchedOff({ title }: { title: string }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      {title} is off, and OpenAlgo does not test it by itself. Press Test to use it again: once it
+      passes, every chat, bot and routine set to {title} runs on it.
+    </p>
+  )
+}
 
 function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowState }) {
   const { title } = engine
@@ -30,6 +39,7 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
           </output>
         )
       }
+      if (engine.switched_off) return <SwitchedOff title={title} />
       if (engine.changed_since_test) {
         return <p className="text-sm text-muted-foreground">{changedSinceTestSentence(title)}</p>
       }
@@ -53,11 +63,9 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
         </div>
       )
     case 'ready':
+      if (engine.switched_off) return <SwitchedOff title={title} />
       if (engine.changed_since_test) {
         return <p className="text-sm text-muted-foreground">{changedSinceTestSentence(title)}</p>
-      }
-      if (!engine.enabled) {
-        return <p className="text-sm text-muted-foreground">{offSentence(title)}</p>
       }
       return (
         <p className="text-sm text-muted-foreground">

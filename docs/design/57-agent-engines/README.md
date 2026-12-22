@@ -1992,14 +1992,23 @@ engines is new work, proven per engine by its batch spike.
      engine out of the picker (`EngineModels`) while its state is kept. No page
      has a switch: a trader stops using an engine by signing it out.
      `PUT /engines/<kind> {enabled}` stays for older clients; an engine one of
-     them turns off reads "Off. Run the safety test" and is on again once it
-     passes. A default, bot or routine model never changes with any of this.
+     them turns off reads "Off. Run its safety test to use it again" and is on
+     again once it passes. A default, bot or routine model never changes with
+     any of this.
+     - **Off is not the same as never set up.** An engine that is off with a
+       model row was on once, and one that is off and passed was kept off
+       (`engine_chat.switched_off`, `switched_off` in the snapshot). Bots,
+       routines and the default may still point at it, so nothing but a Test
+       the trader starts turns it on: no sign-in, key, Check again, Set up,
+       program update or upgrade tests it, and its card says that what is set
+       to it runs again once it passes.
      - **Installs from before this** may hold an engine that passed while its
-       switch was off. The first start turns those on, once
-       (`engine_chat.turn_on_passed_engines` from `agent_db.init_db`, marked by
-       the `engines_on_once_passed` setting), records their model rows as ready
-       and adds the default model's row to an engine that has none. An engine
-       that has not passed is left as it was.
+       switch was off. The first start turns on, once, only those that were
+       never on, which have no model row (`engine_chat.turn_on_passed_engines`
+       from `agent_db.init_db`, marked by the `engines_on_once_passed`
+       setting), and adds each one's default model's row in the same
+       transaction. An engine the trader switched off stays off, one that was on
+       stays on with its models, and one that has not passed is left as it was.
    - **A saved kind this release does not know**, from a newer release or
      another branch, is skipped wherever saved engine rows are read
      (`spec.known_engines`). Its rows stay as they are for the release that

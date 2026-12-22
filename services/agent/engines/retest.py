@@ -173,12 +173,18 @@ def last_test(kind: str) -> dict[str, Any] | None:
 
 
 def tests_after_sign_in(spec: EngineSpec, confinement_state: str) -> bool:
-    """Whether signing ``spec`` in from OpenAlgo now is followed by its first Test."""
+    """Whether signing ``spec`` in from OpenAlgo now is followed by its first Test. Never
+    for an engine the trader switched off, which only the trader's own Test turns on.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
     return (
         spec.kind in engine_chat.CHAT_ENGINES
         and confinement_state == "untested"
         and not engine_run.tripped(spec.kind)
         and agent_settings.retests_engines_after_update()
+        and not engine_chat.switched_off(spec)
     )
 
 
@@ -409,6 +415,8 @@ def _first_due(kind: str) -> _Due | None:
     if agent_engines_db.engine_switch(kind).confinement != "untested":
         return None
     spec = get_spec(kind)
+    if engine_chat.switched_off(spec):
+        return None
     fingerprint = _testable(spec)
     if fingerprint is None or _refused_lately(kind, fingerprint):
         return None

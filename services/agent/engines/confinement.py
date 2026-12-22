@@ -200,7 +200,7 @@ def changed_sentence(title: str) -> str:
 
 
 def off_sentence(title: str) -> str:
-    """Why an engine that passed its Test and was then switched off answers no chat."""
+    """Why an engine that was switched off answers no chat."""
     return f"{title} is off. Run Test in Agent settings to use it in chats again."
 
 

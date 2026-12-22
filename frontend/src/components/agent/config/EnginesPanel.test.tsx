@@ -1769,7 +1769,8 @@ describe('EnginesPanel chats', () => {
     ['being tested', { testing: true }],
     ['kept out after a failed test', { confinement: 'cannot_confine' }],
     ['ready', { confinement: 'confined', enabled: true }],
-    ['switched off by another client', { confinement: 'confined', enabled: false }],
+    ['switched off', { confinement: 'confined', switched_off: true }],
+    ['switched off, with another program since', { changed_since_test: true, switched_off: true }],
   ]
 
   it.each(everyState)('has no switch for any engine that is %s', async (_name, state) => {
@@ -1783,8 +1784,8 @@ describe('EnginesPanel chats', () => {
     }
   })
 
-  it('offers Test on an engine another client switched off, which turns it on again', async () => {
-    served = listing([claudeSnapshot({ confinement: 'confined' })])
+  it('says an engine is off, and one press of Test turns it on again', async () => {
+    served = listing([claudeSnapshot({ confinement: 'confined', switched_off: true })])
     api.testEngine.mockImplementation(async () => {
       served = listing([claudeSnapshot({ confinement: 'confined', enabled: true })])
       return testOutcome({ snapshot: served.engines[0] })
@@ -1793,10 +1794,16 @@ describe('EnginesPanel chats', () => {
 
     const claude = await row('Claude Code')
     expect(
+      within(claude).getByText('Off. Run its safety test to use it again', {
+        selector: '[data-settings-status]',
+      })
+    ).toBeVisible()
+    expect(
       within(claude).getByText(
-        'Claude Code is off. Run Test in Agent settings to use it in chats again.'
+        'Claude Code is off, and OpenAlgo does not test it by itself. Press Test to use it again: once it passes, every chat, bot and routine set to Claude Code runs on it.'
       )
     ).toBeVisible()
+    expect(api.setUpEngine).not.toHaveBeenCalled()
     await userEvent.click(within(claude).getByRole('button', { name: 'Test again' }))
 
     expect(

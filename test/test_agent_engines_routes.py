@@ -61,6 +61,7 @@ CODEX_CODE = "0CSG-0IXIM"
 OFF_ALLOWLIST_HOST = "evil.example"
 
 SNAPSHOT_KEYS = {
+    "switched_off",
     "kind",
     "title",
     "available",
@@ -117,9 +118,10 @@ _NO_BODY = object()
 
 @pytest.fixture
 def store(monkeypatch, tmp_path):
-    """``agent_db`` on a scratch SQLite file holding only ``ag_engine``."""
+    """``agent_db`` on a scratch SQLite file holding only the engines and the models."""
     engine = create_engine(f"sqlite:///{(tmp_path / 'agent.db').as_posix()}", poolclass=NullPool)
     agent_db.AgEngine.__table__.create(engine)
+    agent_db.AgProviderModel.__table__.create(engine)
     session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
     monkeypatch.setattr(agent_db, "db_session", session)
     yield session
