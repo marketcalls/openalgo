@@ -4339,8 +4339,12 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   never sent to it: when the pairing is gone or cannot be read the report is
   refused with the reason, and so is one with no place recorded. Turning the
   app off in "Also send to", saving, then turning it on again chooses afresh.
-  `upgrade/migrate_agent_send_places.py` records `webhook` for what was saved
-  before, which only had webhooks. A paired app is a place its own
+  What an earlier release saved only had webhooks, so the first start records
+  `webhook` for it (`agent_start_db.settle_send_places`, which
+  `upgrade/migrate_agent_send_places.py` also calls), once in a store's life and
+  whether or not the app is paired by then. A place missing after that is never
+  filled in: the start's log names each such row, and the Automations list and
+  the routine's panel say nothing is sent there. A paired app is a place its own
   trader may choose in "Also send to" without any webhook
   (`report_delivery.ready_for`).
 - **Disconnect** (`DELETE /chat-apps/<kind>`) closes the socket and waits for
@@ -4845,8 +4849,9 @@ OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
 - **Bots from before.** A bot or chat whose `approval_level` is null was
   saved before approval levels: everything but its commands asks, and its
   commands keep their level. Its Approval level page says so until a level is
-  chosen. `upgrade/migrate_agent_approval_levels.py` adds the three columns
-  empty.
+  chosen. The app's start adds the three columns empty
+  (`agent_start_db.add_approval_levels`), and so does
+  `upgrade/migrate_agent_approval_levels.py`, whichever runs first.
 - **Unattended runs.** A routine's run follows its bot's level. Where its
   level asks, the card goes to the Inbox and expires as before; it never
   hangs.

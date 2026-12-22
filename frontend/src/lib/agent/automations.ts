@@ -197,6 +197,17 @@ export function channelWords(channel: ReportChannel, places: SendPlaces = {}): s
   return place ? `${CHANNEL_LABELS[channel]} (${PLACE_WORDS[place]})` : CHANNEL_LABELS[channel]
 }
 
+/** Why a routine's results do not reach a Slack or Discord it chose, and what to do; null when they may. */
+export function unplacedLine({ options }: Pick<Routine, 'options'>): string | null {
+  const labels = (options.send_to ?? [])
+    .filter((channel) => channel === 'slack' || channel === 'discord')
+    .filter((channel) => !options.send_places?.[channel])
+    .map((channel) => CHANNEL_LABELS[channel])
+  if (labels.length === 0) return null
+  const named = labels.join(' and ')
+  return `Nothing is sent to ${named}: it is not on record whether that is your direct message or the alert channel. Turn ${named} off in Also send to, save, then turn it on again.`
+}
+
 /** The channels, in the order they are offered. */
 export const REPORT_CHANNELS: readonly ReportChannel[] = [
   'telegram',

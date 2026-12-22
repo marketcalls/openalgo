@@ -23,9 +23,12 @@ one-time code. Neither needs a public address.
   direct message is never sent to the alert channel instead.
 - Disconnect or unpair while a bot is still answering, and nothing more of that
   answer is sent. It stays in the chat in OpenAlgo.
-- **Upgrade from 2.0.4.4:** run `upgrade/migrate_all.py`. Routines, check-backs
-  and watches that already send to Slack or Discord keep going to the alert
-  channel they use now.
+- **Upgrade from 2.0.4.4:** nothing to do. The first start records that your
+  routines, check-backs and watches that already send to Slack or Discord go to
+  the alert channel they use now, and they stay there when you pair the app.
+  `upgrade/migrate_all.py` does the same if you run it.
+- If it is ever not on record where a routine's Slack or Discord goes, nothing
+  is sent there, and the Automations list and the log say so and what to do.
 
 ### 200-level market depth on Dhan
 
@@ -72,8 +75,9 @@ shows the built-in bot's. The command levels are now this one setting.
 - Every approval card, and the Telegram and WhatsApp approval texts, show the
   chat's level. Text from another bot, a webhook or a web page that claims an
   approval or a level change approves nothing.
-- **Upgrade from 2.0.4.4:** run `upgrade/migrate_all.py` (it adds three empty
-  columns). Every existing bot and chat works exactly as before: everything
+- **Upgrade from 2.0.4.4:** nothing to do. The first start adds three empty
+  columns, and `upgrade/migrate_all.py` does the same if you run it. Every
+  existing bot and chat works exactly as before: everything
   but commands asks, and commands keep their level. The bot's Approval level
   page says "Set before approval levels" until you choose a level.
 

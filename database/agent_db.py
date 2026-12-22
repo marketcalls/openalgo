@@ -1535,6 +1535,11 @@ def init_db() -> None:
     A message steered into a turn the last run of the app never finished waits
     again, so a restart loses nothing.
 
+    A store from an earlier release gains its approval level columns and the
+    places of its Slack and Discord sends first (``agent_start_db``), the same
+    as ``upgrade/migrate_agent_approval_levels.py`` and
+    ``upgrade/migrate_agent_send_places.py`` give it.
+
     The connector rows are the ones ``upgrade/migrate_agent_mcp_connectors.py``
     adds too, through the same function, so either may run first; the built-in
     bot's row is made the same way with ``upgrade/migrate_agent_builtin_bot.py``.
@@ -1553,6 +1558,12 @@ def init_db() -> None:
         db_session.rollback()
         db_session.remove()
         return
+    try:
+        from database.agent_start_db import bring_forward
+
+        bring_forward(engine)
+    except Exception:
+        logger.exception("Agent DB: could not bring the store forward from its last release")
     try:
         settle_conversation_id_floor()
     except SQLAlchemyError:

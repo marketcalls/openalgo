@@ -24,6 +24,7 @@ import {
   stateOf,
   statusLine,
   undoneFields,
+  unplacedLine,
 } from './automations'
 
 describe('automations', () => {
@@ -219,5 +220,21 @@ describe('automations', () => {
     expect(alsoSentLine(options.send_to, options.send_places)).toBe(
       'Also sent to Telegram, Slack (direct message) and Discord (alert channel).'
     )
+  })
+
+  it('says that nothing is sent to a Slack or Discord whose place is not on record', () => {
+    const send_to: ReportChannel[] = ['telegram', 'slack', 'discord']
+    const options = { web_search: true, trading_enabled: false, send_to }
+
+    expect(
+      unplacedLine({ options: { ...options, send_places: { discord: 'webhook' } } })
+    ).toContain('Nothing is sent to Slack:')
+    expect(unplacedLine({ options })).toContain('Nothing is sent to Slack and Discord:')
+    expect(
+      unplacedLine({
+        options: { ...options, send_places: { slack: 'direct', discord: 'webhook' } },
+      })
+    ).toBeNull()
+    expect(unplacedLine({ options: { ...options, send_to: ['telegram'] } })).toBeNull()
   })
 })

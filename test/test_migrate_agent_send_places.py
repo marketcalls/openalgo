@@ -1,5 +1,5 @@
 """The upgrade records where a saved Also send to Slack or Discord goes: the alert channel it
-always went to, the direct message for a trader paired there, and nothing where it cannot tell."""
+always went to, whether or not the trader has paired that app since."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -33,6 +34,18 @@ def engine(tmp_path: Path) -> Iterator[Engine]:
     agent_db.Base.metadata.create_all(made)
     yield made
     made.dispose()
+
+
+def run_script(path: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(ROOT / "upgrade" / "migrate_agent_send_places.py")],
+        cwd=ROOT,
+        env={**os.environ, "DATABASE_URL": f"sqlite:///{path.as_posix()}"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
 
 
 def add_routine(engine: Engine, user: str, options: Any, undo: Any = None) -> int:
@@ -96,11 +109,10 @@ def test_a_second_run_changes_nothing_and_a_choice_already_made_is_kept(engine: 
     assert options_of(engine, row) == after
 
 
-def test_a_paired_trader_gets_the_direct_message_and_an_unpaired_one_is_left_to_choose(
-    engine: Engine,
-) -> None:
+def test_pairing_the_app_before_it_runs_moves_nothing_off_the_webhook(engine: Engine) -> None:
     with Session(engine) as session:
         session.add(agent_db.AgSetting(key="chat_app_slack", value="{}"))
+        session.add(agent_db.AgSecret(name="chat_app:discord:bot_token", ciphertext="x"))
         session.add(agent_db.AgChannel(user_id="rajan", kind="slack", external_id="U", chat_id="D"))
         session.commit()
     paired = add_routine(engine, "rajan", {"send_to": ["slack"]})
@@ -108,18 +120,68 @@ def test_a_paired_trader_gets_the_direct_message_and_an_unpaired_one_is_left_to_
 
     migration.apply(engine)
 
-    assert options_of(engine, paired)["send_places"] == {"slack": "direct"}
-    assert options_of(engine, unpaired)["send_places"] == {"discord": "webhook"}
+    assert options_of(engine, paired)["send_places"] == {"slack": "webhook"}
+    assert options_of(engine, unpaired)["send_places"] == {
+        "slack": "webhook",
+        "discord": "webhook",
+    }
 
 
-def test_a_token_left_behind_also_means_it_cannot_be_told(engine: Engine) -> None:
+def test_check_backs_and_watches_get_their_place_too(engine: Engine) -> None:
+    now = agent_db.utcnow()
     with Session(engine) as session:
-        session.add(agent_db.AgSecret(name="chat_app:discord:bot_token", ciphertext="x"))
+        chat = agent_db.AgConversation(user_id="rajan", title="t")
+        session.add(chat)
+        session.flush()
+        session.add(
+            agent_db.AgCheckBack(
+                user_id="rajan",
+                conversation_id=chat.id,
+                note="n",
+                due_at=now,
+                options={"send_to": ["slack"], "trading_enabled": False},
+            )
+        )
+        session.add(
+            agent_db.AgWatch(
+                user_id="rajan",
+                conversation_id=chat.id,
+                symbol="SBIN",
+                exchange="NSE",
+                condition="above",
+                level=1.0,
+                note="n",
+                expires_at=now + timedelta(days=1),
+                options={"send_to": ["discord", "telegram"]},
+            )
+        )
         session.commit()
-    row = add_routine(engine, "rajan", {"send_to": ["discord"]})
 
+    assert migration.apply(engine) == {"ag_check_back": 1, "ag_watch": 1}
+
+    with Session(engine) as session:
+        assert session.query(agent_db.AgCheckBack).one().options == {
+            "send_to": ["slack"],
+            "trading_enabled": False,
+            "send_places": {"slack": "webhook"},
+        }
+        assert session.query(agent_db.AgWatch).one().options == {
+            "send_to": ["discord", "telegram"],
+            "send_places": {"discord": "webhook"},
+        }
+
+
+def test_a_place_missing_after_the_first_run_is_reported_and_never_filled_in(
+    engine: Engine, tmp_path: Path
+) -> None:
     assert migration.apply(engine) == {}
-    assert options_of(engine, row) == {"send_to": ["discord"]}
+    row = add_routine(engine, "rajan", {"send_to": ["slack"]})
+
+    result = run_script(tmp_path / "old.db")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert options_of(engine, row) == {"send_to": ["slack"]}
+    assert f"nothing is sent there: routine {row}." in result.stdout
 
 
 def test_a_dry_run_changes_nothing(engine: Engine) -> None:
@@ -133,17 +195,8 @@ def test_it_runs_as_a_script_on_a_database_without_the_agent_s_tables(tmp_path: 
     path = tmp_path / "older.db"
     with sqlite3.connect(path) as connection:
         connection.execute("CREATE TABLE auth (id INTEGER PRIMARY KEY, name TEXT)")
-    env = {**os.environ, "DATABASE_URL": f"sqlite:///{path.as_posix()}"}
 
-    result = subprocess.run(
-        [sys.executable, str(ROOT / "upgrade" / "migrate_agent_send_places.py")],
-        cwd=ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=False,
-    )
+    result = run_script(path)
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Nothing to change" in result.stdout
