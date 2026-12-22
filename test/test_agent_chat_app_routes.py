@@ -416,6 +416,28 @@ class TestReports:
         assert said == report_delivery.NOT_SET_UP.format(label="Slack")
         assert apps.platform.calls == []
 
+    @pytest.mark.parametrize(
+        ("kind", "tokens"), [("slack", SLACK_TOKENS), ("discord", DISCORD_TOKENS)]
+    )
+    def test_a_paired_app_is_a_place_to_send_reports_without_a_webhook(
+        self,
+        apps: types.SimpleNamespace,
+        monkeypatch: pytest.MonkeyPatch,
+        kind: str,
+        tokens: dict[str, str],
+    ) -> None:
+        no_webhook = types.SimpleNamespace(
+            label=kind.title(), status=lambda: types.SimpleNamespace(configured=False)
+        )
+        monkeypatch.setattr(report_delivery, "_channel", lambda _name: no_webhook)
+        self.paired(apps, kind, tokens)
+
+        assert report_delivery.channels_set_up(USER) == [kind]
+        assert report_delivery.checked([kind], user_id=USER) == [kind]
+        assert report_delivery.channels_set_up("someone-else") == []
+        with pytest.raises(report_delivery.SendToRefused, match="is not set up"):
+            report_delivery.checked([kind], user_id="someone-else")
+
     def test_slack_and_discord_are_offered_as_chat_apps(self) -> None:
         assert {"slack", "discord"} <= set(report_delivery.CHAT_APPS)
 

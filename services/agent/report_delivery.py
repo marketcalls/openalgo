@@ -115,12 +115,20 @@ def set_up(name: str) -> bool:
         return False
 
 
-def channels_set_up() -> list[str]:
-    """The channels a routine may send to now, in the Alerts page's order."""
-    return [name for name in CHANNELS if set_up(name)]
+def ready_for(name: str, user_id: str) -> bool:
+    """Whether the trader ``user_id`` may send to a channel: set up, or their
+    paired Slack or Discord direct message."""
+    if user_id and _paired_chat(name, user_id) is not None:
+        return True
+    return set_up(name)
 
 
-def checked(raw: Any, stored: Sequence[str] = ()) -> list[str]:
+def channels_set_up(user_id: str = "") -> list[str]:
+    """The channels a routine of ``user_id`` may send to now, in the Alerts page's order."""
+    return [name for name in CHANNELS if ready_for(name, user_id)]
+
+
+def checked(raw: Any, stored: Sequence[str] = (), user_id: str = "") -> list[str]:
     """``raw`` as a routine's ``send_to``: known channels, each once, in a fixed order.
 
     A channel the routine already sends to may stay when it stops being set up,
@@ -140,7 +148,7 @@ def checked(raw: Any, stored: Sequence[str] = ()) -> list[str]:
             f"Unknown channel: {', '.join(unknown)}. Choose from {', '.join(CHANNELS)}."
         )
     chosen = [name for name in CHANNELS if name in raw]
-    missing = [name for name in chosen if name not in stored and not set_up(name)]
+    missing = [name for name in chosen if name not in stored and not ready_for(name, user_id)]
     if missing:
         labels = ", ".join(_label(name) for name in missing)
         raise SendToRefused(f"{labels} is not set up. Set it up first, then choose it here.")

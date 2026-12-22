@@ -4692,7 +4692,7 @@ def routine_channels():
     """The channels set up now, which a routine's "Also send to" may choose."""
     if not _current_user():
         return _error("Not authenticated", 401)
-    return _ok({"data": report_delivery.channels_set_up()})
+    return _ok({"data": report_delivery.channels_set_up(_current_user())})
 
 
 @agent_bp.route("/api/bots/<bot_ref>/routines", methods=["POST"])
@@ -4713,7 +4713,7 @@ def create_bot_routine(bot_ref: str):
     if error:
         return error
     try:
-        values = routines.checked(_routine_body(), creating=True)
+        values = routines.checked(_routine_body(), creating=True, user_id=username)
         routines.check_report_chat(values.get("options") or {}, username, bot_id, {})
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
@@ -4745,7 +4745,7 @@ def change_routine(routine_id: int):
     if stored is None:
         return _error(agent_db.ROUTINE_NOT_FOUND, 404)
     try:
-        values = routines.checked(_routine_body(), creating=False, stored=stored)
+        values = routines.checked(_routine_body(), creating=False, stored=stored, user_id=username)
         routines.check_report_chat(
             values.get("options") or {},
             username,
@@ -4956,7 +4956,7 @@ def _change_send_to(
         )
     try:
         chosen = report_delivery.checked(
-            body.get("send_to"), agent_db.send_to_stored(model, row_id, username)
+            body.get("send_to"), agent_db.send_to_stored(model, row_id, username), username
         )
     except report_delivery.SendToRefused as refusal:
         return _error(str(refusal), 400, {"kind": "input"})

@@ -560,6 +560,34 @@ class TestTheMessenger:
 
         assert platform.calls == []
 
+    def test_a_rate_limited_send_waits_as_told_and_goes_once_more(
+        self, platform: Platform, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        waited: list[float] = []
+        monkeypatch.setattr(discord_chat.time, "sleep", waited.append)
+        platform.rate_limited = 1
+
+        assert discord_chat.DiscordMessenger(DM).post("hello")
+
+        assert waited == [0.25]
+        assert [call.body["content"] for call in platform.made("/messages")] == ["hello"] * 2
+
+    def test_a_disconnect_while_waiting_out_a_rate_limit_sends_nothing_more(
+        self, platform: Platform, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        connected = {"now": True}
+
+        def disconnect_meanwhile(_seconds: float) -> None:
+            connected["now"] = False
+
+        monkeypatch.setattr(discord_chat, "_connection_active", lambda: connected["now"])
+        monkeypatch.setattr(discord_chat.time, "sleep", disconnect_meanwhile)
+        platform.rate_limited = 1
+
+        assert not discord_chat.DiscordMessenger(DM).post("hello")
+
+        assert len(platform.made("/messages")) == 1
+
     def test_the_bot_token_goes_only_in_the_header(self, platform: Platform) -> None:
         discord_chat.DiscordMessenger(DM).say("hello")
 

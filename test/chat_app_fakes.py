@@ -40,6 +40,7 @@ class Platform:
 
     calls: list[Call] = field(default_factory=list)
     refuse: set[str] = field(default_factory=set)
+    rate_limited: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     def add(self, call: Call) -> None:
@@ -104,6 +105,11 @@ def discord(platform: Platform) -> httpx.Client:
         path = call.path
         if any(path.endswith(ending) for ending in platform.refuse):
             return httpx.Response(401, json={"message": "401: Unauthorized", "code": 0})
+        if platform.rate_limited:
+            platform.rate_limited -= 1
+            return httpx.Response(
+                429, json={"message": "You are being rate limited.", "retry_after": 0.25}
+            )
         if path.endswith("/users/@me"):
             return httpx.Response(200, json={"id": "900", "username": "openalgo", "bot": True})
         if path.endswith("/applications/@me"):

@@ -208,7 +208,7 @@ class WatchToolkit(OpenAlgoToolkit):
             report_delivery.SendToRefused: A channel that is unknown or not set up.
         """
         if raw is not None:
-            return report_delivery.checked(raw)
+            return report_delivery.checked(raw, user_id=self.user_id)
         return report_delivery.apps_paired(self.user_id, chat, of_bot=True, bot_id=self.bot_id)
 
     def _options(self, send_to: list[str]) -> dict:
@@ -225,7 +225,7 @@ class WatchToolkit(OpenAlgoToolkit):
             )
         stored = agent_db.send_to_stored(agent_db.AgWatch, number, self.user_id)
         try:
-            chosen = report_delivery.checked(send_to, stored)
+            chosen = report_delivery.checked(send_to, stored, self.user_id)
         except report_delivery.SendToRefused as refusal:
             return self._reply(f"Not changed. {refusal}")
         done, error = agent_db.change_send_to(agent_db.AgWatch, number, chat, self.user_id, chosen)

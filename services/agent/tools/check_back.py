@@ -71,7 +71,7 @@ class CheckBackToolkit(OpenAlgoToolkit):
             also = (
                 report_delivery.apps_paired(self.user_id, self.conversation_id)
                 if send_to is None
-                else report_delivery.checked(send_to)
+                else report_delivery.checked(send_to, user_id=self.user_id)
             )
         except (check_backs.CheckBackRefusal, report_delivery.SendToRefused) as refusal:
             return self._reply(f"Not set. {refusal}")
@@ -102,7 +102,7 @@ class CheckBackToolkit(OpenAlgoToolkit):
             )
         stored = agent_db.send_to_stored(agent_db.AgCheckBack, number, self.user_id)
         try:
-            chosen = report_delivery.checked(send_to, stored)
+            chosen = report_delivery.checked(send_to, stored, self.user_id)
         except report_delivery.SendToRefused as refusal:
             return self._reply(f"Not changed. {refusal}")
         done, error = agent_db.change_send_to(

@@ -163,6 +163,9 @@ class DiscordMessenger:
             response = self._client.post(url, headers=_headers(self._token), **request)
             if response.status_code == 429:
                 time.sleep(min(_retry_after(response), RETRY_AFTER_MAX_S))
+                if not _connection_active():
+                    logger.warning("Discord was disconnected, so an agent's %s was not sent", what)
+                    return None
                 response = self._client.post(url, headers=_headers(self._token), **request)
         except (httpx.HTTPError, OSError) as exc:
             logger.warning("Discord %s failed: %s", what, type(exc).__name__)

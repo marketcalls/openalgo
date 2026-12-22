@@ -204,7 +204,7 @@ REPORT_TO = ("main", "results")
 DELIVERY_OPTIONS = ("send_to", "report_to")
 
 
-def _reporting(raw: Any, stored: Mapping[str, Any]) -> dict[str, Any]:
+def _reporting(raw: Any, stored: Mapping[str, Any], user_id: str) -> dict[str, Any]:
     """Where a routine's results go: ``send_to`` channels and the chat it ``report_to``.
 
     A field left out keeps its stored value. ``report_to`` is ``main``,
@@ -214,7 +214,7 @@ def _reporting(raw: Any, stored: Mapping[str, Any]) -> dict[str, Any]:
     options = raw if isinstance(raw, Mapping) else {}
     kept = [str(name) for name in stored.get("send_to") or ()]
     try:
-        send_to = report_delivery.checked(options.get("send_to", kept), kept)
+        send_to = report_delivery.checked(options.get("send_to", kept), kept, user_id)
     except report_delivery.SendToRefused as refusal:
         raise RoutineRefusal(str(refusal)) from None
     report_to = options.get("report_to", stored.get("report_to", "main"))
@@ -319,6 +319,7 @@ def checked(
     stored: Mapping[str, Any] | None = None,
     now_utc: datetime | None = None,
     typed: str | None = None,
+    user_id: str = "",
 ) -> dict[str, Any]:
     """The fields of ``values`` a routine stores, checked; creating needs them all.
 
@@ -332,6 +333,8 @@ def checked(
         typed: What the trader typed in the chat that asks for it, which the
             address of a page it watches must be in; None from the page,
             where the trader typed the address itself.
+        user_id: The trader, whose paired Slack or Discord may be chosen in
+            ``send_to`` without a webhook.
 
     Raises:
         RoutineRefusal: A field is missing or out of range, a one-time
@@ -359,7 +362,7 @@ def checked(
             asked = routine_kinds.options_asked(kind, values.get("options"))
             found["options"] = {
                 **_options(asked, trigger, kind),
-                **_reporting(values.get("options"), (stored or {}).get("options") or {}),
+                **_reporting(values.get("options"), (stored or {}).get("options") or {}, user_id),
             }
         found.update(routine_kinds.approval(values, found, None if creating else stored))
     except routine_kinds.KindRefusal as refusal:
