@@ -793,8 +793,44 @@ class TestViewsInAReport:
                 'Card("Ratios", [KeyValues([KeyValue("P/E", 24.5), KeyValue("ROE", 18)])])',
                 "**Ratios**\n\n| Label | Value |\n|---|---|\n| P/E | 24.5 |\n| ROE | 18 |",
             ),
+            (
+                'Card("Plan", [Goal("Revenue", 52, 60)])',
+                "**Plan**\n\n| Label | Value | Target |\n|---|---|---|\n| Revenue | 52 | 60 |",
+            ),
+            (
+                'Card("Employees", [Stat(601546, "number", 590000, "up", "FY26")])',
+                "**Employees**\n\n| Label | Value |\n|---|---|\n| FY26 | 6,01,546 |",
+            ),
+            (
+                'Card("Margin", [Heatmap(["TCS", "INFY"], ["Q1", "Q2"], [[24, 25], [21]])])',
+                "**Margin**\n\n| Label | Q1 | Q2 |\n|---|---|---|\n| TCS | 24 | 25 |\n"
+                "| INFY | 21 | - |",
+            ),
+            (
+                'Card("Banks", [Scatter(["SBI"], [17], [1.4], "ROE", "Price-to-book")])',
+                "**Banks**\n\n| Label | ROE | Price-to-book |\n|---|---|---|\n| SBI | 17 | 1.4 |",
+            ),
+            (
+                'Card("Exports", [GeoMap("world", ["India"], [5])])',
+                "**Exports**\n\n| Label | Value |\n|---|---|\n| India | 5 |",
+            ),
+            (
+                'Card("Plants", [PointMap("world", ["Pune"], [18.5], [73.8], [7])])',
+                "**Plants**\n\n| Label | Value |\n|---|---|\n| Pune | 7 |",
+            ),
+            (
+                'Card("Margin", [Dumbbell(["TCS"], [24], [25], null, "FY25", "FY26")])',
+                "**Margin**\n\n| Label | FY25 | FY26 |\n|---|---|---|\n| TCS | 24 | 25 |",
+            ),
+            (
+                'Card("Money", [Flow(["Sales"], ["Costs"], [5])])',
+                "**Money**\n\n| From | To | Value |\n|---|---|---|\n| Sales | Costs | 5 |",
+            ),
         ],
-        ids=["leaderboard", "table", "time-series", "key-values"],
+        ids=[
+            *("leaderboard", "table", "time-series", "key-values", "goal", "stat", "heatmap"),
+            *("scatter", "geo-map", "point-map", "dumbbell", "flow"),
+        ],
     )
     def test_a_typed_dashboard_sends_each_card_s_figures(self, card: str, table: str) -> None:
         markup = f'root = Dashboard([lead])\nlead = Section("", [Row([c])])\nc = {card}'
@@ -823,16 +859,33 @@ class TestViewsInAReport:
             'lead = Section("", [Row([c])])\nc = Card("P&L", [Leaderboard('
             "q.positions.symbol, q.positions.pnl)])",
             'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
-            'c = Card("Flow", [Flow(["A"], ["B"], [5])])',
+            'c = Card("Odd", [Heatmap(["A"], ["Q1"], [[1, 2]])])',
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            'c = Card("Odd", [Dumbbell(["A", "B"], [1, 2], [3])])',
             'root = Dashboard([lead])\nlead = Section("", [Row([c])])\nc = Card("x", rows)\n'
             "rows = more\nmore = rows",
             'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
             'c = Card("Odd", [Table([Column("A", [1, 2]), Column("B", [1])])])',
         ],
-        ids=["query", "unread-chart", "cycle", "ragged-table"],
+        ids=["query", "ragged-grid", "ragged-lists", "cycle", "ragged-table"],
     )
     def test_a_dashboard_figure_it_cannot_read_is_skipped_safely(self, markup: str) -> None:
         assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
+
+    def test_a_card_s_title_heads_its_own_table_and_no_later_one(self) -> None:
+        markup = (
+            'root = Dashboard([a, b])\na = Section("", [Row([Card("Ratios", ['
+            'Leaderboard(["A"], [1]), Leaderboard(["B"], [2])])])])\n'
+            'b = Section("", [Row([Card("Untabled", [t])]), Kpis([Kpi("Margin", 3)])])\n'
+            't = Table([Column("Symbol", q.positions.symbol)])\n'
+            'q = Query("positions", {}, {positions: []})'
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text.count("**Ratios**") == 1
+        assert "Untabled" not in sent_text
+        assert "| Margin | 3 |" in sent_text
 
     @pytest.mark.timeout(10)
     def test_a_row_list_named_in_a_cycle_is_not_sent(self) -> None:

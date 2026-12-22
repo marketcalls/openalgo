@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from services.agent import openui_lang
+from services.agent import openui_lang, written_figures
 from services.agent.data_shapes import VIEW_KIND, table_spec
 from services.agent.data_table import (
     IST,
@@ -303,6 +303,24 @@ def _book(depth: Any, title: str) -> str:
 _LABELLED_VALUES = frozenset(
     {"Donut", "SegmentedBar", "Leaderboard", "Treemap", "Funnel", "Waterfall", "Split"}
 )
+#: Dashboard components drawn from lists that go together: where the labels are,
+#: then each list's position with its header.
+_LISTED: dict[str, tuple[int, tuple[tuple[int, str], ...]]] = {
+    "GeoMap": (1, ((2, "Value"),)),
+    "PointMap": (1, ((4, "Value"),)),
+    "Scatter": (0, ((1, "X"), (2, "Y"))),
+    "Dumbbell": (0, ((1, "Before"), (2, "After"))),
+    "Intervals": (0, ((1, "Estimate"), (2, "Low"), (3, "High"))),
+    "Distribution": (
+        0,
+        ((1, "Min"), (2, "Lower quartile"), (3, "Median"), (4, "Upper quartile"), (5, "Max")),
+    ),
+    "Flow": (0, ((1, "To"), (2, "Value"))),
+}
+#: Where a component of :data:`_LISTED` names its own lists, in the same order.
+_LISTED_NAMES = {"Scatter": (3, 4), "Dumbbell": (4, 5), "PointMap": (9,)}
+#: Dashboard components drawn from row labels, column labels and a list per row.
+_GRIDS = frozenset({"Heatmap", "Cohorts", "StatusTimeline"})
 #: Dashboard components drawn from labels and a list of Series.
 _LABELLED_SERIES = frozenset({"TimeSeries", "Bars", "SmallMultiples"})
 #: Dashboard components drawn from a list of label and value parts.
@@ -317,7 +335,7 @@ def _typed_view(markup: str, pages: Sequence[Any]) -> str:
         return ""
     view = _Typed(program)
     entry = program.statements[program.entry].value
-    if isinstance(entry, openui_lang.Call) and entry.name == "Dashboard":
+    if _names_dashboard(program, entry):
         view.read_dashboard()
     else:
         view.read_view()
@@ -329,6 +347,11 @@ def _typed_view(markup: str, pages: Sequence[Any]) -> str:
         [_one(table, each, str(table.get("heading") or "")) for table in view.tables],
         [_provenance(pages)],
     )
+
+
+def _names_dashboard(program: openui_lang.Program, entry: openui_lang.Node) -> bool:
+    root = written_figures.resolved(program, entry)
+    return isinstance(root, openui_lang.Call) and root.name == "Dashboard"
 
 
 @dataclass
@@ -382,6 +405,15 @@ class _Typed:
             names = [self.text(part.args[0]) or "Series" for part in parts]
             values = [self._scalars(part.args[1]) for part in parts]
             return _zipped([labels, *values]), ["Label", *names]
+        if call.name in _LISTED:
+            return self._listed(call)
+        if call.name in _GRIDS and len(call.args) >= 3:
+            return self._grid(call)
+        if call.name == "Goal" and len(call.args) >= 3:
+            return [[self._cell(arg) for arg in call.args[:3]]], ["Label", "Value", "Target"]
+        if call.name == "Stat" and call.args:
+            label = self.text(call.args[4]) if len(call.args) > 4 else ""
+            return [[label or "Total", self._cell(call.args[0])]], _LABEL_VALUE
         if call.name in _LABELLED_PARTS and call.args:
             parts = self._parts(call.args[0], _LABELLED_PARTS[call.name])
             labels = [self._cell(part.args[0]) for part in parts]
@@ -392,6 +424,35 @@ class _Typed:
             headers = [self.text(part.args[0]) for part in parts]
             return _zipped([self._scalars(part.args[1]) for part in parts]), headers
         return [], []
+
+    def _listed(self, call: openui_lang.Call) -> tuple[list[list[Any]], list[str]]:
+        labels_at, lists = _LISTED[call.name]
+        if len(call.args) <= max(at for at, _header in lists):
+            return [], []
+        headers = [header for _at, header in lists]
+        for position, at in enumerate(_LISTED_NAMES.get(call.name, ())):
+            if at < len(call.args):
+                headers[position] = self.text(call.args[at]) or headers[position]
+        columns = [self._scalars(call.args[at]) for at, _header in lists]
+        first = "From" if call.name == "Flow" else "Label"
+        return _zipped([self._scalars(call.args[labels_at]), *columns]), [first, *headers]
+
+    def _grid(self, call: openui_lang.Call) -> tuple[list[list[Any]], list[str]]:
+        """A grid as rows; a row shorter than the columns, as a cohort's is, ends in blanks."""
+        labels, headers = self._scalars(call.args[0]), self._scalars(call.args[1])
+        cells = self.literal(call.args[2])
+        if (
+            not isinstance(cells, list)
+            or len(cells) != len(labels)
+            or not all(isinstance(row, list) and len(row) <= len(headers) for row in cells)
+            or not all(_scalar(cell) for row in cells for cell in row)
+        ):
+            raise openui_lang.NotConstant("grid")
+        rows = [
+            [label, *row, *[None] * (len(headers) - len(row))]
+            for label, row in zip(labels, cells, strict=True)
+        ]
+        return rows, ["Label", *(str(header) for header in headers)]
 
     def _scalars(self, node: openui_lang.Node) -> list[Any]:
         values = self.literal(node)

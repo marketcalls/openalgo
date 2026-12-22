@@ -19,7 +19,6 @@ import {
 } from '@openuidev/react-lang'
 import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useId, useMemo, useSyncExternalStore } from 'react'
-import { buildDashboardLibrary } from '@/lib/agent/dashboardViews'
 import { buildAgentLibrary, type ViewRenderers } from '@/lib/agent/openuiViews'
 import {
   passingFailure,
@@ -31,6 +30,7 @@ import {
 import { useViewScope, useViewShown } from '@/lib/agent/viewScope'
 import { MARKET_SCOPE_STYLE, viewTokens } from '@/lib/agent/viewTokens'
 import { OPEN_WEB_PAGE, type WebPage, webPage } from '@/lib/agent/webSources'
+import { programReader, type ViewProgram, writesFigures } from '@/lib/agent/writtenFigures'
 import { returnTone } from '@/lib/trading/returnTone'
 import { AgentChart } from './AgentChart'
 import { CandleViz } from './CandleViz'
@@ -57,78 +57,6 @@ function nodes(value: unknown): NodeLike[] {
 // ---------------------------------------------------------------------------
 // Sources
 // ---------------------------------------------------------------------------
-
-/**
- * Props that hold figures: a Chart's or a Sparkline's data, a Table's rows, a
- * Sparkline's reference, and the dashboard library's values, previous values,
- * targets, coordinates and ranges.
- */
-const ROW_PROPS = new Set([
-  'data',
-  'rows',
-  'reference',
-  'value',
-  'values',
-  'previous',
-  'target',
-  'xs',
-  'ys',
-  'sizes',
-  'before',
-  'after',
-  'estimates',
-  'lows',
-  'highs',
-  'mins',
-  'q1s',
-  'medians',
-  'q3s',
-  'maxes',
-  'lats',
-  'lons',
-])
-/** A figure in text: three digits or more, a decimal, digits grouped with commas, or a percentage. */
-const FIGURE = /\d{3,}|\d\.\d|\d,\d|\d\s*%/
-const STRINGS = /"(?:[^"\\]|\\.)*"/g
-/** Dates and times, which are not figures: 2026-12-11, 11 Dec 2026, Dec 11, 2026, Dec 2026, 09:15. */
-const DATES =
-  /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}\b|\b[A-Z][a-z]{2,8}\s+\d{1,2},?\s+\d{4}\b|\b[A-Z][a-z]{2,8}\s+\d{4}\b|\b\d{1,2}:\d{2}\b/g
-
-/** A contract's trading symbol, e.g. NIFTY30DEC2624000CE or CRUDEOIL19JAN26FUT: a name, not a figure. */
-const CONTRACTS = /\b[A-Z][A-Z0-9&-]*\d{2}[A-Z]{3}\d{2}[0-9.]*(?:CE|PE|FUT)\b/g
-
-function figureIn(literal: string): boolean {
-  return FIGURE.test(literal.replace(DATES, '').replace(CONTRACTS, ''))
-}
-
-/** A number literal in markup, not a digit inside a name such as `h0`. */
-const NUMBER_LITERAL = /(?<![\w$.])\d/
-
-function writtenFigure(name: string, text: string, read: boolean): boolean {
-  if ((text.match(STRINGS) ?? []).some(figureIn)) return true
-  return !read && ROW_PROPS.has(name) && NUMBER_LITERAL.test(text.replace(STRINGS, ''))
-}
-
-/**
- * Whether a figure in the view was written into the markup rather than read.
- *
- * A figure written as text counts wherever it is, beside a read or not: in a
- * Table's rows, a Text, a ListItem's title or description, a Badge. A bare
- * number counts in a prop that holds figures and reads nothing.
- *
- * @param sources - What `useDataSources` reports.
- */
-export function hasTypedNumbers(sources: DataSources | null): boolean {
-  if (!sources) return false
-  for (const component of Object.values(sources.components)) {
-    for (const [name, prop] of Object.entries(component.props)) {
-      const read = prop.queries.length > 0 || prop.state.length > 0
-      const written = [prop.expr, ...prop.via.map((step) => sources.formulas[step] ?? '')]
-      if (written.some((text) => writtenFigure(name, text, read))) return true
-    }
-  }
-  return false
-}
 
 /** The Queries whose answers some drawn prop shows. */
 export function drawnQueries(sources: DataSources | null): string[] {
@@ -261,8 +189,12 @@ function RetryReads({ queries }: { queries: string[] }) {
   )
 }
 
-/** Where the view's numbers came from, and any read that failed, with a retry, under the view. */
-export function ViewSources() {
+/**
+ * Where the view's numbers came from, and any read that failed, with a retry, under the view.
+ *
+ * @param program - The program the view draws, whose written figures are labelled.
+ */
+export function ViewSources({ program }: { program: ViewProgram }) {
   const scope = useViewScope()
   const sources = useDataSources()
   useSyncExternalStore(scope.sources.subscribe, scope.sources.snapshot, scope.sources.snapshot)
@@ -289,7 +221,7 @@ export function ViewSources() {
     return Boolean(entry?.problem) && passingFailure(entry?.state)
   })
   const pages = scope.sources.webPages()
-  const typed = hasTypedNumbers(sources) ? typedLabel(pages) : ''
+  const typed = sources && writesFigures(program, sources.state) ? typedLabel(pages) : ''
   const undrawn = scope.sources.partUndrawn()
   if (labels.length === 0 && !typed && pages.length === 0 && !undrawn) return null
   return (
@@ -690,7 +622,7 @@ const WebSources: ComponentRenderer<{ pages?: unknown }> = ({ props }) => {
 }
 
 /** The renderers of the market components, `WebSources`, `Sparkline` and `Chart`. */
-const VIEW_RENDERERS: ViewRenderers = {
+export const VIEW_RENDERERS: ViewRenderers = {
   Candlestick,
   Payoff,
   LiveQuote,
@@ -705,5 +637,5 @@ const VIEW_RENDERERS: ViewRenderers = {
 /** The library views rooted at `Col` are drawn with in the browser. */
 export const agentViewLibrary = buildAgentLibrary(VIEW_RENDERERS)
 
-/** The library views rooted at `Dashboard` are drawn with in the browser. */
-export const dashboardViewLibrary = buildDashboardLibrary(VIEW_RENDERERS)
+/** Reads a program rooted at `Col` for its written figures. */
+export const readAgentView = programReader(agentViewLibrary)

@@ -18,14 +18,16 @@ import { cardHead, chartMarkup, tableMarkup } from '@/lib/agent/dataViewParts'
 import { useThemeStore } from '@/stores/themeStore'
 import { CHART_CASES, type ParityCase } from './cases'
 import { DASHBOARD_CASES, type DashboardCase } from './dashboardCases'
-import { VIEW_DASHBOARD_CASES, type ViewDashboardCase } from './viewDashboardCases'
+import { ROW_CHART_CASES, VIEW_DASHBOARD_CASES, type ViewDashboardCase } from './viewDashboardCases'
 
 type Mode = 'light' | 'dark' | 'analyzer'
 
 const params = new URLSearchParams(window.location.search)
 const mode = (params.get('mode') ?? 'light') as Mode
 const only = params.get('case')
-const set = params.get('set') === 'dashboard' || params.get('set') === 'views' ? params.get('set') : 'chart'
+const SETS = ['dashboard', 'views', 'narrow']
+const set = SETS.includes(params.get('set') ?? '') ? params.get('set') : 'chart'
+const width = Number(params.get('width') ?? 336)
 const dark = mode !== 'light'
 
 document.documentElement.classList.remove('dark', 'analyzer')
@@ -125,6 +127,15 @@ function ViewDashboardPair({ item }: { item: ViewDashboardCase }) {
   )
 }
 
+/** One view as a message of the given width draws it, beside no reference. */
+function Narrow({ item }: { item: ViewDashboardCase }) {
+  return (
+    <section data-case={item.name} className="bg-card text-card-foreground" style={{ width }}>
+      <OpenUiViz markup={item.markup} className="my-0" />
+    </section>
+  )
+}
+
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 const cases = CHART_CASES.filter((item) => !only || item.name === only)
 const dashboards = DASHBOARD_CASES.filter((item) => !only || item.name === only)
@@ -140,6 +151,21 @@ if (root) {
           {set === 'dashboard'
             ? dashboards.map((item) => <DashboardPair key={item.name} item={item} />)
             : null}
+          {set === 'narrow' ? (
+            <>
+              {[...ROW_CHART_CASES, VIEW_DASHBOARD_CASES[0]].map((item) => (
+                <Narrow key={item.name} item={item} />
+              ))}
+              <section data-case="data-card" style={{ width }}>
+                <DataViewCard
+                  spec={DASHBOARD_CASES[0].frame}
+                  title={DASHBOARD_CASES[0].title}
+                  source="Data: r1-pos"
+                  className="my-0"
+                />
+              </section>
+            </>
+          ) : null}
           {set === 'views'
             ? views.map((item) => <ViewDashboardPair key={item.name} item={item} />)
             : null}

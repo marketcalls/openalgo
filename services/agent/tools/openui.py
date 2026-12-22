@@ -57,13 +57,15 @@ What this file refuses, so the model can fix it in one retry
   signature, and the words it takes.
 
 * **A dashboard that breaks the chooser the trader agreed to.** In a view
-  rooted at ``Dashboard``: a Column, Series, Kpi, KeyValue, Goal, Stat or Card
-  named for a price, a candle, volume, open interest, a Greek or P&L that holds
-  written numbers (those come from a Query); a TimeSeries of more than
+  rooted at ``Dashboard``: a part whose label, title, subtitle, axis or row
+  names a price, a candle, volume, open interest, a Greek or P&L and that holds
+  written numbers, or a figure held in a ``$variable``
+  (:mod:`services.agent.written_figures`); a TimeSeries of more than
   :data:`MAX_TIME_SERIES` series (SmallMultiples draws them); parts of a whole
   drawn as a line (a Donut, or stacked ``"percent"`` over time); a
   ``WebSources`` anywhere but among the Dashboard's own parts, where it is
-  drawn; and a Column of kind ``"link"``.
+  drawn; a PointMap of a value below zero, which has no size to draw; and a
+  Column of kind ``"link"``.
 
 * **A program nested deeper than the reader follows**
   (:data:`services.agent.openui_lang.MAX_DEPTH`).
@@ -83,7 +85,7 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TypeGuard
 
-from services.agent import openui_lang, views, web_sources
+from services.agent import openui_lang, views, web_sources, written_figures
 from services.agent.frames import Ui
 from services.agent.prompts import UI_GUIDE_TOOL, wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument, strip_code_fence
@@ -265,7 +267,7 @@ def _parse(text: str, known: dict[str, Any]) -> openui_lang.Program:
 
 def _entry_component(program: openui_lang.Program) -> str | None:
     entry = program.statements.get(program.entry) if program.entry else None
-    value = entry.value if entry is not None else None
+    value = written_figures.resolved(program, entry.value) if entry is not None else None
     return value.name if isinstance(value, openui_lang.Call) and not value.at else None
 
 
@@ -430,7 +432,8 @@ def _check_arguments(program: openui_lang.Program, signatures: dict[str, Any]) -
                 f"Pass them in this order: {signature}.",
             )
         for position, parameter in enumerate(parameters):
-            arg = call.args[position] if position < len(call.args) else None
+            passed = call.args[position] if position < len(call.args) else None
+            arg = written_figures.resolved(program, passed) if passed is not None else None
             _check_argument(where, parameter, arg, signature)
 
 
@@ -531,47 +534,11 @@ def _check_queries(program: openui_lang.Program) -> None:
             )
 
 
-#: A label that names a figure only a read may supply: a price, a candle or a
-#: figure worked out from them, volume, open interest, a Greek or P&L. The plain
-#: words among them name that figure only when they are the whole label.
-_MARKET_FIGURE = re.compile(
-    r"\b(?:ltp|last (?:traded )?price|price(?!s? to\b)|prices(?! to\b)|ohlc|vwap|candles?"
-    r"|open interest|implied volatility|greeks?|p&l|pnl|p/l|mtm|52[- ]?week|gainers?|losers?"
-    r"|net change)\b"
-    r"|%\s*change|change\s*%"
-    r"|^\s*(?:(?:day'?s?|today'?s?|prev(?:ious)?|last|session|traded)\s+)?"
-    r"(?:open|high|low|close|volume|oi|delta|gamma|theta|vega|rho|iv)\s*(?:\([^)]*\))?\s*$",
-    re.IGNORECASE,
-)
-#: The parameters of a dashboard component that hold its figures, and those that name them.
-_FIGURE_PARAMETERS = frozenset(
-    {
-        "values",
-        "value",
-        "previous",
-        "target",
-        "xs",
-        "ys",
-        "sizes",
-        "before",
-        "after",
-        "estimates",
-        "lows",
-        "highs",
-        "mins",
-        "q1s",
-        "medians",
-        "q3s",
-        "maxes",
-    }
-)
-_LABEL_PARAMETERS = frozenset({"label", "name", "title"})
-#: Parts whose title names every figure inside them.
-_TITLED_PARTS = frozenset({"Card", "Section"})
-
-
 def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -> None:
     _check_dashboard_sources(program)
+    refused = written_figures.refusal(program, signatures)
+    if refused is not None:
+        _refuse(*refused)
     for _statement, call in program.calls():
         if call.at:
             continue
@@ -579,27 +546,29 @@ def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -
         if not isinstance(parameters, list):
             continue
         args = dict(zip((parameter["name"] for parameter in parameters), call.args, strict=False))
-        _check_market_figures(program, call, args, signatures)
-        if call.name == "Column" and _constant(args.get("kind")) == "link":
+        if call.name == "Column" and "link" in written_figures.texts(program, args.get("kind")):
             _refuse(
                 "its Column draws links, and a view opens no page",
                 'Use kind "text" and name the page in words, or cite it in WebSources.',
             )
         if call.name == "TimeSeries":
             _check_time_series(program, args)
+        if call.name == "PointMap":
+            _check_point_map(program, args)
 
 
 def _check_dashboard_sources(program: openui_lang.Program) -> None:
-    root = program.statements[program.entry].value if program.entry else None
+    entry = program.statements[program.entry].value if program.entry else None
+    root = written_figures.resolved(program, entry) if entry is not None else None
     listed = (
-        _resolved(program, root.args[0])
+        written_figures.resolved(program, root.args[0])
         if isinstance(root, openui_lang.Call) and root.args
         else None
     )
     drawn = {
         id(part)
         for item in (listed.items if isinstance(listed, openui_lang.Arr) else ())
-        if isinstance(part := _resolved(program, item), openui_lang.Call)
+        if isinstance(part := written_figures.resolved(program, item), openui_lang.Call)
     }
     for _statement, call in program.calls():
         if not call.at and call.name == WEB_SOURCES and id(call) not in drawn:
@@ -611,14 +580,6 @@ def _check_dashboard_sources(program: openui_lang.Program) -> None:
             )
 
 
-def _resolved(program: openui_lang.Program, node: openui_lang.Node) -> openui_lang.Node:
-    for _step in range(openui_lang.LITERAL_CHAIN):
-        if not isinstance(node, openui_lang.Ref) or node.name not in program.statements:
-            break
-        node = program.statements[node.name].value
-    return node
-
-
 def _literal(program: openui_lang.Program, node: openui_lang.Node | None) -> Any:
     if node is None:
         return None
@@ -628,81 +589,13 @@ def _literal(program: openui_lang.Program, node: openui_lang.Node | None) -> Any
         return None
 
 
-def _holds_numbers(value: Any) -> bool:
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, (int, float)):
-        return True
-    if isinstance(value, (list, tuple)):
-        return any(_holds_numbers(item) for item in value)
-    return False
-
-
-def _typed_figures(
-    program: openui_lang.Program, call: openui_lang.Call, signatures: dict[str, Any]
-) -> bool:
-    parameters = signatures.get(call.name)
-    if not isinstance(parameters, list):
-        return False
-    return any(
-        parameter["name"] in _FIGURE_PARAMETERS and _holds_numbers(_literal(program, arg))
-        for parameter, arg in zip(parameters, call.args, strict=False)
-    )
-
-
-def _parts_hold_typed_figures(
-    program: openui_lang.Program, call: openui_lang.Call, signatures: dict[str, Any]
-) -> bool:
-    seen: set[str] = set()
-    pending: list[openui_lang.Node] = list(call.args[1:])
-    while pending:
-        for node in openui_lang.walk(pending.pop()):
-            if isinstance(node, openui_lang.Call) and not node.at:
-                if node.name == "Query":
-                    continue
-                if _typed_figures(program, node, signatures):
-                    return True
-            elif isinstance(node, openui_lang.Ref) and node.name not in seen:
-                statement = program.statements.get(node.name)
-                if statement is not None and statement.kind == "value":
-                    seen.add(node.name)
-                    pending.append(statement.value)
-    return False
-
-
-def _check_market_figures(
-    program: openui_lang.Program,
-    call: openui_lang.Call,
-    args: dict[str, openui_lang.Node],
-    signatures: dict[str, Any],
-) -> None:
-    for parameter in _LABEL_PARAMETERS & args.keys():
-        label = _literal(program, args[parameter])
-        if not isinstance(label, str) or not _MARKET_FIGURE.search(label):
-            continue
-        typed = (
-            _parts_hold_typed_figures(program, call, signatures)
-            if call.name in _TITLED_PARTS
-            else _typed_figures(program, call, signatures)
-        )
-        if typed:
-            _refuse(
-                f"its {call.name} {label[:60]!r} holds typed figures, and a price, a candle or "
-                "anything worked out from them, volume, open interest, a Greek or P&L is "
-                "never typed",
-                'Read it with a Query and pass what it read, e.g. q = Query("multi_quotes", '
-                '{symbols: [...]}, {results: []}) and Column("LTP", q.results.ltp); or draw '
-                "it with a market component in a root = Col( view.",
-            )
-
-
 def _series_values(program: openui_lang.Program, node: openui_lang.Node | None) -> list[Any]:
-    listed = _resolved(program, node) if node is not None else None
+    listed = written_figures.resolved(program, node) if node is not None else None
     if not isinstance(listed, openui_lang.Arr):
         return []
     values = []
     for item in listed.items:
-        series = _resolved(program, item)
+        series = written_figures.resolved(program, item)
         if isinstance(series, openui_lang.Call) and series.name == "Series" and series.args[1:]:
             values.append(_literal(program, series.args[1]))
         else:
@@ -738,8 +631,17 @@ def _names_periods(labels: Any) -> bool:
     return any(isinstance(label, str) and _PERIOD.search(label) for label in labels)
 
 
+def _check_point_map(program: openui_lang.Program, args: dict[str, openui_lang.Node]) -> None:
+    values = [part.value for part in written_figures.held(program, args.get("values"))]
+    if any(isinstance(value, (int, float)) and value < 0 for value in values):
+        _refuse(
+            "its PointMap holds a value below zero, and a point's size cannot show one",
+            "Draw values that can be negative with GeoMap, or with Leaderboard(labels, values).",
+        )
+
+
 def _check_time_series(program: openui_lang.Program, args: dict[str, openui_lang.Node]) -> None:
-    listed = _resolved(program, args["series"]) if "series" in args else None
+    listed = written_figures.resolved(program, args["series"]) if "series" in args else None
     count = len(listed.items) if isinstance(listed, openui_lang.Arr) else 0
     if count > MAX_TIME_SERIES:
         _refuse(

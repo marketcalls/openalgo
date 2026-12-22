@@ -1,7 +1,7 @@
 import { expect, type Locator, test } from '@playwright/test'
 import { CHART_CASES } from './viz-parity/cases'
 import { DASHBOARD_CASES } from './viz-parity/dashboardCases'
-import { VIEW_DASHBOARD_CASES } from './viz-parity/viewDashboardCases'
+import { ROW_CHART_CASES, VIEW_DASHBOARD_CASES } from './viz-parity/viewDashboardCases'
 
 /**
  * A view's Chart against the OpenUI reference, in a browser.
@@ -244,3 +244,71 @@ for (const mode of ['light', 'dark'] as const) {
     }
   })
 }
+
+interface RowChart {
+  /** The narrowest track its points sit on. */
+  track: number
+  /** Axis numbers drawn over each other. */
+  overlaps: number
+  /** How far a row's value reaches past the row. */
+  spill: number
+}
+
+async function rowChartOf(view: Locator): Promise<RowChart> {
+  return view.evaluate((node) => {
+    const chart = node.querySelector('.openui-dashboard-rowchart')
+    if (!chart) throw new Error('no row chart')
+    const rows = [...chart.querySelectorAll('.openui-dashboard-hrow')]
+    const ticks = [...(chart.lastElementChild?.querySelectorAll('span') ?? [])]
+      .filter((tick) => tick.childElementCount === 0 && tick.textContent)
+      .map((tick) => tick.getBoundingClientRect())
+      .sort((a, b) => a.left - b.left)
+    const spillOf = (row: Element) => {
+      const value = row.lastElementChild
+      return value ? value.scrollWidth - value.clientWidth : 0
+    }
+    return {
+      track: Math.min(...rows.map((row) => row.children[1].getBoundingClientRect().width)),
+      overlaps: ticks.filter((tick, at) => at > 0 && tick.left < ticks[at - 1].right).length,
+      spill: Math.max(...rows.map(spillOf)),
+    }
+  })
+}
+
+for (const width of [720, 336, 300]) {
+  for (const mode of ['light', 'dark'] as const) {
+    test(`row charts are readable ${width}px wide in ${mode}`, async ({ page }) => {
+      await page.goto(`/e2e/viz-parity/index.html?set=narrow&mode=${mode}&width=${width}`)
+      for (const { name } of [...ROW_CHART_CASES, VIEW_DASHBOARD_CASES[0], { name: 'data-card' }]) {
+        const view = page.locator(`[data-case="${name}"]`)
+        await expect(view.locator('.openui-dashboard-card').first()).toBeVisible()
+        if (process.env.PARITY_SHOTS) {
+          await view.screenshot({ path: `${process.env.PARITY_SHOTS}/${name}-${width}-${mode}.png` })
+        }
+        const wider = await view.evaluate((node) => node.scrollWidth - node.clientWidth)
+        expect(wider, `${name} stays in its message`).toBeLessThanOrEqual(0)
+        if (!ROW_CHART_CASES.some((item) => item.name === name)) continue
+        const drawn = await rowChartOf(view)
+        expect.soft(drawn.track, `${name} track`).toBeGreaterThanOrEqual(130)
+        expect.soft(drawn.overlaps, `${name} axis numbers`).toBe(0)
+        expect.soft(drawn.spill, `${name} value`).toBeLessThanOrEqual(0)
+      }
+    })
+  }
+}
+
+test('a dashboard view and a data card are written in the font the app ships', async ({ page }) => {
+  await page.goto('/e2e/viz-parity/index.html?set=narrow&width=560')
+  const fontOf = (name: string, part: string) =>
+    page
+      .locator(`[data-case="${name}"] ${part}`)
+      .first()
+      .evaluate((node) => getComputedStyle(node).fontFamily)
+
+  for (const part of ['.openui-dashboard-card-title', '[data-view-sources]']) {
+    expect(await fontOf('dashboard-shareholding-donut', part), part).toMatch(/^"?Mona Sans/)
+  }
+  expect(await fontOf('dashboard-shareholding-donut', '.openui-dashboard-card-title')).toBe(
+    await fontOf('data-card', '.openui-dashboard-card-title')
+  )
+})

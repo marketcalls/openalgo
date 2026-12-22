@@ -16,7 +16,8 @@ import { library as intelligentLibrary } from '@openuidev/intelligent-ui-library
 import { generateSystemPrompt } from '@openuidev/react-lang'
 import { describe, expect, it } from 'vitest'
 import { AgentChart } from '@/components/agent/viz/AgentChart'
-import { agentViewLibrary, dashboardViewLibrary } from '@/components/agent/viz/viewComponents'
+import { dashboardViewLibrary } from '@/components/agent/viz/dashboardView'
+import { agentViewLibrary } from '@/components/agent/viz/viewComponents'
 import {
   AGENT_UI_COMPONENTS_PATH,
   AGENT_UI_CORE_PATH,

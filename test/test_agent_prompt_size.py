@@ -297,7 +297,7 @@ def test_the_view_core_is_in_every_engine_prompt(surface: str) -> None:
         assert prompts.tools_in_full(prompts.OPENUI_CORE, tool_prefix) in prompt
 
 
-#: The dashboard guide ``read_ui_guide`` answers for topic dashboard: the 46
+#: The dashboard guide ``read_ui_guide`` answers for topic dashboard: the 45
 #: dashboard components' signatures and chooser notes, read only before a
 #: dashboard is drawn.
 DASHBOARD_GUIDE_CEILING = 48_000

@@ -11,6 +11,28 @@ export interface ViewDashboardCase {
 
 const lead = (cards: string) => `root = Dashboard([lead])\nlead = Section("", [${cards}])`
 
+/** Charts drawn as rows with fixed columns, at a phone's width and in the /trading panel. */
+export const ROW_CHART_CASES: readonly ViewDashboardCase[] = [
+  {
+    name: 'dashboard-before-after',
+    markup: lead(
+      'Row([Card("Operating margin, FY25 and FY26", [Dumbbell(["Tata Consultancy", "Infosys", "HCLTech", "Wipro"], [24.6, 21.1, 18.3, 17.1], [25.2, 20.7, 17.9, 17.6], "percent", "FY25", "FY26")], "full")])'
+    ),
+  },
+  {
+    name: 'dashboard-intervals',
+    markup: lead(
+      'Row([Card("GDP growth forecasts", [Intervals(["RBI", "IMF", "World Bank"], [6.8, 6.6, 6.5], [6.4, 6.1, 5.9], [7.2, 7.1, 7.0], "percent", 6.5, "Last year")], "full")])'
+    ),
+  },
+  {
+    name: 'dashboard-distribution',
+    markup: lead(
+      'Row([Card("Salaries by role (Rs)", [Distribution(["Analyst", "Trader", "Developer"], [400000, 500000, 600000], [600000, 900000, 1000000], [800000, 1500000, 1600000], [1100000, 2400000, 2300000], [1800000, 4200000, 3900000], {type: "currency", currency: "INR"})], "full")])'
+    ),
+  },
+]
+
 export const VIEW_DASHBOARD_CASES: readonly ViewDashboardCase[] = [
   {
     name: 'dashboard-shareholding-donut',

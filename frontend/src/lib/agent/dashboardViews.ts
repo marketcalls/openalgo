@@ -114,9 +114,9 @@ export function dashboardLibraryRules(): string[] {
 
 /** OpenAlgo's rules for a dashboard view, added to the library's own. */
 export const DASHBOARD_UI_RULES: readonly string[] = [
-  'Never type a price, a candle or anything worked out from them (change, % change, 52-week high or low, VWAP), traded volume, open interest, a Greek, or an account figure (your P&L, funds, holdings, positions): read it with a Query, or draw it with a market component in a root = Col( view. A Column, Series, Kpi, KeyValue or Card named for one of them that holds written numbers is refused.',
+  'Never type a price, a candle or anything worked out from them (change, % change, 52-week high or low, VWAP), traded volume, open interest, a Greek, or an account figure (your P&L, funds, holdings, positions): read it with a Query, or draw it with a market component in a root = Col( view. A part whose label, title, subtitle, axis or row names one of them and that holds a written number is refused, a fallback such as q.quote.ltp || 0 too. A $variable holds what the trader picks, never a figure.',
   'Written figures are labelled "Numbers typed by the assistant" unless WebSources, last in Dashboard([...]), cites the page they came from; then the card names its site.',
-  'A TimeSeries holds at most 8 series: draw more of one measure as SmallMultiples. Part of a whole is never a line: Donut or SegmentedBar for one moment, a TimeSeries stacked "percent" for shares over time.',
+  'A TimeSeries holds at most 8 series: draw more of one measure as SmallMultiples. PointMap takes no value below zero: use GeoMap or Leaderboard. Part of a whole is never a line: Donut or SegmentedBar for one moment, a TimeSeries stacked "percent" for shares over time.',
   'Money is in rupees: write its format as {type: "currency", currency: "INR"}, or a number with a suffix such as {type: "number", suffix: " cr"} for crores.',
   'No URLs, links or images anywhere but the page addresses in WebSources: a Column never has kind "link".',
 ]
