@@ -3,10 +3,11 @@
  *
  * Security invariant: a number nobody read must never look as if it was, so
  * only a Query's answer counts as read. A literal, a `$variable`'s value, one
- * branch of a choice, a fallback beside a read and an argument a function
- * passes on are all written. A number that only decides, counts or scales (a
- * condition, a row index, the decimals of a format, a factor on a read) shows
- * nothing of its own and does not count.
+ * branch of a choice, a fallback beside a read, an argument a function passes
+ * on and a factor a read is worked on with are all written. A number that only
+ * decides (a condition, a row index, the decimals of a format) shows nothing of
+ * its own, and a power of ten or a half only moves the unit of a read or
+ * averages two, so neither counts.
  *
  * `services/agent/written_figures.py` answers the same question on the server,
  * and `test/fixtures/agent_views/typed_figures.json` holds both to the same
@@ -71,7 +72,17 @@ const FIGURE_PROPS = new Set([
   'lons',
 ])
 /** Text props where a lone number is a figure, however short: `Title("45%")`. */
-const SHOWN_TEXT = new Set(['text', 'title', 'description', 'subtitle', 'hint'])
+const SHOWN_TEXT = new Set([
+  'text',
+  'title',
+  'description',
+  'subtitle',
+  'hint',
+  'content',
+  'front',
+  'back',
+  'trigger',
+])
 /** Components whose `value` is what the trader picks. */
 const CONTROLS = new Set([
   'Checkbox',
@@ -112,20 +123,43 @@ const NUMBER_ONLY = new RegExp(
   `^[(+~<>\u2212-]*(?:(?:rs\\.?|inr|usd|[₹$])[\\s+\u2212-]*)?\\p{Nd}[\\p{Nd},.]*(?:\\s*(?:%|${UNIT}))?\\)*$`,
   'iu'
 )
-/** Dates and times, which are not figures: 2026-12-11, 11 Dec 2026, 30-DEC-26, Dec 11, 2026, 09:15. */
-const DATES =
-  /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[\s-]?(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:[\s,'-]*\d{2,4})?\b|\b[A-Z][a-z]{2,8}\s+\d{1,2},?\s+\d{4}\b|\b[A-Z][a-z]{2,8}\s+\d{4}\b|\b\d{1,2}:\d{2}\b/gi
+/** What stands after a number that is a period, a rank or a setting, not a figure. */
+const NOT_A_FIGURE_AFTER =
+  '(?:[\\p{Nd}:/]|[.,]\\p{Nd}|[\\s-]?(?:days?|weeks?|months?|years?|yrs?|min(?:ute)?s?|hours?|hrs?|st|nd|rd|th|of|[sew]ma|dma|ma|periods?|bars?|positions?|orders?|trades?)\\b)'
+/** A short number named as a market figure: `LTP 45`, `IV: 14`, `trading at 45`. */
+const NAMED_FIGURE = new RegExp(
+  '\\b(?:(?:ltp|cmp|vwap|oi|iv|pcr|p\\s?&\\s?l|pnl|mtm|price|spot|premium|close|bid|ask|delta|gamma|theta|vega|volume|entry|sl|stop[\\s-]?loss|support|resistance|target)[\\s:=(]{0,6}(?:(?:is|was|of|at|near|about|around|to)\\b)?' +
+    '|(?:open|high|low)\\s*(?:[:=]|at\\b)' +
+    '|(?:trad(?:es|ing|ed)|clos(?:es|ed|ing)|open(?:s|ed|ing)|quot(?:es|ed))\\s+(?:at|near|around)\\b)' +
+    `[\\s:=]{0,6}[+\u2212-]?\\p{Nd}{1,2}(?!${NOT_A_FIGURE_AFTER})`,
+  'iu'
+)
+const MONTH =
+  '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+const YEAR = '(?:199\\d|20[0-4]\\d)'
+/** Dates, times and years, which are not figures: 2026-12-11, 11 Dec 2026, 30-DEC-26, Dec 11, 2026, 09:15, FY 2026. */
+const DATES = new RegExp(
+  [
+    `\\b${YEAR}-(?:0[1-9]|1[0-2])(?:-\\d{2})?\\b`,
+    `\\b\\d{1,2}[\\s-]?${MONTH}(?:[\\s,'-]*(?:${YEAR}|[0-4]\\d))?\\b`,
+    `\\b${MONTH}[\\s,'-]*(?:\\d{1,2},?\\s+)?${YEAR}\\b`,
+    `\\b(?:in|since|during|year|fy|cy|q[1-4]|h[12])\\s?${YEAR}\\b`,
+    '\\b\\d{1,2}:\\d{2}\\b',
+  ].join('|'),
+  'gi'
+)
 /** A contract's trading symbol, e.g. NIFTY30DEC2624000CE or CRUDEOIL19JAN26FUT: a name, not a figure. */
 const CONTRACTS = /\b[A-Z][A-Z0-9&-]*\d{2}[A-Z]{3}\d{2}[0-9.]*(?:CE|PE|FUT)\b/g
-const COLOURS = /#[0-9a-fA-F]{3,8}\b/g
+const COLOUR = /^#[0-9a-fA-F]{3,8}$/
 
 function withoutNames(text: string): string {
-  return text.replace(CONTRACTS, '').replace(DATES, '').replace(COLOURS, '')
+  return COLOUR.test(text) ? '' : text.replace(CONTRACTS, '').replace(DATES, '')
 }
 
 /** Whether a sentence holds a figure. */
 export function figureInProse(text: string): boolean {
-  return FIGURE.test(withoutNames(text))
+  const rest = withoutNames(text)
+  return FIGURE.test(rest) || NAMED_FIGURE.test(rest)
 }
 
 /** Whether text drawn where a figure belongs is one. */
@@ -157,37 +191,56 @@ function isElement(value: unknown): value is ElementNode {
 const COMPARISONS = new Set(['==', '!=', '>', '<', '>=', '<='])
 const SCALES = new Set(['*', '/', '%'])
 
-/** Functions whose answer is a count, a date or a colour, not one of their figures. */
+/** Functions whose answer is a date, a colour or a choice, not a figure. */
 const PASSES_NOTHING = new Set([
+  'Action',
   'AddDays',
   'AddMonths',
-  'Count',
-  'DaysBetween',
   'FormatDate',
   'Includes',
-  'IndexOf',
   'MixColor',
-  'MonthsBetween',
   'Now',
   'StartOf',
   'Today',
 ])
-/** Functions that pass every argument on. */
-const PASSES_ALL = new Set(['Append', 'Concat', 'Default', 'Prepend', 'Replace', 'Update'])
+/** Functions that count what they are given, so the count is written when what they count is. */
+const COUNTS = new Set(['Count', 'DaysBetween', 'IndexOf', 'MonthsBetween'])
 /** Functions that work a figure out of all their arguments. */
-const WORKS_OUT = new Set([
-  'Allocate',
-  'Change',
-  'Lerp',
-  'Max',
-  'Min',
-  'Payment',
-  'Percent',
-  'Pow',
-  'Random',
-  'Range',
-  'Sqrt',
-])
+const WORKS_OUT = new Set(['Allocate', 'Change', 'Payment', 'Percent', 'Pow', 'Range', 'Sqrt'])
+/** The arguments a function's answer can show as they are; one not listed shows its first. */
+const PASSES_ON: Readonly<Record<string, readonly number[]>> = {
+  Append: [0, 1],
+  Clamp: [0, 1, 2],
+  Concat: [0, 1],
+  Default: [0, 1],
+  Histogram: [0, 2, 3],
+  Join: [0, 1],
+  Lerp: [0, 1],
+  Pad: [0, 2],
+  Plural: [0, 1, 2],
+  Prepend: [0, 1],
+  Random: [0, 1],
+  Replace: [0, 2],
+  Toggle: [0, 1],
+  Update: [0, 4],
+}
+/** Functions that answer objects with fields of their own, such as `@Stats(v).mean`. */
+const NAMES_FIELDS = new Set(['Bucket', 'GroupBy', 'Histogram', 'Pivot', 'Stats'])
+
+/** The arguments `node`, a call of `name`, can show as they are. */
+function passedOn(name: string, args: readonly unknown[]): unknown[] {
+  return (PASSES_ON[name] ?? [0]).map((at) => args[at])
+}
+
+/** Whether a factor only moves the unit of a read, or averages two: 100, 0.01, 2. */
+function isPlainFactor(value: string | number): boolean {
+  if (typeof value !== 'number' || value === 0) return false
+  const size = Math.abs(value)
+  return size === 2 || size === 0.5 || Number.isInteger(Number(Math.log10(size).toFixed(9)))
+}
+
+/** Stands in a phrase for a piece that is read or worked out. */
+const NOT_WRITTEN = '\uFFFC'
 
 /** What the loop variables of the enclosing `@Each` calls stand for. */
 type Loops = ReadonlyMap<string, unknown>
@@ -220,10 +273,14 @@ class Reader {
     this.state = state
   }
 
-  /** The written text and numbers `value` can show; the components inside it join `parts`. */
-  shown(value: unknown, loops: Loops, formatted = false): Shown[] {
+  private step() {
     this.steps += 1
     if (this.steps > MAX_STEPS) throw new TooLarge()
+  }
+
+  /** The written text and numbers `value` can show; the components inside it join `parts`. */
+  shown(value: unknown, loops: Loops, formatted = false): Shown[] {
+    this.step()
     if (typeof value === 'string' || typeof value === 'number') return [{ value, formatted }]
     if (typeof value !== 'object' || value === null) return []
     if (Array.isArray(value)) return value.flatMap((item) => this.shown(item, loops, formatted))
@@ -278,12 +335,23 @@ class Reader {
       const joined = this.joined(node, loops)
       if (joined !== undefined) return [{ value: joined, formatted }]
     }
-    if (SCALES.has(op) && (this.reads(node.left, loops) || this.reads(node.right, loops))) return []
-    return [...this.shown(node.left, loops, formatted), ...this.shown(node.right, loops, formatted)]
+    if (SCALES.has(op)) return this.workedOut([node.left, node.right], loops, formatted)
+    return this.shown([node.left, node.right], loops, formatted)
+  }
+
+  /** What a product, a ratio or a formula of `values` shows: beside a read, a plain factor is not a figure. */
+  private workedOut(values: readonly unknown[], loops: Loops, formatted: boolean): Shown[] {
+    const read = values.map((value) => this.reads(value, loops))
+    return values.flatMap((value, at) => {
+      const shown = this.shown(value, loops, formatted)
+      if (read[at] || !read.includes(true)) return shown
+      return shown.filter((factor) => !isPlainFactor(factor.value))
+    })
   }
 
   /** The text or sum of literals and `$variables` joined by `+`, or undefined when it reads anything. */
   private joined(value: unknown, loops: Loops): string | number | undefined {
+    this.step()
     if (typeof value === 'string' || typeof value === 'number') return value
     if (!isExpr(value)) return undefined
     if (value.k === 'Str' || value.k === 'Num') return value.v as string | number
@@ -306,23 +374,18 @@ class Reader {
       this.parts.push({ name, props, loops })
       return []
     }
-    if (name === 'Each') {
-      const variable = args[1]
-      const bound = isExpr(variable) ? String(variable.n ?? variable.v) : ''
-      return this.shown(args[2], new Map([...loops, [bound, args[0]]]), formatted)
+    if (name === 'Each') return this.shown(args[2], inLoop(args, loops), formatted)
+    if (PASSES_NOTHING.has(name)) return []
+    if (COUNTS.has(name)) {
+      return args.some((arg) => this.reads(arg, loops)) ? [] : [{ value: 0, formatted }]
     }
-    if (name === 'Action' || PASSES_NOTHING.has(name)) return []
-    if (WORKS_OUT.has(name)) {
-      return args.some((arg) => this.reads(arg, loops)) ? [] : this.shown(args, loops, formatted)
-    }
-    const passed = PASSES_ALL.has(name) ? args : args.slice(0, 1)
-    return this.shown(passed, loops, formatted || name === 'Format')
+    if (WORKS_OUT.has(name)) return this.workedOut(args, loops, formatted)
+    return this.shown(passedOn(name, args), loops, formatted || name === 'Format')
   }
 
   /** What `value.key` can show: that field of an object, or of each object in a list. */
   private field(value: unknown, key: string, loops: Loops, formatted: boolean): Shown[] {
-    this.steps += 1
-    if (this.steps > MAX_STEPS) throw new TooLarge()
+    this.step()
     if (typeof value !== 'object' || value === null || isElement(value)) return []
     if (Array.isArray(value))
       return value.flatMap((item) => this.field(item, key, loops, formatted))
@@ -347,17 +410,44 @@ class Reader {
         return []
       case 'Member':
         return this.field(value.obj, key, loops, formatted)
+      case 'Comp':
+        return this.fieldOfCall(value, key, loops, formatted)
       default:
-        return ['els', 'obj', 'left', 'right', 'then', 'else', 'args'].flatMap((part) =>
+        return ['els', 'obj', 'left', 'right', 'then', 'else'].flatMap((part) =>
           this.field(value[part], key, loops, formatted)
         )
     }
   }
 
+  private fieldOfCall(node: ExprNode, key: string, loops: Loops, formatted: boolean): Shown[] {
+    const name = String(node.name)
+    const args = (node.args ?? []) as unknown[]
+    if (name === 'Each') return this.field(args[2], key, inLoop(args, loops), formatted)
+    if (NAMES_FIELDS.has(name)) return this.shown(passedOn(name, args), loops, formatted)
+    if (name === 'Update') {
+      return [
+        ...this.field(args[0], key, loops, formatted),
+        ...this.shown(args[4], loops, formatted),
+      ]
+    }
+    return this.field(passedOn(name, args), key, loops, formatted)
+  }
+
+  /** The text a prop joins from its pieces, with a mark where a piece is not written out. */
+  phrase(value: unknown): string {
+    if (typeof value === 'string' || typeof value === 'number') return String(value)
+    if (Array.isArray(value)) return value.map((piece) => this.phrase(piece)).join('')
+    if (!isExpr(value)) return NOT_WRITTEN
+    if (value.k === 'Str' || value.k === 'Num') return String(value.v)
+    if (value.k === 'StateRef') return this.phrase(this.state[String(value.n)])
+    if (value.k === 'Arr') return this.phrase(value.els)
+    if (value.k === 'BinOp' && value.op === '+') return this.phrase([value.left, value.right])
+    return NOT_WRITTEN
+  }
+
   /** Whether a Query's answer reaches the value. */
   private reads(value: unknown, loops: Loops): boolean {
-    this.steps += 1
-    if (this.steps > MAX_STEPS) throw new TooLarge()
+    this.step()
     if (Array.isArray(value)) return value.some((item) => this.reads(item, loops))
     if (!isExpr(value)) return false
     if (value.k === 'RuntimeRef') return true
@@ -369,6 +459,12 @@ class Reader {
       this.reads(value[part], loops)
     )
   }
+}
+
+/** The loops around what an `@Each` call draws for each item. */
+function inLoop([listed, variable]: readonly unknown[], loops: Loops): Loops {
+  const name = isExpr(variable) ? String(variable.n ?? variable.v) : ''
+  return new Map([...loops, [name, listed]])
 }
 
 function without(loops: Loops, name: string): Loops {
@@ -387,7 +483,11 @@ function isWritten(part: Part, prop: string, { value, formatted }: Shown): boole
     )
   }
   if (figure) return isFigureText(value)
-  return figureInProse(value) || (SHOWN_TEXT.has(prop) && NUMBER_ONLY.test(value.trim()))
+  return SHOWN_TEXT.has(prop) ? isFigurePhrase(value) : figureInProse(value)
+}
+
+function isFigurePhrase(text: string): boolean {
+  return figureInProse(text) || NUMBER_ONLY.test(text.trim())
 }
 
 /** Whether a prop is one value, not text joined from pieces. */
@@ -434,6 +534,7 @@ export function writesFigures(
         if (reader.shown(value, part.loops).some((shown) => isWritten(part, prop, shown))) {
           return true
         }
+        if (SHOWN_TEXT.has(prop) && isFigurePhrase(reader.phrase(value))) return true
       }
     }
   } catch (error) {

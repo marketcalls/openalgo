@@ -731,7 +731,7 @@ class TestViewsInAReport:
     def test_a_typed_view_sends_what_it_shows(self, markup: str, table: str) -> None:
         (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
 
-        assert sent_text == f"{table}\n\nNumbers typed by the assistant."
+        assert sent_text == f"Numbers typed by the assistant:\n\n{table}"
 
     @pytest.mark.parametrize(
         "markup",
@@ -837,7 +837,7 @@ class TestViewsInAReport:
 
         (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
 
-        assert sent_text == f"{table}\n\nNumbers typed by the assistant."
+        assert sent_text == f"Numbers typed by the assistant:\n\n{table}"
 
     def test_a_typed_dashboard_s_headline_numbers_are_sent(self) -> None:
         markup = (
@@ -848,8 +848,8 @@ class TestViewsInAReport:
         (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
 
         assert sent_text == (
-            "| Label | Value |\n|---|---|\n| Revenue | 63,437 |\n| Margin | 24.5 |\n\n"
-            "Numbers typed by the assistant."
+            "Numbers typed by the assistant:\n\n"
+            "| Label | Value |\n|---|---|\n| Revenue | 63,437 |\n| Margin | 24.5 |"
         )
 
     @pytest.mark.parametrize(
@@ -884,6 +884,24 @@ class TestViewsInAReport:
         (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
 
         assert "**Good**" in sent_text and "Odd" not in sent_text
+
+    @pytest.mark.parametrize("channel", ["telegram", "whatsapp", "slack", "discord"])
+    def test_a_report_cut_short_for_a_channel_still_says_its_figures_were_typed(
+        self, channel: str
+    ) -> None:
+        rows = ", ".join(f'["Holding number {at}", {at}00]' for at in range(1, 20))
+        markup = (
+            'root = Col([h, t])\nh = Title("SBIN LTP 900")\n'
+            f't = Table(["Holding", "LTP"], [{rows}])'
+        )
+        answer = "Here is what I found.\n" * ((report_delivery.LIMITS[channel] - 250) // 22)
+
+        text = "\n\n".join([answer, *data_text.tables_drawn([{"type": "ui", "content": markup}])])
+        sent = report_delivery.laid_out(channel, "Morning scan", text)
+
+        assert report_delivery.REST_IN_OPENALGO in sent
+        assert "300" in sent
+        assert sent.index(data_text.TYPED_BY_ASSISTANT) < sent.index("SBIN LTP 900")
 
     def test_a_card_s_title_heads_its_own_table_and_no_later_one(self) -> None:
         markup = (
@@ -934,6 +952,8 @@ TYPED_VIEW = {
 }
 TYPED_TABLE = "\n".join(
     [
+        "Numbers typed by the assistant:",
+        "",
         "**Sector moves**",
         "",
         "| Sector | Change % |",
@@ -945,8 +965,6 @@ TYPED_TABLE = "\n".join(
         "|---|---|",
         "| Bank | 1,25,000 |",
         "| IT | -50 |",
-        "",
-        "Numbers typed by the assistant.",
     ]
 )
 POSITIONS_CARD = {
@@ -991,7 +1009,7 @@ STATE_TITLE_VIEW = {
     't = Table(["Symbol", "Qty"], [["INFY", 5]])',
 }
 STATE_TITLE_TABLE = "\n".join(
-    ["| Symbol | Qty |", "|---|---|", "| INFY | 5 |", "", "Numbers typed by the assistant."]
+    ["Numbers typed by the assistant:", "", "| Symbol | Qty |", "|---|---|", "| INFY | 5 |"]
 )
 DEPTH_CARD = {
     "type": "viz",

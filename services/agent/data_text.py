@@ -329,7 +329,10 @@ _LABEL_VALUE = ["Label", "Value"]
 
 
 def _typed_view(markup: str, pages: Sequence[Any]) -> str:
-    """The figures a view's program writes out, as Markdown tables; else empty."""
+    """The figures a view's program writes out, as Markdown tables; else empty.
+
+    Where they came from stands first: a channel cuts a long report at its end.
+    """
     program = openui_lang.parse(markup)
     if program.entry is None or any(code == "too-deep" for code, _ in program.errors):
         return ""
@@ -342,11 +345,8 @@ def _typed_view(markup: str, pages: Sequence[Any]) -> str:
     if not view.tables:
         return ""
     each = max(_ROWS_EACH, TEXT_ROWS // len(view.tables))
-    return _markdown(
-        view.title,
-        [_one(table, each, str(table.get("heading") or "")) for table in view.tables],
-        [_provenance(pages)],
-    )
+    tables = [_one(table, each, str(table.get("heading") or "")) for table in view.tables]
+    return f"{_provenance(pages)}\n\n{_markdown(view.title, tables, [])}"
 
 
 def _names_dashboard(program: openui_lang.Program, entry: openui_lang.Node) -> bool:
@@ -651,8 +651,8 @@ def _provenance(pages: Sequence[Any]) -> str:
     sites = list(dict.fromkeys(_site(page) for page in pages if isinstance(page, str)))
     sites = [site for site in sites if site]
     if not sites:
-        return f"{TYPED_BY_ASSISTANT}."
-    return f"From the web ({', '.join(sites)})."
+        return f"{TYPED_BY_ASSISTANT}:"
+    return f"From the web ({', '.join(sites)}):"
 
 
 def _site(url: str) -> str:

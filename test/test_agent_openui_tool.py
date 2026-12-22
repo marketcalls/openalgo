@@ -1100,8 +1100,7 @@ class TestADashboardViewFollowsTheChooser:
 
         assert frame.pages == ()
         assert "| Promoters | 50.1 |" in text and "| Public | 11.2 |" in text
-        assert text.startswith("**RELIANCE shareholding**")
-        assert text.endswith("Numbers typed by the assistant.")
+        assert text.startswith("Numbers typed by the assistant:\n\n**RELIANCE shareholding**")
 
     def test_a_literal_ltp_column_is_refused(self):
         said = self._refusal(

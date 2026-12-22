@@ -75,9 +75,15 @@ _PASSES_ON = frozenset(
 _COMPARISONS = frozenset({"==", "!=", ">", "<", ">=", "<="})
 _SCALES = frozenset({"*", "/", "%"})
 
-_MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+_MONTH = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+_YEAR = r"(?:199\d|20[0-4]\d)"
 _DATE = re.compile(
-    rf"\d{{4}}-\d{{2}}(?:-\d{{2}})?|\d{{1,2}}[\s-]?{_MONTH}(?:[\s,'-]*\d{{2,4}})?\b|\d{{1,2}}:\d{{2}}",
+    rf"{_YEAR}-(?:0[1-9]|1[0-2])(?:-\d{{2}})?\b"
+    rf"|\d{{1,2}}[\s-]?{_MONTH}(?:[\s,'-]*(?:{_YEAR}|[0-4]\d))?\b"
+    r"|\d{1,2}:\d{2}",
     re.IGNORECASE,
 )
 _UNIT = (
@@ -207,10 +213,12 @@ class _Reader:
             if joined is not None:
                 yield Held(joined, variables > 0)
                 return
-        if node.op in _SCALES and (self.reads(node.left) or self.reads(node.right)):
-            return
-        yield from self.values(node.left, variables)
-        yield from self.values(node.right, variables)
+        parts = [node.left, node.right]
+        if node.op in _SCALES:
+            # A factor beside a read is only labelled: the browser says it was typed.
+            parts = [part for part in parts if self.reads(part)] or parts
+        for part in parts:
+            yield from self.values(part, variables)
 
     def _joined(self, node: Node) -> str | float | None:
         """Literals added or joined by ``+``; None when anything else is among them."""
@@ -232,14 +240,18 @@ class _Reader:
         if node.name in _PASSES_ON and node.args:
             yield from self.values(node.args[0], variables)
         elif node.name == "Each" and len(node.args) > 2:
-            listed, variable, drawn = node.args[:3]
-            yield from self.values(drawn, variables)
-            name = variable.value if isinstance(variable, openui_lang.Lit) else None
-            if any(
-                isinstance(part, openui_lang.Ref) and part.name == name
-                for part in openui_lang.walk(drawn)
-            ):
+            yield from self.values(node.args[2], variables)
+            yield from self._looped(node, variables)
+
+    def _looped(self, node: openui_lang.Call, variables: int) -> Iterator[Held]:
+        """The list an ``@Each`` goes over, when what it draws reads its loop variable."""
+        listed, variable, drawn = node.args[:3]
+        name = variable.value if isinstance(variable, openui_lang.Lit) else None
+        for part in openui_lang.walk(drawn):
+            self.budget.spend()
+            if isinstance(part, openui_lang.Ref) and part.name == name:
                 yield from self.values(listed, variables)
+                return
 
     def fields(self, node: Node, key: str, variables: int) -> Iterator[Held]:
         """What ``node.key`` can show: that field of an object, or of each object in a list."""
@@ -254,9 +266,18 @@ class _Reader:
                 yield from self.fields(target[0], key, target[1])
         elif isinstance(node, openui_lang.Member | openui_lang.Index):
             yield from self.fields(node.target, key, variables)
-        elif not isinstance(node, openui_lang.Call) or node.at:
+        elif isinstance(node, openui_lang.Call):
+            yield from self._fields_of_call(node, key, variables)
+        else:
             for child in openui_lang.children(node):
                 yield from self.fields(child, key, variables)
+
+    def _fields_of_call(self, node: openui_lang.Call, key: str, variables: int) -> Iterator[Held]:
+        if node.name == "Each" and len(node.args) > 2:
+            yield from self.fields(node.args[2], key, variables)
+            yield from self._looped(node, variables)
+        elif node.name in _PASSES_ON and node.args:
+            yield from self.fields(node.args[0], key, variables)
 
     def reads(self, node: Node) -> bool:
         """Whether a Query's answer can reach ``node``'s value."""
