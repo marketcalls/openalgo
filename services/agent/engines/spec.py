@@ -794,12 +794,39 @@ class ReleaseAsset:
 
 
 @dataclass(frozen=True)
+class ReleasePart:
+    """One more archive a platform's install needs: its https link, size and
+    sha256, and the folder under the extras' folder every member of it goes in."""
+
+    url: str
+    sha256: str
+    size: int
+    into: str = ""
+
+
+@dataclass(frozen=True)
+class ReleaseExtras:
+    """What a platform's install puts in ``folder`` of the version folder beside
+    the program: every member of each part, then pinned whole by
+    ``tree_sha256`` (``standalone.tree_digest``).
+
+    Security invariant: the program is used only while that folder's tree
+    digest is the pinned one: a changed, added, missing or linked file
+    refuses it."""
+
+    folder: str
+    parts: tuple[ReleasePart, ...]
+    tree_sha256: str
+
+
+@dataclass(frozen=True)
 class Release:
     """A release of an engine OpenAlgo may install for itself
     (:mod:`services.agent.engines.standalone`): its version, the only hosts its
     downloads and their redirects may reach, each platform's archive by
     ``standalone.release_platform`` key, and per platform the program sha256 of
-    earlier pinned releases, still used until this one is installed.
+    earlier pinned releases, still used until this one is installed, and per
+    platform what else its install downloads (:class:`ReleaseExtras`).
 
     Security invariant: with ``mac_team_id``, a macOS program is installed and
     used only while ``codesign`` finds it signed with a Developer ID that Apple
@@ -811,6 +838,7 @@ class Release:
     assets: Mapping[str, ReleaseAsset]
     previous: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     mac_team_id: str | None = None
+    extras: Mapping[str, ReleaseExtras] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

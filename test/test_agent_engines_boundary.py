@@ -223,3 +223,97 @@ def test_an_mcp_request_from_the_container_reaches_only_the_bridge_with_its_own_
             b'{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}',
         )
     ]
+
+
+def _profile(name: str) -> Path:
+    return Path(os.environ["LOCALAPPDATA"]) / "Packages" / name
+
+
+@windows
+def test_a_container_goes_with_its_folder_and_forgetting_takes_back_every_grant(
+    tmp_path: Path,
+) -> None:
+    from services.agent.engines.acp import grok_build_box
+    from services.agent.engines.win_access import read
+
+    root = tmp_path / "root"
+    kept, gone = root / "c-kept", root / "c-gone"
+    sdk = tmp_path / "programs" / "1.6.1"
+    for folder in (kept, gone, root / "h-c-kept", sdk):
+        folder.mkdir(parents=True)
+    names = {}
+    for folder in (kept, gone):
+        name = win_box.container_name("test", folder)
+        names[folder.name] = name
+        sid = win_box.create_container(name, "OpenAlgo test")
+        grok_build_box._remember(root, name, folder.name)
+        win_box.allow(folder, sid, win_box.MODIFY)
+    win_box.allow(root / "h-c-kept", win_box.container_sid(names["c-kept"]), win_box.MODIFY)
+    capability = win_box.capability_sid(grok_build_box.CAPABILITY)
+    win_box.allow(sdk, capability, win_box.READ)
+    try:
+        import shutil
+
+        shutil.rmtree(gone)
+        grok_build_box.sweep(root)
+
+        assert not _profile(names["c-gone"]).exists()
+        assert _profile(names["c-kept"]).exists()
+        assert list(grok_build_box._ledger(root)) == [names["c-kept"]]
+
+        assert grok_build_box.forget(root, tmp_path / "programs") == []
+
+        assert not _profile(names["c-kept"]).exists()
+        kept_sid = win_box.container_sid(names["c-kept"])
+        assert kept_sid not in read(kept).allowed
+        assert kept_sid not in read(root / "h-c-kept").allowed
+        assert capability not in read(sdk).allowed
+        assert not (root / grok_build_box.LEDGER).exists()
+    finally:
+        for name in names.values():
+            win_box.delete_container(name)
+
+
+SPAWNER = """
+import subprocess, sys
+try:
+    subprocess.run([sys.executable, "-c", "pass"], timeout=20, check=False)
+except OSError as exc:
+    print("refused", exc.winerror)
+else:
+    print("started")
+"""
+
+
+@windows
+def test_the_job_refuses_a_process_beyond_its_limit(
+    tmp_path: Path, container: str, runtime: Path
+) -> None:
+    import msvcrt
+
+    capability = win_box.capability_sid(f"openAlgoTest{uuid.uuid4().hex[:8]}")
+    win_box.allow(runtime, capability, win_box.READ)
+    out = tmp_path / "out"
+    out.mkdir()
+    win_box.allow(out, container, win_box.MODIFY)
+    (out / "spawner.py").write_text(SPAWNER)
+    job = win_box.new_job(1)
+    try:
+        with (out / "said.txt").open("wb") as said:
+            handle = msvcrt.get_osfhandle(said.fileno())
+            os.set_handle_inheritable(handle, True)
+            started = win_box.start(
+                [str(runtime / "python.exe"), "-I", "-B", str(out / "spawner.py")],
+                win_box.Box(container, (capability,), job),
+                env={"SystemRoot": os.environ["SystemRoot"]},
+                cwd=out,
+                handles=(handle, handle, handle),
+            )
+            try:
+                assert win_box.wait(started) == 0
+            finally:
+                win_box.close_handle(started.handle)
+    finally:
+        win_box.close_handle(job)
+
+    assert (out / "said.txt").read_text().split() == ["refused", "1816"]

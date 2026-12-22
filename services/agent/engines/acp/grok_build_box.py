@@ -48,6 +48,7 @@ CAPABILITY = "openAlgoGrokBuildProgram"
 BRIDGE_URL_ENV = "OPENALGO_BRIDGE_URL"
 SITE_ENV = "OPENALGO_BOX_SITE"
 LEDGER = "grok_build-containers.txt"
+RUNTIME = "runtime"
 ADAPTER_FILES = ("grok_build_agent.py", "grok_build_inside.py")
 #: The adapter and its bridge; anything more the job refuses to start.
 PROCESSES = 2
@@ -115,12 +116,66 @@ def adapter_copy(programs: Path) -> Path:
     return folder
 
 
-def _remember(root: Path, name: str) -> None:
-    ledger = root / LEDGER
-    known = set(ledger.read_text(encoding="utf-8").split()) if ledger.exists() else set()
-    if name not in known:
-        with ledger.open("a", encoding="utf-8") as out:
-            out.write(name + "\n")
+def _ledger(root: Path) -> dict[str, str]:
+    """Each container this engine made in ``root``, by name, with its working folder's name."""
+    try:
+        lines = (root / LEDGER).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return {}
+    pairs = (line.split("\t") for line in lines)
+    return {pair[0]: pair[1] for pair in pairs if len(pair) == 2}
+
+
+def _write_ledger(root: Path, entries: dict[str, str]) -> None:
+    staged = root / f"{LEDGER}.{secrets.token_hex(4)}"
+    staged.write_text("".join(f"{name}\t{folder}\n" for name, folder in entries.items()), "utf-8")
+    os.replace(staged, root / LEDGER)
+
+
+def _remember(root: Path, name: str, folder: str) -> None:
+    entries = _ledger(root)
+    if entries.get(name) != folder:
+        _write_ledger(root, {**entries, name: folder})
+
+
+def sweep(root: Path) -> None:
+    """Delete the containers whose working folder is gone."""
+    entries = _ledger(root)
+    kept = {name: folder for name, folder in entries.items() if (root / folder).is_dir()}
+    for name in entries.keys() - kept.keys():
+        try:
+            win_box.delete_container(name)
+        except OSError:
+            kept[name] = entries[name]
+    if kept != entries:
+        _write_ledger(root, kept)
+
+
+def forget(root: Path, kind_folder: Path) -> list[str]:
+    """Take back every grant this engine made and delete its containers, as an
+    uninstall does; returns the containers that could not be deleted."""
+    left: list[str] = []
+    for name, folder in _ledger(root).items():
+        try:
+            sid = win_box.container_sid(name)
+            for path in (root / folder, root / f"h-{folder}"):
+                if path.exists():
+                    win_box.revoke(path, sid)
+            win_box.delete_container(name)
+        except OSError:
+            left.append(name)
+    capability = win_box.capability_sid(CAPABILITY)
+    for path in kind_folder.glob("*"):
+        if path.is_dir() and _granted(path, capability):
+            win_box.revoke(path, capability)
+    for path in kind_folder.glob("*/" + RUNTIME):
+        if _granted(path, capability):
+            win_box.revoke(path, capability)
+    if left:
+        _write_ledger(root, {name: _ledger(root)[name] for name in left})
+    else:
+        (root / LEDGER).unlink(missing_ok=True)
+    return left
 
 
 def _canaries(root: Path, cwd: Path) -> tuple[Path, list[dict[str, Any]]]:
@@ -260,7 +315,8 @@ def run(sdk: Path, runtime: Path) -> int:
     name = win_box.container_name(KIND, cwd)
     try:
         container = win_box.create_container(name, "OpenAlgo Grok Build SDK")
-        _remember(root, name)
+        _remember(root, name, cwd.name)
+        sweep(root)
         capability = win_box.capability_sid(CAPABILITY)
         adapter = adapter_copy(sdk.parent)
         for folder in (sdk, runtime, adapter):

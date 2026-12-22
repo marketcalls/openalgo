@@ -39,6 +39,8 @@ from services.agent.engines.spec import (
     ModelList,
     Release,
     ReleaseAsset,
+    ReleaseExtras,
+    ReleasePart,
     SignIn,
 )
 from services.agent.engines.status import SignInStatus
@@ -144,11 +146,73 @@ _UNPACK = ("cursor_sdk", f"cursor_sdk-{VERSION}.dist-info")
 _RECORD = f"cursor_sdk-{VERSION}.dist-info/RECORD"
 _NODE = "cursor_sdk/_vendor/bridge/bin/node"
 
+# Python 3.14.11's embeddable build as python.org lists it, and the SDK's
+# packages as PyPI lists them; the tree pin read from them as installed.
+WINDOWS_RUNTIME = ReleaseExtras(
+    folder=RUNTIME_FOLDER,
+    parts=(
+        ReleasePart(
+            url="https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip",
+            sha256="52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964",
+            size=12_663_205,
+        ),
+        ReleasePart(
+            url=_WHEEL
+            + "2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/"
+            + "httpx-0.28.1-py3-none-any.whl",
+            sha256="d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+            size=73_517,
+            into="site",
+        ),
+        ReleasePart(
+            url=_WHEEL
+            + "7e/f5/f66802a942d491edb555dd61e3a9961140fd64c90bce1eafd741609d334d/"
+            + "httpcore-1.0.9-py3-none-any.whl",
+            sha256="2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+            size=78_784,
+            into="site",
+        ),
+        ReleasePart(
+            url=_WHEEL
+            + "04/4b/29cac41a4d98d144bf5f6d33995617b185d14b22401f75ca86f384e87ff1/"
+            + "h11-0.16.0-py3-none-any.whl",
+            sha256="63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+            size=37_515,
+            into="site",
+        ),
+        ReleasePart(
+            url=_WHEEL
+            + "da/35/f2287558c17e29fafc8ef3daf819bb9834061cfa43bff8014f7df7f63bdc/"
+            + "anyio-4.14.2-py3-none-any.whl",
+            sha256="9f505dda5ac9f0c8309b5e8bd445a8c2bf7246f3ce950121e45ea15bc41d1494",
+            size=125_813,
+            into="site",
+        ),
+        ReleasePart(
+            url=_WHEEL
+            + "57/b0/0e52c878c53f245edd3a11020f20979b3f490f245af532c7cae3027754b5/"
+            + "idna-3.19-py3-none-any.whl",
+            sha256="815e7be7a7806d54abb586dc943addc79e8b2ee16915059658cbeff4b1b43bf4",
+            size=68_550,
+            into="site",
+        ),
+        ReleasePart(
+            url=_WHEEL
+            + "c4/51/29046e48f693c54e5b7412216d447a1d8362c9653148d98c02cdf65fa733/"
+            + "certifi-2026.10.19-py3-none-any.whl",
+            sha256="42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b",
+            size=136_464,
+            into="site",
+        ),
+    ),
+    tree_sha256="3e101d9503227dfae718283abb63673131e782d2221759fe300fe75a1f68a17f",
+)
+
 # cursor-sdk 1.6.1 as PyPI lists it (uploaded 2026-12-18); each node's sha256
 # read from that very wheel.
 RELEASE = Release(
     version=VERSION,
-    hosts=("files.pythonhosted.org",),
+    hosts=("files.pythonhosted.org", "www.python.org"),
     assets={
         "win32-x64": ReleaseAsset(
             url=_WHEEL
@@ -211,6 +275,7 @@ RELEASE = Release(
             record_sha256="2a94a55b935782d5a52e19d8ebd44ed3393935ef8f7e2e93e4f1d0f2ddbc93d1",
         ),
     },
+    extras={"win32-x64": WINDOWS_RUNTIME},
 )
 
 
@@ -233,8 +298,8 @@ def sdk_version(folder: Path) -> str | None:
 
 
 def runtime_folder(folder: Path) -> Path:
-    """The engine's own Python and the SDK's packages, beside the SDK's version folder."""
-    return folder.parent / RUNTIME_FOLDER
+    """The engine's own Python, with the SDK's packages in its ``site`` folder."""
+    return folder / RUNTIME_FOLDER
 
 
 def adapter_argv(folder: Path) -> tuple[str, ...]:
@@ -271,6 +336,9 @@ def boundary_checks(source: Mapping[str, str] | None = None) -> list[dict[str, A
         {"label": "openalgo", "path": str(PROJECT_ROOT), "folder": True},
         {"label": "profile", "path": str(Path.home()), "folder": True},
     ]
+    for synced in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"):
+        if source.get(synced):
+            checks.append({"label": "profile", "path": source[synced], "folder": True})
     url = source.get("DATABASE_URL", "")
     found = re.match(r"sqlite:///(.+)", url)
     if found is not None:
@@ -288,8 +356,6 @@ def turn_refusal(argv: tuple[str, ...]) -> str | None:
     pinned one, checked file by file before anything of it runs. Real threads only."""
     node = standalone.verified_program(SPEC)
     if node is None or argv != adapter_argv(sdk_folder(node)):
-        return CHANGED_FILES
-    if sys.platform == "win32" and not (runtime_folder(sdk_folder(node)) / "python.exe").is_file():
         return CHANGED_FILES
     return None
 

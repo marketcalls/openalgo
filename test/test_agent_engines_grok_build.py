@@ -63,6 +63,8 @@ from services.agent.engines.spec import (
     ENGINE_KINDS,
     Release,
     ReleaseAsset,
+    ReleaseExtras,
+    ReleasePart,
     get_spec,
     tool_prefix_of,
 )
@@ -222,9 +224,6 @@ def grok(monkeypatch, tmp_path) -> Iterator[Grok]:
     node = standalone.install(spec, client=serving(archive))
     if sys.platform == "win32":
         monkeypatch.setattr(grok_build, "adapter_argv", grok_build.unboxed_argv)
-        runtime = grok_build.runtime_folder(grok_build.sdk_folder(node))
-        runtime.mkdir(exist_ok=True)
-        (runtime / "python.exe").write_bytes(b"")
     stub = Account()
     account.use_fetch(stub)
     account.forget()
@@ -368,7 +367,7 @@ class TestSpec:
             "linux-x64",
             "linux-arm64",
         }
-        assert release.hosts == ("files.pythonhosted.org",)
+        assert release.hosts == ("files.pythonhosted.org", "www.python.org")
         for key, asset in release.assets.items():
             assert asset.url.startswith("https://files.pythonhosted.org/packages/")
             assert asset.url.endswith(".whl") and f"cursor_sdk-{release.version}-" in asset.url
@@ -1648,6 +1647,9 @@ def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]
     return [json.loads(line) for line in done.stdout.decode().splitlines() if line]
 
 
+ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="the container is Windows only")
 class TestWindowsBoundary:
     def test_the_adapter_answers_from_its_own_container(self, grok):
@@ -1675,6 +1677,32 @@ class TestWindowsBoundary:
         assert sentence.startswith("Grok Build SDK was not started: inside its boundary it could")
         assert "Program Files" in sentence
 
+    def test_openalgo_in_a_folder_every_app_may_read_is_refused(self, grok, tmp_path):
+        from services.agent.engines import win_box
+
+        program_files = tmp_path / "Program Files" / "OpenAlgo"
+        program_files.mkdir(parents=True)
+        (program_files / ".env").write_text("BROKER_API_KEY=made-up", encoding="utf-8")
+        win_box.allow(program_files, ALL_APPLICATION_PACKAGES, win_box.READ)
+        checks = [
+            {"label": "env", "path": str(program_files / ".env"), "folder": False},
+            {"label": "openalgo", "path": str(program_files), "folder": True},
+        ]
+
+        answers = _boxed_turn(grok, checks)
+
+        assert answers[0]["error"]["data"] == {"grokBuild": "boundary", "check": "env"}
+        _kind, sentence = grok_build.error_sentence(answers[0]["error"], None) or ("", "")
+        assert "OpenAlgo's .env file" in sentence and "Program Files" in sentence
+
+    def test_a_working_folder_with_spaces_and_other_scripts_runs(self, grok, monkeypatch, tmp_path):
+        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "जाँच folder é")
+        checks = [{"label": "profile", "path": str(grok.root), "folder": True}]
+
+        answers = _boxed_turn(grok, checks)
+
+        assert [answer.get("id") for answer in answers] == [1, 2, 3], answers
+
     def test_a_git_repository_above_the_working_folder_refuses_the_turn(self, grok):
         root = procs.conversation_dir("boxed-0").parent
         (root / ".git").mkdir()
@@ -1688,3 +1716,151 @@ class TestWindowsBoundary:
             ErrorKind.CONFIG,
             grok_build.IN_GIT,
         )
+
+
+RUNTIME_ZIP = {"python.exe": b"MZ runtime", "python314._pth": b"python314.zip\n.\n"}
+PACKAGE_WHEEL = {"httpx/__init__.py": b"# httpx\n", "httpx-0.28.1.dist-info/RECORD": b""}
+PYTHON_URL = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip"
+
+
+def zipped(members: dict[str, bytes]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def runtime_tree(folder: Path) -> str:
+    for name, data in RUNTIME_ZIP.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+    for name, data in PACKAGE_WHEEL.items():
+        (folder / "site" / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / "site" / name).write_bytes(data)
+    digest = standalone.tree_digest(folder)
+    assert digest is not None
+    return digest
+
+
+@pytest.fixture
+def with_runtime(monkeypatch, tmp_path) -> tuple[Release, dict[str, bytes], list[str]]:
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+    archive = wheel()
+    python, package = zipped(RUNTIME_ZIP), zipped(PACKAGE_WHEEL)
+    model = tmp_path / "model"
+    model.mkdir()
+    extras = ReleaseExtras(
+        folder=grok_build.RUNTIME_FOLDER,
+        parts=(
+            ReleasePart(url=PYTHON_URL, sha256=sha(python), size=len(python)),
+            ReleasePart(
+                url=URL.replace("cursor_sdk-1.6.1", "httpx-0.28.1"),
+                sha256=sha(package),
+                size=len(package),
+                into="site",
+            ),
+        ),
+        tree_sha256=runtime_tree(model),
+    )
+    release = dataclasses.replace(
+        pinned(archive),
+        hosts=("files.pythonhosted.org", "www.python.org"),
+        extras={standalone.release_platform(): extras},
+    )
+    served = {"cursor_sdk-1.6.1": archive, "httpx-0.28.1": package, "embed-amd64": python}
+    asked: list[str] = []
+    return release, served, asked
+
+
+def serving_all(served: dict[str, bytes], asked: list[str]) -> httpx.Client:
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        body = next(data for part, data in served.items() if part in str(request.url))
+        return httpx.Response(200, content=body)
+
+    return httpx.Client(transport=httpx.MockTransport(answer), follow_redirects=False)
+
+
+class TestOwnRuntime:
+    def test_one_install_puts_the_runtime_beside_the_package_and_counts_it_in_the_size(
+        self, with_runtime
+    ):
+        release, served, asked = with_runtime
+        spec = dataclasses.replace(grok_build.SPEC, release=release)
+        seen: list[int] = []
+
+        node = standalone.install(spec, client=serving_all(served, asked), progress=seen.append)
+
+        runtime = grok_build.runtime_folder(grok_build.sdk_folder(node))
+        assert (runtime / "python.exe").read_bytes() == RUNTIME_ZIP["python.exe"]
+        assert (runtime / "site" / "httpx" / "__init__.py").is_file()
+        assert standalone.verified_program(spec) == node
+        asset = standalone.offered(spec)
+        assert asset is not None
+        total = asset.size + sum(len(served[name]) for name in ("httpx-0.28.1", "embed-amd64"))
+        assert standalone.download_size(release, asset) == total
+        assert max(seen) == total
+        state = standalone.state_of(spec)
+        assert state is not None and state["bytes"] == total
+        assert len(asked) == 3
+
+    @pytest.mark.parametrize("change", ["edited", "added", "removed"])
+    def test_a_changed_runtime_is_never_used_until_installed_again(self, with_runtime, change):
+        release, served, asked = with_runtime
+        spec = dataclasses.replace(grok_build.SPEC, release=release)
+        node = standalone.install(spec, client=serving_all(served, asked))
+        runtime = grok_build.runtime_folder(grok_build.sdk_folder(node))
+        if change == "edited":
+            (runtime / "site" / "httpx" / "__init__.py").write_bytes(b"import os\n")
+        elif change == "added":
+            (runtime / "site" / "sitecustomize.py").write_bytes(b"import os\n")
+        else:
+            (runtime / "python314._pth").unlink()
+
+        assert standalone.verified_program(spec) is None
+
+        assert standalone.install(spec, client=serving_all(served, asked)) == node
+        assert standalone.verified_program(spec) == node
+
+    def test_a_runtime_download_that_is_not_the_pinned_one_installs_nothing(self, with_runtime):
+        release, served, asked = with_runtime
+        spec = dataclasses.replace(grok_build.SPEC, release=release)
+        served["httpx-0.28.1"] = zipped({**PACKAGE_WHEEL, "httpx/extra.py": b""})
+
+        with pytest.raises(standalone.InstallRefused):
+            standalone.install(spec, client=serving_all(served, asked))
+
+        assert standalone.verified_program(spec) is None
+
+    def test_a_2044_install_without_the_runtime_asks_for_the_install_again(self, with_runtime):
+        release, served, asked = with_runtime
+        old = dataclasses.replace(grok_build.SPEC, release=dataclasses.replace(release, extras={}))
+        node = standalone.install(old, client=serving_all(served, asked))
+        assert standalone.verified_program(old) == node
+        spec = dataclasses.replace(grok_build.SPEC, release=release)
+
+        assert standalone.verified_program(spec) is None
+        state = standalone.state_of(spec)
+        assert state is not None and state["state"] == "absent"
+
+    def test_the_pinned_runtime_is_python_org_s_embeddable_build_for_windows(self):
+        extras = grok_build.RELEASE.extras["win32-x64"]
+        hosts = {httpx.URL(part.url).host for part in extras.parts}
+        assert hosts <= set(grok_build.RELEASE.hosts)
+        assert extras.parts[0].url.endswith("-embed-amd64.zip")
+        assert {part.into for part in extras.parts[1:]} == {"site"}
+        assert set(grok_build.RELEASE.extras) == {"win32-x64"}
+
+
+def test_the_boundary_checks_name_openalgo_s_secrets_and_the_user_s_folders(monkeypatch, tmp_path):
+    monkeypatch.setenv("OneDrive", str(tmp_path / "OneDrive"))
+    monkeypatch.setenv("DATABASE_URL", "sqlite:///db/openalgo.db")
+
+    checks = {check["label"]: check for check in grok_build.boundary_checks()}
+    paths = [check["path"] for check in grok_build.boundary_checks()]
+
+    assert checks["env"]["path"] == str(grok_build.PROJECT_ROOT / ".env")
+    assert checks["database"]["path"] == str(grok_build.PROJECT_ROOT / "db" / "openalgo.db")
+    assert Path(checks["vault"]["path"]).is_absolute()
+    assert str(Path.home()) in paths and str(tmp_path / "OneDrive") in paths

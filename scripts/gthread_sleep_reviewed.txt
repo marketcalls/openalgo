@@ -27,3 +27,4 @@ services/agent/live_turns.py::LiveTurn.frames_from  # benign: a page following a
 
 # --- Short bounded waits on a request thread -------------------------------
 services/openscript_commands.py::_across_processes  # benign: polls a non-blocking lock on the OpenScript command file every 10 ms for at most 2 s, holding no other lock; a change holds it for milliseconds, so a Stop waits only behind another process's change
+services/agent/engines/acp/grok_build_box.py::_serve_pipe  # benign: the launcher's own daemon pipe thread, outside the app; 50 ms between tries to make a pipe instance

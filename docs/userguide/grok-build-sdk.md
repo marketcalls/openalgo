@@ -21,8 +21,8 @@ models; using one changes nothing in the other.
    glibc).** OpenAlgo's Docker image is Linux and has it already. Alpine and
    Windows on Arm are not offered.
 3. **Internet access from the machine running OpenAlgo** to
-   `files.pythonhosted.org` (the install), `cursor.com` and `api.cursor.com`
-   (the sign-in, the account and every turn).
+   `files.pythonhosted.org` and, on Windows, `www.python.org` (the install),
+   `cursor.com` and `api.cursor.com` (the sign-in, the account and every turn).
 
 ***
 
@@ -31,7 +31,12 @@ models; using one changes nothing in the other.
 Open Agent settings, Engines, **Grok Build SDK**, and choose **Install Grok
 Build SDK 1.6.1**. OpenAlgo downloads the `cursor-sdk` package for your machine
 from PyPI (about 50 to 60 MB), checks it against the sha256 it was tested
-with, and keeps it in its own engines folder:
+with, and keeps it in its own engines folder. On Windows the same click also
+downloads a Python of the engine's own (Python 3.14's embeddable build from
+python.org) and the six small packages the SDK needs from PyPI, about 13 MB
+more, each checked the same way; the button shows the whole size. The
+engine's turns run on that Python, inside the boundary described under
+[Where it runs](#where-it-runs).
 
 - Windows: `%LOCALAPPDATA%\OpenAlgo\engines\programs\grok_build\1.6.1`
 - macOS and Linux: `~/.local/state/openalgo/engines/programs/grok_build/1.6.1`
@@ -111,6 +116,40 @@ sign-in tool, `mcp_auth`, under OpenAlgo's tools; the test accepts it there
 because it is never run: OpenAlgo refuses it, and a call of it stops the
 reply as a breach. Any other name, such as `FetchMcpResource`, or `mcp_auth`
 under any other server, fails the test.
+
+#### Where it runs
+
+The SDK starts a local agent of its own, and that agent can read files on
+the machine without asking OpenAlgo. So OpenAlgo runs Grok Build SDK inside a
+boundary the operating system enforces, and never without it:
+
+- **Windows:** each conversation's turns run in a Windows app container of
+  their own (the kind Store apps run in). It may read the engine's own
+  program folder, read and write that conversation's working folder and a
+  home beside it, and reach the internet. It cannot read your user folder,
+  OneDrive, other drives, OpenAlgo's folder, its `.env`, database or key
+  vault, or another conversation's folder. It cannot reach services on this
+  computer, OpenAlgo's included, other than OpenAlgo's tools for that turn,
+  and it cannot start any program beyond the SDK's own two.
+
+Before each turn, from inside the boundary, the engine checks that it cannot
+read OpenAlgo's `.env`, database, key vault and folder, your user folder, and
+another conversation's folder. If any one of them is readable, or a check
+cannot run, the turn does not start and the Agent says which one in a plain
+sentence. There is no setting to skip the boundary or the check.
+
+- If OpenAlgo itself is installed under a folder that every app may read,
+  such as `C:\Program Files`, the check finds OpenAlgo's files readable and
+  refuses. Move OpenAlgo to a folder of your own, such as one under your
+  user folder or `D:\OpenAlgo`.
+- If the conversation's working folder is inside a git repository, the turn
+  is refused, because the engine would send that repository's file names and
+  branch to Grok Build.
+
+Every engine tells its provider the folder it works in. On Windows that
+folder is under `%LOCALAPPDATA%\OpenAlgo\engines`, so the path the provider
+sees includes your Windows account name; the folder's own name is a random
+looking code that says nothing about the conversation.
 
 #### If cursor-sdk 1.6.1 leaves PyPI
 
