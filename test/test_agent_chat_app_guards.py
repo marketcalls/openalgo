@@ -32,8 +32,10 @@ from services.agent import (
     chat_bridge,
     discord_chat,
     discord_gateway,
+    inbox,
     media_store,
     outbound,
+    report_delivery,
     slack_chat,
     slack_socket,
 )
@@ -477,6 +479,99 @@ class TestAfterThePairingEnds:
 
         assert len(bridge.resumed) == 1 and bridge.frames.closed
         assert "NIFTY is up." not in json.dumps(self.sent(platforms[kind]))
+
+
+def _trader_writes(kind: str, words: str) -> None:
+    if kind == "slack":
+        slack_chat.on_event(slack_tests.dm(words), "UBOT", "EvTrader")
+    else:
+        discord_chat.on_message(discord_tests.message(words), discord_tests.CONFIG)
+
+
+def _other_writes(kind: str, words: str) -> None:
+    who = {"user": THEIRS[kind].external_id, "channel": THEIRS[kind].chat_id}
+    if kind == "slack":
+        slack_chat.on_event(slack_tests.dm(words, **who), "UBOT", "EvOther")
+    else:
+        discord_chat.on_message(discord_tests.message(words, **who), discord_tests.CONFIG)
+
+
+@pytest.mark.parametrize("kind", ["slack", "discord"])
+class TestAQuestionIsForTheAccountItWasSentTo:
+    @pytest.fixture
+    def asked(
+        self,
+        slack_platform: Platform,
+        discord_platform: Platform,
+        bridge: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        kind: str,
+    ) -> tuple[int, int]:
+        """A report's question sent to the paired account: the chat it is in and its item."""
+        {"slack": slack_tests, "discord": discord_tests}[kind].pair()
+        main = agent_db.special_chat(USER, None, "main", "Main")
+        run = {
+            "id": 7,
+            "user_id": USER,
+            "routine": {"name": "Desk", "options": {"send_to": [kind]}},
+            "report_text": "P&L -42,000.\n\nQuestion: Close it?",
+        }
+        item_id = inbox.report_question(main, run, "Close it?")
+        assert main is not None and item_id is not None
+        monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
+        monkeypatch.setattr(agent_db, "record_sent", lambda *_args, **_kw: None)
+        report_delivery._queue(
+            kind,
+            report_delivery.Outgoing(
+                7, 1, USER, "Desk", "Close it?", "Close it?", places={kind: "direct"}
+            ),
+        )
+        assert report_delivery.drain(10)
+        return main, item_id
+
+    def test_its_next_message_answers_it(
+        self, asked: tuple[int, int], bridge: Any, kind: str
+    ) -> None:
+        main, item_id = asked
+
+        _trader_writes(kind, "Yes, close it")
+
+        ((_user, chat, words, _trading),) = bridge.started
+        assert (chat, words) == (main, "Yes, close it")
+        settled = agent_db.get_inbox_item(USER, item_id)
+        assert settled is not None and settled["state"] != agent_db.INBOX_OPEN
+
+    @pytest.mark.parametrize("how", ["unpaired in OpenAlgo", "unpaired in the app", "replaced"])
+    def test_another_account_s_first_words_never_answer_it(
+        self, asked: tuple[int, int], bridge: Any, kind: str, how: str
+    ) -> None:
+        main, item_id = asked
+        if how == "unpaired in OpenAlgo":
+            assert channels.unpair(USER, kind)
+        elif how == "unpaired in the app":
+            _trader_writes(kind, "unpair")
+            assert agent_db.account_of_trader(USER, kind) is None
+        assert channels.pair(THEIRS[kind], channels.new_code(USER, kind).text).user_id == USER
+
+        _other_writes(kind, "yes hello")
+
+        ((_user, chat, words, _trading),) = bridge.started
+        assert words == "yes hello" and chat != main
+        still = agent_db.get_inbox_item(USER, item_id)
+        assert still is not None and still["state"] == agent_db.INBOX_OPEN
+
+    def test_unpairing_forgets_it_for_the_same_account_too(
+        self, asked: tuple[int, int], bridge: Any, kind: str
+    ) -> None:
+        main, _item_id = asked
+        before = agent_db.account_of_trader(USER, kind)
+        assert before is not None and channels.unpair(USER, kind)
+        assert channels.pair(before, channels.new_code(USER, kind).text).user_id == USER
+
+        _trader_writes(kind, "hello again")
+
+        ((_user, chat, _words, _trading),) = bridge.started
+        assert chat != main
 
 
 class TestThePickedChannel:

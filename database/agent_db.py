@@ -9668,18 +9668,20 @@ def paired_chat(kind: str, external_id: str) -> str | None:
     return None if row is None else str(row.chat_id)
 
 
-def chat_of_trader(user_id: str, kind: str) -> str | None:
-    """The chat the trader's account in ``kind`` paired in, or None when they have none there.
+def account_of_trader(user_id: str, kind: str) -> ChannelAccount | None:
+    """The trader's paired account in ``kind``, or None when they have none there.
 
     Raises:
         SQLAlchemyError: The read failed.
     """
     row = (
-        db_session.query(AgChannel.chat_id)
+        db_session.query(AgChannel.external_id, AgChannel.chat_id, AgChannel.label)
         .filter(AgChannel.user_id == user_id, AgChannel.kind == kind)
         .first()
     )
-    return None if row is None else str(row.chat_id)
+    if row is None:
+        return None
+    return ChannelAccount(kind, str(row.external_id), str(row.chat_id), str(row.label))
 
 
 def point_channel(user_id: str, kind: str, bot_id: int | None, conversation_id: int | None) -> bool:

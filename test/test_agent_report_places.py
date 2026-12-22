@@ -15,7 +15,7 @@ from sqlalchemy.exc import OperationalError
 from database import agent_db
 from events.agent_events import NeedsYouEvent
 from services.agent import channels as pairing
-from services.agent import inbox, report_delivery, routines
+from services.agent import chat_app_service, discord_chat, inbox, report_delivery, routines
 from services.agent.tools import ToolContext
 from services.agent.tools.check_back import CheckBackToolkit
 
@@ -39,6 +39,15 @@ def pair(apps: types.SimpleNamespace, kind: str) -> None:
     code = pairing.new_code(USER, kind).text
     assert pairing.pair(agent_db.ChannelAccount(kind, *WHO[kind], "@t"), code).user_id == USER
     apps.platform.calls.clear()
+
+
+def end_pairing(kind: str, then: str) -> None:
+    """End the pairing, by unpairing or by pairing another account in its place."""
+    if then == "unpair":
+        assert pairing.unpair(USER, kind)
+        return
+    other = agent_db.ChannelAccount(kind, "999", "998", "@o")
+    assert pairing.pair(other, pairing.new_code(USER, kind).text).user_id == USER
 
 
 def saved(send_to: list[str], stored: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -110,10 +119,10 @@ class TestTheDirectMessage:
         pair(apps, kind)
         options = saved([kind])
 
-        def unread(*_args: Any) -> str | None:
+        def unread(*_args: Any) -> agent_db.ChannelAccount | None:
             raise OperationalError("select", {}, Exception("database is locked"))
 
-        monkeypatch.setattr(agent_db, "chat_of_trader", unread)
+        monkeypatch.setattr(agent_db, "account_of_trader", unread)
 
         said = run_reports(options, monkeypatch)
 
@@ -139,6 +148,66 @@ class TestTheDirectMessage:
 
         assert channels[kind].sent == []
         assert said == {kind: report_delivery.NOT_CHOSEN.format(label=kind.capitalize())}
+
+    def test_with_no_choice_on_record_not_even_the_paired_direct_message_gets_it(
+        self,
+        apps: Any,
+        channels: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        kind: str,
+    ) -> None:
+        pair(apps, kind)
+
+        said = run_reports({"send_to": [kind]}, monkeypatch)
+
+        assert channels[kind].sent == [] and apps.platform.calls == []
+        assert said == {kind: report_delivery.NOT_CHOSEN.format(label=kind.capitalize())}
+        assert "not on record" in caplog.text
+
+    @pytest.mark.parametrize("then", ["unpair", "another account"])
+    def test_a_pairing_that_ends_just_before_the_send_gets_nothing(
+        self, apps: Any, channels: Any, monkeypatch: pytest.MonkeyPatch, kind: str, then: str
+    ) -> None:
+        pair(apps, kind)
+        options = saved([kind])
+        real = chat_app_service.active
+        ended: list[bool] = []
+
+        def active(asked: str) -> bool:
+            if not ended:
+                ended.append(True)
+                end_pairing(kind, then)
+            return real(asked)
+
+        monkeypatch.setattr(chat_app_service, "active", active)
+
+        said = run_reports(options, monkeypatch)
+
+        assert ended and channels[kind].sent == [] and apps.platform.calls == []
+        assert said == {kind: report_delivery.NOT_PAIRED.format(label=kind.capitalize())}
+
+    def test_the_question_it_asks_is_held_for_the_account_that_got_it(
+        self, apps: Any, channels: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+    ) -> None:
+        pair(apps, kind)
+        monkeypatch.setattr(report_delivery.channel_approvals, "_questions", {})
+
+        said = run_reports(saved([kind]), monkeypatch, question="Close it at -42,000?")
+
+        assert said == {kind: report_delivery.DELIVERED}
+        held = report_delivery.channel_approvals.take_question(kind, USER, sender=WHO[kind])
+        assert held is not None and held.asked == WHO[kind]
+
+    def test_disconnect_forgets_the_question_it_asked(
+        self, apps: Any, channels: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+    ) -> None:
+        pair(apps, kind)
+        run_reports(saved([kind]), monkeypatch, question="Close it at -42,000?")
+
+        assert route_tests.call(apps, "delete", f"/chat-apps/{kind}")[0] == 200
+
+        assert report_delivery.channel_approvals.take_question(kind, USER, sender=WHO[kind]) is None
 
     def test_its_question_is_not_pinged_to_the_webhook_when_it_was_not_delivered(
         self, apps: Any, channels: Any, monkeypatch: pytest.MonkeyPatch, kind: str
@@ -183,6 +252,21 @@ class TestTheDirectMessage:
         assert channels[kind].sent == []
 
 
+@pytest.mark.parametrize("then", ["unpair", "another account"])
+def test_a_discord_report_waiting_out_a_rate_limit_is_not_sent_once_the_pairing_ends(
+    apps: Any, channels: Any, monkeypatch: pytest.MonkeyPatch, then: str
+) -> None:
+    pair(apps, "discord")
+    options = saved(["discord"])
+    monkeypatch.setattr(discord_chat.time, "sleep", lambda _seconds: end_pairing("discord", then))
+    apps.platform.rate_limited = 1
+
+    said = run_reports(options, monkeypatch)
+
+    assert len(apps.platform.calls) == 1
+    assert said == {"discord": report_delivery.NOT_PAIRED.format(label="Discord")}
+
+
 @pytest.mark.parametrize("kind", KINDS)
 class TestTheWebhook:
     def test_chosen_before_pairing_it_stays_the_webhook_and_offers_no_answer_there(
@@ -217,10 +301,10 @@ class TestTheWebhook:
     def test_choosing_it_while_the_pairing_cannot_be_read_is_refused(
         self, apps: Any, channels: Any, monkeypatch: pytest.MonkeyPatch, kind: str
     ) -> None:
-        def unread(*_args: Any) -> str | None:
+        def unread(*_args: Any) -> agent_db.ChannelAccount | None:
             raise OperationalError("select", {}, Exception("database is locked"))
 
-        monkeypatch.setattr(agent_db, "chat_of_trader", unread)
+        monkeypatch.setattr(agent_db, "account_of_trader", unread)
 
         with pytest.raises(routines.RoutineRefusal, match="could not read"):
             saved([kind])

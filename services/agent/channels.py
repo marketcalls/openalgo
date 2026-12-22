@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from database import agent_db
 from database.agent_db import ChannelAccount
-from services.agent import events
+from services.agent import channel_approvals, events
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -157,6 +157,7 @@ def unpair(user_id: str, kind: str) -> bool | None:
     """Remove the trader's pairing with ``kind``: whether there was one, None on failure."""
     removed = agent_db.unpair_channel(user_id, kind)
     if removed:
+        channel_approvals.forget_question(kind, user_id)
         events.channels_changed()
     return removed
 
@@ -197,6 +198,7 @@ def unpair_account(kind: str, external_id: str) -> str | None:
     """Remove an account's pairing, as asked from the app: the trader it had, or None."""
     user_id = agent_db.unpair_account(kind, external_id)
     if user_id is not None:
+        channel_approvals.forget_question(kind, user_id)
         events.channels_changed()
     return user_id
 

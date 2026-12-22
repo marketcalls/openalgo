@@ -672,7 +672,8 @@ def _answering(account: ChannelAccount) -> _Answering | None:
     if link is None or not channel_approvals.answers(link):
         return None
     user_id = str(link["user_id"])
-    held = channel_approvals.take_question(account.kind, user_id)
+    sender = channel_approvals.account_key(account)
+    held = channel_approvals.take_question(account.kind, user_id, sender=sender)
     if held is None:
         return None
     try:

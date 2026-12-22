@@ -22,7 +22,9 @@ one-time code. Neither needs a public address.
   when you had paired one, otherwise the alert channel. A report for your
   direct message is never sent to the alert channel instead.
 - Disconnect or unpair while a bot is still answering, and nothing more of that
-  answer is sent. It stays in the chat in OpenAlgo.
+  answer is sent. It stays in the chat in OpenAlgo. The same goes for a report
+  still waiting to be sent, and a question a report asked there is no longer
+  answered from it, also when you pair another account.
 - **Upgrade from 2.0.4.4:** nothing to do. The first start records that your
   routines, check-backs and watches that already send to Slack or Discord go to
   the alert channel they use now, and they stay there when you pair the app.

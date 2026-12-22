@@ -4358,7 +4358,8 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
 - **Unpairing** leaves the connection on, so each send of a bot's words, its
   approval cards and its media also checks that the account the turn answers is
   still paired, and sends nothing when it is not or that cannot be read
-  (`channels.still_paired`). A command's own reply, such as the one to `unpair`,
+  (`channels.still_paired`). A report to the direct message is checked the same
+  way before each try. A command's own reply, such as the one to `unpair`,
   is sent without that check.
 - Turns from either app book usage source `chat_app`, as Telegram's do.
 
@@ -5239,7 +5240,9 @@ A run's result is a report into a chat the trader reads, never an Inbox item
   the next message there answers it in the report's chat
   (`channel_approvals.hold_question`), unless the trader switched that chat
   app's link off: then the report goes without that offer, the question is
-  pinged as one the channel missed, and no message there answers it.
+  pinged as one the channel missed, and no message there answers it. The
+  question is held for the account the report went to: unpairing or Disconnect
+  forgets it, and a message from another account paired since never answers it.
 
 ### Routines started from outside
 
