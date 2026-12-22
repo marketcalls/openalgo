@@ -420,8 +420,8 @@ def test_an_upgraded_install_with_engines_signed_in_tests_none(client, engines):
     assert turns(engines.home) == 0
 
 
-def found(monkeypatch, tmp_path: Path, **sign_in: bool | None) -> None:
-    """Discovery found every engine of the registry installed, with ``sign_in``."""
+def found(monkeypatch, tmp_path: Path, *, signed_in: bool) -> None:
+    """Discovery found every engine of the registry installed, with this sign-in."""
     program = tmp_path / "engine-program"
     program.write_text("program", encoding="utf-8")
     states = {
@@ -431,7 +431,7 @@ def found(monkeypatch, tmp_path: Path, **sign_in: bool | None) -> None:
             path=str(program),
             argv=(str(program),),
             version="999.0.0",
-            sign_in=SignInStatus(**sign_in),
+            sign_in=SignInStatus(signed_in=signed_in),
         )
         for kind in ENGINE_KINDS
     }
@@ -521,7 +521,7 @@ def test_what_is_kept_of_a_test_holds_no_key_or_account(client, engines):
         agent_db.AgSetting.key.like("engine_test_%")
     )
     (row,) = rows.all()
-    assert set(json.loads(row.value)) == {
+    assert set(json.loads(str(row.value))) == {
         "result",
         "message",
         "at",
