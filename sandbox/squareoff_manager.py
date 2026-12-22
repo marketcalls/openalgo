@@ -23,6 +23,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.sandbox_db import SandboxPositions, db_session, get_config
 from sandbox.position_manager import PositionManager
+from utils.constants import CRYPTO_EXCHANGES
 from utils.logging import get_logger
 from utils.runtime import gthread_active
 
@@ -134,6 +135,8 @@ class SquareOffManager:
                 # Check each position against its exchange's square-off time
                 for position in mis_positions:
                     exchange = position.exchange
+                    if exchange in CRYPTO_EXCHANGES:
+                        continue  # trades round the clock, so there is no session to close for
                     square_off_time = self.square_off_times.get(exchange)
 
                     if not square_off_time:

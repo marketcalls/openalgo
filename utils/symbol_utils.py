@@ -5,9 +5,8 @@ Shared symbol classification helpers used across the sandbox and other modules.
 
 from decimal import Decimal
 
-from utils.constants import CRYPTO_EXCHANGES, FNO_EXCHANGES
 from database.token_db_enhanced import fno_search_symbols
-from utils.constants import INSTRUMENT_PERPFUT
+from utils.constants import CRYPTO_EXCHANGES, FNO_EXCHANGES, INSTRUMENT_PERPFUT
 
 
 def normalize_contract_value(raw) -> Decimal:

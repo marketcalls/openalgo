@@ -183,6 +183,8 @@ EXCHANGE_CLOSE_TIMES = {
     "BCD": dt_time(17, 0),
     "MCX": dt_time(23, 30),
     "NCDEX": dt_time(17, 0),
+    # Delta Exchange settles at 12:00 UTC.
+    "CRYPTO": dt_time(17, 30),
 }
 DEFAULT_CLOSE_TIME = dt_time(15, 30)
 

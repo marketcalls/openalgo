@@ -290,6 +290,14 @@ def test_sandbox_keeps_its_own_expiry_time_on_other_exchanges(
     assert master.calls == []
 
 
+def test_sandbox_settles_a_crypto_contract_at_1730(calendar, master, settles_on_expiry_day):
+    day = date(2026, 12, 17)
+
+    assert expired("BTC17DEC2690000CE", "CRYPTO", at(day, 15, 30)) is False
+    assert expired("BTC17DEC2690000CE", "CRYPTO", at(day, 17, 29)) is False
+    assert expired("BTC17DEC2690000CE", "CRYPTO", at(day, 17, 30)) is True
+
+
 def test_sandbox_next_day_setting_still_waits_for_the_day_after(calendar, master, monkeypatch):
     monkeypatch.setattr(position_manager, "get_config", lambda key, default=None: "next_day")
 
