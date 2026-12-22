@@ -90,7 +90,7 @@ def test_reconcile_does_not_erase_a_concurrent_credit(monkeypatch):
 
     It reads funds, logs the discrepancy, then writes. A credit committed in
     that gap was erased by the old write, which set available_balance from the
-    earlier read.
+    earlier read. Now the credit waits for the correction to commit.
     """
     from sandbox import fund_manager
     from sandbox.fund_manager import FundManager, reconcile_margin
@@ -109,12 +109,20 @@ def test_reconcile_does_not_erase_a_concurrent_credit(monkeypatch):
         def warning(self, message, *args, **kwargs):
             real_logger.warning(message, *args, **kwargs)
             if "Margin discrepancy detected" in str(message) and not fired:
-                fired.append(1)
-                run_in_thread(lambda: FundManager(USER).credit_sale_proceeds(credit, "race"))
+                writer = threading.Thread(target=add_credit, daemon=True)
+                fired.append(writer)
+                writer.start()
+                writer.join(1.0)
+
+    def add_credit():
+        FundManager(USER).credit_sale_proceeds(credit, "race")
+        release_sessions()
 
     monkeypatch.setattr(fund_manager, "logger", PausingLogger())
 
     has_discrepancy, amount, _ = reconcile_margin(USER, auto_fix=True)
+    if fired:
+        fired[0].join(20)
     release_sessions()
 
     assert fired, "the discrepancy was never reached, so nothing was raced"

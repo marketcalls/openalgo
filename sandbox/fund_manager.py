@@ -38,7 +38,11 @@ from database.sandbox_db import (
     get_config,
 )
 from database.token_db import get_symbol_info
-from sandbox.resting_orders import to_paisa, total_reserved_margin
+from sandbox.resting_orders import (
+    describe_resting_reservations,
+    to_paisa,
+    total_reserved_margin,
+)
 from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
 
@@ -681,19 +685,28 @@ class FundManager:
             logger.exception(f"Error releasing margin for user {self.user_id}: {e}")
             return False, f"Error releasing margin: {str(e)}"
 
-    def stage_transfer_margin_to_holdings(self, amount, description="", log=True):
+    def stage_transfer_margin_to_holdings(self, amount, description="", log=True, cost=None):
         """:meth:`transfer_margin_to_holdings` without the commit.
 
         T+1 settlement stages every transfer and commits once with the holding
         and position changes they belong to.
 
+        Args:
+            amount: The margin the position held.
+            description: For the log line.
+            log: Log the transfer here.
+            cost: What the shares cost, when that is not the margin held: an
+                order reserves at its own price or the quote and can fill at
+                another. The difference moves through the available balance.
+
         Returns:
             ``(ok, message)``. Nothing is committed.
         """
         amount = Decimal(str(amount))
+        paid = amount if cost is None else Decimal(str(cost))
 
         def compute(funds):
-            if amount <= 0:
+            if amount < 0 or paid <= 0:
                 return False, f"Transfer amount must be positive, got {amount}", None
 
             # Same ceiling as release_margin. This is the T+1 settlement
@@ -717,7 +730,10 @@ class FundManager:
             return (
                 True,
                 f"Margin transferred to holdings: ₹{amount}",
-                {"used_margin": funds["used_margin"] - amount},
+                {
+                    "used_margin": funds["used_margin"] - amount,
+                    "available_balance": funds["available_balance"] + (amount - paid),
+                },
             )
 
         ok, message = self._apply(compute)
@@ -1124,18 +1140,57 @@ def reconcile_margin(user_id, auto_fix=True):
         tuple: (has_discrepancy: bool, discrepancy_amount: Decimal, message: str)
     """
     try:
-        for _attempt in range(_FUNDS_WRITE_ATTEMPTS):
-            outcome = _reconcile_once(user_id, auto_fix)
-            if outcome is not None:
-                return outcome
-            # The CAS lost and _reconcile_once rolled back its write
-            # transaction. Read all inputs again before deciding.
+        # Only the write lock makes the reads below agree with the write: an
+        # order placed and cancelled between them leaves the funds row looking
+        # unchanged, so comparing the row would not notice it.
+        if auto_fix and not _lock_funds(user_id):
+            db_session.rollback()
+            return False, Decimal("0"), "No funds record found for user"
 
-        db_session.rollback()
+        snapshot = read_funds_snapshot(user_id)
+        if snapshot is None:
+            return False, Decimal("0"), "No funds record found for user"
+
+        reserved = total_reserved_margin(user_id)
+        current_used_margin = Decimal(str(snapshot.values["used_margin"] or 0))
+        discrepancy = current_used_margin - reserved
+
+        if discrepancy == 0:
+            if auto_fix:
+                db_session.rollback()
+            return False, Decimal("0"), "No margin discrepancy detected"
+
         logger.warning(
-            f"Margin reconciliation for user {user_id} skipped: funds kept changing while it ran"
+            f"Margin discrepancy detected for user {user_id}: "
+            f"used_margin={current_used_margin}, reserved={reserved}, "
+            f"discrepancy={discrepancy}"
         )
-        return False, Decimal("0"), "Funds changed during reconciliation; skipped"
+
+        if not auto_fix:
+            return (
+                True,
+                discrepancy,
+                f"Discrepancy of {discrepancy} detected but not fixed (auto_fix=False)",
+            )
+
+        new_values = {
+            "used_margin": reserved,
+            "available_balance": snapshot.values["available_balance"] + discrepancy,
+        }
+        if not write_funds_if_unchanged(user_id, snapshot, new_values):
+            raise RuntimeError("the funds row changed while its write lock was held")
+        db_session.commit()
+
+        if discrepancy > 0:
+            outcome = f"Released {discrepancy} stuck margin."
+        else:
+            outcome = f"Blocked {-discrepancy} again for what still holds it."
+            resting = describe_resting_reservations(user_id)
+            if resting:
+                logger.warning(f"Resting orders holding margin for user {user_id}: {resting}")
+        logger.info(f"Margin reconciled for user {user_id}: {outcome} New used_margin={reserved}")
+
+        return True, discrepancy, f"Margin reconciled. {outcome}"
 
     except Exception as e:
         logger.exception(f"Error reconciling margin for user {user_id}: {e}")
@@ -1143,76 +1198,15 @@ def reconcile_margin(user_id, auto_fix=True):
         return False, Decimal("0"), f"Error during reconciliation: {str(e)}"
 
 
-def _reconcile_once(user_id, auto_fix):
-    """One read-compare-write pass of :func:`reconcile_margin`.
-
-    Args:
-        user_id: The account to reconcile.
-        auto_fix: Write the correction, or only report it.
-
-    Returns:
-        reconcile_margin's result tuple, or None when the funds row changed
-        between the read and the write and the pass must be repeated.
-    """
-
-    # Funds first. A writer that changes what is reserved in total moves the
-    # funds row in the same commit, so one landing between these two reads
-    # makes the compare-and-set below refuse the write. Read the other way
-    # round, the funds row would still match its snapshot, and the correction
-    # would re-block margin a settlement had just released.
-    snapshot = read_funds_snapshot(user_id)
-    if snapshot is None:
-        return False, Decimal("0"), "No funds record found for user"
-
-    reserved = total_reserved_margin(FundManager(user_id))
-    if reserved is None:
-        db_session.rollback()
-        return None
-
-    # used_margin as read above, fresh from the database: a copy read earlier
-    # would decide the discrepancy on a balance that has since moved.
-    current_used_margin = Decimal(str(snapshot.values["used_margin"] or 0))
-
-    # Calculate discrepancy
-    discrepancy = current_used_margin - reserved
-
-    if discrepancy == 0:
-        return False, Decimal("0"), "No margin discrepancy detected"
-
-    # Log the discrepancy
-    logger.warning(
-        f"Margin discrepancy detected for user {user_id}: "
-        f"used_margin={current_used_margin}, reserved={reserved}, "
-        f"discrepancy={discrepancy}"
+def _lock_funds(user_id) -> bool:
+    """Take the database's write lock on a funds row until the next commit or rollback."""
+    locked = db_session.execute(
+        update(SandboxFunds)
+        .where(SandboxFunds.user_id == user_id)
+        .values(used_margin=SandboxFunds.used_margin),
+        execution_options={"synchronize_session": False},
     )
-
-    if not auto_fix:
-        return (
-            True,
-            discrepancy,
-            f"Discrepancy of {discrepancy} detected but not fixed (auto_fix=False)",
-        )
-
-    # Fix the discrepancy by adjusting used_margin and available_balance, but
-    # only if the funds row is still what was read: an order that blocked
-    # margin in between would otherwise have its block erased.
-    new_values = {
-        "used_margin": reserved,
-        "available_balance": snapshot.values["available_balance"] + discrepancy,
-    }
-    if not write_funds_if_unchanged(user_id, snapshot, new_values):
-        db_session.rollback()
-        return None
-    db_session.commit()
-
-    outcome = (
-        f"Released {discrepancy} stuck margin."
-        if discrepancy > 0
-        else f"Blocked {-discrepancy} again for what still holds it."
-    )
-    logger.info(f"Margin reconciled for user {user_id}: {outcome} New used_margin={reserved}")
-
-    return True, discrepancy, f"Margin reconciled. {outcome}"
+    return locked.rowcount == 1
 
 
 def reconcile_all_users_margin():

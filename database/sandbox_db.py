@@ -466,6 +466,7 @@ def init_db():
     _migrate_add_gtt_trigger_direction()
     _migrate_add_order_gtt_leg_id()
     _migrate_add_charge_columns()
+    _requeue_open_stop_orders()
 
     # Initialize default configuration
     init_default_config()
@@ -605,6 +606,48 @@ def _migrate_add_gtt_trigger_direction():
             )
     except Exception as e:
         logger.exception(f"Could not add sandbox_gtt_legs.trigger_direction: {e}")
+
+
+#: The setting whose presence says _requeue_open_stop_orders has run here.
+STOPS_REQUEUED_KEY = "open_stop_orders_requeued"
+
+
+def _requeue_open_stop_orders():
+    """Once per database, have every open SL order wait for its trigger again.
+
+    Up to 2.0.4.4 "open" did not say that an SL order's trigger had fired: it
+    was also the status of a stop that had never been touched, and of one whose
+    trigger was moved after firing. The marker and the orders are written in
+    one transaction, so a crash leaves neither, and an SL order opened later
+    keeps its status.
+    """
+    from sqlalchemy import insert, select, update
+
+    try:
+        with engine.begin() as conn:
+            if conn.execute(
+                select(SandboxConfig.id).where(SandboxConfig.config_key == STOPS_REQUEUED_KEY)
+            ).first():
+                return
+            conn.execute(
+                insert(SandboxConfig).values(
+                    config_key=STOPS_REQUEUED_KEY,
+                    config_value="1",
+                    description="Open SL orders from before this release wait for their trigger",
+                )
+            )
+            requeued = conn.execute(
+                update(SandboxOrders)
+                .where(SandboxOrders.price_type == "SL", SandboxOrders.order_status == "open")
+                .values(
+                    order_status="trigger pending",
+                    update_timestamp=SandboxOrders.update_timestamp,
+                )
+            ).rowcount
+        if requeued:
+            logger.info(f"{requeued} open sandbox SL order(s) now wait for their trigger again")
+    except Exception as e:
+        logger.exception(f"Could not return open sandbox SL orders to their trigger: {e}")
 
 
 def init_default_config():

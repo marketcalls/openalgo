@@ -249,9 +249,15 @@ pending) and GTTs that have not fired hold, each counted once.
 - **Reset.** Orders and GTTs still resting hold their margin out of the new
   capital.
 
+- **Deliver.** At T+1 a delivery buy gives up the margin it held and the balance
+  pays what the shares cost. The two differ when the order filled away from the
+  price it reserved at, or when delivery leverage is above 1.
+
 Reconciliation compares used margin with that sum after every fill, when the
 sandbox starts and after each broker login. Margin nothing holds is released.
-Margin missing for something that still holds it is blocked again.
+Margin missing for something that still holds it is blocked again, and the log
+names each resting order that holds margin. An order stays in the order book
+until it is filled, cancelled or rejected, whatever day it was placed.
 
 ## MIS Leverage Example
 

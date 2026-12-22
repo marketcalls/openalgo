@@ -224,13 +224,14 @@ def test_t1_settlement_runs_once(monkeypatch):
     assert funds["available"] == CAPITAL - 170000
 
 
-def test_t1_moves_the_margin_each_buy_reserved():
+def test_t1_frees_what_each_buy_reserved_and_pays_what_it_cost():
     """Fills away from their quotes leave no margin behind at T+1.
 
     The figures of 6 Nov 2026: BOSCHLTD reserved at its 51,240 quote and filled
     at 51,270; ETERNAL reserved at 357.15 and filled at 357.10. Moving quantity
     times the fill average took 871,590 for BOSCHLTD, left 897,722.25 for
-    ETERNAL's 898,106.50, refused that, and stranded the 897,722.25.
+    ETERNAL's 898,106.50, refused that, and stranded the 897,722.25. The balance
+    pays what the shares cost, which is the value they enter the holdings at.
     """
     from database.sandbox_db import SandboxHoldings, db_session
     from sandbox.holdings_manager import HoldingsManager
@@ -244,7 +245,7 @@ def test_t1_moves_the_margin_each_buy_reserved():
 
     funds = funds_of(USER)
     assert funds["used"] == Decimal("0.00")
-    assert funds["available"] == CAPITAL - Decimal("1769312.25")
+    assert funds["available"] == CAPITAL - Decimal("1769696.50")
     db_session.remove()
     held = {h.symbol: h.quantity for h in SandboxHoldings.query.filter_by(user_id=USER)}
     db_session.remove()

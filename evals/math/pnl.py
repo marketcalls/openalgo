@@ -80,7 +80,13 @@ def _book_total(sequence: Mapping[str, Any]) -> float:
 
 def _sandbox_total(sequence: Mapping[str, Any]) -> float:
     """The sandbox books each fill, then marks what is open the way its position page does."""
-    from database.sandbox_db import SandboxFunds, SandboxPositions, db_session, init_db
+    from database.sandbox_db import (
+        SandboxFunds,
+        SandboxOrders,
+        SandboxPositions,
+        db_session,
+        init_db,
+    )
     from sandbox.execution_engine import ExecutionEngine
     from sandbox.position_manager import PositionManager
 
@@ -99,7 +105,7 @@ def _sandbox_total(sequence: Mapping[str, Any]) -> float:
     db_session.commit()
     engine = ExecutionEngine()
     for index, (side, quantity, price) in enumerate(sequence["fills"]):
-        order = SimpleNamespace(
+        order = SandboxOrders(
             user_id=user,
             orderid=f"{user}-{index}",
             symbol=SYMBOL,
@@ -107,9 +113,17 @@ def _sandbox_total(sequence: Mapping[str, Any]) -> float:
             product=PRODUCT,
             action=side,
             quantity=int(quantity),
-            margin_blocked=Decimal("0.00"),
+            pending_quantity=int(quantity),
+            price=Decimal(str(price)),
+            price_type="LIMIT",
+            order_status="open",
         )
-        engine._update_position(order, Decimal(str(price)))
+        db_session.add(order)
+        db_session.commit()
+        engine._execute_order(order, Decimal(str(price)))
+        db_session.refresh(order)
+        if order.order_status != "complete":
+            raise RuntimeError(f"{order.orderid} did not fill: {order.rejection_reason}")
     position = SandboxPositions.query.filter_by(
         user_id=user, symbol=SYMBOL, exchange=EXCHANGE, product=PRODUCT
     ).one()
