@@ -217,6 +217,18 @@ def test_what_an_order_waits_for_goes_ahead_of_polling(
     assert account.reads == [(endpoint, True) for endpoint in endpoints]
 
 
+def test_option_legs_that_each_read_their_own_reference_go_ahead_of_polling(
+    clock,  # noqa: F811
+    account,
+    monkeypatch,
+) -> None:
+    """Commodity legs are priced from the future of their own expiry."""
+    monkeypatch.setattr(options_multiorder_service, "legs_share_one_reference", lambda *_a: False)
+    run_one(clock, place_option_legs)
+    assert account.orders == 2
+    assert account.reads == [("GetQuotes", True)] * 4
+
+
 def test_a_basket_marks_its_reads_on_every_pool_thread(account) -> None:
     success, answer, _code = place_basket()
     assert success and account.orders == 2, answer
