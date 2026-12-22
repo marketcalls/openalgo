@@ -509,6 +509,12 @@ def init_latency_db():
     add_missing_columns(latency_engine)
 
 
+_ADD_COLUMN = {
+    "queue_wait_ms": text("ALTER TABLE order_latency ADD COLUMN queue_wait_ms FLOAT"),
+    "broker_calls": text("ALTER TABLE order_latency ADD COLUMN broker_calls INTEGER"),
+}
+
+
 def add_missing_columns(engine: Engine, dry_run: bool = False) -> list[str]:
     """Add the columns an older ``order_latency`` table lacks, leaving its rows alone.
 
@@ -521,16 +527,15 @@ def add_missing_columns(engine: Engine, dry_run: bool = False) -> list[str]:
         not exist yet, because it is then created whole.
     """
     inspector = inspect(engine)
-    table = OrderLatency.__table__
-    if not inspector.has_table(table.name):
+    table = OrderLatency.__tablename__
+    if not inspector.has_table(table):
         return []
-    present = {column["name"] for column in inspector.get_columns(table.name)}
-    missing = [name for name in ("queue_wait_ms", "broker_calls") if name not in present]
+    present = {column["name"] for column in inspector.get_columns(table)}
+    missing = [name for name in _ADD_COLUMN if name not in present]
     if missing and not dry_run:
         with engine.begin() as connection:
             for name in missing:
-                kind = table.columns[name].type.compile(engine.dialect)
-                connection.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {name} {kind}"))
+                connection.execute(_ADD_COLUMN[name])
     return missing
 
 

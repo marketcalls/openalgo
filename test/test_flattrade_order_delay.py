@@ -101,6 +101,7 @@ def broker(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Iterator
     monkeypatch.setattr(flattrade_data, "_apply_rate_limit", limiter.acquire)
     monkeypatch.setattr(order_api, "ORDER_LIMITER", orders)
     monkeypatch.setattr(order_api, "_position_cache", order_api.PositionBookCache())
+    monkeypatch.setattr(order_api, "_symbol_locks", order_api.SymbolLocks(name="test"))
     monkeypatch.setattr(transform_data, "get_br_symbol", lambda symbol, exchange: symbol)
     monkeypatch.setattr(
         transform_data, "get_symbol_info", lambda symbol, exchange: SimpleNamespace(tick_size=0.1)
