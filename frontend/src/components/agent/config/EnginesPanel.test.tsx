@@ -643,9 +643,10 @@ describe('EnginesPanel', () => {
     api.getEngineSignIn.mockResolvedValue(signInFlow({ state: 'signed_in', user_code: null }))
     testSocket.push('agent_sign_in', { provider: 'codex' })
 
-    expect(await within(codex).findByText('Codex is signed in.')).toBeInTheDocument()
     await waitFor(() => expect(api.getEngines.mock.calls.length).toBeGreaterThan(listedBefore))
     expect(await within(codex).findByText('Yes, as trader@example.com')).toBeInTheDocument()
+    expect(within(codex).queryByText('ABCD-EFGH')).toBeNull()
+    expect(within(codex).getByRole('button', { name: 'Test' })).toBeEnabled()
   })
 
   it('shows version, program and account once signed in, with the Test', async () => {
@@ -675,12 +676,12 @@ describe('EnginesPanel', () => {
     const codex = await row('Codex')
     expect(within(codex).getByText('Yes, with an API key')).toBeInTheDocument()
     expect(within(codex).getByText(/billed to that API account/)).toHaveTextContent(
-      'Choose Sign in again'
+      'Choose Sign in again under Details'
     )
     const claude = await row('Claude Code')
     expect(within(claude).getByText('Yes, with an API key, as trader@example.com')).toBeVisible()
     expect(within(claude).getByText(/billed to that API account/)).toHaveTextContent(
-      'Run the sign-in command below'
+      'Run the sign-in command under Details'
     )
     expect(within(claude).getByText('/home/trader/.local/bin/claude auth login')).toBeVisible()
   })
@@ -695,7 +696,7 @@ describe('EnginesPanel', () => {
     ).toBeInTheDocument()
     expect(within(opencode).queryByText(/billed to that API account/)).toBeNull()
     expect(within(opencode).getByText(/runs only its free models/)).toHaveTextContent(
-      'Run the sign-in command below'
+      'Run the sign-in command under Details'
     )
     expect(within(opencode).getByText(OPENCODE_SIGN_IN)).toBeVisible()
     expect(within(opencode).queryByText(OPENCODE_SIGN_OUT)).toBeNull()

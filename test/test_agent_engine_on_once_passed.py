@@ -186,7 +186,7 @@ def test_no_default_bot_or_routine_model_changes(signed_in):
     assert default_id() == api_model
     bot = agent_db.AgBot(user_id=USER, name="Scanner", model_id=api_model)
     routine = agent_db.AgRoutine(
-        user_id=USER, name="Open", task="Look", trigger="manual", model_id=api_model
+        user_id=USER, name="Open", task="Look", schedule={}, options={"model_id": api_model}
     )
     agent_db.db_session.add_all([bot, routine])
     agent_db.db_session.commit()
@@ -199,4 +199,4 @@ def test_no_default_bot_or_routine_model_changes(signed_in):
     agent_db.db_session.expire_all()
     assert default_id() == api_model
     assert agent_db.db_session.query(agent_db.AgBot).one().model_id == api_model
-    assert agent_db.db_session.query(agent_db.AgRoutine).one().model_id == api_model
+    assert agent_db.db_session.query(agent_db.AgRoutine).one().options == {"model_id": api_model}

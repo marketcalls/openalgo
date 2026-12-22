@@ -52,7 +52,7 @@ export interface EngineSafetyTestProps {
  * The safety test every engine's card offers: what it costs or why it cannot
  * run now, its button, a running state whoever started it, and how the last
  * one ended. The model to test on is offered only where one may be needed: the
- * last test did not pass, its model needs a word, or the trader chose one before.
+ * last test did not pass, a sign-in is failing, or the trader chose one before.
  */
 export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
   const queryClient = useQueryClient()
@@ -73,6 +73,7 @@ export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
     !refusal &&
     (engine.test_note !== null ||
       engine.test_model !== null ||
+      engine.sign_ins.some((signIn) => signIn.failure !== null) ||
       (engine.last_test !== null && engine.last_test.result !== 'pass'))
 
   const run = useMutation({
