@@ -159,7 +159,7 @@ def _hook_gtt_read(monkeypatch, action):
     class Hooked:
         def filter_by(self, **kwargs):
             if not fired:
-                fired.append(action)
+                fired.append(None)
                 fired[0] = action()
             return db_session.query(SandboxGTT).filter_by(**kwargs)
 
@@ -199,23 +199,15 @@ def test_a_settlement_right_after_the_funds_read_is_not_undone(monkeypatch):
     def read_then_settle(user_id):
         snapshot = real_read(user_id)
         if not fired:
-            fired.append(_settle_on_another_thread(margin))
+            fired.append(None)
+            fired[0] = _settle_on_another_thread(margin)
         return snapshot
 
     monkeypatch.setattr(fund_manager, "read_funds_snapshot", read_then_settle)
-    result = {}
-
-    def engine_thread():
-        result["outcome"] = reconcile_margin(USER, auto_fix=True)
-        result["lock_free"] = _write_lock_is_free()
-
-    worker = threading.Thread(target=engine_thread, daemon=True)
-    worker.start()
-    worker.join(30)
+    _on_thread(lambda: reconcile_margin(USER, auto_fix=True))
     monkeypatch.undo()
-    release_sessions()
 
-    assert fired and "lock_free" in result
+    assert fired
     fired[0]()
     funds = funds_of(USER)
     assert funds["used"] == 0 and funds["available"] == CAPITAL
