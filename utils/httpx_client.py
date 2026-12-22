@@ -277,11 +277,8 @@ class _BrokerClient(httpx.Client):
     def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
         """Send ``request``, adding its time to the latency monitor's broker time."""
         note_request_sent()
-        started = time.monotonic()
-        try:
+        with broker_timing.broker_call():
             return super().send(request, **kwargs)
-        finally:
-            broker_timing.add_broker_call(time.monotonic() - started)
 
     def _init_transport(
         self,

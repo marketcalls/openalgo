@@ -154,7 +154,7 @@ class LatencyTracker:
         """Get total overhead from our processing"""
         return self.stage_times.get("validation", 0) + self.stage_times.get("broker_response", 0)
 
-    def latencies(self) -> dict[str, float]:
+    def latencies(self) -> dict[str, float | None]:
         """Where the time went, in milliseconds, as ``OrderLatency.log_latency`` takes it.
 
         A broker plugin that makes its calls outside the shared HTTP client is
@@ -166,10 +166,11 @@ class LatencyTracker:
             "queue_wait": self.broker.queue_wait_ms,
             "broker_calls": self.broker.calls,
         }
-        if self.broker.calls or self.broker.queue_wait_ms:
+        queue_wait = self.broker.queue_wait_ms or 0.0
+        if self.broker.calls or queue_wait:
             total = self.get_total_time()
             rtt = self.broker.broker_ms
-            overhead = max(total - rtt - self.broker.queue_wait_ms, 0.0)
+            overhead = max(total - rtt - queue_wait, 0.0)
         else:
             rtt = self.get_rtt()
             overhead = self.get_overhead()

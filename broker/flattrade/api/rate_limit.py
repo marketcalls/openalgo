@@ -164,7 +164,7 @@ class SlidingWindowLimiter:
                 "before Flattrade API call"
             )
             time.sleep(sleep_time)
-            broker_timing.add_queue_wait(sleep_time)
+        broker_timing.add_queue_wait(sleep_time)
 
     async def acquire_async(self) -> None:
         """Same reservation, awaiting asyncio.sleep so the loop is not blocked."""

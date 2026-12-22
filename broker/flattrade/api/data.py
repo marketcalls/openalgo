@@ -20,7 +20,7 @@ from broker.flattrade.api.rate_limit import (
 )
 from database.market_calendar_db import get_market_timings_for_date
 from database.token_db import get_br_symbol, get_oa_symbol, get_token
-from utils import runtime
+from utils import broker_timing, runtime
 from utils.broker_backpressure import BrokerBusyError
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
@@ -447,7 +447,8 @@ class BrokerData:
             url = "https://piconnect.flattrade.in/PiConnectAPI/GetQuotes"
 
             # Use async httpx client
-            http_response = await client.post(url, content=payload_str, headers=headers)
+            with broker_timing.broker_call():
+                http_response = await client.post(url, content=payload_str, headers=headers)
             response = http_response.json()
 
             if response.get("stat") != "Ok":
@@ -457,6 +458,7 @@ class BrokerData:
                 )
                 if retry_delay is not None:
                     await asyncio.sleep(retry_delay)
+                    broker_timing.add_queue_wait(retry_delay)
                     return await self._fetch_single_quote_async(
                         client, symbol, exchange, api_exchange, token, api_key, retry_count + 1
                     )
@@ -607,7 +609,7 @@ class BrokerData:
             with _quote_pool() as executor:
                 future_to_symbol = {
                     executor.submit(
-                        self._fetch_single_quote_sync,
+                        broker_timing.carry(self._fetch_single_quote_sync),
                         item["symbol"],
                         item["exchange"],
                         item["api_exchange"],
