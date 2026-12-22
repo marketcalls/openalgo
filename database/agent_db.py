@@ -162,9 +162,9 @@ SURFACES = ("chat", "chart", "voice")
 #: How a bot's commands are approved: ask the trader, let the engine's own reviewer
 #: decide (an API model asks), or run without asking.
 COMMAND_LEVELS = ("ask", "auto", "full")
-#: A bot's command settings: on its row, changed only on its Commands page, never
-#: through the bot fields.
-COMMAND_BOT_FIELDS = ("commands_on", "command_level", "command_folder")
+#: A bot's command settings and approval level: on its row, changed only on its
+#: Commands and Approvals pages, never through the bot fields, so no tool sets one.
+COMMAND_BOT_FIELDS = ("commands_on", "command_level", "command_folder", "approval_level")
 #: Who let a command run: the trader on its card, an exact saved command, or the level.
 COMMAND_APPROVERS = ("trader", "saved", "level", "denied")
 COMMAND_OUTCOMES = ("ran", "failed", "denied", "stopped", "timed_out", "refused")
@@ -408,6 +408,10 @@ class _BotProfile:
     command_level = Column(String(8), nullable=False, default="ask", server_default="ask")
     #: The folder its commands run in; None is its own folder in this user's data folder.
     command_folder = Column(Text, nullable=True)
+    #: The level every tool but a command asks at, one of COMMAND_LEVELS
+    #: (``services.agent.approval_levels``). Null on a bot saved before approval
+    #: levels: everything but its commands asks.
+    approval_level = Column(String(8), nullable=True, default="ask")
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -687,6 +691,8 @@ class AgConversation(Base):
     model_id = Column(Integer, nullable=True)
     #: The level this chat runs commands at, one of COMMAND_LEVELS; None follows its bot's.
     command_level = Column(String(8), nullable=True)
+    #: The level every other tool of this chat asks at; None follows its bot's.
+    approval_level = Column(String(8), nullable=True)
     #: The last message a noticing pass read; None before the first.
     noticed_through = Column(Integer, nullable=True)
     #: Opened by a pick on a new bot's setup card; its turns are setup until the bot
@@ -1806,6 +1812,7 @@ def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) ->
         "bot_id": row.bot_id,
         "model_id": row.model_id,
         "command_level": row.command_level,
+        "approval_level": row.approval_level,
         "setting_up": bool(row.setting_up),
         "opened_on": row.opened_on,
         "kind": row.kind,

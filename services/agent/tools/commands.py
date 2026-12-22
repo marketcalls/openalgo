@@ -2,10 +2,12 @@
 
 Offered only to a turn whose context carries a command grant
 (``ToolContext.commands``): the bot's commands are on, and the run is not one
-that may place orders without asking. At Full access the command runs at once;
-at Ask for approval and Approve for me (an API model has no reviewer of its own)
-a command the trader saved runs at once and any other waits for the trader's
-answer on a card (:mod:`services.agent.commands.asking`).
+that may place orders without asking. Each command runs at the chat's approval
+level as it is now (:func:`services.agent.approval_levels.current`), so a level
+changed while the bot works applies to its next command. At Full access the
+command runs at once; at Ask for approval and Approve for me (an API model has
+no reviewer of its own) a command the trader saved runs at once and any other
+waits for the trader's answer on a card (:mod:`services.agent.commands.asking`).
 
 The command's output streams into its tool step while it runs, and comes back
 to the model as untrusted data. Every command, run or denied, is recorded in
@@ -15,11 +17,13 @@ the bot's command record.
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from database import agent_commands_db
 from database.agent_commands_db import CommandRun
-from services.agent.commands import asking, floor, levels, rules, runner
+from services.agent import approval_levels
+from services.agent.commands import asking, floor, levels, rules, runner, settings
 from services.agent.commands.output import HeldLines
 from services.agent.engines import approvals
 from services.agent.live_frames import live_of
@@ -40,6 +44,10 @@ OUTCOME_DENIED = "denied"
 OUTCOME_STOPPED = "stopped"
 OUTCOME_TIMED_OUT = "timed_out"
 OUTCOME_REFUSED = "refused"
+LEVEL_REFUSES = (
+    "This chat's approval level is now below Full access, where a command cannot run in this "
+    "container, so nothing ran."
+)
 
 STOPPED_WORDS = {
     runner.STOPPED_FOR_TIME: "It was stopped at its time limit of {seconds} seconds.",
@@ -89,7 +97,15 @@ class CommandsToolkit(OpenAlgoToolkit):
             return self._said(refusal)
         seconds = timeout_seconds if isinstance(timeout_seconds, int) else runner.DEFAULT_SECONDS
         seconds = max(runner.MIN_SECONDS, min(runner.MAX_SECONDS, seconds))
-        call = asking.CommandCall(command=command, engine=levels.API, grant=grant)
+        level = approval_levels.current(
+            self.user_id or "", grant.bot_id, self.conversation_id
+        ).commands
+        call = asking.CommandCall(
+            command=command, engine=levels.API, grant=replace(grant, level=level)
+        )
+        if level != grant.level and settings.container_refuses(level):
+            self._record(call, "denied", OUTCOME_REFUSED)
+            return self._said(LEVEL_REFUSES)
         refusal = floor.refusal(command, grant.folder)
         if refusal is not None:
             self._record(call, "denied", OUTCOME_REFUSED)
@@ -105,7 +121,10 @@ class CommandsToolkit(OpenAlgoToolkit):
 
     def _approval(self, call: asking.CommandCall) -> str | None:
         """Who let the command run (``level``, ``saved``, ``trader``), None when nobody did."""
-        if not levels.api_asks(call.grant.level):
+        verdict = approval_levels.decide(
+            call.grant.level, approval_levels.ToolClass.COMMAND, levels.API
+        )
+        if verdict is approval_levels.Verdict.RUN:
             return "level"
         user_id = self.user_id or ""
         if asking.saved(user_id, call):

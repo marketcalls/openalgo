@@ -22,6 +22,9 @@ const ENGINE_LABELS: Record<string, string> = {
   api: 'API model',
   claude_code: 'Claude Code',
   codex: 'Codex',
+  opencode: 'OpenCode',
+  antigravity: 'Antigravity',
+  grok_build: 'Grok Build',
 }
 
 /** The model kind a command ran on, in words; empty for one this page does not know. */
