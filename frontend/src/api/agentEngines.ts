@@ -356,6 +356,8 @@ export interface EngineLastTest {
   automatic: boolean
   /** The program's version it ran on, or null when it is not known. */
   version: string | null
+  /** It could not start, so it sent nothing; `message` is why. */
+  refused: boolean
 }
 
 export interface EnginesListing {
@@ -484,6 +486,7 @@ function readLastTest(value: unknown): EngineLastTest | null {
     at,
     automatic: last.automatic === true,
     version: typeof last.version === 'string' && last.version ? last.version : null,
+    refused: last.refused === true,
   }
 }
 

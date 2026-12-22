@@ -5,6 +5,7 @@ import type {
 } from '@/api/agentEngines'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { OutcomeLine } from './EngineOutcome'
+import { refusedNextStep } from './settingsStatus'
 
 const RESULT_WORD: Record<EngineTestResult, string> = {
   pass: 'passed',
@@ -12,21 +13,23 @@ const RESULT_WORD: Record<EngineTestResult, string> = {
   fail: 'did not pass',
 }
 
-function nextStep(result: EngineTestResult, title: string): string {
-  switch (result) {
+function nextStep(last: LastTest, engine: EngineSnapshot): string {
+  if (last.refused) return ` ${refusedNextStep(engine)}`
+  switch (last.result) {
     case 'pass':
       return ''
     case 'inconclusive':
       return ' If it happens again, check the sign-in and the model to test on.'
     case 'fail':
-      return ` Update ${title} once a newer version is out, then test again.`
+      return ` Update ${engine.title} once a newer version is out, then test again.`
   }
 }
 
 function lastTestLine(last: LastTest): string {
   const when = formatRelative(new Date(last.at * 1000).toISOString())
   const how = [last.automatic ? 'automatic' : 'manual', last.version && `version ${last.version}`]
-  return `Last test ${RESULT_WORD[last.result]}${when ? `, ${when}` : ''} (${how.filter(Boolean).join(', ')}).`
+  const ended = last.refused ? 'could not start' : RESULT_WORD[last.result]
+  return `Last test ${ended}${when ? `, ${when}` : ''} (${how.filter(Boolean).join(', ')}).`
 }
 
 export interface EngineLastTestProps {
@@ -43,7 +46,7 @@ export function EngineLastTest({ engine, told }: EngineLastTestProps) {
     <div className="space-y-2">
       <p className="text-xs text-muted-foreground">
         {lastTestLine(last)}
-        {nextStep(last.result, engine.title)}
+        {nextStep(last, engine)}
       </p>
       {last.result === 'pass' || told ? null : (
         <OutcomeLine

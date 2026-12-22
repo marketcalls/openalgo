@@ -594,6 +594,74 @@ def test_set_up_with_the_setting_off_leaves_the_test_button(client, engines):
     assert turns(engines.home) == 0
 
 
+def refusing(asked: list[str], sentence: str = "OpenAlgo could not prepare the safety test."):
+    """A Test that cannot start, which sends nothing."""
+
+    def refuse(plan):
+        asked.append(plan.spec.kind)
+        raise confinement.SafetyTestRefused(sentence, 500)
+
+    return refuse
+
+
+@pytest.mark.parametrize("again", ["set-up", "test"])
+@pytest.mark.parametrize("act", ["sign-in", "set-up"])
+def test_a_first_test_refused_twice_says_why_and_set_up_or_test_works(
+    client, engines, monkeypatch, act, again
+):
+    real, asked = confinement._test, []
+    monkeypatch.setattr(confinement, "_test", refusing(asked))
+    if act == "sign-in":
+        connect(client, engines.home)
+    else:
+        signs_in_at_the_terminal(engines.home)
+        refresh()
+        set_up(client)
+
+    assert retest.check() == KIND
+    finished()
+    row = listed(client)
+    assert row["test_waiting"] is True and row["last_test"] is None
+    assert retest.check() == KIND
+    finished()
+
+    row = listed(client)
+    last = row["last_test"]
+    assert last["refused"] is True and last["automatic"] is True
+    assert last["message"] == "OpenAlgo could not prepare the safety test."
+    assert row["test_waiting"] is False and row["tests_on_set_up"] is True
+    assert row["confinement"] == "untested" and row["enabled"] is False
+    assert [retest.check() for _ in range(3)] == [None] * 3
+    assert len(asked) == 2 and turns(engines.home) == 0
+
+    monkeypatch.setattr(confinement, "_test", real)
+    if again == "set-up":
+        assert set_up(client)["test_waiting"] is True
+        assert retest.check() == KIND
+        finished()
+    else:
+        assert ask(client, "post", f"{ENGINES}/{KIND}/test")[0] == 200
+    row = listed(client)
+    assert row["enabled"] is True and row["last_test"]["result"] == "pass"
+    assert row["last_test"]["refused"] is False
+    assert retest.check() is None and turns(engines.home) == 1
+
+
+def test_a_first_test_refused_once_runs_on_the_next_tick(client, engines, monkeypatch):
+    real, asked = confinement._test, []
+    monkeypatch.setattr(confinement, "_test", refusing(asked))
+    connect(client, engines.home)
+    assert retest.check() == KIND
+    finished()
+
+    monkeypatch.setattr(confinement, "_test", real)
+    assert retest.check() == KIND
+    finished()
+
+    assert len(asked) == 1 and turns(engines.home) == 1
+    assert listed(client)["last_test"]["result"] == "pass"
+
+
 def test_set_up_leaves_an_engine_that_changed_since_its_test_to_the_update_test(client, engines):
     signs_in_at_the_terminal(engines.home)
     refresh()

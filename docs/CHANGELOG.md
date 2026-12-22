@@ -15,7 +15,8 @@ fix, live in [docs/releases](releases/).
   short request, and the card shows "Checking safety" and then "Ready". An
   engine you signed in to somewhere else waits until you press Set up on its
   row, which says so and then starts the same check. A check
-  that does not pass is not repeated by itself. Turn all of this off with
+  that does not pass is not repeated by itself. One that could not start says
+  why on the engine's row, and Set up or Test tries it again. Turn all of this off with
   "Test engines automatically", which was "Re-test engines automatically
   after they update"; if you had that off, it stays off for sign-ins too.
 - **An engine that passed its safety check is ready for chats.** The "Use for

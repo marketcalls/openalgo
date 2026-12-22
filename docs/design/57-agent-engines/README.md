@@ -1882,7 +1882,8 @@ engines is new work, proven per engine by its batch spike.
        admin account has an OpenAlgo API key for the Test's read tools. A Test
        refused twice in a row for the same program (a 4xx from
        `run_engine_test`, such as both slots busy) is not started for it again
-       for an hour.
+       for an hour; the row then says why and that OpenAlgo tries again, and
+       the clock does start it once the hour is over.
      - **Noticed** on every agent clock tick (15 s), which compares a `stat`
        of the program with the saved fingerprint and so also reads what each
        discovery refresh found, with no loop of its own; at start, where the
@@ -1958,9 +1959,9 @@ engines is new work, proven per engine by its batch spike.
        one short request, whenever `tests_after_sign_in` is true, and the row
        says the same of Set up before the press, whenever `tests_on_set_up` is.
      - **Set up asks once.** The server keeps the request only when the program
-       can run a Test, no Test runs or is asked for, and `last_test` is empty.
-       Opening the row again after a Test that failed or did not finish starts
-       nothing: that one waits for Test again.
+       can run a Test, no Test runs or is asked for, and no Test was sent
+       before. Opening the row again after a Test that failed or did not finish
+       starts nothing: that one waits for Test again.
      - **Once:** each of these keeps one request per engine in `ag_setting`
        (`database/agent_engine_tests_db.py`, no migration). It is marked spent
        by a compare-and-set before the Test starts, so a repeated callback, a
@@ -1969,7 +1970,10 @@ engines is new work, proven per engine by its batch spike.
        that act. However the Test ended (failed, inconclusive, timed
        out, or cut off by OpenAlgo stopping), it is not run again by itself.
        Signing in again allows one more. A request refused before anything was
-       sent is handed back.
+       sent (a full disk, both engine slots busy) is handed back and tried on
+       the next tick. Refused again, it ends: `last_test` keeps the reason with
+       `refused` true, the row shows it with the next step, and Set up or Test
+       starts another.
      - **Dropped** by signing out in OpenAlgo, by removing the key, or an hour
        after it was asked for. Never kept for an engine that already passed
        with this program or is kept off (`cannot_confine`). An engine found
@@ -2017,7 +2021,7 @@ engines is new work, proven per engine by its batch spike.
      can run, whatever its state. When
      the Test cannot run, the button is disabled and `test_refusal` says why.
      `testing` is true during any Test, so no second one starts. `last_test`
-     is `{result, message, at, automatic, version}` of the last one, whoever
+     is `{result, message, at, automatic, version, refused}` of the last one, whoever
      started it, kept across restarts. A manual Test is never limited by the
      automatic ones.
 

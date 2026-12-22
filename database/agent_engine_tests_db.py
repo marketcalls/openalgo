@@ -53,6 +53,7 @@ class LastTest:
         began: When it began, in Unix seconds.
         version: The program's version, when it was known.
         fingerprint: The program it ran on; None when that is not known.
+        refused: It could not start, so it sent nothing; ``message`` is why.
     """
 
     result: str
@@ -62,6 +63,7 @@ class LastTest:
     began: float = 0.0
     version: str | None = None
     fingerprint: str | None = None
+    refused: bool = False
 
 
 def _dump(value: AutomaticTest | LastTest) -> str:

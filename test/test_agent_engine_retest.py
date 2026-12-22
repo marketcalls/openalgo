@@ -552,9 +552,12 @@ def test_a_tripped_engine_is_not_due_and_costs_no_check(engines, ready, monkeypa
     assert turn_dumps(engines.home) == []
 
 
-def test_a_test_refused_twice_for_the_same_program_waits_an_hour(engines, ready, monkeypatch):
+def test_a_test_refused_twice_for_the_same_program_says_why_and_runs_an_hour_later(
+    client, engines, ready, monkeypatch
+):
     update(engines.home)
     asked: list[str] = []
+    real = retest.engine_chat.run_engine_test
 
     def refuse(kind, **_kwargs):
         asked.append(kind)
@@ -568,15 +571,22 @@ def test_a_test_refused_twice_for_the_same_program_waits_an_hour(engines, ready,
     finished()
     assert retest.check() is None
     assert asked == [KIND, KIND]
+    row = listed(client)
+    assert row["changed_since_test"] is True and row["test_waiting"] is False
+    assert row["last_test"]["refused"] is True
+    assert row["last_test"]["message"] == "Both engine slots are busy."
 
     an_hour_later = time.monotonic() + retest.REFUSED_RETRY_S + 1
     monkeypatch.setattr(
         retest, "time", SimpleNamespace(monotonic=lambda: an_hour_later, time=time.time)
     )
+    monkeypatch.setattr(retest.engine_chat, "run_engine_test", real)
     assert retest.check() == KIND
     finished()
-    assert asked == [KIND, KIND, KIND]
-    assert saved()["confinement"] == "confined"
+    assert asked == [KIND, KIND] and len(turn_dumps(engines.home)) == 1
+    row = listed(client)
+    assert row["confinement"] == "confined" and row["changed_since_test"] is False
+    assert (row["last_test"]["result"], row["last_test"]["refused"]) == ("pass", False)
     assert engine_lines() == []
 
 

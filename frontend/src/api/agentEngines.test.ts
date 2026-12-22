@@ -226,6 +226,7 @@ describe('engine routes', () => {
       at: 1765000000,
       automatic: true,
       version: '2.1.341',
+      refused: true,
     }
     client.get.mockResolvedValue({
       data: {

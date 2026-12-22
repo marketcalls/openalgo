@@ -74,7 +74,9 @@ export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
     (engine.test_note !== null ||
       engine.test_model !== null ||
       engine.sign_ins.some((signIn) => signIn.failure !== null) ||
-      (engine.last_test !== null && engine.last_test.result !== 'pass'))
+      (engine.last_test !== null &&
+        !engine.last_test.refused &&
+        engine.last_test.result !== 'pass'))
 
   const run = useMutation({
     mutationFn: () =>

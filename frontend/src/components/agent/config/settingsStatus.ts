@@ -25,6 +25,14 @@ function withAccount(text: string, account: string | null | undefined): string {
 
 const OFF: RowStatus = { tone: 'attention', text: 'Off. Run its safety test to use it again' }
 
+/** What the trader can do about an automatic safety test that could not start. */
+export function refusedNextStep(engine: EngineSnapshot): string {
+  if (engine.changed_since_test) return 'OpenAlgo tries again within the hour, or press Test.'
+  return engine.tests_on_set_up
+    ? 'Set up tries again, with one short test request on its account.'
+    : 'Press Test to try again.'
+}
+
 /** An engine's line, and whether it belongs among the providers set up on this machine. */
 export function engineStatus(engine: EngineSnapshot): {
   status: RowStatus
@@ -59,6 +67,12 @@ export function engineStatus(engine: EngineSnapshot): {
         return manage({ tone: null, text: 'Checking safety' })
       }
       if (engine.switched_off) return setUp(OFF)
+      if (engine.last_test?.refused) {
+        return setUp({
+          tone: 'attention',
+          text: `The safety test could not start. ${engine.last_test.message} ${refusedNextStep(engine)}`,
+        })
+      }
       if (engine.changed_since_test) {
         return setUp({ tone: 'attention', text: 'Changed since its safety test' })
       }

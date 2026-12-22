@@ -1517,6 +1517,7 @@ describe('EnginesPanel safety test', () => {
           at: Math.round(Date.now() / 1000),
           automatic: true,
           version: '2.1.341',
+          refused: false,
         },
       }),
     ])
@@ -1586,7 +1587,7 @@ describe('EnginesPanel automatic safety test', () => {
 
   it.each(every)('offers the same Test on $title in every state it can run in', async (engine) => {
     const at = Math.round(Date.now() / 1000)
-    const last = { message: 'It ended.', at, automatic: false, version: '1.2.3' }
+    const last = { message: 'It ended.', at, automatic: false, version: '1.2.3', refused: false }
     const states: Array<[Partial<EngineSnapshot>, string, string]> = [
       [{}, 'Test', ''],
       [
@@ -1603,6 +1604,11 @@ describe('EnginesPanel automatic safety test', () => {
         { confinement: 'cannot_confine', last_test: { ...last, result: 'fail' } },
         'Test again',
         `Last test did not pass, just now (manual, version 1.2.3). Update ${engine.title} once a newer version is out, then test again.`,
+      ],
+      [
+        { last_test: { ...last, result: 'inconclusive', automatic: true, refused: true } },
+        'Test again',
+        'Last test could not start, just now (automatic, version 1.2.3). Press Test to try again.',
       ],
     ]
     for (const [state, label, said] of states) {
@@ -1663,7 +1669,14 @@ describe('EnginesPanel automatic safety test', () => {
       [
         'after a test that did not finish',
         claudeSnapshot({
-          last_test: { result: 'inconclusive', message: '', at: 1, automatic: true, version: null },
+          last_test: {
+            result: 'inconclusive',
+            message: '',
+            at: 1,
+            automatic: true,
+            version: null,
+            refused: false,
+          },
         }),
       ],
     ])('starts nothing %s', async (_when, engine) => {
@@ -1671,6 +1684,32 @@ describe('EnginesPanel automatic safety test', () => {
       renderPanel()
       await pressed('Claude Code')
       expect(api.setUpEngine).not.toHaveBeenCalled()
+    })
+
+    it('tries again when the first test could not start, and says why until then', async () => {
+      const refused = {
+        result: 'inconclusive' as const,
+        message: 'OpenAlgo could not prepare the safety test.',
+        at: 1,
+        automatic: true,
+        version: null,
+        refused: true,
+      }
+      const engine = claudeSnapshot({ tests_on_set_up: true, last_test: refused })
+      api.setUpEngine.mockResolvedValue({ ...engine, test_waiting: true, tests_on_set_up: false })
+      served = listing([engine])
+      renderPanel()
+      const region = await screen.findByRole('region', { name: 'Claude Code' })
+      expect(
+        within(region).getByText(
+          'The safety test could not start. OpenAlgo could not prepare the safety test. Set up tries again, with one short test request on its account.',
+          status
+        )
+      ).toBeVisible()
+
+      await pressed('Claude Code')
+
+      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code')
     })
 
     it('does not start one on Close, and says when it could not be asked for', async () => {
@@ -1852,11 +1891,22 @@ describe('EnginesPanel chats', () => {
     expect(within(codex).getByRole('button', { name: 'Sign in to Codex' })).toBeEnabled()
   })
 
-  const last = { message: 'It ended.', at: 1_800_000_000, automatic: true, version: '1.2.3' }
+  const last = {
+    message: 'It ended.',
+    at: 1_800_000_000,
+    automatic: true,
+    version: '1.2.3',
+    refused: false,
+  }
   it.each<[string, Partial<EngineSnapshot>, boolean]>([
     ['before the first test', {}, false],
     ['after a pass', { last_test: { ...last, result: 'pass' } }, false],
     ['after a test that did not finish', { last_test: { ...last, result: 'inconclusive' } }, true],
+    [
+      'after a test that could not start',
+      { last_test: { ...last, result: 'inconclusive', refused: true } },
+      false,
+    ],
     ['with a model the trader chose', { test_model: 'model-b' }, true],
   ])('offers the model to test on %s only where one may be needed', async (_when, state, shown) => {
     served = listing([claudeSnapshot({ models, ...state })])

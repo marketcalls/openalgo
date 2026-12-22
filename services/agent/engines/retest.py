@@ -10,8 +10,11 @@ before it ran, and a program that changed while it ran is not saved as passed.
 
 Both need the ``engine_retest`` setting on, and a program that discovery found
 installed, current and signed in. They are tested one engine at a time, and only
-while no turn or Test of that engine runs. A Test refused twice in a row for the
-same program waits :data:`REFUSED_RETRY_S`.
+while no turn or Test of that engine runs. One refused before it sent anything is
+tried again on the next tick. Refused twice in a row for the same program, it is
+kept as the last Test with the reason, which the engine's row shows: a first Test
+then waits for Set up or Test, and one after an update is tried again after
+:data:`REFUSED_RETRY_S`.
 
 **The first Test** spends a request on the trader's own account, so it runs only
 for an engine the trader chose in OpenAlgo, on a request kept for it
@@ -19,7 +22,7 @@ for an engine the trader chose in OpenAlgo, on a request kept for it
 answers chats and is saved ``untested``: a sign-in OpenAlgo started that ended
 signed in (:func:`_note_sign_ins`), an API key saved for the engine, Check again
 on the terminal sign-in step of a signed-out engine (:func:`ask_for_test`), and Set up
-pressed on an engine found signed in and never tested (:func:`ask_on_set_up`). An
+pressed on an engine found signed in and never sent a Test (:func:`ask_on_set_up`). An
 engine only found signed in waits for one of them. A request is spent in the database before its Test
 starts, so none runs twice, a restart included; it lapses after
 :data:`REQUEST_LASTS_S` and is dropped by a sign-out, a removed key or a Test of
@@ -92,7 +95,7 @@ logger = get_logger(__name__)
 
 #: Where an inbox line about an engine sends the trader.
 ENGINES_PAGE = "/agent/config/engines"
-#: How long a Test refused twice in a row for the same program waits before it is tried again.
+#: How long a Test after an update waits once it was refused twice in a row for the same program.
 REFUSED_RETRY_S = 3600.0
 #: How long after the trader's act its first Test may still start by itself.
 REQUEST_LASTS_S = 3600.0
@@ -159,6 +162,7 @@ def last_test(kind: str) -> dict[str, Any] | None:
             "at": int(request.at),
             "automatic": True,
             "version": None,
+            "refused": False,
         }
     last = agent_engine_tests_db.last_result(kind)
     if last is None:
@@ -169,6 +173,7 @@ def last_test(kind: str) -> dict[str, Any] | None:
         "at": int(last.at),
         "automatic": last.automatic,
         "version": last.version,
+        "refused": last.refused,
     }
 
 
@@ -200,20 +205,23 @@ def ask_for_test(spec: EngineSpec, at: float | None = None) -> bool:
         return False
     if not agent_engine_tests_db.request_test(spec.kind, at):
         return False
+    with _lock:
+        _refused.pop(spec.kind, None)
     clock_bell.ring_from_any_thread()
     return True
 
 
 def tests_on_set_up(spec: EngineSpec, confinement_state: str) -> bool:
     """Whether the trader pressing Set up on ``spec`` starts its first Test: found able to
-    run one, never tested, and with no Test running or asked for."""
+    run one, never sent one, and with no Test running or asked for."""
+    last = last_test(spec.kind)
     return (
         tests_after_sign_in(spec, confinement_state)
         and _testable(spec) is not None
         and not confinement.testing(spec.kind)
         and not running(spec.kind)
         and _open_request(spec.kind) is None
-        and last_test(spec.kind) is None
+        and (last is None or last["refused"])
     )
 
 
@@ -418,7 +426,7 @@ def _first_due(kind: str) -> _Due | None:
     if engine_chat.switched_off(spec):
         return None
     fingerprint = _testable(spec)
-    if fingerprint is None or _refused_lately(kind, fingerprint):
+    if fingerprint is None:
         return None
     owner = _owner()
     return None if owner is None else _Due(spec, fingerprint, owner[0], owner[1], request)
@@ -591,21 +599,42 @@ def _run(due: _Due, started_by: confinement.StartedBy) -> confinement.SafetyTest
         logger.info(
             f"The safety test OpenAlgo started for {spec.title} was refused: {exc.sentence}"
         )
-        _note_refused(spec.kind, due.fingerprint)
+        if _refused_again(spec.kind, due.fingerprint):
+            _keep_refusal(due, exc.sentence)
         return None
     with _lock:
         _refused.pop(spec.kind, None)
     return result
 
 
-def _note_refused(kind: str, fingerprint: str) -> None:
-    """Let a refused Test be tried again on the next tick, and after a second refusal of
-    the same program, only after :data:`REFUSED_RETRY_S`."""
+def _refused_again(kind: str, fingerprint: str) -> bool:
+    """Count a refused Test, and whether the same program's last one was refused too, which
+    holds a Test after an update back for :data:`REFUSED_RETRY_S`."""
     with _lock:
         before = _refused.get(kind)
         times = before.times + 1 if before is not None and before.fingerprint == fingerprint else 1
         wait = REFUSED_RETRY_S if times > 1 else 0.0
         _refused[kind] = _Refused(fingerprint, times, time.monotonic() + wait)
+    return times > 1
+
+
+def _keep_refusal(due: _Due, reason: str) -> None:
+    """Keep ``reason`` as how the Test ended, which also ends a first Test's request."""
+    state = discovery.current_state(due.spec.kind)
+    now = time.time()
+    agent_engine_tests_db.record_last(
+        due.spec.kind,
+        agent_engine_tests_db.LastTest(
+            result=confinement.INCONCLUSIVE,
+            message=reason,
+            at=now,
+            automatic=True,
+            began=now,
+            version=state.version if state is not None else None,
+            fingerprint=due.fingerprint,
+            refused=True,
+        ),
+    )
 
 
 def _sign_in_command(spec: EngineSpec) -> str | None:
