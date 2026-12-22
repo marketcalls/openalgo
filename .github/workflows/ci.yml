@@ -176,6 +176,7 @@ jobs:
             test/test_agent_engines_standalone.py \
             test/test_agent_engines_antigravity.py \
             test/test_agent_engines_grok_build.py \
+            test/test_agent_engines_boundary.py \
             test/test_agent_engines_first_run.py \
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
@@ -626,6 +627,7 @@ jobs:
           test/test_agent_engines_standalone.py
           test/test_agent_engines_antigravity.py
           test/test_agent_engines_grok_build.py
+          test/test_agent_engines_boundary.py
           test/test_agent_engines_first_run.py
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
