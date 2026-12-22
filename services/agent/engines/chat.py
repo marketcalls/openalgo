@@ -323,6 +323,18 @@ def turn_refusal(spec: EngineSpec) -> str | None:
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
+    refusal = _standing_refusal(spec)
+    if refusal is None:
+        return None
+    switch = agent_engines_db.engine_switch(spec.kind)
+    if switch.confinement == "untested" and retest.checking(spec.kind):
+        return confinement.checking_sentence(spec.title, enabled=switch.enabled)
+    return refusal
+
+
+def _standing_refusal(spec: EngineSpec) -> str | None:
+    """:func:`turn_refusal` whether or not a first safety Test runs now, for a record
+    that outlives that Test."""
     if spec.kind not in CHAT_ENGINES:
         return later_update(spec)
     never = discovery.never_runs_here(spec)
@@ -357,6 +369,13 @@ def test_refusal(spec: EngineSpec) -> str | None:
     return program_refusal(spec)
 
 
+def test_unready(spec: EngineSpec) -> str | None:
+    """:func:`test_refusal` from what is known now, changing nothing, for the engine's card."""
+    if spec.kind not in CHAT_ENGINES:
+        return later_update(spec)
+    return discovery.never_runs_here(spec) or program_refusal(spec)
+
+
 def record_engine_rows(spec: EngineSpec, *, by_trader: bool = False) -> None:
     """Record the engine's state now as the last test of each of its model rows.
 
@@ -365,7 +384,7 @@ def record_engine_rows(spec: EngineSpec, *, by_trader: bool = False) -> None:
 
     Args:
         spec: The engine.
-        by_trader: The trader switched it on or ran its Test. A ready engine
+        by_trader: The trader switched it on, ran its Test or signed it in. A ready engine
             with no model row then gets its default model's row, so an install
             with only that engine can open the chat; what OpenAlgo does by
             itself, such as the Test after an update, adds none.
@@ -373,7 +392,7 @@ def record_engine_rows(spec: EngineSpec, *, by_trader: bool = False) -> None:
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
-    refusal = turn_refusal(spec)
+    refusal = _standing_refusal(spec)
     if refusal is None and by_trader:
         _keep_a_row(spec)
     _record_rows(spec, refusal)
@@ -478,18 +497,18 @@ def run_engine_test(
     *,
     api_key: str,
     sign_in_command: str | None,
-    after_update: bool = False,
+    started_by: confinement.StartedBy = confinement.StartedBy.TRADER,
     model: str | None | _Unpicked = UNPICKED,
 ) -> confinement.SafetyTestResult:
     """Run the safety Test of ``kind`` and record what it means for its model rows.
 
-    The Test button and the Test started after an update both run it here.
+    The Test button and the Tests OpenAlgo starts by itself all run it here.
 
     Args:
         kind: The engine kind.
         api_key: The trader's OpenAlgo API key, for the bridge's read tools.
         sign_in_command: The sign-in command Agent settings shows.
-        after_update: OpenAlgo started it after the program changed.
+        started_by: What started it.
         model: The model the trader chose for the Test, one the engine lists,
             or None for its own default; kept for later Tests. Unpicked runs
             on :func:`safety_test_model`.
@@ -518,7 +537,7 @@ def run_engine_test(
             api_key=api_key,
             sign_in_command=sign_in_command,
             confinement=switch.confinement,
-            after_update=after_update,
+            started_by=started_by,
             model=chosen,
         )
     except confinement.SafetyTestRefused as exc:
@@ -532,9 +551,7 @@ def run_engine_test(
             _default_refused[kind] = _DefaultRefused(result.engine_error, result.model)
         elif chosen is None and result.reached:
             _default_refused.pop(kind, None)
-    if not after_update:
-        retest.forget_outcome(kind)
-    record_engine_rows(spec, by_trader=not after_update)
+    record_engine_rows(spec, by_trader=started_by is not confinement.StartedBy.UPDATE)
     return result
 
 

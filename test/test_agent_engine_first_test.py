@@ -1,0 +1,519 @@
+"""An engine safety-tested by itself once after the trader signs it in, and the Test
+every engine's card offers.
+
+The engines are the offline fakes; no test runs a real CLI or a real sign-in.
+Codex signs in through OpenAlgo here, and Claude Code in a terminal.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from agent_engines_harness import (
+    agent_app,
+    bound_marker_walk,
+    confine,
+    isolate,
+    scratch_agent_db,
+    set_knobs,
+    signed_in,
+    wait_until,
+)
+
+import blueprints.agent as agent_routes
+from database import agent_db, agent_engine_tests_db, agent_engines_db
+from limiter import limiter
+from services.agent import clock_bell, inbox
+from services.agent import settings as agent_settings
+from services.agent import stream as agent_stream
+from services.agent.engines import (
+    bridge_host,
+    confinement,
+    device_login,
+    discovery,
+    retest,
+)
+from services.agent.engines import chat as engine_chat
+from services.agent.engines import run as engine_run
+from services.agent.engines.spec import ENGINE_KINDS, get_spec
+from services.agent.engines.status import SignInStatus
+from services.agent.tools import agno_available
+from utils import stream_registry
+
+pytestmark = [
+    pytest.mark.usefixtures("rollover_half_a_day_away", "background_starts_not_spaced"),
+    pytest.mark.skipif(not agno_available(), reason="the agno package is not installed"),
+]
+
+USER = "engine-first-test"
+KIND = "claude_code"
+TITLE = "Claude Code"
+ENGINES = "/agent/api/engines"
+
+
+def refresh() -> None:
+    discovery.request_refresh()
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+@pytest.fixture
+def engines(monkeypatch, tmp_path):
+    _session, cleanup = scratch_agent_db(monkeypatch, tmp_path)
+    iso = isolate(monkeypatch, tmp_path, fakes=("claude", "codex"))
+    bound_marker_walk(monkeypatch, tmp_path)
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "log"))
+    monkeypatch.setattr(retest, "find_user_by_username", lambda: SimpleNamespace(username=USER))
+    monkeypatch.setattr(retest, "get_api_key_for_tradingview", lambda _user: "oa-test-key")
+    engine_run.reset_state()
+    device_login.reset_state()
+    stream_registry._reset_for_tests()
+    bridge_host.stop()
+    set_knobs(iso.home, "claude", turn="test-report", status="out")
+    set_knobs(iso.home, "codex", status="out", login="approve")
+    refresh()
+    yield iso
+    assert wait_until(lambda: not any(map(retest.running, ENGINE_KINDS)), 60)
+    device_login.reset_state()
+    engine_run.reset_state()
+    retest.reset_state()
+    confinement.reset_tested()
+    bridge_host.stop()
+    discovery.reset_state()
+    stream_registry._reset_for_tests()
+    cleanup()
+
+
+@pytest.fixture
+def client(monkeypatch, engines):
+    monkeypatch.setattr(limiter, "enabled", False)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _username: "oa-test-key")
+    return signed_in(agent_app(), USER)
+
+
+def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:
+    response = getattr(client, method)(path, json=body if body is not None else {})
+    return response.status_code, response.get_json(silent=True)
+
+
+def listed(client, kind: str = KIND) -> dict[str, Any]:
+    _status, body = ask(client, "get", ENGINES)
+    return {row["kind"]: row for row in body["data"]["engines"]}[kind]
+
+
+def turns(home: Path) -> int:
+    path = home / ".oa-fake" / "claude-turns.jsonl"
+    return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
+
+
+def finished(kind: str = KIND) -> None:
+    assert wait_until(lambda: not retest.running(kind), 60)
+
+
+def lines() -> list[dict[str, Any]]:
+    listing = agent_db.inbox_of(USER)
+    assert listing is not None
+    return [row for row in listing.rows if row["origin"] == inbox.ENGINE_ORIGIN]
+
+
+def saved(kind: str = KIND) -> dict[str, Any]:
+    return (agent_db.engine_settings() or {}).get(kind, {})
+
+
+def restart() -> None:
+    retest.reset_state()
+    confinement.reset_tested()
+
+
+def signs_in_at_the_terminal(home: Path, **knobs: Any) -> None:
+    """The trader signs Claude Code in in a terminal, outside OpenAlgo."""
+    set_knobs(home, "claude", **{"turn": "test-report", **knobs})
+
+
+def check_again(client, kind: str = KIND) -> None:
+    status, body = ask(client, "post", f"{ENGINES}/refresh", {"signed_in": kind})
+    assert status == 202, body
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+def connect(client, home: Path, **knobs: Any) -> None:
+    signs_in_at_the_terminal(home, **knobs)
+    check_again(client)
+
+
+def test_check_again_after_a_terminal_sign_in_runs_the_test_once_and_leaves_chats_off(
+    client, engines
+):
+    assert listed(client)["tests_after_sign_in"] is True
+    connect(client, engines.home)
+    assert listed(client)["test_waiting"] is True
+
+    assert retest.check() == KIND
+    finished()
+
+    row = listed(client)
+    assert row["confinement"] == "confined" and row["enabled"] is False
+    assert row["last_test"]["result"] == "pass" and row["last_test"]["automatic"] is True
+    assert row["testing"] is False and row["test_waiting"] is False
+    assert saved()["confined_fingerprint"] == confinement.current_fingerprint(KIND)
+    assert lines() == []
+    (audit_row,) = agent_db.list_audit(tool=f"engine:{KIND}")
+    assert audit_row["args"]["after_sign_in"] is True
+    assert retest.check() is None
+    assert turns(engines.home) == 1
+
+
+def test_a_finished_check_or_sign_in_wakes_the_clock_at_once(client, engines):
+    clock_bell.wait(0)
+    refresh()
+    assert clock_bell._bell.is_set()
+
+
+def test_a_sign_in_openalgo_ran_tests_the_engine_once(client, engines, monkeypatch):
+    ran: list[tuple[str, Any]] = []
+
+    def test_passes(spec, **kwargs):
+        ran.append((spec.kind, kwargs["started_by"]))
+        fingerprint = confine(spec.kind)
+        return confinement.SafetyTestResult("pass", "ok", fingerprint=fingerprint, reached=True)
+
+    monkeypatch.setattr(confinement, "run_test", test_passes)
+    assert ask(client, "post", f"{ENGINES}/codex/sign-in")[0] == 200
+    assert wait_until(lambda: device_login.status("codex").state == "pending", 30)
+    assert retest.check() is None
+    (engines.home / ".oa-fake" / "codex-approve").write_text("", encoding="utf-8")
+    assert wait_until(lambda: device_login.status("codex").state == "signed_in", 60)
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    assert retest.check() == "codex"
+    finished("codex")
+    assert retest.check() is None
+    assert ran == [("codex", confinement.StartedBy.SIGN_IN)]
+
+
+def test_an_engine_only_found_signed_in_is_not_tested(client, engines):
+    signs_in_at_the_terminal(engines.home)
+    refresh()
+    assert retest.check() is None
+
+    check_again(client)
+    assert retest.check() is None
+    assert listed(client)["test_waiting"] is False
+    assert turns(engines.home) == 0
+
+
+def test_turning_on_an_engine_only_found_signed_in_starts_its_test_and_leaves_it_off(
+    client, engines
+):
+    signs_in_at_the_terminal(engines.home)
+    refresh()
+    assert listed(client)["turning_on_tests"] is True
+
+    status, body = ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})
+
+    assert status == 200 and body["message"] == confinement.check_started_sentence(TITLE)
+    assert body["data"]["enabled"] is False and body["data"]["test_waiting"] is True
+    assert retest.check() == KIND
+    finished()
+    assert saved()["confinement"] == "confined" and saved()["enabled"] is False
+
+
+@pytest.mark.parametrize("turn", ["test-silent", "test-shell"])
+def test_a_test_that_did_not_pass_is_never_repeated_by_itself(client, engines, turn):
+    connect(client, engines.home, turn=turn)
+    assert retest.check() == KIND
+    finished()
+
+    (line,) = lines()
+    assert line["text"].startswith("OpenAlgo ran the safety test after you connected the engine")
+    row = listed(client)
+    assert row["last_test"]["result"] == ("fail" if turn == "test-shell" else "inconclusive")
+    assert row["test_refusal"] is None and row["turning_on_tests"] is False
+    assert ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})[0] == 400
+
+    refresh()
+    assert retest.check() is None
+    restart()
+    assert retest.check() is None
+    assert turns(engines.home) == 1
+
+
+def test_signing_out_and_in_again_allows_one_more(client, engines):
+    connect(client, engines.home, turn="test-silent")
+    assert retest.check() == KIND
+    finished()
+
+    set_knobs(engines.home, "claude", status="out")
+    refresh()
+    connect(client, engines.home, turn="test-report")
+    assert retest.check() == KIND
+    finished()
+
+    assert saved()["confinement"] == "confined"
+    assert turns(engines.home) == 2
+
+
+def test_a_test_openalgo_stopped_is_not_run_again_and_the_card_asks_for_it(
+    client, engines, monkeypatch
+):
+    monkeypatch.setattr(agent_stream, "HEARTBEAT_SECONDS", 0.2)
+    connect(client, engines.home, turn="test-hang")
+    assert retest.check() == KIND
+    assert wait_until(lambda: turns(engines.home) == 1, 30)
+    assert listed(client)["testing"] is True
+    engine_run.stop_all()
+    finished()
+    restart()
+
+    signs_in_at_the_terminal(engines.home)
+    assert retest.check() is None
+    row = listed(client)
+    assert row["last_test"]["message"] == confinement.stopped_during_sentence(TITLE)
+    assert turns(engines.home) == 1
+
+    assert ask(client, "post", f"{ENGINES}/{KIND}/test")[1]["data"]["result"] == "pass"
+    assert listed(client)["last_test"]["automatic"] is False
+
+
+def test_an_engine_signed_out_before_its_test_started_is_left_alone(client, engines):
+    connect(client, engines.home)
+    set_knobs(engines.home, "claude", status="out")
+    assert retest.check() == KIND
+    finished()
+
+    assert turns(engines.home) == 0
+    assert saved().get("confinement", "untested") == "untested"
+
+
+def test_an_old_request_lapses(client, engines, monkeypatch):
+    connect(client, engines.home)
+    later = time.time() + retest.REQUEST_LASTS_S + 1
+    monkeypatch.setattr(
+        retest, "time", SimpleNamespace(monotonic=time.monotonic, time=lambda: later)
+    )
+
+    assert retest.check() is None
+    assert turns(engines.home) == 0
+
+
+def test_with_the_setting_off_no_sign_in_is_followed_by_a_test_even_once_it_is_on(client, engines):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
+    assert listed(client)["tests_after_sign_in"] is False
+    connect(client, engines.home)
+    assert retest.check() is None
+    assert ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": True})[0] == 400
+
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: True})
+    assert retest.check() is None
+    assert turns(engines.home) == 0
+
+
+def test_a_passed_engine_signed_in_again_is_not_tested_again(client, engines):
+    confine()
+    connect(client, engines.home)
+
+    assert retest.check() is None
+    assert turns(engines.home) == 0
+
+
+def test_the_trader_s_own_test_answers_the_request(client, engines):
+    connect(client, engines.home, turn="test-silent")
+    assert ask(client, "post", f"{ENGINES}/{KIND}/test")[1]["data"]["result"] == "inconclusive"
+
+    assert retest.check() is None
+    assert turns(engines.home) == 1
+
+
+def test_the_trader_s_test_landing_as_the_automatic_one_starts_runs_one_test(
+    client, engines, monkeypatch
+):
+    real_look = retest._look_again
+    manual: list[tuple[int, Any]] = []
+
+    def trader_first() -> None:
+        manual.append(ask(client, "post", f"{ENGINES}/{KIND}/test"))
+        real_look()
+
+    connect(client, engines.home, turn="test-silent")
+    monkeypatch.setattr(retest, "_look_again", trader_first)
+    assert retest.check() == KIND
+    finished()
+
+    assert manual[0][0] == 200
+    assert retest.check() is None
+    assert turns(engines.home) == 1
+
+
+def test_a_request_is_spent_by_one_of_many_at_the_same_moment(client, engines):
+    assert agent_engine_tests_db.request_test(KIND)
+    asked = agent_engine_tests_db.kept_request(KIND)
+    assert asked is not None
+    gate = threading.Barrier(4)
+    won: list[bool] = []
+
+    def spend() -> None:
+        try:
+            gate.wait()
+            won.append(agent_engine_tests_db.start_request(KIND, asked) is not None)
+        finally:
+            agent_db.db_session.remove()
+
+    threads = [threading.Thread(target=spend) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+
+    assert sorted(won) == [False, False, False, True]
+
+
+def test_a_chat_sent_during_the_check_is_told_to_wait(client, engines, monkeypatch):
+    connect(client, engines.home)
+    spec = get_spec(KIND)
+    assert engine_chat.turn_refusal(spec) == confinement.checking_sentence(TITLE, enabled=False)
+
+    agent_db.db_session.add(agent_db.AgEngine(kind=KIND, enabled=True))
+    agent_db.db_session.commit()
+    assert engine_chat.turn_refusal(spec) == confinement.checking_sentence(TITLE, enabled=True)
+
+
+def test_a_sign_out_or_a_removed_key_drops_a_request_not_started(engines):
+    assert agent_engine_tests_db.request_test("codex")
+    agent_engine_tests_db.withdraw_request("codex")
+    assert agent_engine_tests_db.kept_request("codex") is None
+
+
+def test_an_upgraded_install_with_engines_signed_in_tests_none(client, engines):
+    signs_in_at_the_terminal(engines.home)
+    agent_db.db_session.add(agent_db.AgEngine(kind=KIND, enabled=True))
+    agent_db.db_session.commit()
+    refresh()
+
+    assert retest.check() is None
+    assert listed(client)["last_test"] is None
+    assert turns(engines.home) == 0
+
+
+def found(monkeypatch, tmp_path: Path, **sign_in: bool | None) -> None:
+    """Discovery found every engine of the registry installed, with ``sign_in``."""
+    program = tmp_path / "engine-program"
+    program.write_text("program", encoding="utf-8")
+    states = {
+        kind: discovery.EngineState(
+            kind,
+            installed=True,
+            path=str(program),
+            argv=(str(program),),
+            version="999.0.0",
+            sign_in=SignInStatus(**sign_in),
+        )
+        for kind in ENGINE_KINDS
+    }
+    generation = discovery._Generation(tuple(states.values()), (), time.time(), time.monotonic())
+    monkeypatch.setattr(discovery, "_generation", generation)
+    monkeypatch.setattr(discovery, "never_runs_here", lambda _spec, _platform=None: None)
+
+
+def ends(result: str) -> Callable[..., confinement.SafetyTestResult]:
+    return lambda *_args: confinement.SafetyTestResult(
+        result, f"It ended {result}.", reason="It ran a command.", reached=True
+    )
+
+
+@pytest.mark.parametrize("result", ["pass", "inconclusive", "fail"])
+@pytest.mark.parametrize("kind", ENGINE_KINDS)
+def test_every_engine_of_the_registry_is_tested_by_hand_whatever_its_state(
+    client, monkeypatch, tmp_path, kind, result
+):
+    found(monkeypatch, tmp_path, signed_in=True)
+    monkeypatch.setattr(confinement, "_test", ends(result))
+    if kind not in engine_chat.CHAT_ENGINES:
+        assert listed(client, kind)["test_refusal"] == engine_chat.later_update(get_spec(kind))
+        return
+
+    for _ in range(3):
+        assert listed(client, kind)["test_refusal"] is None
+        status, body = ask(client, "post", f"{ENGINES}/{kind}/test")
+        assert status == 200 and body["data"]["result"] == result, body
+        last = listed(client, kind)["last_test"]
+        assert last["result"] == result and last["message"] == f"It ended {result}."
+        assert last["automatic"] is False and abs(last["at"] - time.time()) < 60
+
+
+@pytest.mark.parametrize("kind", sorted(engine_chat.CHAT_ENGINES))
+def test_every_engine_that_answers_chats_is_tested_by_itself_once_after_a_sign_in(
+    client, monkeypatch, tmp_path, kind
+):
+    found(monkeypatch, tmp_path, signed_in=True)
+    monkeypatch.setattr(retest, "_look_again", lambda: None)
+    monkeypatch.setattr(confinement, "_test", ends("inconclusive"))
+    flow = device_login.LoginStatus(kind, "signed_in", "flow-1")
+    idle = device_login.LoginStatus
+    monkeypatch.setattr(
+        device_login, "status", lambda asked: flow if asked == kind else idle(asked)
+    )
+
+    assert retest.check() == kind
+    finished(kind)
+    assert retest.check() is None
+    last = listed(client, kind)["last_test"]
+    assert last["automatic"] is True and last["result"] == "inconclusive"
+
+
+@pytest.mark.parametrize("kind", ENGINE_KINDS)
+def test_every_engine_says_why_it_cannot_be_tested_before_its_sign_in(
+    client, monkeypatch, tmp_path, kind
+):
+    found(monkeypatch, tmp_path, signed_in=False)
+
+    refusal = listed(client, kind)["test_refusal"]
+
+    if kind in engine_chat.CHAT_ENGINES:
+        assert "sign in" in refusal.lower() and get_spec(kind).title in refusal
+    else:
+        assert refusal == engine_chat.later_update(get_spec(kind))
+
+
+@pytest.mark.parametrize("kind", ENGINE_KINDS)
+def test_a_test_of_any_engine_already_running_reads_as_running(client, monkeypatch, tmp_path, kind):
+    found(monkeypatch, tmp_path, signed_in=True)
+    confinement.begin_test(kind, get_spec(kind).title)
+    try:
+        assert listed(client, kind)["testing"] is True
+        status, body = ask(client, "post", f"{ENGINES}/{kind}/test")
+    finally:
+        confinement.end_test(kind)
+    assert status == (409 if kind in engine_chat.CHAT_ENGINES else 400), body
+
+
+def test_what_is_kept_of_a_test_holds_no_key_or_account(client, engines):
+    connect(client, engines.home)
+    assert retest.check() == KIND
+    finished()
+
+    rows = agent_db.db_session.query(agent_db.AgSetting).filter(
+        agent_db.AgSetting.key.like("engine_test_%")
+    )
+    (row,) = rows.all()
+    assert set(json.loads(row.value)) == {
+        "result",
+        "message",
+        "at",
+        "automatic",
+        "version",
+        "fingerprint",
+    }
+
+
+def test_the_switch_is_never_written_by_a_first_test(client, engines):
+    connect(client, engines.home)
+    assert agent_engines_db.engine_switch(KIND).enabled is False
+    assert retest.check() == KIND
+    finished()
+    assert agent_engines_db.engine_switch(KIND).enabled is False

@@ -76,7 +76,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from services.agent import events
+from services.agent import clock_bell, events
 from services.agent.engines import discovery, procs
 from services.agent.engines.spec import (
     ENGINE_KINDS,
@@ -647,6 +647,7 @@ def _end(op: _Op, state: str, message: str) -> bool:
     op.shown.set()
     logger.info(f"{op.spec.title}'s sign-in ended: {state}")
     events.sign_in_moved(op.kind)
+    clock_bell.ring_from_any_thread()
     return True
 
 

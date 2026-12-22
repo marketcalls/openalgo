@@ -70,7 +70,7 @@ from flask.typing import ResponseReturnValue
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from database import agent_db, agent_engines_db
+from database import agent_db, agent_engine_tests_db, agent_engines_db
 from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
@@ -2534,8 +2534,13 @@ def _engine_snapshot(
         "sign_in_method": _sign_in_method(row),
         "confinement": confinement,
         "changed_since_test": changed,
-        "retesting": engine_retest.running(spec.kind),
-        "last_retest": engine_retest.last_outcome(spec.kind),
+        "retesting": changed and engine_retest.running(spec.kind),
+        "testing": engine_confinement.testing(spec.kind) or engine_retest.running(spec.kind),
+        "test_waiting": engine_retest.waiting(spec.kind),
+        "last_test": engine_retest.last_test(spec.kind),
+        "test_refusal": engine_chat.test_unready(spec),
+        "tests_after_sign_in": engine_retest.tests_after_sign_in(spec, confinement),
+        "turning_on_tests": engine_retest.can_test_to_turn_on(spec, confinement),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2729,20 +2734,41 @@ def refresh_engines():
     """Look for every engine again, the search path and login shell included.
 
     Returns at once. While a refresh runs, one more is queued behind it
-    however many times this is called.
+    however many times this is called. The body may name the engine
+    (``{signed_in: kind}``) whose terminal sign-in the trader just did: found
+    signed out before, it then has its first safety Test once the check finds
+    it signed in.
 
     Returns:
-        202 ``{data: {refreshing: true}}``.
+        202 ``{data: {refreshing: true}}``; 404 for an unknown engine.
     """
+    body, refusal = _json_body(optional=True)
+    if refusal:
+        return refusal
+    signed_in = body.get("signed_in")
+    spec = None
+    if signed_in is not None:
+        if not isinstance(signed_in, str):
+            return _error("Name the engine you signed in to.", 400)
+        spec, refusal = _engine_spec_or_404(signed_in)
+        if refusal:
+            return refusal
     settings, refusal = _saved_engines()
     if refusal:
         return refusal
     try:
+        if spec is not None and _reads_signed_out(spec):
+            engine_retest.ask_for_test(spec)
         engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings))
     except Exception:
         logger.exception("Could not start an engine refresh")
         return _error("OpenAlgo could not start a new check. Try again.", 500)
     return _ok({"data": {"refreshing": True}}, 202)
+
+
+def _reads_signed_out(spec: EngineSpec) -> bool:
+    state = engine_discovery.current_state(spec.kind)
+    return state is not None and state.sign_in is not None and state.sign_in.signed_in is False
 
 
 @agent_bp.route("/api/engines/<kind>/install", methods=["POST"])
@@ -2801,6 +2827,10 @@ def save_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s saved", kind, env)
+    try:
+        engine_retest.ask_for_test(spec)
+    except SQLAlchemyError:
+        logger.exception("Could not ask for the safety test of engine %s", kind)
     _check_engines_keeping_model_lists_their_keys_match(settings)
     return _ok(
         {
@@ -2838,6 +2868,7 @@ def remove_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s removed", kind, env)
+    agent_engine_tests_db.withdraw_request(kind)
     _check_engines_keeping_model_lists_their_keys_match(settings)
     return _ok(
         {
@@ -2856,8 +2887,9 @@ def update_engine(kind: str):
     The body is ``{enabled}`` alone or ``{cli_path}`` alone. Turning an engine
     on needs an engine that answers chats in this release, whose program
     passed the safety Test and has not changed since, and is installed,
-    current and not signed out. Turning it off leaves its model rows; a chat
-    on one is refused.
+    current and not signed out. Turning on one that is signed in and was never
+    tested starts its Test and leaves it off, with a message saying so.
+    Turning it off leaves its model rows; a chat on one is refused.
 
     A path is saved only when the program there answers ``--version`` as this
     engine, which refuses another program and a pasted install line. ``null``
@@ -2927,7 +2959,7 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
         logger.exception("Could not read the switch of engine %s", spec.kind)
         return _error(ENGINE_SETTINGS_UNREADABLE, 500)
     if refusal:
-        return _error(refusal, 400)
+        return _refused_or_tested(spec, refusal)
     saved = agent_engines_db.set_enabled(spec.kind, enabled)
     if saved is agent_engines_db.SwitchSaved.KEPT_OFF:
         return _error(engine_run.kept_off_sentence(spec.title), 400)
@@ -2941,6 +2973,11 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     except Exception:
         logger.exception("Could not record engine %s on its model rows", spec.kind)
 
+    message = f"{spec.title} is on for chats." if enabled else f"{spec.title} is off for chats."
+    return _switched(spec, message)
+
+
+def _switched(spec: EngineSpec, message: str) -> tuple[Response, int]:
     settings, refusal_response = _saved_engines()
     if refusal_response:
         return refusal_response
@@ -2949,8 +2986,20 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     except Exception:
         logger.exception("Could not read engine %s after switching it", spec.kind)
         return _error(ENGINE_SETTINGS_UNREADABLE, 500)
-    message = f"{spec.title} is on for chats." if enabled else f"{spec.title} is off for chats."
     return _ok({"data": snapshot, "message": message})
+
+
+def _refused_or_tested(spec: EngineSpec, refusal: str) -> tuple[Response, int]:
+    """Answer a turn-on that is refused: with ``refusal``, or by starting the first safety
+    Test when that is all it waits for. The engine stays off either way."""
+    try:
+        started = engine_retest.test_to_turn_on(spec)
+    except SQLAlchemyError:
+        logger.exception("Could not start the safety test of engine %s", spec.kind)
+        return _error(ENGINE_SETTINGS_UNREADABLE, 500)
+    if not started:
+        return _error(refusal, 400)
+    return _switched(spec, engine_confinement.check_started_sentence(spec.title))
 
 
 @agent_bp.route("/api/engines/<kind>/test", methods=["POST"])
@@ -3248,6 +3297,7 @@ def sign_out_engine(kind: str):
     if refusal:
         return refusal
 
+    agent_engine_tests_db.withdraw_request(kind)
     try:
         result = _device_login().sign_out(
             kind, cli_paths=engine_discovery.saved_cli_paths(settings)

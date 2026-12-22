@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import {
   type EngineCommandShell,
   type EngineDocker,
+  type EngineKind,
   type EngineModelList,
   type EngineOwnCopy,
   type EngineRunAs,
@@ -25,6 +26,7 @@ import { EngineDeviceSignIn } from './EngineDeviceSignIn'
 import { EngineKeys } from './EngineKeys'
 import { EnginePathOverride } from './EnginePathOverride'
 import { type EngineRowState, engineRowState } from './engineRowState'
+import { SafetyCheckNote } from './SafetyCheckNote'
 import { SettingsFold, SettingsItem } from './SettingsList'
 import { engineStatus } from './settingsStatus'
 
@@ -111,7 +113,8 @@ function EngineCommand({ engine, command }: { engine: EngineSnapshot; command: s
 }
 
 interface RescanProps {
-  onRescan: () => void
+  /** Look again; naming the engine once the trader has just signed in to it in a terminal. */
+  onRescan: (signedIn?: EngineKind) => void
   rescanBusy: boolean
   commandShell: EngineCommandShell
 }
@@ -133,7 +136,13 @@ function whereToRun(
 
 function CheckAgain({ onRescan, rescanBusy }: RescanButtonProps) {
   return (
-    <Button type="button" size="sm" variant="outline" disabled={rescanBusy} onClick={onRescan}>
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={rescanBusy}
+      onClick={() => onRescan()}
+    >
       {rescanBusy ? 'Checking' : 'Check again'}
     </Button>
   )
@@ -219,6 +228,10 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
   )
 }
 
+function signedInHere(engine: EngineSnapshot, onRescan: RescanProps['onRescan']) {
+  return () => onRescan(engine.signed_in === false ? engine.kind : undefined)
+}
+
 function PerProviderSignIn({
   engine,
   signIn,
@@ -234,6 +247,7 @@ function PerProviderSignIn({
         again. OpenAlgo never signs in to {engine.title} for you.
       </p>
       <EngineCommand engine={engine} command={signIn} />
+      {engine.signed_in === false ? <SafetyCheckNote engine={engine} /> : null}
       {engine.sign_out_command && engine.sign_in_method !== 'free' ? (
         <>
           <p className="text-sm text-muted-foreground">
@@ -243,7 +257,7 @@ function PerProviderSignIn({
           <EngineCommand engine={engine} command={engine.sign_out_command} />
         </>
       ) : null}
-      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+      <CheckAgain onRescan={signedInHere(engine, onRescan)} rescanBusy={rescanBusy} />
     </div>
   )
 }
@@ -275,7 +289,8 @@ function TerminalSignIn({
         then check again. OpenAlgo never signs in to {engine.title} for you.
       </p>
       <EngineCommand engine={engine} command={engine.sign_in_command} />
-      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+      {engine.signed_in === false ? <SafetyCheckNote engine={engine} /> : null}
+      <CheckAgain onRescan={signedInHere(engine, onRescan)} rescanBusy={rescanBusy} />
     </div>
   )
 }
@@ -532,7 +547,7 @@ export function EngineRows() {
   })
 
   const rescan = useMutation({
-    mutationFn: refreshEngines,
+    mutationFn: (signedIn: EngineKind | undefined) => refreshEngines(signedIn),
     onMutate: () => setRescanError(null),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
@@ -552,7 +567,7 @@ export function EngineRows() {
       engine={engine}
       runAs={data?.run_as}
       docker={data?.docker}
-      onRescan={() => rescan.mutate()}
+      onRescan={(signedIn) => rescan.mutate(signedIn)}
       rescanBusy={rescan.isPending || refreshing}
       commandShell={data?.command_shell ?? 'sh'}
     />

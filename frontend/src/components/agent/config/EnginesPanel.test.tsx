@@ -893,7 +893,7 @@ describe('EnginesPanel', () => {
 
     const claude = await row('Claude Code')
     expect(
-      within(claude).getByText('Off for chats', { selector: '[data-settings-status]' })
+      within(claude).getByText('Ready · Off for chats', { selector: '[data-settings-status]' })
     ).toBeVisible()
     expect(within(claude).getByText('2.1.40')).toBeInTheDocument()
     expect(within(claude).getByText('/home/trader/.local/bin/claude')).toBeInTheDocument()
@@ -904,17 +904,26 @@ describe('EnginesPanel', () => {
     expect(enable).toBeEnabled()
   })
 
-  it('offers no Test to an engine that is signed out, outdated or not installed', async () => {
+  it('shows a Test that cannot run yet, with why, on an engine signed out, outdated or not installed', async () => {
+    const why = 'The program is not ready on the machine running OpenAlgo.'
     served = listing([
-      claudeSnapshot({ signed_in: false }),
-      codexSnapshot({ version: '0.140.0', needs_update: true }),
-      grokSnapshot({ installed: false, path: null, candidates: [], version: null }),
+      claudeSnapshot({ signed_in: false, test_refusal: why }),
+      codexSnapshot({ version: '0.140.0', needs_update: true, test_refusal: why }),
+      grokSnapshot({
+        installed: false,
+        path: null,
+        candidates: [],
+        version: null,
+        test_refusal: why,
+      }),
     ])
     renderPanel()
 
     for (const name of ['Claude Code', 'Codex', 'Grok Build']) {
       const region = await row(name)
-      expect(within(region).queryByRole('button', { name: /^Test/ })).toBeNull()
+      const test = within(region).getByRole('button', { name: 'Test' })
+      expect(test).toBeDisabled()
+      expect(test).toHaveAccessibleDescription(`The safety test cannot run yet. ${why}`)
       expect(within(region).queryByRole('switch')).toBeNull()
       expect(region.textContent).not.toContain('one short request')
     }
@@ -1148,7 +1157,7 @@ describe('EnginesPanel safety test', () => {
       )
     ).toBeVisible()
     expect(
-      within(claude).getByText('Off for chats', { selector: '[data-settings-status]' })
+      within(claude).getByText('Ready · Off for chats', { selector: '[data-settings-status]' })
     ).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
     expect(within(claude).getByRole('switch', { name: 'Use for chats' })).not.toBeChecked()
@@ -1433,11 +1442,15 @@ describe('EnginesPanel safety test', () => {
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeEnabled()
   })
 
-  it('offers no test to an engine whose chats come later, and gives the route sentence', async () => {
+  it('says why an engine whose chats come later cannot be tested, in the route sentence', async () => {
     served = listing([
       claudeSnapshot(),
       codexSnapshot(),
-      grokSnapshot({ confinement: 'cannot_confine', confinement_reason: 'It ran a command.' }),
+      grokSnapshot({
+        confinement: 'cannot_confine',
+        confinement_reason: 'It ran a command.',
+        test_refusal: 'Grok Build chats come in a later update.',
+      }),
     ])
     renderPanel()
 
@@ -1445,11 +1458,14 @@ describe('EnginesPanel safety test', () => {
     expect(within(await row('Codex')).getByRole('button', { name: 'Test' })).toBeEnabled()
     for (const title of ['Grok Build']) {
       const engine = await row(title)
-      expect(within(engine).getByText(`${title} chats come in a later update.`)).toBeVisible()
-      expect(within(engine).queryByRole('button', { name: /^Test/ })).toBeNull()
+      expect(
+        within(engine).getByText(
+          `The safety test cannot run yet. ${title} chats come in a later update.`
+        )
+      ).toBeVisible()
+      expect(within(engine).getByRole('button', { name: /^Test/ })).toBeDisabled()
       expect(within(engine).queryByRole('switch')).toBeNull()
       expect(engine.textContent).not.toContain('one short request')
-      expect(engine.textContent).not.toContain('safety test')
     }
     expect(api.testEngine).not.toHaveBeenCalled()
   })
@@ -1469,33 +1485,39 @@ describe('EnginesPanel safety test', () => {
   })
 
   it('shows Testing after an update while OpenAlgo re-tests an engine, then how it ended', async () => {
-    served = listing([claudeSnapshot({ enabled: true, changed_since_test: true, retesting: true })])
+    served = listing([
+      claudeSnapshot({
+        enabled: true,
+        changed_since_test: true,
+        retesting: true,
+        testing: true,
+      }),
+    ])
     renderPanel()
 
     const claude = await row('Claude Code')
     expect(within(claude).getAllByText(/Testing after an update/)[0]).toBeVisible()
     expect(within(claude).getByText(/at most about six minutes/)).toBeVisible()
     expect(within(claude).queryByText(/Run Test again in Agent settings/)).toBeNull()
-    expect(within(claude).queryByRole('button', { name: /^Test/ })).toBeNull()
+    expect(within(claude).getByRole('button', { name: 'Testing' })).toBeDisabled()
 
     served = listing([
       claudeSnapshot({
         enabled: true,
         confinement: 'confined',
-        last_retest: {
+        last_test: {
           result: 'pass',
-          message:
-            'Claude Code 2.1.341 passed the safety test OpenAlgo ran by itself after the update.',
+          message: 'Claude Code passed the safety test. You can turn it on for chats.',
           at: Math.round(Date.now() / 1000),
+          automatic: true,
+          version: '2.1.341',
         },
       }),
     ])
     testSocket.push('agent_engines', {})
 
     expect(
-      await within(claude).findByText(
-        'Claude Code 2.1.341 passed the safety test OpenAlgo ran by itself after the update. (just now)'
-      )
+      await within(claude).findByText('Last test passed, just now (automatic, version 2.1.341).')
     ).toBeVisible()
     expect(within(claude).queryByText(/Testing after an update/)).toBeNull()
     expect(within(claude).getByRole('button', { name: 'Test again' })).toBeEnabled()
@@ -1546,6 +1568,116 @@ describe('EnginesPanel safety test', () => {
   })
 })
 
+describe('EnginesPanel automatic safety test', () => {
+  const NOTE = 'A quick safety check follows by itself and uses one short request on this account.'
+  const every = [
+    claudeSnapshot(),
+    codexSnapshot(),
+    grokSnapshot(),
+    opencodeSnapshot(),
+    antigravitySnapshot({ signed_in: true }),
+  ]
+
+  it.each(every)('offers the same Test on $title in every state it can run in', async (engine) => {
+    const at = Math.round(Date.now() / 1000)
+    const last = { message: 'It ended.', at, automatic: false, version: '1.2.3' }
+    const states: Array<[Partial<EngineSnapshot>, string, string]> = [
+      [{}, 'Test', ''],
+      [
+        { confinement: 'confined', last_test: { ...last, result: 'pass' } },
+        'Test again',
+        'Last test passed, just now (manual, version 1.2.3).',
+      ],
+      [
+        { last_test: { ...last, result: 'inconclusive' } },
+        'Test again',
+        'It ended. Check the sign-in and the model to test on, then test again.',
+      ],
+      [
+        { confinement: 'cannot_confine', last_test: { ...last, result: 'fail' } },
+        'Test again',
+        `It ended. Update ${engine.title} once a newer version is out, then test again.`,
+      ],
+    ]
+    for (const [state, label, said] of states) {
+      served = listing([{ ...engine, ...state }])
+      const { unmount } = renderPanel()
+      const region = await row(engine.title)
+      expect(within(region).getByRole('button', { name: label })).toBeEnabled()
+      if (said) expect(within(region).getByText(said)).toBeVisible()
+      unmount()
+    }
+
+    served = listing([{ ...engine, testing: true }])
+    renderPanel()
+    const region = await row(engine.title)
+    expect(within(region).getByRole('button', { name: 'Testing' })).toBeDisabled()
+  })
+
+  it('shows Checking safety after a sign-in, then Ready, without a refresh', async () => {
+    served = listing([codexSnapshot({ testing: true })])
+    renderPanel()
+    const codex = await row('Codex')
+    const status = { selector: '[data-settings-status]' }
+    expect(within(codex).getByText('Checking safety', status)).toBeVisible()
+    expect(within(codex).getByText(/Turn Codex on here once it passes/)).toBeVisible()
+
+    served = listing([codexSnapshot({ confinement: 'confined' })])
+    testSocket.push('agent_engines', {})
+
+    expect(await within(codex).findByText('Ready · Off for chats', status)).toBeVisible()
+    expect(within(codex).getByRole('switch', { name: 'Use for chats' })).toBeEnabled()
+    expect(api.testEngine).not.toHaveBeenCalled()
+  })
+
+  it('says at the sign-in step that a check follows, only when one does', async () => {
+    served = listing([
+      codexSnapshot({ signed_in: false, tests_after_sign_in: true }),
+      claudeSnapshot({ signed_in: false }),
+    ])
+    renderPanel()
+
+    expect(within(await row('Codex')).getByText(NOTE)).toBeVisible()
+    expect(within(await row('Claude Code')).queryByText(NOTE)).toBeNull()
+  })
+
+  it('names the engine on Check again at its terminal sign-in step alone', async () => {
+    served = listing([claudeSnapshot({ signed_in: false, tests_after_sign_in: true })])
+    renderPanel()
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText(NOTE)).toBeVisible()
+
+    await userEvent.click(within(claude).getByRole('button', { name: 'Check again' }))
+    expect(api.refreshEngines).toHaveBeenLastCalledWith('claude_code')
+  })
+
+  it('names no engine on Check again for one that is already signed in', async () => {
+    served = listing([opencodeSnapshot()])
+    renderPanel()
+
+    const opencode = await row('OpenCode')
+    await userEvent.click(within(opencode).getByRole('button', { name: 'Check again' }))
+    expect(api.refreshEngines).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it('starts the first test when an engine only found signed in is turned on, and keeps it off', async () => {
+    served = listing([claudeSnapshot({ turning_on_tests: true })])
+    api.setEngineEnabled.mockImplementation(async () => {
+      served = listing([claudeSnapshot({ test_waiting: true, turning_on_tests: true })])
+      return { data: served.engines[0], message: 'OpenAlgo is running the check first.' }
+    })
+    renderPanel()
+
+    const claude = await row('Claude Code')
+    expect(within(claude).getByText('Turning it on runs the safety test first.')).toBeVisible()
+    await userEvent.click(within(claude).getByRole('switch', { name: 'Use for chats' }))
+
+    expect(api.setEngineEnabled).toHaveBeenCalledWith('claude_code', true)
+    expect(await within(claude).findByText(/starts by itself as soon as/)).toBeVisible()
+    expect(within(claude).queryByRole('switch')).toBeNull()
+  })
+})
+
 describe('EnginesPanel chats', () => {
   const claudeModels = {
     source: 'openalgo' as const,
@@ -1570,11 +1702,17 @@ describe('EnginesPanel chats', () => {
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeVisible()
   })
 
-  it('offers the safety test only on a usable engine whose chats this release serves', async () => {
+  it('can start the safety test only on a usable engine whose chats this release serves', async () => {
     served = listing([
       claudeSnapshot(),
-      codexSnapshot({ signed_in: false }),
-      grokSnapshot({ installed: false, path: null, candidates: [], version: null }),
+      codexSnapshot({ signed_in: false, test_refusal: 'Codex is signed out.' }),
+      grokSnapshot({
+        installed: false,
+        path: null,
+        candidates: [],
+        version: null,
+        test_refusal: 'Grok Build chats come in a later update.',
+      }),
     ])
     renderPanel()
 
@@ -1585,7 +1723,7 @@ describe('EnginesPanel chats', () => {
     for (const name of ['Codex', 'Grok Build']) {
       const engine = await row(name)
       expect(chatSwitch(engine)).toBeNull()
-      expect(within(engine).queryByRole('button', { name: /^Test/ })).toBeNull()
+      expect(within(engine).getByRole('button', { name: 'Test' })).toBeDisabled()
     }
   })
 
@@ -1705,7 +1843,6 @@ describe('EnginesPanel chats', () => {
     expect(chatSwitch(claude)).toBeChecked()
     expect(chatSwitch(claude)).toBeEnabled()
     expect(within(claude).getByText(/answers none until the problem above is fixed/)).toBeVisible()
-    expect(within(claude).queryByRole('button', { name: /^Test/ })).toBeNull()
   })
 
   it('turns off an engine that is on but no longer usable', async () => {

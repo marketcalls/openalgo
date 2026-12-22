@@ -82,7 +82,7 @@ from pathlib import Path
 from subprocess import list2cmdline
 from typing import Any
 
-from services.agent import events
+from services.agent import clock_bell, events
 from services.agent.engines import keys as engine_keys
 from services.agent.engines import procs, standalone
 from services.agent.engines.acp import sessions as engine_sessions
@@ -1040,6 +1040,7 @@ def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> No
             probe_worker.submit(lambda: _refresh(*follow, True))
         else:
             events.engines_checked()
+            clock_bell.ring_from_any_thread()
 
 
 def snapshot(cli_paths: Mapping[str, str] | None = None) -> Snapshot:

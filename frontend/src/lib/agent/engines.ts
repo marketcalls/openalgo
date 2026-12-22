@@ -189,6 +189,13 @@ export function retestingSentence(title: string): string {
   return `${title} was updated and is being safety-tested again. Try again in a minute.`
 }
 
+/** The chat route's sentence while an engine that has not passed is in its safety test. */
+export function checkingSentence(title: string, enabled: boolean): string {
+  return enabled
+    ? `OpenAlgo is running ${title}'s safety check. Try again in a minute.`
+    : `OpenAlgo is running ${title}'s safety check. Once it passes, turn ${title} on in Agent settings, then send your message again.`
+}
+
 /**
  * Why the chat route would refuse a turn on an engine row now, in its own
  * sentence: its chats come later, it is kept off after using its own tools, it
@@ -213,6 +220,13 @@ export function turnRefusal(
   if (!CHAT_ENGINES.has(engine.kind)) return laterUpdateSentence(title)
   if (engine.confinement === 'cannot_confine') {
     return `${title} used one of its own tools, so OpenAlgo keeps it switched off for chats.`
+  }
+  if (
+    engine.confinement === 'untested' &&
+    !engine.changed_since_test &&
+    (engine.testing || engine.test_waiting)
+  ) {
+    return checkingSentence(title, engine.enabled)
   }
   if (!engine.enabled) {
     return `${title} is switched off for chats. Turn it on in Agent settings.`

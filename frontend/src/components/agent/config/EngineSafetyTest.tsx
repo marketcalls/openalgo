@@ -10,10 +10,11 @@ import {
 } from '@/api/agentEngines'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { EngineLastTest } from './EngineLastTest'
 import { ChosenSignInNote, EngineModelSelect } from './EngineModelSelect'
-import { chosenModel, modelName, modelValue } from './engineModelChoice'
 import { type Outcome, OutcomeLine, type OutcomeTone } from './EngineOutcome'
 import { storeSnapshot } from './engineListing'
+import { chosenModel, modelName, modelValue } from './engineModelChoice'
 
 const RESULT_TONE: Record<EngineTestResult, OutcomeTone> = {
   pass: 'ok',
@@ -45,20 +46,26 @@ interface Pick {
 
 export interface EngineSafetyTestProps {
   engine: EngineSnapshot
-  /** The engine has been tested before, so the button reads "Test again". */
-  again: boolean
 }
 
-/** The safety test: what it costs, a running state while it runs, and its result. */
-export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
+/**
+ * The safety test every engine's card offers: what it costs or why it cannot
+ * run now, its button, a running state whoever started it, and how the last
+ * one ended.
+ */
+export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
   const queryClient = useQueryClient()
   const selectId = useId()
+  const noteId = useId()
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [pick, setPick] = useState<Pick | null>(null)
   const { kind, title } = engine
   const listsModels = (engine.models?.options.length ?? 0) > 0
   const kept = modelValue(engine.test_model)
   const choice = pick?.over === kept ? pick.value : kept
+  const refusal = engine.test_refusal
+  const again =
+    engine.last_test !== null || engine.confinement !== 'untested' || engine.changed_since_test
 
   const run = useMutation({
     mutationFn: () =>
@@ -91,16 +98,19 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
     },
   })
 
+  const running = run.isPending || engine.testing
+
   return (
     <div className="space-y-2">
-      <p className="text-xs text-muted-foreground">
-        The test sends {title} one short request, which counts against the account it is signed in
-        to, and can take up to about three minutes.
+      <p id={noteId} className="text-xs text-muted-foreground">
+        {refusal
+          ? `The safety test cannot run yet. ${refusal}`
+          : `The test sends ${title} one short request, which counts against the account it is signed in to, and can take up to about three minutes.`}
       </p>
       <OutcomeLine
         outcome={engine.test_note ? { tone: 'warning', text: engine.test_note } : null}
       />
-      {listsModels ? (
+      {listsModels && !refusal ? (
         <div className="space-y-1">
           <Label htmlFor={selectId} className="text-xs">
             Model to test on
@@ -118,11 +128,12 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
         type="button"
         size="sm"
         variant={again ? 'outline' : 'default'}
-        disabled={run.isPending}
-        aria-busy={run.isPending}
+        disabled={running || refusal !== null}
+        aria-busy={running}
+        aria-describedby={noteId}
         onClick={() => run.mutate()}
       >
-        {run.isPending ? 'Testing' : again ? 'Test again' : 'Test'}
+        {running ? 'Testing' : again ? 'Test again' : 'Test'}
       </Button>
       {run.isPending ? (
         <output className="block text-xs text-muted-foreground">
@@ -131,6 +142,7 @@ export function EngineSafetyTest({ engine, again }: EngineSafetyTestProps) {
         </output>
       ) : null}
       <OutcomeLine outcome={outcome} />
+      {running ? null : <EngineLastTest engine={engine} told={outcome !== null} />}
     </div>
   )
 }

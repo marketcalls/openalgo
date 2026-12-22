@@ -53,12 +53,15 @@ export function engineStatus(engine: EngineSnapshot): {
     case 'untested':
       if (!chats) return manage({ tone: null, text: withAccount('Signed in', engine.account) })
       if (engine.retesting) return manage({ tone: null, text: 'Testing after an update' })
+      if (engine.testing || engine.test_waiting) {
+        return manage({ tone: null, text: 'Checking safety' })
+      }
       return setUp({ tone: 'attention', text: 'Run the safety test' })
     case 'ready':
       if (engine.changed_since_test) {
         return setUp({ tone: 'attention', text: 'Changed since its safety test' })
       }
-      if (!engine.enabled) return manage({ tone: null, text: 'Off for chats' })
+      if (!engine.enabled) return manage({ tone: null, text: 'Ready · Off for chats' })
       return manage({ tone: 'ready', text: withAccount('Ready', engine.account) })
   }
 }

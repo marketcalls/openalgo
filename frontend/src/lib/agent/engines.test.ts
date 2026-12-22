@@ -78,6 +78,16 @@ describe('turnRefusal', () => {
       'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as Agent settings shows, then choose Check again.',
     ],
     [
+      'on and in its first safety test',
+      { confinement: 'untested', testing: true },
+      "OpenAlgo is running Claude Code's safety check. Try again in a minute.",
+    ],
+    [
+      'off and about to have its first safety test',
+      { confinement: 'untested', enabled: false, test_waiting: true },
+      "OpenAlgo is running Claude Code's safety check. Once it passes, turn Claude Code on in Agent settings, then send your message again.",
+    ],
+    [
       'switched off before its program is looked at',
       { enabled: false, signed_in: false },
       'Claude Code is switched off for chats. Turn it on in Agent settings.',

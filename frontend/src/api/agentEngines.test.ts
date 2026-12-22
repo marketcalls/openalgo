@@ -219,21 +219,23 @@ describe('engine routes', () => {
     ])
   })
 
-  it('reads an automatic re-test while it runs, and how the last one ended', async () => {
-    const { retesting: _retesting, last_retest: _last, ...older } = codexSnapshot()
+  it('reads a safety test while it runs, and how the last one ended', async () => {
+    const { retesting: _retesting, testing: _testing, last_test: _last, ...older } = codexSnapshot()
     const ended = {
       result: 'pass' as const,
       message: 'Claude Code 2.1.341 passed.',
       at: 1765000000,
+      automatic: true,
+      version: '2.1.341',
     }
     client.get.mockResolvedValue({
       data: {
         status: 'success',
         data: {
           engines: [
-            claudeSnapshot({ retesting: true, last_retest: ended }),
+            claudeSnapshot({ retesting: true, testing: true, last_test: ended }),
             older,
-            codexSnapshot({ kind: 'grok', last_retest: { ...ended, message: '   ' } }),
+            codexSnapshot({ kind: 'grok', last_test: { ...ended, message: '   ' } }),
           ],
         },
       },
@@ -241,7 +243,8 @@ describe('engine routes', () => {
 
     const read = await getEngines()
     expect(read.engines.map((engine) => engine.retesting)).toEqual([true, false, false])
-    expect(read.engines.map((engine) => engine.last_retest)).toEqual([ended, null, null])
+    expect(read.engines.map((engine) => engine.last_test)).toEqual([ended, null, null])
+    expect(read.engines.map((engine) => engine.testing)).toEqual([true, false, false])
   })
 
   it('runs the safety test and reads its result, sentence and snapshot', async () => {
