@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -155,69 +154,63 @@ class _Budget:
 
 @dataclass
 class _Reader:
-    """Reads what one expression can show, each name once for each way it is reached."""
+    """Reads what one expression can show, each name once for each way it is reached.
+
+    ``variables`` counts the ``$variables`` followed to reach a node.
+    """
 
     program: Program
     budget: _Budget
     seen: set[tuple[str, str | None, bool]] = field(default_factory=set)
-    variables: int = 0
 
-    @contextmanager
-    def following(self, node: Node) -> Iterator[None]:
-        """Holds the chain of ``$variables`` being read to :data:`MAX_VARIABLE_CHAIN`."""
-        link = isinstance(node, openui_lang.State)
-        self.variables += link
-        if self.variables > MAX_VARIABLE_CHAIN:
-            raise TooLarge
-        yield
-        self.variables -= link
-
-    def named(self, node: Node, key: str | None, state: bool) -> tuple[Node, bool] | None:
-        """What a name or a ``$variable`` stands for, and whether a ``$variable`` led there."""
+    def named(self, node: Node, key: str | None, variables: int) -> tuple[Node, int] | None:
+        """What a name or a ``$variable`` stands for, and how many ``$variables`` led there."""
         is_state = isinstance(node, openui_lang.State)
         name = f"${node.name}" if is_state else node.name  # type: ignore[union-attr]
         statement = self.program.statements.get(name)
-        reached = (name, key, state or is_state)
+        variables += is_state
+        reached = (name, key, variables > 0)
         if statement is None or statement.kind not in ("value", "state") or reached in self.seen:
             return None
+        if variables > MAX_VARIABLE_CHAIN:
+            raise TooLarge
         self.seen.add(reached)
-        return statement.value, state or is_state
+        return statement.value, variables
 
-    def values(self, node: Node, state: bool = False) -> Iterator[Held]:
+    def values(self, node: Node, variables: int = 0) -> Iterator[Held]:
         self.budget.spend()
         if isinstance(node, openui_lang.Lit):
-            yield Held(node.value, state)
+            yield Held(node.value, variables > 0)
         elif isinstance(node, openui_lang.Ref | openui_lang.State):
-            target = self.named(node, None, state)
+            target = self.named(node, None, variables)
             if target is not None:
-                with self.following(node):
-                    yield from self.values(*target)
+                yield from self.values(*target)
         elif isinstance(node, openui_lang.Binary):
-            yield from self._binary(node, state)
+            yield from self._binary(node, variables)
         elif isinstance(node, openui_lang.Member):
-            yield from self.fields(node.target, node.field, state)
+            yield from self.fields(node.target, node.field, variables)
         elif isinstance(node, openui_lang.Call):
             if node.at:
-                yield from self._function(node, state)
+                yield from self._function(node, variables)
         else:
             for part in _value_parts(node):
-                yield from self.values(part, state)
+                yield from self.values(part, variables)
 
-    def _binary(self, node: openui_lang.Binary, state: bool) -> Iterator[Held]:
+    def _binary(self, node: openui_lang.Binary, variables: int) -> Iterator[Held]:
         if node.op in _COMPARISONS:
             return
         if node.op == "&&":
-            yield from self.values(node.right, state)
+            yield from self.values(node.right, variables)
             return
         if node.op == "+":
             joined = self._joined(node)
             if joined is not None:
-                yield Held(joined, state)
+                yield Held(joined, variables > 0)
                 return
         if node.op in _SCALES and (self.reads(node.left) or self.reads(node.right)):
             return
-        yield from self.values(node.left, state)
-        yield from self.values(node.right, state)
+        yield from self.values(node.left, variables)
+        yield from self.values(node.right, variables)
 
     def _joined(self, node: Node) -> str | float | None:
         """Literals added or joined by ``+``; None when anything else is among them."""
@@ -235,36 +228,35 @@ class _Reader:
             return f"{left}{right}"
         return left + right
 
-    def _function(self, node: openui_lang.Call, state: bool) -> Iterator[Held]:
+    def _function(self, node: openui_lang.Call, variables: int) -> Iterator[Held]:
         if node.name in _PASSES_ON and node.args:
-            yield from self.values(node.args[0], state)
+            yield from self.values(node.args[0], variables)
         elif node.name == "Each" and len(node.args) > 2:
             listed, variable, drawn = node.args[:3]
-            yield from self.values(drawn, state)
+            yield from self.values(drawn, variables)
             name = variable.value if isinstance(variable, openui_lang.Lit) else None
             if any(
                 isinstance(part, openui_lang.Ref) and part.name == name
                 for part in openui_lang.walk(drawn)
             ):
-                yield from self.values(listed, state)
+                yield from self.values(listed, variables)
 
-    def fields(self, node: Node, key: str, state: bool) -> Iterator[Held]:
+    def fields(self, node: Node, key: str, variables: int) -> Iterator[Held]:
         """What ``node.key`` can show: that field of an object, or of each object in a list."""
         self.budget.spend()
         if isinstance(node, openui_lang.Obj):
             for name, value in node.entries:
                 if name == key:
-                    yield from self.values(value, state)
+                    yield from self.values(value, variables)
         elif isinstance(node, openui_lang.Ref | openui_lang.State):
-            target = self.named(node, key, state)
+            target = self.named(node, key, variables)
             if target is not None:
-                with self.following(node):
-                    yield from self.fields(target[0], key, target[1])
+                yield from self.fields(target[0], key, target[1])
         elif isinstance(node, openui_lang.Member | openui_lang.Index):
-            yield from self.fields(node.target, key, state)
+            yield from self.fields(node.target, key, variables)
         elif not isinstance(node, openui_lang.Call) or node.at:
             for child in openui_lang.children(node):
-                yield from self.fields(child, key, state)
+                yield from self.fields(child, key, variables)
 
     def reads(self, node: Node) -> bool:
         """Whether a Query's answer can reach ``node``'s value."""
