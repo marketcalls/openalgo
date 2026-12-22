@@ -71,6 +71,42 @@ def close_account() -> None:
     remove_symbols(DERIVATIVES)
 
 
+def rest_order(user: str, action: str, quantity: int, price: Decimal, **columns: Any) -> str:
+    """Write a resting order straight to the book and return its id."""
+    from uuid import uuid4
+
+    from database.sandbox_db import SandboxOrders, db_session
+
+    orderid = f"REST-{uuid4().hex[:12]}"
+    values = {
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "product": "CNC",
+        "pending_quantity": quantity,
+        "price": price,
+        "price_type": "LIMIT",
+        "order_status": "open",
+        "margin_blocked": None,
+        **columns,
+    }
+    db_session.add(
+        SandboxOrders(orderid=orderid, user_id=user, action=action, quantity=quantity, **values)
+    )
+    db_session.commit()
+    return orderid
+
+
+def fill_order(orderid: str, price: Decimal) -> None:
+    """Fill a resting order at ``price``, through the engine's one fill path."""
+    from database.sandbox_db import SandboxOrders, db_session
+    from sandbox.execution_engine import ExecutionEngine
+
+    order = SandboxOrders.query.filter_by(orderid=orderid).one()
+    ExecutionEngine()._execute_order(order, price)
+    db_session.refresh(order)
+    assert order.order_status == "complete", order.rejection_reason
+
+
 class Ledger:
     """One sandbox account, driven through the order manager and the engine."""
 

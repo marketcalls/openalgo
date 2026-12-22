@@ -19,7 +19,7 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytz
-from sqlalchemy import null, update
+from sqlalchemy import null, or_, update
 
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -664,7 +664,6 @@ class OrderManager:
             if price_type in ("SL", "SL-M") and not trigger_price_met:
                 initial_order_status = "trigger pending"
 
-            placed_at = datetime.now(pytz.timezone("Asia/Kolkata"))
             order = SandboxOrders(
                 orderid=orderid,
                 user_id=self.user_id,
@@ -690,10 +689,7 @@ class OrderManager:
                     actual_margin_to_block if actual_margin_to_block > 0 else null()
                 ),
                 gtt_leg_id=order_data.get("gtt_leg_id"),
-                order_timestamp=placed_at,
-                # Written, not left to the column's UTC default, which marks a
-                # row whose trigger was never recorded (see awaits_trigger).
-                update_timestamp=placed_at,
+                order_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
             )
 
             db_session.add(order)
@@ -935,13 +931,12 @@ class OrderManager:
             values = {
                 name: value for name, value in changes.items() if value != getattr(order, name)
             }
-            waiting = awaits_trigger(order)
             # Compared at the two places the column reads back, or sending the
             # same four-place currency trigger again would count as a change.
             moves_trigger = "trigger_price" in values and (
                 to_paisa(values["trigger_price"]) != order.trigger_price
             )
-            if moves_trigger and order.price_type == "SL" and not waiting:
+            if moves_trigger and order.price_type == "SL" and not awaits_trigger(order):
                 db_session.rollback()
                 return (
                     False,
@@ -957,7 +952,7 @@ class OrderManager:
                     400,
                 )
 
-            refusal = self._apply_modification(order, values, waiting)
+            refusal = self._apply_modification(order, values)
             if refusal:
                 db_session.rollback()
                 return (
@@ -998,29 +993,23 @@ class OrderManager:
                 500,
             )
 
-    def _apply_modification(self, order, values, waiting):
+    def _apply_modification(self, order, values):
         """Write an order's new terms and move its reservation to match, WITHOUT committing.
 
         Args:
             order: The claimed order, as it was before the change.
             values: The columns that change.
-            waiting: Whether its trigger has yet to be touched.
 
         Returns:
             Why the change is refused, or None when it was staged.
         """
-        held_quantity = position_quantity(order)
-        old_margin = reserved_margin(self.fund_manager, order, held_quantity)
+        old_margin = reserved_margin(order)
 
         values["update_timestamp"] = datetime.now(pytz.timezone("Asia/Kolkata"))
-        if waiting:
-            # This write replaces the timestamp that marks an earlier release's
-            # row as never triggered, so the status has to say it instead.
-            values["order_status"] = "trigger pending"
         self._write_order(order, values)
         db_session.refresh(order)
 
-        new_margin = required_margin(self.fund_manager, order, held_quantity)
+        new_margin = required_margin(self.fund_manager, order, position_quantity(order))
         if new_margin is None:
             return "The margin for the new quantity and price could not be worked out"
         self._write_order(
@@ -1115,7 +1104,7 @@ class OrderManager:
             # rolls back on its own, so calling it here could undo the claim
             # and still let this method report 200.
             db_session.refresh(order)
-            release_amount = reserved_margin(self.fund_manager, order, position_quantity(order))
+            release_amount = reserved_margin(order)
             if release_amount > 0:
                 released, reason = self.fund_manager.stage_release_margin(
                     release_amount, 0, f"Order cancelled: {orderid}", log=False
@@ -1200,7 +1189,7 @@ class OrderManager:
             logger.debug(f"Failed to publish OrderUpdateEvent for {order.orderid}: {pub_err}")
 
     def get_orderbook(self):
-        """Get all orders for the user for current session only"""
+        """Get the current session's orders, and every order still resting from before it."""
         try:
             import os
             from datetime import datetime, timedelta
@@ -1231,7 +1220,10 @@ class OrderManager:
             orders = (
                 SandboxOrders.query.filter(
                     SandboxOrders.user_id == self.user_id,
-                    SandboxOrders.order_timestamp >= session_start,
+                    or_(
+                        SandboxOrders.order_timestamp >= session_start,
+                        SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES),
+                    ),
                 )
                 .order_by(SandboxOrders.order_timestamp.desc())
                 .all()

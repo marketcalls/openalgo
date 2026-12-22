@@ -53,3 +53,10 @@ Feature: Analyzer and sandbox mode
     Given a stop-limit buy order whose trigger has been touched above its limit
     When the price falls back below the trigger and the limit
     Then the order fills at its limit price
+
+  # Source: sandbox/order_manager.py
+  Scenario: An order from an earlier day stays in the order book while it is open
+    Given a delivery limit order placed on an earlier day is still open
+    When I open the order book
+    Then the order is listed with the day it was placed
+    And Cancel All cancels it and releases its margin

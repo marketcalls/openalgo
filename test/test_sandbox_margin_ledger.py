@@ -7,13 +7,24 @@ the active GTTs and the open positions hold.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import threading
+from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
-from sandbox_ledger import COIN, FUTURE, OPTION, Ledger, close_account, open_account
-from test_gthread_sandbox_support import CAPITAL, run_in_thread
+from sandbox_ledger import (
+    COIN,
+    FUTURE,
+    OPTION,
+    Ledger,
+    close_account,
+    fill_order,
+    open_account,
+    rest_order,
+)
+from test_gthread_sandbox_support import CAPITAL, quote, release_sessions, run_in_thread
 
 USER = "sandbox_margin_ledger"
 
@@ -286,6 +297,19 @@ def test_a_rejection_releases_what_a_modify_just_before_it_reserved(
 # ---------------------------------------------------------------------------
 
 
+def _start_and_wait_briefly(target: Callable[[], Any]) -> threading.Thread:
+    """Run a competing writer, giving it time to finish unless a lock holds it back."""
+
+    def work() -> None:
+        target()
+        release_sessions()
+
+    writer = threading.Thread(target=work, daemon=True)
+    writer.start()
+    writer.join(1.0)
+    return writer
+
+
 def test_a_fill_landing_inside_a_reconciliation_is_not_undone(
     ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -294,19 +318,57 @@ def test_a_fill_landing_inside_a_reconciliation_is_not_undone(
 
     resting = ledger.place("BUY", 50, 100, ltp=110)
     real_read = fund_manager.read_funds_snapshot
+    writers = []
 
     def fill_after_the_read(user_id: str) -> Any:
         snapshot = real_read(user_id)
         monkeypatch.setattr(fund_manager, "read_funds_snapshot", real_read)
-        ledger.tick(100, resting)
+        writers.append(_start_and_wait_briefly(lambda: ledger.tick(100, resting)))
         return snapshot
 
     monkeypatch.setattr(fund_manager, "read_funds_snapshot", fill_after_the_read)
     found, amount, message = run_in_thread(lambda: fund_manager.reconcile_margin(USER))
+    writers[0].join(20)
 
     assert not found, f"{amount}: {message}"
     assert ledger.position() == (50, Decimal("1000.00"))
     ledger.assert_books(used="1000.00")
+
+
+def test_an_order_placed_and_cancelled_inside_a_reconciliation_leaves_nothing_blocked(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The funds row reads the same before and after, though the order was counted between."""
+    from sandbox import fund_manager
+
+    real_read = fund_manager.read_funds_snapshot
+    real_total = fund_manager.total_reserved_margin
+    placed: list[str] = []
+    writers = []
+
+    def place_after_the_read(user_id: str) -> Any:
+        snapshot = real_read(user_id)
+        monkeypatch.setattr(fund_manager, "read_funds_snapshot", real_read)
+        writers.append(
+            _start_and_wait_briefly(lambda: placed.append(ledger.place("BUY", 50, 100, ltp=110)))
+        )
+        return snapshot
+
+    def cancel_after_the_read(*args: Any) -> Decimal:
+        total = real_total(*args)
+        monkeypatch.setattr(fund_manager, "total_reserved_margin", real_total)
+        if placed:
+            assert ledger.cancel(placed[0])[0]
+        return total
+
+    monkeypatch.setattr(fund_manager, "read_funds_snapshot", place_after_the_read)
+    monkeypatch.setattr(fund_manager, "total_reserved_margin", cancel_after_the_read)
+    run_in_thread(lambda: fund_manager.reconcile_margin(USER))
+    writers[0].join(20)
+
+    if ledger.order(placed[0])["status"] == "open":
+        assert ledger.cancel(placed[0])[0]
+    ledger.assert_books(used="0.00")
 
 
 def test_a_fill_is_never_visible_with_its_margin_on_neither_side(
@@ -329,21 +391,190 @@ def test_a_fill_is_never_visible_with_its_margin_on_neither_side(
     assert seen and all(consistent for consistent, _ in seen), seen
 
 
-def test_the_start_up_pass_gives_a_resting_order_its_margin_back(ledger: Ledger) -> None:
-    """An earlier release had already handed this order's margin to the balance."""
+def _start_up() -> None:
     from sandbox.position_manager import catchup_missed_settlements
+
+    catchup_missed_settlements()
+
+
+def _login() -> None:
+    from sandbox.catch_up_processor import run_catch_up_tasks
+
+    run_catch_up_tasks()
+
+
+@pytest.mark.parametrize("repair", [_start_up, _login])
+def test_a_repair_pass_gives_a_resting_order_its_margin_back(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch, repair: Callable[[], None]
+) -> None:
+    """An earlier release had already handed this order's margin to the balance."""
+    from sandbox import fund_manager
 
     resting = ledger.place("BUY", 50, 100, ltp=110)
     ledger.move_funds(used=Decimal("0.00"), available=CAPITAL)
     assert ledger.cancel(resting)[2] == 409
+    warnings: list[str] = []
+    monkeypatch.setattr(fund_manager.logger, "warning", warnings.append)
 
     for _ in range(2):
-        run_in_thread(catchup_missed_settlements)
+        run_in_thread(repair)
         ledger.assert_books(used="1000.00")
+    named = [line for line in warnings if resting in line]
+    assert len(named) == 1 and "1000.00" in named[0]
 
     ok, response, _ = ledger.cancel(resting)
     assert ok, response
     ledger.assert_books(used="0.00")
+
+
+@pytest.mark.parametrize("action", ["BUY", "SELL"])
+def test_a_zero_reservation_from_an_earlier_release_holds_nothing(
+    ledger: Ledger, action: str
+) -> None:
+    """Its position closed since, so the order would open one; nothing was ever reserved."""
+    limit = 100 if action == "BUY" else 120
+    resting = ledger.place(action, 50, limit, ltp=110)
+    kept = ledger.place(action, 50, limit, ltp=110)
+    for orderid in (resting, kept):
+        ledger.edit_order(orderid, margin_blocked=Decimal("0.00"))
+    ledger.move_funds(used=Decimal("0.00"), available=CAPITAL)
+
+    run_in_thread(_start_up)
+    ledger.assert_books(used="0.00")
+    assert ledger.cancel(resting)[0]
+    ledger.assert_books(used="0.00")
+
+    ledger.tick(limit, kept)
+    ledger.assert_books(used=f"{limit * 10}.00")
+
+
+def test_a_firing_gtt_still_holds_its_margin(ledger: Ledger) -> None:
+    from database.sandbox_db import SandboxGTT, SandboxGTTLeg, db_session
+    from sandbox.gtt_manager import GTTManager
+
+    order = {
+        "trigger_type": "SINGLE",
+        "symbol": "RELIANCE",
+        "exchange": "NSE",
+        "action": "BUY",
+        "product": "CNC",
+        "quantity": 10,
+        "pricetype": "LIMIT",
+        "price": 90.0,
+        "triggerprice_sl": 90.0,
+    }
+    ok, response, _ = run_in_thread(lambda: GTTManager(USER).place_gtt(order, last_price=110))
+    assert ok, response
+
+    db_session.remove()
+    gtt = SandboxGTT.query.filter_by(user_id=USER).one()
+    SandboxGTTLeg.query.filter_by(gtt_id=gtt.gtt_id).update({"leg_status": "triggering"})
+    gtt.gtt_status = "triggered"
+    db_session.commit()
+    db_session.remove()
+    ledger.assert_books(used="900.00")
+
+
+def test_a_fill_frees_no_more_than_the_account_holds(ledger: Ledger) -> None:
+    """The rest is already in the available balance."""
+    from sandbox.fund_manager import FundManager
+
+    ledger.move_funds(used=Decimal("400.00"), available=CAPITAL - 400)
+
+    def settle() -> None:
+        from database.sandbox_db import db_session
+
+        assert FundManager(USER).stage_fill_margin(Decimal(1000), Decimal(0), Decimal(0))[0]
+        db_session.commit()
+
+    run_in_thread(settle)
+    ledger.assert_books(used="0.00")
+
+
+def test_a_fill_reads_the_position_as_it_is_now(ledger: Ledger) -> None:
+    from database.sandbox_db import SandboxPositions
+
+    ledger.trade("BUY", 10, 100, product="CNC")
+    resting = rest_order(USER, "BUY", 5, Decimal(100))
+
+    def fill_after_another() -> None:
+        held = SandboxPositions.query.filter_by(user_id=USER).one()
+        ledger.trade("BUY", 20, 100, product="CNC")
+        assert held.quantity == 10
+        fill_order(resting, Decimal(100))
+
+    run_in_thread(fill_after_another)
+    assert ledger.position()[0] == 35
+
+
+# ---------------------------------------------------------------------------
+# Delivery buys becoming holdings
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("leverage", [1, 5])
+def test_a_delivery_buy_filled_away_from_its_quote_settles_at_its_cost(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch, leverage: int
+) -> None:
+    from sandbox.fund_manager import FundManager
+
+    monkeypatch.setattr(FundManager, "_get_leverage", lambda *_a, **_k: leverage)
+    market = {**quote(100), "ask": 101.0}
+    ledger.place("BUY", 100, 0, ltp=100, product="CNC", price_type="MARKET", market=market)
+    ledger.settle_delivery()
+
+    paid = CAPITAL - 10100
+    for _ in range(2):
+        funds = ledger.funds()
+        assert (funds["used"], funds["available"]) == (Decimal("0.00"), paid)
+        run_in_thread(_start_up)
+
+
+def test_a_delivery_buy_whose_margin_is_missing_settles_once_it_is_repaired(
+    ledger: Ledger,
+) -> None:
+    ledger.trade("BUY", 100, 100, product="CNC")
+    ledger.move_funds(used=Decimal("0.00"), available=CAPITAL)
+
+    ledger.settle_delivery()
+    assert ledger.position()[0] == 100
+
+    run_in_thread(_start_up)
+    funds = ledger.funds()
+    assert (funds["used"], funds["available"]) == (Decimal("0.00"), CAPITAL - 10000)
+
+
+# ---------------------------------------------------------------------------
+# The order book shows whatever still holds margin
+# ---------------------------------------------------------------------------
+
+
+def test_an_order_resting_from_an_earlier_day_is_listed_and_cancelled_with_the_rest(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandbox.order_manager import OrderManager
+    from services import sandbox_service
+
+    old = datetime.now() - timedelta(days=60)
+    resting = ledger.place("BUY", 100, 100, ltp=110, product="CNC")
+    stop = ledger.place("BUY", 10, 121, ltp=110, price_type="SL", trigger=120, product="CNC")
+    finished = ledger.trade("BUY", 10, 100, symbol="ZEEL")
+    for orderid in (resting, stop, finished):
+        ledger.edit_order(orderid, order_timestamp=old)
+
+    ok, response, _ = run_in_thread(lambda: OrderManager(USER).get_orderbook())
+    assert ok, response
+    listed = {order["orderid"]: order for order in response["data"]["orders"]}
+    assert set(listed) == {resting, stop}
+    assert listed[resting]["timestamp"] == old.strftime("%Y-%m-%d %H:%M:%S")
+    assert response["data"]["statistics"]["total_open_orders"] == 2
+
+    monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: USER)
+    ok, response, _ = run_in_thread(
+        lambda: sandbox_service.sandbox_cancel_all_orders({}, "key", {})
+    )
+    assert ok and set(response["canceled_orders"]) == {resting, stop}
+    ledger.assert_books(used="200.00")
 
 
 def test_an_order_still_resting_after_a_reset_keeps_its_margin(ledger: Ledger) -> None:

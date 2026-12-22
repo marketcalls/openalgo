@@ -44,7 +44,6 @@ from sandbox.resting_orders import (
     PENDING_ORDER_STATUSES,
     awaits_trigger,
     opening_quantity,
-    position_quantity,
     required_margin,
     reserved_margin,
     to_paisa,
@@ -819,7 +818,6 @@ class ExecutionEngine:
         cancelled it, and that outcome must stand.
         """
         try:
-            funds = FundManager(order.user_id)
             rejected = db_session.execute(
                 update(SandboxOrders)
                 .where(
@@ -839,9 +837,11 @@ class ExecutionEngine:
             # Read after the claim, which holds the write lock: a modify that
             # landed before it moved the reservation.
             db_session.refresh(order)
-            reserved = reserved_margin(funds, order, position_quantity(order))
+            reserved = reserved_margin(order)
             if reserved > 0:
-                funds.stage_release_margin(reserved, 0, f"Order rejected: {order.orderid}")
+                FundManager(order.user_id).stage_release_margin(
+                    reserved, 0, f"Order rejected: {order.orderid}"
+                )
             db_session.commit()
         except Exception as e:
             db_session.rollback()
@@ -907,22 +907,6 @@ class ExecutionEngine:
             )
         except Exception as pub_err:
             logger.debug(f"Failed to publish OrderUpdateEvent for {order.orderid}: {pub_err}")
-
-    def _update_position(self, order, execution_price):
-        """Book one filled order into its position and funds, and commit."""
-        feed_change = None
-        with self._position_lock:
-            try:
-                self._stage_position(order, execution_price)
-                db_session.commit()
-                feed_change = self._position_feed_change(order)
-                self._reconcile_after_fill(order)
-            except Exception as e:
-                db_session.rollback()
-                logger.exception(f"Error updating position for order {order.orderid}: {e}")
-                raise
-        if feed_change is not None:
-            self._apply_position_feed_change(order, *feed_change)
 
     def _stage_position(self, order, execution_price):
         """Net a fill into its position and settle its margin, WITHOUT committing.
@@ -1032,7 +1016,7 @@ class ExecutionEngine:
     def _settle_fill_margin(order, old_quantity, released, realized_pnl):
         """Stage a fill's funds change and return the margin its position now holds for it."""
         funds = FundManager(order.user_id)
-        reserved = reserved_margin(funds, order, old_quantity)
+        reserved = reserved_margin(order)
         opened_margin = required_margin(funds, order, old_quantity)
         if opened_margin is None:
             logger.warning(

@@ -23,8 +23,6 @@ from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from sandbox.fund_manager import FundManager
 
 logger = get_logger(__name__)
@@ -50,8 +48,6 @@ class PlacedOrder(Protocol):
     price_type: str
     order_status: str
     margin_blocked: Decimal | None
-    order_timestamp: datetime
-    update_timestamp: datetime
 
 
 def to_paisa(amount: Decimal) -> Decimal:
@@ -62,17 +58,9 @@ def to_paisa(amount: Decimal) -> Decimal:
 def awaits_trigger(order: PlacedOrder) -> bool:
     """Whether a pending stop order's trigger has yet to be touched.
 
-    An open SL order is a limit order whose trigger fired. The exception is a
-    row from an earlier release: before the "trigger pending" status existed a
-    stop rested as open from the start, and one placed on a stale quote was
-    opened without its trigger being met. Placement and the trigger release
-    both write ``update_timestamp`` in IST; those rows still carry the
-    database default, which is UTC and so reads earlier than the IST
-    ``order_timestamp``.
+    An open SL order is a limit order whose trigger fired.
     """
-    if order.order_status == "trigger pending":
-        return True
-    return order.price_type == "SL" and order.update_timestamp < order.order_timestamp
+    return order.order_status == "trigger pending"
 
 
 def opening_quantity(position_quantity: int, action: str, quantity: int) -> int:
@@ -153,50 +141,36 @@ def required_margin(funds: FundManager, order: PlacedOrder, held_quantity: int) 
     return margin
 
 
-def reserved_margin(funds: FundManager, order: PlacedOrder, held_quantity: int) -> Decimal:
+def reserved_margin(order: PlacedOrder) -> Decimal:
     """The margin a resting order holds in used margin.
 
-    NULL records that nothing was reserved. Zero is what the migration that
-    added the column gave every order already resting, so the reservation is
-    worked out from the order instead. The sandbox fills an order whole or not
+    NULL records that nothing was reserved, and so does the zero earlier
+    releases wrote for the same thing. The sandbox fills an order whole or not
     at all, so the reservation is never split.
     """
-    recorded = order.margin_blocked
-    if recorded is None:
-        return Decimal("0.00")
-    if recorded > 0:
-        return recorded
-    return required_margin(funds, order, held_quantity) or Decimal("0.00")
+    return order.margin_blocked or Decimal("0.00")
 
 
-def total_reserved_margin(funds: FundManager) -> Decimal | None:
+def total_reserved_margin(user_id: str) -> Decimal:
     """Everything that holds margin for one account, each reservation once.
 
     Open positions, resting orders and GTTs are read in one statement, so in
     one snapshot. A fill moves margin from its order to the position without
     changing the funds row, and read separately it could be seen on both, or
     on neither.
-
-    Returns:
-        The total, or None when an order left the book while its unrecorded
-        reservation was being worked out, and the caller must read again.
     """
-    user_id = funds.user_id
     positions = (
         SandboxPositions.query.filter_by(user_id=user_id)
         .filter(SandboxPositions.quantity != 0)
         .with_entities(
             literal("position").label("holder"),
-            SandboxPositions.id.label("holder_id"),
+            SandboxPositions.id,
             SandboxPositions.margin_blocked.label("margin"),
         )
     )
     orders = (
         SandboxOrders.query.filter_by(user_id=user_id)
-        .filter(
-            SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES),
-            SandboxOrders.margin_blocked.is_not(None),
-        )
+        .filter(SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES))
         .with_entities(literal("order"), SandboxOrders.id, SandboxOrders.margin_blocked)
     )
     # A firing GTT is marked triggered in one commit and gives its margin up in
@@ -217,16 +191,20 @@ def total_reserved_margin(funds: FundManager) -> Decimal | None:
         .with_entities(literal("gtt"), SandboxGTT.id, SandboxGTT.margin_blocked)
     )
 
-    total = Decimal("0.00")
-    unrecorded = []
-    for holder, holder_id, margin in positions.union_all(orders, gtts).all():
-        if holder == "order" and margin == 0:
-            unrecorded.append(holder_id)
-        total += margin or Decimal("0.00")
+    held = positions.union_all(orders, gtts).all()
+    return sum((margin for _holder, _id, margin in held if margin), Decimal("0.00"))
 
-    for order_id in unrecorded:
-        order = SandboxOrders.query.filter_by(id=order_id).populate_existing().first()
-        if order is None or order.order_status not in PENDING_ORDER_STATUSES:
-            return None
-        total += reserved_margin(funds, order, position_quantity(order))
-    return total
+
+def describe_resting_reservations(user_id: str) -> str:
+    """Each resting order that holds margin, with its id and amount, for the log."""
+    orders = (
+        SandboxOrders.query.filter_by(user_id=user_id)
+        .filter(
+            SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES),
+            SandboxOrders.margin_blocked > 0,
+        )
+        .order_by(SandboxOrders.id)
+        .with_entities(SandboxOrders.orderid, SandboxOrders.symbol, SandboxOrders.margin_blocked)
+        .all()
+    )
+    return ", ".join(f"{orderid} {symbol} ₹{margin}" for orderid, symbol, margin in orders)
