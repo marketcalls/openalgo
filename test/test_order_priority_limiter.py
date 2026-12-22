@@ -24,6 +24,12 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> BrokerQueueClock:
     return BrokerQueueClock(monkeypatch)
 
 
+@pytest.fixture(autouse=True)
+def eventlet_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker that waits out a queue, unless a test chooses the other."""
+    monkeypatch.setattr(runtime, "gthread_active", lambda: False)
+
+
 @pytest.fixture
 def limiter() -> OrderPriorityLimiter:
     return OrderPriorityLimiter("test", PER_SECOND, PER_MINUTE)
@@ -37,7 +43,7 @@ class Traffic:
         self.polls: list[float] = []
         self.orders: list[float] = []
         self.order_waits: list[float] = []
-        self.refused = 0
+        self.refused = self.refused_orders = 0
 
     def poll(self) -> None:
         try:
@@ -49,8 +55,12 @@ class Traffic:
 
     def order(self) -> None:
         asked = self.clock.now
-        with order_read():
-            self.limiter.acquire()
+        try:
+            with order_read():
+                self.limiter.acquire()
+        except BrokerBusyError:
+            self.refused_orders += 1
+            return
         self.orders.append(self.clock.now)
         self.order_waits.append(self.clock.now - asked)
 
@@ -79,8 +89,12 @@ def test_two_order_reads_find_room_in_a_second_polling_has_filled(clock, limiter
     assert len(traffic.polls) == 7
 
 
+@pytest.mark.parametrize("gthread", [False, True], ids=["eventlet", "gthread"])
 @pytest.mark.parametrize("seed", range(5))
-def test_no_window_goes_over_its_cap_under_a_random_mix(clock, limiter, seed) -> None:
+def test_no_window_goes_over_its_cap_under_a_random_mix(
+    clock, limiter, monkeypatch, seed, gthread
+) -> None:
+    monkeypatch.setattr(runtime, "gthread_active", lambda: gthread)
     chance = random.Random(seed)
     traffic = Traffic(clock, limiter)
     for burst in range(0, 300, 30):
@@ -91,7 +105,8 @@ def test_no_window_goes_over_its_cap_under_a_random_mix(clock, limiter, seed) ->
     clock.run(900)
 
     sent = traffic.polls + traffic.orders
-    assert len(traffic.orders) == 250
+    assert len(traffic.orders) + traffic.refused_orders == 250
+    assert gthread or traffic.refused_orders == 0
     assert most_in_any(sent, 1.0) <= PER_SECOND
     assert most_in_any(sent, 60.0) <= PER_MINUTE
 
@@ -140,8 +155,7 @@ def test_a_wait_over_the_gthread_ceiling_is_refused_and_not_counted(
     assert traffic.refused == refused_before
 
 
-def test_without_gthread_a_long_wait_is_waited_out(clock, limiter, monkeypatch) -> None:
-    monkeypatch.setattr(runtime, "gthread_active", lambda: False)
+def test_without_gthread_a_long_wait_is_waited_out(clock, limiter) -> None:
     traffic = Traffic(clock, limiter)
     traffic.start(traffic.poll, [0.0] * 300)
     clock.run(400)
@@ -154,10 +168,9 @@ def test_without_gthread_a_long_wait_is_waited_out(clock, limiter, monkeypatch) 
     [(80, 80, 0), (94, 94, 0), (105, 105, 0), (110, 106, 150), (150, 106, 600)],
 )
 def test_half_an_hour_of_polling_does_not_queue_without_end(
-    clock, limiter, monkeypatch, a_minute, served, longest_wait, evenly
+    clock, limiter, a_minute, served, longest_wait, evenly
 ) -> None:
     """In bursts everything is asked for at once, twice a minute, as pages do."""
-    monkeypatch.setattr(runtime, "gthread_active", lambda: False)
     traffic = Traffic(clock, limiter)
     waits: list[tuple[float, float]] = []
 
@@ -180,10 +193,14 @@ def test_half_an_hour_of_polling_does_not_queue_without_end(
     assert (traffic.refused > 0) == (a_minute == 150)
 
 
+@pytest.mark.parametrize("gthread", [False, True], ids=["eventlet", "gthread"])
 @pytest.mark.parametrize("a_minute", [80, 94, 105, 110, 150])
 @pytest.mark.parametrize("evenly", [True, False], ids=["evenly", "in bursts"])
-def test_an_order_does_not_wait_for_what_polling_borrowed(clock, limiter, a_minute, evenly) -> None:
+def test_an_order_does_not_wait_for_what_polling_borrowed(
+    clock, limiter, monkeypatch, a_minute, evenly, gthread
+) -> None:
     """Four reads at once go at once; sixteen at once follow within a moment each."""
+    monkeypatch.setattr(runtime, "gthread_active", lambda: gthread)
     traffic = Traffic(clock, limiter)
     for i in range(a_minute * 15):
         clock.at(i * 60 / a_minute if evenly else i // (a_minute // 2) * 30, traffic.poll)
@@ -197,6 +214,7 @@ def test_an_order_does_not_wait_for_what_polling_borrowed(clock, limiter, a_minu
     traffic.order_waits.clear()
     traffic.start(traffic.order, [0.0] * 16)
     clock.run(60)
+    assert traffic.refused_orders == 0
     assert max(traffic.order_waits) <= 12 * 0.6 + 1.0
     assert most_in_any(traffic.polls + traffic.orders, 60.0) <= PER_MINUTE
 
