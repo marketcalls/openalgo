@@ -134,7 +134,7 @@ def turn_engine_on(monkeypatch, kind: str, models: EngineModels) -> None:
     monkeypatch.setattr(
         discovery,
         "current_state",
-        lambda asked: SimpleNamespace(models=models) if asked == kind else None,
+        lambda asked: SimpleNamespace(models=models, sign_in=None) if asked == kind else None,
     )
 
 

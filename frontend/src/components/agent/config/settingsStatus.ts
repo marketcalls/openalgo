@@ -8,7 +8,7 @@ import type {
 import type { EngineSnapshot } from '@/api/agentEngines'
 import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
-import { engineRowState } from './engineRowState'
+import { changedSinceTest, engineRowState } from './engineRowState'
 
 /** A row's one line: a few plain words, with a dot when it is ready or needs the trader. */
 export interface RowStatus {
@@ -23,6 +23,16 @@ function withAccount(text: string, account: string | null | undefined): string {
   return account ? `${text} · ${account}` : text
 }
 
+const OFF: RowStatus = { tone: 'attention', text: 'Off. Run its safety test to use it again' }
+
+/** What the trader can do about an automatic safety test that could not start. */
+export function refusedNextStep(engine: EngineSnapshot): string {
+  if (engine.changed_since_test) return 'OpenAlgo tries again within the hour, or press Test.'
+  return engine.tests_on_set_up
+    ? 'Set up tries again, with one short test request on its account.'
+    : 'Press Test to try again.'
+}
+
 /** An engine's line, and whether it belongs among the providers set up on this machine. */
 export function engineStatus(engine: EngineSnapshot): {
   status: RowStatus
@@ -32,6 +42,7 @@ export function engineStatus(engine: EngineSnapshot): {
   const state = engineRowState(engine)
   const chats = CHAT_ENGINES.has(engine.kind)
   const featured = state !== 'unavailable' && state !== 'not_installed'
+  const signedIn = engine.signed_in === true ? 'Signed in' : 'Sign-in not known'
   const setUp = (status: RowStatus) => ({ status, action: 'Set up' as const, featured })
   const manage = (status: RowStatus) => ({ status, action: 'Manage' as const, featured })
   switch (state) {
@@ -49,16 +60,39 @@ export function engineStatus(engine: EngineSnapshot): {
     case 'signed_out':
       return setUp({ tone: 'attention', text: 'Not signed in' })
     case 'cannot_confine':
-      return manage({ tone: 'attention', text: 'Kept off for chats' })
+      return manage({ tone: 'attention', text: 'Did not pass the safety test' })
     case 'untested':
-      if (!chats) return manage({ tone: null, text: withAccount('Signed in', engine.account) })
+      if (!chats) return manage({ tone: null, text: withAccount(signedIn, engine.account) })
       if (engine.retesting) return manage({ tone: null, text: 'Testing after an update' })
-      return setUp({ tone: 'attention', text: 'Run the safety test' })
+      if (engine.testing || engine.test_waiting) {
+        return manage({ tone: null, text: 'Checking safety' })
+      }
+      if (engine.switched_off) return setUp(OFF)
+      if (engine.test_refusal) return setUp({ tone: 'attention', text: engine.test_refusal })
+      if (engine.last_test?.refused) {
+        return setUp({
+          tone: 'attention',
+          text: `The safety test could not start. ${engine.last_test.message} ${refusedNextStep(engine)}`,
+        })
+      }
+      if (changedSinceTest(engine)) {
+        return setUp({ tone: 'attention', text: 'Changed since its safety test' })
+      }
+      if (engine.last_test) {
+        return setUp({ tone: 'attention', text: 'Has not passed the safety test yet' })
+      }
+      return setUp({
+        tone: 'attention',
+        text: engine.tests_on_set_up
+          ? 'Signed in, not set up yet. Set up sends one short test request on its account.'
+          : `${signedIn}, not set up yet`,
+      })
     case 'ready':
+      if (engine.switched_off) return setUp(OFF)
       if (engine.changed_since_test) {
         return setUp({ tone: 'attention', text: 'Changed since its safety test' })
       }
-      if (!engine.enabled) return manage({ tone: null, text: 'Off for chats' })
+      if (!chats) return manage({ tone: null, text: withAccount(signedIn, engine.account) })
       return manage({ tone: 'ready', text: withAccount('Ready', engine.account) })
   }
 }

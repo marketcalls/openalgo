@@ -554,6 +554,11 @@ def react_websocket_test_50():
     return serve_react_app()
 
 
+@react_bp.route("/websocket/test/200")
+def react_websocket_test_200():
+    return serve_react_app()
+
+
 # WebSocket order and trade update stream test page
 @react_bp.route("/websocket/order", strict_slashes=False)
 def react_websocket_order():

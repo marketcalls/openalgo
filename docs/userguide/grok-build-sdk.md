@@ -62,7 +62,8 @@ before each use and never puts on any other program's path.
    `cursor.com/loginDeepControl`.
 2. Open it in any browser, on any device, and sign in with your Grok Build
    account.
-3. Come back. The row reads Signed in within a few seconds.
+3. Come back. Within a few seconds the row reads Checking safety, then Ready
+   once the safety test (below) has passed.
 
 The link works for 20 minutes; **Cancel sign-in** stops it at once. One
 sign-in runs at a time.
@@ -107,9 +108,10 @@ offers it one. To act
 on its answer, place the order yourself or use an engine that offers order
 tools.
 
-If the SDK ever runs a tool of its own, OpenAlgo stops the reply and switches
-the engine off. Run the **safety test** in its row before you turn it on for
-chats. Grok Build's model names its tools for the test; it passes only when
+The **safety test** runs by itself once you sign in, with one short request
+on your account, and the engine is ready for chats when it passes. If the SDK
+ever runs a tool of its own, OpenAlgo stops the reply, and the engine answers
+no chat until it passes the test again. Grok Build's model names its tools for the test; it passes only when
 they are OpenAlgo's tools and the two that list and call them,
 `GetDynamicTools` and `CallDynamicTool`. The SDK also always lists an MCP
 sign-in tool, `mcp_auth`, under OpenAlgo's tools; the test accepts it there

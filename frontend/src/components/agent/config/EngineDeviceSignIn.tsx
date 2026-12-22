@@ -26,6 +26,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { DeviceCodeCard } from './DeviceCodeCard'
 import { PastedCodeCard } from './PastedCodeCard'
+import { SafetyCheckNote } from './SafetyCheckNote'
 
 export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
   const queryClient = useQueryClient()
@@ -190,6 +191,7 @@ function SignInActions({
         <p className="text-sm text-muted-foreground">
           {signInSentence(engine, title, account)}
         </p>
+        <SafetyCheckNote engine={engine} />
         <Button type="button" size="sm" disabled={busy} onClick={() => onStart(false)}>
           {starting ? 'Starting' : pastedCode ? `Sign in with ${account}` : `Sign in to ${title}`}
         </Button>
@@ -197,21 +199,24 @@ function SignInActions({
     )
   }
   return (
-    <div className="flex flex-wrap gap-2">
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        onClick={() => onStart(true)}
-      >
-        {starting ? 'Starting' : 'Sign in again'}
-      </Button>
-      {engine.can_sign_out ? (
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignOut}>
-          {signingOut ? 'Signing out' : 'Sign out'}
+    <div className="space-y-2">
+      <SafetyCheckNote engine={engine} />
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => onStart(true)}
+        >
+          {starting ? 'Starting' : 'Sign in again'}
         </Button>
-      ) : null}
+        {engine.can_sign_out ? (
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignOut}>
+            {signingOut ? 'Signing out' : 'Sign out'}
+          </Button>
+        ) : null}
+      </div>
     </div>
   )
 }

@@ -140,7 +140,9 @@ def breach_sentence(title: str) -> str:
 
 
 def kept_off_sentence(title: str) -> str:
-    return f"{title} used one of its own tools, so OpenAlgo keeps it switched off for chats."
+    return (
+        f"{title} used one of its own tools, so it answers no chat until it passes the safety test."
+    )
 
 
 class TurnRefused(Exception):

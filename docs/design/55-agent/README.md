@@ -1017,7 +1017,7 @@ noticing pass, as `memory`. Each row keeps its chat's `user_id` and `bot_id`,
 as `ag_audit` does, for the journal. A month is the IST
 calendar month, and only `metered` usage is money spent: a plan turn and an
 engine turn are booked with their tokens and no cost. An engine's safety Test,
-whether the trader pressed Test or OpenAlgo ran it after an update, books its
+whether the trader pressed Test or OpenAlgo ran it after a sign-in or an update, books its
 turn as `safety_test`, with no conversation and so no bot: it counts in the
 month, not in a bot's journal. `GET /agent/api/usage` returns the month. Not
 booked yet: the browser's realtime voice session, which talks to the provider

@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { type ReactNode, useId, useState } from 'react'
 import {
   type EngineCommandShell,
   type EngineDocker,
+  type EngineKind,
   type EngineModelList,
   type EngineOwnCopy,
   type EngineRunAs,
@@ -12,9 +13,11 @@ import {
   getEngines,
   installEngine,
   refreshEngines,
+  setUpEngine,
 } from '@/api/agentEngines'
 
 const INSTALL_POLL_MS = 1500
+const TEST_POLL_MS = 5_000
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -24,7 +27,9 @@ import { EngineChats } from './EngineChats'
 import { EngineDeviceSignIn } from './EngineDeviceSignIn'
 import { EngineKeys } from './EngineKeys'
 import { EnginePathOverride } from './EnginePathOverride'
+import { storeSnapshot } from './engineListing'
 import { type EngineRowState, engineRowState } from './engineRowState'
+import { SafetyCheckNote } from './SafetyCheckNote'
 import { SettingsFold, SettingsItem } from './SettingsList'
 import { engineStatus } from './settingsStatus'
 
@@ -59,8 +64,8 @@ function onFreeModels(engine: EngineSnapshot): boolean {
 function ApiKeyNote({ engine }: { engine: EngineSnapshot }) {
   if (!onApiKey(engine)) return null
   const next = startsSignIn(engine)
-    ? ' Choose Sign in again to replace it with a subscription sign-in.'
-    : ' Run the sign-in command below to replace it with a subscription sign-in.'
+    ? ' Choose Sign in again under Details to replace it with a subscription sign-in.'
+    : ' Run the sign-in command under Details to replace it with a subscription sign-in.'
   return (
     <p className="text-sm text-muted-foreground">
       {engine.title} is signed in with an API key, so whatever it runs is billed to that API
@@ -74,7 +79,7 @@ function FreeModelsNote({ engine }: { engine: EngineSnapshot }) {
   return (
     <p className="text-sm text-muted-foreground">
       {engine.title} has no sign-in stored, so it runs only its free models, which have a usage
-      limit. Run the sign-in command below to use a provider you have an account with.
+      limit. Run the sign-in command under Details to use a provider you have an account with.
     </p>
   )
 }
@@ -115,7 +120,8 @@ function EngineCommand({ engine, command }: { engine: EngineSnapshot; command: s
 }
 
 interface RescanProps {
-  onRescan: () => void
+  /** Look again; naming the engine once the trader has just signed in to it in a terminal. */
+  onRescan: (signedIn?: EngineKind) => void
   rescanBusy: boolean
   commandShell: EngineCommandShell
 }
@@ -137,7 +143,13 @@ function whereToRun(
 
 function CheckAgain({ onRescan, rescanBusy }: RescanButtonProps) {
   return (
-    <Button type="button" size="sm" variant="outline" disabled={rescanBusy} onClick={onRescan}>
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={rescanBusy}
+      onClick={() => onRescan()}
+    >
       {rescanBusy ? 'Checking' : 'Check again'}
     </Button>
   )
@@ -223,6 +235,17 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
   )
 }
 
+/** How often to read the listing while something runs whose pushed end a dropped socket could lose. */
+function pollMs(engines: EngineSnapshot[]): number | false {
+  if (engines.some((engine) => engine.own_copy?.state === 'installing')) return INSTALL_POLL_MS
+  if (engines.some((engine) => engine.testing || engine.test_waiting)) return TEST_POLL_MS
+  return false
+}
+
+function signedInHere(engine: EngineSnapshot, onRescan: RescanProps['onRescan']) {
+  return () => onRescan(engine.signed_in === false ? engine.kind : undefined)
+}
+
 function PerProviderSignIn({
   engine,
   signIn,
@@ -238,6 +261,7 @@ function PerProviderSignIn({
         again. OpenAlgo never signs in to {engine.title} for you.
       </p>
       <EngineCommand engine={engine} command={signIn} />
+      {engine.signed_in === false ? <SafetyCheckNote engine={engine} /> : null}
       {engine.sign_out_command && engine.sign_in_method !== 'free' ? (
         <>
           <p className="text-sm text-muted-foreground">
@@ -247,7 +271,7 @@ function PerProviderSignIn({
           <EngineCommand engine={engine} command={engine.sign_out_command} />
         </>
       ) : null}
-      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+      <CheckAgain onRescan={signedInHere(engine, onRescan)} rescanBusy={rescanBusy} />
     </div>
   )
 }
@@ -279,7 +303,8 @@ function TerminalSignIn({
         then check again. OpenAlgo never signs in to {engine.title} for you.
       </p>
       <EngineCommand engine={engine} command={engine.sign_in_command} />
-      <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+      {engine.signed_in === false ? <SafetyCheckNote engine={engine} /> : null}
+      <CheckAgain onRescan={signedInHere(engine, onRescan)} rescanBusy={rescanBusy} />
     </div>
   )
 }
@@ -394,6 +419,32 @@ function NeedsAttention({
   )
 }
 
+/** What a row needs rarely: closed until it is asked for. */
+function Details({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="-mx-3 -mb-4 border-t border-border md:-mx-4">
+      <SettingsFold title="Details" open={open} onToggle={() => setOpen(!open)}>
+        <div className="space-y-4 px-3 pt-1 pb-4 md:px-4">{children}</div>
+      </SettingsFold>
+    </div>
+  )
+}
+
+function SignIn({ engine, ...rescan }: { engine: EngineSnapshot } & RescanProps) {
+  return (
+    <>
+      <OwnSignInNote engine={engine} />
+      {startsSignIn(engine) ? (
+        <EngineDeviceSignIn engine={engine} />
+      ) : (
+        <TerminalSignIn engine={engine} {...rescan} />
+      )}
+      <EngineKeys engine={engine} />
+    </>
+  )
+}
+
 interface RowProps extends RescanProps {
   engine: EngineSnapshot
 }
@@ -436,43 +487,49 @@ function RowBody({
           />
           <Reason text={engine.reason?.trim()} />
           <EngineChats engine={engine} state={state} />
-          <EnginePathOverride engine={engine} />
+          <Details>
+            <EnginePathOverride engine={engine} />
+          </Details>
         </>
       )
     case 'error':
       return (
         <>
-          <Facts engine={engine} />
-          <EngineModels engine={engine} />
           <NeedsAttention engine={engine} onRescan={onRescan} rescanBusy={rescanBusy} />
           <EngineChats engine={engine} state={state} />
-          <EnginePathOverride engine={engine} />
+          <Details>
+            <Facts engine={engine} />
+            <EngineModels engine={engine} />
+            <EnginePathOverride engine={engine} />
+          </Details>
         </>
       )
-    default:
+    default: {
+      const signIn = (
+        <SignIn
+          engine={engine}
+          onRescan={onRescan}
+          rescanBusy={rescanBusy}
+          commandShell={commandShell}
+        />
+      )
+      const signedIn = engine.signed_in === true
       return (
         <>
-          <Facts engine={engine} />
-          <EngineModels engine={engine} />
           <Reason text={engine.reason?.trim()} />
           <ApiKeyNote engine={engine} />
           <FreeModelsNote engine={engine} />
-          <OwnSignInNote engine={engine} />
-          {startsSignIn(engine) ? (
-            <EngineDeviceSignIn engine={engine} />
-          ) : (
-            <TerminalSignIn
-              engine={engine}
-              onRescan={onRescan}
-              rescanBusy={rescanBusy}
-              commandShell={commandShell}
-            />
-          )}
-          <EngineKeys engine={engine} />
+          {signedIn ? null : signIn}
           <EngineChats engine={engine} state={state} />
-          <EnginePathOverride engine={engine} />
+          <Details>
+            <Facts engine={engine} />
+            <EngineModels engine={engine} />
+            {signedIn ? signIn : null}
+            <EnginePathOverride engine={engine} />
+          </Details>
         </>
       )
+    }
   }
 }
 
@@ -503,7 +560,19 @@ function EngineRow({
   docker,
   ...rescan
 }: RowProps & { runAs: EngineRunAs | null | undefined; docker: EngineDocker | null | undefined }) {
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
+  const setUp = useMutation({
+    mutationFn: () => setUpEngine(engine.kind),
+    onSuccess: (snapshot) => {
+      storeSnapshot(queryClient, snapshot)
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+    },
+  })
+  const toggle = () => {
+    if (!open && engine.tests_on_set_up && !setUp.isPending) setUp.mutate()
+    setOpen(!open)
+  }
   const state = engineRowState(engine)
   const { status, action } = engineStatus(engine)
   const commands = state === 'not_installed' || state === 'signed_out'
@@ -514,8 +583,16 @@ function EngineRow({
       status={status}
       action={action}
       open={open}
-      onToggle={() => setOpen(!open)}
+      onToggle={toggle}
     >
+      {setUp.isError ? (
+        <p role="alert" className="text-sm text-loss">
+          {engineErrorMessage(
+            setUp.error,
+            `OpenAlgo could not start the safety test for ${engine.title}. Press Test.`
+          )}
+        </p>
+      ) : null}
       {runAs && commands ? <RunAsNote runAs={runAs} /> : null}
       {docker && commands ? <DockerNote docker={docker} /> : null}
       <RowBody state={state} engine={engine} {...rescan} />
@@ -536,14 +613,11 @@ export function EngineRows() {
     queryKey: engineQueryKeys.list(),
     queryFn: getEngines,
     retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.engines.some((engine) => engine.own_copy?.state === 'installing')
-        ? INSTALL_POLL_MS
-        : false,
+    refetchInterval: (query) => pollMs(query.state.data?.engines ?? []),
   })
 
   const rescan = useMutation({
-    mutationFn: refreshEngines,
+    mutationFn: (signedIn: EngineKind | undefined) => refreshEngines(signedIn),
     onMutate: () => setRescanError(null),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
@@ -563,7 +637,7 @@ export function EngineRows() {
       engine={engine}
       runAs={data?.run_as}
       docker={data?.docker}
-      onRescan={() => rescan.mutate()}
+      onRescan={(signedIn) => rescan.mutate(signedIn)}
       rescanBusy={rescan.isPending || refreshing}
       commandShell={data?.command_shell ?? 'sh'}
     />
