@@ -31,6 +31,18 @@ export const ROW_CHART_CASES: readonly ViewDashboardCase[] = [
       'Row([Card("Salaries by role (Rs)", [Distribution(["Analyst", "Trader", "Developer"], [400000, 500000, 600000], [600000, 900000, 1000000], [800000, 1500000, 1600000], [1100000, 2400000, 2300000], [1800000, 4200000, 3900000], {type: "currency", currency: "INR"})], "full")])'
     ),
   },
+  {
+    name: 'dashboard-before-after-long',
+    markup: lead(
+      'Row([Card("Order book", [Dumbbell(["Hindustan Aeronautics Limited", "Larsen & Toubro", "BEL"], [943000000, 1187000000, 256000000], [1250000000, 1012000000, 316000000], {type: "currency", currency: "INR"}, "March", "September")], "full")])'
+    ),
+  },
+  {
+    name: 'dashboard-intervals-edge',
+    markup: lead(
+      'Row([Card("Yield above the ten year bond", [Intervals(["State bonds", "AAA corporate bonds"], [0.42, 0.88], [0.31, 0.7], [0.55, 1.04], "percent", 0.02, "Average of the last five years")], "full")])'
+    ),
+  },
 ]
 
 export const VIEW_DASHBOARD_CASES: readonly ViewDashboardCase[] = [

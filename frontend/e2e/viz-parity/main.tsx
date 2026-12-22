@@ -25,7 +25,7 @@ type Mode = 'light' | 'dark' | 'analyzer'
 const params = new URLSearchParams(window.location.search)
 const mode = (params.get('mode') ?? 'light') as Mode
 const only = params.get('case')
-const SETS = ['dashboard', 'views', 'narrow']
+const SETS = ['dashboard', 'views', 'narrow', 'rows']
 const set = SETS.includes(params.get('set') ?? '') ? params.get('set') : 'chart'
 const width = Number(params.get('width') ?? 336)
 const dark = mode !== 'light'
@@ -136,6 +136,26 @@ function Narrow({ item }: { item: ViewDashboardCase }) {
   )
 }
 
+/** One row chart as the library ships it beside the same view, both in a card of the given width. */
+function RowPair({ item }: { item: ViewDashboardCase }) {
+  return (
+    <section data-case={item.name} style={{ display: 'flex', gap: 24, marginBottom: 24 }}>
+      <div
+        data-side="reference"
+        className="[&_.openui-dashboard-dashboard]:p-0!"
+        style={{ width, flex: 'none' }}
+      >
+        <DashboardTheme mode={dark ? 'dark' : 'light'}>
+          <Renderer response={item.markup} library={dashboardLibrary} />
+        </DashboardTheme>
+      </div>
+      <div data-side="openalgo" style={{ width, flex: 'none' }}>
+        <OpenUiViz markup={item.markup} className="my-0" />
+      </div>
+    </section>
+  )
+}
+
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
 const cases = CHART_CASES.filter((item) => !only || item.name === only)
 const dashboards = DASHBOARD_CASES.filter((item) => !only || item.name === only)
@@ -166,6 +186,9 @@ if (root) {
               </section>
             </>
           ) : null}
+          {set === 'rows'
+            ? ROW_CHART_CASES.map((item) => <RowPair key={item.name} item={item} />)
+            : null}
           {set === 'views'
             ? views.map((item) => <ViewDashboardPair key={item.name} item={item} />)
             : null}

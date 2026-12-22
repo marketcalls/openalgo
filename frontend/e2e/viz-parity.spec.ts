@@ -250,12 +250,12 @@ interface RowChart {
   track: number
   /** Axis numbers drawn over each other. */
   overlaps: number
-  /** How far a row's value reaches past the row. */
-  spill: number
-  /** Whether the chart is a scroll box, with its scrollbar. */
+  /** Whether a part of the chart has to be scrolled to. */
   scrolls: boolean
-  /** How much of the hovered row's tooltip the chart or its card cuts off. */
-  cut: number
+  /** Each value, marker label, mark or axis number that is not wholly on screen, with the pixels lost. */
+  hidden: string[]
+  /** How much of the hovered row's tooltip is cut, or stands out of the message's sides. */
+  tooltip: number
 }
 
 async function rowChartOf(view: Locator): Promise<RowChart> {
@@ -263,38 +263,66 @@ async function rowChartOf(view: Locator): Promise<RowChart> {
   await view.locator('.openui-dashboard-rowtip').waitFor()
   return view.evaluate((node) => {
     const chart = node.querySelector('.openui-dashboard-rowchart')
-    if (!chart) throw new Error('no row chart')
+    const tip = chart?.querySelector('.openui-dashboard-rowtip')
+    if (!chart || !tip) throw new Error('no row chart')
+    const clips = (element: Element) => getComputedStyle(element).overflowX !== 'visible'
+    const card = node.querySelector('.openui-dashboard-card')
+    const lost = (box: DOMRect, from: Element, frame: Element | null) => {
+      let most = 0
+      for (let at: Element | null = from; at && node.contains(at); at = at.parentElement) {
+        if (!clips(at) && at !== frame) continue
+        const edge = at.getBoundingClientRect()
+        most = Math.max(most, edge.left - box.left, box.right - edge.right, edge.top - box.top)
+        most = Math.max(most, box.bottom - edge.bottom)
+      }
+      return Math.floor(most)
+    }
+    const textBox = (element: Element) => {
+      const text = document.createRange()
+      text.selectNodeContents(element)
+      return text.getBoundingClientRect()
+    }
     const rows = [...chart.querySelectorAll('.openui-dashboard-hrow')]
     const ticks = [...(chart.lastElementChild?.querySelectorAll('span') ?? [])]
-      .filter((tick) => tick.childElementCount === 0 && tick.textContent)
-      .map((tick) => tick.getBoundingClientRect())
-      .sort((a, b) => a.left - b.left)
-    const spillOf = (row: Element) => {
-      const text = document.createRange()
-      text.selectNodeContents(row.lastElementChild ?? row)
-      return Math.ceil(text.getBoundingClientRect().right - row.getBoundingClientRect().right)
-    }
-    const scrolls = getComputedStyle(chart).overflowX !== 'visible'
-    const tip = chart.querySelector<HTMLElement>('.openui-dashboard-rowtip')
-    if (!tip) throw new Error('no tooltip')
-    const box = tip.getBoundingClientRect()
-    const cutBy = (element: Element) => {
-      const edge = element.getBoundingClientRect()
-      return Math.max(0, edge.left - box.left, box.right - edge.right)
-    }
-    const above = Math.max(0, chart.getBoundingClientRect().top - box.top)
-    const inScroller = scrolls && chart.contains(tip.offsetParent)
+      .filter((tick) => tick.textContent && tick.getClientRects().length > 0)
+      .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left)
+    const texts = [
+      ...rows.flatMap((row) => [row.children[0], row.children[2]]),
+      ...chart.querySelectorAll('.openui-dashboard-row-chip'),
+      ...ticks,
+    ].map((element) => ({
+      what: element.textContent ?? '',
+      px: Math.max(
+        lost(textBox(element), element, card),
+        clips(element) ? element.scrollWidth - element.clientWidth : 0
+      ),
+    }))
+    const marks = rows.flatMap((row) =>
+      [...row.children[1].children].map((mark) => ({
+        what: `a mark of ${row.children[0].textContent}`,
+        px: lost(mark.getBoundingClientRect(), mark, card),
+      }))
+    )
+    const right = (tick: Element) => tick.getBoundingClientRect().right
     return {
-      scrolls,
-      cut: inScroller ? Math.max(above, cutBy(chart)) : cutBy(node),
+      scrolls: clips(chart) || chart.scrollWidth > node.clientWidth,
+      tooltip: Math.max(
+        lost(tip.getBoundingClientRect(), tip, null),
+        node.getBoundingClientRect().left - tip.getBoundingClientRect().left,
+        tip.getBoundingClientRect().right - node.getBoundingClientRect().right
+      ),
+      hidden: [...texts, ...marks]
+        .filter(({ px }) => px > 0)
+        .map(({ what, px }) => `${what}: ${px}px`),
       track: Math.min(...rows.map((row) => row.children[1].getBoundingClientRect().width)),
-      overlaps: ticks.filter((tick, at) => at > 0 && tick.left < ticks[at - 1].right).length,
-      spill: Math.max(...rows.map(spillOf)),
+      overlaps: ticks.filter(
+        (tick, at) => at > 0 && tick.getBoundingClientRect().left < right(ticks[at - 1])
+      ).length,
     }
   })
 }
 
-for (const width of [720, 336, 300]) {
+for (const width of [720, 480, 400, 336, 300]) {
   for (const mode of ['light', 'dark'] as const) {
     test(`row charts are readable ${width}px wide in ${mode}`, async ({ page }) => {
       await page.goto(`/e2e/viz-parity/index.html?set=narrow&mode=${mode}&width=${width}`)
@@ -308,15 +336,49 @@ for (const width of [720, 336, 300]) {
         expect.soft(wider, `${name} stays in its message`).toBeLessThanOrEqual(0)
         if (!ROW_CHART_CASES.some((item) => item.name === name)) continue
         const drawn = await rowChartOf(view)
-        expect.soft(drawn.track, `${name} track`).toBeGreaterThanOrEqual(130)
+        expect.soft(drawn.hidden, `${name} hides nothing`).toEqual([])
+        expect.soft(drawn.scrolls, `${name} scrolls`).toBe(false)
+        expect.soft(drawn.track, `${name} track`).toBeGreaterThanOrEqual(200)
         expect.soft(drawn.overlaps, `${name} axis numbers`).toBe(0)
-        expect.soft(drawn.spill, `${name} value`).toBeLessThanOrEqual(0)
-        expect.soft(drawn.scrolls, `${name} scrolls`).toBe(width < 720)
-        expect.soft(drawn.cut, `${name} tooltip`).toBeLessThanOrEqual(0)
+        expect.soft(drawn.tooltip, `${name} tooltip`).toBeLessThanOrEqual(0)
       }
     })
   }
 }
+
+/** Where a row chart's names, plots, values and axis numbers stand across the chart. */
+async function columnsOf(side: Locator): Promise<number[][]> {
+  return side.evaluate((node) => {
+    const chart = node.querySelector('.openui-dashboard-rowchart')
+    if (!chart) throw new Error('no row chart')
+    const left = chart.getBoundingClientRect().left
+    const across = (element: Element) => {
+      const box = element.getBoundingClientRect()
+      return [Math.round(box.left - left), Math.round(box.width)]
+    }
+    return [
+      ...[...chart.querySelectorAll('.openui-dashboard-hrow')].map((row) =>
+        [...row.children].flatMap(across)
+      ),
+      [...(chart.lastElementChild?.children ?? [])].flatMap(across),
+    ]
+  })
+}
+
+test('a wide row chart keeps the columns the dashboard library gives it', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.goto('/e2e/viz-parity/index.html?set=rows&width=720')
+  for (const { name } of ROW_CHART_CASES) {
+    const pair = page.locator(`[data-case="${name}"]`)
+    const sides = ['reference', 'openalgo'].map((side) => pair.locator(`[data-side="${side}"]`))
+    for (const side of sides) {
+      await expect(side.locator('.openui-dashboard-hrow').first()).toBeVisible()
+    }
+    const [reference, openalgo] = sides
+
+    expect(await columnsOf(openalgo), name).toEqual(await columnsOf(reference))
+  }
+})
 
 test('a dashboard view and a data card are written in the font the app ships', async ({ page }) => {
   await page.goto('/e2e/viz-parity/index.html?set=narrow&width=560')
