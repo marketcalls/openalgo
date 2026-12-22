@@ -506,7 +506,13 @@ def init_latency_db():
     from database.db_init_helper import init_db_with_logging
 
     init_db_with_logging(LatencyBase, latency_engine, "Latency DB", logger)
-    add_missing_columns(latency_engine)
+    try:
+        add_missing_columns(latency_engine)
+    except Exception:
+        logger.exception(
+            "The latency database could not be upgraded, so new requests are not recorded in it. "
+            "Check that db/latency.db can be written, then restart OpenAlgo."
+        )
 
 
 _ADD_COLUMN = {
