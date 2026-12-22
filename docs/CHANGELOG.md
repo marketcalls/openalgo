@@ -51,6 +51,16 @@ shows the built-in bot's. The command levels are now this one setting.
   requests a minute, so loading many symbols at once can still wait, and
   AmiBroker may give up before the wait ends.
 
+### Nubra prices after the market closes
+
+- An index (NIFTY, BANKNIFTY, SENSEX and the others Nubra quotes) keeps its
+  closing value after the close instead of going to 0, so the option chain
+  centres on the right strike and Option Greeks, IV Smile and the other option
+  tools work.
+- NFO and BFO options show their closing open interest instead of 0.
+- Still 0 after the close: an index's open, high and low, and a future's open
+  interest, which Nubra's quote service does not send then.
+
 ## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release
