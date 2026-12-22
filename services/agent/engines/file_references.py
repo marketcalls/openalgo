@@ -83,13 +83,17 @@ def canonical(value: object, depth: int = 0) -> Hashable:
     if isinstance(value, str):
         return ("text", value)
     if isinstance(value, Mapping):
-        items = []
-        for key, inner in value.items():
-            if not isinstance(key, str):
-                raise Unmatchable("a key that is not text")
-            if inner is not None:
-                items.append((key, canonical(inner, depth + 1)))
-        return ("object", tuple(sorted(items)))
+        return ("object", _canonical_object(value, depth))
     if isinstance(value, (list, tuple)):
         return ("list", tuple(canonical(inner, depth + 1) for inner in value))
     raise Unmatchable(f"a {type(value).__name__}")
+
+
+def _canonical_object(value: Mapping[object, object], depth: int) -> tuple[Hashable, ...]:
+    items = []
+    for key, inner in value.items():
+        if not isinstance(key, str):
+            raise Unmatchable("a key that is not text")
+        if inner is not None:
+            items.append((key, canonical(inner, depth + 1)))
+    return tuple(sorted(items))
