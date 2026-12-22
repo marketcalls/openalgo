@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import random
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from broker_queue_clock import BrokerQueueClock, most_in_any
 
+import utils.order_priority_limiter as limiter_module
 from utils import runtime
 from utils.broker_backpressure import BrokerBusyError
 from utils.order_priority_limiter import OrderPriorityLimiter, in_order_read, order_read
@@ -228,6 +231,28 @@ def test_the_smallest_caps_still_serve_both_lanes(clock, caps) -> None:
     clock.run(400)
     assert (len(traffic.polls), len(traffic.orders)) == (3, 1)
     assert most_in_any(traffic.polls + traffic.orders, 60.0) <= caps[1]
+
+
+def test_the_dev_server_path_waits_its_turn_too(monkeypatch) -> None:
+    now = 1000.0
+    sent: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    monkeypatch.setattr(limiter_module, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(limiter_module, "asyncio", SimpleNamespace(sleep=sleep))
+    limiter = OrderPriorityLimiter("dev", PER_SECOND, PER_MINUTE)
+
+    async def ask() -> None:
+        for _ in range(200):
+            await limiter.acquire_async()
+            sent.append(now)
+
+    asyncio.run(ask())
+    assert most_in_any(sent, 1.0) <= PER_SECOND
+    assert most_in_any(sent, 60.0) <= PER_MINUTE
 
 
 def test_the_mark_ends_with_its_block_even_after_an_error() -> None:

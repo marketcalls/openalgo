@@ -144,7 +144,7 @@ def place_option_legs() -> tuple:
 def place_single(**changes: str) -> tuple:
     order = {**ORDER, "strategy": "test", **changes}
     return place_order_service.place_order(
-        order, auth_token=AUTH["auth_token"], broker=AUTH["broker"]
+        order, AUTH["api_key"], AUTH["auth_token"], AUTH["broker"]
     )
 
 
