@@ -200,6 +200,32 @@ function getMessageTemplates(isCrypto: boolean): CategorizedTemplate[] {
       category: 'unsubscribe',
     },
     {
+      key: 'unsubscribe_depth_20',
+      label: 'Unsubscribe Depth 20',
+      description: 'Unsubscribe from 20-level Depth (broker dependent)',
+      template: {
+        action: 'unsubscribe',
+        symbol: sym,
+        exchange: exch,
+        mode: 3,
+        depth: 20,
+      },
+      category: 'unsubscribe',
+    },
+    {
+      key: 'unsubscribe_depth_30',
+      label: 'Unsubscribe Depth 30',
+      description: 'Unsubscribe from 30-level Depth (broker dependent)',
+      template: {
+        action: 'unsubscribe',
+        symbol: sym,
+        exchange: exch,
+        mode: 3,
+        depth: 30,
+      },
+      category: 'unsubscribe',
+    },
+    {
       key: 'unsubscribe_depth_50',
       label: 'Unsubscribe Depth 50',
       description: 'Unsubscribe from 50-level Depth (broker dependent)',
