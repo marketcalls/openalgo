@@ -96,7 +96,7 @@ dependencies = [
   # the halves are one release while they were not.
   "openscript==0.9.0",
   "ordered-set==4.1.0",
-  "orjson==3.12.0",
+  "orjson==3.11.9",
   "packaging==24.1",
   "pandas==2.3.3",
   "pyarrow==23.0.1",

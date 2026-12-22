@@ -82,7 +82,7 @@ nest-asyncio==1.6.0
 numpy==2.4.4
 openalgo==2.4.1
 ordered-set==4.1.0
-orjson==3.12.0
+orjson==3.11.9
 packaging==24.1
 pandas==2.3.3
 pyarrow==23.0.1

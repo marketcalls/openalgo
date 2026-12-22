@@ -1,8 +1,8 @@
 # OpenAlgo Design Documentation
 
-This directory describes the implemented architecture of the current OpenAlgo source tree. OpenAlgo is a self-hosted, single-user trading application with a Flask/Flask-RESTX backend, React 19 frontend, broker plugins, a separate WebSocket proxy, sandbox execution, hosted strategies, Flow automation, analytics tools, and optional local or remote MCP access.
+This directory describes the implemented architecture of the current OpenAlgo source tree. OpenAlgo is a self-hosted, single-user trading application with a Flask/Flask-RESTX backend, React 19 frontend, broker plugins, a separate WebSocket proxy, sandbox execution, hosted strategies, Flow automation, analytics tools, device sign-in for the mobile and TV apps, and optional local or remote MCP access.
 
-The current plugin inventory contains 39 broker directories with `plugin.json`. Broker capabilities are metadata-driven; a plugin's presence does not imply every optional broker operation is supported.
+The current plugin inventory contains 40 broker directories with `plugin.json`. Broker capabilities are metadata-driven; a plugin's presence does not imply every optional broker operation is supported.
 
 ## Documentation Policy
 
@@ -61,6 +61,7 @@ The current plugin inventory contains 39 broker directories with `plugin.json`. 
 | [55 Agent](./55-agent/) | LLM agent on chat and chart: providers, tools, streaming, generators |
 | [59 Agent Inbox And Reports](./59-agent-inbox-and-reports/) | The Inbox as needs you, routine results in the bot's chat, per-routine delivery |
 | [61 Agent Background Run Queue](./61-agent-background-run-queue/) | The caps, order and wait bound for the runs the agent starts on its own |
+| [62 Device Sign-in and Chart Sync](./62-device-sign-in-and-chart-sync/) | Mobile and TV app sign-in with a code, Bearer tokens on `/api/v1` and the WebSocket, chart setup for devices |
 
 ## UI, Tools, And Integrations
 
@@ -84,7 +85,7 @@ The current plugin inventory contains 39 broker directories with `plugin.json`. 
 | [11 Docker](./11-docker/) | Container build and compose runtime |
 | [12 Ubuntu Server](./12-ubuntu-server/) | Host deployment |
 | [16 Centralized Logging](./16-centralized-logging/) | Python logs and file retention |
-| [21 Admin Section](./21-admin-section/) | Runtime and Remote MCP administration |
+| [21 Admin Section](./21-admin-section/) | Runtime, Remote MCP and device sign-in administration |
 | [22 Log Section](./22-log-section/) | Order and analyzer log views |
 | [25 Latency Monitor](./25-latency-monitor/) | API timing data |
 | [26 Traffic Logs](./26-traffic-logs/) | Request telemetry and ban support |
