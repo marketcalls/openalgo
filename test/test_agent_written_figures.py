@@ -33,7 +33,9 @@ def _render(markup: str) -> list:
     from services.agent.tools.openui import OpenUiToolkit
 
     sink = viz_sink.new_sink()
-    extras = {viz_sink.SINK_KEY: sink, web_sources.KEY: web_sources.WebPageLog()}
+    opened = web_sources.WebPageLog()
+    opened.note(web_sources.urls_in(markup))
+    extras = {viz_sink.SINK_KEY: sink, web_sources.KEY: opened}
     OpenUiToolkit(ToolContext(api_key="k", surface=SURFACE_CHAT, extras=extras)).render_ui(markup)
     return viz_sink.drain(sink)
 
@@ -236,34 +238,48 @@ class TestReadingAProgram:
     @requires_agno
     @pytest.mark.timeout(20)
     @pytest.mark.parametrize(
-        "markup",
+        ("markup", "too_large"),
         [
-            "root = Dashboard(all)\nk = [" + ", ".join(['Kpi("LTP", q.a)'] * 400) + "]\n"
-            "all = [" + ", ".join(['Section("LTP", [Kpis(k)])'] * 300) + "]",
-            'root = Dashboard([Section("", [Row([Card("x", [Table(['
-            + ", ".join(['Column("LTP", l)'] * 400)
-            + "])])])])])\nl = ["
-            + ", ".join(['"LTP"'] * 900)
-            + "]",
-            "root = Dashboard(all)\nl = [" + ", ".join(["1"] * 4000) + "]\n"
-            "all = [" + ", ".join(['Section("", [Kpis([Kpi("a", l + 1)])])'] * 180) + "]",
-            'root = Dashboard([Section("", [Kpis([Kpi("a", $n0)])])])\n'
-            + "\n".join(f"$n{at} = $n{at + 1}" for at in range(900)),
+            (
+                "root = Dashboard(all)\nk = [" + ", ".join(['Kpi("LTP", q.a)'] * 400) + "]\n"
+                "all = [" + ", ".join(['Section("LTP", [Kpis(k)])'] * 300) + "]",
+                False,
+            ),
+            (
+                'root = Dashboard([Section("", [Row([Card("x", [Table(['
+                + ", ".join(['Column("LTP", l)'] * 400)
+                + "])])])])])\nl = ["
+                + ", ".join(['"LTP"'] * 900)
+                + "]",
+                True,
+            ),
+            (
+                "root = Dashboard(all)\nl = [" + ", ".join(["1"] * 4000) + "]\n"
+                "all = [" + ", ".join(['Section("", [Kpis([Kpi("a", l + 1)])])'] * 180) + "]",
+                True,
+            ),
+            (
+                'root = Dashboard([Section("", [Kpis([Kpi("a", $n0)])])])\n'
+                + "\n".join(f"$n{at} = $n{at + 1}" for at in range(900)),
+                True,
+            ),
         ],
         ids=["shared-parts", "shared-labels", "shared-list", "long-chain"],
     )
-    def test_a_program_made_to_be_slow_is_answered_quickly(self, markup):
+    def test_a_program_made_to_be_slow_is_answered_quickly(self, markup, too_large):
         from agno.exceptions import RetryAgentRun
 
         from services.agent.tools.openui import MAX_MARKUP_CHARS
 
         assert len(markup) <= MAX_MARKUP_CHARS
+        said = ""
         started = time.perf_counter()
         try:
             _render(markup + '\nq = Query("positions", {}, {positions: []})')
-        except RetryAgentRun:
-            pass
+        except RetryAgentRun as refused:
+            said = str(refused)
         assert time.perf_counter() - started < 5
+        assert ("too many places to check" in said) == too_large
 
     def test_variables_in_a_loop_end(self):
         assert self._held("v = $a\n$a = $b\n$b = $a") == []
