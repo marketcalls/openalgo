@@ -773,6 +773,39 @@ def switched_off_before_the_upgrade(client, monkeypatch, *, confinement_state: s
     assert row["enabled"] is False and row["switched_off"] is True
 
 
+@pytest.mark.parametrize("by", ["chat", "test"])
+def test_an_engine_the_upgrade_turned_on_is_not_tested_again_until_the_trader_uses_it(
+    client, engines, monkeypatch, by
+):
+    signs_in_at_the_terminal(engines.home)
+    refresh()
+    confine()
+    assert agent_engines_db.set_enabled(KIND, False) is agent_engines_db.SwitchSaved.SAVED
+    set_knobs(engines.home, "claude", version="2.1.301")
+    refresh()
+    monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
+    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
+    agent_db.init_db()
+    row = listed(client)
+    assert row["enabled"] is True and row["changed_since_test"] is True
+    assert [retest.check() for _ in range(3)] == [None] * 3 and turns(engines.home) == 0
+
+    (model,) = agent_db.list_models()
+    if by == "chat":
+        body = {"message": "Hello", "model_id": model["id"]}
+        assert ask(client, "post", "/agent/api/chat/stream", body)[0] == 400
+        finished()
+    else:
+        assert ask(client, "post", f"{ENGINES}/{KIND}/test")[0] == 200
+
+    assert engine_chat.turn_refusal(get_spec(KIND)) is None and turns(engines.home) == 1
+    set_knobs(engines.home, "claude", version="2.1.302")
+    refresh()
+    assert retest.check() == KIND
+    finished()
+    assert turns(engines.home) == 2
+
+
 @pytest.mark.parametrize("confinement_state", ["confined", "untested"])
 def test_nothing_tests_an_engine_the_trader_switched_off_until_the_trader_presses_test(
     client, engines, monkeypatch, confinement_state

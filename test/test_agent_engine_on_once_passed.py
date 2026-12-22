@@ -15,6 +15,7 @@ import pytest
 from agent_engines_harness import scratch_agent_db
 from sqlalchemy.exc import OperationalError
 
+import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
 from services.agent import model_catalog
 from services.agent.engines import chat as engine_chat
@@ -239,6 +240,31 @@ def test_the_upgrade_runs_once_so_an_engine_a_client_turns_off_later_stays_off(s
 
     assert in_the_picker() == set()
     assert engine_chat.turn_refusal(get_spec("codex")) == confinement.off_sentence("Codex")
+
+
+def test_the_model_the_upgrade_adds_never_takes_the_place_of_a_deleted_pick(starts):
+    """With no default, a chat app's chat and a routine's run follow the last pick."""
+    picked = model_row("engine", "claude_code/default")
+    agent_db.set_setting(agent_db.SETTING_LAST_PICKED_MODEL, str(picked))
+    assert agent_db.delete_model(picked)[0]
+    saved_engine("codex", enabled=False, confinement="confined")
+
+    starts()
+
+    (row,) = agent_db.list_models()
+    assert int(row["id"]) == picked, "SQLite gave the id out again"
+    assert agent_db.get_setting(agent_db.SETTING_LAST_PICKED_MODEL) is None
+    assert agent_routes._last_pick(USER, None) is None
+
+
+def test_the_upgrade_keeps_a_pick_that_still_exists(starts):
+    picked = model_row("engine", "claude_code/default")
+    agent_db.set_setting(agent_db.SETTING_LAST_PICKED_MODEL, str(picked))
+    saved_engine("codex", enabled=False, confinement="confined")
+
+    starts()
+
+    assert agent_db.get_setting(agent_db.SETTING_LAST_PICKED_MODEL) == str(picked)
 
 
 def test_an_upgrade_cut_short_is_finished_by_the_next_start(starts, monkeypatch):

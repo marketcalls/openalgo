@@ -424,6 +424,11 @@
    ]
   },
   {
+   "id": "database/agent_engines_db.py:_switch_offs",
+   "role": "state",
+   "why": "How often each engine was switched off since start, so a safety Test sees one that landed while it ran."
+  },
+  {
    "id": "database/auth_db.py:_decrypt_failure_fingerprints",
    "role": "throttle",
    "why": "Logs each undecryptable token once an hour."

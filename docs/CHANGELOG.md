@@ -38,8 +38,9 @@ fix, live in [docs/releases](releases/).
     Its row says "Off". Press Test on its card to use it again: once it passes,
     everything set to it runs on it again.
   - An engine that passed its safety test and was never turned on is in the
-    model menu after the update; if its program changed since that test, it is
-    tested again once, as after any engine update.
+    model menu after the update, and nothing is set to it until you choose it.
+    If its program changed since that test, it is tested again only once you
+    chat on it or press Test.
   - Your default model and the models your bots and routines use do not change.
 
 ### 200-level market depth on Dhan

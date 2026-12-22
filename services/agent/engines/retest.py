@@ -31,7 +31,8 @@ the trader's own.
 **The Test after an update** is due for an engine that is on for chats, saved
 ``confined`` and not kept off after using its own tools, whose program
 fingerprints differently from the one that passed, when no Test of that
-fingerprint has run in this process.
+fingerprint has run in this process. An engine an upgrade turned on, which its
+trader never did, has it only on the trader's first chat (:func:`_on_unasked`).
 
 The Test is an engine turn the server starts on its own, so it runs in one of
 the background run queue's engine slots (``run_queue``) and never in one of
@@ -291,7 +292,11 @@ def _works(now: datetime, started: list[str]) -> list[run_queue.Work]:
     if settings is None:
         return []
     saved = known_engines(settings)
-    passed = {kind: str(row["confined_fingerprint"]) for kind, row in saved.items() if _passed(row)}
+    passed = {
+        kind: str(row["confined_fingerprint"])
+        for kind, row in saved.items()
+        if _passed(row) and not _on_unasked(kind)
+    }
     asked = [kind for kind in ENGINE_KINDS if _open_request(kind) is not None]
     if any(discovery.current_state(kind) is None for kind in (*passed, *asked)):
         _ask_first_check(saved)
@@ -370,7 +375,7 @@ def after_change(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> str
         return None
     if _start_now(due):
         return confinement.retesting_sentence(spec.title)
-    return confinement.retest_waits_sentence(spec.title)
+    return None if _on_unasked(spec.kind) else confinement.retest_waits_sentence(spec.title)
 
 
 def _start_now(due: _Due) -> bool:
@@ -389,6 +394,16 @@ def _passed(row: Mapping[str, Any]) -> bool:
         row.get("enabled")
         and row.get("confinement") == "confined"
         and row.get("confined_fingerprint")
+    )
+
+
+def _on_unasked(kind: str) -> bool:
+    """Whether an upgrade turned ``kind`` on and it had no Test since. A chat on it starts
+    the Test its changed program needs; the clock, which no act of the trader precedes,
+    does not."""
+    return (
+        kind in agent_engines_db.turned_on_by_upgrade()
+        and agent_engine_tests_db.last_result(kind) is None
     )
 
 

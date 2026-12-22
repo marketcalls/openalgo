@@ -2021,6 +2021,12 @@ engines is new work, proven per engine by its batch spike.
        setting), and adds each one's default model's row in the same
        transaction. An engine the trader switched off stays off, one that was on
        stays on with its models, and one that has not passed is left as it was.
+       The start spends no request: the setting keeps which engines it turned
+       on, and when one's program changed since its Test, the clock leaves it
+       alone until the trader chats on it or tests it. A last model picked whose
+       row was deleted is forgotten in the same transaction, since SQLite can
+       give that id to the row just added and a routine with no default would
+       follow it.
    - **A saved kind this release does not know**, from a newer release or
      another branch, is skipped wherever saved engine rows are read
      (`spec.known_engines`). Its rows stay as they are for the release that

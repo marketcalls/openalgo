@@ -9,6 +9,7 @@ its scoped session and its release in ``utils/db_sessions.py``.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -35,7 +36,8 @@ MAX_CONFINEMENT_REASON_CHARS = 500
 #: one landed while it ran.
 _switch_offs: dict[str, int] = {}
 _switch_lock = real_threading.Lock()
-#: Set once the engines that passed their safety Test and were never on were turned on.
+#: Set once the engines that passed their safety Test and were never on were turned on,
+#: to a list of them.
 PASSED_ENGINES_ON_KEY = "engines_on_once_passed"
 
 
@@ -420,6 +422,9 @@ def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list
     Security invariant: an engine that is off and has a model row was turned off, and
     bots, routines and the default may still point at that row, so it stays off.
 
+    The last model picked is forgotten when its row is gone: SQLite gives the highest row's
+    id out again once that row is deleted, so a new row would take its place.
+
     Everything is one transaction, so a start cut short leaves all of it to the next.
 
     Returns:
@@ -439,6 +444,10 @@ def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list
             .order_by(AgEngine.kind)
             .all()
         )
+        ids = {str(model_id) for (model_id,) in session.query(AgProviderModel.id)}
+        pick = session.get(AgSetting, agent_db.SETTING_LAST_PICKED_MODEL)
+        if pick is not None and pick.value not in ids:
+            session.delete(pick)
         for row in passed:
             model = None if has_model(row.kind) else model_of(row.kind)
             if model is None:
@@ -450,13 +459,22 @@ def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list
                 )
             )
             turned_on.append(row.kind)
-        session.add(AgSetting(key=PASSED_ENGINES_ON_KEY, value="1"))
+        session.add(AgSetting(key=PASSED_ENGINES_ON_KEY, value=json.dumps(turned_on)))
         session.commit()
     except SQLAlchemyError:
         session.rollback()
         raise
-    agent_db.forget_cached_settings([PASSED_ENGINES_ON_KEY])
+    agent_db.forget_cached_settings([PASSED_ENGINES_ON_KEY, agent_db.SETTING_LAST_PICKED_MODEL])
     return turned_on
+
+
+def turned_on_by_upgrade() -> frozenset[str]:
+    """The engines :func:`turn_on_never_used` turned on, which their trader never did."""
+    try:
+        kinds = json.loads(agent_db.get_setting(PASSED_ENGINES_ON_KEY) or "[]")
+    except ValueError:
+        return frozenset()
+    return frozenset(kinds) if isinstance(kinds, list) else frozenset()
 
 
 def mark_untested(kind: str) -> bool:
