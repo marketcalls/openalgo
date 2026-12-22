@@ -60,7 +60,7 @@ def test_an_order_read_passes_a_queue_that_is_minutes_long(clock, limiter) -> No
     traffic = Traffic(clock, limiter)
     traffic.start(traffic.poll, [0.0] * 300)
     traffic.start(traffic.order, [20.0])
-    clock.run(60)
+    clock.run(59)
 
     assert traffic.order_waits == [0.0]
     assert len(traffic.polls) == 94

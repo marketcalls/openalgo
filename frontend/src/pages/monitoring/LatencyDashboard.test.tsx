@@ -249,9 +249,7 @@ describe('LatencyDashboard', () => {
     serve({
       orders: {
         stats: stats('orders', counts, { endpoints: [{ ...place, avg_queue_wait: 9380 }] }),
-        logs: [
-          { ...log(1, 'orders', 'Place order', 9600), queue_wait_ms: 9380, broker_calls: 2 },
-        ],
+        logs: [{ ...log(1, 'orders', 'Place order', 9600), queue_wait_ms: 9380, broker_calls: 2 }],
       },
     })
 

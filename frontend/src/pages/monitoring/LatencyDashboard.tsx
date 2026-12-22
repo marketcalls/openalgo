@@ -108,7 +108,7 @@ const ms = (value: number | null | undefined) => `${(value || 0).toFixed(2)}ms`
 
 /** A wait that was never measured is a dash, not a zero. */
 function Wait({ value }: { value: number | null | undefined }) {
-  return value === null || value === undefined ? <Missing /> : <>{ms(value)}</>
+  return value === null || value === undefined ? <Missing /> : ms(value)
 }
 const count = (value: number | null | undefined) => (value || 0).toLocaleString('en-IN')
 
