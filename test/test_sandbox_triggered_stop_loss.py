@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
@@ -218,6 +219,25 @@ def test_only_open_stop_limit_orders_go_back_to_waiting(ledger: Ledger) -> None:
     assert ledger.order(stop)["status"] == "trigger pending"
     assert [ledger.order(orderid) for orderid in others] == before
     assert [state["status"] for state in before] == ["open", "open", "complete"]
+
+
+def test_an_order_returned_to_waiting_keeps_the_time_the_trader_last_touched_it(
+    ledger: Ledger,
+) -> None:
+    from database.sandbox_db import SandboxOrders
+
+    stop = _resting_past_trigger(ledger)
+    touched = datetime(2026, 11, 2, 10, 15)
+    ledger.edit_order(stop, update_timestamp=touched)
+
+    with _database_from_an_earlier_release():
+        _start_up()
+
+    columns = (SandboxOrders.order_status, SandboxOrders.update_timestamp)
+    row = run_in_thread(
+        lambda: SandboxOrders.query.filter_by(orderid=stop).with_entities(*columns).one()
+    )
+    assert tuple(row) == ("trigger pending", touched)
 
 
 def test_a_stop_opened_by_this_release_stays_open_across_restarts(ledger: Ledger) -> None:
