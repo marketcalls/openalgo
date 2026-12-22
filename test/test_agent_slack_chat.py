@@ -455,7 +455,7 @@ class TestTheMessenger:
             if block["type"] == "section"
         ]
         assert all(len(piece) <= slack_chat.SECTION_CHARS for piece in shown)
-        assert "\n".join(shown) == text
+        assert "".join(shown) == text
 
     def test_a_part_that_did_not_arrive_leaves_deny_alone(self, platform: Platform) -> None:
         platform.refuse.add("chat.postMessage")

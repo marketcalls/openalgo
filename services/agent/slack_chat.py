@@ -14,19 +14,24 @@ of its calls.
 
 SECURITY: the bot token goes only in the ``Authorization`` header of a request
 to Slack's own API, and is never logged. Every text sent has Slack's control
-characters escaped, so nothing the bot repeats can ping a channel or hide a link.
+characters escaped, so nothing the bot repeats can ping a channel or hide a link,
+and with link and media previews off, so Slack fetches no address a bot writes:
+a fetch would hand whoever runs that address whatever its link holds.
 """
 
 from __future__ import annotations
 
 import functools
+import re
 from collections.abc import Mapping
 from typing import Any
 
 import httpx
 
+from database import agent_db
 from database.agent_db import ChannelAccount
 from services.agent import (
+    card_text,
     chat_app_commands,
     chat_app_store,
     chat_bridge,
@@ -50,8 +55,16 @@ SECTION_CHARS = 3000
 BLOCKS_PER_MESSAGE = 50
 FILE_BYTES = 50 * 1024 * 1024
 UPLOAD_TIMEOUT_S = 120.0
+ALT_CHARS = 1000
+#: Methods that ignore a JSON body.
+FORM_METHODS = frozenset({"files.getUploadURLExternal", "users.info"})
+NO_PREVIEWS = {"unfurl_links": False, "unfurl_media": False}
+#: What Slack turns into another character, in plain text too.
+_ENTITY = re.compile(r"&(?=(?:amp|lt|gt);)")
 NOTIFY = "Your bot asks you to approve a call."
 
+#: The section that says what a press did, replaced by the next press.
+SAID_BLOCK = "agent_said"
 PART_LOST = (
     "Part of this request did not reach you, so it cannot be approved here. "
     "Deny it, or answer it in the chat in OpenAlgo."
@@ -63,6 +76,10 @@ APP_TOKEN_REFUSED = (
 BOT_TOKEN_REFUSED = (
     "Slack did not accept the bot token. Install the app to your workspace, then copy the "
     "Bot User OAuth Token from OAuth and Permissions."
+)
+NOT_RECORDED = (
+    "OpenAlgo could not record this message, so nothing was done with it. Send it again in a "
+    "moment."
 )
 NOT_REACHED = (
     "OpenAlgo could not reach Slack. Check this server's internet connection and try again."
@@ -99,11 +116,12 @@ class SlackApi:
             logger.warning("No Slack token, so %s was not called", method)
             return None
         try:
-            response = self._client.post(
-                f"{API_BASE}/{method}",
-                json=dict(payload),
-                headers={"Authorization": f"Bearer {self._token}"},
-            )
+            url = f"{API_BASE}/{method}"
+            headers = {"Authorization": f"Bearer {self._token}"}
+            if method in FORM_METHODS:
+                response = self._client.post(url, data=dict(payload), headers=headers)
+            else:
+                response = self._client.post(url, json=dict(payload), headers=headers)
             body = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             logger.warning("Slack %s failed: %s", method, type(exc).__name__)
@@ -147,6 +165,11 @@ def _shared_or(client: httpx.Client | None) -> httpx.Client:
 
 def _section(text: str) -> dict[str, Any]:
     return {"type": "section", "text": {"type": "plain_text", "text": text, "emoji": False}}
+
+
+def _card_section(text: str) -> dict[str, Any]:
+    """A section Slack shows whole, never folded behind a "See more"."""
+    return {**_section(text), "expand": True}
 
 
 def _button(label: str, action_id: str, value: str, style: str | None = None) -> dict[str, Any]:
@@ -224,11 +247,7 @@ class SlackMessenger:
 
     def post(self, text: str, blocks: list[dict[str, Any]] | None = None) -> bool:
         """Whether Slack took one message: ``text`` escaped, and its ``blocks`` if any."""
-        payload: dict[str, Any] = {
-            "channel": self.channel,
-            "text": escape(text),
-            "unfurl_links": False,
-        }
+        payload: dict[str, Any] = {"channel": self.channel, "text": escape(text), **NO_PREVIEWS}
         if blocks:
             payload["blocks"] = blocks
         return self._post("chat.postMessage", payload) is not None
@@ -241,7 +260,11 @@ class SlackMessenger:
         """Slack shows no typing for an app's bot, so the answer is the only sign of it."""
 
     def show(self, media: media_store.Stored) -> bool:
-        """One file, uploaded to Slack and shared in the direct message with its description."""
+        """One file, uploaded to Slack and shared in the direct message, then its description.
+
+        The description is a message of its own: Slack takes no setting for previews of links in
+        a file's comment.
+        """
         try:
             data = media.path.read_bytes()
         except OSError:
@@ -249,7 +272,12 @@ class SlackMessenger:
         if len(data) > FILE_BYTES:
             return False
         slot = self._post(
-            "files.getUploadURLExternal", {"filename": media.path.name, "length": len(data)}
+            "files.getUploadURLExternal",
+            {
+                "filename": media.path.name,
+                "length": len(data),
+                "alt_txt": media.alt[:ALT_CHARS],
+            },
         )
         if slot is None or not str(slot.get("upload_url") or "").startswith("https://"):
             return False
@@ -269,15 +297,19 @@ class SlackMessenger:
             {
                 "files": [{"id": slot.get("file_id"), "title": media.path.name}],
                 "channel_id": self.channel,
-                "initial_comment": escape(media.alt),
             },
         )
-        return shared is not None
+        if shared is None:
+            return False
+        if media.alt.strip():
+            self.post(media.alt)
+        return True
 
     def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
         """Send all of ``text`` as sections, the buttons under the last; a part that did not
         arrive leaves Deny alone."""
-        sections = [_section(piece) for piece in chat_markdown.pieces(text, SECTION_CHARS)]
+        shown = card_text.visible(text, _ENTITY)
+        sections = [_card_section(piece) for piece in card_text.parts(shown, SECTION_CHARS)]
         per_message = BLOCKS_PER_MESSAGE - 1
         groups = [sections[i : i + per_message] for i in range(0, len(sections), per_message)]
         *before, last = groups or [[_section(NOTIFY)]]
@@ -304,11 +336,13 @@ def _label(user: str, client: httpx.Client | None = None) -> str:
     return f"@{name}" if name else user
 
 
-def on_event(event: Mapping[str, Any], bot_user_id: str = "") -> None:
+def on_event(event: Mapping[str, Any], bot_user_id: str = "", event_id: str = "") -> None:
     """One Events API event: a direct message from a member, or nothing.
 
     Only a new message in a direct message with the app counts: an edit, a
-    channel message, and anything a bot or this app sent are ignored.
+    channel message, and anything a bot or this app sent are ignored. So are the
+    words of a member who is not paired, and an event acted on before: Slack
+    sends one again when its acknowledgement was lost, also after a restart.
     """
     if event.get("type") != "message" or event.get("channel_type") != "im":
         return
@@ -320,6 +354,14 @@ def on_event(event: Mapping[str, Any], bot_user_id: str = "") -> None:
         return
     messenger = SlackMessenger(channel)
     command = chat_app_commands.parse(words)
+    if agent_db.channel_link(KIND, user, channel) is not None:
+        mine = chat_app_store.claim_event(KIND, event_id)
+        if mine is None:
+            messenger.say(NOT_RECORDED)
+        if not mine:
+            return
+    elif command is None:
+        return
     if command is None:
         chat_bridge.take(_account(user, channel), words, messenger)
         return
@@ -353,6 +395,7 @@ def _respond(url: str, text: str, blocks: list[dict[str, Any]] | None = None) ->
         "response_type": "ephemeral",
         "replace_original": False,
         "text": escape(text),
+        **NO_PREVIEWS,
     }
     if blocks:
         body["blocks"] = blocks
@@ -390,7 +433,9 @@ def _edit(messenger: SlackMessenger, ts: str, blocks: Any, pressed: Pressed) -> 
     kept = [
         block
         for block in blocks or []
-        if isinstance(block, dict) and block.get("type") != "actions"
+        if isinstance(block, dict)
+        and block.get("type") != "actions"
+        and block.get("block_id") != SAID_BLOCK
     ]
     buttons = [
         block
@@ -399,7 +444,8 @@ def _edit(messenger: SlackMessenger, ts: str, blocks: Any, pressed: Pressed) -> 
     ]
     is_bots = any(block.get("block_id") == "agent_bots" for block in buttons)
     shown = [] if is_bots else kept
-    after = [*shown, _section(pressed.text[:SECTION_CHARS])]
+    said = {**_section(pressed.text[:SECTION_CHARS]), "block_id": SAID_BLOCK}
+    after = [*shown, said]
     if pressed.keep:
         after.extend(buttons)
     if not ts or not messenger.update(ts, pressed.text, after):

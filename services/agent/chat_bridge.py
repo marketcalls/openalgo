@@ -790,7 +790,9 @@ def messenger_for(channel: Mapping[str, Any]) -> Messenger | None:
     if kind == "discord":
         from services.agent.discord_chat import DiscordMessenger
 
-        return DiscordMessenger(str(channel.get("reply_to") or channel.get("chat_id") or ""))
+        direct = str(channel.get("chat_id") or "")
+        picked = str(channel.get("reply_to") or "")
+        return DiscordMessenger(picked, direct=direct) if picked else DiscordMessenger(direct)
     return None
 
 

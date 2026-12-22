@@ -2039,6 +2039,7 @@ export interface CheckBack {
   created_at: string
   /** The channels its answer also goes to; empty when it stays in this chat. */
   send_to: ReportChannel[]
+  send_places?: SendPlaces
   /** How each channel took its answer: `delivered` or why it failed. */
   sent: Partial<Record<ReportChannel, string>> | null
 }
@@ -2066,6 +2067,7 @@ export interface Watch {
   created_at: string
   /** The channels its answer also goes to; empty when it stays in this chat. */
   send_to: ReportChannel[]
+  send_places?: SendPlaces
 }
 
 /**
@@ -2213,8 +2215,11 @@ export type ChatAppKind = 'slack' | 'discord'
 
 /** How a Slack or Discord connection stands. It never carries a token. */
 export interface ChatAppStatus {
-  /** `set` when every token is sealed and opens here, `unreadable` when one does not open. */
-  tokens: 'set' | 'missing' | 'unreadable'
+  /**
+   * `set` when every token is sealed and opens here, `unreadable` when one does not open,
+   * `partial` when only some of the connection is saved.
+   */
+  tokens: 'set' | 'missing' | 'unreadable' | 'partial'
   /** The bot's name there, once connected. */
   bot_name: string | null
   /** The Slack workspace's name; null for Discord. */
@@ -2476,6 +2481,12 @@ export interface SchedulePreview {
 /** A channel a routine's results may also go to. */
 export type ReportChannel = 'telegram' | 'whatsapp' | 'slack' | 'discord'
 
+/**
+ * Where each Slack or Discord of a `send_to` reaches the trader: their `direct` message with
+ * the bot, or the `webhook` of the alert channel.
+ */
+export type SendPlaces = Partial<Record<ReportChannel, 'direct' | 'webhook'>>
+
 export interface RoutineOptions {
   web_search: boolean
   trading_enabled: boolean
@@ -2483,6 +2494,8 @@ export interface RoutineOptions {
   may_trade?: boolean
   /** The channels its results also go to ("Also send to"); empty for none. */
   send_to?: ReportChannel[]
+  /** Set by the server when a channel is chosen. */
+  send_places?: SendPlaces
   /**
    * The chat its results report into: the bot's `main` chat, its own `results`
    * chat, or a chat's id. A webhook or event routine, and one that runs more

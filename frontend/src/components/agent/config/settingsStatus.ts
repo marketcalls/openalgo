@@ -141,8 +141,12 @@ export function chatAppStatus(
   if (!listing) return { tone: null, text: 'Checking' }
   const app = listing[kind]
   if (app.tokens === 'unreadable') return { tone: 'attention', text: 'Connect again' }
+  if (app.tokens === 'partial' || (app.tokens === 'missing' && app.running)) {
+    return { tone: 'attention', text: 'Not fully disconnected' }
+  }
   if (app.tokens !== 'set') return { tone: null, text: 'Not connected' }
   if (app.problem) return { tone: 'attention', text: `Not connected · ${app.problem}` }
+  if (!app.running) return { tone: 'attention', text: 'Not connected' }
   const paired = listing.channels.find((channel) => channel.kind === kind)
   if (paired && !paired.enabled) return { tone: 'attention', text: `Paused · ${paired.label}` }
   if (paired) return { tone: 'ready', text: `Paired · ${paired.label}` }

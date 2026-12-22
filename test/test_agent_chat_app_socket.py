@@ -200,7 +200,7 @@ class TestSlackSocketMode:
             slack_chat.on_action,
             slack_chat.on_command,
         ]
-        assert handed[0][1] == (event, "UBOT")
+        assert handed[0][1] == (event, "UBOT", "Ev1")
         assert slack.state().connected and slack.active
         (asked,) = api.requests
         assert asked.headers["authorization"] == f"Bearer {SLACK_APP_TOKEN}"

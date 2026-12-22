@@ -4959,9 +4959,12 @@ def _change_send_to(
         chosen = report_delivery.checked(
             body.get("send_to"), agent_db.send_to_stored(model, row_id, username), username
         )
+        places = report_delivery.places_for(chosen, username)
     except report_delivery.SendToRefused as refusal:
         return _error(str(refusal), 400, {"kind": "input"})
-    done, message = agent_db.change_send_to(model, row_id, conversation_id, username, chosen)
+    done, message = agent_db.change_send_to(
+        model, row_id, conversation_id, username, chosen, places
+    )
     if not done:
         missing = message in (agent_db.CHECK_BACK_NOT_FOUND, agent_db.WATCH_NOT_FOUND)
         return _error(message or "Could not change it", 404 if missing else 500)
@@ -6669,6 +6672,7 @@ def _send_answer(
             also.send_to,
             inbox.subject_of(unattended.opening),
             answer,
+            places=also.places,
         )
     except Exception:
         logger.exception("Could not send check-back %s's answer on", also.check_back_id)

@@ -4,7 +4,9 @@ Connecting checks the tokens with the platform, seals them in the agent vault
 (:mod:`services.agent.chat_app_store`) and opens the app's socket on a thread of
 its own (:mod:`services.agent.chat_app_socket`). The server opens every saved
 connection when it starts. Disconnecting closes the socket and waits for its
-thread, removes the tokens and ends the trader's pairing there, so nothing more
+thread, removes the tokens and ends the trader's pairing there, and says it did
+only once all three are confirmed. Changes to one app's connection run one at a
+time, and Disconnect wins over a Connect still checking its tokens. So nothing more
 is sent or read; a turn still running then sends nothing either, because each
 send checks :func:`active`.
 """
@@ -27,10 +29,16 @@ from services.agent import (
 )
 from services.agent.chat_app_socket import STOP_JOIN_S, SocketConnection, State
 from services.agent.chat_app_store import DISCORD, SLACK, Identity
+from utils.keyed_locks import KeyedLocks
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+DISCONNECTED_MEANWHILE = (
+    "It was disconnected while the tokens were being checked, so they were not saved. "
+    "Connect again to use them."
+)
+REPLACED = "Another change to this connection took its place. Refresh the page to see it."
 NOT_SAVED_TOKENS = "Connect it first: no tokens are saved."
 #: What closing every connection at shutdown may take.
 STOP_ALL_BUDGET_S = len(chat_app_store.KINDS) * STOP_JOIN_S + 1
@@ -43,6 +51,11 @@ _connections: dict[str, SocketConnection] = {
     SLACK: SocketConnection(SLACK, slack_socket.serve),
     DISCORD: SocketConnection(DISCORD, discord_gateway.serve),
 }
+
+
+_changing = KeyedLocks(name="chat-app-connection")
+#: A new mark for each Disconnect, so a Connect that began before one can tell.
+_disconnects: dict[str, object] = {}
 
 
 def connection(kind: str) -> SocketConnection:
@@ -80,20 +93,29 @@ VERIFY: dict[str, Verify] = {SLACK: _verify_slack, DISCORD: _verify_discord}
 def connect(kind: str, tokens: dict[str, str], client: httpx.Client | None = None) -> str | None:
     """Check ``tokens`` with the platform, save them and connect: None when connected,
     else why not, for the trader. A Discord channel picked before is kept."""
+    asked_after = _disconnects.get(kind)
     who = VERIFY[kind](tokens, client)
     if isinstance(who, str):
         return who
-    before = chat_app_store.identity(kind)
-    if before is not None and before.bot_user_id == who.bot_user_id:
-        who = Identity(**{**asdict(who), "channel_id": before.channel_id})
-    refused = chat_app_store.save(kind, tokens, who)
-    if refused is not None:
-        return refused
-    return start(kind)
+    with _changing.hold(kind):
+        if _disconnects.get(kind) is not asked_after:
+            return DISCONNECTED_MEANWHILE
+        before = chat_app_store.identity(kind)
+        if before is not None and before.bot_user_id == who.bot_user_id:
+            who = Identity(**{**asdict(who), "channel_id": before.channel_id})
+        refused = chat_app_store.save(kind, tokens, who)
+        if refused is not None:
+            return refused
+        return _open_saved(kind)
 
 
 def start(kind: str) -> str | None:
     """Open ``kind``'s saved connection, ending any running one: None when started, else why not."""
+    with _changing.hold(kind):
+        return _open_saved(kind)
+
+
+def _open_saved(kind: str) -> str | None:
     sealed = chat_app_store.token_state(kind)
     saved = chat_app_store.tokens(kind)
     who = chat_app_store.identity(kind)
@@ -101,7 +123,9 @@ def start(kind: str) -> str | None:
         return UNREADABLE
     if saved is None or who is None:
         return NOT_SAVED_TOKENS
-    _connections[kind].start({**saved, **{key: str(value) for key, value in asdict(who).items()}})
+    config = {**saved, **{key: str(value) for key, value in asdict(who).items()}}
+    if not _connections[kind].start(config):
+        return REPLACED
     logger.info("The %s chat app is connecting", kind)
     return None
 
@@ -112,19 +136,31 @@ NOT_CONNECTED = "Connect it first, then pick the channel."
 def pick_channel(kind: str, channel_id: str) -> str | None:
     """Answer the trader in ``channel_id`` too (empty for none), and connect again with the
     intents it needs: None when done, else why not, for the trader."""
-    if chat_app_store.set_channel(kind, channel_id) is None:
-        return NOT_CONNECTED
-    return start(kind)
+    with _changing.hold(kind):
+        if chat_app_store.set_channel(kind, channel_id) is None:
+            return NOT_CONNECTED
+        return _open_saved(kind)
 
 
 def disconnect(user_id: str, kind: str) -> bool:
     """Close ``kind``'s connection, remove its tokens and end the trader's pairing there:
-    whether all of it is gone."""
-    _connections[kind].stop()
-    forgotten = chat_app_store.forget(kind)
-    unpaired = channels.unpair(user_id, kind)
-    logger.info("The %s chat app was disconnected", kind)
-    return forgotten and unpaired is not None
+    whether all of it is confirmed gone."""
+    _disconnects[kind] = object()
+    with _changing.hold(kind):
+        closed = _connections[kind].stop()
+        forgotten = chat_app_store.forget(kind)
+        unpaired = channels.unpair(user_id, kind) is not None
+    if closed and forgotten and unpaired:
+        logger.info("The %s chat app was disconnected", kind)
+        return True
+    logger.error(
+        "The %s chat app is not fully disconnected: closed %s, tokens removed %s, unpaired %s",
+        kind,
+        closed,
+        forgotten,
+        unpaired,
+    )
+    return False
 
 
 def start_saved() -> None:

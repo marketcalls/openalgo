@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from dataclasses import asdict, dataclass
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from database import agent_db
 from utils.logging import get_logger
@@ -54,6 +57,9 @@ SHAPE_HINTS = {
     ),
 }
 NOT_SAVED = "OpenAlgo could not save the tokens. Try again in a moment."
+#: Events kept across a restart of the server: Slack sends one again for a few minutes.
+KEPT_EVENTS = 100
+_claiming = threading.Lock()
 CHANNEL_ID = re.compile(r"\d{15,22}")
 
 
@@ -138,11 +144,15 @@ def token(kind: str, token_field: str) -> str | None:
 
 def token_state(kind: str) -> str:
     """``set`` when every token is saved and opens, ``unreadable`` when one does not open,
-    else ``missing``."""
+    ``partial`` when only some of the connection is saved, else ``missing``."""
     states = [agent_db.secret_state(secret_name(kind, name)) for name in TOKEN_FIELDS[kind]]
     if "unreadable" in states:
         return "unreadable"
-    return "set" if all(state == "set" for state in states) else "missing"
+    if all(state == "set" for state in states):
+        return "set"
+    if "set" in states or agent_db.get_setting(setting_key(kind)):
+        return "partial"
+    return "missing"
 
 
 def save(kind: str, given: dict[str, str], who: Identity) -> str | None:
@@ -172,11 +182,45 @@ def set_channel(kind: str, channel_id: str) -> Identity | None:
 
 
 def forget(kind: str) -> bool:
-    """Remove ``kind``'s tokens and settings: whether everything is gone now."""
-    for name in TOKEN_FIELDS[kind]:
-        agent_db.delete_secret(secret_name(kind, name))
-    agent_db.delete_setting(setting_key(kind))
-    return token_state(kind) == "missing" and identity(kind) is None
+    """Remove ``kind``'s tokens and settings: whether the database confirms all of it is gone."""
+    names = [secret_name(kind, name) for name in TOKEN_FIELDS[kind]]
+    keys = [setting_key(kind), _events_key(kind)]
+    for name in names:
+        agent_db.delete_secret(name)
+    for key in keys:
+        agent_db.delete_setting(key)
+    session = agent_db.db_session
+    try:
+        left = [
+            session.query(agent_db.AgSecret.id).filter(agent_db.AgSecret.name.in_(names)).first(),
+            session.query(agent_db.AgSetting.key).filter(agent_db.AgSetting.key.in_(keys)).first(),
+        ]
+    except SQLAlchemyError as exc:
+        session.rollback()
+        logger.error("Could not check that %s is gone: %s", kind, type(exc).__name__)
+        return False
+    return left == [None, None]
+
+
+def _events_key(kind: str) -> str:
+    return f"chat_app_{kind}_seen"
+
+
+def claim_event(kind: str, event_id: str) -> bool | None:
+    """Whether ``event_id`` is this caller's to act on: False when it was acted on before,
+    even before a restart, and None when that could not be recorded."""
+    if not event_id:
+        return True
+    with _claiming:
+        try:
+            kept = json.loads(agent_db.get_setting(_events_key(kind)) or "[]")
+        except ValueError:
+            kept = []
+        ids = [str(item) for item in kept] if isinstance(kept, list) else []
+        if event_id in ids:
+            return False
+        saved = json.dumps([*ids, event_id][-KEPT_EVENTS:])
+        return True if agent_db.set_setting(_events_key(kind), saved) else None
 
 
 def describe(kind: str) -> dict[str, object]:

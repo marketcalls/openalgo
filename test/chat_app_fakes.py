@@ -12,6 +12,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl
 
 import httpx
 
@@ -57,11 +58,17 @@ class Platform:
         ]
 
 
+#: Slack methods that read only a form: Slack answers a JSON body as if nothing was sent.
+SLACK_FORM_ONLY = {"files.getUploadURLExternal": "filename", "users.info": "user"}
+
+
 def _body(request: httpx.Request) -> Any:
     content = request.content or b""
     kind = request.headers.get("content-type", "")
     if kind.startswith("application/json") and content:
         return json.loads(content)
+    if kind.startswith("application/x-www-form-urlencoded"):
+        return dict(parse_qsl(content.decode()))
     return content
 
 
@@ -76,6 +83,10 @@ def slack(platform: Platform) -> httpx.Client:
             return httpx.Response(200, text="ok")
         if method in platform.refuse:
             return httpx.Response(200, json={"ok": False, "error": "invalid_auth"})
+        needed = SLACK_FORM_ONLY.get(method)
+        form = call.headers.get("content-type", "").startswith("application/x-www-form-urlencoded")
+        if needed and not (form and call.body.get(needed)):
+            return httpx.Response(200, json={"ok": False, "error": "invalid_arguments"})
         answers: dict[str, dict[str, Any]] = {
             "auth.test": {"ok": True, "user_id": "UBOT", "user": "openalgo", "team": "Desk"},
             "apps.connections.open": {"ok": True, "url": "wss://wss.slack.test/link"},

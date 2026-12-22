@@ -326,6 +326,11 @@ jobs:
             test/test_migrate_agent_commands.py \
             test/test_migrate_agent_approval_levels.py \
             test/test_agent_approval_levels.py \
+            test/test_agent_report_places.py \
+            test/test_agent_chat_app_lifecycle.py \
+            test/test_agent_chat_app_cards.py \
+            test/test_agent_chat_app_guards.py \
+            test/test_migrate_agent_send_places.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
             test/test_agent_commands_floor.py \
@@ -762,6 +767,11 @@ jobs:
           test/test_migrate_agent_commands.py
           test/test_migrate_agent_approval_levels.py
           test/test_agent_approval_levels.py
+          test/test_agent_report_places.py
+          test/test_agent_chat_app_lifecycle.py
+          test/test_agent_chat_app_cards.py
+          test/test_agent_chat_app_guards.py
+          test/test_migrate_agent_send_places.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
           test/test_agent_commands_floor.py

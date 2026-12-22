@@ -521,9 +521,14 @@ class TestTheMessenger:
         discord_chat.DiscordMessenger(DM).ask(text, "tok", True)
 
         cards = [call.body for call in platform.made("/messages")]
-        assert len(cards) == 3
-        assert [custom_ids(card) for card in cards] == [[], [], ["agent:ok:tok", "agent:no:tok"]]
-        assert "\n".join(card["content"] for card in cards) == text
+        assert [custom_ids(card) for card in cards] == [
+            [],
+            [],
+            [],
+            ["agent:ok:tok", "agent:no:tok"],
+        ]
+        shown = "".join(card["content"].removeprefix("```\n")[:-4] for card in cards)
+        assert shown == text
 
     def test_a_part_that_did_not_arrive_leaves_deny_alone(self, platform: Platform) -> None:
         platform.refuse.add(f"/channels/{DM}/messages")

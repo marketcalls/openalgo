@@ -15,13 +15,17 @@ told, privately, that only the paired trader can answer it.
 
 SECURITY: the bot token goes only in the ``Authorization`` header of a request
 to Discord's own API, and is never logged. Every message is sent with mentions
-switched off, so nothing the bot repeats can ping anyone.
+switched off, so nothing the bot repeats can ping anyone, and with embeds off, so
+Discord shows no preview of an address a bot writes. An approval card is one
+code block, where Discord reads no markdown: ``||`` hides nothing there, and
+nothing in the call can close it.
 """
 
 from __future__ import annotations
 
 import functools
 import json
+import re
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -31,6 +35,7 @@ import httpx
 from database import agent_db
 from database.agent_db import ChannelAccount
 from services.agent import (
+    card_text,
     chat_app_commands,
     chat_app_store,
     chat_bridge,
@@ -53,7 +58,12 @@ RETRY_AFTER_MAX_S = 5.0
 #: Buttons in one row, and rows in one message.
 ROW_BUTTONS = 5
 ROWS = 5
-EPHEMERAL = 64
+SUPPRESS_EMBEDS = 1 << 2
+EPHEMERAL = 1 << 6
+FENCE = "```"
+#: What one part of a card holds, leaving room under it for what a press says.
+CARD_CHARS = 1600
+_FENCE_IN_TEXT = re.compile("`{3,}")
 
 STYLE_PRIMARY, STYLE_SECONDARY, STYLE_SUCCESS, STYLE_DANGER = 1, 2, 3, 4
 NO_MENTIONS: dict[str, list[str]] = {"parse": []}
@@ -133,6 +143,12 @@ def approval_buttons(token: str, can_approve: bool, can_save: bool) -> list[dict
     return _rows([approve, always, deny] if can_save else [approve, deny])
 
 
+def card_blocks(text: str) -> list[str]:
+    """``text`` as messages that are each one code block, holding every character of it."""
+    shown = card_text.visible(text, _FENCE_IN_TEXT)
+    return [f"{FENCE}\n{part}\n{FENCE}" for part in card_text.parts(shown, CARD_CHARS)]
+
+
 def bot_buttons(reply: Reply) -> list[dict[str, Any]]:
     """One button for each bot a ``bots`` reply offers."""
     return _rows([_button(bot.label, bot.data, STYLE_PRIMARY) for bot in reply.bots])
@@ -142,12 +158,26 @@ class DiscordMessenger:
     """Sends a bot's words to one Discord channel, in Discord's own markdown.
 
     Each send checks the connection is still on, so a turn still running after
-    Disconnect says nothing more.
+    Disconnect says nothing more. ``direct`` is the trader's direct message,
+    given when ``channel`` is the server channel they picked: what is sent after
+    they cleared or changed that channel goes there instead.
     """
 
-    def __init__(self, channel: str, client: httpx.Client | None = None) -> None:
-        self.channel = channel
+    def __init__(
+        self, channel: str, client: httpx.Client | None = None, *, direct: str = ""
+    ) -> None:
+        self._channel = channel
+        self._direct = direct
         self._client = client or _shared_client()
+
+    @property
+    def channel(self) -> str:
+        """Where the next message goes."""
+        if self._direct:
+            saved = chat_app_store.identity(KIND)
+            if saved is None or saved.channel_id != self._channel:
+                return self._direct
+        return self._channel
 
     @functools.cached_property
     def _token(self) -> str | None:
@@ -177,7 +207,11 @@ class DiscordMessenger:
 
     def post(self, content: str, components: list[dict[str, Any]] | None = None) -> bool:
         """Whether Discord took one message of at most :data:`MESSAGE_CHARS` characters."""
-        body: dict[str, Any] = {"content": content[:MESSAGE_CHARS], "allowed_mentions": NO_MENTIONS}
+        body: dict[str, Any] = {
+            "content": content[:MESSAGE_CHARS],
+            "allowed_mentions": NO_MENTIONS,
+            "flags": SUPPRESS_EMBEDS,
+        }
         if components:
             body["components"] = components
         return self._send(f"/channels/{self.channel}/messages", "reply", json=body) is not None
@@ -197,7 +231,11 @@ class DiscordMessenger:
             return False
         if len(data) > FILE_BYTES:
             return False
-        body = {"content": media.alt[:MESSAGE_CHARS], "allowed_mentions": NO_MENTIONS}
+        body = {
+            "content": media.alt[:MESSAGE_CHARS],
+            "allowed_mentions": NO_MENTIONS,
+            "flags": SUPPRESS_EMBEDS,
+        }
         sent = self._send(
             f"/channels/{self.channel}/messages",
             "media",
@@ -210,7 +248,7 @@ class DiscordMessenger:
     def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
         """Send all of ``text``, the buttons under its last part; a part that did not arrive
         leaves Deny alone."""
-        *before, last = chat_markdown.pieces(text, MESSAGE_CHARS) or [""]
+        *before, last = card_blocks(text) or [""]
         for piece in before:
             if not self.post(piece):
                 last, can_approve = PART_LOST, False
@@ -223,6 +261,12 @@ def _retry_after(response: httpx.Response) -> float:
         return float(response.json().get("retry_after", 1.0))
     except (ValueError, AttributeError, TypeError):
         return 1.0
+
+
+def _messenger(account: ChannelAccount) -> DiscordMessenger:
+    if account.reply_to:
+        return DiscordMessenger(account.reply_to, direct=account.chat_id)
+    return DiscordMessenger(account.chat_id)
 
 
 def _account(
@@ -274,13 +318,14 @@ def on_message(message: Mapping[str, Any], config: Mapping[str, str]) -> None:
     words = _words(str(message.get("content") or ""), bot_user_id)
     if account is None or not words:
         return
-    reply_in = account.reply_to or account.chat_id
-    messenger = DiscordMessenger(reply_in)
+    messenger = _messenger(account)
     command = chat_app_commands.parse(words)
+    paired = agent_db.channel_link(KIND, account.external_id, account.chat_id) is not None
     if command is None:
-        chat_bridge.take(account, words, messenger)
+        if paired:
+            chat_bridge.take(account, words, messenger)
         return
-    if guild and agent_db.paired_chat(KIND, account.external_id) is None and command.name != "pair":
+    if guild and not paired and command.name != "pair":
         return
     reply = chat_app_commands.reply(account, command, private=not guild)
     messenger.post(reply.text, bot_buttons(reply) if reply.bots else None)
@@ -313,7 +358,13 @@ def _answer(url: str, method: str, body: Mapping[str, Any]) -> bool:
         return False
     try:
         response = _shared_client().request(
-            method, url, json={**body, "allowed_mentions": NO_MENTIONS}
+            method,
+            url,
+            json={
+                **body,
+                "allowed_mentions": NO_MENTIONS,
+                "flags": int(body.get("flags", 0)) | SUPPRESS_EMBEDS,
+            },
         )
     except httpx.HTTPError as exc:
         logger.warning("A Discord interaction answer failed: %s", type(exc).__name__)
@@ -349,7 +400,7 @@ def on_interaction(interaction: Mapping[str, Any], config: Mapping[str, str]) ->
         else chat_app_commands.press(
             account,
             str(data.get("custom_id") or ""),
-            DiscordMessenger(account.reply_to or account.chat_id),
+            _messenger(account),
         )
     )
     if not pressed.edit:
@@ -359,7 +410,7 @@ def on_interaction(interaction: Mapping[str, Any], config: Mapping[str, str]) ->
 
 
 def _after_press(message: Mapping[str, Any], pressed: Pressed) -> dict[str, Any]:
-    """The pressed message as it reads now: what it said and what the press did, its
+    """The pressed message as it reads now: its whole card and what this press did, its
     buttons kept only when the press may be tried again."""
     shown = str(message.get("content") or "")
     rows = list_at(message, "components")
@@ -370,7 +421,8 @@ def _after_press(message: Mapping[str, Any], pressed: Pressed) -> dict[str, Any]
         for button in row.get("components") or ()
         if isinstance(button, dict)
     )
-    room = MESSAGE_CHARS - len(pressed.text) - 2
-    before = "" if picker else shown if len(shown) <= room else f"{shown[: max(room - 3, 0)]}..."
-    content = f"{before}\n\n{pressed.text}".strip()[:MESSAGE_CHARS]
+    closed = shown.find(f"\n{FENCE}", len(FENCE)) if shown.startswith(FENCE) else -1
+    card = shown[: closed + 1 + len(FENCE)] if closed >= 0 else ""
+    before = "" if picker or not card else f"{card}\n\n"
+    content = f"{before}{pressed.text.strip()}"[:MESSAGE_CHARS]
     return {"content": content, "components": rows if pressed.keep else []}

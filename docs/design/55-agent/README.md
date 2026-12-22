@@ -4276,9 +4276,10 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   reason, shown on the row.
 - **Setup**: the page shows a Slack manifest (Socket Mode, the App Home
   messages tab, `/openalgo`, the `message.im` event and the bot scopes
-  `chat:write`, `commands`, `files:write`, `im:history`, `im:read`,
+  `chat:write`, `commands`, `files:write`, `im:history`,
   `users:read`) and the Discord steps (a bot added to a server the trader is
-  in, with the `bot` and `applications.commands` scopes). Direct messages
+  in, with the `bot` and `applications.commands` scopes and the Send Messages,
+  Read Message History and Attach Files permissions). Direct messages
   need no privileged intent.
 - **Pairing**: `pair CODE` in a direct message with the bot (Discord also
   takes `/pair`). The pairing's `external_id` is the member's or user's id and
@@ -4306,6 +4307,24 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   changes nothing and is answered to the presser alone. Discord's
   interactions are acknowledged on the Gateway's loop within its three
   seconds, then answered by editing the pressed message.
+- **What a card shows** (`services/agent/card_text.py`): every character of
+  the call. Discord's card is one code block per message, where `||`, `*`,
+  `_` and backslashes are plain characters, and a run of three backticks,
+  which would close it, is written `[U+0060]` each; Slack's is plain text that
+  is never folded. A control, bidirectional, zero-width or blank character is
+  written as its code point on both, with a line that says so. A long call is
+  cut into parts that together hold all of it; a call longer than the bridge
+  shows (`chat_bridge.ARGS_CHARS`) offers Deny alone.
+- **A message runs once**: Slack sends an event again when its acknowledgement
+  was late or lost with its socket. The ids seen are kept with the connection,
+  across its sockets, and the last 100 acted on are kept in the
+  `chat_app_slack_seen` agent setting, across a restart. When that cannot be
+  written the message is not run and the trader is asked to send it again.
+- **No link previews**: every Slack message sets `unfurl_links` and
+  `unfurl_media` false and every Discord message and edit suppresses embeds,
+  so neither platform fetches an address a bot writes, whose link could carry
+  the trader's figures out. A file's description on Slack is a message of its
+  own, because a file's comment takes no such setting.
 - **Limits**: Slack messages are cut at 39,000 characters and an approval card
   into sections of 3,000, 49 to a message, its buttons under the last part;
   a part that did not arrive leaves Deny alone. Discord's are cut at 2,000.
@@ -4314,12 +4333,22 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
 - **Reports**: a routine, check-back or watch that also sends to Slack or
   Discord goes to the trader's direct message with the bot when they paired
   one, laid out in that app's formatting, and asks there as Telegram does;
-  otherwise to the saved webhook as before. A paired app is a place its own
+  otherwise to the saved webhook. Which one is recorded when the app is chosen
+  (`options.send_places`, `direct` or `webhook`) and shown beside its name. A
+  webhook posts where others may read, so a report for the direct message is
+  never sent to it: when the pairing is gone or cannot be read the report is
+  refused with the reason, and so is one with no place recorded. Turning the
+  app off and on again in "Also send to" chooses afresh.
+  `upgrade/migrate_agent_send_places.py` records `webhook` for what was saved
+  before, which only had webhooks. A paired app is a place its own
   trader may choose in "Also send to" without any webhook
   (`report_delivery.ready_for`).
 - **Disconnect** (`DELETE /chat-apps/<kind>`) closes the socket and waits for
   its thread, removes the tokens and the setting, and ends the trader's
-  pairing there. Every send checks that the connection is still on, so a turn
+  pairing there. It succeeds only once the thread has ended and the database
+  confirms no token or setting is left; otherwise the page keeps Disconnect.
+  One app's Connect, channel change and Disconnect run one at a time, and a
+  Connect still checking its tokens when Disconnect is pressed saves nothing. Every send checks that the connection is still on, so a turn
   still running says nothing more.
 - Turns from either app book usage source `chat_app`, as Telegram's do.
 

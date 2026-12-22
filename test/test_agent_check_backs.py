@@ -509,7 +509,7 @@ class TestUnattendedTurn:
         due = stored(chat, options={"send_to": ["telegram", "slack"]})
         sent: list[tuple[str, str]] = []
 
-        def send_one(name: str, _user: str, text: str) -> str:
+        def send_one(name: str, _user: str, text: str, _place: str | None = None) -> str:
             sent.append((name, text))
             return report_delivery.DELIVERED if name == "telegram" else "Slack refused it."
 

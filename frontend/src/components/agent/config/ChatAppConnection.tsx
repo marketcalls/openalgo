@@ -42,7 +42,6 @@ oauth_config:
       - commands
       - files:write
       - im:history
-      - im:read
       - users:read
 settings:
   event_subscriptions:
@@ -69,17 +68,26 @@ export function ChatAppConnection({
   paired: ChatChannel | null
 }) {
   if (!status || status.tokens !== 'set') {
+    const unreadable = status?.tokens === 'unreadable'
+    const leftOver =
+      status?.tokens === 'partial' || status?.running === true || (!unreadable && paired !== null)
     return (
       <div className="space-y-4">
-        {status?.tokens === 'unreadable' ? (
+        {unreadable ? (
           <p role="alert" className="text-sm text-loss">
             The saved tokens cannot be read on this install. Disconnect, then connect with them
             again.
           </p>
         ) : null}
+        {leftOver ? (
+          <p role="alert" className="text-sm text-loss">
+            {status?.problem ??
+              `Part of an earlier ${APP_NAME[kind]} connection is still here. Press Disconnect to remove it.`}
+          </p>
+        ) : null}
         {kind === 'slack' ? <SlackGuide /> : <DiscordGuide />}
         <TokenForm kind={kind} />
-        {status?.tokens === 'unreadable' ? <DisconnectButton kind={kind} /> : null}
+        {unreadable || leftOver ? <DisconnectButton kind={kind} /> : null}
       </div>
     )
   }
@@ -116,8 +124,8 @@ function SlackGuide() {
         </li>
       </ol>
       <p>
-        The bot reads only its direct messages: scopes chat:write, commands, files:write,
-        im:history, im:read and users:read.
+        The bot reads only its direct messages: scopes chat:write, commands, files:write, im:history
+        and users:read.
       </p>
       <CopyButton text={SLACK_MANIFEST} label="Copy the manifest" />
     </div>
@@ -135,8 +143,8 @@ function DiscordGuide() {
         </li>
         <li>
           On its Installation page, add the bot and applications.commands scopes with the Send
-          Messages and Read Message History permissions, then open the install link and add the bot
-          to a server you are in, so you can send it a direct message.
+          Messages, Read Message History and Attach Files permissions, then open the install link
+          and add the bot to a server you are in, so you can send it a direct message.
         </li>
         <li>
           Direct messages need no privileged intent. To be answered in one server channel too, turn
@@ -215,13 +223,19 @@ function TokenForm({ kind }: { kind: ChatAppKind }) {
   )
 }
 
+function connectionWords(status: ChatAppStatus): string {
+  if (status.connected) return 'Connected as'
+  return status.running ? 'Connecting as' : 'Not connected as'
+}
+
 function ConnectionLine({ kind, status }: { kind: ChatAppKind; status: ChatAppStatus }) {
   const where = status.workspace ? ` in ${status.workspace}` : ''
   return (
     <div className="space-y-1 text-sm">
       <p className="text-muted-foreground">
-        Connected as {status.bot_name ?? 'your bot'}
-        {where}. {status.connected ? null : `${APP_NAME[kind]} has not answered yet.`}
+        {connectionWords(status)} {status.bot_name ?? 'your bot'}
+        {where}.{' '}
+        {status.running && !status.connected ? `${APP_NAME[kind]} has not answered yet.` : null}
       </p>
       {status.problem ? (
         <p role="alert" className="text-loss">
@@ -340,7 +354,7 @@ function DisconnectButton({ kind }: { kind: ChatAppKind }) {
   const queryClient = useQueryClient()
   const end = useMutation({
     mutationFn: () => disconnectChatApp(kind),
-    onSuccess: () => queryClient.invalidateQueries(CHANNELS),
+    onSettled: () => queryClient.invalidateQueries(CHANNELS),
   })
   return (
     <div className="space-y-1">

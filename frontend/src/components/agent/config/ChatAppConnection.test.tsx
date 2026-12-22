@@ -186,6 +186,35 @@ describe('Slack and Discord in the chat apps settings', () => {
     await waitFor(() => expect(screen.getAllByText('Not connected')).toHaveLength(2))
   })
 
+  it('reads the state again after a Disconnect that failed, and offers it again', async () => {
+    api.listChannels.mockResolvedValueOnce(listing({ slack: SLACK_ON }))
+    api.listChannels.mockResolvedValue(listing({ slack: { ...NOT_CONNECTED, tokens: 'partial' } }))
+    api.disconnectChatApp.mockRejectedValue(new Error('failed'))
+    const user = await openApp('Slack', 'Manage')
+
+    await user.click(screen.getByRole('button', { name: 'Disconnect Slack' }))
+
+    expect(await screen.findByText('Not fully disconnected')).toBeInTheDocument()
+    expect(screen.getByText(/Part of an earlier Slack connection is still here/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Disconnect Slack' })).toBeEnabled()
+  })
+
+  it('does not say connected while it is connecting or once it stopped', async () => {
+    api.listChannels.mockResolvedValue(
+      listing({
+        slack: { ...SLACK_ON, connected: false },
+        discord: { ...DISCORD_ON, connected: false, running: false },
+      })
+    )
+    const user = await openApp('Slack', 'Manage')
+
+    expect(screen.getByText(/Connecting as openalgo in Desk/)).toHaveTextContent(
+      'Slack has not answered yet.'
+    )
+    await user.keyboard('{Escape}')
+    expect(chatAppStatus('discord', await api.listChannels(), false).text).toBe('Not connected')
+  })
+
   it('picks one Discord channel by its id, and clears it', async () => {
     api.listChannels.mockResolvedValueOnce(listing({ discord: DISCORD_ON }))
     api.listChannels.mockResolvedValue(

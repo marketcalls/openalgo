@@ -64,9 +64,10 @@ class StandIn:
         self.stopped = 0
         self.on = False
 
-    def start(self, config: Any) -> None:
+    def start(self, config: Any) -> bool:
         self.started.append(dict(config))
         self.on = True
+        return True
 
     def stop(self, timeout: float = 0) -> bool:
         self.stopped += 1
@@ -401,7 +402,7 @@ class TestReports:
         assert said == report_delivery.DISCONNECTED.format(label="Slack")
         assert apps.platform.calls == []
 
-    def test_with_no_pairing_the_webhook_is_used_as_before(
+    def test_the_webhook_is_used_when_it_was_chosen(
         self, apps: types.SimpleNamespace, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         webhook = types.SimpleNamespace(
@@ -411,7 +412,9 @@ class TestReports:
         call(apps, "put", "/chat-apps/slack", {"tokens": SLACK_TOKENS})
         apps.platform.calls.clear()
 
-        said = report_delivery.send_one("slack", USER, "NIFTY is up.")
+        said = report_delivery.send_one(
+            "slack", USER, "NIFTY is up.", place=report_delivery.WEBHOOK
+        )
 
         assert said == report_delivery.NOT_SET_UP.format(label="Slack")
         assert apps.platform.calls == []

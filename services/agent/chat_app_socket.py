@@ -25,6 +25,8 @@ quote a request.
 from __future__ import annotations
 
 import asyncio
+import time
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -48,6 +50,11 @@ STOP_POLL_S = 0.2
 HTTP_TIMEOUT_S = 15.0
 HAND_OFF_WORKERS = 4
 
+SEEN_EVENTS = 512
+STOPPED_UNEXPECTEDLY = (
+    "The connection stopped unexpectedly. Disconnect, then connect again; the server log says why."
+)
+STILL_CLOSING = "The earlier connection is still closing. Press Disconnect again in a moment."
 LOST = "The connection dropped. OpenAlgo connects again by itself."
 #: What ends one connection and is followed by another: the network, the socket, a frame
 #: that does not read, or the platform's API.
@@ -113,13 +120,37 @@ class State:
 
 @dataclass
 class _Generation:
-    """One start: its config, its stop flag and its thread, so a stop never ends a later start."""
+    """One start: its config, its stop flag and its thread, so a stop never ends a later start.
+
+    ``over`` says it ended by itself: the platform refused it, or its thread died.
+    """
 
     config: Mapping[str, str]
     stop: Any = field(default_factory=real_threading.Event)
     thread: Any = None
     loop: asyncio.AbstractEventLoop | None = None
     task: asyncio.Task[None] | None = None
+    over: bool = False
+
+
+class _Seen:
+    """The ids of the events handed over lately, oldest first."""
+
+    def __init__(self) -> None:
+        self._lock = real_threading.Lock()
+        self._ids: OrderedDict[str, None] = OrderedDict()
+
+    def first_time(self, event_id: str) -> bool:
+        """Whether ``event_id`` is new; it is remembered from now on."""
+        if not event_id:
+            return True
+        with self._lock:
+            if event_id in self._ids:
+                return False
+            self._ids[event_id] = None
+            while len(self._ids) > SEEN_EVENTS:
+                self._ids.popitem(last=False)
+        return True
 
 
 class Session:
@@ -144,6 +175,11 @@ class Session:
         """Whether Disconnect was pressed: the serve coroutine returns."""
         return bool(self._generation.stop.is_set())
 
+    def first_time(self, event_id: str) -> bool:
+        """Whether the platform sends ``event_id`` for the first time, on this socket or an
+        earlier one of the same connection."""
+        return self._owner.seen.first_time(event_id)
+
     async def open(self, url: str) -> Socket:
         """A websocket to ``url``, through the connection's own opener."""
         return await self._owner.connect(url)
@@ -154,11 +190,13 @@ class Session:
         self._owner._set(self._generation, State(running=True, connected=True))
 
     def hand(self, work: Callable[..., None], *args: Any) -> None:
-        """Run ``work(*args)`` as the web app's own code, and return at once.
+        """Run ``work(*args)`` as the web app's own code, and return at once; nothing once
+        Disconnect was pressed.
 
         ``work`` never raises into this thread: whatever goes wrong is logged there.
         """
-        self._owner.hand(work, *args)
+        if not self.stopping:
+            self._owner.hand(work, *args)
 
 
 Serve = Callable[[Session], Awaitable[None]]
@@ -189,24 +227,31 @@ class SocketConnection:
         self._http = http or (lambda: httpx.AsyncClient(timeout=HTTP_TIMEOUT_S))
         self._lock = real_threading.Lock()
         self._current: _Generation | None = None
+        self._ending: list[_Generation] = []
         self._state = State()
+        self.seen = _Seen()
 
     def state(self) -> State:
-        """How the connection stands now."""
+        """How the connection stands now; one Disconnect could not close is still running."""
         with self._lock:
+            if self._current is None and any(old.thread.is_alive() for old in self._ending):
+                return State(running=True, problem=STILL_CLOSING)
             return self._state
 
     @property
     def active(self) -> bool:
-        """Whether a start is running and Disconnect has not been pressed since."""
+        """Whether a start is running: not disconnected since, not refused and not ended."""
         with self._lock:
             current = self._current
-        return current is not None and not current.stop.is_set()
+            return current is not None and not current.over and not current.stop.is_set()
 
-    def start(self, config: Mapping[str, str]) -> None:
+    def start(self, config: Mapping[str, str]) -> bool:
         """Connect with ``config`` (the app's tokens and its bot's ids), ending any earlier
-        start first."""
-        self.stop()
+        start first.
+
+        Returns:
+            Whether it was started: False when a later start or a stop took its place.
+        """
         generation = _Generation(dict(config))
         thread = real_threading.Thread(
             target=self._run_thread,
@@ -214,38 +259,61 @@ class SocketConnection:
             name=f"OpenAlgoChatApp-{self.kind}",
             daemon=True,
         )
-        generation.thread = thread
         with self._lock:
+            self._end_current()
             self._current = generation
             self._state = State(running=True)
-        thread.start()
+        self._join_ending(STOP_JOIN_S)
+        with self._lock:
+            if self._current is not generation:
+                return False
+            generation.thread = thread
+            thread.start()
+        return True
 
     def stop(self, timeout: float = STOP_JOIN_S) -> bool:
         """End the running start, close its socket and wait for its thread.
 
         Returns:
-            Whether its thread ended in time; True when nothing was running.
+            Whether every thread it ever started has ended.
         """
         with self._lock:
-            generation, self._current = self._current, None
+            self._end_current()
             self._state = State()
+        return self._join_ending(timeout)
+
+    def _end_current(self) -> None:
+        """Tell the running start to end; called with the lock held."""
+        generation, self._current = self._current, None
         if generation is None:
-            return True
+            return
         generation.stop.set()
+        if generation.thread is None:
+            return
+        self._ending.append(generation)
         loop, task = generation.loop, generation.task
         if loop is not None and task is not None and not loop.is_closed():
             try:
                 loop.call_soon_threadsafe(task.cancel)
             except RuntimeError:
                 logger.debug("The %s loop closed before its stop arrived", self.kind)
-        thread = generation.thread
-        if thread is None or not thread.is_alive():
-            return True
-        real_threading.join(thread, timeout=timeout)
-        ended = not thread.is_alive()
-        if not ended:
+
+    def _join_ending(self, timeout: float) -> bool:
+        """Wait for the threads told to end: whether all of them have."""
+        with self._lock:
+            ending = list(self._ending)
+        deadline = time.monotonic() + timeout
+        for generation in ending:
+            if generation.thread.is_alive():
+                real_threading.join(
+                    generation.thread, timeout=max(deadline - time.monotonic(), 0.0)
+                )
+        with self._lock:
+            self._ending = [old for old in self._ending if old.thread.is_alive()]
+            left = bool(self._ending)
+        if left:
             logger.warning("The %s connection did not stop within %s s", self.kind, timeout)
-        return ended
+        return not left
 
     def hand(self, work: Callable[..., None], *args: Any) -> None:
         """Run ``work(*args)`` where the web app's own code runs, without waiting for it."""
@@ -270,6 +338,13 @@ class SocketConnection:
             if self._current is generation:
                 self._state = state
 
+    def _ended(self, generation: _Generation) -> None:
+        """Record that a start's thread is ending; one nobody ended says why."""
+        with self._lock:
+            generation.over = True
+            if self._current is generation and self._state.running:
+                self._state = State(problem=STOPPED_UNEXPECTEDLY)
+
     def _run_thread(self, generation: _Generation) -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -282,6 +357,7 @@ class SocketConnection:
         except Exception:
             logger.exception("The %s connection stopped unexpectedly", self.kind)
         finally:
+            self._ended(generation)
             try:
                 loop.run_until_complete(loop.shutdown_asyncgens())
             finally:

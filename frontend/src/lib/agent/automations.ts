@@ -7,6 +7,7 @@ import type {
   RoutineRun,
   RoutineRunKind,
   RoutineScope,
+  SendPlaces,
 } from '@/api/agent'
 import { formatDateTimeIst } from '@/lib/trading/format'
 import {
@@ -188,6 +189,14 @@ export const CHANNEL_LABELS: Record<ReportChannel, string> = {
   discord: 'Discord',
 }
 
+const PLACE_WORDS = { direct: 'direct message', webhook: 'alert channel' }
+
+/** `Slack (direct message)`: a channel and, for Slack or Discord, where it reaches the trader. */
+export function channelWords(channel: ReportChannel, places: SendPlaces = {}): string {
+  const place = places[channel]
+  return place ? `${CHANNEL_LABELS[channel]} (${PLACE_WORDS[place]})` : CHANNEL_LABELS[channel]
+}
+
 /** The channels, in the order they are offered. */
 export const REPORT_CHANNELS: readonly ReportChannel[] = [
   'telegram',
@@ -243,7 +252,7 @@ export function reportWords(routine: Routine, chatTitle: string | null = null): 
   return [
     reportsInto(routine, chatTitle),
     chosen.length > 0
-      ? `Also sends to ${chosen.map((channel) => CHANNEL_LABELS[channel]).join(', ')}`
+      ? `Also sends to ${chosen.map((channel) => channelWords(channel, routine.options.send_places)).join(', ')}`
       : 'Sends nowhere else',
   ]
 }

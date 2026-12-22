@@ -1030,6 +1030,7 @@ def setup_environment(app):
 
             try:
                 from services.agent import chat_app_service
+                from utils.reloader import is_reloader_parent
                 from utils.shutdown import register_shutdown_hook
 
                 register_shutdown_hook(
@@ -1037,7 +1038,8 @@ def setup_environment(app):
                     name="chat-apps",
                     budget_s=chat_app_service.STOP_ALL_BUDGET_S,
                 )
-                chat_app_service.start_saved()
+                if not is_reloader_parent(__name__ == "__main__"):
+                    chat_app_service.start_saved()
             except Exception:
                 logger.exception("Could not connect Slack or Discord")
 

@@ -4972,7 +4972,7 @@ def check_back_to_dict(row: AgCheckBack) -> dict:
         "outcome": row.outcome,
         "watch_id": row.watch_id,
         "bot_id": row.bot_id,
-        "send_to": send_to_of(row.options),
+        **sending(send_to_of(row.options), send_places_of(row.options)),
         "sent": dict(row.sent) if isinstance(row.sent, Mapping) else None,
         "created_at": _iso(row.created_at),
     }
@@ -4982,6 +4982,32 @@ def send_to_of(options: Any) -> list[str]:
     """The channels a check-back's or a watch's answer is also sent to."""
     chosen = options.get("send_to") if isinstance(options, Mapping) else None
     return [str(name) for name in chosen] if isinstance(chosen, list) else []
+
+
+def send_places_of(options: Any) -> dict[str, str]:
+    """Where each Slack or Discord of ``send_to`` was chosen to reach the trader:
+    ``direct``, their direct message with the bot, or ``webhook``, the alert channel."""
+    chosen = options.get("send_places") if isinstance(options, Mapping) else None
+    if not isinstance(chosen, Mapping):
+        return {}
+    return {str(name): place for name, place in chosen.items() if place in ("direct", "webhook")}
+
+
+def sending(send_to: Sequence[str], places: Mapping[str, str]) -> dict[str, Any]:
+    """``send_to`` and the places of its channels, as options keep them."""
+    kept = {name: places[name] for name in send_to if name in places}
+    return {"send_to": list(send_to), **({"send_places": kept} if kept else {})}
+
+
+def places_kept(options: Any, places: Mapping[str, str]) -> dict[str, str]:
+    """``places`` for channels chosen now; one ``options`` already sent to keeps its own.
+
+    One kept with no place on record stays without one, so it is never
+    taken for a choice of the webhook.
+    """
+    stored = send_places_of(options)
+    before = set(send_to_of(options))
+    return {**{name: place for name, place in places.items() if name not in before}, **stored}
 
 
 def add_check_back(
@@ -5070,10 +5096,13 @@ def change_send_to(
     conversation_id: int | None,
     user_id: str,
     send_to: Sequence[str],
+    places: Mapping[str, str],
 ) -> tuple[bool, str | None]:
     """Set where a waiting or paused check-back's or watch's answer is also sent.
 
     ``conversation_id`` None finds the trader's row in any of their chats.
+    ``places`` is where Slack and Discord reach the trader now, kept for a
+    channel the row did not send to before.
 
     Returns:
         ``(done, error)``: the not-found message when no such row of theirs waits.
@@ -5090,7 +5119,8 @@ def change_send_to(
         if row is None:
             db_session.rollback()
             return False, missing
-        row.options = {**(row.options or {}), "send_to": list(send_to)}
+        kept = {key: value for key, value in (row.options or {}).items() if key != "send_places"}
+        row.options = {**kept, **sending(send_to, places_kept(row.options, places))}
         db_session.commit()
         return True, None
     except Exception:
@@ -5355,7 +5385,7 @@ def watch_to_dict(row: AgWatch) -> dict:
         "expires_at": _iso(row.expires_at),
         "created_at": _iso(row.created_at),
         "ended_at": _iso(row.ended_at),
-        "send_to": send_to_of(row.options),
+        **sending(send_to_of(row.options), send_places_of(row.options)),
     }
 
 
