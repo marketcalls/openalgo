@@ -700,6 +700,7 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
      (true | false | null), account, sign_in_method (subscription | api_key |
      null), confinement (untested | confined | cannot_confine), retesting,
      testing, test_waiting, last_test, test_refusal, tests_after_sign_in,
+     tests_on_set_up,
      reason, install_command, sign_in_command, sign_out_command,
      sign_in_per_provider, docs_url, checked_at`. "Installed" and "signed in" stay separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
@@ -1948,12 +1949,18 @@ engines is new work, proven per engine by its batch spike.
      - **Consent:** a Test spends one short request on the trader's account,
        so it follows only something the trader did in OpenAlgo to use that
        engine: a sign-in OpenAlgo ran that ended signed in; an API key saved
-       for the engine; or "Check again" at the terminal sign-in step of an engine
-       last seen signed out (`POST /engines/refresh` with `{signed_in: kind}`).
-       An engine discovery merely finds signed in waits for the trader to press
-       Test. The sign-in step says
-       that the check follows and uses one short request, whenever
-       `tests_after_sign_in` is true.
+       for the engine; "Check again" at the terminal sign-in step of an engine
+       last seen signed out (`POST /engines/refresh` with `{signed_in: kind}`);
+       or Set up pressed on an engine found signed in and never tested
+       (`POST /engines/<kind>/set-up`). An engine discovery merely finds signed
+       in waits for one of these: loading, refreshing or re-reading the page
+       makes no request. The sign-in step says that the check follows and uses
+       one short request, whenever `tests_after_sign_in` is true, and the row
+       says the same of Set up before the press, whenever `tests_on_set_up` is.
+     - **Set up asks once.** The server keeps the request only when the program
+       can run a Test, no Test runs or is asked for, and `last_test` is empty.
+       Opening the row again after a Test that failed or did not finish starts
+       nothing: that one waits for Test again.
      - **Once:** each of these keeps one request per engine in `ag_setting`
        (`database/agent_engine_tests_db.py`, no migration). It is marked spent
        by a compare-and-set before the Test starts, so a repeated callback, a
@@ -1993,6 +2000,10 @@ engines is new work, proven per engine by its batch spike.
        the `engines_on_once_passed` setting), records their model rows as ready
        and adds the default model's row to an engine that has none. An engine
        that has not passed is left as it was.
+   - **A saved kind this release does not know**, from a newer release or
+     another branch, is skipped wherever saved engine rows are read
+     (`spec.known_engines`). Its rows stay as they are for the release that
+     knows it.
    - **The Test button** is on the card of every engine this server
      can run, whatever its state. When
      the Test cannot run, the button is disabled and `test_refusal` says why.
@@ -3084,6 +3095,7 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | --- | --- |
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
 | `POST /engines/refresh` | `{signed_in?}`; start the single-flight refresh; 202. `signed_in` names a signed-out engine the trader just signed in to, whose first Test then follows |
+| `POST /engines/<kind>/set-up` | the trader pressed Set up; asks for the first Test of an engine found signed in and never tested, and leaves any other as it is; 202 with the snapshot |
 | `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint; no page sends `enabled`, which older clients do; switching on an engine with no model row adds its `<kind>/default` row, once, and so does a passing Test the trader or their sign-in started (never the Test after an update) |
 | `POST /engines/<kind>/models` | `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 409 for a model that already has a row, so `{model: null}` is a 409 once the switch-on added the default row; 400 for an engine that is off or not `confined`. The chat's model menu adds through `POST /model-catalog/pick`, which calls the same function and answers with the existing row on that 409 |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |

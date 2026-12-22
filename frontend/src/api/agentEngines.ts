@@ -20,6 +20,7 @@
  * | cancelEngineSignIn   | DELETE /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | sendEngineSignInCode | POST   /agent/api/engines/<kind>/sign-in/code | `{flow_id, code}` | EngineSignInFlow |
  * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
+ * | setUpEngine (202)    | POST   /agent/api/engines/<kind>/set-up | `{}`              | EngineSnapshot       |
  * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{model?}`        | EngineTestOutcome    |
  *
  * `addEngineModel` answers `{status, data, message}`; the page shows that
@@ -200,6 +201,8 @@ export interface EngineSnapshot {
   test_refusal: string | null
   /** Signing the engine in from OpenAlgo now is followed by its safety test, by itself. */
   tests_after_sign_in: boolean
+  /** Pressing Set up now starts the first safety test of an engine found signed in. */
+  tests_on_set_up: boolean
   /**
    * Why the engine cannot be confined: the sentence saved with
    * `cannot_confine` by a failed safety test or a reply that was stopped.
@@ -508,6 +511,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
         ? engine.test_refusal
         : null,
     tests_after_sign_in: engine.tests_after_sign_in === true,
+    tests_on_set_up: engine.tests_on_set_up === true,
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
@@ -557,6 +561,12 @@ function readDocker(docker: unknown): EngineDocker | null {
   if (typeof docker !== 'object' || docker === null) return null
   const { container, volume } = docker as Record<string, unknown>
   return typeof container === 'string' && typeof volume === 'string' ? { container, volume } : null
+}
+
+/** The trader pressed Set up: the server starts the first safety test where one is due. */
+export async function setUpEngine(kind: EngineKind): Promise<EngineSnapshot> {
+  const response = await webClient.post<{ data: EngineSnapshot }>(engineUrl(kind, '/set-up'), {})
+  return readSnapshot(response.data.data)
 }
 
 function readTestResult(result: unknown): EngineTestResult {

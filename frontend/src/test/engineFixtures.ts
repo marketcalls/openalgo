@@ -29,6 +29,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     last_test: null,
     test_refusal: null,
     tests_after_sign_in: false,
+    tests_on_set_up: false,
     confinement_reason: null,
     loads_personal_instructions: false,
     tripped_by: [],

@@ -537,3 +537,130 @@ def test_what_is_kept_of_a_test_holds_no_key_or_account(client, engines):
         "version",
         "fingerprint",
     }
+
+
+def set_up(client, kind: str = KIND) -> dict[str, Any]:
+    """The trader presses Set up on the engine's row; the engine as the answer lists it."""
+    status, body = ask(client, "post", f"{ENGINES}/{kind}/set-up")
+    assert status == 202, body
+    return body["data"]
+
+
+@pytest.mark.parametrize("result", ["pass", "inconclusive", "fail"])
+@pytest.mark.parametrize("kind", sorted(engine_chat.CHAT_ENGINES))
+def test_set_up_on_an_engine_found_signed_in_tests_it_once(
+    client, monkeypatch, tmp_path, kind, result
+):
+    found(monkeypatch, tmp_path, signed_in=True)
+    monkeypatch.setattr(retest, "_look_again", lambda: None)
+    monkeypatch.setattr(confinement, "_test", ends(result))
+    for _ in range(3):
+        assert listed(client, kind)["tests_on_set_up"] is True
+        assert retest.check() is None
+
+    row = set_up(client, kind)
+    assert row["test_waiting"] is True and row["tests_on_set_up"] is False
+    asked = agent_engine_tests_db.kept_request(kind)
+    set_up(client, kind)
+    assert agent_engine_tests_db.kept_request(kind) == asked
+    assert retest.check() == kind
+    finished(kind)
+
+    assert listed(client, kind)["last_test"]["result"] == result
+    for _ in range(2):
+        assert set_up(client, kind)["test_waiting"] is False
+        assert retest.check() is None
+    assert agent_engine_tests_db.kept_request(kind) is None
+
+
+@pytest.mark.parametrize("kind", sorted(engine_chat.CHAT_ENGINES))
+def test_set_up_on_an_engine_signed_out_asks_for_no_test(client, monkeypatch, tmp_path, kind):
+    found(monkeypatch, tmp_path, signed_in=False)
+    assert listed(client, kind)["tests_on_set_up"] is False
+
+    set_up(client, kind)
+    assert agent_engine_tests_db.kept_request(kind) is None
+
+
+def test_set_up_with_the_setting_off_leaves_the_test_button(client, engines):
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: False})
+    signs_in_at_the_terminal(engines.home)
+    refresh()
+
+    row = set_up(client)
+    assert row["tests_on_set_up"] is False and row["test_refusal"] is None
+    agent_settings.update({agent_settings.KEY_ENGINE_RETEST: True})
+    assert retest.check() is None
+    assert turns(engines.home) == 0
+
+
+def test_set_up_leaves_an_engine_that_changed_since_its_test_to_the_update_test(client, engines):
+    signs_in_at_the_terminal(engines.home)
+    refresh()
+    confine()
+    row = agent_db.db_session.query(agent_db.AgEngine).filter_by(kind=KIND).one()
+    row.confined_fingerprint = "an earlier program"
+    agent_db.db_session.commit()
+
+    assert listed(client)["changed_since_test"] is True
+    assert set_up(client)["tests_on_set_up"] is False
+    assert agent_engine_tests_db.kept_request(KIND) is None
+
+
+def test_one_set_up_press_readies_the_agent_page_and_the_trading_panel(client, engines):
+    signs_in_at_the_terminal(engines.home)
+    refresh()
+    assert ask(client, "get", "/agent/api/status")[1]["configured"] is False
+
+    set_up(client)
+    assert retest.check() == KIND
+    finished()
+
+    assert ask(client, "get", "/agent/api/status")[1]["configured"] is True
+    offered = {ai["key"] for ai in ask(client, "get", "/agent/api/model-catalog")[1]["data"]}
+    assert f"engine:{KIND}" in offered
+    assert turns(engines.home) == 1
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_a_saved_engine_this_version_does_not_know_is_skipped(client, engines, surface):
+    """A row another version left behind; the chart is the /trading panel."""
+    kind = "another_engine"
+    agent_db.db_session.add(
+        agent_db.AgEngine(
+            kind=kind,
+            cli_path="/opt/another",
+            enabled=True,
+            confinement="confined",
+            confined_fingerprint="1.0:made-up",
+        )
+    )
+    agent_db.db_session.commit()
+    created, failure = agent_db.create_model(
+        {
+            "provider_kind": "engine",
+            "model_name": f"{kind}/default",
+            "display_name": "Another engine",
+            "enabled": True,
+        }
+    )
+    assert created is not None, failure
+    agent_db.record_model_test(int(created["id"]), True, None)
+    assert kind in agent_db.ready_engine_fingerprints()
+
+    status, body = ask(client, "get", "/agent/api/status")
+    assert status == 200 and body["configured"] is False
+    asked = {"message": "Hello", "surface": surface}
+    status, body = ask(client, "post", "/agent/api/chat/stream", asked)
+    assert status == 409 and body["configured"] is False, body
+    for path in (ENGINES, "/agent/api/models", "/agent/api/model-catalog"):
+        assert ask(client, "get", path)[0] == 200
+    assert kind not in discovery.saved_cli_paths(agent_db.engine_settings() or {})
+    assert retest.check() is None
+    assert retest._first_check_asked is False
+    engine_chat.turn_on_passed_engines()
+    assert saved(kind)["enabled"] is True
+
+
+def test_set_up_names_an_engine_openalgo_knows(client, engines):
+    assert ask(client, "post", f"{ENGINES}/another_engine/set-up")[0] == 404

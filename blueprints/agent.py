@@ -145,7 +145,13 @@ from services.agent.engines import run as engine_run
 from services.agent.engines import standalone as engine_standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
-from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
+from services.agent.engines.spec import (
+    EngineSpec,
+    UnknownEngine,
+    current_platform,
+    get_spec,
+    known_engines,
+)
 from services.agent.frames import (
     SSE_HEADERS,
     BackupModel,
@@ -2541,6 +2547,7 @@ def _engine_snapshot(
         "last_test": engine_retest.last_test(spec.kind),
         "test_refusal": engine_chat.test_unready(spec),
         "tests_after_sign_in": engine_retest.tests_after_sign_in(spec, confinement),
+        "tests_on_set_up": not changed and engine_retest.tests_on_set_up(spec, confinement),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2764,6 +2771,31 @@ def refresh_engines():
         logger.exception("Could not start an engine refresh")
         return _error("OpenAlgo could not start a new check. Try again.", 500)
     return _ok({"data": {"refreshing": True}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>/set-up", methods=["POST"])
+@check_session_validity
+@_api_limit
+def set_up_engine(kind: str):
+    """The trader pressed Set up on the engine's row. One found signed in and never tested
+    then has its first safety Test, which spends one short request on its account;
+    anything else is left as it is.
+
+    Returns:
+        202 ``{data: EngineSnapshot}``; 404 for an unknown engine.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    try:
+        engine_retest.ask_on_set_up(spec)
+        settings, refusal = _saved_engines()
+        if refusal:
+            return refusal
+        return _ok({"data": _one_engine(settings, spec.kind)}, 202)
+    except Exception:
+        logger.exception("Could not set up engine %s", spec.kind)
+        return _error(f"OpenAlgo could not start the safety test for {spec.title}. Try again.", 500)
 
 
 def _reads_signed_out(spec: EngineSpec) -> bool:
@@ -7148,7 +7180,7 @@ def _engine_chat_ready() -> bool:
         and (
             not engine_confinement.program_changed(kind, fingerprint) or engine_retest.running(kind)
         )
-        for kind, fingerprint in agent_db.ready_engine_fingerprints().items()
+        for kind, fingerprint in known_engines(agent_db.ready_engine_fingerprints()).items()
     )
 
 

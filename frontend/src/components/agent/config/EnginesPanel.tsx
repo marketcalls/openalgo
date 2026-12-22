@@ -13,6 +13,7 @@ import {
   getEngines,
   installEngine,
   refreshEngines,
+  setUpEngine,
 } from '@/api/agentEngines'
 
 const INSTALL_POLL_MS = 1500
@@ -26,6 +27,7 @@ import { EngineChats } from './EngineChats'
 import { EngineDeviceSignIn } from './EngineDeviceSignIn'
 import { EngineKeys } from './EngineKeys'
 import { EnginePathOverride } from './EnginePathOverride'
+import { storeSnapshot } from './engineListing'
 import { type EngineRowState, engineRowState } from './engineRowState'
 import { SafetyCheckNote } from './SafetyCheckNote'
 import { SettingsFold, SettingsItem } from './SettingsList'
@@ -547,7 +549,19 @@ function EngineRow({
   docker,
   ...rescan
 }: RowProps & { runAs: EngineRunAs | null | undefined; docker: EngineDocker | null | undefined }) {
+  const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
+  const setUp = useMutation({
+    mutationFn: () => setUpEngine(engine.kind),
+    onSuccess: (snapshot) => {
+      storeSnapshot(queryClient, snapshot)
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+    },
+  })
+  const toggle = () => {
+    if (!open && engine.tests_on_set_up && !setUp.isPending) setUp.mutate()
+    setOpen(!open)
+  }
   const state = engineRowState(engine)
   const { status, action } = engineStatus(engine)
   const commands = state === 'not_installed' || state === 'signed_out'
@@ -558,8 +572,16 @@ function EngineRow({
       status={status}
       action={action}
       open={open}
-      onToggle={() => setOpen(!open)}
+      onToggle={toggle}
     >
+      {setUp.isError ? (
+        <p role="alert" className="text-sm text-loss">
+          {engineErrorMessage(
+            setUp.error,
+            `OpenAlgo could not start the safety test for ${engine.title}. Press Test.`
+          )}
+        </p>
+      ) : null}
       {runAs && commands ? <RunAsNote runAs={runAs} /> : null}
       {docker && commands ? <DockerNote docker={docker} /> : null}
       <RowBody state={state} engine={engine} {...rescan} />

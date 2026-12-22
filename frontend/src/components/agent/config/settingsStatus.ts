@@ -56,7 +56,15 @@ export function engineStatus(engine: EngineSnapshot): {
       if (engine.testing || engine.test_waiting) {
         return manage({ tone: null, text: 'Checking safety' })
       }
-      return setUp({ tone: 'attention', text: 'Run the safety test' })
+      if (engine.last_test) {
+        return setUp({ tone: 'attention', text: 'Has not passed the safety test yet' })
+      }
+      return setUp({
+        tone: 'attention',
+        text: engine.tests_on_set_up
+          ? 'Signed in, not set up yet. Set up sends one short test request on its account.'
+          : 'Signed in, not set up yet',
+      })
     case 'ready':
       if (engine.changed_since_test) {
         return setUp({ tone: 'attention', text: 'Changed since its safety test' })

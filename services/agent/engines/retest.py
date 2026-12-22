@@ -17,9 +17,10 @@ same program waits :data:`REFUSED_RETRY_S`.
 for an engine the trader chose in OpenAlgo, on a request kept for it
 (``database.agent_engine_tests_db``). These acts make one, for an engine that
 answers chats and is saved ``untested``: a sign-in OpenAlgo started that ended
-signed in (:func:`_note_sign_ins`), an API key saved for the engine, and Check again
-on the terminal sign-in step of a signed-out engine (:func:`ask_for_test`). An engine
-only found signed in waits for the trader to press Test. A request is spent in the database before its Test
+signed in (:func:`_note_sign_ins`), an API key saved for the engine, Check again
+on the terminal sign-in step of a signed-out engine (:func:`ask_for_test`), and Set up
+pressed on an engine found signed in and never tested (:func:`ask_on_set_up`). An
+engine only found signed in waits for one of them. A request is spent in the database before its Test
 starts, so none runs twice, a restart included; it lapses after
 :data:`REQUEST_LASTS_S` and is dropped by a sign-out, a removed key or a Test of
 the trader's own.
@@ -75,7 +76,13 @@ from services.agent import settings as agent_settings
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement, device_login, discovery
 from services.agent.engines import run as engine_run
-from services.agent.engines.spec import ENGINE_KINDS, EngineSpec, UnknownEngine, get_spec
+from services.agent.engines.spec import (
+    ENGINE_KINDS,
+    EngineSpec,
+    UnknownEngine,
+    get_spec,
+    known_engines,
+)
 from utils import real_threading
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
@@ -191,6 +198,26 @@ def ask_for_test(spec: EngineSpec, at: float | None = None) -> bool:
     return True
 
 
+def tests_on_set_up(spec: EngineSpec, confinement_state: str) -> bool:
+    """Whether the trader pressing Set up on ``spec`` starts its first Test: found able to
+    run one, never tested, and with no Test running or asked for."""
+    return (
+        tests_after_sign_in(spec, confinement_state)
+        and _testable(spec) is not None
+        and not confinement.testing(spec.kind)
+        and not running(spec.kind)
+        and _open_request(spec.kind) is None
+        and last_test(spec.kind) is None
+    )
+
+
+def ask_on_set_up(spec: EngineSpec) -> bool:
+    """Keep the trader's press on Set up as a request for ``spec``'s first Test, where
+    :func:`tests_on_set_up` allows one. True when a request was kept."""
+    confinement_state = agent_engines_db.engine_switch(spec.kind).confinement
+    return tests_on_set_up(spec, confinement_state) and ask_for_test(spec)
+
+
 def reset_state() -> None:
     """Forget the running Test, the attempts, the refusals and the sign-ins. For tests."""
     global _running, _first_check_asked
@@ -235,9 +262,10 @@ def _works(now: datetime, started: list[str]) -> list[run_queue.Work]:
     _note_sign_ins(ask=wanted)
     if not wanted:
         return []
-    saved = agent_db.engine_settings()
-    if saved is None:
+    settings = agent_db.engine_settings()
+    if settings is None:
         return []
+    saved = known_engines(settings)
     passed = {kind: str(row["confined_fingerprint"]) for kind, row in saved.items() if _passed(row)}
     asked = [kind for kind in ENGINE_KINDS if _open_request(kind) is not None]
     if any(discovery.current_state(kind) is None for kind in (*passed, *asked)):

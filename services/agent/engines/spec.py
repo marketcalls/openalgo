@@ -954,6 +954,12 @@ def get_spec(kind: str) -> EngineSpec:
     return base_spec(kind).at_version(_found_versions.get(kind))
 
 
+def known_engines[Row](by_kind: Mapping[str, Row]) -> dict[str, Row]:
+    """``by_kind`` without the kinds this release does not define, such as an engine
+    row another release saved in the same database."""
+    return {kind: row for kind, row in by_kind.items() if kind in _SPEC_MODULES}
+
+
 def all_specs() -> tuple[EngineSpec, ...]:
     """Every spec, in engines.md order."""
     return tuple(get_spec(kind) for kind in ENGINE_KINDS)

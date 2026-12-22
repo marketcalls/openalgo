@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
   sendEngineSignInCode: vi.fn(),
   signOutEngine: vi.fn(),
   testEngine: vi.fn(),
+  setUpEngine: vi.fn(),
 }))
 
 vi.mock('@/api/agentEngines', async (importOriginal) => ({
@@ -655,7 +656,7 @@ describe('EnginesPanel', () => {
 
     const claude = await row('Claude Code')
     expect(
-      within(claude).getByText('Run the safety test', { selector: '[data-settings-status]' })
+      within(claude).getByText('Signed in, not set up yet', { selector: '[data-settings-status]' })
     ).toBeVisible()
     expect(within(claude).getByText('2.1.40')).toBeInTheDocument()
     expect(within(claude).getByText('/home/trader/.local/bin/claude')).toBeInTheDocument()
@@ -1388,7 +1389,7 @@ describe('EnginesPanel safety test', () => {
       'The test could not show that Claude Code keeps its own tools off. Try again.'
     )
     expect(
-      within(claude).getByText('Run the safety test', { selector: '[data-settings-status]' })
+      within(claude).getByText('Signed in, not set up yet', { selector: '[data-settings-status]' })
     ).toBeVisible()
     expect(within(claude).getByRole('button', { name: 'Test' })).toBeEnabled()
     expect(within(claude).queryByRole('switch')).toBeNull()
@@ -1617,6 +1618,74 @@ describe('EnginesPanel automatic safety test', () => {
     renderPanel()
     const region = await row(engine.title)
     expect(within(region).getByRole('button', { name: 'Testing' })).toBeDisabled()
+  })
+
+  describe('Set up on an engine found signed in', () => {
+    const status = { selector: '[data-settings-status]' }
+    const pressed = async (name: string) =>
+      userEvent.click(
+        within(await screen.findByRole('region', { name })).getByRole('button', {
+          name: /^(Set up|Close)$/,
+        })
+      )
+
+    it.each([
+      claudeSnapshot({ tests_on_set_up: true }),
+      codexSnapshot({ tests_on_set_up: true }),
+      opencodeSnapshot({ tests_on_set_up: true }),
+      antigravitySnapshot({ signed_in: true, tests_on_set_up: true }),
+    ])('starts the first test of $title once and shows it running', async (engine) => {
+      const waiting = { ...engine, test_waiting: true, tests_on_set_up: false }
+      api.setUpEngine.mockImplementation(async () => {
+        served = listing([waiting])
+        return waiting
+      })
+      served = listing([engine])
+      const { client } = renderPanel()
+      const region = await screen.findByRole('region', { name: engine.title })
+      expect(within(region).getByText(/Set up sends one short test request/, status)).toBeVisible()
+      await client.refetchQueries()
+      expect(api.setUpEngine).not.toHaveBeenCalled()
+
+      await pressed(engine.title)
+
+      expect(await within(region).findByText('Checking safety', status)).toBeVisible()
+      expect(within(region).getByText(/one short request, which counts against/)).toBeVisible()
+      await pressed(engine.title)
+      await client.refetchQueries()
+      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith(engine.kind)
+      expect(api.testEngine).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['with the setting off', claudeSnapshot()],
+      ['signed out', claudeSnapshot({ signed_in: false })],
+      [
+        'after a test that did not finish',
+        claudeSnapshot({
+          last_test: { result: 'inconclusive', message: '', at: 1, automatic: true, version: null },
+        }),
+      ],
+    ])('starts nothing %s', async (_when, engine) => {
+      served = listing([engine])
+      renderPanel()
+      await pressed('Claude Code')
+      expect(api.setUpEngine).not.toHaveBeenCalled()
+    })
+
+    it('does not start one on Close, and says when it could not be asked for', async () => {
+      api.setUpEngine.mockRejectedValue(serverRefusal('OpenAlgo could not start the test.'))
+      served = listing([claudeSnapshot({ tests_on_set_up: true })])
+      renderPanel()
+      await pressed('Claude Code')
+      const region = screen.getByRole('region', { name: 'Claude Code' })
+      expect(await within(region).findByRole('alert')).toHaveTextContent(
+        'OpenAlgo could not start the test.'
+      )
+      expect(within(region).getByRole('button', { name: 'Test' })).toBeEnabled()
+      await pressed('Claude Code')
+      expect(api.setUpEngine).toHaveBeenCalledOnce()
+    })
   })
 
   it('shows Checking safety after a sign-in, then Ready, without a refresh', async () => {

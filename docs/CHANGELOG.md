@@ -13,7 +13,8 @@ fix, live in [docs/releases](releases/).
 - **An AI engine tests itself after you sign in.** Setting up an engine is now
   install, sign in, ready: its safety check starts by itself once, on one
   short request, and the card shows "Checking safety" and then "Ready". An
-  engine you signed in to somewhere else waits until you press Test. A check
+  engine you signed in to somewhere else waits until you press Set up on its
+  row, which says so and then starts the same check. A check
   that does not pass is not repeated by itself. Turn all of this off with
   "Test engines automatically", which was "Re-test engines automatically
   after they update"; if you had that off, it stays off for sign-ins too.
@@ -25,6 +26,8 @@ fix, live in [docs/releases](releases/).
   when, and whether you or OpenAlgo started it. When it cannot run yet, the
   card says why. Version, program, models, sign out and the program path are
   under Details.
+- **An engine another OpenAlgo version saved no longer stops the Agent.** Going
+  back a version skips an engine that version does not know and keeps its row.
 - **Upgrade from 2.0.4.4:** nothing to run, and updating OpenAlgo tests no
   engine that never passed. An engine that is signed in and passed its safety
   test is in the model menu after the update, even if its "Use for chats"

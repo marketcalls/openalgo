@@ -44,9 +44,28 @@ describe('engineStatus', () => {
       true,
     ],
     [
-      'a chat engine before its safety test',
+      'a chat engine found signed in, whose safety test Set up starts',
+      claudeSnapshot({ tests_on_set_up: true }),
+      {
+        tone: 'attention',
+        text: 'Signed in, not set up yet. Set up sends one short test request on its account.',
+      },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine before a safety test the trader starts',
       claudeSnapshot(),
-      { tone: 'attention', text: 'Run the safety test' },
+      { tone: 'attention', text: 'Signed in, not set up yet' },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine whose safety test did not finish',
+      claudeSnapshot({
+        last_test: { result: 'inconclusive', message: '', at: 1, automatic: true, version: null },
+      }),
+      { tone: 'attention', text: 'Has not passed the safety test yet' },
       'Set up',
       true,
     ],
