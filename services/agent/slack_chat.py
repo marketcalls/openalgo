@@ -243,14 +243,17 @@ class SlackMessenger:
     def _api(self) -> SlackApi:
         return SlackApi(chat_app_store.token(KIND, chat_app_store.BOT_TOKEN), self._client)
 
-    def _post(self, method: str, payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    def _may_send(self, what: str) -> bool:
         if not _connection_active():
-            logger.warning("Slack is disconnected, so an agent's %s was not sent", method)
-            return None
+            logger.warning("Slack is disconnected, so an agent's %s was not sent", what)
+            return False
         if self._account is not None and not channels.still_paired(self._account):
-            logger.warning("A Slack pairing ended, so an agent's %s was not sent", method)
-            return None
-        return self._api.call(method, payload)
+            logger.warning("A Slack pairing ended, so an agent's %s was not sent", what)
+            return False
+        return True
+
+    def _post(self, method: str, payload: Mapping[str, Any]) -> dict[str, Any] | None:
+        return self._api.call(method, payload) if self._may_send(method) else None
 
     def update(self, ts: str, text: str, blocks: list[dict[str, Any]]) -> bool:
         """Whether Slack replaced the message sent at ``ts`` with ``text`` and ``blocks``."""
@@ -292,6 +295,8 @@ class SlackMessenger:
             },
         )
         if slot is None or not str(slot.get("upload_url") or "").startswith("https://"):
+            return False
+        if not self._may_send("file"):
             return False
         try:
             uploaded = self._client.post(

@@ -223,6 +223,9 @@ describe('Slack and Discord in the chat apps settings', () => {
     api.pickDiscordChannel.mockResolvedValue(DISCORD_ON)
     const user = await openApp('Discord', 'Manage')
 
+    expect(
+      screen.getByText(/Everyone who can open that channel can read the bot's answers there/)
+    ).toHaveTextContent('your positions, orders and P&L included')
     const field = screen.getByLabelText('Also answer in one server channel')
     await user.type(field, 'general')
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()

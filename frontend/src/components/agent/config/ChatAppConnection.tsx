@@ -341,6 +341,10 @@ function DiscordChannel({ current }: { current: string | null }) {
         Developer Mode in Discord, then right-click the channel and choose Copy Channel ID. It needs
         the Message Content intent.
       </p>
+      <p className="text-xs font-medium text-foreground">
+        Everyone who can open that channel can read the bot's answers there, your positions, orders
+        and P&amp;L included. Pick a channel only you can open to keep them private.
+      </p>
       {pick.isError ? (
         <p role="alert" className="text-sm text-loss">
           {agentErrorMessage(pick.error, 'Could not change the channel')}

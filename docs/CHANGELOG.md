@@ -15,7 +15,8 @@ WhatsApp: connect your own app in Agent settings, Chat apps, then pair with a
 one-time code. Neither needs a public address.
 
 - Approve or deny a call from its buttons, start and stop chats, pick a bot,
-  and on Discord also use one server channel, where only you are answered.
+  and on Discord also use one server channel, where only you are answered but
+  everyone who can open the channel reads the answers, positions included.
 - An approval card shows every character of the call, hidden ones included,
   and no message makes Slack or Discord open a link a bot wrote.
 - **Also send to** Slack or Discord says where it goes: your direct message

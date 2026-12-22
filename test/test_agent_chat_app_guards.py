@@ -439,6 +439,31 @@ class TestAfterThePairingEnds:
 
         assert len(self.sent(platforms[kind])) == 1
 
+    def test_a_file_is_not_uploaded_once_the_pairing_ends_after_its_place_was_asked_for(
+        self, platforms: dict[str, Platform], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        file = tmp_path / "positions.png"
+        file.write_bytes(b"P&L -42,000")
+        real = slack_chat.SlackApi.call
+
+        def then_unpaired(self: slack_chat.SlackApi, method: str, payload: Any) -> Any:
+            answer = real(self, method, payload)
+            if method == "files.getUploadURLExternal":
+                assert channels.unpair(USER, "slack")
+            return answer
+
+        monkeypatch.setattr(slack_chat.SlackApi, "call", then_unpaired)
+        account = agent_db.ChannelAccount("slack", slack_tests.MEMBER, slack_tests.DM, "@t")
+
+        shown = slack_chat.SlackMessenger(slack_tests.DM, account=account).show(
+            media_store.Stored(file, "image/png", "image", "Positions")
+        )
+
+        assert not shown
+        assert [call.path.rsplit("/", 1)[-1] for call in platforms["slack"].calls] == [
+            "files.getUploadURLExternal"
+        ]
+
     def test_a_send_waiting_out_a_rate_limit_is_not_sent_again(
         self, platforms: dict[str, Platform], monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -481,9 +506,47 @@ class TestAfterThePairingEnds:
         assert "NIFTY is up." not in json.dumps(self.sent(platforms[kind]))
 
 
+class TestAnAnswerThatWaitedInTheQueue:
+    """A message that waited while its chat was busy is answered only where it was written, and
+    only while that account is the trader's."""
+
+    @pytest.fixture
+    def followed(
+        self, monkeypatch: pytest.MonkeyPatch, store: None, bridge: Any
+    ) -> list[tuple[Any, ...]]:
+        found: list[tuple[Any, ...]] = []
+        monkeypatch.setattr(chat_bridge, "run_in_app", lambda work, _name: work())
+        monkeypatch.setattr(chat_bridge, "follow", lambda *args: found.append(args))
+        monkeypatch.setattr(
+            chat_bridge, "messenger_for", lambda _channel: types.SimpleNamespace(say=print)
+        )
+        return found
+
+    @pytest.mark.parametrize("kind", ["telegram", "whatsapp", "slack", "discord"])
+    @pytest.mark.parametrize("then", ["paired", "unpaired", "another account", "switched off"])
+    def test_it_is_followed_only_while_its_account_still_answers(
+        self, followed: list[tuple[Any, ...]], kind: str, then: str
+    ) -> None:
+        wrote = agent_db.ChannelAccount(kind, "111", "222", "@t")
+        assert agent_db.pair_channel(USER, wrote)
+        waited = chat_bridge.channel_of(wrote, False)
+        if then == "unpaired":
+            assert channels.unpair(USER, kind)
+        elif then == "another account":
+            assert agent_db.pair_channel(USER, agent_db.ChannelAccount(kind, "333", "444", "@o"))
+        elif then == "switched off":
+            assert channels.set_enabled(USER, kind, False)
+
+        turn: Any = types.SimpleNamespace(frames=iter(()), start=None)
+        delivered = chat_bridge.deliver(waited, USER, bot_tests.conversation(), turn)
+
+        assert delivered is (then == "paired")
+        assert len(followed) == (1 if then == "paired" else 0)
+
+
 def _trader_writes(kind: str, words: str) -> None:
     if kind == "slack":
-        slack_chat.on_event(slack_tests.dm(words), "UBOT", "EvTrader")
+        slack_chat.on_event(slack_tests.dm(words), "UBOT", f"Ev {words}")
     else:
         discord_chat.on_message(discord_tests.message(words), discord_tests.CONFIG)
 
@@ -491,7 +554,7 @@ def _trader_writes(kind: str, words: str) -> None:
 def _other_writes(kind: str, words: str) -> None:
     who = {"user": THEIRS[kind].external_id, "channel": THEIRS[kind].chat_id}
     if kind == "slack":
-        slack_chat.on_event(slack_tests.dm(words, **who), "UBOT", "EvOther")
+        slack_chat.on_event(slack_tests.dm(words, **who), "UBOT", f"Ev {words}")
     else:
         discord_chat.on_message(discord_tests.message(words, **who), discord_tests.CONFIG)
 
@@ -510,6 +573,7 @@ class TestAQuestionIsForTheAccountItWasSentTo:
         """A report's question sent to the paired account: the chat it is in and its item."""
         {"slack": slack_tests, "discord": discord_tests}[kind].pair()
         main = agent_db.special_chat(USER, None, "main", "Main")
+        assert main is not None
         run = {
             "id": 7,
             "user_id": USER,
@@ -517,7 +581,7 @@ class TestAQuestionIsForTheAccountItWasSentTo:
             "report_text": "P&L -42,000.\n\nQuestion: Close it?",
         }
         item_id = inbox.report_question(main, run, "Close it?")
-        assert main is not None and item_id is not None
+        assert item_id is not None
         monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
         monkeypatch.setattr(agent_db, "record_sent", lambda *_args, **_kw: None)
         report_delivery._queue(
@@ -528,6 +592,13 @@ class TestAQuestionIsForTheAccountItWasSentTo:
         )
         assert report_delivery.drain(10)
         return main, item_id
+
+    def end(self, kind: str, how: str) -> None:
+        if how == "unpaired in OpenAlgo":
+            assert channels.unpair(USER, kind)
+        elif how == "unpaired in the app":
+            _trader_writes(kind, "unpair")
+            assert agent_db.account_of_trader(USER, kind) is None
 
     def test_its_next_message_answers_it(
         self, asked: tuple[int, int], bridge: Any, kind: str
@@ -546,11 +617,7 @@ class TestAQuestionIsForTheAccountItWasSentTo:
         self, asked: tuple[int, int], bridge: Any, kind: str, how: str
     ) -> None:
         main, item_id = asked
-        if how == "unpaired in OpenAlgo":
-            assert channels.unpair(USER, kind)
-        elif how == "unpaired in the app":
-            _trader_writes(kind, "unpair")
-            assert agent_db.account_of_trader(USER, kind) is None
+        self.end(kind, how)
         assert channels.pair(THEIRS[kind], channels.new_code(USER, kind).text).user_id == USER
 
         _other_writes(kind, "yes hello")
@@ -560,12 +627,14 @@ class TestAQuestionIsForTheAccountItWasSentTo:
         still = agent_db.get_inbox_item(USER, item_id)
         assert still is not None and still["state"] == agent_db.INBOX_OPEN
 
+    @pytest.mark.parametrize("how", ["unpaired in OpenAlgo", "unpaired in the app"])
     def test_unpairing_forgets_it_for_the_same_account_too(
-        self, asked: tuple[int, int], bridge: Any, kind: str
+        self, asked: tuple[int, int], bridge: Any, kind: str, how: str
     ) -> None:
         main, _item_id = asked
         before = agent_db.account_of_trader(USER, kind)
-        assert before is not None and channels.unpair(USER, kind)
+        assert before is not None
+        self.end(kind, how)
         assert channels.pair(before, channels.new_code(USER, kind).text).user_id == USER
 
         _trader_writes(kind, "hello again")

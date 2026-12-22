@@ -19,7 +19,7 @@ import pytest
 import test_agent_bots as bot_tests
 import test_agent_report_delivery as delivery_tests
 import test_agent_report_places as place_tests
-from sqlalchemy import inspect
+from sqlalchemy import event, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, scoped_session, sessionmaker
@@ -265,6 +265,25 @@ def test_two_workers_starting_at_once_each_finish(path: Path) -> None:
     ]
     changed = [found for _columns, found in outcomes if found]
     assert changed == [{"ag_routine": 2, "ag_check_back": 1, "ag_watch": 1, "ag_routine.undo": 1}]
+
+
+def test_a_worker_that_finishes_first_leaves_the_other_nothing_to_record(
+    engine: Engine, path: Path
+) -> None:
+    first = create_db_engine(f"sqlite:///{path.as_posix()}")
+    did: list[dict[str, int]] = []
+
+    def the_first_finishes(_connection: Any, _cursor: Any, statement: str, *_rest: Any) -> None:
+        if statement.startswith("INSERT INTO ag_setting") and not did:
+            did.append(agent_start_db.settle_send_places(first))
+
+    event.listen(engine, "before_cursor_execute", the_first_finishes)
+    try:
+        assert agent_start_db.settle_send_places(engine) == {}
+    finally:
+        first.dispose()
+
+    assert did == [{"ag_routine": 2, "ag_check_back": 1, "ag_watch": 1, "ag_routine.undo": 1}]
 
 
 def test_a_column_another_worker_added_first_is_no_failure(

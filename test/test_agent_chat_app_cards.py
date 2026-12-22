@@ -175,6 +175,22 @@ class TestSlackCards:
         assert block["text"] == {"type": "plain_text", "text": f"  {MARKS}  ", "emoji": False}
         assert block["expand"] is True
 
+    def test_an_entity_typed_in_a_call_is_never_shown_as_the_character_it_names(
+        self, slack_platform: Platform
+    ) -> None:
+        typed = "echo '&lt;b&gt; &amp;lt; & &copy;' > a && ls"
+
+        slack_chat.SlackMessenger(slack_tests.DM).ask(typed, "tok", True)
+
+        (block,) = slack_shown(slack_platform)
+        sent = block["text"]["text"]
+        shown = slack_chat.unescaped(sent)
+        amp = "[U+0026]"
+        assert shown == sent
+        assert shown == (
+            f"echo '{amp}lt;b{amp}gt; {amp}amp;lt; & &copy;' > a && ls\n\n{card_text.HIDDEN_SHOWN}"
+        )
+
     def test_a_long_call_loses_no_character_where_it_is_cut(self, slack_platform: Platform) -> None:
         text = "a  b   " * 1000
 

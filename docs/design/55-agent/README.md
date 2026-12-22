@@ -4295,7 +4295,8 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   Message Content intents, which the trader turns on in the Developer Portal.
   Every other channel, every other user, other bots (this one included),
   webhooks, system messages and Slack edits are ignored; a stranger in the
-  picked channel gets silence.
+  picked channel gets silence. Everyone who can open that channel reads the
+  answers there, positions included, and the settings page says so.
 - **Commands**: `pair`, `unpair`, `new`, `stop`, `bots`, `bot N`, `usage` and
   `help`, typed alone (Discord also as slash commands, registered once per
   process; Slack as `/openalgo <command>`, answered to the member alone).
@@ -4359,7 +4360,8 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   approval cards and its media also checks that the account the turn answers is
   still paired, and sends nothing when it is not or that cannot be read
   (`channels.still_paired`). A report to the direct message is checked the same
-  way before each try. A command's own reply, such as the one to `unpair`,
+  way before each try, and a file on Slack before its bytes are uploaded. A
+  command's own reply, such as the one to `unpair`,
   is sent without that check.
 - Turns from either app book usage source `chat_app`, as Telegram's do.
 
