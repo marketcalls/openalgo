@@ -2995,6 +2995,8 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     if refusal:
         return _error(refusal, 400)
     saved = agent_engines_db.set_enabled(spec.kind, enabled)
+    if not enabled:
+        agent_engine_tests_db.withdraw_request(spec.kind)
     if saved is agent_engines_db.SwitchSaved.KEPT_OFF:
         return _error(engine_run.kept_off_sentence(spec.title), 400)
     if saved is agent_engines_db.SwitchSaved.UNTESTED:

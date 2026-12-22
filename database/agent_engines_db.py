@@ -25,11 +25,16 @@ from database.agent_db import (
     AgProviderModel,
     AgSetting,
 )
+from utils import real_threading
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 MAX_CONFINEMENT_REASON_CHARS = 500
+#: How often each engine was switched off in this process, so a safety Test can tell that
+#: one landed while it ran.
+_switch_offs: dict[str, int] = {}
+_switch_lock = real_threading.Lock()
 #: Set once the engines that passed their safety Test and were never on were turned on.
 PASSED_ENGINES_ON_KEY = "engines_on_once_passed"
 
@@ -250,6 +255,12 @@ class SwitchSaved(StrEnum):
     FAILED = "failed"
 
 
+def switch_offs(kind: str) -> int:
+    """How many times ``kind`` was switched off in this process, saved or not."""
+    with _switch_lock:
+        return _switch_offs.get(kind, 0)
+
+
 def _switch_on(kind: str) -> SwitchSaved:
     """Part of :func:`set_enabled`'s transaction: that the engine passed its safety
     Test is the write's own condition, so a tripwire or a changed program saved
@@ -274,6 +285,9 @@ def set_enabled(kind: str, enabled: bool) -> SwitchSaved:
         confinement saved for it and ``UNTESTED`` for an engine not saved as
         having passed its safety Test; ``FAILED`` when it could not be written.
     """
+    if not enabled:
+        with _switch_lock:
+            _switch_offs[kind] = _switch_offs.get(kind, 0) + 1
     session = agent_db.db_session
     for attempt in range(2):
         try:
@@ -360,10 +374,11 @@ def _save_confinement(kind: str, what: str, changes: dict[str, object]) -> bool:
     return False
 
 
-def record_confined(kind: str, fingerprint: str) -> bool:
+def record_confined(kind: str, fingerprint: str, *, on: bool = True) -> bool:
     """Mark ``kind`` ``confined`` for the program whose fingerprint is ``fingerprint``.
 
-    Called when the safety Test passes, which is what turns the engine on for chats.
+    Called when the safety Test passes, which is what turns the engine on for chats;
+    ``on`` is false when it was switched off while that Test ran.
 
     Returns:
         True once saved.
@@ -372,7 +387,7 @@ def record_confined(kind: str, fingerprint: str) -> bool:
         kind,
         "record the safety test of",
         {
-            "enabled": True,
+            "enabled": on,
             "confinement": "confined",
             "confinement_reason": None,
             "confined_fingerprint": fingerprint,

@@ -813,5 +813,80 @@ def test_nothing_tests_an_engine_the_trader_switched_off_until_the_trader_presse
     assert turns(engines.home) == 1
 
 
+def switch_off(client) -> None:
+    status, body = ask(client, "put", f"{ENGINES}/{KIND}", {"enabled": False})
+    assert status == 200, body
+
+
+def stays_off(client, home: Path) -> None:
+    row = listed(client)
+    assert row["last_test"]["result"] == "pass"
+    assert row["last_test"]["message"] == confinement.passed_but_off_sentence(TITLE)
+    assert (row["enabled"], row["switched_off"]) == (False, True)
+    assert engine_chat.turn_refusal(get_spec(KIND)) == confinement.off_sentence(TITLE)
+    assert not any(model["last_test_ok"] for model in agent_db.list_models())
+    assert retest.check() is None and turns(home) == 1
+
+
+@pytest.mark.parametrize("started_by", list(confinement.StartedBy))
+def test_an_engine_switched_off_while_its_test_runs_stays_off(
+    client, engines, monkeypatch, started_by
+):
+    real = confinement._test
+
+    def off_during(plan):
+        assert plan.started_by is started_by
+        switch_off(client)
+        return real(plan)
+
+    monkeypatch.setattr(confinement, "_test", off_during)
+    signs_in_at_the_terminal(engines.home)
+    if started_by is confinement.StartedBy.TRADER:
+        refresh()
+        assert ask(client, "post", f"{ENGINES}/{KIND}/test")[0] == 200
+    else:
+        if started_by is confinement.StartedBy.UPDATE:
+            refresh()
+            confine()
+            engine_chat.record_engine_rows(get_spec(KIND), by_trader=True)
+            set_knobs(engines.home, "claude", version="2.1.301")
+            refresh()
+        else:
+            check_again(client)
+        assert retest.check() == KIND
+        finished()
+
+    stays_off(client, engines.home)
+
+
+@pytest.mark.parametrize("lands", ["before", "after"])
+def test_a_switch_off_landing_as_the_pass_is_saved_wins(client, engines, monkeypatch, lands):
+    real = agent_engines_db.record_confined
+
+    def saved_beside_a_switch_off(*args, **kwargs):
+        if lands == "before":
+            switch_off(client)
+        done = real(*args, **kwargs)
+        if lands == "after":
+            switch_off(client)
+        return done
+
+    monkeypatch.setattr(agent_engines_db, "record_confined", saved_beside_a_switch_off)
+    signs_in_at_the_terminal(engines.home)
+    refresh()
+
+    assert ask(client, "post", f"{ENGINES}/{KIND}/test")[0] == 200
+
+    stays_off(client, engines.home)
+
+
+def test_a_switch_off_before_the_first_test_starts_drops_it(client, engines):
+    connect(client, engines.home)
+    switch_off(client)
+
+    assert listed(client)["test_waiting"] is False
+    assert retest.check() is None and turns(engines.home) == 0
+
+
 def test_set_up_names_an_engine_openalgo_knows(client, engines):
     assert ask(client, "post", f"{ENGINES}/another_engine/set-up")[0] == 404

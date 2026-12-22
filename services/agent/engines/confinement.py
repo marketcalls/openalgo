@@ -167,6 +167,13 @@ def pass_sentence(title: str) -> str:
     return f"{title} passed the safety test and is ready. Choose it in any chat."
 
 
+def passed_but_off_sentence(title: str) -> str:
+    return (
+        f"{title} passed the safety test, and stays off because it was switched off while the "
+        "test ran. Run Test again to use it in chats."
+    )
+
+
 def inconclusive_sentence(title: str) -> str:
     return f"The test could not show that {title} keeps its own tools off. Try again."
 
@@ -800,6 +807,7 @@ class _Plan:
     sign_in_command: str | None
     confinement: str
     trips: int
+    switch_offs: int
     started_by: StartedBy = StartedBy.TRADER
     model: str | None = None
 
@@ -838,6 +846,7 @@ def run_test(
     events.engines_checked()
     try:
         trips = engine_run.trip_count(spec.kind)
+        switch_offs = agent_engines_db.switch_offs(spec.kind)
         if not discovery.wait_for_refresh(REFRESH_WAIT_S):
             logger.warning(f"The engine check was still running when the {spec.title} test began")
         state = discovery.current_state(spec.kind)
@@ -848,7 +857,15 @@ def run_test(
                 "Agent settings, then run the test again."
             )
         plan = _Plan(
-            spec, api_key, fingerprint, sign_in_command, confinement, trips, started_by, model
+            spec,
+            api_key,
+            fingerprint,
+            sign_in_command,
+            confinement,
+            trips,
+            switch_offs,
+            started_by,
+            model,
         )
         result = replace(
             _test(plan),
@@ -1029,18 +1046,23 @@ def _save_pass(plan: _Plan, result: SafetyTestResult) -> tuple[SafetyTestResult,
 
     A chat that trips saves its breach after it counts the trip, so a trip
     counted after the second check is saved after this write, and one counted
-    before it is saved again here.
+    before it is saved again here. A switch-off is counted before it is saved in
+    the same way, and keeps the engine that passed off.
     """
     kind, title = plan.spec.kind, plan.spec.title
     overtaken = _overtaken(plan)
     if overtaken is not None:
         return overtaken, True
-    if not agent_engines_db.record_confined(kind, plan.fingerprint):
+    on = agent_engines_db.switch_offs(kind) == plan.switch_offs
+    if not agent_engines_db.record_confined(kind, plan.fingerprint, on=on):
         return result, False
     if engine_run.trip_count(kind) != plan.trips:
         switch_off(kind, engine_run.trip_reason(kind) or engine_run.breach_sentence(title))
         return SafetyTestResult(INCONCLUSIVE, tripped_during_sentence(title)), True
-    return result, True
+    if agent_engines_db.switch_offs(kind) == plan.switch_offs:
+        return result, True
+    off = agent_engines_db.set_enabled(kind, False) is agent_engines_db.SwitchSaved.SAVED
+    return replace(result, message=passed_but_off_sentence(title)), off
 
 
 def _save(

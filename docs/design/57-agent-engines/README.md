@@ -2002,6 +2002,11 @@ engines is new work, proven per engine by its batch spike.
      them turns off reads "Off. Run its safety test to use it again" and is on
      again once it passes. A default, bot or routine model never changes with
      any of this.
+     - **A switch-off sent while a Test runs wins.** Each one is counted before
+       it is saved (`agent_engines_db.switch_offs`), as a trip is, and a Test
+       that passes compares the count before and after it saves: the program is
+       saved as `confined` and the engine stays off. One sent before a first
+       Test starts drops its request.
      - **Off is not the same as never set up.** An engine that is off with a
        model row was on once, and one that is off and passed was kept off
        (`engine_chat.switched_off`, `switched_off` in the snapshot). Bots,
