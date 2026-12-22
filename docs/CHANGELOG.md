@@ -6,6 +6,20 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+- **An AI engine tests itself after you sign in.** Setting up an engine is now
+  install, sign in, ready: its safety check starts by itself once, on one
+  short request, and the card shows "Checking safety" and then "Ready". An
+  engine you signed in to somewhere else is left alone until you choose it. A
+  check that does not pass is not repeated by itself. Turn all of this off
+  with "Test engines automatically", which was "Re-test engines automatically
+  after they update"; if you had that off, it stays off for sign-ins too.
+- **Every engine's card has a Test button**, with how the last test ended,
+  when, and whether you or OpenAlgo started it. When it cannot run yet, the
+  card says why.
+- No migration, and updating OpenAlgo tests no engine.
+
 ## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release

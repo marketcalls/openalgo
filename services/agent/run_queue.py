@@ -2,7 +2,7 @@
 
 Every run the server starts on its own waits here: a routine's run of any
 kind, a check-back, a fired watch's turn, a webhook's or an event's run, Run
-now, and the safety Test of an engine whose program changed. However OpenAlgo runs (eventlet, gthread or the development server),
+now, and the safety Test of an engine just signed in or whose program changed. However OpenAlgo runs (eventlet, gthread or the development server),
 no more than these run at once:
 
 - :data:`MAX_AI_TURNS` AI turns, an API model's and an engine's together;

@@ -698,7 +698,8 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
    - `EngineSnapshot`: `kind, installed, path, candidates, version, signed_in
      (true | false | null), account, sign_in_method (subscription | api_key |
      null), confinement (untested | confined | cannot_confine), retesting,
-     last_retest, reason, install_command, sign_in_command, sign_out_command,
+     testing, test_waiting, last_test, test_refusal, tests_after_sign_in,
+     turning_on_tests, reason, install_command, sign_in_command, sign_out_command,
      sign_in_per_provider, docs_url, checked_at`. "Installed" and "signed in" stay separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
      lock.
@@ -1866,7 +1867,7 @@ engines is new work, proven per engine by its batch spike.
      Code does, often at night), so OpenAlgo also runs the Test again by
      itself (below).
    - **Testing again after an update** (`engines/retest.py`, setting
-     `engine_retest`, "Re-test engines automatically after they update", on
+     `engine_retest`, "Test engines automatically", on
      by default). Security invariant: a program answers chats only once the
      program resolved now has passed the Test. The automatic Test does not
      relax that; it only starts the Test sooner.
@@ -1934,13 +1935,54 @@ engines is new work, proven per engine by its batch spike.
        `agent_engines` when it starts and ends), the card reads "Testing after
        an update" without a Test button, and the setup gate keeps an
        engine-only install configured, since every turn on it is still
-       refused. `last_retest` is `{result, message, at}` of the last one in
-       this process, shown only while the program it tested is still the one
-       installed, and dropped when a Test the trader ran ends.
+       refused.
      - **Telegram and WhatsApp** report its Inbox line under the title
        "Engine Safety Test", from "Engine safety test" rather than a bot.
      - **Off:** with the setting off, nothing above runs and a change is
        refused as before, until the trader presses Test.
+   - **The first Test, after a sign-in** (`engines/retest.py`, the same
+     setting, runner, slot and queue). Setting an engine up is install, sign
+     in, ready. The invariant above holds unchanged, and so does what the Test
+     checks: this only starts it.
+     - **Consent:** a Test spends one short request on the trader's account,
+       so it follows only something the trader did in OpenAlgo to use that
+       engine: a sign-in OpenAlgo ran that ended signed in; an API key saved
+       for the engine; "Check again" at the terminal sign-in step of an engine
+       last seen signed out (`POST /engines/refresh` with `{signed_in: kind}`);
+       or turning on "Use for chats" for a signed-in engine that was never
+       tested, which starts the Test and leaves the switch off. An engine
+       discovery merely finds signed in is left alone. The sign-in step says
+       that the check follows and uses one short request, whenever
+       `tests_after_sign_in` is true.
+     - **Once:** each of these keeps one request per engine in `ag_setting`
+       (`database/agent_engine_tests_db.py`, no migration). It is marked spent
+       by a compare-and-set before the Test starts, so a repeated callback, a
+       second tick or a restart starts no second one, and any manual Test
+       answers it too. However the Test ended (failed, inconclusive, timed
+       out, or cut off by OpenAlgo stopping), it is not run again by itself.
+       Signing in again allows one more. A request refused before anything was
+       sent is handed back.
+     - **Dropped** by signing out in OpenAlgo, by removing the key, or an hour
+       after it was asked for. Never kept for an engine that already passed
+       with this program or is kept off (`cannot_confine`). An engine found
+       signed out just before its Test sends nothing.
+     - **Not after an upgrade:** an install from before this has no requests,
+       so no engine is tested because OpenAlgo was updated.
+     - **At once:** the end of a discovery check or a sign-in wakes the agent
+       clock (`clock_bell.ring_from_any_thread`) instead of waiting for its
+       next tick.
+     - **Passing does not switch the engine on** for chats, as after a manual
+       Test. A failure switches it off with `cannot_confine`, and one Inbox
+       line is left for a Test that did not pass. The audit row carries
+       `after_sign_in: true`.
+     - **While it waits or runs** the card reads "Checking safety" and a chat
+       on the engine is told that the check is running.
+   - **The Test button** is on every engine's card, whatever its state. When
+     the Test cannot run, the button is disabled and `test_refusal` says why.
+     `testing` is true during any Test, so no second one starts. `last_test`
+     is `{result, message, at, automatic, version}` of the last one, whoever
+     started it, kept across restarts. A manual Test is never limited by the
+     automatic ones.
 
 **Answering ACP permission requests.** The default is reject, chosen by kind,
 never by position, or `cancelled` when no reject option exists. Bridge tools are pre-allowed in the
@@ -3024,8 +3066,8 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | Route | Purpose |
 | --- | --- |
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
-| `POST /engines/refresh` | start the single-flight refresh; 202 |
-| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint; switching on an engine with no model row adds its `<kind>/default` row, once, and so does the Test button while it is on (never the Test after an update) |
+| `POST /engines/refresh` | `{signed_in?}`; start the single-flight refresh; 202. `signed_in` names a signed-out engine the trader just signed in to, whose first Test then follows |
+| `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint, except that enabling a signed-in engine never tested starts its first Test and leaves it off; switching on an engine with no model row adds its `<kind>/default` row, once, and so does the Test button while it is on (never the Test after an update) |
 | `POST /engines/<kind>/models` | `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 409 for a model that already has a row, so `{model: null}` is a 409 once the switch-on added the default row; 400 for an engine that is off or not `confined`. The chat's model menu adds through `POST /model-catalog/pick`, which calls the same function and answers with the existing row on that 409 |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |
 | `POST /engines/<kind>/sign-in` | specs with a started login: `{force?}` -> `{flow_id, verification_url, user_code?, expires_at}` |
