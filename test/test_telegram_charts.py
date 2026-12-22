@@ -14,6 +14,10 @@ from datetime import datetime
 from database.telegram_db import create_or_update_telegram_user, get_telegram_user
 from services.telegram_bot_service import telegram_bot_service
 
+# A manual script: collect_ignore keeps it out of directory runs, and this keeps
+# it out when the file is named on the pytest command line.
+__test__ = False
+
 API_KEY = os.environ.get("OPENALGO_API_KEY", "")
 
 

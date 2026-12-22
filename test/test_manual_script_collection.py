@@ -154,3 +154,25 @@ def test_live_mstock_tests_skip_without_an_api_key(monkeypatch) -> None:
     namespace = runpy.run_path(str(script_path), run_name="manual_mstock")
 
     assert namespace["TestMstockBroker"].__unittest_skip__ is True
+
+
+@pytest.mark.parametrize(
+    "script",
+    ["test_rate_limits_mock.py", "test_telegram_bot.py", "test_telegram_charts.py"],
+)
+def test_a_manual_script_is_not_collected_even_when_named(script) -> None:
+    conftest_tree = ast.parse((ROOT / "test" / "conftest.py").read_text())
+    assert script in _assigned_string_list(conftest_tree, "collect_ignore")
+
+    # collect_ignore does not apply to a file named on the command line.
+    script_tree = ast.parse((ROOT / "test" / script).read_text(encoding="utf-8"))
+    assert any(
+        isinstance(node, ast.Assign)
+        and [ast.unparse(target) for target in node.targets] == ["__test__"]
+        and ast.unparse(node.value) == "False"
+        for node in script_tree.body
+    )
+    assert any(
+        isinstance(node, ast.If) and ast.unparse(node.test) == "__name__ == '__main__'"
+        for node in script_tree.body
+    )
