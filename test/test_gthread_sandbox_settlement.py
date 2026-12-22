@@ -194,6 +194,68 @@ def test_the_minute_sweep_and_a_position_view_settle_once(monkeypatch):
     assert funds["realized"] == close_pnl
 
 
+def _settle_from_the_sweep(position_id):
+    from sandbox.position_manager import cleanup_expired_contracts
+
+    cleanup_expired_contracts()
+
+
+def _settle_from_the_position_book(position_id):
+    from database.sandbox_db import SandboxPositions
+    from sandbox.position_manager import PositionManager
+
+    position = SandboxPositions.query.filter_by(id=position_id).first()
+    PositionManager(USER)._check_and_close_expired_positions([position])
+
+
+SETTLERS = pytest.mark.parametrize(
+    "settle", [_settle_from_the_sweep, _settle_from_the_position_book]
+)
+
+
+@SETTLERS
+def test_an_expired_contract_books_pnl_in_contract_value_units(monkeypatch, settle):
+    """A contract worth 0.001 of the underlying books a thousandth of the price move."""
+    from types import SimpleNamespace
+
+    from sandbox import expiry_settlement
+
+    monkeypatch.setattr(
+        expiry_settlement,
+        "get_symbol_info",
+        lambda symbol, exchange: SimpleNamespace(contract_value=0.001),
+    )
+    expired = _seed_position("NIFTY01JAN24FUT", "NFO", "NRML", 10, 50000, 51000, 500)
+    _block(500)
+
+    settle(expired)
+
+    assert _position(expired) == (0, Decimal("0.00"))
+    funds = funds_of(USER)
+    assert funds["realized"] == Decimal("10.00")
+    assert funds["used"] == 0
+    assert funds["available"] == CAPITAL + Decimal("10.00")
+
+
+@SETTLERS
+def test_an_expired_position_stays_open_while_its_margin_cannot_be_released(settle):
+    """A refused release closes nothing and books nothing; the next pass settles it."""
+    expired = _seed_position("NIFTY01JAN24FUT", "NFO", "NRML", 50, 100, 90, 100000)
+
+    settle(expired)
+
+    assert _position(expired) == (50, Decimal("100000.00"))
+    funds = funds_of(USER)
+    assert funds["realized"] == 0
+    assert funds["available"] == CAPITAL
+
+    _block(100000)
+    settle(expired)
+
+    assert _position(expired) == (0, Decimal("0.00"))
+    assert funds_of(USER)["available"] == CAPITAL - Decimal("500.00")
+
+
 def test_t1_settlement_runs_once(monkeypatch):
     """Two catch-ups fold yesterday's CNC buy into the holding once."""
     from database.sandbox_db import SandboxHoldings, db_session
