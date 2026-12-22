@@ -240,6 +240,7 @@ ROUTES = (
     ("get", f"{ENGINES}/codex/sign-in"),
     ("delete", f"{ENGINES}/codex/sign-in"),
     ("post", f"{ENGINES}/codex/sign-out"),
+    ("post", f"{ENGINES}/codex/set-up"),
 )
 
 

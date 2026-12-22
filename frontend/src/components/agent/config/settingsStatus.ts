@@ -56,6 +56,9 @@ export function engineStatus(engine: EngineSnapshot): {
       if (engine.testing || engine.test_waiting) {
         return manage({ tone: null, text: 'Checking safety' })
       }
+      if (engine.changed_since_test) {
+        return setUp({ tone: 'attention', text: 'Changed since its safety test' })
+      }
       if (engine.last_test) {
         return setUp({ tone: 'attention', text: 'Has not passed the safety test yet' })
       }

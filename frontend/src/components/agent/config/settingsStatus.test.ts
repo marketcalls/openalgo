@@ -77,6 +77,17 @@ describe('engineStatus', () => {
       true,
     ],
     [
+      'a chat engine whose program changed since it passed',
+      claudeSnapshot({
+        enabled: true,
+        changed_since_test: true,
+        last_test: { result: 'pass', message: '', at: 1, automatic: true, version: null },
+      }),
+      { tone: 'attention', text: 'Changed since its safety test' },
+      'Set up',
+      true,
+    ],
+    [
       'an engine in its first safety test',
       claudeSnapshot({ testing: true }),
       { tone: null, text: 'Checking safety' },
