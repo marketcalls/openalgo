@@ -1034,7 +1034,9 @@ CITED_DONUT = "\n".join(
         f'src = WebSources([{{url: "{SHAREHOLDING_PAGE}", title: "Shareholding pattern"}}])',
     ]
 )
-TYPED_DONUT = "\n".join(["root = Dashboard([lead])", 'lead = Section("", [Row([c])])', SHAREHOLDING_CARD])
+TYPED_DONUT = "\n".join(
+    ["root = Dashboard([lead])", 'lead = Section("", [Row([c])])', SHAREHOLDING_CARD]
+)
 
 
 def _dashboard(card: str) -> str:
