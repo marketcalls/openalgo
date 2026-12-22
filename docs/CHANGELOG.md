@@ -16,24 +16,54 @@ limit that quotes, option chains and books use, so with an option chain page
 open an order could wait many seconds for its turn (#2871).
 
 - **Orders go first.** What an order needs to read passes every page still
-  waiting, and pages leave part of the limit free for it. Pages keep a share of
-  their own, so many orders slow them down and never stop them. When you are at
-  Flattrade's limit, pages with many symbols refresh a little more slowly.
+  waiting, for every way to place, change or close one: single, smart, basket,
+  split and options orders, hosted strategies, the assistant and scalping stops.
+  Pages leave part of the limit free for orders and keep a share of their own, so
+  many orders slow them down and never stop them. Pages that together ask for
+  more than about 106 values a minute refresh more slowly, and a request that
+  would wait over 10 minutes is answered as busy instead of queueing without end.
 - **A market order that gets no turn for its price is refused**, with "No order
   was sent", and nothing reaches Flattrade. It used to go out without price
   protection. If Flattrade itself refuses the price for its limit, OpenAlgo asks
   twice more within about two seconds, where it used to wait up to 14.
-- **Scalping stop losses stay in place when your position cannot be read**, and
-  the exit is tried again, for every broker. The stop used to be removed as if
-  the position were closed.
+- **Closing all positions** uses the prices in the position book when the limit
+  leaves no turn for a quote, so every exit still goes out as a protected limit
+  order. If some cannot be sent, the message names the limit that stopped them.
+- **An approved order that reached the broker never returns to the Action
+  Center.** A stop market order could, when the broker answered it with an error,
+  and approving it again would have placed it twice.
 - **Latency Monitor** shows the time spent waiting for the broker's limit apart
-  from OpenAlgo's own time, and Broker now adds up every broker call of the
-  request, where it showed only the last. The CSV gains two columns at the end.
+  from OpenAlgo's own time, and Broker now covers every broker call of the
+  request, where it showed only the last. The wait is a dash for brokers that do
+  not measure it, which today is every broker but Flattrade. The CSV gains two
+  columns at the end.
 - **Not changed:** the price, quantity and order type sent for the same quote,
-  orders are never sent twice, and other brokers' request limits.
-- **Upgrade from 2.0.4.4:** nothing to do. Two empty columns are added to the
-  latency database at startup or by `upgrade/migrate_all.py`; records already
-  there keep their figures and show a dash for the wait.
+  and other brokers' request limits. A market order whose price cannot be read
+  for another reason than the limit still goes out as a plain market order.
+
+### Scalping stop losses stay until the position is really closed
+
+- **For every broker, a stop is removed only when the broker accepted every exit
+  order.** A position above the freeze quantity is closed with several orders, and
+  the stop used to be removed even when all of them were refused. The row's Close
+  and Close all now also report an error, with how many orders went out.
+- **A partly sent exit is finished, never repeated.** OpenAlgo remembers what it
+  sent, reads the order book and sends only what is still open. When the answer
+  to an exit order was lost, that order may be live, so OpenAlgo does not send
+  that part again: it keeps the stop and tells you to check your order book.
+- **Retries slow down** from 3 to 15 seconds while the broker keeps refusing.
+- **The stop also stays when your position cannot be read.** It used to be
+  removed as if the position were closed.
+- **Limit:** Flattrade now reports a failed position read as an error. Alice Blue,
+  Angel, Definedge, Delta Exchange, Dhan Sandbox, Firstock, 5paisa, Fyers, Groww,
+  IndMoney, mstock, Nubra, Rupeezy, Samco, Shoonya, TradeSmart and Zebu can still
+  report one as "no positions", and a stop is then still removed.
+
+**Upgrade from 2.0.4.4, for both sections above:** nothing to do. At startup
+OpenAlgo adds one empty table, `scalping_exit_record`, and two empty columns to
+the latency database (also added by `upgrade/migrate_all.py`). Stops you have set
+stay as they are, and older latency records keep their figures and show a dash
+for the wait.
 
 ### 200-level market depth on Dhan
 

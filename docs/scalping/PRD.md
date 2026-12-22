@@ -108,7 +108,11 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   The React `useTrailingSL` hook is now **config + display only** (no executor) — exactly
   one engine, no double-exit.
 - **Freeze-safe exits** sized to the *current* live position via
-  `blueprints.scalping._reducing_exit`; SL cleared only on a confirmed exit.
+  `blueprints.scalping._reducing_exit`; SL cleared only when the broker accepted every
+  exit order. After a partly sent exit, or one whose answer was lost, the SL stays with a
+  record of what was sent (`services/scalping_exit_plan.py`). A retry reads the order book,
+  then the position, and never sends more than is still open; a part that may be live is
+  not sent again and the trader is told. Retries wait 3 s, then up to 15 s.
 - **Reconnect-safe** (re-subscribes on auth), **FD-safe** (one shared WS connection, per-
   iteration scoped-session cleanup, `atexit` teardown).
 
@@ -165,6 +169,8 @@ position is ≥1 in profit.
 - **`ScalpingSLState`** — one row per leg's SL config: side, entry, qty, initial/current SL,
   trailing on/step, highest/lowest, target, **mode**, is_active.
 - **`ScalpingTrackedSymbol`** — (symbol, exchange, product, **mode**) the terminal has traded.
+- **`ScalpingExitRecord`**: what an unfinished stop exit has sent, one row per leg and
+  **mode**; deleted with its SL and ignored after 6 hours.
 
 Both migrate idempotently (added `lowest_price`, `target`, `mode` columns).
 
