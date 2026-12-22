@@ -54,8 +54,12 @@ SKILL_CARD_TOOLKIT = "skill_card"
 COMMANDS_TOOLKIT = "commands"
 #: Draws only what the turn's own reads returned, so it adds nothing a bot may reach.
 SHOW_DATA_TOOLKIT = "show_data"
+#: Reads only the usage ledger's totals, never a chat's words.
+USAGE_TOOLKIT = "usage"
 #: Offered to every bot, never listed among the tools a bot is set up with.
-ALWAYS_OFFERED = frozenset({ORDERS_TOOLKIT, SETTING_TOOLKIT, COMMANDS_TOOLKIT, SHOW_DATA_TOOLKIT})
+ALWAYS_OFFERED = frozenset(
+    {ORDERS_TOOLKIT, SETTING_TOOLKIT, COMMANDS_TOOLKIT, SHOW_DATA_TOOLKIT, USAGE_TOOLKIT}
+)
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@
 | `services/telegram_alert_service.py` | Synchronous HTTP delivery, async executor, retry queue, formatting |
 | `database/telegram_db.py` | Encrypted config, linked users, preferences, notifications/stats |
 | `services/alerts/channels/telegram.py` | Telegram alert channel (EventBus alerts reach `send_order_alert()` through it) |
-| `services/agent/telegram_chat.py` | Agent chat: `/pair`, `/unpair`, `/bots`, `/new`, `/stop`, and plain messages to the trader's bots |
+| `services/agent/telegram_chat.py` | Agent chat: `/pair`, `/unpair`, `/bots`, `/new`, `/stop`, `/usage`, and plain messages to the trader's bots |
 
 The React pages live under `frontend/src/pages/telegram/` and use `frontend/src/api/telegram.ts`.
 
@@ -60,7 +60,7 @@ A trader pairs their Telegram account with the agent by a one-time code
 (`/pair CODE`, from Agent settings, Chat apps) and then talks to their bots in
 the private chat: a message that is not a command goes to the bot, which shows
 it is typing and answers there. `/bots`, `/new`, `/stop` and `/unpair` steer
-it, and a call that waits on the trader comes with Approve and Deny buttons.
+it, `/usage` sends this week's agent usage report, and a call that waits on the trader comes with Approve and Deny buttons.
 Every agent button's data starts with `agent:` and is handled by
 `agent_button`, ahead of the older button callback. The pairing is the agent's own (`ag_channel`), apart from `/link`'s API
 key link. See **Chat apps** in `docs/design/55-agent/README.md`.

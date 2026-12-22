@@ -7,8 +7,10 @@ member access and the program model (entry, references, orphans) as
 ``spec/language.md`` of OpenUI 1.0 defines them, and is tested for parity on
 that spec's own conformance fixtures (``test/fixtures/openui_spec``).
 
-It does not evaluate a program against data or validate props against a
-library schema; the browser runs lang-core for both.
+It does not evaluate a program against data; the browser runs lang-core for
+that. Checking each call's arguments against the library's parameters is
+``render_ui``'s job (:mod:`services.agent.tools.openui`), on the tree read
+here.
 
 A program nested or chained deeper than :data:`MAX_DEPTH` is not read: its
 ``errors`` carry ``too-deep``, so a crafted program costs a refusal and never
@@ -26,6 +28,7 @@ from typing import Any
 __all__ = [
     "ACTIONS",
     "BUILTIN_FUNCTIONS",
+    "LITERAL_CHAIN",
     "MAX_DEPTH",
     "RESERVED_CALLS",
     "Arr",
@@ -46,6 +49,7 @@ __all__ = [
     "constant",
     "free_names",
     "parse",
+    "truthy",
     "walk",
 ]
 
@@ -1025,31 +1029,71 @@ class NotConstant(ValueError):
     """The expression reads state, a reference, a query or a call."""
 
 
-def constant(node: Node) -> Any:
+#: How long a chain of names, each holding the next, :func:`constant` follows.
+LITERAL_CHAIN = 8
+
+
+def constant(node: Node, statements: Mapping[str, Statement] | None = None) -> Any:
     """The value of an expression made of literals and operators only.
 
+    Args:
+        node: The expression.
+        statements: A program's statements. With them, a name bound to a value
+            statement reads as that statement's value, through at most
+            :data:`LITERAL_CHAIN` names and :data:`MAX_FOLLOWS` reads.
+
     Raises:
-        NotConstant: It reads anything else.
+        NotConstant: It reads anything else: state, a Query, a call, or a name
+            that is missing, part of a cycle or past those limits; or it works
+            out a number too large for a float.
     """
-    if isinstance(node, Lit):
-        return node.value
-    if isinstance(node, Arr):
-        return [constant(item) for item in node.items]
-    if isinstance(node, Obj):
-        return {key: constant(value) for key, value in node.entries}
-    if isinstance(node, Unary):
-        value = constant(node.operand)
-        return (not _truthy(value)) if node.op == "!" else -_num(value)
-    if isinstance(node, Binary):
-        return _binary(node.op, constant(node.left), constant(node.right))
-    if isinstance(node, Ternary):
-        return (
-            constant(node.then) if _truthy(constant(node.condition)) else constant(node.otherwise)
-        )
-    raise NotConstant(type(node).__name__)
+    return _Literals(statements or {}).value(node, ())
 
 
-def _truthy(value: Any) -> bool:
+@dataclass
+class _Literals:
+    statements: Mapping[str, Statement]
+    follows: int = 0
+
+    def value(self, node: Node, path: tuple[str, ...]) -> Any:
+        if isinstance(node, Lit):
+            return node.value
+        if isinstance(node, Ref):
+            return self.named(node.name, path)
+        if isinstance(node, Arr):
+            return [self.value(item, path) for item in node.items]
+        if isinstance(node, Obj):
+            return {key: self.value(value, path) for key, value in node.entries}
+        if isinstance(node, Unary):
+            value = self.value(node.operand, path)
+            return (not truthy(value)) if node.op == "!" else -_num(value)
+        if isinstance(node, Binary):
+            left, right = self.value(node.left, path), self.value(node.right, path)
+            try:
+                return _binary(node.op, left, right)
+            except OverflowError as too_large:
+                raise NotConstant("too large to work out") from too_large
+        if isinstance(node, Ternary):
+            chosen = node.then if truthy(self.value(node.condition, path)) else node.otherwise
+            return self.value(chosen, path)
+        raise NotConstant(type(node).__name__)
+
+    def named(self, name: str, path: tuple[str, ...]) -> Any:
+        statement = self.statements.get(name)
+        self.follows += 1
+        if (
+            statement is None
+            or statement.kind != "value"
+            or name in path
+            or len(path) >= LITERAL_CHAIN
+            or self.follows > MAX_FOLLOWS
+        ):
+            raise NotConstant(name)
+        return self.value(statement.value, (*path, name))
+
+
+def truthy(value: Any) -> bool:
+    """Whether a value counts as true where the language tests one."""
     return value not in (None, False, 0, "") and value == value
 
 
@@ -1069,9 +1113,9 @@ def _num(value: Any) -> float | int:
 
 def _binary(op: str, left: Any, right: Any) -> Any:
     if op == "&&":
-        return right if _truthy(left) else left
+        return right if truthy(left) else left
     if op == "||":
-        return left if _truthy(left) else right
+        return left if truthy(left) else right
     if op == "==":
         return left == right
     if op == "!=":

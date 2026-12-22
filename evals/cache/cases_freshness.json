@@ -44,7 +44,7 @@
     "only": [
       "services/agent/engines/keys.py:_held"
     ],
-    "why": "Engine API keys are held for 300 s and filled with a plain store after a vault read outside the lock; a forget() from a save or a remove that lands during that read is undone, so the old key is used until it expires. A held site: it fails while the plain fill or the missing probe is there."
+    "why": "Engine API keys are held for 300 s after a vault read made outside the lock, so they must fill through the cache's generation: a forget() from a save or a remove that lands during that read then drops the fill, so the old key is not used again. A held site: it fails if the fill turns into a plain store again or its stale-fill probe goes."
   },
   {
     "id": "guard.view-reads-cache-fill",

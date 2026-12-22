@@ -1023,6 +1023,31 @@ month, not in a bot's journal. `GET /agent/api/usage` returns the month. Not
 booked yet: the browser's realtime voice session, which talks to the provider
 directly, and the model Test.
 
+**Each row also keeps its `source`**, who or what started the work: `you` (the
+Agent page and the /trading panel, an engine's safety Test, a summary asked for
+by hand), `routine` (a routine's schedule, check, webhook or order event, and a
+bot's check-backs and watches), `chat_app` (Telegram and WhatsApp) or `bot`
+(another bot handing work on). The turn's entry decides it
+(`blueprints/agent.py` `_usage_source`, `usage_ledger.source_of`), and a turn
+whose origin has no source is booked as not recorded. Work that continues other
+work books `usage_ledger.FOLLOW`: a resumed run takes its first part's source and
+an automatic summary or noticing pass its chat's latest answer's. Rows from
+before the column read as "Not recorded", except safety Tests, which are given
+`you`. The app adds the column and its indexes when it starts
+(`database/agent_usage_db.py` `settle_source_column`), as does
+`upgrade/migrate_agent.py`, so an install updated by a plain `git pull` keeps
+booking its usage.
+
+**The Usage page** (Agent settings, Usage; `GET /agent/api/usage/week?weeks_ago=N`,
+`blueprints/agent_usage.py`, `services/agent/usage_report.py`) shows one IST week,
+Monday to Sunday, up to 52 weeks back, with the month's API spend kept beside
+it: totals, tokens per day stacked by source, billed tokens against tokens on
+your plan per day, and each bot's tokens, API spend and runs. Plan and engine
+tokens are "on your plan", with no per-token cost. The same figures as text are
+the usage report: the `usage_report` tool (offered to every bot, on every
+surface and on engines) gives it to a routine to send to a channel, and
+`/usage` in Telegram or WhatsApp answers with this week's.
+
 **The monthly spend limit** (`monthly_spend_limit_usd`, zero by default, which
 is no limit; `services/agent/spend_cap.py`) is checked before an API-model chat
 turn opens its conversation row, so a refused turn leaves nothing behind. Once
@@ -4156,8 +4181,8 @@ which `services/whatsapp_bot_service.py` does).
   four, then a line saying the rest are in OpenAlgo.
 - **Commands**: `/bots` offers one button per bot (the built-in one first,
   archived ones left out), and the pressed bot gets the next message, in a new
-  chat. `/new` starts a new chat with the same bot, and `/stop` stops the
-  answer running.
+  chat. `/new` starts a new chat with the same bot, `/stop` stops the
+  answer running, and `/usage` answers with this week's usage report.
 - **On and off**: each linked app has its own switch (Agent settings, Chat
   apps, "Answer in Telegram" or "Answer in WhatsApp", on by default; the
   `enabled` column of `ag_channel`, set with `PATCH /channels/<kind>`
@@ -4221,7 +4246,7 @@ yourself") reaches the agent.
   is refused and the call kept; with nothing offered the word goes to the
   bot.
 - **Commands**: `/bots` lists the bots numbered, the built-in one first, and
-  `/bot N` picks one; `/new` and `/stop` work as on Telegram. Any other slash
+  `/bot N` picks one; `/new`, `/stop` and `/usage` work as on Telegram. Any other slash
   command stays with OpenAlgo's WhatsApp bot.
 
 | method | path | purpose |

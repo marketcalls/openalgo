@@ -23,7 +23,7 @@ from events import AlertRaisedEvent, OrderEvent
 from events.order_events import OrderPlacedEvent
 from sqlalchemy.exc import OperationalError
 
-from services.agent import bots, view_reads, views, viz_sink
+from services.agent import bots, data_text, view_reads, views, viz_sink
 from services.agent.frames import Viz
 from services.agent.tools import SURFACE_CHAT, ToolContext, agno_available, snapshot_cards
 from services.agent.tools.market import IST
@@ -1004,6 +1004,17 @@ class TestAnMcxFutureDrawsItsCard:
         (card,) = _cards(drawn)
         assert card.spec["read"] == "depth" and card.spec["args"] == NATURALGAS
         assert card.spec["data"]["depth"]["bids"] == [{"price": 1520, "quantity": 5}]
+
+    def test_a_depth_card_sent_as_text_carries_its_price_totals_and_both_sides(self, broker):
+        context, drawn = _drawing()
+
+        _said(context, "get_depth", NATURALGAS)
+
+        (card,) = _cards(drawn)
+        (text,) = data_text.tables_drawn([card.to_dict()])
+        assert "LTP 1,520.5; total buy quantity 5; total sell quantity 7" in text
+        assert "**Bids**\n\n| Price | Quantity |\n|---|---|\n| 1,520 | 5 |" in text
+        assert "**Asks**\n\n| Price | Quantity |\n|---|---|\n| 1,521 | 7 |" in text
 
     def test_quotes_of_three_commodities_are_one_watchlist_card(self, broker):
         context, drawn = _drawing()

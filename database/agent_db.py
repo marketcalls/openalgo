@@ -205,6 +205,10 @@ AUDIT_PHASES = ("attempt", "result", "decision")
 #: ``AgUsage.kind``: an answer, a summary of a chat's earlier turns, noticing what to
 #: remember from them, or an engine's safety Test.
 USAGE_KINDS = ("turn", "compaction", "memory", "safety_test")
+#: ``AgUsage.source``: who or what started the work: the trader on the Agent page or
+#: the trading panel, a routine (its schedule, check, webhook or order event, and a
+#: bot's check-backs and watches), a chat app, or another bot handing work on.
+USAGE_SOURCES = ("you", "routine", "chat_app", "bot")
 
 ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
 
@@ -1296,6 +1300,8 @@ class AgUsage(Base):
     ``engine``. ``cost_usd`` is None when the turn has no per-token price (a
     plan or an engine sign-in) or its model is missing from the price table.
     ``user_id`` and ``bot_id`` are stamped from the chat as ``ag_audit``'s are.
+    ``source`` is one of :data:`USAGE_SOURCES`; None on a row booked before
+    sources were recorded, which reads as not recorded.
     """
 
     __tablename__ = "ag_usage"
@@ -1319,10 +1325,13 @@ class AgUsage(Base):
 
     user_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     bot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     __table_args__ = (
         Index("ix_ag_usage_ts", "ts"),
         Index("ix_ag_usage_owner_ts", "user_id", "ts"),
+        Index("ix_ag_usage_conversation", "conversation_id"),
+        Index("ix_ag_usage_run", "run_id"),
     )
 
 
@@ -1545,6 +1554,13 @@ def init_db() -> None:
         settle_conversation_id_floor()
     except SQLAlchemyError:
         logger.exception("Agent DB: could not keep the highest conversation id")
+    try:
+        from database.agent_usage_db import settle_source_column
+
+        if settle_source_column(engine):
+            logger.info("Agent DB: the usage ledger now keeps who started the work")
+    except Exception:
+        logger.exception("Agent DB: could not add the usage ledger's source column")
     try:
         from services.agent.mcp.store import seed_connector_rows
 
@@ -8455,7 +8471,10 @@ class UsageTotals:
 
 @dataclass(frozen=True, slots=True)
 class UsageRow:
-    """One answer's or one summary's usage, as :func:`record_usage` books it."""
+    """One answer's or one summary's usage, as :func:`record_usage` books it.
+
+    ``source`` is one of :data:`USAGE_SOURCES`, or None for not recorded.
+    """
 
     kind: str
     billing: str
@@ -8467,6 +8486,7 @@ class UsageRow:
     cached_tokens: int
     reasoning_tokens: int
     cost_usd: float | None
+    source: str | None
 
 
 def record_usage(usage: UsageRow) -> bool:
@@ -8479,11 +8499,16 @@ def record_usage(usage: UsageRow) -> bool:
         logger.warning("Not booking agent usage of unknown kind %r", usage.kind)
         return False
     user_id, bot_id = _owner(usage.conversation_id)
+    source = usage.source
+    if source is not None and source not in USAGE_SOURCES:
+        logger.warning("Booking agent usage of unknown source %r as not recorded", source)
+        source = None
     try:
         db_session.add(
             AgUsage(
                 user_id=user_id,
                 bot_id=bot_id,
+                source=source,
                 kind=usage.kind,
                 billing=usage.billing[:16],
                 model=usage.model[:200] if usage.model else None,
