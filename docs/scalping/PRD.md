@@ -170,7 +170,7 @@ position is ≥1 in profit.
   trailing on/step, highest/lowest, target, **mode**, is_active.
 - **`ScalpingTrackedSymbol`** — (symbol, exchange, product, **mode**) the terminal has traded.
 - **`ScalpingExitRecord`**: what an unfinished stop exit has sent, one row per leg and
-  **mode**; deleted with its SL and ignored after 6 hours.
+  **mode**; deleted with its SL and ignored once its trading session is over.
 
 Both migrate idempotently (added `lowest_price`, `target`, `mode` columns).
 

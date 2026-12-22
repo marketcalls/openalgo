@@ -486,6 +486,16 @@ def test_a_stop_the_trader_sets_again_starts_afresh(desk) -> None:
     assert exchange.left() == 0
 
 
+def test_a_lost_answer_holds_the_exit_back_for_the_whole_session(desk) -> None:
+    """The clock starts at 13:30 IST; commodities trade until late in the evening."""
+    exchange = desk.open(75, ["lost_resting"])
+    desk.breach(2)
+    desk.clock.run(10 * 3600)
+    desk.breach(30)
+    assert len(exchange.asked) == 1
+    assert desk.stop_is_on()
+
+
 def test_the_next_session_starts_afresh(desk) -> None:
     exchange = desk.open(3600, ["fill", "refused", "refused"])
     desk.breach(2)

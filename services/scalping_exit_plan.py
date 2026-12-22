@@ -27,14 +27,15 @@ from __future__ import annotations
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import date, datetime
 from typing import Any
 
+from services.strategy_module.session import IST, session_day
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE
 
-#: How long a record holds a stop back. Longer than an order can stay unnoticed
-#: in a session, and shorter than the gap to the next one, whose order book no
-#: longer lists the earlier orders.
-RECORD_MAX_AGE_SECONDS = 6 * 3600.0
+#: Shortest time a record holds a stop back, for a market that trades through
+#: the end of the session.
+_RECORD_MIN_AGE_SECONDS = 60.0
 
 _COMPLETE = "complete"
 _REJECTED = "rejected"
@@ -90,8 +91,15 @@ class ExitRecord:
 
     @property
     def expired(self) -> bool:
-        """Whether the books alone now say what is open."""
-        return time.time() - self.sent_at > RECORD_MAX_AGE_SECONDS
+        """Whether its trading session is over, and its orders with it.
+
+        The next session's order book no longer lists them, and an order an
+        Indian exchange did not fill is gone by then.
+        """
+        now = time.time()
+        return now - self.sent_at > _RECORD_MIN_AGE_SECONDS and _session(now) != _session(
+            self.sent_at
+        )
 
     def with_result(self, result: ExitResult) -> ExitRecord:
         """This record with another attempt's orders added."""
@@ -229,6 +237,10 @@ def _why(quantity: int, open_quantity: int, working: int, record: ExitRecord) ->
     if working:
         return f"Exit orders for {working} are still open in your order book."
     return "Your position does not show the exit orders that filled yet."
+
+
+def _session(moment: float) -> date:
+    return session_day(datetime.fromtimestamp(moment, IST))
 
 
 def _whole(value: Any) -> int:
