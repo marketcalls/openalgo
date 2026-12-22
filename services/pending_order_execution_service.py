@@ -90,6 +90,26 @@ def _flatten_execution_results(results: Any) -> list[dict[str, Any]]:
     return flattened
 
 
+def _placed_order_ids(response_data: dict[str, Any]) -> list[str]:
+    """Collect every broker order ID placed across single, sliced, or batch replies."""
+    ids: list[str] = []
+
+    def add(value: Any) -> None:
+        if value and str(value) not in ids:
+            ids.append(str(value))
+
+    for value in response_data.get("orderids") or []:
+        add(value)
+    for result in _flatten_execution_results(response_data.get("results")):
+        for value in result.get("orderids") or []:
+            add(value)
+        if result.get("status") in ("success", "partial"):
+            add(result.get("orderid"))
+    if not ids and response_data.get("status") in ("success", "partial"):
+        add(response_data.get("orderid"))
+    return ids
+
+
 def _summarize_order_ids(order_ids: list[str]) -> str:
     """Fit one or more broker order IDs into the Action Center DB column."""
     combined = ",".join(order_ids)
@@ -281,7 +301,27 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
                 return False, {"status": "error", "message": f"Unknown order type: {api_type}"}, 400
 
             # Update pending order with broker response
-            if not success:
+            if not success and status_code == 207 and response_data.get("status") == "partial":
+                order_ids = _placed_order_ids(response_data)
+                if order_ids:
+                    broker_order_id = _summarize_order_ids(order_ids)
+                    update_broker_status(pending_order_id, broker_order_id, "partial")
+                    response_data["broker_order_id"] = broker_order_id
+                    response_data["broker_order_ids"] = order_ids
+                    logger.warning(
+                        f"Order placed in part: pending_order_id={pending_order_id}, "
+                        f"placed={len(order_ids)}"
+                    )
+                else:
+                    update_broker_status(pending_order_id, None, "rejected")
+
+            elif not success and (status_code == 502 or response_data.get("uncertain_quantity")):
+                logger.error(
+                    f"Order has no definite answer: pending_order_id={pending_order_id}; "
+                    "left as not confirmed, check the order book"
+                )
+
+            elif not success:
                 if status_code == 429 and refusals.refused:
                     offered_back = _refused_single_order(pending_order_id, api_type)
                     if offered_back is not None:
@@ -313,11 +353,7 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
 
             elif isinstance(response_data.get("results"), list):
                 leaf_results = _flatten_execution_results(response_data["results"])
-                order_ids = [
-                    str(result["orderid"])
-                    for result in leaf_results
-                    if result.get("status") == "success" and result.get("orderid")
-                ]
+                order_ids = _placed_order_ids(response_data)
 
                 if not order_ids:
                     update_broker_status(pending_order_id, None, "rejected")

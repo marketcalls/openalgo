@@ -1,5 +1,4 @@
 import copy
-import importlib
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -7,6 +6,14 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, BasketCompletedEvent, OrderFailedEvent
+from services.order_slicing_service import (
+    capture_runs,
+    classify_reply,
+    finish_multi,
+    import_broker_module,
+    sliced_run,
+    slicing_row_keys,
+)
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
     REQUIRED_ORDER_FIELDS,
@@ -55,25 +62,6 @@ def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dic
     return error_response
 
 
-def import_broker_module(broker_name: str) -> Any | None:
-    """
-    Dynamically import the broker-specific order API module.
-
-    Args:
-        broker_name: Name of the broker
-
-    Returns:
-        The imported module or None if import fails
-    """
-    try:
-        module_path = f"broker.{broker_name}.api.order_api"
-        broker_module = importlib.import_module(module_path)
-        return broker_module
-    except ImportError as error:
-        logger.error(f"Error importing broker module '{module_path}': {error}")
-        return None
-
-
 def validate_order(order_data: dict[str, Any]) -> tuple[bool, str | None]:
     """
     Validate individual order data
@@ -115,6 +103,52 @@ def validate_order(order_data: dict[str, Any]) -> tuple[bool, str | None]:
     return True, None
 
 
+def _leg_quantity(order_data: dict[str, Any]) -> int:
+    try:
+        return int(float(order_data.get("quantity")))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _has_no_answer(row: dict[str, Any]) -> bool:
+    return bool(row.get("uncertain") or row.get("uncertain_quantity"))
+
+
+def _leg_error(
+    order_data: dict[str, Any],
+    message: str,
+    runs: list,
+    uncertain: bool = False,
+) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "symbol": order_data.get("symbol", "Unknown"),
+        "status": "error",
+        "message": message,
+    }
+    if uncertain:
+        row["uncertain"] = True
+    run = sliced_run(runs)
+    if run is not None and not run.refusal:
+        row.update({k: v for k, v in run.row_keys().items() if k != "message"})
+    ids = [oid for r in runs for oid in r.orderids]
+    if ids:
+        row["orderid"] = ids[0]
+        row["orderids"] = ids
+        if row["status"] == "error":
+            row["status"] = "partial"
+    return row
+
+
+def _not_sent(order_data: dict[str, Any]) -> dict[str, Any]:
+    row = _leg_error(
+        order_data,
+        "Not sent: an earlier order had no definite answer from the broker",
+        [],
+    )
+    row["quantity"] = _leg_quantity(order_data)
+    return row
+
+
 def place_single_order(
     order_data: dict[str, Any],
     broker_module: Any,
@@ -136,51 +170,64 @@ def place_single_order(
         Order result dictionary
     """
     unanswered: list[str] = []
+    runs: list = []
     try:
-        # Place the order
-        with watch_for_unanswered_writes() as unanswered:
+        # Place the order (auto-sliced at the broker leaf seam when above freeze qty)
+        with capture_runs() as runs, watch_for_unanswered_writes() as unanswered:
             res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
 
-        if res.status == 200:
+        kind = classify_reply(res, response_data, order_id)
+        if kind == "placed":
             # No per-order event emission - a summary event is emitted at the end of all orders.
             # exchange/product identify the leg: a basket spans several contracts, so the
             # summary event cannot supply them and subscribers have only this dict to key on.
-            return {
-                "symbol": order_data["symbol"],
+            row: dict[str, Any] = {
+                "symbol": order_data.get("symbol", "Unknown"),
                 "exchange": order_data.get("exchange", ""),
                 "product": order_data.get("product", ""),
                 "status": "success",
                 "orderid": order_id,
             }
+            run = sliced_run(runs)
+            if run is not None:
+                row.update(run.row_keys())
+                if row["status"] != "success":
+                    row["quantity"] = run.quantity
+            return row
         else:
             message = (
                 response_data.get("message", "Failed to place order")
                 if isinstance(response_data, dict)
                 else "Failed to place order"
             )
-            if unanswered:
+            uncertain = bool(unanswered) or any(r.has_uncertain for r in runs) or kind == "uncertain"
+            if uncertain:
                 message = UNANSWERED_ORDER_MESSAGE
-            return {"symbol": order_data["symbol"], "status": "error", "message": message}
+            return _leg_error(order_data, message, runs, uncertain)
 
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under
         # eventlet or the development server.
         logger.warning(f"Basket leg {order_data.get('symbol', 'Unknown')} not sent: {e}")
-        return {
-            "symbol": order_data.get("symbol", "Unknown"),
-            "status": "error",
-            "message": str(e),
-        }
+        uncertain = bool(unanswered) or any(r.has_uncertain for r in runs)
+        return _leg_error(
+            order_data,
+            UNANSWERED_ORDER_MESSAGE if uncertain else str(e),
+            runs,
+            uncertain,
+        )
     except Exception as e:
         logger.exception(f"Error placing order for {order_data.get('symbol', 'Unknown')}: {e}")
-        return {
-            "symbol": order_data.get("symbol", "Unknown"),
-            "status": "error",
-            "message": UNANSWERED_ORDER_MESSAGE
-            if unanswered
+        uncertain = bool(unanswered) or any(r.has_uncertain for r in runs)
+        return _leg_error(
+            order_data,
+            UNANSWERED_ORDER_MESSAGE
+            if uncertain
             else "Failed to place order due to internal error",
-        }
+            runs,
+            uncertain,
+        )
 
 
 def process_basket_order_with_auth(
@@ -268,6 +315,7 @@ def process_basket_order_with_auth(
                         "symbol": order.get("symbol", "Unknown"),
                         "status": "error",
                         "message": error_message,
+                        "quantity": _leg_quantity(order),
                     }
                 )
                 continue
@@ -284,27 +332,31 @@ def process_basket_order_with_auth(
             )
 
             if success:
-                analyze_results.append(
-                    {
-                        "symbol": order.get("symbol", "Unknown"),
-                        "exchange": order.get("exchange", ""),
-                        "product": order.get("product", ""),
-                        "status": "success",
-                        "orderid": response.get("orderid"),
-                        "batch_order": True,
-                        "is_last_order": i == total_orders - 1,
-                    }
-                )
+                row = {
+                    "symbol": order.get("symbol", "Unknown"),
+                    "exchange": order.get("exchange", ""),
+                    "product": order.get("product", ""),
+                    "status": "success",
+                    "orderid": response.get("orderid"),
+                    "batch_order": True,
+                    "is_last_order": i == total_orders - 1,
+                }
+                row.update(slicing_row_keys(response, True))
+                analyze_results.append(row)
             else:
-                analyze_results.append(
-                    {
-                        "symbol": order.get("symbol", "Unknown"),
-                        "status": "error",
-                        "message": response.get("message", "Order placement failed"),
-                    }
-                )
+                row = {
+                    "symbol": order.get("symbol", "Unknown"),
+                    "status": "error",
+                    "message": response.get("message", "Order placement failed"),
+                    "quantity": _leg_quantity(order),
+                }
+                if response.get("sliced") and response.get("orderid"):
+                    row["orderid"] = response["orderid"]
+                row.update(slicing_row_keys(response, False))
+                analyze_results.append(row)
 
         response_data = {"mode": "analyze", "status": "success", "results": analyze_results}
+        ok, response_data, status_code = finish_multi(response_data, analyze_results, "orders")
 
         # Store complete request data without apikey
         analyzer_request = basket_request_data.copy()
@@ -323,7 +375,7 @@ def process_basket_order_with_auth(
             api_key=basket_data.get("apikey", ""),
         ))
 
-        return True, response_data, 200
+        return ok, response_data, status_code
 
     # Live mode - process actual orders
     broker_module = import_broker_module(broker)
@@ -362,6 +414,9 @@ def process_basket_order_with_auth(
 
     for batch_start in range(0, total_orders, BATCH_SIZE):
         if batch_start > 0:
+            if any(_has_no_answer(r) for r in results):
+                results.extend(_not_sent(order) for order in orders_with_auth[batch_start:])
+                break
             time.sleep(1.0)  # Rate limit delay between batches
 
         batch = orders_with_auth[batch_start : batch_start + BATCH_SIZE]
@@ -377,10 +432,13 @@ def process_basket_order_with_auth(
             for future in as_completed(future_to_order):
                 result = future.result()
                 if result:
+                    if result.get("status") != "success" and "unsent_quantity" not in result:
+                        result["quantity"] = _leg_quantity(future_to_order[future])
                     results.append(result)
 
     # Log the basket order results
     response_data = {"status": "success", "results": results}
+    ok, response_data, status_code = finish_multi(response_data, results, "orders")
 
     successful_orders = sum(1 for r in results if r.get("status") == "success")
     bus.publish(BasketCompletedEvent(
@@ -395,7 +453,7 @@ def process_basket_order_with_auth(
         api_key=original_data.get("apikey", ""),
     ))
 
-    return True, response_data, 200
+    return ok, response_data, status_code
 
 
 def place_basket_order(

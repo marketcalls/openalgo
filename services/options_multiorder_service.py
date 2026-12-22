@@ -8,7 +8,6 @@ Supports split orders per leg if splitsize is specified.
 
 import copy
 import math
-import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -23,6 +22,14 @@ from services.option_symbol_service import (
     get_option_symbol,
     parse_underlying_symbol,
 )
+from services.order_slicing_service import (
+    finish_multi,
+    get_order_rate_limit,
+    is_uncertain_code,
+    slicing_row_keys,
+    split_leg_outcome,
+    split_limits,
+)
 from services.place_order_service import place_order
 from services.quotes_service import get_quotes
 from utils.broker_backpressure import BrokerBusyError
@@ -33,17 +40,6 @@ logger = get_logger(__name__)
 
 # Maximum number of split orders per leg
 MAX_SPLIT_ORDERS_PER_LEG = 100
-
-
-# Get rate limit from environment (default: 10 per second)
-def get_order_rate_limit():
-    """Parse ORDER_RATE_LIMIT and return delay in seconds between orders"""
-    rate_limit_str = os.getenv("ORDER_RATE_LIMIT", "10 per second")
-    try:
-        rate = int(rate_limit_str.split()[0])
-        return 1.0 / rate if rate > 0 else 0.1
-    except (ValueError, IndexError):
-        return 0.1  # Default 100ms delay
 
 
 def get_underlying_ltp(
@@ -200,6 +196,8 @@ def place_single_split_order_for_leg(
                 "quantity": int(order_data["quantity"]),
                 "status": "error",
                 "message": order_response.get("message", "Failed to place order"),
+                "status_code": status_code,
+                **({"uncertain": True} if is_uncertain_code(status_code) else {}),
             }
     except Exception as e:
         logger.exception(f"Error placing split order {order_num} for leg: {e}")
@@ -343,6 +341,24 @@ def resolve_leg_symbol(
     )
 
 
+def _held_leg(orig_idx: int, leg: dict[str, Any], held_by: int) -> dict[str, Any]:
+    return {
+        "leg": orig_idx + 1,
+        "offset": leg.get("offset"),
+        "option_type": str(leg.get("option_type", "")).upper(),
+        "action": str(leg.get("action", "")).upper(),
+        "status": "error",
+        "message": f"Not sent: leg {held_by} has no definite answer from the broker",
+    }
+
+
+def _quantity_of(order_data: dict[str, Any]) -> int:
+    try:
+        return int(float(order_data.get("quantity")))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def resolve_and_place_leg(
     leg_data: dict[str, Any],
     common_data: dict[str, Any],
@@ -400,6 +416,22 @@ def resolve_and_place_leg(
 
         # Step 2: Handle split orders if splitsize > 0
         if splitsize > 0:
+            splitsize, splitsize_requested, split_refusal = split_limits(
+                resolved_symbol, str(resolved_exchange).upper(), total_quantity, splitsize
+            )
+            if split_refusal:
+                return {
+                    "leg": leg_index + 1,
+                    "symbol": resolved_symbol,
+                    "exchange": resolved_exchange,
+                    "offset": leg_data.get("offset"),
+                    "strike": leg_data.get("strike"),
+                    "option_type": leg_data.get("option_type", "").upper(),
+                    "action": leg_data.get("action", "").upper(),
+                    "status": "error",
+                    "message": split_refusal,
+                }
+
             # Validate split parameters
             num_full_orders = total_quantity // splitsize
             remaining_qty = total_quantity % splitsize
@@ -445,33 +477,33 @@ def resolve_and_place_leg(
             # Look up pre-fetched quote for this resolved option symbol
             prefetched = (leg_quote_cache or {}).get((resolved_symbol, resolved_exchange))
 
-            # Place full-size orders
-            for i in range(num_full_orders):
+            chunks = [splitsize] * num_full_orders + ([remaining_qty] if remaining_qty > 0 else [])
+            for i, chunk in enumerate(chunks):
+                first_uncertain = next(
+                    (r["order_num"] for r in split_results if r.get("uncertain")), None
+                )
+                if first_uncertain is not None:
+                    split_results.append(
+                        {
+                            "order_num": i + 1,
+                            "quantity": chunk,
+                            "status": "error",
+                            "message": f"Not sent: chunk {first_uncertain} has no definite answer from the broker",
+                        }
+                    )
+                    continue
                 if i > 0:
                     time.sleep(order_delay)  # Rate limit delay between orders
                 order_data = copy.deepcopy(base_order_data)
-                order_data["quantity"] = splitsize
-                result = place_single_split_order_for_leg(
-                    order_data, api_key, i + 1, total_split_orders, auth_token, broker,
-                    prefetched_quote=prefetched,
+                order_data["quantity"] = chunk
+                split_results.append(
+                    place_single_split_order_for_leg(
+                        order_data, api_key, i + 1, total_split_orders, auth_token, broker,
+                        prefetched_quote=prefetched,
+                    )
                 )
-                split_results.append(result)
 
-            # Place remaining quantity order if any
-            if remaining_qty > 0:
-                if num_full_orders > 0:
-                    time.sleep(order_delay)  # Rate limit delay
-                order_data = copy.deepcopy(base_order_data)
-                order_data["quantity"] = remaining_qty
-                result = place_single_split_order_for_leg(
-                    order_data, api_key, total_split_orders, total_split_orders, auth_token, broker,
-                    prefetched_quote=prefetched,
-                )
-                split_results.append(result)
-
-            # Determine overall status
-            successful_orders = sum(1 for r in split_results if r.get("status") == "success")
-            overall_status = "success" if successful_orders > 0 else "error"
+            overall_status, leg_extras = split_leg_outcome(split_results)
 
             return {
                 "leg": leg_index + 1,
@@ -488,8 +520,10 @@ def resolve_and_place_leg(
                 "status": overall_status,
                 "total_quantity": total_quantity,
                 "split_size": splitsize,
+                **({"split_size_requested": splitsize_requested} if splitsize_requested else {}),
                 "split_results": split_results,
                 "mode": "analyze" if get_analyze_mode() else "live",
+                **leg_extras,
             }
 
         # Step 2 (non-split): Construct regular order data - include underlying_ltp for execution reference
@@ -538,13 +572,14 @@ def resolve_and_place_leg(
                 "orderid": order_response.get("orderid"),
                 "mode": order_response.get("mode", "live"),
             }
+            result.update(slicing_row_keys(order_response, True))
 
             # Note: Toast notification is emitted once at the end of multiorder processing
             # to avoid multiple toast messages for each leg
 
             return result
         else:
-            return {
+            failed = {
                 "leg": leg_index + 1,
                 "symbol": resolved_symbol,
                 "exchange": resolved_exchange,
@@ -555,6 +590,13 @@ def resolve_and_place_leg(
                 "status": "error",
                 "message": order_response.get("message", "Order placement failed"),
             }
+            if order_response.get("sliced") and order_response.get("orderid"):
+                failed["orderid"] = order_response["orderid"]
+            failed.update(slicing_row_keys(order_response, False))
+            if is_uncertain_code(status_code) and "uncertain_quantity" not in failed:
+                failed["uncertain"] = True
+                failed["quantity"] = _quantity_of(order_data)
+            return failed
 
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
@@ -664,8 +706,13 @@ def process_multiorder_with_auth(
             logger.debug(f"Multiquotes pre-fetch failed for multiorder, falling back to per-leg fetch: {e}")
 
     # Process all legs sequentially (avoids ThreadPoolExecutor + eventlet hang)
+    held_by = None
+
     # Process BUY legs first
     for i, (orig_idx, leg) in enumerate(buy_legs):
+        if held_by is not None:
+            results.append(_held_leg(orig_idx, leg, held_by))
+            continue
         if order_delay and i > 0:
             time.sleep(order_delay)
         result = resolve_and_place_leg(
@@ -674,9 +721,14 @@ def process_multiorder_with_auth(
         )
         if result:
             results.append(result)
+            if result.get("uncertain") or result.get("uncertain_quantity"):
+                held_by = result.get("leg", orig_idx + 1)
 
     # Then process SELL legs
     for i, (orig_idx, leg) in enumerate(sell_legs):
+        if held_by is not None:
+            results.append(_held_leg(orig_idx, leg, held_by))
+            continue
         if order_delay and (i > 0 or buy_legs):
             time.sleep(order_delay)
         result = resolve_and_place_leg(
@@ -685,9 +737,18 @@ def process_multiorder_with_auth(
         )
         if result:
             results.append(result)
+            if result.get("uncertain") or result.get("uncertain_quantity"):
+                held_by = result.get("leg", orig_idx + 1)
 
     # Sort results by leg number
     results.sort(key=lambda x: x.get("leg", 0))
+
+    for row in results:
+        if row.get("status") != "success" and "quantity" not in row and "unsent_quantity" not in row:
+            try:
+                row["quantity"] = int(legs[row["leg"] - 1].get("quantity", 0))
+            except (KeyError, IndexError, TypeError, ValueError):
+                pass
 
     # Count successful and failed legs
     successful_legs = sum(1 for r in results if r.get("status") == "success")
@@ -705,6 +766,8 @@ def process_multiorder_with_auth(
     # Add mode if in analyze mode
     if get_analyze_mode():
         response_data["mode"] = "analyze"
+
+    ok, response_data, status_code = finish_multi(response_data, results, "legs")
 
     # Prepare request data for logging (without apikey)
     request_log = original_data.copy()
@@ -727,7 +790,7 @@ def process_multiorder_with_auth(
         api_key=api_key or "",
     ))
 
-    return True, response_data, 200
+    return ok, response_data, status_code
 
 
 def place_options_multiorder(

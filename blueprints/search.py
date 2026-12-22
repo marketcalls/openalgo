@@ -126,7 +126,7 @@ def _fno_to_api_dict(r: dict) -> dict:
         "lotsize": r.get("lotsize"),
         "contract_value": r.get("contract_value"),
         "instrumenttype": r["instrumenttype"],
-        "freeze_qty": r.get("freeze_qty", 1),
+        "freeze_qty": r.get("freeze_qty", 0),
     }
 
 

@@ -565,17 +565,19 @@ def close_position():
         if not auth_token or not broker_name:
             return jsonify({"status": "error", "message": "Authentication error"}), 401
 
-        # Dynamically import broker-specific modules for API
-        api_funcs = dynamic_import(
-            broker_name, "api.order_api", ["place_smartorder_api", "get_open_position"]
+        # Import via the slicing loader so positions above freeze qty slice cleanly
+        from services.order_slicing_service import (
+            capture_runs,
+            combined_close_reply,
+            import_broker_module,
         )
 
-        if not api_funcs:
+        broker_module = import_broker_module(broker_name)
+        place_smartorder_api = getattr(broker_module, "place_smartorder_api", None)
+
+        if broker_module is None or place_smartorder_api is None:
             logger.error(f"Error loading broker-specific modules for {broker_name}")
             return jsonify({"status": "error", "message": "Error loading broker modules"}), 500
-
-        # Get the functions we need
-        place_smartorder_api = api_funcs["place_smartorder_api"]
 
         # Prepare order data for direct broker API call
         order_data = {
@@ -593,7 +595,13 @@ def close_position():
         }
 
         # Call the broker API directly
-        res, response, orderid = place_smartorder_api(order_data, auth_token)
+        with capture_runs() as runs:
+            res, response, orderid = place_smartorder_api(order_data, auth_token)
+
+        sliced_close = combined_close_reply(runs, sliced_only=True)
+        if sliced_close is not None:
+            _, partial_body, partial_code = sliced_close
+            return jsonify(partial_body), partial_code
 
         # Format the response based on presence of orderid and broker's response
         if orderid:
@@ -1083,6 +1091,15 @@ def approve_pending_order_route(order_id):
                     or response_data.get("trigger_id"),
                 }
             )
+        elif status_code == 207 and response_data.get("status") == "partial":
+            return jsonify(
+                {
+                    "status": "warning",
+                    "message": "Order approved and placed in part. Check the order book.",
+                    "error": response_data.get("message"),
+                    "broker_order_id": response_data.get("broker_order_id"),
+                }
+            ), status_code
         else:
             return jsonify(
                 {
@@ -1186,6 +1203,7 @@ def approve_all_pending_orders():
     approved_count = 0
     executed_count = 0
     failed_executions = []
+    partial_executions = []
     # Orders another screen approved, rejected or sent first. Not failures:
     # nothing was sent for them by this request, which is what must happen.
     already_handled = []
@@ -1207,6 +1225,14 @@ def approve_all_pending_orders():
 
         if exec_success:
             executed_count += 1
+        elif status_code == 207 and response_data.get("status") == "partial":
+            partial_executions.append(
+                {
+                    "order_id": order.id,
+                    "message": response_data.get("message"),
+                    "broker_order_ids": response_data.get("broker_order_ids", []),
+                }
+            )
         elif gthread and status_code == ALREADY_SUBMITTING_STATUS:
             already_handled.append(order.id)
         else:
@@ -1225,6 +1251,13 @@ def approve_all_pending_orders():
         message = (
             "These orders were already approved or rejected from another screen, so "
             "none were sent again. Check the Action Center."
+        )
+        status = "warning"
+    elif partial_executions:
+        message = (
+            f"Approved {approved_count} orders. {executed_count} executed in full, "
+            f"{len(partial_executions)} placed in part (check the order book), "
+            f"{len(failed_executions)} failed"
         )
         status = "warning"
     elif approved_count == executed_count:
@@ -1254,6 +1287,8 @@ def approve_all_pending_orders():
         "executed_count": executed_count,
         "failed_executions": failed_executions,
     }
+    if partial_executions:
+        result["partial_executions"] = partial_executions
     if gthread:
         result["already_handled"] = already_handled
     return jsonify(result), 200

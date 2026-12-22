@@ -10,7 +10,6 @@ Supports both live trading and sandbox (analyze) mode, just like place_order_ser
 """
 
 import copy
-import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -18,6 +17,13 @@ from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, OptionsOrderCompletedEvent
 from services.option_symbol_service import get_option_symbol
+from services.order_slicing_service import (
+    carry_slicing_keys,
+    finish_multi,
+    get_order_rate_limit,
+    is_uncertain_code,
+    split_limits,
+)
 from services.place_order_service import place_order
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
@@ -28,17 +34,6 @@ logger = get_logger(__name__)
 
 # Maximum number of split orders allowed
 MAX_SPLIT_ORDERS = 100
-
-
-# Get rate limit from environment (default: 10 per second)
-def get_order_rate_limit():
-    """Parse ORDER_RATE_LIMIT and return delay in seconds between orders"""
-    rate_limit_str = os.getenv("ORDER_RATE_LIMIT", "10 per second")
-    try:
-        rate = int(rate_limit_str.split()[0])
-        return 1.0 / rate if rate > 0 else 0.1
-    except (ValueError, IndexError):
-        return 0.1  # Default 100ms delay
 
 
 def place_single_split_order(
@@ -87,6 +82,8 @@ def place_single_split_order(
                 "quantity": int(order_data["quantity"]),
                 "status": "error",
                 "message": order_response.get("message", "Failed to place order"),
+                "status_code": status_code,
+                **({"uncertain": True} if is_uncertain_code(status_code) else {}),
             }
     except Exception as e:
         logger.exception(f"Error placing split order {order_num}: {e}")
@@ -231,6 +228,12 @@ def place_options_order(
 
         # Step 2: Handle split orders if splitsize > 0
         if splitsize > 0:
+            splitsize, splitsize_requested, split_refusal = split_limits(
+                resolved_symbol, str(resolved_exchange).upper(), total_quantity, splitsize
+            )
+            if split_refusal:
+                return False, {"status": "error", "message": split_refusal}, 400
+
             # Validate split parameters
             num_full_orders = total_quantity // splitsize
             remaining_qty = total_quantity % splitsize
@@ -269,28 +272,29 @@ def place_options_order(
             # Process split orders sequentially with rate limiting
             results = []
             order_delay = get_order_rate_limit()
+            chunks = [splitsize] * num_full_orders + ([remaining_qty] if remaining_qty > 0 else [])
 
-            # Place full-size orders
-            for i in range(num_full_orders):
+            for i, chunk in enumerate(chunks):
+                first_uncertain = next((r["order_num"] for r in results if r.get("uncertain")), None)
+                if first_uncertain is not None:
+                    results.append(
+                        {
+                            "order_num": i + 1,
+                            "quantity": chunk,
+                            "status": "error",
+                            "message": f"Not sent: chunk {first_uncertain} has no definite answer from the broker",
+                        }
+                    )
+                    continue
                 if i > 0:
                     time.sleep(order_delay)  # Rate limit delay between orders
                 order_data = copy.deepcopy(base_order_data)
-                order_data["quantity"] = splitsize
-                result = place_single_split_order(
-                    order_data, api_key, i + 1, total_orders, auth_token, broker
+                order_data["quantity"] = chunk
+                results.append(
+                    place_single_split_order(
+                        order_data, api_key, i + 1, total_orders, auth_token, broker
+                    )
                 )
-                results.append(result)
-
-            # Place remaining quantity order if any
-            if remaining_qty > 0:
-                if num_full_orders > 0:
-                    time.sleep(order_delay)  # Rate limit delay
-                order_data = copy.deepcopy(base_order_data)
-                order_data["quantity"] = remaining_qty
-                result = place_single_split_order(
-                    order_data, api_key, total_orders, total_orders, auth_token, broker
-                )
-                results.append(result)
 
             # Build split order response
             response_data = {
@@ -303,8 +307,10 @@ def place_options_order(
                 "option_type": option_type.upper(),
                 "total_quantity": total_quantity,
                 "split_size": splitsize,
+                **({"split_size_requested": splitsize_requested} if splitsize_requested else {}),
                 "results": results,
             }
+            ok, response_data, status_code = finish_multi(response_data, results, "orders")
 
             # Add mode if in analyze mode
             mode = "analyze" if get_analyze_mode() else "live"
@@ -338,7 +344,7 @@ def place_options_order(
             logger.info(
                 f"Split options order completed: {successful_orders}/{len(results)} successful"
             )
-            return True, response_data, 200
+            return ok, response_data, status_code
 
         # Step 2 (non-split): Construct regular order data with the resolved symbol
         # Include underlying_ltp for execution reference
@@ -379,6 +385,8 @@ def place_options_order(
             # Add mode if present (analyze or live)
             if "mode" in order_response:
                 enhanced_response["mode"] = order_response["mode"]
+
+            carry_slicing_keys(enhanced_response, order_response)
 
             logger.info(f"Options order placed successfully: {enhanced_response.get('orderid')}")
             return True, enhanced_response, status_code

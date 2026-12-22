@@ -74,6 +74,8 @@ def watch_for_unanswered_writes():
         yield lost
     finally:
         _watch.lost = previous
+        if previous is not None:
+            previous.extend(lost)
 
 
 #: Phrases brokers put in the body when they refuse a token, matched in lower

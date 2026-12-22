@@ -1108,16 +1108,16 @@ class PositionManager:
 
             if success:
                 logger.info(f"Position close order placed: {symbol} {action} {quantity}")
-                return (
-                    True,
-                    {
-                        "status": "success",
-                        "message": f"Position close order placed for {symbol}",
-                        "orderid": response.get("orderid"),
-                        "mode": "analyze",
-                    },
-                    200,
-                )
+                from services.order_slicing_service import carry_slicing_keys
+
+                closed = {
+                    "status": "success",
+                    "message": f"Position close order placed for {symbol}",
+                    "orderid": response.get("orderid"),
+                    "mode": "analyze",
+                }
+                carry_slicing_keys(closed, response)
+                return True, closed, 200
             else:
                 return False, response, status_code
 

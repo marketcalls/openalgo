@@ -26,6 +26,7 @@ from services.expiry_service import get_expiry_dates
 from services.history_service import get_history
 from services.option_chain_service import get_option_chain
 from services.option_symbol_service import no_underlying_future_message, resolve_underlying_quote
+from services.order_slicing_service import finish_multi, is_uncertain_code
 from utils.latency_monitor import track_latency
 from utils.logging import get_logger
 from utils.session import check_session_validity
@@ -70,8 +71,8 @@ def _allowed_products(exchange: str) -> set[str]:
     return DERIVATIVE_PRODUCTS if _is_derivative(exchange) else EQUITY_PRODUCTS
 
 
-# Safety rails (server-side; the UI also enforces the lot cap).
-MAX_LOTS = 20  # max lots per manual click (matches the UI selector)
+# Safety rail (server-side). Entries above the freeze limit auto-slice in
+# place_order (services/order_slicing_service.py), so there is no artificial lot cap.
 MAX_ORDER_QUANTITY = 100_000  # absolute sanity ceiling to block fat-finger/abuse
 
 # Supported index underlyings for v1, mapped to their index (quote) exchange and
@@ -402,6 +403,8 @@ def _mcx_cds_option_chain(underlying, exchange, expiry_ddmmmyy, strike_count, ap
             }
         )
 
+    from database.qty_freeze_db import get_freeze_qty
+
     return (
         True,
         {
@@ -412,6 +415,7 @@ def _mcx_cds_option_chain(underlying, exchange, expiry_ddmmmyy, strike_count, ap
             "underlying_exchange": exchange,
             "expiry_date": expiry_ddmmmyy,
             "atm_strike": atm,
+            "freeze_qty": get_freeze_qty(underlying, exchange),
             "chain": chain,
             "fo_exchange": exchange,
         },
@@ -581,10 +585,8 @@ def _resolve_session_auth():
 def _validate_quantity(symbol: str, exchange: str, quantity: int) -> str | None:
     """Validate order quantity against the symbol's lot size server-side.
 
-    Enforces the lot cap (MAX_LOTS) regardless of whether the client supplied
-    `lots`, requires the quantity to be a whole number of lots, and rejects
-    quantities above the exchange freeze limit. Returns an error string, or None
-    if the quantity is valid.
+    Requires the quantity to be a whole number of lots. Quantities above the
+    exchange freeze limit are sliced automatically by place_order.
     """
     from database.symbol import SymToken
     from database.symbol import db_session as symbol_session
@@ -600,18 +602,6 @@ def _validate_quantity(symbol: str, exchange: str, quantity: int) -> str | None:
     lotsize = rec.lotsize
     if quantity % lotsize != 0:
         return f"quantity must be a whole number of lots (lot size {lotsize})"
-    if quantity > MAX_LOTS * lotsize:
-        return f"quantity exceeds the {MAX_LOTS}-lot cap"
-
-    # Exchange single-order freeze limit (best-effort; don't block on lookup error).
-    try:
-        from database.qty_freeze_db import get_freeze_qty_for_option
-
-        freeze = get_freeze_qty_for_option(symbol, exchange)
-        if freeze and freeze > 0 and quantity > freeze:
-            return f"quantity exceeds the exchange freeze limit ({freeze})"
-    except Exception as e:
-        logger.warning(f"Scalping freeze-qty lookup failed for {symbol}: {e}")
 
     return None
 
@@ -651,16 +641,14 @@ def order():
         return jsonify({"status": "error", "message": "quantity exceeds the safety limit"}), 400
 
     if _is_derivative(exchange):
-        # Derivatives trade in lots: enforce the lot cap + lot-size multiple + freeze.
+        # Derivatives trade in lots: enforce the lot-size multiple. Size auto-slices in place_order.
         if lots is not None:
             try:
                 lots = int(lots)
             except (TypeError, ValueError):
                 return jsonify({"status": "error", "message": "lots must be an integer"}), 400
-            if lots < 1 or lots > MAX_LOTS:
-                return jsonify(
-                    {"status": "error", "message": f"lots must be between 1 and {MAX_LOTS}"}
-                ), 400
+            if lots < 1:
+                return jsonify({"status": "error", "message": "lots must be at least 1"}), 400
         qty_err = _validate_quantity(symbol, exchange, quantity)
         if qty_err:
             return jsonify({"status": "error", "message": qty_err}), 400
@@ -704,7 +692,12 @@ def order():
     )
     # Record this instrument in the scalping list so Close-All / the position book
     # stay scoped to the scalping strategy (broker positions carry no strategy tag).
-    if success:
+    # Track partial (207) and uncertain (5xx) entries too because a position may be open.
+    if (
+        success
+        or is_uncertain_code(status_code)
+        or (status_code == 207 and response.get("status") == "partial")
+    ):
         from database.scalping_db import track_symbol
 
         track_symbol(symbol, exchange, product, mode=_current_mode())
@@ -714,12 +707,9 @@ def order():
 def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, broker, api_key):
     """Freeze-safe, whole-lot risk-reducing exit. Returns (success, response, code).
 
-    Bypasses the entry lot cap (a stop-loss / close must flatten any size), requires
-    whole-lot quantities for derivatives, and splits into freeze-sized whole-lot
-    chunks so no single order exceeds the exchange freeze limit. Used by both
-    close_leg (single) and close_all (per scalping position).
+    Requires whole-lot quantities for derivatives and routes through place_order,
+    which auto-slices any exit above the exchange freeze limit.
     """
-    split_chunk = 0  # max whole-lot quantity per order (0 => no chunking)
     if _is_derivative(exchange):
         from database.symbol import SymToken
         from database.symbol import db_session as symbol_session
@@ -738,36 +728,6 @@ def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, brok
                 {"status": "error", "message": f"quantity must be a whole number of lots ({lotsize})"},
                 400,
             )
-
-        # Whole-lot freeze cap: floor(freeze / lotsize) * lotsize (NIFTY 1800/65 =>
-        # 27 lots = 1755). Unknown freeze (non-NFO default / cache empty) falls back
-        # to a conservative MAX_LOTS-lot chunk so exits never exceed the real freeze.
-        freeze = 0
-        try:
-            from database.qty_freeze_db import get_freeze_qty_for_option
-
-            raw_freeze = get_freeze_qty_for_option(symbol, exchange) or 0
-            freeze = (raw_freeze // lotsize) * lotsize if raw_freeze else 0
-        except Exception as e:
-            logger.warning(f"Scalping exit freeze lookup failed for {symbol}: {e}")
-        split_chunk = freeze if freeze > 0 else MAX_LOTS * lotsize
-
-    if split_chunk and quantity > split_chunk:
-        from services.split_order_service import split_order
-
-        split_data = {
-            "strategy": SCALPING_STRATEGY,
-            "symbol": symbol,
-            "exchange": exchange,
-            "action": action,
-            "quantity": quantity,
-            "splitsize": split_chunk,
-            "pricetype": "MARKET",
-            "product": product,
-        }
-        return split_order(
-            split_data=split_data, api_key=api_key, auth_token=auth_token, broker=broker
-        )
 
     from services.place_order_service import place_order
 
@@ -869,23 +829,31 @@ def close_all():
         if netqty == 0:
             continue  # flat — nothing to close (kept in the list for realized P&L)
         exit_action = "SELL" if netqty > 0 else "BUY"
-        ok2, resp2, _c = _reducing_exit(
+        ok2, resp2, code2 = _reducing_exit(
             t["symbol"], t["exchange"], t["product"], exit_action, abs(netqty),
             auth_token, broker, api_key,
         )
-        results.append(
-            {
-                "symbol": t["symbol"],
-                "status": "success" if ok2 else "error",
-                "message": resp2.get("message") if isinstance(resp2, dict) else None,
-            }
-        )
+        row = {
+            "symbol": t["symbol"],
+            "status": "success" if ok2 else "error",
+            "message": resp2.get("message") if isinstance(resp2, dict) else None,
+        }
+        if not ok2:
+            row["exchange"] = t["exchange"]
+            row["quantity"] = abs(netqty)
+            if isinstance(resp2, dict):
+                row["status"] = "partial" if resp2.get("status") == "partial" else "error"
+                for key in ("orderids", "unsent_quantity", "uncertain_quantity"):
+                    if key in resp2:
+                        row[key] = resp2[key]
+                row["uncertain"] = bool(resp2.get("uncertain_quantity")) or is_uncertain_code(code2)
+        results.append(row)
         if ok2:
             closed += 1
 
-    return jsonify(
-        {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results}
-    )
+    body = {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results}
+    _ok, body, code = finish_multi(body, results, "positions")
+    return jsonify(body), code
 
 
 @scalping_bp.route("/scalping/api/cancel_all", methods=["POST"])
