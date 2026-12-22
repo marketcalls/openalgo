@@ -54,12 +54,12 @@ class DhanDepth200WebSocket(DhanWebSocket):
         # Set once a full book has been delivered
         self.data_received = False
 
-    def _build_url(self):
+    def _build_url(self) -> None:
         """Build the WebSocket URL. Not logged: it carries the access token."""
         params = {"token": self.access_token, "clientId": self.client_id, "authType": "2"}
         self.ws_url = f"{self.URL}?{urlencode(params)}"
 
-    def _resubscribe_all(self):
+    def _resubscribe_all(self) -> None:
         """Subscribe this connection's instrument. Runs on every socket open.
 
         The 200-level request is flat, without the InstrumentCount and
@@ -73,7 +73,7 @@ class DhanDepth200WebSocket(DhanWebSocket):
         except Exception as e:
             self.logger.error(f"Error subscribing to 200-level depth: {e}", exc_info=True)
 
-    def _parse_binary_message(self, data: bytes):
+    def _parse_binary_message(self, data: bytes) -> None:
         """Parse the packets stacked in one frame and deliver the book once."""
         offset = 0
         updated = False
@@ -111,10 +111,10 @@ class DhanDepth200WebSocket(DhanWebSocket):
             if self.on_data:
                 self.on_data(self, {"buy": self.book["buy"], "sell": self.book["sell"]})
 
-    def _handle_disconnect_packet(self, payload: bytes):
+    def _handle_disconnect_packet(self, payload: bytes) -> None:
         """Stop on a disconnect a reconnect cannot cure; otherwise let it reconnect."""
         code = struct.unpack_from("<H", payload)[0] if len(payload) >= 2 else None
-        reason = self.FATAL_DISCONNECT_CODES.get(code)
+        reason = None if code is None else self.FATAL_DISCONNECT_CODES.get(code)
         self.logger.warning(
             f"Dhan closed the 200-level depth feed: code {code} ({reason or 'will reconnect'})"
         )

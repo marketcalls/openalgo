@@ -13,6 +13,7 @@ from openalgo import api
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
 )
+logger = logging.getLogger("depth_200_example")
 
 # Initialize feed client with explicit parameters
 client = api(
@@ -29,9 +30,8 @@ instruments_list = [
 ]
 
 
-def on_data_received(data):
-    print("Market Depth Update:")
-    print(data)
+def on_data_received(data: dict) -> None:
+    logger.info("Market depth update: %s", data)
 
 
 # Connect and subscribe
@@ -39,17 +39,13 @@ client.connect()
 client.subscribe_depth(instruments_list, on_data_received=on_data_received)
 
 # Wait a bit for WebSocket to connect and start receiving data
-print("\nWaiting for 200-level depth WebSocket to connect and receive data...")
+logger.info("Waiting for 200-level depth WebSocket to connect and receive data...")
 time.sleep(3)
 
 # Poll Market Depth data a few times
 for i in range(15):
-    print(f"\nPoll {i + 1}:")
     depth = client.get_depth()
-    if depth:
-        print(depth)
-    else:
-        print("No depth data yet...")
+    logger.info("Poll %d: %s", i + 1, depth or "no depth data yet")
     time.sleep(1)
 
 # Cleanup

@@ -34,9 +34,13 @@ def disconnect(code: int) -> bytes:
     return struct.pack("<HBBIIH", 14, 50, 1, SEC_ID, 0, code)
 
 
+class RecordingClient(DhanDepth200WebSocket):
+    books: list[dict]
+
+
 @pytest.fixture
 def client():
-    c = DhanDepth200WebSocket("client", "token", INSTRUMENT)
+    c = RecordingClient("client", "token", INSTRUMENT)
     c.ws = MagicMock()
     c.books = []
     c.on_data = lambda ws, book: c.books.append(book)
@@ -105,13 +109,22 @@ def adapter(monkeypatch):
     return make_adapter()
 
 
+class RecordingAdapter(mod.DhanWebSocketAdapter):
+    published: list[tuple[str, dict]]
+
+    def _start_batch_timer(self):
+        pass
+
+    def publish_market_data(self, topic, data):
+        self.published.append((topic, data))
+
+
 def make_adapter():
-    a = mod.DhanWebSocketAdapter.__new__(mod.DhanWebSocketAdapter)
+    a = RecordingAdapter.__new__(RecordingAdapter)
     a.logger = MagicMock()
     a.lock = threading.Lock()
     a.client_id, a.user_id = "client", None
     a.batch_timer, a.batch_delay = None, 60
-    a._start_batch_timer = lambda: None
     for name in (
         "subscriptions",
         "subscriptions_5depth",
@@ -128,7 +141,6 @@ def make_adapter():
     a.ws_client_5depth = MagicMock(access_token="token")
     a.ws_client_20depth = MagicMock()
     a.published = []
-    a.publish_market_data = lambda topic, data: a.published.append((topic, data))
     return a
 
 
@@ -266,11 +278,12 @@ def test_subscribe_during_idle_close_reconnects(adapter):
 )
 def test_level_in_the_symbol(adapter, monkeypatch, suffix, exchange, level):
     asked = []
-    monkeypatch.setattr(
-        mod.SymbolMapper,
-        "get_token_from_symbol",
-        lambda s, e: asked.append(s) or {"token": str(SEC_ID), "brexchange": e},
-    )
+
+    def look_up(looked_up, on_exchange):
+        asked.append(looked_up)
+        return {"token": str(SEC_ID), "brexchange": on_exchange}
+
+    monkeypatch.setattr(mod.SymbolMapper, "get_token_from_symbol", look_up)
     name = f"HDFCBANK:{suffix}"
     assert adapter.subscribe(name, exchange, 3)["actual_depth"] == level
     assert adapter.unsubscribe(name, exchange, 3)["status"] == "success"

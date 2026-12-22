@@ -87,7 +87,7 @@ class DhanWebSocket:
         self.user_id = user_id
 
         # WebSocket connection
-        self.ws = None
+        self.ws: Any = None
         self.ws_thread = None
         self.running = False
         self.connected = False
@@ -97,7 +97,7 @@ class DhanWebSocket:
         # Callbacks
         self.on_open = None
         self.on_message = None
-        self.on_data = None
+        self.on_data: Callable[[Any, Any], None] | None = None
         self.on_error = None
         self.on_close = None
 
@@ -107,7 +107,7 @@ class DhanWebSocket:
 
         # Fatal error tracking (non-recoverable errors like expired subscription)
         self._fatal_error = False
-        self._fatal_error_message = None
+        self._fatal_error_message: str | None = None
 
         # Health monitoring (issue #1372). last_message_time is stamped on
         # every inbound frame; the watchdog thread closes the socket if no
