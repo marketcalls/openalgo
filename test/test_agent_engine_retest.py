@@ -300,11 +300,11 @@ def test_a_signed_out_engine_is_not_tested(client, engines, ready):
 
 def test_an_engine_switched_off_or_never_tested_is_not_tested(engines):
     confine()
+    agent_engines_db.set_enabled(KIND, False)
     update(engines.home)
     assert retest.check() is None
 
     agent_engines_db.mark_untested(KIND)
-    agent_engines_db.set_enabled(KIND, True)
     assert retest.check() is None
     assert turn_dumps(engines.home) == []
 
