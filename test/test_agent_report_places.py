@@ -47,7 +47,7 @@ def saved(send_to: list[str], stored: dict[str, Any] | None = None) -> dict[str,
         values = {
             "name": "Desk",
             "task": "Check my positions",
-            "schedule": {"kind": "daily", "time": "09:20"},
+            "schedule": {"kind": "daily", "at": "09:20"},
             "options": {"send_to": send_to},
         }
         made: dict[str, Any] = routines.checked(values, creating=True, user_id=USER)["options"]

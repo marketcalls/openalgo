@@ -84,15 +84,16 @@ DISCONNECTED = (
 DIRECT = "direct"
 WEBHOOK = "webhook"
 CHOOSE_AGAIN = (
-    "Pair it again in Agent settings, Chat apps, or turn {label} off and on again in "
-    "Also send to, to use its alert channel."
+    "Pair it again in Agent settings, Chat apps. To use its alert channel instead, turn "
+    "{label} off in Also send to, save, then turn it on again."
 )
 NOT_PAIRED = (
     f"Your direct message with the {{label}} bot is not paired, so nothing was sent. {CHOOSE_AGAIN}"
 )
 NOT_CHOSEN = (
     "It is not on record whether this goes to your {label} direct message or to its alert "
-    "channel, so nothing was sent. Turn {label} off and on again in Also send to."
+    "channel, so nothing was sent. Turn {label} off in Also send to, save, then turn it on "
+    "again."
 )
 PAIRING_UNREAD = (
     "OpenAlgo could not read whether your {label} direct message is paired, so nothing was sent."

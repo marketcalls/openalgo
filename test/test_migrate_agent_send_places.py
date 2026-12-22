@@ -3,7 +3,6 @@ always went to, the direct message for a trader paired there, and nothing where 
 
 from __future__ import annotations
 
-import json
 import os
 import sqlite3
 import subprocess
@@ -11,6 +10,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy.engine import Engine
@@ -42,7 +42,7 @@ def add_routine(engine: Engine, user: str, options: Any, undo: Any = None) -> in
             name="Desk",
             task="Check",
             trigger="schedule",
-            schedule={"kind": "daily", "time": "09:20"},
+            schedule={"kind": "daily", "at": "09:20"},
             options=options,
             undo=undo,
         )
@@ -137,7 +137,7 @@ def test_it_runs_as_a_script_on_a_database_without_the_agent_s_tables(tmp_path: 
 
     result = subprocess.run(
         [sys.executable, str(ROOT / "upgrade" / "migrate_agent_send_places.py")],
-        cwd=ROOT / "upgrade",
+        cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,
@@ -149,9 +149,13 @@ def test_it_runs_as_a_script_on_a_database_without_the_agent_s_tables(tmp_path: 
     assert "Nothing to change" in result.stdout
 
 
-def test_it_is_registered_after_the_tables_it_reads() -> None:
-    from migrate_all import MIGRATIONS
+def test_migrate_all_runs_it_after_the_tables_it_reads_and_requires_it() -> None:
+    sys.path.insert(0, str(ROOT))
+    with patch.object(sys, "platform", "test"):
+        from upgrade import migrate_all
 
-    names = [script for script, _label in MIGRATIONS]
-    assert names.index("migrate_agent_send_places.py") > names.index("migrate_agent_needs_you.py")
-    assert json.dumps(names).count("migrate_agent_send_places.py") == 1
+    names = [script for script, _label in migrate_all.MIGRATIONS]
+    assert names.count("migrate_agent_send_places.py") == 1
+    for earlier in ("migrate_agent.py", "migrate_agent_needs_you.py"):
+        assert names.index("migrate_agent_send_places.py") > names.index(earlier)
+    assert "migrate_agent_send_places.py" in migrate_all.REQUIRED_MIGRATIONS

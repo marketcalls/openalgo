@@ -312,6 +312,7 @@ class TestCommands:
             "content": chat_app_commands.SWITCHED.format(bot="Options desk"),
             "components": [],
             "allowed_mentions": {"parse": []},
+            "flags": discord_chat.SUPPRESS_EMBEDS,
         }
         link = agent_db.channel_link("discord", TRADER, DM)
         assert link is not None and link["bot_id"] == desk["id"]
@@ -488,7 +489,7 @@ class TestApprovals:
         assert (told.method, told.body["content"], told.body["flags"]) == (
             "POST",
             chat_app_commands.NOT_YOURS,
-            discord_chat.EPHEMERAL,
+            discord_chat.EPHEMERAL | discord_chat.SUPPRESS_EMBEDS,
         )
         assert answered == []
         assert channel_approvals.is_held(approve.removeprefix(chat_app_commands.APPROVE_PREFIX))

@@ -547,7 +547,9 @@ class TestUnattendedTurn:
         stored(chat, options={"send_to": ["telegram"]})
         headings: list[str] = []
 
-        def deliver_answer(_id: int, _user: str, _to: Any, heading: str, _answer: str) -> None:
+        def deliver_answer(
+            _id: int, _user: str, _to: Any, heading: str, _answer: str, *, places: Any
+        ) -> None:
             headings.append(heading)
 
         def stream_run(*_args: Any, **_kwargs: Any) -> Iterator[str]:

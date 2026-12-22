@@ -35,6 +35,8 @@ from services.agent import (
 )
 from services.agent.chat_app_socket import SocketConnection
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 store = route_tests.store
 published = route_tests.published
 apps = route_tests.apps

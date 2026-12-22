@@ -4338,7 +4338,7 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   webhook posts where others may read, so a report for the direct message is
   never sent to it: when the pairing is gone or cannot be read the report is
   refused with the reason, and so is one with no place recorded. Turning the
-  app off and on again in "Also send to" chooses afresh.
+  app off in "Also send to", saving, then turning it on again chooses afresh.
   `upgrade/migrate_agent_send_places.py` records `webhook` for what was saved
   before, which only had webhooks. A paired app is a place its own
   trader may choose in "Also send to" without any webhook

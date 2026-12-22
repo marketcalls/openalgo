@@ -134,12 +134,19 @@ def apply(engine: Engine, *, dry_run: bool = False) -> dict[str, int]:
     """Record every missing place in one transaction: how many rows of each table changed."""
     from database.agent_db import AgCheckBack, AgRoutine, AgWatch
 
-    tables = set(inspect(engine).get_table_names())
+    schema = inspect(engine)
+    tables = set(schema.get_table_names())
+
+    def has(table: str, column: str) -> bool:
+        return table in tables and any(
+            found["name"] == column for found in schema.get_columns(table)
+        )
+
     changed: dict[str, int] = {}
     with Session(engine) as session:
         places = Places(session, tables)
         for model in (AgRoutine, AgCheckBack, AgWatch):
-            if model.__tablename__ not in tables:
+            if not has(model.__tablename__, "options"):
                 continue
             for row_id, user_id, options in session.query(
                 model.id, model.user_id, model.options
@@ -150,7 +157,7 @@ def apply(engine: Engine, *, dry_run: bool = False) -> dict[str, int]:
                         {"options": found}, synchronize_session=False
                     )
                     changed[model.__tablename__] = changed.get(model.__tablename__, 0) + 1
-        if "ag_routine" in tables:
+        if has("ag_routine", "undo"):
             for row_id, user_id, undo in session.query(
                 AgRoutine.id, AgRoutine.user_id, AgRoutine.undo
             ).all():

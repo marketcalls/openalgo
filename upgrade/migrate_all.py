@@ -138,6 +138,8 @@ REQUIRED_MIGRATIONS = frozenset(
         "migrate_agent_commands.py",
         # Without its columns every read of a bot or a chat fails.
         "migrate_agent_approval_levels.py",
+        # Without it every report to a Slack or Discord alert channel is refused.
+        "migrate_agent_send_places.py",
         # Not migrate_chart_sync.py: the app creates its tables at startup, and
         # a feature traders without a device never use must not stop an
         # upgrade or a Docker start when its script fails.

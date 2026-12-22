@@ -3,6 +3,7 @@ the call it approves, and no message makes the platform fetch a link."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +11,7 @@ import pytest
 import test_agent_chat_app_routes as route_tests
 import test_agent_discord_chat as discord_tests
 import test_agent_slack_chat as slack_tests
-from chat_app_fakes import Platform
+from chat_app_fakes import Call, Platform
 
 from services.agent import (
     card_text,
@@ -43,6 +44,15 @@ def inside(content: str) -> str:
     held = content[len(FENCE) + 1 : -len(FENCE) - 1]
     assert FENCE not in held
     return held
+
+
+def sent_body(call: Call) -> dict[str, Any]:
+    """What a Discord message or edit says, also when it carries a file."""
+    if isinstance(call.body, dict):
+        return call.body
+    payload = call.body.split(b'name="payload_json"', 1)[1].split(b"\r\n\r\n", 1)[1]
+    found: dict[str, Any] = json.loads(payload.split(b"\r\n", 1)[0])
+    return found
 
 
 def slack_shown(platform: Platform) -> list[dict[str, Any]]:
@@ -206,7 +216,7 @@ class TestLinksAreNotFetched:
         ):
             discord_chat.on_interaction(interaction, discord_tests.CONFIG)
 
-        sent = [discord_tests.sent_body(call) for call in discord_platform.calls]
+        sent = [sent_body(call) for call in discord_platform.calls]
         assert len(sent) == 6
         assert all(body["flags"] & discord_chat.SUPPRESS_EMBEDS for body in sent)
         assert all(body["allowed_mentions"] == {"parse": []} for body in sent)
