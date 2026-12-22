@@ -198,6 +198,69 @@ def test_unsubscribe_all_closes_connections(adapter):
     assert not adapter.subscriptions_200depth and not adapter._clients_200depth
 
 
+def idle_client():
+    return MagicMock(access_token="token", connected=False, running=False, _fatal_error=False)
+
+
+@pytest.mark.parametrize(
+    "mode,depth,opened", [(1, 5, 5), (2, 5, 5), (3, 5, 5), (3, 20, 20), (3, 200, 200)]
+)
+def test_only_the_endpoint_needed_is_opened(adapter, mode, depth, opened):
+    adapter.ws_client_5depth, adapter.ws_client_20depth = idle_client(), idle_client()
+    adapter.connect()
+    assert not adapter.ws_client_5depth.connect.called
+
+    adapter.subscribe("HDFCBANK", "NSE", mode, depth)
+    assert adapter.ws_client_5depth.connect.called is (opened == 5)
+    assert adapter.ws_client_20depth.connect.called is (opened == 20)
+    assert len(adapter._clients_200depth) == (opened == 200)
+
+
+def test_blocked_endpoint_is_not_retried_by_each_subscribe(adapter):
+    adapter.ws_client_5depth = idle_client()
+    adapter.ws_client_5depth._fatal_error = True
+    adapter.subscribe("HDFCBANK", "NSE", 1)
+    assert not adapter.ws_client_5depth.connect.called
+
+
+def test_fallback_to_5_opens_the_5_level_endpoint(adapter):
+    adapter.ws_client_5depth = idle_client()
+    adapter.subscribe("HDFCBANK", "NSE", 3, 20)
+    adapter._perform_fallback_to_5depth("HDFCBANK_NSE_3_20")
+    assert adapter.ws_client_5depth.connect.called
+    assert list(adapter.subscriptions_5depth) == ["HDFCBANK_NSE_3_5"]
+
+
+def test_idle_connection_is_closed_and_a_used_one_kept(adapter):
+    adapter.running = True
+    for name in ("ws_client_5depth", "ws_client_20depth"):
+        setattr(adapter, name, MagicMock(connected=True, idle_since=None))
+    adapter.subscribe("HDFCBANK", "NSE", 3, 20)
+
+    adapter._close_idle_connections()
+    assert not adapter.ws_client_5depth.disconnect.called  # only just idle
+
+    adapter.ws_client_5depth.idle_since -= 31
+    adapter._close_idle_connections()
+    assert adapter.ws_client_5depth.disconnect.called
+    assert not adapter.ws_client_20depth.disconnect.called
+
+
+def test_subscribe_during_idle_close_reconnects(adapter):
+    adapter.running = True
+    client = adapter.ws_client_5depth = idle_client()
+    adapter.ws_client_20depth = idle_client()
+    client.connected, client.running, client.idle_since = True, True, time.time() - 31
+
+    def close():
+        adapter.subscribe("HDFCBANK", "NSE", 1)  # still looks connected here
+        client.connected = client.running = False
+
+    client.disconnect.side_effect = close
+    adapter._close_idle_connections()
+    assert client.connect.called
+
+
 def test_unsubscribe_code_for_20_level():
     assert mod.DhanWebSocket.REQUEST_CODES["UNSUBSCRIBE_20_DEPTH"] == 25
 

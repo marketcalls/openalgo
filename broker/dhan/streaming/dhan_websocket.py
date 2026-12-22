@@ -43,8 +43,8 @@ class DhanWebSocket:
     # dead (issue #1924).
     #
     # UNSUBSCRIBE_20_DEPTH is 25 in Dhan's annexure and on its 20-level depth
-    # page (read 2026-12-22; the annexure used to say 24). It has not been
-    # confirmed on the wire.
+    # page. Verified on the live feed 2026-12-22: 25 stops the packets, while
+    # the 24 used before left them running.
     REQUEST_CODES = {
         "SUBSCRIBE_TICKER": 15,
         "UNSUBSCRIBE_TICKER": 16,
@@ -92,6 +92,7 @@ class DhanWebSocket:
         self.running = False
         self.connected = False
         self._was_connected = False  # tracks if connection was ever established
+        self.idle_since: float | None = None  # set by the adapter while nothing is subscribed
 
         # Callbacks
         self.on_open = None

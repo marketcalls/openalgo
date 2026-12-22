@@ -15,7 +15,12 @@ fix, live in [docs/releases](releases/).
   one symbol per connection, so up to 3 symbols can have 200 levels at once.
 - A symbol past the third gets 20 levels, and so does one whose 200-level feed
   is refused or sends nothing for 30 seconds. Other exchanges stay at 5.
-- The 20-level unsubscribe request now uses code 25, as Dhan documents it.
+- `/websocket/test/200` shows the 200-level book.
+- Dhan's 5, 20 and 200-level feeds are separate endpoints, and each is now
+  connected only when a subscription needs it and closed when nothing uses
+  it. The 5-level one used to be opened every time.
+- The 20-level unsubscribe request now uses code 25. The old code, 24, left the
+  feed running.
 
 ### Approval levels for every tool
 

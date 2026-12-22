@@ -35,6 +35,11 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
     # to 20-level depth
     DEPTH_200_FIRST_DATA_TIMEOUT = 30
 
+    # Seconds the 5-level or 20-level connection is kept with no subscription.
+    # Long enough that switching symbols or pages does not reconnect each time,
+    # which Dhan answers with HTTP 429.
+    IDLE_CONNECTION_TIMEOUT = 30
+
     # Open 200-level connections across all adapters: Dhan's connection limit
     # is per user, and the connection pool can hold several adapters.
     _clients_200depth: set = set()
@@ -168,17 +173,55 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self.start_fallback_monitor()
 
     def connect(self) -> None:
-        """Establish connections to Dhan WebSocket endpoints"""
+        """Make the adapter ready. No socket is opened here.
+
+        Dhan has one endpoint per depth level (5, 20 and 200) and a limit on
+        connections, so each is connected by the first subscription needing it.
+        """
         if not self.ws_client_5depth:
             self.logger.error("WebSocket clients not initialized. Call initialize() first.")
             return
 
-        # Connect only the 5-depth endpoint (always needed)
-        self.logger.debug("Connecting to Dhan 5-depth WebSocket...")
-        self.ws_client_5depth.connect()
+    @staticmethod
+    def _ensure_connected(client) -> None:
+        """Connect a client's endpoint if it is not already up or coming up.
 
-        # 20-depth WebSocket is connected lazily on first 20-depth subscription
-        # to avoid wasting Dhan's 5-connection-per-user limit
+        A client stopped by a fatal error (blocked, no data plan) stays down,
+        so a run of subscribes cannot hammer an endpoint that refused us.
+        """
+        if not client or client.connected or client.running or client._fatal_error:
+            return
+        # The token may have rolled over since the client was built
+        client._refresh_access_token()
+        client.connect()
+
+    def _close_idle_connections(self) -> None:
+        """Close the 5-level and 20-level connections nothing has used for a while.
+
+        A 200-level connection closes with its symbol, so it is never idle.
+        """
+        now = time.time()
+        for client, subscriptions in (
+            (self.ws_client_5depth, self.subscriptions_5depth),
+            (self.ws_client_20depth, self.subscriptions_20depth),
+        ):
+            if not client or not client.connected:
+                continue
+            with self.lock:
+                if subscriptions:
+                    client.idle_since = None
+                    continue
+            if client.idle_since is None:
+                client.idle_since = now
+            elif now - client.idle_since >= self.IDLE_CONNECTION_TIMEOUT:
+                client.idle_since = None
+                self.logger.info("Closing an idle Dhan market data connection")
+                client.disconnect()
+                # A subscribe that arrived during the close saw it as still up
+                with self.lock:
+                    needed = bool(subscriptions)
+                if needed and self.running:
+                    self._ensure_connected(client)
 
     def _start_batch_timer(self):
         """Start a timer to coalesce queued subscriptions into a single grouped flush."""
@@ -444,16 +487,7 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 # Reset data received timestamp
                 self.depth_20_data_received[correlation_id] = time.time()
 
-            # Lazy-connect the 20-depth WebSocket on first demand
-            if (
-                self.ws_client_20depth
-                and not self.ws_client_20depth.connected
-                and not self.ws_client_20depth.running
-            ):
-                self.logger.info(
-                    "Lazy-connecting Dhan 20-depth WebSocket (first 20-depth subscription)"
-                )
-                self.ws_client_20depth.connect()
+            self._ensure_connected(self.ws_client_20depth)
 
             # Queue for batch flush only when connection is up.
             # If not connected, _on_open_20depth resubscribes from subscriptions_20depth,
@@ -492,6 +526,8 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     "depth_level": actual_depth,
                     "instrument": instrument,
                 }
+
+            self._ensure_connected(self.ws_client_5depth)
 
             # Queue for batch flush only when connection is up.
             # If not connected, _on_open_5depth resubscribes from subscriptions_5depth,
@@ -938,7 +974,6 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     return False
                 client = DhanDepth200WebSocket(
                     client_id=self.client_id,
-                    # Refreshed by the 5-level client whenever it reconnects
                     access_token=self.ws_client_5depth.access_token,
                     instrument=instrument,
                     user_id=self.user_id,
@@ -955,7 +990,7 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
             }
             # Started under the lock (it only spawns a thread): the fallback
             # monitor takes a client that is not running for a dead one.
-            client.connect()
+            self._ensure_connected(client)
 
         self.logger.info(f"Connecting Dhan 200-level depth for {symbol}.{exchange}")
         return True
@@ -1170,6 +1205,7 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     self._perform_fallback_to_5depth(correlation_id)
 
                 self._check_200depth_fallbacks()
+                self._close_idle_connections()
 
                 # Sleep for 5 seconds before next check
                 time.sleep(5)
@@ -1229,7 +1265,9 @@ class DhanWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     self.subscriptions[correlation_id_5depth]["is_20_depth"] = False
                     del self.subscriptions[correlation_id]
 
-            # Subscribe to 5-depth if connected
+            # Subscribe to 5-depth. If the endpoint is not up yet, _on_open_5depth
+            # subscribes it from subscriptions_5depth.
+            self._ensure_connected(self.ws_client_5depth)
             if self.ws_client_5depth and self.ws_client_5depth.connected:
                 try:
                     self.ws_client_5depth.subscribe([subscription["instrument"]], "FULL")
