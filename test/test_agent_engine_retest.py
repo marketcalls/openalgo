@@ -522,9 +522,7 @@ def test_a_manual_test_after_an_automatic_one_is_the_last_one_shown(client, engi
     assert row["last_test"]["result"] == "pass" and row["last_test"]["automatic"] is False
 
 
-def test_the_last_test_names_the_version_it_ran_on_once_the_program_changed(
-    client, engines, ready
-):
+def test_the_last_test_names_the_version_it_ran_on_once_the_program_changed(client, engines, ready):
     update(engines.home)
     assert retest.check() == KIND
     finished()

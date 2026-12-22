@@ -572,7 +572,9 @@ def _run(due: _Due, started_by: confinement.StartedBy) -> confinement.SafetyTest
             started_by=started_by,
         )
     except engine_chat.EngineRefusal as exc:
-        logger.info(f"The safety test OpenAlgo started for {spec.title} was refused: {exc.sentence}")
+        logger.info(
+            f"The safety test OpenAlgo started for {spec.title} was refused: {exc.sentence}"
+        )
         _note_refused(spec.kind, due.fingerprint)
         return None
     with _lock:
@@ -630,7 +632,9 @@ def _tell(due: _Due, result: confinement.SafetyTestResult, unfinished: str) -> N
         return
     if result.result == confinement.FAIL:
         subject = f"{named} is switched off for chats"
-        text = failed_sentence(named, result.reason or result.message, first=due.request is not None)
+        text = failed_sentence(
+            named, result.reason or result.message, first=due.request is not None
+        )
     else:
         subject, text = f"{named} needs its safety test", unfinished
     inbox.engine_notice(due.owner, spec.kind, subject, text, ENGINES_PAGE)

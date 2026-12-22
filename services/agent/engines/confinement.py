@@ -99,7 +99,6 @@ MAX_NAMED = 8
 REFRESH_WAIT_S = 60.0
 
 
-
 class StartedBy(StrEnum):
     """What started a safety Test."""
 

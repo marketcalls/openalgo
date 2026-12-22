@@ -13,7 +13,6 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
-from typing import TypeVar
 
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -25,8 +24,6 @@ logger = get_logger(__name__)
 
 _REQUEST = "engine_test_request:"
 _LAST = "engine_test_last:"
-
-_Row = TypeVar("_Row")
 
 
 @dataclass(frozen=True)
@@ -69,7 +66,9 @@ def _dump(value: AutomaticTest | LastTest) -> str:
     return json.dumps(asdict(value), sort_keys=True)
 
 
-def _load(make: Callable[..., _Row], key: str, text: str | None) -> _Row | None:
+def _load[Row: (AutomaticTest, LastTest)](
+    make: Callable[..., Row], key: str, text: str | None
+) -> Row | None:
     if not text:
         return None
     try:
