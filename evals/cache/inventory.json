@@ -1602,6 +1602,11 @@
    "why": "Claims on paused runs being resumed."
   },
   {
+   "id": "services/agent/chat_app_service.py:_disconnects",
+   "role": "state",
+   "why": "A mark for each chat app's latest Disconnect, one entry per app, so a Connect that began before it saves nothing."
+  },
+  {
    "id": "services/agent/discord_chat.py:_shared_client",
    "role": "registry",
    "why": "One shared HTTP client."
