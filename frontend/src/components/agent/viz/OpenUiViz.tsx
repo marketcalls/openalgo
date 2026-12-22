@@ -109,9 +109,7 @@ export class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
 
   render() {
     if (!this.state.failed) return this.props.children
-    return (
-      <output className="block text-xs text-muted-foreground">{VIEW_FAILED}</output>
-    )
+    return <output className="block text-xs text-muted-foreground">{VIEW_FAILED}</output>
   }
 }
 
@@ -156,20 +154,17 @@ function useKeptState(conversationId: number | null, view: string, writing: bool
     []
   )
 
-  const keep = useCallback(
-    (state: Record<string, unknown>) => {
-      const kept = keptState(state)
-      if (Object.keys(kept).length === 0) return
-      if (Object.keys(kept).length > MAX_KEPT_PICKS) {
-        setProblem(`A view keeps at most ${MAX_KEPT_PICKS} picked values; these were not kept.`)
-        return
-      }
-      pending.current = kept
-      if (timer.current) clearTimeout(timer.current)
-      timer.current = setTimeout(() => flushRef.current(), SAVE_DELAY_MS)
-    },
-    []
-  )
+  const keep = useCallback((state: Record<string, unknown>) => {
+    const kept = keptState(state)
+    if (Object.keys(kept).length === 0) return
+    if (Object.keys(kept).length > MAX_KEPT_PICKS) {
+      setProblem(`A view keeps at most ${MAX_KEPT_PICKS} picked values; these were not kept.`)
+      return
+    }
+    pending.current = kept
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => flushRef.current(), SAVE_DELAY_MS)
+  }, [])
   return { keep, problem }
 }
 
@@ -196,7 +191,9 @@ function requiredOf(library: Library): Required {
   return new Map(
     Object.entries(componentParameters(library)).map(([name, parameters]) => [
       name,
-      new Set(parameters.filter((parameter) => parameter.required).map((parameter) => parameter.name)),
+      new Set(
+        parameters.filter((parameter) => parameter.required).map((parameter) => parameter.name)
+      ),
     ])
   )
 }
@@ -334,8 +331,10 @@ export const OpenUiViz = memo(function OpenUiViz({
   const failedToRender = useRef({ markup, failed: false })
   const onError = useCallback(
     (errors: OpenUIError[]) => {
-      if (failedToRender.current.markup !== markup) failedToRender.current = { markup, failed: false }
-      if (errors.some((error) => error.code === 'render-error')) failedToRender.current.failed = true
+      if (failedToRender.current.markup !== markup)
+        failedToRender.current = { markup, failed: false }
+      if (errors.some((error) => error.code === 'render-error'))
+        failedToRender.current.failed = true
       sources.setUndrawn(failedToRender.current.failed || leftUndrawn(errors, drawnWith.required))
     },
     [markup, sources, drawnWith]

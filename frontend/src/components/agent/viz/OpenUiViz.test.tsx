@@ -17,8 +17,8 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import {
-  library as dashboardLibrary,
   ThemeProvider as DashboardThemeProvider,
+  library as dashboardLibrary,
 } from '@openuidev/dashboard-library'
 import { Renderer } from '@openuidev/react-lang'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -439,7 +439,8 @@ function reads(tool: string): unknown[] {
 
 function answer(by: Record<string, (args: Record<string, unknown>) => unknown>) {
   client.post.mockImplementation(
-    async (_url: string, body: { tool: string; args: Record<string, unknown> }) => {
+    async (_url: string, body?: { tool: string; args: Record<string, unknown> }) => {
+      if (!body) return { data: {} }
       const reply = by[body.tool]
       if (!reply) throw new Error(`no answer for ${body.tool}`)
       const data = reply(body.args)
@@ -1413,9 +1414,15 @@ describe('a view that fails to draw', () => {
   })
 
   it.each([
-    ['an argument past the last one', 'root = Col([t, b])\nt = Text("Gold.")\nb = Badge("Open", "success", "check", "extra")'],
+    [
+      'an argument past the last one',
+      'root = Col([t, b])\nt = Text("Gold.")\nb = Badge("Open", "success", "check", "extra")',
+    ],
     ['a program with no root line, drawn from its first view', 'main = Col([Text("Gold.")])'],
-    ['an optional argument it drops', 'root = Col([t, c])\nt = Text("Gold.")\nc = Chart("bar", [{k: "a", v: 1}], "k", ["v"], null, "yes")'],
+    [
+      'an optional argument it drops',
+      'root = Col([t, c])\nt = Text("Gold.")\nc = Chart("bar", [{k: "a", v: 1}], "k", ["v"], null, "yes")',
+    ],
   ])('adds no note for %s, which still draws', async (_case, markup) => {
     const { container } = render(<OpenUiViz markup={markup} />)
 
@@ -1460,7 +1467,10 @@ describe('a view rooted at Dashboard', () => {
   it('is drawn by the dashboard library: the same parts the reference draws for Donut, Leaderboard, Kpis and Table', async () => {
     const reference = render(
       <DashboardThemeProvider mode="light">
-        <Renderer response={DASHBOARD.split('\nsrc = ')[0].replace(', src])', '])')} library={dashboardLibrary} />
+        <Renderer
+          response={DASHBOARD.split('\nsrc = ')[0].replace(', src])', '])')}
+          library={dashboardLibrary}
+        />
       </DashboardThemeProvider>
     )
     const expected = dashboardClasses(reference.container)

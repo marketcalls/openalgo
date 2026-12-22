@@ -25,8 +25,8 @@ import {
   buildAgentUiPrompt,
   buildDashboardUiPrompt,
   buildViewCore,
-  generationDashboardLibrary,
   foldToAscii,
+  generationDashboardLibrary,
   generationLibrary,
   renderAgentUiComponentsFile,
   renderAgentUiCoreFile,
@@ -136,7 +136,8 @@ describe('the guide', () => {
     expect(listed).toContain('- positions: {positions: []}')
     expect(listed).toContain('- history: {candles: []}')
     expect(listed).toContain('- funds: {}')
-    for (const line of listed) expect(line.split(': ').slice(1).join(': ')).not.toMatch(/:\s*(-?\d|"|')/)
+    for (const line of listed)
+      expect(line.split(': ').slice(1).join(': ')).not.toMatch(/:\s*(-?\d|"|')/)
     expect(guide).not.toContain('Query defaults are always empty')
     expect(guide).toContain('Never type a price')
   })

@@ -9,9 +9,9 @@
  */
 
 import {
-  additionalRules as dashboardRules,
-  componentGroups as dashboardGroups,
   dashboardComponents,
+  componentGroups as dashboardGroups,
+  additionalRules as dashboardRules,
 } from '@openuidev/dashboard-library'
 import {
   type ComponentGroup,
@@ -46,7 +46,9 @@ export const DASHBOARD_WEB_GROUP: ComponentGroup = {
 
 type ChildrenSchema = z.ZodObject<{ children: z.ZodArray<z.ZodUnion<z.ZodType[]>> }>
 
-function dashboardWithSources(base: DefinedComponent, sources: DefinedComponent): DefinedComponent {
+type AnyComponent = DefinedComponent<any>
+
+function dashboardWithSources(base: AnyComponent, sources: AnyComponent): AnyComponent {
   const parts = (base.props as unknown as ChildrenSchema).shape.children.element.options
   return defineComponent({
     name: base.name,
@@ -87,10 +89,16 @@ const DASHBOARD_RULE_REWRITES: ReadonlyArray<[RegExp, string]> = [
   ],
   [
     /^Without a data tool, write realistic, professional data into the program, and use only/,
-    "Figures no read here brings (from a page you opened this turn, the operator, or your own working) are written into the program; for them, use only",
+    'Figures no read here brings (from a page you opened this turn, the operator, or your own working) are written into the program; for them, use only',
   ],
-  [/DateRangeFilter and MultiSelectFilter need a data tool/, 'DateRangeFilter and MultiSelectFilter need a Query'],
-  [/^With a data tool, load every number with Query\./, 'Load every figure a read here brings with Query.'],
+  [
+    /DateRangeFilter and MultiSelectFilter need a data tool/,
+    'DateRangeFilter and MultiSelectFilter need a Query',
+  ],
+  [
+    /^With a data tool, load every number with Query\./,
+    'Load every figure a read here brings with Query.',
+  ],
   [/ and no made-up numbers/, ' and no figures'],
 ]
 
@@ -98,7 +106,8 @@ const DASHBOARD_RULE_REWRITES: ReadonlyArray<[RegExp, string]> = [
 export function dashboardLibraryRules(): string[] {
   return dashboardRules.map((rule) => {
     let text = rule
-    for (const [pattern, replacement] of DASHBOARD_RULE_REWRITES) text = text.replace(pattern, replacement)
+    for (const [pattern, replacement] of DASHBOARD_RULE_REWRITES)
+      text = text.replace(pattern, replacement)
     return text
   })
 }
@@ -180,6 +189,7 @@ export function buildDashboardUiGuide(library: Library, registry: ViewRegistry):
     additionalRules: [...dashboardLibraryRules(), ...DASHBOARD_UI_RULES],
   })
   let guide = rewrittenGuide(generated, registry, [DASHBOARD_DATA_SECTION])
-  for (const [pattern, replacement] of DASHBOARD_REWRITES) guide = guide.replace(pattern, replacement)
+  for (const [pattern, replacement] of DASHBOARD_REWRITES)
+    guide = guide.replace(pattern, replacement)
   return guide
 }
