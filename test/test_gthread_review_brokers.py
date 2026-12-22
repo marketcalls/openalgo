@@ -222,11 +222,17 @@ def test_nubra_refused_multiquote_goes_straight_to_rest(gthread, monkeypatch):
     assert elapsed < ceiling * 3, elapsed
 
 
-def test_nubra_index_quote_without_feed_is_zeros(gthread, monkeypatch):
+def test_nubra_index_quote_without_feed_or_rest_price_is_zeros(gthread, monkeypatch):
     import broker.nubra.api.data as nubra
 
+    asked = []
+    monkeypatch.setattr(nubra, "get_br_symbol", lambda symbol, exchange: symbol)
+    monkeypatch.setattr(
+        nubra, "get_api_response", lambda endpoint, *a, **k: asked.append(endpoint) or {}
+    )
     data = nubra.BrokerData("tok")
     quote = data._get_quotes_rest_only("NIFTY", "NSE_INDEX")
+    assert asked == ["/optionchains/NIFTY/price?exchange=NSE"]
     assert quote["ltp"] == 0 and set(quote) >= {"bid", "ask", "ltp", "volume", "oi"}
 
 
