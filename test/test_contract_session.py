@@ -352,7 +352,7 @@ class _Column:
 def test_the_expiry_sweep_settles_only_the_index_contracts_at_1535(
     calendar, master, at_1535_on_month_end, monkeypatch
 ):
-    import sandbox.fund_manager
+    from sandbox import expiry_settlement
 
     rows = [
         SimpleNamespace(symbol=symbol, exchange=exchange, quantity=75, user_id="trader")
@@ -370,8 +370,7 @@ def test_the_expiry_sweep_settles_only_the_index_contracts_at_1535(
         return False
 
     monkeypatch.setattr(position_manager, "SandboxPositions", positions)
-    monkeypatch.setattr(position_manager, "claim_position_for_settlement", claim)
-    monkeypatch.setattr(sandbox.fund_manager, "FundManager", lambda user_id: None)
+    monkeypatch.setattr(expiry_settlement, "claim_position_for_settlement", claim)
 
     position_manager.cleanup_expired_contracts()
 

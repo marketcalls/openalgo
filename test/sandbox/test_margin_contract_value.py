@@ -89,7 +89,7 @@ def test_btc_option_margin_scaled_by_contract_value(mock_sym, _lev):
         "BTC12JUL2663800PE", "CRYPTO", "NRML", 4, 123.4, action="BUY"
     )
 
-    expected = Decimal("4") * Decimal("123.4") * Decimal("0.001")  # 0.4936
+    expected = Decimal("0.49")  # 4 x 123.4 x 0.001 is 0.4936, blocked to two places
     assert margin == expected, f"expected {expected}, got {margin} ({msg})"
     # Guard against the pre-fix behaviour (raw, unscaled premium * qty).
     assert margin != Decimal("4") * Decimal("123.4"), "margin was not scaled by contract_value"
@@ -106,7 +106,7 @@ def test_eth_option_margin_scaled_by_contract_value(mock_sym, _lev):
         "ETH12JUL261810PE", "CRYPTO", "NRML", 2, 7.7, action="BUY"
     )
 
-    expected = Decimal("2") * Decimal("7.7") * Decimal("0.01")  # 0.154
+    expected = Decimal("0.15")  # 2 x 7.7 x 0.01 is 0.154, blocked to two places
     assert margin == expected, f"expected {expected}, got {margin} ({msg})"
 
 
