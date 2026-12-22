@@ -61,10 +61,18 @@ for (const { what, chunks, budget, kb } of parts) {
   if (kb > budget) problems.push(`The ${what} is ${kb} KB gzipped, over ${budget} KB.`)
 }
 const STATIC_IMPORT = /(?:\bfrom|\bimport)\s*["']\.\/([^"']+)["']/g
-for (const { name, source } of runtime) {
-  const imported = [...source.toString('utf8').matchAll(STATIC_IMPORT)].map((found) => found[1])
-  const pulled = dashboard.find((chunk) => imported.includes(chunk.name))
-  if (pulled) problems.push(`${name} loads the dashboard library (${pulled.name}) with every view.`)
+const importsOf = new Map(
+  sources.map(({ name, source }) => [
+    name,
+    [...source.toString('utf8').matchAll(STATIC_IMPORT)].map((found) => found[1]),
+  ])
+)
+const dashboardNames = new Set(dashboard.map(({ name }) => name))
+for (const { name } of runtime) {
+  const loaded = new Set([name])
+  for (const chunk of loaded) for (const next of importsOf.get(chunk) ?? []) loaded.add(next)
+  const pulled = [...loaded].find((chunk) => dashboardNames.has(chunk))
+  if (pulled) problems.push(`${name} loads the dashboard library (${pulled}) with every view.`)
 }
 if (problems.length > 0) {
   console.error(problems.join('\n'))

@@ -13,8 +13,8 @@ import {
   useDataSources,
 } from '@openuidev/react-lang'
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react'
+import { componentParameters } from '@/lib/agent/componentParameters'
 import { prefillComposer } from '@/lib/agent/composer'
-import { componentParameters } from '@/lib/agent/openuiLibrary'
 import { composerTextFor, type ViewActionEvent } from '@/lib/agent/viewActions'
 import { SourceBook, type viewToolProvider } from '@/lib/agent/viewData'
 import { useViewScope } from '@/lib/agent/viewScope'
