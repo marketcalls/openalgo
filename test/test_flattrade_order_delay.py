@@ -15,7 +15,7 @@ import contextlib
 import json
 import random
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from urllib.parse import parse_qs
 
@@ -23,10 +23,16 @@ import httpx
 import pytest
 from broker_queue_clock import BrokerQueueClock, most_in_any
 
+import restx_api  # noqa: F401  loads the services in the order the app does
+
+# isort: split
+
 from broker.flattrade.api import data as flattrade_data
 from broker.flattrade.api import order_api, rate_limit
 from broker.flattrade.mapping import transform_data
-from utils import runtime
+from services import pending_order_execution_service as action_center
+from services import place_order_service
+from utils import httpx_client, runtime
 from utils.broker_backpressure import BrokerBusyError
 
 ANSWER_SECONDS = 0.04
@@ -58,6 +64,9 @@ class FakeFlattrade:
         self.quote: dict | Exception = dict(QUOTE)
         self.quote_rejections = 0
         self.order_answer = {"stat": "Ok", "norenordno": "1"}
+        self.order_status = 200
+        row = {"stat": "Ok", "tsym": ORDER["symbol"], "exch": "NFO", "prd": "M", "netqty": "75"}
+        self.positions = [row]
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         endpoint = request.url.path.rsplit("/", 1)[-1]
@@ -71,11 +80,10 @@ class FakeFlattrade:
                 raise self.quote
             return httpx.Response(200, json=self.quote)
         if endpoint == "PositionBook":
-            row = {"stat": "Ok", "tsym": ORDER["symbol"], "exch": "NFO", "prd": "M", "netqty": "75"}
-            return httpx.Response(200, json=[row])
+            return httpx.Response(200, json=self.positions)
         assert endpoint == "PlaceOrder"
         self.orders.append(json.loads(parse_qs(request.content.decode())["jData"][0]))
-        return httpx.Response(200, json=self.order_answer)
+        return httpx.Response(self.order_status, json=self.order_answer)
 
     def data_request_times(self) -> list[float]:
         return [when for endpoint, when in self.requests if endpoint != "PlaceOrder"]
@@ -89,7 +97,7 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> BrokerQueueClock:
 @pytest.fixture
 def broker(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Iterator[FakeFlattrade]:
     fake = FakeFlattrade(clock)
-    client = httpx.Client(transport=httpx.MockTransport(fake))
+    client = httpx_client._BrokerClient(transport=httpx.MockTransport(fake))
     limiter = type(rate_limit.DATA_LIMITER)("data", 9, 110)
     orders = rate_limit.SlidingWindowLimiter("order", 9, 38, kind="order")
     monkeypatch.setenv("BROKER_API_KEY", "client:::key")
@@ -281,6 +289,60 @@ def test_a_stop_market_order_still_goes_out_when_its_quote_gets_no_turn(clock, b
     broker.quote_rejections = 50
     run_one(clock, lambda: place(pricetype="SL-M", action="SELL", trigger_price="90"))
     assert [(o["prctyp"], o["prc"]) for o in broker.orders] == [("SL-LMT", "87.3")]
+
+
+def approve(monkeypatch: pytest.MonkeyPatch, order: dict) -> Callable[[], list]:
+    """Send ``order`` as the Action Center does. Returns what became of it."""
+    outcome: list[str] = []
+
+    def offer_back(*_args: object) -> bool:
+        outcome.append("offered back")
+        return True
+
+    pending = SimpleNamespace(
+        status="approved", api_type="placeorder", user_id="user", order_data=json.dumps(order)
+    )
+    for name, value in (
+        ("get_pending_order_by_id", lambda _id: pending),
+        ("claim_pending_order_for_execution", lambda _id: True),
+        ("return_approved_order_to_pending", offer_back),
+        ("update_broker_status", lambda _id, _order, status: outcome.append(status)),
+        ("get_api_key_for_tradingview", lambda _user: "key"),
+        ("get_auth_token", lambda _user: "token"),
+    ):
+        monkeypatch.setattr(action_center, name, value)
+    account = SimpleNamespace(first=lambda: SimpleNamespace(broker="flattrade"))
+    monkeypatch.setattr(
+        "database.auth_db.Auth",
+        SimpleNamespace(query=SimpleNamespace(filter_by=lambda **_k: account)),
+    )
+    monkeypatch.setattr(place_order_service, "get_analyze_mode", lambda: False)
+    monkeypatch.setattr(place_order_service, "bus", SimpleNamespace(publish=lambda _event: None))
+
+    def send() -> list:
+        action_center.execute_approved_order(1)
+        return outcome
+
+    return send
+
+
+def test_an_approved_order_that_was_posted_is_not_offered_back(clock, broker, monkeypatch) -> None:
+    """The stop market order loses its tick quote, goes out, and is throttled."""
+    broker.quote_rejections = 50
+    broker.order_answer, broker.order_status = OVER_LIMIT, 429
+    order = {**ORDER, "pricetype": "SL-M", "action": "SELL", "trigger_price": "90"}
+    send = approve(monkeypatch, {**order, "strategy": "test"})
+    assert run_one(clock, send).result == ["rejected"]
+    assert len(broker.orders) == 1
+
+
+def test_an_approved_order_that_was_never_posted_is_offered_back(
+    clock, broker, monkeypatch
+) -> None:
+    broker.quote_rejections = 50
+    send = approve(monkeypatch, {**ORDER, "strategy": "test"})
+    assert run_one(clock, send).result == ["offered back"]
+    assert broker.orders == []
 
 
 def test_polling_keeps_its_own_backoff(clock, broker) -> None:

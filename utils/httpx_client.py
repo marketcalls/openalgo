@@ -12,6 +12,7 @@ from typing import Any, Optional
 import httpx
 
 from utils import broker_timing
+from utils.broker_backpressure import note_request_sent
 from utils.lazy import LazyInit
 from utils.logging import get_logger
 
@@ -275,6 +276,7 @@ class _BrokerClient(httpx.Client):
 
     def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
         """Send ``request``, adding its time to the latency monitor's broker time."""
+        note_request_sent()
         started = time.monotonic()
         try:
             return super().send(request, **kwargs)
