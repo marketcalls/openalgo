@@ -14,7 +14,7 @@ OpenAlgo is designed to run on modest hardware. This guide helps you understand 
 | CPU | 1 vCPU | 2 vCPU |
 | Storage | 1 GB | 5 GB |
 | OS | Windows 10/11, Ubuntu 20.04+, macOS 11+ | Ubuntu 22.04 LTS |
-| Python | 3.11 | 3.12 |
+| Python | 3.12 | 3.12 |
 | Network | Stable internet | Low-latency connection |
 
 ### For Advanced Usage (Python Strategies, Multiple Integrations)
@@ -181,7 +181,7 @@ OpenAlgo uses these ports:
 
 | Software | Version | Purpose |
 |----------|---------|---------|
-| Python | 3.11, 3.12, 3.13, or 3.14 | Core runtime |
+| Python | 3.12, 3.13, or 3.14 | Core runtime |
 | pip/uv | Latest | Package management |
 | Git | Latest | Download OpenAlgo |
 | Web Browser | Chrome/Firefox | Access interface |

@@ -77,6 +77,7 @@ from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
 from services.agent import (
+    approval_levels,
     automation_switches,
     backup_model,
     bot_history,
@@ -8139,6 +8140,7 @@ def _open_chat_turn(
         tool_frames=viz_sink_module.frame_hook(viz_sink),
         user_message_id=user_message_id,
         live=live_frames.live_of(context),
+        approval_level=approval_levels.label_now(context),
         steering=_steering_for(conversation_id, background=origin is not None),
     )
 
@@ -8780,6 +8782,7 @@ def _backup_run(
             tool_frames=viz_sink_module.frame_hook(viz_sink),
             user_message_id=user_message_id,
             live=live_frames.live_of(context),
+            approval_level=approval_levels.label_now(context),
             steering=_steering_for(conversation_id, background=ask.origin is not None),
         )
 
@@ -9271,6 +9274,7 @@ def _resume_paused_run(
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
                 shown_cards=_shown_cards(conversation_id, run_id, decisions),
                 live=live_frames.live_of(context),
+                approval_level=approval_levels.label_now(context),
                 steering=_steering_for(conversation_id, background=unattended is not None),
             ),
         )

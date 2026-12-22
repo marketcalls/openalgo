@@ -1068,12 +1068,14 @@ export type EngineRequestDecision = 'allow' | 'deny'
 
 /**
  * Who decided a parked engine call: the trader (`user`), a scheduled routine the
- * trader lets trade on its own (`routine`), the server's time limit (`timeout`),
- * the page closing (`disconnect`) or the reply ending first (`turn_end`).
+ * trader lets trade on its own (`routine`), the chat's Full access approval level
+ * for a save (`level`), the server's time limit (`timeout`), the page closing
+ * (`disconnect`) or the reply ending first (`turn_end`).
  */
 export type EngineRequestSource =
   | 'user'
   | 'routine'
+  | 'level'
   | 'timeout'
   | 'disconnect'
   | 'turn_end'
@@ -1106,6 +1108,8 @@ export interface EngineRequest {
   expires_at: number
   /** The order goes to the sandbox because the chat's bot trades on paper. */
   paper: boolean
+  /** The chat's approval level in words when the call was asked; null when not sent. */
+  level: string | null
 }
 
 /** How a parked engine call was decided, as `engine_request_resolved` and its stored notice carry it. */
@@ -1155,7 +1159,14 @@ export type MessageNotice =
   | { type: 'notice'; level: NoticeLevel; message: string }
   | { type: 'attachments'; items: StoredAttachment[] }
   | { type: 'error'; message: string; kind: ErrorKind }
-  | { type: 'confirm'; run_id: string; session_id: string; requirements: ConfirmRequirement[] }
+  | {
+      type: 'confirm'
+      run_id: string
+      session_id: string
+      requirements: ConfirmRequirement[]
+      /** The chat's approval level in words when the run paused. */
+      level?: string | null
+    }
   | {
       type: 'ui'
       content: string

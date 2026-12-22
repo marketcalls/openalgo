@@ -88,6 +88,8 @@ This guide takes you from zero to automated trading, covering everything from ba
 
 - **Developer Documentation**: [System design](../design/README.md) and [documentation index](../INDEX.md)
 - **Official Docs**: [docs.openalgo.in](https://docs.openalgo.in)
+- **Agent**: [what it can do, bots, engines and routines](https://docs.openalgo.in/new-features/agent)
+- **Mobile and TV apps**: [Mobile App](https://docs.openalgo.in/trading-platform/mobile-app) and [TV App](https://docs.openalgo.in/trading-platform/tv-app)
 - **Community**: [Discord](https://www.openalgo.in/discord)
 - **Video Tutorials**: [YouTube](https://www.youtube.com/@openalgo)
 

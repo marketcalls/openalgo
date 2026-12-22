@@ -170,6 +170,17 @@
    "why_no_invalidation": "Spot hints come from the master contract's strike list; a new contract starts a new adapter."
   },
   {
+   "id": "broker/fyers/api/data.py:_expiry_timestamps",
+   "role": "cache",
+   "owner": "fyers option chain",
+   "holds": "market-data",
+   "ttl_s": 43200,
+   "maxsize": 2048,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
    "id": "broker/fyers/api/funds.py:_cache",
    "role": "cache",
    "owner": "fyers funds",

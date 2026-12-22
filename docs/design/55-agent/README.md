@@ -4759,6 +4759,67 @@ A bot can run commands on the computer OpenAlgo runs on
 - **The record.** Every command run or refused is an `ag_command_run` row,
   shown in the bot's details.
 
+## Approval levels
+
+One approval level per bot decides when any of its tools asks the trader:
+OpenAlgo's own tools, connector tools and commands
+(`services/agent/approval_levels.py`). A chat can choose its own level in
+its composer, and the /trading Assistant panel shows the built-in bot's.
+The command levels above are the same setting: choosing a level writes
+`approval_level` and `command_level` together.
+
+| Tool class | Ask for approval | Approve for me | Full access |
+| --- | --- | --- | --- |
+| Read | runs | runs | runs |
+| The bot's own memory, skills, profile and routines | runs | runs | runs |
+| Save (strategy, OpenScript, flow) | card | card | runs, approved by the level |
+| A routine's code, deleting a routine | card | card | card |
+| Connector tool | the trader's own setting: Allow runs, Ask first asks, Blocked is never offered; a tool the module review marks as changing something asks | same | same |
+| Command | card; a saved command runs | the engine's own reviewer (Claude Code, Codex), else a card | runs |
+| Order, money, a trading routine's resume | order rules | order rules | order rules |
+
+Per model kind: an API model applies the table in its own tool hooks (a save
+at Full access is let through for that run, and the level is read again when
+the save runs). Claude Code and Codex take the level as their permission mode
+for commands and send every OpenAlgo tool through the bridge, which applies
+the table. OpenCode, Antigravity and Grok Build run no commands and send every
+OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
+`MODEL_KINDS`.
+
+- **Orders are never loosened.** Placing, modifying, cancelling or closing an
+  order, resuming a routine that places orders, and a connector tool named
+  for an order or a transfer keep `may_trade`, the order guard, the holds and
+  the card at every level. `approvals.allow_by_level` refuses anything but a
+  strategy, OpenScript or flow save, whatever its caller read.
+- **A routine's code and its delete always ask.** Routine code runs as
+  OpenAlgo's own user, outside any sandbox, so only code the trader approved
+  on its card runs, and a delete removes any of the trader's routines for
+  good. No level answers either (`ToolClass.ROUTINE`), and a routine's code is
+  approved in OpenAlgo only, never in a chat app.
+- **Read when decided.** Each decision reads the chat's level then
+  (`approval_levels.current`), so a change while the bot works applies to its
+  next call. A level that cannot be read is Ask for approval. One exception:
+  agno decides whether an API model's call pauses from the run's tools before
+  any hook runs, so on an API model a level raised to Full access lets saves
+  run from the next message; a save in the current run still shows its card,
+  labelled with the new level. A level lowered mid-run refuses the next save.
+- **Only the trader sets it**, on the signed-in bot settings and chat level
+  routes. No tool takes a level, `approval_level` is not a bot field, and
+  text from another bot, a webhook or a web page that claims an approval or
+  a level change is information (the prompt's first rule says so).
+- **Bots from before.** A bot or chat whose `approval_level` is null was
+  saved before approval levels: everything but its commands asks, and its
+  commands keep their level. Its Approval level page says so until a level is
+  chosen. `upgrade/migrate_agent_approval_levels.py` adds the three columns
+  empty.
+- **Unattended runs.** A routine's run follows its bot's level. Where its
+  level asks, the card goes to the Inbox and expires as before; it never
+  hangs.
+- **Where the level shows.** The bot panel's Approval level page and row,
+  the chat composer, every approval card (engine and API) and the Telegram
+  and WhatsApp approval texts. A save the level ran is marked `answered_by:
+  "level"` and is never offered in a chat app.
+
 ## Inbox
 
 What waits on the trader, and nothing else (`services/agent/inbox.py`; the
