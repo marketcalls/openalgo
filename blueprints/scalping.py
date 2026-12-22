@@ -28,6 +28,7 @@ from services.option_chain_service import get_option_chain
 from services.option_symbol_service import no_underlying_future_message, resolve_underlying_quote
 from utils.latency_monitor import track_latency
 from utils.logging import get_logger
+from utils.order_priority_limiter import order_read
 from utils.session import check_session_validity
 
 # Note: order/close/cancel services are imported lazily inside their routes to
@@ -716,8 +717,11 @@ def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, brok
 
     Bypasses the entry lot cap (a stop-loss / close must flatten any size), requires
     whole-lot quantities for derivatives, and splits into freeze-sized whole-lot
-    chunks so no single order exceeds the exchange freeze limit. Used by both
-    close_leg (single) and close_all (per scalping position).
+    chunks so no single order exceeds the exchange freeze limit. Used by close_leg
+    (single), close_all (per scalping position) and the risk monitor's stops.
+
+    Success means the broker accepted every order. A split that only partly went
+    out is a failure whose response still lists each order under "results".
     """
     split_chunk = 0  # max whole-lot quantity per order (0 => no chunking)
     if _is_derivative(exchange):
@@ -765,8 +769,11 @@ def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, brok
             "pricetype": "MARKET",
             "product": product,
         }
-        return split_order(
-            split_data=split_data, api_key=api_key, auth_token=auth_token, broker=broker
+        return _accepted_in_full(
+            symbol,
+            *split_order(
+                split_data=split_data, api_key=api_key, auth_token=auth_token, broker=broker
+            ),
         )
 
     from services.place_order_service import place_order
@@ -780,9 +787,44 @@ def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, brok
         "product": product,
         "quantity": quantity,
     }
-    return place_order(
-        order_data=order_data, api_key=api_key, auth_token=auth_token, broker=broker
+    return _accepted_in_full(
+        symbol,
+        *place_order(
+            order_data=order_data, api_key=api_key, auth_token=auth_token, broker=broker
+        ),
     )
+
+
+def _accepted_in_full(
+    symbol: str, success: bool, response: dict, status_code: int
+) -> tuple[bool, dict, int]:
+    """Turn an exit the services call a success into a failure when part is missing.
+
+    split_order succeeds once it has tried every order, and place_order whenever
+    the broker answers HTTP 200, which some do for a refusal too. An exit taken
+    as done on that word leaves the position open and unprotected. One waiting
+    for approval in Semi-Auto mode has no order yet and stays as answered.
+    """
+    if not success or response.get("pending_order_id"):
+        return success, response, status_code
+    orders = response.get("results", [response])
+    missing = [o for o in orders if o.get("status") != "success" or not o.get("orderid")]
+    if not missing:
+        return success, response, status_code
+    accepted = len(orders) - len(missing)
+    if len(orders) == 1:
+        went_out = f"The exit order for {symbol} was not accepted."
+    elif not accepted:
+        went_out = f"None of the {len(orders)} exit orders for {symbol} was accepted."
+    else:
+        total = sum(o["quantity"] for o in orders)
+        went_out = (
+            f"{accepted} of {len(orders)} exit orders for {symbol} were accepted, "
+            f"for {total - sum(o['quantity'] for o in missing)} of {total}."
+        )
+    reason = missing[0].get("message") or "The broker gave no order number."
+    message = f"{went_out} {reason} Check your positions before you close the rest."
+    return False, {**response, "status": "error", "message": message}, 502
 
 
 @scalping_bp.route("/scalping/api/close_leg", methods=["POST"])
@@ -846,7 +888,8 @@ def close_all():
 
     from services.positionbook_service import get_positionbook
 
-    ok, posresp, _pc = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
+    with order_read():
+        ok, posresp, _pc = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
     if not ok or not isinstance(posresp, dict):
         # Do NOT report success when we can't read positions — they may still be open.
         msg = posresp.get("message") if isinstance(posresp, dict) else "positionbook unavailable"
@@ -883,6 +926,13 @@ def close_all():
         if ok2:
             closed += 1
 
+    failed = [r for r in results if r["status"] == "error"]
+    if failed:
+        message = (
+            f"{closed} of {len(results)} scalping positions were closed. "
+            + " ".join(f"{r['symbol']}: {r['message']}" for r in failed)
+        )
+        return jsonify({"status": "error", "message": message, "results": results}), 502
     return jsonify(
         {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results}
     )

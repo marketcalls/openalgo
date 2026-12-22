@@ -9,8 +9,9 @@ funds, holdings, trade book, margin, option chain, Greeks) answer it with HTTP
 429 and that sentence, rather than the 500 "internal error" a generic
 exception handler would produce.
 
-Under eventlet and the development server nothing raises BrokerBusyError, so
-none of this is reachable there and those workers behave exactly as before.
+Under eventlet and the development server a wait has no ceiling, so only one
+thing raises BrokerBusyError there: a read an order is waiting for that the
+broker itself kept refusing for its request limit.
 """
 
 from __future__ import annotations

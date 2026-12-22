@@ -22,6 +22,7 @@ from services.place_order_service import place_order
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
 from utils.logging import get_logger
+from utils.order_priority_limiter import order_read
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -190,15 +191,16 @@ def place_options_order(
                 400,
             )
 
-        success, symbol_response, status_code = get_option_symbol(
-            underlying=underlying,
-            exchange=exchange,
-            expiry_date=expiry_date,
-            strike_int=strike_int,
-            offset=offset,
-            option_type=option_type,
-            api_key=symbol_api_key,
-        )
+        with order_read():
+            success, symbol_response, status_code = get_option_symbol(
+                underlying=underlying,
+                exchange=exchange,
+                expiry_date=expiry_date,
+                strike_int=strike_int,
+                offset=offset,
+                option_type=option_type,
+                api_key=symbol_api_key,
+            )
 
         if not success:
             # Option symbol not found or error occurred

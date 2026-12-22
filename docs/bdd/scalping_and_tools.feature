@@ -8,7 +8,7 @@ Feature: Scalping terminal and current analytics tools
     Then available expiries and an ATM-centered chain can be returned
     And MCX or CDS can use the current-month future as the underlying reference
 
-  # Source: blueprints/scalping.py:619, blueprints/scalping.py:69
+  # Source: blueprints/scalping.py:619, blueprints/scalping.py:70
   Scenario: Scalping order entry enforces server-side quantity rails
     Given a scalping order request is session authenticated
     When the action, exchange, product, quantity, or lot multiple is invalid
@@ -22,7 +22,7 @@ Feature: Scalping terminal and current analytics tools
     Then the exit action is derived from the current position side
     And the requested exit cannot increase exposure
 
-  # Source: database/scalping_db.py:40, database/scalping_db.py:238, blueprints/scalping.py:922
+  # Source: database/scalping_db.py:41, database/scalping_db.py:260, blueprints/scalping.py:922
   Scenario: Stop and trailing-stop state persists by mode and leg
     Given a live or analyzer position has a stop configuration
     When the stop state is saved

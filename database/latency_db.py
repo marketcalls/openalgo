@@ -2,7 +2,18 @@ import logging
 import os
 from datetime import datetime, timedelta
 
-from sqlalchemy import JSON, Column, DateTime, Float, Integer, String, create_engine
+from sqlalchemy import (
+    JSON,
+    Column,
+    DateTime,
+    Engine,
+    Float,
+    Integer,
+    String,
+    create_engine,
+    inspect,
+    text,
+)
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -95,6 +106,12 @@ class OrderLatency(LatencyBase):
     response_latency_ms = Column(Float)  # Post-response processing
     overhead_ms = Column(Float)  # Total overhead
 
+    # Time spent waiting for the broker's request limit, and how many broker
+    # calls rtt_ms adds up. None on records written before they were measured,
+    # whose rtt_ms is the last broker call alone.
+    queue_wait_ms = Column(Float)
+    broker_calls = Column(Integer)
+
     # Total time including overhead
     total_latency_ms = Column(Float, nullable=False)
 
@@ -139,6 +156,8 @@ class OrderLatency(LatencyBase):
                 validation_latency_ms=latencies.get("validation", 0),
                 response_latency_ms=latencies.get("broker_response", 0),
                 overhead_ms=latencies.get("overhead", 0),
+                queue_wait_ms=latencies.get("queue_wait"),
+                broker_calls=latencies.get("broker_calls"),
                 total_latency_ms=latencies.get("total", 0),
                 request_body=request_body,
                 response_body=response_body,
@@ -316,6 +335,8 @@ class _Totals:
         "failed",
         "rtt",
         "overhead",
+        "queue_wait",
+        "queue_measured",
         "total",
         "under_100",
         "under_150",
@@ -343,6 +364,8 @@ class _Totals:
             func.sum(case((OrderLatency.status == "FAILED", 1), else_=0)),
             func.sum(OrderLatency.rtt_ms),
             func.sum(OrderLatency.overhead_ms),
+            func.sum(OrderLatency.queue_wait_ms),
+            func.count(OrderLatency.queue_wait_ms),
             func.sum(elapsed),
             under(100),
             under(EXCELLENT_MS),
@@ -374,6 +397,9 @@ class _Totals:
             "success_rate": self.share(count - self.failed),
             "avg_rtt": float(self.rtt / count) if count else 0.0,
             "avg_overhead": float(self.overhead / count) if count else 0.0,
+            "avg_queue_wait": (
+                float(self.queue_wait / self.queue_measured) if self.queue_measured else None
+            ),
             "avg_total": float(self.total / count) if count else 0.0,
         }
 
@@ -454,6 +480,7 @@ def _empty_stats(group, by_tag):
         "success_rate": 0.0,
         "avg_rtt": 0.0,
         "avg_overhead": 0.0,
+        "avg_queue_wait": None,
         "avg_total": 0.0,
         "p50_total": 0.0,
         "p90_total": 0.0,
@@ -479,6 +506,43 @@ def init_latency_db():
     from database.db_init_helper import init_db_with_logging
 
     init_db_with_logging(LatencyBase, latency_engine, "Latency DB", logger)
+    try:
+        add_missing_columns(latency_engine)
+    except Exception:
+        logger.exception(
+            "The latency database could not be upgraded, so new requests are not recorded in it. "
+            "Check that db/latency.db can be written, then restart OpenAlgo."
+        )
+
+
+_ADD_COLUMN = {
+    "queue_wait_ms": text("ALTER TABLE order_latency ADD COLUMN queue_wait_ms FLOAT"),
+    "broker_calls": text("ALTER TABLE order_latency ADD COLUMN broker_calls INTEGER"),
+}
+
+
+def add_missing_columns(engine: Engine, dry_run: bool = False) -> list[str]:
+    """Add the columns an older ``order_latency`` table lacks, leaving its rows alone.
+
+    Args:
+        engine: The latency database.
+        dry_run: Report what is missing without adding it.
+
+    Returns:
+        The names of the columns that were missing. Empty when the table does
+        not exist yet, because it is then created whole.
+    """
+    inspector = inspect(engine)
+    table = OrderLatency.__tablename__
+    if not inspector.has_table(table):
+        return []
+    present = {column["name"] for column in inspector.get_columns(table)}
+    missing = [name for name in _ADD_COLUMN if name not in present]
+    if missing and not dry_run:
+        with engine.begin() as connection:
+            for name in missing:
+                connection.execute(_ADD_COLUMN[name])
+    return missing
 
 
 def purge_old_data_logs(days=RETENTION_DAYS):

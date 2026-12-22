@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, BasketCompletedEvent, OrderFailedEvent
+from utils import broker_timing
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
     REQUIRED_ORDER_FIELDS,
@@ -369,7 +370,12 @@ def process_basket_order_with_auth(
         with ThreadPoolExecutor(max_workers=len(batch)) as executor:
             future_to_order = {
                 executor.submit(
-                    place_single_order, order_data, broker_module, auth_token, total_orders, batch_start + idx
+                    broker_timing.carry(place_single_order),
+                    order_data,
+                    broker_module,
+                    auth_token,
+                    total_orders,
+                    batch_start + idx,
                 ): order_data
                 for idx, order_data in enumerate(batch)
             }

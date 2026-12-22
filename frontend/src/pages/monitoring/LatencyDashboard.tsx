@@ -105,6 +105,11 @@ function fastTone(share: number): { text: string; stroke: string } {
 }
 
 const ms = (value: number | null | undefined) => `${(value || 0).toFixed(2)}ms`
+
+/** A wait that was never measured is a dash, not a zero. */
+function Wait({ value }: { value: number | null | undefined }) {
+  return value === null || value === undefined ? <Missing /> : ms(value)
+}
 const count = (value: number | null | undefined) => (value || 0).toLocaleString('en-IN')
 
 function formatTimestamp(timestamp: string) {
@@ -748,6 +753,9 @@ function EndpointPanel({ stats, listRows }: { stats: LatencyStats; listRows: boo
                   <Pair label="Median (P50)">{ms(endpoint.p50_total)}</Pair>
                   <Pair label="Slowest 1% (P99)">{ms(endpoint.p99_total)}</Pair>
                   <Pair label="Broker">{ms(endpoint.avg_rtt)}</Pair>
+                  <Pair label="Waiting for limit">
+                    <Wait value={endpoint.avg_queue_wait} />
+                  </Pair>
                   <Pair label="OpenAlgo">{ms(endpoint.avg_overhead)}</Pair>
                 </div>
               </li>
@@ -764,6 +772,7 @@ function EndpointPanel({ stats, listRows }: { stats: LatencyStats; listRows: boo
                 <TableHead className={cn(HEAD, 'w-28 text-right')}>Median (P50)</TableHead>
                 <TableHead className={cn(HEAD, 'w-32 text-right')}>Slowest 1% (P99)</TableHead>
                 <TableHead className={cn(HEAD, 'w-28 text-right')}>Broker</TableHead>
+                <TableHead className={cn(HEAD, 'w-32 text-right')}>Waiting for limit</TableHead>
                 <TableHead className={cn(HEAD, 'w-28 text-right')}>OpenAlgo</TableHead>
               </TableRow>
             </TableHeader>
@@ -790,6 +799,9 @@ function EndpointPanel({ stats, listRows }: { stats: LatencyStats; listRows: boo
                   </TableCell>
                   <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {ms(endpoint.avg_rtt)}
+                  </TableCell>
+                  <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
+                    <Wait value={endpoint.avg_queue_wait} />
                   </TableCell>
                   <TableCell className={cn(MONITOR_CELL, 'text-right font-mono')}>
                     {ms(endpoint.avg_overhead)}
@@ -1140,7 +1152,9 @@ function BreakdownDialog({
                       HTTP
                     </Badge>
                     <p className="mt-0.5 text-xs leading-4 text-text-2">
-                      Network latency + broker processing
+                      {selectedLog.broker_calls
+                        ? `Network and broker time, calls to the broker: ${selectedLog.broker_calls}`
+                        : 'Network latency + broker processing'}
                     </p>
                   </div>
                   <span className="font-mono text-sm leading-5 font-medium">
@@ -1154,6 +1168,22 @@ function BreakdownDialog({
                     <p>Exchange order submission</p>
                   </div>
                 )}
+              </div>
+
+              <div className="ml-4 rounded-md bg-raised p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <span className="text-sm leading-5 font-medium">
+                      Waiting for the broker&apos;s limit
+                    </span>
+                    <p className="mt-0.5 text-xs leading-4 text-text-2">
+                      Your broker allows only so many requests a second and a minute
+                    </p>
+                  </div>
+                  <span className="font-mono text-sm leading-5 font-medium">
+                    <Wait value={selectedLog.queue_wait_ms} />
+                  </span>
+                </div>
               </div>
 
               <div className="ml-4 rounded-md bg-raised p-3">

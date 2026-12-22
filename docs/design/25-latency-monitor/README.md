@@ -18,10 +18,12 @@ Latency records live in their own database, `LATENCY_DATABASE_URL` (default `sql
 
 | Metric | Description |
 |--------|-------------|
-| rtt_ms | Broker API round-trip time |
+| rtt_ms | Broker time: while at least one call to the broker was in flight |
+| broker_calls | How many calls the request made to the broker |
+| queue_wait_ms | Time spent only waiting for the broker's request limit, retries after a refusal included. Empty when the broker plugin does not measure it |
 | validation_latency_ms | Pre-request validation |
 | response_latency_ms | Post-response processing |
-| overhead_ms | Total OpenAlgo overhead |
+| overhead_ms | What is left of the total: OpenAlgo's own time |
 | total_latency_ms | End-to-end time |
 
 The column names on `OrderLatency` are `validation_latency_ms` and `response_latency_ms`. The `request_body` and `response_body` columns exist but are always written as `None`: `_log_latency_async()` passes `request_body=None, response_body=None` to save space, so no payloads are stored.
@@ -45,6 +47,8 @@ The column names on `OrderLatency` are `validation_latency_ms` and `response_lat
 │ validation_latency_ms │ Float       │ Pre-request processing              │
 │ response_latency_ms   │ Float       │ Post-response processing            │
 │ overhead_ms           │ Float       │ Total OpenAlgo overhead             │
+│ queue_wait_ms         │ Float       │ Wait for the broker's limit         │
+│ broker_calls          │ Integer     │ Broker calls in the request         │
 │ total_latency_ms      │ Float       │ End to end, not null                │
 │ request_body          │ JSON        │ Declared but always written as None │
 │ response_body         │ JSON        │ Declared but always written as None │
@@ -52,6 +56,8 @@ The column names on `OrderLatency` are `validation_latency_ms` and `response_lat
 │ error                 │ String(500) │ Error message if any                │
 └───────────────────────┴─────────────┴─────────────────────────────────────┘
 ```
+
+`queue_wait_ms` and `broker_calls` are empty on records written before they were measured, and `queue_wait_ms` also for a broker whose limiter reports no wait, which today is every broker but Flattrade. On those, `rtt_ms` is the last broker call alone and any wait is inside `overhead_ms`; an average wait leaves them out. `add_missing_columns()` adds both columns to an older database at startup, as does `upgrade/migrate_latency_queue_wait.py`. If that fails, for example on a read-only file, the error is logged and OpenAlgo starts without recording latency.
 
 `order_type` holds the endpoint the call was to (`PLACE`, `HISTORY`, `FUNDS` and so on), not the price type of an order. The column name is from when only orders were recorded.
 
@@ -91,9 +97,10 @@ class LatencyTracker:
     def get_total_time(self): ...
     def get_rtt(self): ...
     def get_overhead(self): ...
+    def latencies(self): ...
 ```
 
-`get_rtt()` returns the broker round trip, `get_overhead()` the sum of the non-broker stages, and `get_total_time()` the end-to-end elapsed time. The record itself is written off the request thread by `_log_latency_async()` on a single-worker `ThreadPoolExecutor`, so the SQLite commit never delays the order response.
+`latencies()` returns what is stored: the total, the broker calls and the wait counted by `utils/broker_timing.py`, and the rest as overhead. Calls and waits that overlap are counted once. Work on a pool thread is counted when it was handed over with `broker_timing.carry()`, as the basket order and Flattrade's quote pool do. A plugin that calls its broker outside the shared HTTP client, or on a pool of its own, is not counted call by call. With no counted call it falls back to the stages: `get_rtt()` for the broker round trip and `get_overhead()` for the others. The record itself is written off the request thread by `_log_latency_async()` on a single-worker `ThreadPoolExecutor`, so the SQLite commit never delays the order response.
 
 ### Decorator Wiring
 
@@ -225,23 +232,15 @@ There is no latency alerting. Nothing in the codebase raises a notification on a
 ### Connection Timing
 
 ```python
-# utils/httpx_client.py, registered as httpx event_hooks
-def log_request(request):
-    request.extensions["start_time"] = time.time()
-
-
-def log_response(response):
-    start_time = response.request.extensions.get("start_time")
-    if start_time:
-        duration_ms = (time.time() - start_time) * 1000
-        ...
-
-
-client = httpx.Client(
-    event_hooks={"request": [log_request], "response": [log_response]},
-    ...
-)
+# utils/httpx_client.py
+class _BrokerClient(httpx.Client):
+    def send(self, request, **kwargs):
+        note_request_sent()
+        with broker_timing.broker_call():
+            return super().send(request, **kwargs)
 ```
+
+Every call through the shared client is counted, answered or not. The event hooks on the same client only log. A rate limiter reports its waits with `broker_timing.add_queue_wait()`; today that is Flattrade's.
 
 ## Analytics Queries
 
@@ -277,7 +276,8 @@ LIMIT 10
 | `database/latency_db.py` | Latency model and per-group statistics |
 | `database/latency_groups.py` | Endpoint tags and groups (the single definition) |
 | `blueprints/latency.py` | Dashboard and export routes |
-| `utils/httpx_client.py` | HTTP timing hooks |
+| `utils/httpx_client.py` | Times every broker call |
+| `utils/broker_timing.py` | Broker time, calls and limit waits of one request |
 | `frontend/src/pages/monitoring/LatencyDashboard.tsx` | React dashboard |
 | `frontend/src/api/latency.ts` | The dashboard's types and requests |
 | `test/test_latency_groups.py` | What belongs to which group, and that figures are per group |

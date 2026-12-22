@@ -12,6 +12,7 @@ persists each active leg's SL config so it survives a page reload — keyed by
 import logging
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     Column,
     DateTime,
@@ -70,6 +71,27 @@ class ScalpingSLState(Base):
 
     is_active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ScalpingExitRecord(Base):
+    """What a stop's unfinished exit has already sent, so a retry cannot repeat it.
+
+    A row of its own rather than a column on the stop: an installation where
+    this table cannot be created still reads its stops.
+    """
+
+    __tablename__ = "scalping_exit_record"
+    __table_args__ = (
+        UniqueConstraint("symbol", "exchange", "product", "mode", name="uq_scalping_exit_leg"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    symbol = Column(String(60), nullable=False)
+    exchange = Column(String(10), nullable=False)
+    product = Column(String(10), nullable=False)
+    mode = Column(String(10), nullable=False, default="analyze")
+    sent = Column(JSON, nullable=False)  # ExitRecord.to_dict()
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
@@ -299,20 +321,57 @@ def get_active_sl_states(mode: str | None = None) -> list[dict]:
 
 def delete_sl_state(symbol: str, exchange: str, product: str, mode: str | None = None) -> bool:
     """Remove the SL state for a leg. Scoped to `mode` when given (so clearing a
-    sandbox SL never removes the live SL for the same leg, and vice-versa)."""
+    sandbox SL never removes the live SL for the same leg, and vice-versa).
+
+    What its exit has sent goes with it: a stop set again is a new decision."""
     try:
-        q = db_session.query(ScalpingSLState).filter_by(
-            symbol=symbol, exchange=exchange, product=product
-        )
+        leg = {"symbol": symbol, "exchange": exchange, "product": product}
         if mode is not None:
-            q = q.filter_by(mode=mode)
-        deleted = q.delete()
+            leg["mode"] = mode
+        deleted = db_session.query(ScalpingSLState).filter_by(**leg).delete()
         db_session.commit()
-        return deleted > 0
     except Exception as e:
         logger.exception(f"Error deleting scalping SL state: {e}")
         db_session.rollback()
         return False
+    _delete_exit_record(leg)
+    return deleted > 0
+
+
+def _delete_exit_record(leg: dict) -> None:
+    try:
+        db_session.query(ScalpingExitRecord).filter_by(**leg).delete()
+        db_session.commit()
+    except Exception as e:
+        logger.exception(f"Error deleting scalping exit record: {e}")
+        db_session.rollback()
+
+
+def save_exit_record(symbol: str, exchange: str, product: str, mode: str, sent: dict) -> None:
+    """Store what a stop's exit has sent. Raises when it could not be stored."""
+    leg = {"symbol": symbol, "exchange": exchange, "product": product, "mode": mode}
+    try:
+        row = db_session.query(ScalpingExitRecord).filter_by(**leg).first()
+        if row is None:
+            row = ScalpingExitRecord(**leg)
+            db_session.add(row)
+        row.sent = sent
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        raise
+
+
+def get_exit_record(symbol: str, exchange: str, product: str, mode: str) -> dict | None:
+    """What a stop's exit has sent, or None. Raises when it could not be read:
+    a caller that took a failed read for None could sell the same shares twice."""
+    leg = {"symbol": symbol, "exchange": exchange, "product": product, "mode": mode}
+    try:
+        row = db_session.query(ScalpingExitRecord).filter_by(**leg).first()
+        return dict(row.sent) if row is not None else None
+    except Exception:
+        db_session.rollback()
+        raise
 
 
 def track_symbol(symbol: str, exchange: str, product: str, mode: str = "analyze") -> bool:

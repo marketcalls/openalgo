@@ -41,6 +41,7 @@ from services.strategy_module.audit_messages import leg_close_requested_message
 from services.strategy_module.symbol_resolver import resolve_leg
 from utils import real_threading
 from utils.logging import get_logger
+from utils.order_priority_limiter import order_read
 
 logger = get_logger(__name__)
 
@@ -560,14 +561,15 @@ def _resolve_all_legs(
         request = dict(leg)
         request["action"] = _position_to_action(position)
 
-        outcome = resolve_leg(
-            request,
-            strategy["underlying"],
-            strategy["underlying_exchange"],
-            strategy.get("strategy_type"),
-            api_key=api_key,
-            underlying_ltp=underlying_ltp,
-        )
+        with order_read():
+            outcome = resolve_leg(
+                request,
+                strategy["underlying"],
+                strategy["underlying_exchange"],
+                strategy.get("strategy_type"),
+                api_key=api_key,
+                underlying_ltp=underlying_ltp,
+            )
         if not outcome.ok:
             failures.append(
                 {

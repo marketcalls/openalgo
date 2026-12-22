@@ -94,7 +94,9 @@ class BusyResponse:
 # that throttled a request it may already have accepted, and only the first
 # proves that nothing reached the broker. A caller that must know which (the
 # Action Center, to offer an order back for approval) records refusals on its
-# own thread while it calls the service. Refusals happen only under gthread.
+# own thread while it calls the service. A refusal happens when a wait is over
+# the gthread ceiling, and under any worker when the broker itself keeps
+# refusing a read an order is waiting for.
 
 _refusals = threading.local()
 
@@ -105,8 +107,19 @@ def _note_refusal() -> None:
         counter[0] += 1
 
 
+def note_request_sent() -> None:
+    """Forget the refusals made so far on this thread, because a request went out.
+
+    A plugin may be refused a read it can do without and post the order all the
+    same. The order was then sent, whatever the broker answers to it.
+    """
+    counter = getattr(_refusals, "counter", None)
+    if counter is not None:
+        counter[0] = 0
+
+
 class RefusalRecorder:
-    """Counts the refusals made on the calling thread between start and stop."""
+    """Counts the refusals on the calling thread that no request followed."""
 
     def __init__(self) -> None:
         self._counter = [0]
@@ -122,7 +135,7 @@ class RefusalRecorder:
 
     @property
     def refused(self) -> bool:
-        """True when a request was refused before it was sent."""
+        """True when the last request was refused before it was sent."""
         return self._counter[0] > 0
 
 
@@ -211,4 +224,5 @@ __all__ = [
     "cap_server_delay",
     "check_queue_wait",
     "max_queue_wait",
+    "note_request_sent",
 ]

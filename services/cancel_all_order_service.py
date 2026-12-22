@@ -133,9 +133,7 @@ def cancel_all_orders_with_auth(
             order_data, auth_token
         )
     except BrokerBusyError as e:
-        # Refused before it was sent: the broker's request queue was longer
-        # than a caller may wait under the gthread worker. Never raised under
-        # eventlet or the development server.
+        # Nothing was sent: the broker's request limit left no turn in time.
         logger.warning(f"Cancel all not sent, broker busy: {e}")
         error_response = {"status": "error", "message": str(e)}
         bus.publish(

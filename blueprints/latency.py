@@ -79,6 +79,8 @@ def log_to_dict(log):
         "validation_latency_ms": log.validation_latency_ms,
         "response_latency_ms": log.response_latency_ms,
         "overhead_ms": log.overhead_ms,
+        "queue_wait_ms": log.queue_wait_ms,
+        "broker_calls": log.broker_calls,
         "total_latency_ms": log.total_latency_ms,
         "status": log.status,
         "error": log.error,
@@ -151,6 +153,8 @@ def generate_csv(logs):
             "Total Latency (ms)",
             "Status",
             "Error (if any)",
+            "Waiting for Broker Limit (ms)",
+            "Broker Calls",
         ]
     )
 
@@ -168,6 +172,8 @@ def generate_csv(logs):
                 round(log.total_latency_ms, 2),
                 log.status,
                 log.error or "",
+                "" if log.queue_wait_ms is None else round(log.queue_wait_ms, 2),
+                "" if log.broker_calls is None else log.broker_calls,
             ]
         )
 

@@ -9,6 +9,7 @@ from database.auth_db import db_session as auth_db_session
 from database.auth_db import get_broker_name
 from database.latency_db import OrderLatency, init_latency_db, latency_session, purge_old_data_logs
 from database.latency_groups import ORDER_TAGS, RETENTION_DAYS, TAG_FOR_NAMESPACE
+from utils import broker_timing
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -114,6 +115,7 @@ class LatencyTracker:
         Initialize the LatencyTracker instance.
         """
         self.start_time = time.time()
+        self.broker = broker_timing.start()
         self.stage_times = {}
         self.current_stage = None
         self.stage_start = None
@@ -152,6 +154,29 @@ class LatencyTracker:
         """Get total overhead from our processing"""
         return self.stage_times.get("validation", 0) + self.stage_times.get("broker_response", 0)
 
+    def latencies(self) -> dict[str, float | None]:
+        """Where the time went, in milliseconds, as ``OrderLatency.log_latency`` takes it.
+
+        A broker plugin that makes its calls outside the shared HTTP client is
+        not counted call by call; its whole request is then broker time.
+        """
+        parts = {
+            "validation": self.stage_times.get("validation", 0),
+            "broker_response": self.stage_times.get("broker_response", 0),
+            "queue_wait": self.broker.queue_wait_ms,
+            "broker_calls": self.broker.calls,
+        }
+        queue_wait = self.broker.queue_wait_ms or 0.0
+        if self.broker.calls or queue_wait:
+            total = self.get_total_time()
+            rtt = self.broker.broker_ms
+            overhead = max(total - rtt - queue_wait, 0.0)
+        else:
+            rtt = self.get_rtt()
+            overhead = self.get_overhead()
+            total = rtt + overhead if self.request_end else self.get_total_time()
+        return {**parts, "rtt": rtt, "overhead": overhead, "total": total}
+
 
 def track_latency(api_type):
     """Decorator to track latency for API endpoints"""
@@ -183,11 +208,6 @@ def track_latency(api_type):
             g.latency_tracker = tracker
 
             try:
-                # Record the actual start time for overhead calculation
-                # (after Flask routing/middleware has completed)
-                endpoint_start_time = time.time()
-                g.endpoint_start_time = endpoint_start_time
-
                 # Start validation stage
                 tracker.start_stage("validation")
 
@@ -223,31 +243,6 @@ def track_latency(api_type):
                 else:
                     status_code = getattr(response, "status_code", 200)
 
-                # Calculate latencies using actual broker API time
-                # Get actual broker API call time (if available from httpx_client)
-                broker_api_time = getattr(g, "broker_api_time", None)
-                endpoint_start_time = getattr(g, "endpoint_start_time", None)
-
-                if broker_api_time is not None and endpoint_start_time is not None:
-                    # Calculate total time from when endpoint actually started executing
-                    # (excludes Flask routing/middleware overhead)
-                    current_time = time.time()
-                    total_time = (current_time - endpoint_start_time) * 1000  # ms
-
-                    # Broker API time is what the httpx hook captured
-                    rtt = broker_api_time
-
-                    # Platform overhead is everything except the broker API call
-                    overhead = total_time - broker_api_time
-
-                    # Total is the sum
-                    total = total_time
-                else:
-                    # Fallback to old calculation if broker API time not available
-                    rtt = tracker.get_rtt()
-                    overhead = tracker.get_overhead()
-                    total = rtt + overhead
-
                 # Log the latency data
                 # Handle the case where orderid might be null in the response
                 order_id = response_data.get("orderid")
@@ -263,13 +258,7 @@ def track_latency(api_type):
                     g.get("user_id"),
                     request_data.get("symbol"),
                     api_type,
-                    {
-                        "rtt": rtt,  # Round-trip time (comparable to Postman/Bruno)
-                        "validation": tracker.stage_times.get("validation", 0),
-                        "broker_response": tracker.stage_times.get("broker_response", 0),
-                        "overhead": overhead,
-                        "total": total,
-                    },
+                    tracker.latencies(),
                     "SUCCESS" if status_code < 400 else "FAILED",
                     response_data.get("message") if status_code >= 400 else None,
                     _session_broker() if not request_data.get("apikey") else None,
@@ -278,20 +267,6 @@ def track_latency(api_type):
                 return response
 
             except Exception as e:
-                # Log error latency using actual broker API time if available
-                broker_api_time = getattr(g, "broker_api_time", None)
-                endpoint_start_time = getattr(g, "endpoint_start_time", None)
-
-                if broker_api_time is not None and endpoint_start_time is not None:
-                    current_time = time.time()
-                    total_time = (current_time - endpoint_start_time) * 1000
-                    rtt = broker_api_time
-                    overhead = total_time - broker_api_time
-                else:
-                    total_time = tracker.get_total_time()
-                    rtt = tracker.get_rtt()
-                    overhead = tracker.get_overhead()
-
                 has_request_data = "request_data" in locals()
                 _latency_log_executor.submit(
                     _log_latency_async,
@@ -300,13 +275,7 @@ def track_latency(api_type):
                     g.get("user_id"),
                     request_data.get("symbol") if has_request_data else None,
                     api_type,
-                    {
-                        "rtt": rtt,
-                        "validation": tracker.stage_times.get("validation", 0),
-                        "broker_response": 0,
-                        "overhead": overhead,
-                        "total": total_time,
-                    },
+                    tracker.latencies(),
                     "FAILED",
                     str(e),
                     _session_broker()

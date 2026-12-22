@@ -368,9 +368,11 @@ def _saturate(monkeypatch, broker_name):
         _aliceblue(monkeypatch)
     elif broker_name == "flattrade":
         from broker.flattrade.api import order_api
+        from utils.order_priority_limiter import OrderPriorityLimiter, _Sent
 
-        limiter = order_api.DATA_LIMITER.__class__("data", 9, 110)
-        limiter._reserved.extend([time.time()] * 110)
+        now = [time.monotonic()] * 110
+        limiter = OrderPriorityLimiter("data", 9, 110)
+        limiter._sent = _Sent(every=list(now), orders=list(now))
         monkeypatch.setattr(order_api, "DATA_LIMITER", limiter)
     elif broker_name == "fyers":
         _fyers(monkeypatch)

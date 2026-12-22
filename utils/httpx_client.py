@@ -4,12 +4,15 @@ with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
 """
 
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
+from utils import broker_timing
+from utils.broker_backpressure import note_request_sent
 from utils.lazy import LazyInit
 from utils.logging import get_logger
 
@@ -74,6 +77,37 @@ def watch_for_unanswered_writes():
         yield lost
     finally:
         _watch.lost = previous
+
+
+#: Statuses a gateway answers when the broker behind it did not reply, so a
+#: write may have arrived. 520 and 524 are Cloudflare's.
+_GATEWAY_LOST_STATUSES = frozenset({502, 504, 520, 524})
+
+
+@contextmanager
+def watch_for_doubtful_writes() -> Iterator[list[str]]:
+    """Collect writes made in this thread that may or may not have arrived.
+
+    Wider than ``watch_for_unanswered_writes``: it also counts a gateway error,
+    and a watch opened inside this one does not hide a write from it. For a
+    caller that repeats an order by itself and must not place it twice.
+
+    Yields:
+        list[str]: "METHOD host" for each such write.
+    """
+    previous = getattr(_watch, "doubtful", None)
+    doubtful: list[str] = []
+    _watch.doubtful = doubtful
+    try:
+        yield doubtful
+    finally:
+        _watch.doubtful = previous
+
+
+def _note_doubtful_write(request: httpx.Request) -> None:
+    doubtful = getattr(_watch, "doubtful", None)
+    if doubtful is not None:
+        doubtful.append(f"{request.method} {request.url.host}")
 
 
 #: Phrases brokers put in the body when they refuse a token, matched in lower
@@ -195,6 +229,15 @@ def _note_refused_token(response: httpx.Response) -> None:
         refused.append(f"{response.request.url.host}: {reason}")
 
 
+def _note_gateway_loss(response: httpx.Response) -> None:
+    """Response hook: record a write a gateway could not get an answer to."""
+    if (
+        response.status_code in _GATEWAY_LOST_STATUSES
+        and response.request.method not in _READ_METHODS
+    ):
+        _note_doubtful_write(response.request)
+
+
 def request_may_have_been_sent(error: httpx.TransportError) -> bool:
     """Whether a failed write may have reached its remote endpoint."""
     return not isinstance(error, _NOT_SENT_ERRORS)
@@ -225,10 +268,17 @@ class _BrokerTransport(httpx.HTTPTransport):
         lost = getattr(_watch, "lost", None)
         if lost is not None:
             lost.append(f"{request.method} {request.url.host}")
+        _note_doubtful_write(request)
 
 
 class _BrokerClient(httpx.Client):
     """HTTPX client using the broker transport while retaining env proxy mounts."""
+
+    def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        """Send ``request``, adding its time to the latency monitor's broker time."""
+        note_request_sent()
+        with broker_timing.broker_call():
+            return super().send(request, **kwargs)
 
     def _init_transport(
         self,
@@ -337,22 +387,8 @@ def request(method: str, url: str, **kwargs) -> httpx.Response:
     Raises:
         httpx.HTTPError: If the request fails
     """
-    import time
-
-    from flask import g
-
     client = get_httpx_client()
-
-    # Track actual broker API call time for latency monitoring
-    broker_api_start = time.time()
     response = client.request(method, url, **kwargs)
-    broker_api_end = time.time()
-
-    # Store broker API time in Flask's g object for latency tracking
-    if hasattr(g, "latency_tracker"):
-        broker_api_time_ms = (broker_api_end - broker_api_start) * 1000
-        g.broker_api_time = broker_api_time_ms
-        logger.debug(f"Broker API call took {broker_api_time_ms:.2f}ms")
 
     # Log the actual HTTP version used (info level for visibility)
     if response.http_version:
@@ -427,9 +463,6 @@ def _create_http_client() -> httpx.Client:
         httpx.Client: A configured HTTP client with protocol auto-negotiation and timing hooks
     """
     import os
-    import time
-
-    from flask import g
 
     # Event hooks for tracking broker API timing
     def log_request(request):
@@ -445,17 +478,6 @@ def _create_http_client() -> httpx.Client:
             start_time = response.request.extensions.get("start_time")
             if start_time:
                 duration_ms = (time.time() - start_time) * 1000
-
-                # Store broker API time in Flask's g object for latency tracking
-                try:
-                    from flask import has_request_context
-
-                    if has_request_context() and hasattr(g, "latency_tracker"):
-                        g.broker_api_time = duration_ms
-                        logger.debug(f"Broker API call took {duration_ms:.2f}ms")
-                except (RuntimeError, AttributeError):
-                    # Not in Flask request context or g not available
-                    pass
 
                 logger.debug(f"Request completed in {duration_ms:.2f}ms")
         except Exception as e:
@@ -495,7 +517,7 @@ def _create_http_client() -> httpx.Client:
             # Add event hooks for latency tracking
             event_hooks={
                 "request": [log_request],
-                "response": [log_response, _note_refused_token],
+                "response": [log_response, _note_refused_token, _note_gateway_loss],
             },
         )
 

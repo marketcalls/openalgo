@@ -725,7 +725,6 @@ def test_a_read_endpoint_clamps_and_retries(monkeypatch, fresh_limiters) -> None
 
     client = _FakeClient([_REJECTION, _OK])
     monkeypatch.setattr(order_api, "get_httpx_client", lambda: client)
-    monkeypatch.setattr(order_api.time, "sleep", lambda _s: None)
     monkeypatch.setenv("BROKER_API_KEY", "FZ06120:::secret")
 
     result = order_api.get_api_response("/PiConnectAPI/OrderBook", "tok", method="POST")
@@ -741,7 +740,6 @@ def test_a_read_endpoint_gives_up_after_the_retry_budget(monkeypatch, fresh_limi
 
     client = _FakeClient([_REJECTION] * 10)
     monkeypatch.setattr(order_api, "get_httpx_client", lambda: client)
-    monkeypatch.setattr(order_api.time, "sleep", lambda _s: None)
     monkeypatch.setenv("BROKER_API_KEY", "FZ06120:::secret")
 
     result = order_api.get_api_response("/PiConnectAPI/OrderBook", "tok", method="POST")
@@ -795,7 +793,6 @@ def test_funds_clamps_and_retries(monkeypatch, fresh_limiters) -> None:
     from broker.flattrade.api import funds
 
     client = _FakeClient([_REJECTION, {"stat": "Ok", "cash": "100"}])
-    monkeypatch.setattr(funds.time, "sleep", lambda _s: None)
 
     result = funds.fetch_data("/PiConnectAPI/Limits", "payload", {}, client)
 

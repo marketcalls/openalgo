@@ -10,9 +10,11 @@ from broker.flattrade.api.rate_limit import (
     ORDER_LIMITER,
     clamp_from_response,
     rate_limit_retry_delay,
+    wait_before_retry,
 )
 from broker.flattrade.mapping.order_data import normalize_order_status
 from broker.flattrade.mapping.transform_data import (
+    PositionPrice,
     SLMOrderRefused,
     map_product_type,
     reverse_map_product_type,
@@ -24,6 +26,7 @@ from database.token_db import get_br_symbol, get_symbol, get_token
 from utils.broker_backpressure import BrokerBusyError, BusyResponse, busy_response
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
+from utils.order_priority_limiter import order_read
 from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -81,7 +84,7 @@ def get_api_response(endpoint, auth, method="GET", payload="", retry_count=0):
     # and every later poll fails the same way (issue #1806).
     delay = rate_limit_retry_delay(parsed, DATA_LIMITER, retry_count, endpoint)
     if delay is not None:
-        time.sleep(delay)
+        wait_before_retry(delay)
         return get_api_response(endpoint, auth, method, payload, retry_count + 1)
 
     return parsed
@@ -189,6 +192,13 @@ def get_open_position(tradingsymbol, exchange, producttype, auth):
     return net_qty
 
 
+ORDER_NOT_PRICED_MESSAGE = (
+    "No order was sent. OpenAlgo reads the live price to protect a market order, "
+    "and Flattrade's request limit is used up for the moment. Try again in a few "
+    "seconds."
+)
+
+
 class _RejectedResponse:
     """Stands in for a broker response to an order refused before sending.
 
@@ -201,7 +211,7 @@ class _RejectedResponse:
     status_code = 400
 
 
-def place_order_api(data, auth):
+def place_order_api(data, auth, position_price=None):
     AUTH_TOKEN = auth
 
     full_api_key = os.getenv("BROKER_API_KEY")
@@ -209,11 +219,16 @@ def place_order_api(data, auth):
     data["apikey"] = BROKER_API_KEY
     token = get_token(data["symbol"], data["exchange"])
     try:
-        newdata = transform_data(data, token, AUTH_TOKEN)
+        newdata = transform_data(data, token, AUTH_TOKEN, position_price)
     except SLMOrderRefused as refused:
         # Refused before anything reached the broker; the message names the fix.
         logger.warning(f"PlaceOrder refused: {refused}")
         return _RejectedResponse(), {"status": "error", "message": str(refused)}, None
+    except BrokerBusyError as busy:
+        # The price that protects the order could not be read in time. Without
+        # it the order would go out as an unprotected market order.
+        logger.warning(f"PlaceOrder not sent, no turn for its price: {busy}")
+        return busy_response(ORDER_NOT_PRICED_MESSAGE)
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
 
     payload = "jData=" + json.dumps(newdata) + "&jKey=" + AUTH_TOKEN
@@ -268,12 +283,13 @@ def place_smartorder_api(data, auth):
         position_size = int(data.get("position_size", "0"))
 
         # Get current open position for the symbol. A position read the rate
-        # limiter refused (gthread only) fails the smart order: sizing it
+        # limiter refused fails the smart order: sizing it
         # against a book that was never fetched could repeat or reverse a fill.
         try:
-            current_position = int(
-                get_open_position(symbol, exchange, map_product_type(product), AUTH_TOKEN)
-            )
+            with order_read():
+                current_position = int(
+                    get_open_position(symbol, exchange, map_product_type(product), AUTH_TOKEN)
+                )
         except BrokerBusyError as busy:
             return busy_response(str(busy))
 
@@ -351,13 +367,15 @@ def close_all_positions(current_api_key, auth):
     # Fetch the current open positions
     AUTH_TOKEN = auth
 
-    positions_response = get_positions(AUTH_TOKEN)
+    with order_read():
+        positions_response = get_positions(AUTH_TOKEN)
+    read_at = time.monotonic()
 
     # Check if the positions data is null or empty
     if positions_response is None or positions_response[0]["stat"] == "Not_Ok":
         return {"message": "No Open Positions Found"}, 200
 
-    refused = 0
+    refusals = []
     attempted = 0
     if positions_response:
         # Loop through each position to close
@@ -389,10 +407,14 @@ def close_all_positions(current_api_key, auth):
             logger.debug(f"{place_order_payload}")
 
             # Place the order to close the position
-            res, response, orderid = place_order_api(place_order_payload, auth)
+            res, response, orderid = place_order_api(
+                place_order_payload,
+                auth,
+                PositionPrice.of(position, read_at),
+            )
             attempted += 1
             if isinstance(res, BusyResponse):
-                refused += 1
+                refusals.append(response["message"])
 
             # logger.debug(f"{res}")
             # logger.debug(f"{response}")
@@ -400,16 +422,24 @@ def close_all_positions(current_api_key, auth):
 
             # Note: Ensure place_order_api handles any errors and logs accordingly
 
-    if refused:
-        # Only under the gthread worker, where the order window refuses a
-        # square-off whose turn is too far away instead of sending it late.
+    if refusals:
         # Reporting success here would leave those positions unwatched.
+        reasons = []
+        if ORDER_NOT_PRICED_MESSAGE in refusals:
+            reasons.append(
+                "Flattrade's request limit is used up for the moment and OpenAlgo could "
+                "not read the price that protects a market order"
+            )
+        if any(message != ORDER_NOT_PRICED_MESSAGE for message in refusals):
+            reasons.append(
+                "Flattrade allows only a limited number of orders per minute and "
+                "their turn was too far away"
+            )
         return {
             "status": "error",
             "message": (
-                f"{refused} of {attempted} open positions were not squared off, because "
-                "Flattrade allows only a limited number of orders per minute and "
-                "their turn was too far away. Check your positions and square off "
+                f"{len(refusals)} of {attempted} open positions were not squared off, because "
+                f"{', and '.join(reasons)}. Check your positions and square off "
                 "the rest again."
             ),
         }, 429
@@ -503,7 +533,8 @@ def cancel_all_orders_api(data, auth):
 
     AUTH_TOKEN = auth
 
-    order_book_response = get_order_book(AUTH_TOKEN)
+    with order_read():
+        order_book_response = get_order_book(AUTH_TOKEN)
     # logger.debug(f"{order_book_response}")
     if order_book_response is None:
         return [], []  # Return empty lists indicating failure to retrieve the order book
