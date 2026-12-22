@@ -144,10 +144,11 @@ def _shown(reading: Reading) -> str:
 
 
 def with_tables(reading: Reading, tables: Sequence[str]) -> Reading:
-    """``reading`` with the tables of the views its turn drew after its text, a quiet run left quiet.
+    """``reading`` with the tables of the views and cards its turn drew after its text, a quiet
+    run left quiet.
 
-    A view is drawn in the run's own chat, and the report is text in another
-    chat and on the trader's channels, so the figures travel as its tables.
+    A view or a card is drawn in the run's own chat, and the report is text in
+    another chat and on the trader's channels, so the figures travel as tables.
     """
     if not tables or reading.report == "quiet":
         return reading
@@ -167,7 +168,7 @@ def turn_ended(
 ) -> None:
     """Report a routine run whose turn just ended without waiting on the trader. Never raises.
 
-    ``tables`` are the Markdown tables of the views the turn drew
+    ``tables`` are the Markdown tables of the views and cards the turn drew
     (:func:`services.agent.data_text.tables_drawn`).
     """
     try:

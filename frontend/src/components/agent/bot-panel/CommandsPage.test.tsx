@@ -86,7 +86,7 @@ describe("a bot's Commands page", () => {
     const toggle = await screen.findByRole('switch', { name: 'Run commands' })
     expect(toggle).not.toBeChecked()
     expect(screen.getByText(WARNING)).toBeInTheDocument()
-    expect(screen.queryByRole('radiogroup', { name: 'Level' })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: 'Approval level' })).toBeNull()
     expect(client.get).toHaveBeenCalledWith('/agent/api/commands/bots/builtin')
   })
 
@@ -97,7 +97,7 @@ describe("a bot's Commands page", () => {
     await userEvent.click(await screen.findByRole('switch', { name: 'Run commands' }))
 
     expect(client.put).toHaveBeenCalledWith('/agent/api/commands/bots/builtin', { on: true })
-    expect(await screen.findByRole('radiogroup', { name: 'Level' })).toBeInTheDocument()
+    expect(await screen.findByRole('radiogroup', { name: 'Approval level' })).toBeInTheDocument()
   })
 
   it('names the risk on Full access, which starts picked', async () => {

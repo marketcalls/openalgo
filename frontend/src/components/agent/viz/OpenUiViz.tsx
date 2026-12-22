@@ -16,10 +16,18 @@
  *   light or dark mode (the analyzer's is dark) and sits on OpenAlgo's card
  *   and text colours (`VIEW_SURFACE`); charts keep the library's palette.
  * - **No URL is fetched** (`lib/agent/viewGuard.ts`).
+ * - **A part the renderer could not draw is said** on the Sources line
+ *   rather than left as a gap, until the program changes; `render_ui` refuses
+ *   most such programs first.
  */
 
 import { ThemeProvider } from '@openuidev/intelligent-ui-library'
-import { type LibraryActionEvent, Renderer, useDataSources } from '@openuidev/react-lang'
+import {
+  type LibraryActionEvent,
+  type OpenUIError,
+  Renderer,
+  useDataSources,
+} from '@openuidev/react-lang'
 import {
   Component,
   memo,
@@ -35,6 +43,7 @@ import {
 } from 'react'
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
 import { prefillComposer } from '@/lib/agent/composer'
+import { componentParameters } from '@/lib/agent/openuiLibrary'
 import { composerTextFor, type ViewActionEvent } from '@/lib/agent/viewActions'
 import {
   keptState,
@@ -171,6 +180,36 @@ function useOnScreen(frame: RefObject<HTMLDivElement | null>, visibility: ViewVi
   useEffect(() => () => visibility.close(), [visibility])
 }
 
+const REQUIRED = new Map(
+  Object.entries(componentParameters(agentViewLibrary)).map(([name, parameters]) => [
+    name,
+    new Set(parameters.filter((parameter) => parameter.required).map((parameter) => parameter.name)),
+  ])
+)
+
+/**
+ * Whether a value of the wrong type dropped its component: lang-core prunes an
+ * optional argument or a list item and draws the rest, but not a required one.
+ */
+function dropsItsPart(error: OpenUIError): boolean {
+  const name = error.path?.slice(1)
+  if (!error.component || !name || name.includes('/')) return false
+  return REQUIRED.get(error.component)?.has(name) ?? false
+}
+
+/**
+ * Whether the renderer left part of the view undrawn: a parse, validation or
+ * render error. A read that failed is said beside its source, and a warning,
+ * an argument past the last one or one the renderer drops still draws.
+ */
+function leftUndrawn(errors: readonly OpenUIError[]): boolean {
+  return errors.some((error) => {
+    if (error.severity === 'warning' || error.code === 'excess-args') return false
+    if (error.source !== 'parser' && error.source !== 'runtime') return false
+    return error.code !== 'type-mismatch' || dropsItsPart(error)
+  })
+}
+
 function onViewAction(event: ViewActionEvent, sources: SourceBook) {
   if (event.type === OPEN_WEB_PAGE) {
     const page = sources.citedPage(event.params?.url)
@@ -254,6 +293,15 @@ export const OpenUiViz = memo(function OpenUiViz({
     [conversationId, sources, visibility]
   )
   const { keep, problem } = useKeptState(conversationId, view, writing)
+  const failedToRender = useRef({ markup, failed: false })
+  const onError = useCallback(
+    (errors: OpenUIError[]) => {
+      if (failedToRender.current.markup !== markup) failedToRender.current = { markup, failed: false }
+      if (errors.some((error) => error.code === 'render-error')) failedToRender.current.failed = true
+      sources.setUndrawn(failedToRender.current.failed || leftUndrawn(errors))
+    },
+    [markup, sources]
+  )
   const onAction = useCallback(
     (event: LibraryActionEvent<typeof agentViewLibrary>) => onViewAction(event, sources),
     [sources]
@@ -288,7 +336,7 @@ export const OpenUiViz = memo(function OpenUiViz({
               onAction={onAction}
               onStateUpdate={keep}
               initialState={state}
-              onError={() => undefined}
+              onError={onError}
             >
               <ViewContent />
               <ViewSources />

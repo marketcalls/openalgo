@@ -448,6 +448,11 @@ function PendingConfirm({
         ))}
       </ul>
       <MissingDetails missing={missing} />
+      {pending.level ? (
+        <p className="text-xs text-muted-foreground" data-approval-level>
+          Approval level: {pending.level}
+        </p>
+      ) : null}
       <div className="flex gap-2">
         <Button type="button" size="sm" onClick={() => decide(true)} disabled={incomplete}>
           Approve

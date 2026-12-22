@@ -77,6 +77,7 @@ from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
 from services.agent import (
+    approval_levels,
     automation_switches,
     backup_model,
     bot_history,
@@ -6294,7 +6295,7 @@ class _TurnRecorder:
         return "".join(self.text)
 
     def data_tables(self) -> list[str]:
-        """The Markdown table of each data view this turn drew, for a report sent as text."""
+        """The Markdown tables of the views and cards this turn drew, for a report sent as text."""
         return data_text.tables_drawn(self._viz)
 
     def questions(self) -> list[dict[str, Any]]:
@@ -6371,6 +6372,8 @@ def _record_stream(
     username: str,
     ticket: stream_registry.StreamTicket | None = None,
     on_recorded: Callable[[], None] | None = None,
+    *,
+    source: str | usage_ledger.Follow | None,
 ):
     """Pass SSE text through untouched while recording what it carried.
 
@@ -6392,6 +6395,8 @@ def _record_stream(
         ticket: The stream's slot, released once the turn is persisted.
         on_recorded: Called once the turn is persisted (an engine turn frees
             its conversation then).
+        source: Who started the turn, as the usage ledger books it
+            (:func:`usage_ledger.book`).
 
     Yields:
         Each chunk exactly as it arrived.
@@ -6430,6 +6435,7 @@ def _record_stream(
                 recorder.spent,
                 kind=usage_ledger.TURN,
                 conversation_id=conversation_id,
+                source=source,
                 run_id=recorder.run_id,
             )
         finally:
@@ -6507,6 +6513,13 @@ class _Unattended:
     also: report_delivery.AlsoSend | None = None
 
 
+def _usage_source(origin: str | None, body: Mapping[str, Any]) -> str | None:
+    """Who started a turn, for the usage ledger: the server for a turn with an ``origin``,
+    else a chat app or the trader, on the Agent page or the trading panel. None, booked as
+    not recorded, for an origin with no source."""
+    return usage_ledger.source_of(origin, chat_app=body.get(CHAT_APP_FIELD) is True)
+
+
 def _stream_response(
     chunks,
     recorder,
@@ -6516,12 +6529,17 @@ def _stream_response(
     on_recorded=None,
     *,
     surface: str,
+    source: str | usage_ledger.Follow | None,
     cancel: Callable[[str | None], None] = _cancel_api_run,
     unattended: _Unattended | None = None,
     trading: bool = False,
     read_mark: object | None = None,
 ) -> Response:
     """The SSE response for one turn, which the server drives to its end.
+
+    ``source`` is who started the turn, booked with its usage
+    (:func:`_usage_source`); :data:`usage_ledger.FOLLOW` for a resumed run, which
+    follows its first part.
 
     The turn holds ``ticket`` until its answer is stored, and the response only
     follows it. A chat turn, on the Agent page or the trading panel, goes on
@@ -6607,7 +6625,9 @@ def _stream_response(
 
     try:
         follower = turn.drive(
-            _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
+            _record_stream(
+                chunks, recorder, conversation_id, username, ticket, recorded, source=source
+            ),
             wrap=_carried,
             then=then,
         )
@@ -7299,7 +7319,8 @@ def _build_context(
     A turn whose body sets :data:`CHAT_APP_FIELD` gets no data tool cards: its
     answer goes to a chat app, which cannot show one, so the data tools neither
     draw a card nor tell the model one is on screen. Neither that turn nor one
-    whose body sets ``report_delivery.SENT_AS_TEXT`` shows a connector's view.
+    whose body sets ``report_delivery.SENT_AS_TEXT`` shows a connector's view,
+    and the latter is told which of its figures must be written out.
 
     ``operator_message`` is the turn's own message from the person, and it is
     the surface's job to supply it. The web search taint boundary builds every
@@ -7332,11 +7353,14 @@ def _build_context(
     extras[live_frames.LIVE_KEY] = live_frames.LiveFrames()
     extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
     extras[data_results.KEY] = data_results.TurnResults()
+    sent_as_text = body.get(report_delivery.SENT_AS_TEXT) is True
+    if sent_as_text:
+        extras[tools_module.SENT_AS_TEXT_KEY] = True
     if body.get(CHAT_APP_FIELD) is True:
         extras[tools_module.CHAT_APP_KEY] = True
     else:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
-        if body.get(report_delivery.SENT_AS_TEXT) is not True:
+        if not sent_as_text:
             extras[mcp_views.KEY] = True
     return ToolContext(
         api_key=api_key,
@@ -8101,6 +8125,7 @@ def _open_chat_turn(
         tool_frames=viz_sink_module.frame_hook(viz_sink),
         user_message_id=user_message_id,
         live=live_frames.live_of(context),
+        approval_level=approval_levels.label_now(context),
         steering=_steering_for(conversation_id, background=origin is not None),
     )
 
@@ -8116,6 +8141,7 @@ def _open_chat_turn(
             _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
         ),
         surface=surface,
+        source=_usage_source(origin, body),
         unattended=None if origin is None else _Unattended(origin, message, allowance, also),
         trading=context.trading_enabled,
         read_mark=read_mark,
@@ -8741,6 +8767,7 @@ def _backup_run(
             tool_frames=viz_sink_module.frame_hook(viz_sink),
             user_message_id=user_message_id,
             live=live_frames.live_of(context),
+            approval_level=approval_levels.label_now(context),
             steering=_steering_for(conversation_id, background=ask.origin is not None),
         )
 
@@ -8834,6 +8861,7 @@ def _signed_out_backup(
         username,
         ticket,
         surface=ask.surface,
+        source=_usage_source(ask.origin, body),
         cancel=cancel,
         unattended=None
         if ask.origin is None
@@ -9031,6 +9059,7 @@ def _engine_chat_turn(
                 run.recorded, _noticed_chat(conversation_id, username, ask.turn_bot)
             ),
             surface=ask.surface,
+            source=_usage_source(ask.origin, body),
             cancel=cancel,
             unattended=(
                 None
@@ -9230,6 +9259,7 @@ def _resume_paused_run(
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
                 shown_cards=_shown_cards(conversation_id, run_id, decisions),
                 live=live_frames.live_of(context),
+                approval_level=approval_levels.label_now(context),
                 steering=_steering_for(conversation_id, background=unattended is not None),
             ),
         )
@@ -9246,6 +9276,7 @@ def _resume_paused_run(
                 _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
             ),
             surface=surface,
+            source=usage_ledger.FOLLOW,
             unattended=unattended,
             trading=context.trading_enabled,
         )

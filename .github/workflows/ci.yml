@@ -131,6 +131,7 @@ jobs:
             test/test_flattrade_data_silence_watchdog.py \
             test/test_requirements_parity.py \
             test/test_fyers_index_hsm_mapping.py \
+            test/test_fyers_option_chain_expiry.py \
             test/test_qty_freeze_unknown_default.py \
             test/test_migrate_qty_freeze_nov_2026.py \
             test/test_migrate_muhurat_2026.py \
@@ -250,6 +251,7 @@ jobs:
             test/test_agent_pdf_attachments.py \
             test/test_agent_turn_watch.py \
             test/test_agent_usage_ledger.py \
+            test/test_agent_usage_meters.py \
             test/test_agent_page_reader.py \
             test/test_agent_spend_cap.py \
             test/test_agent_prompt_size.py \
@@ -289,6 +291,7 @@ jobs:
             test/test_alerts_routing.py \
             test/test_alerts_webhooks.py \
             test/test_migrate_agent.py \
+            test/test_migrate_agent_usage_source.py \
             test/test_agent_turn_context.py \
             test/test_agent_bot_setup.py \
             test/test_agent_check_backs.py \
@@ -317,6 +320,8 @@ jobs:
             test/test_agent_run_queue.py \
             test/test_agent_run_queue_resources.py \
             test/test_migrate_agent_commands.py \
+            test/test_migrate_agent_approval_levels.py \
+            test/test_agent_approval_levels.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
             test/test_agent_commands_floor.py \
@@ -679,6 +684,7 @@ jobs:
           test/test_agent_pdf_attachments.py
           test/test_agent_turn_watch.py
           test/test_agent_usage_ledger.py
+          test/test_agent_usage_meters.py
           test/test_agent_page_reader.py
           test/test_agent_spend_cap.py
           test/test_agent_chart_surface.py
@@ -716,6 +722,7 @@ jobs:
           test/test_alerts_routing.py
           test/test_alerts_webhooks.py
           test/test_migrate_agent.py
+          test/test_migrate_agent_usage_source.py
           test/test_agent_turn_context.py
           test/test_agent_bot_setup.py
           test/test_agent_check_backs.py
@@ -745,6 +752,8 @@ jobs:
           test/test_agent_run_queue_resources.py
           test/test_gthread_agent_run_queue.py
           test/test_migrate_agent_commands.py
+          test/test_migrate_agent_approval_levels.py
+          test/test_agent_approval_levels.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
           test/test_agent_commands_floor.py

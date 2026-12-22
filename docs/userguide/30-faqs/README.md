@@ -12,7 +12,7 @@ Yes. OpenAlgo is released under the AGPL v3.0 license. Broker API access, market
 
 ### Which brokers are supported?
 
-The current repository contains 38 plugin directories: 37 securities integrations and Delta Exchange for crypto derivatives. See [Broker Connection](../06-broker-connection/README.md) for the authoritative plugin identifiers. Supported exchanges and features vary by plugin.
+The current repository contains 40 plugin directories: 38 securities integrations, and Delta Exchange and CoinDCX for crypto. See [Broker Connection](../06-broker-connection/README.md) for the authoritative plugin identifiers. Supported exchanges and features vary by plugin.
 
 ### Can I use live trading?
 
