@@ -15,7 +15,7 @@ The Sandbox margin system replicates real exchange margin requirements with conf
 │  Starting Capital      │  ₹1,00,00,000 (1 Crore)               │
 ├─────────────────────────────────────────────────────────────────┤
 │  Available Balance     │  Capital - Used Margin + Realized P&L │
-│  Used Margin           │  Blocked for open positions           │
+│  Used Margin           │  Held by positions, orders and GTTs   │
 │  Realized P&L          │  Booked profit/loss from closed trades│
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -226,6 +226,32 @@ def book_pnl(pnl_amount, description=""):
 │     Realized P&L: ₹500                                       │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+## From Order To Position
+
+Used margin is the sum of what open positions, resting orders (open or trigger
+pending) and GTTs that have not fired hold, each counted once.
+
+- **Place.** An order reserves margin only for the quantity that opens exposure.
+  Closing or reducing a position reserves nothing; selling 150 against a long of
+  100 reserves for 50. A stop order is priced at its trigger. Amounts are whole
+  paisa.
+- **Modify.** The reservation moves to what the new quantity and price need. If
+  the balance cannot cover it the change is refused and the order is unchanged.
+- **Fill.** In one commit the order gives up its reservation, the closed part of
+  the position gives up its share, and the position takes the margin of the
+  quantity this fill opened. That is worked out against the position at the
+  fill, which may differ from the one at placement. The fill is never refused:
+  if it needs more than was reserved, the available balance can go below zero,
+  as it can for charges.
+- **Cancel or reject.** The reservation goes back to the available balance in
+  the same commit.
+- **Reset.** Orders and GTTs still resting hold their margin out of the new
+  capital.
+
+Reconciliation compares used margin with that sum after every fill, when the
+sandbox starts and after each broker login. Margin nothing holds is released.
+Margin missing for something that still holds it is blocked again.
 
 ## MIS Leverage Example
 

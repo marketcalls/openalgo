@@ -79,7 +79,7 @@ def test_an_untouched_stop_does_not_fill_at_its_limit(ledger: Ledger) -> None:
 
 def test_a_triggered_stop_takes_a_new_price_and_fills_there(ledger: Ledger) -> None:
     stop = _resting_past_trigger(ledger)
-    ok, response, _ = ledger.modify(stop, price=98, trigger_price=100, quantity=20)
+    ok, response, _ = ledger.modify(stop, price=98, trigger_price=100.0012, quantity=20)
     assert ok, response
 
     ledger.tick(99, stop)

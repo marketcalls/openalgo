@@ -54,6 +54,7 @@ from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+
 def claim_order_fill(order, execution_price, now):
     """Mark an order complete if, and only if, it is still pending.
 

@@ -28,6 +28,9 @@ There is no `sandbox/polling_execution_engine.py`; polling behavior is implement
 - Buy limits match when market price is at or below the limit; sell limits match when it is at or above the limit.
 - Buy stop orders trigger at or above trigger price; sell stop orders trigger at or below it.
 - Stop-market orders fill at the available market price after trigger.
+- A stop-limit order whose trigger was touched is a limit order from then on, whatever the price does to the trigger next. It fills at the last price when the trigger and the limit are met by the same price, and at its limit price once it rests open. Its trigger can no longer be changed.
+- A stale quote neither fills an order nor touches a trigger.
+- An order, its trade, charges, position and margin land in one commit.
 - Matching must be atomic enough to prevent duplicate fills when WebSocket and fallback checks overlap.
 - Completed orders create trades and update positions, realized/unrealized effects, and blocked/released margin through the sandbox managers.
 - Engine-generated order-filled, auto-square-off, and T+1 settlement events update the UI through the EventBus Socket.IO subscriber.

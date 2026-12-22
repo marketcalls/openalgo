@@ -6,6 +6,24 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
+## [Unreleased]
+
+### Sandbox margin and stop-loss fixes
+
+- **A resting order keeps its margin.** Any fill used to release the margin of
+  every other resting order, which then could not be cancelled ("only ₹200.00 is
+  reserved"). Orders already in that state are repaired when the sandbox next
+  starts: their margin is blocked again, so the available balance can drop.
+- **A reversal holds the right margin.** Going from long 100 to short 50 held a
+  third of the margin the short needs, so 5x intraday became 15x.
+- **A triggered stop-limit order fills.** Once its trigger is touched it is a
+  limit order; it used to wait for the trigger again and miss the pullback.
+- Modifying an order now moves its margin with it, a rejected fill gives its
+  margin back, and very small orders can be cancelled.
+
+Contributed by @dmchandru (#2282), @punksterlabs (#1704) and @vivek386sx
+(#2802).
+
 ## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release

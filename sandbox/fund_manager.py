@@ -1247,7 +1247,7 @@ def reconcile_all_users_margin():
         logger.info(
             f"=== Margin reconciliation complete: "
             f"{users_checked} users checked, {discrepancies_found} discrepancies fixed, "
-            f"total margin released: {total_released} ==="
+            f"net margin released: {total_released} ==="
         )
 
         return {

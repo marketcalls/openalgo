@@ -37,6 +37,7 @@ from sandbox.resting_orders import (
     required_margin,
     reserved_margin,
     takes_margin,
+    to_paisa,
 )
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
@@ -935,7 +936,12 @@ class OrderManager:
                 name: value for name, value in changes.items() if value != getattr(order, name)
             }
             waiting = awaits_trigger(order)
-            if "trigger_price" in values and order.price_type == "SL" and not waiting:
+            # Compared at the two places the column reads back, or sending the
+            # same four-place currency trigger again would count as a change.
+            moves_trigger = "trigger_price" in values and (
+                to_paisa(values["trigger_price"]) != order.trigger_price
+            )
+            if moves_trigger and order.price_type == "SL" and not waiting:
                 db_session.rollback()
                 return (
                     False,

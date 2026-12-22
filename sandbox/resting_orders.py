@@ -8,7 +8,7 @@ reconciliation did not count or the position did not receive.
 from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from sqlalchemy import Float, and_, literal, or_, select, type_coerce
 
@@ -23,6 +23,8 @@ from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from sandbox.fund_manager import FundManager
 
 logger = get_logger(__name__)
@@ -35,12 +37,29 @@ PENDING_ORDER_STATUSES = ("open", "trigger pending")
 _PAISA = Decimal("0.01")
 
 
+class PlacedOrder(Protocol):
+    """What these functions read of a ``SandboxOrders`` row."""
+
+    orderid: str
+    user_id: str
+    symbol: str
+    exchange: str
+    product: str
+    action: str
+    quantity: int
+    price_type: str
+    order_status: str
+    margin_blocked: Decimal | None
+    order_timestamp: datetime
+    update_timestamp: datetime
+
+
 def to_paisa(amount: Decimal) -> Decimal:
     """Round to the two places every money column is read back with."""
     return Decimal(amount).quantize(_PAISA, rounding=ROUND_HALF_UP)
 
 
-def awaits_trigger(order: SandboxOrders) -> bool:
+def awaits_trigger(order: PlacedOrder) -> bool:
     """Whether a pending stop order's trigger has yet to be touched.
 
     An open SL order is a limit order whose trigger fired. The exception is a
@@ -53,7 +72,7 @@ def awaits_trigger(order: SandboxOrders) -> bool:
     """
     if order.order_status == "trigger pending":
         return True
-    return bool(order.price_type == "SL" and order.update_timestamp < order.order_timestamp)
+    return order.price_type == "SL" and order.update_timestamp < order.order_timestamp
 
 
 def opening_quantity(position_quantity: int, action: str, quantity: int) -> int:
@@ -78,7 +97,7 @@ def takes_margin(symbol: str, exchange: str, product: str, action: str) -> bool:
     )
 
 
-def position_quantity(order: SandboxOrders) -> int:
+def position_quantity(order: PlacedOrder) -> int:
     """The signed quantity held now in the position an order acts on."""
     quantity = db_session.execute(
         select(SandboxPositions.quantity).where(
@@ -91,7 +110,7 @@ def position_quantity(order: SandboxOrders) -> int:
     return quantity or 0
 
 
-def _margin_price(order: SandboxOrders) -> Decimal | None:
+def _margin_price(order: PlacedOrder) -> Decimal | None:
     """The price an order's margin is worked out at: the trigger for a stop, else its price.
 
     Read as stored. The column type rounds to two places on the way out, and a
@@ -110,7 +129,7 @@ def _margin_price(order: SandboxOrders) -> Decimal | None:
     return Decimal(str(price)) if price else None
 
 
-def required_margin(funds: FundManager, order: SandboxOrders, held_quantity: int) -> Decimal | None:
+def required_margin(funds: FundManager, order: PlacedOrder, held_quantity: int) -> Decimal | None:
     """The margin for the part of a placed order that opens exposure.
 
     Args:
@@ -134,7 +153,7 @@ def required_margin(funds: FundManager, order: SandboxOrders, held_quantity: int
     return margin
 
 
-def reserved_margin(funds: FundManager, order: SandboxOrders, held_quantity: int) -> Decimal:
+def reserved_margin(funds: FundManager, order: PlacedOrder, held_quantity: int) -> Decimal:
     """The margin a resting order holds in used margin.
 
     NULL records that nothing was reserved. Zero is what the migration that
@@ -146,7 +165,7 @@ def reserved_margin(funds: FundManager, order: SandboxOrders, held_quantity: int
     if recorded is None:
         return Decimal("0.00")
     if recorded > 0:
-        return Decimal(recorded)
+        return recorded
     return required_margin(funds, order, held_quantity) or Decimal("0.00")
 
 
