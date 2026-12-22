@@ -252,9 +252,15 @@ interface RowChart {
   overlaps: number
   /** How far a row's value reaches past the row. */
   spill: number
+  /** Whether the chart is a scroll box, with its scrollbar. */
+  scrolls: boolean
+  /** How much of the hovered row's tooltip the chart or its card cuts off. */
+  cut: number
 }
 
 async function rowChartOf(view: Locator): Promise<RowChart> {
+  await view.locator('.openui-dashboard-hrow').first().hover({ position: { x: 150, y: 8 } })
+  await view.locator('.openui-dashboard-rowtip').waitFor()
   return view.evaluate((node) => {
     const chart = node.querySelector('.openui-dashboard-rowchart')
     if (!chart) throw new Error('no row chart')
@@ -267,7 +273,19 @@ async function rowChartOf(view: Locator): Promise<RowChart> {
       const value = row.lastElementChild
       return value ? value.scrollWidth - value.clientWidth : 0
     }
+    const scrolls = getComputedStyle(chart).overflowX !== 'visible'
+    const tip = chart.querySelector<HTMLElement>('.openui-dashboard-rowtip')
+    if (!tip) throw new Error('no tooltip')
+    const box = tip.getBoundingClientRect()
+    const cutBy = (element: Element) => {
+      const edge = element.getBoundingClientRect()
+      return Math.max(0, edge.left - box.left, box.right - edge.right)
+    }
+    const above = Math.max(0, chart.getBoundingClientRect().top - box.top)
+    const inScroller = scrolls && chart.contains(tip.offsetParent)
     return {
+      scrolls,
+      cut: inScroller ? Math.max(above, cutBy(chart)) : cutBy(node),
       track: Math.min(...rows.map((row) => row.children[1].getBoundingClientRect().width)),
       overlaps: ticks.filter((tick, at) => at > 0 && tick.left < ticks[at - 1].right).length,
       spill: Math.max(...rows.map(spillOf)),
@@ -286,12 +304,14 @@ for (const width of [720, 336, 300]) {
           await view.screenshot({ path: `${process.env.PARITY_SHOTS}/${name}-${width}-${mode}.png` })
         }
         const wider = await view.evaluate((node) => node.scrollWidth - node.clientWidth)
-        expect(wider, `${name} stays in its message`).toBeLessThanOrEqual(0)
+        expect.soft(wider, `${name} stays in its message`).toBeLessThanOrEqual(0)
         if (!ROW_CHART_CASES.some((item) => item.name === name)) continue
         const drawn = await rowChartOf(view)
         expect.soft(drawn.track, `${name} track`).toBeGreaterThanOrEqual(130)
         expect.soft(drawn.overlaps, `${name} axis numbers`).toBe(0)
         expect.soft(drawn.spill, `${name} value`).toBeLessThanOrEqual(0)
+        expect.soft(drawn.scrolls, `${name} scrolls`).toBe(width < 720)
+        expect.soft(drawn.cut, `${name} tooltip`).toBeLessThanOrEqual(0)
       }
     })
   }

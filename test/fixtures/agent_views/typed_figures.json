@@ -591,6 +591,30 @@
       "typed": false
     },
     {
+      "name": "a read times zero",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"Where it stands\", q.quote.ltp * 0)])])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a page's title beside read figures",
+      "markup": "root = Dashboard([lead, src])\nlead = Section(\"\", [Kpis([Kpi(\"LTP\", q.quote.ltp)])])\nsrc = WebSources([{url: \"https://example.com/a\", title: \"Revenue up 12% to 64,259\"}])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col chart of read rows with a typed value set in",
+      "markup": "root = Col([c])\nc = Chart(\"bar\", @Update(pos.positions, \"symbol\", \"SBIN\", \"pnl\", 24500), \"symbol\", [\"pnl\"])\npos = Query(\"positions\", {}, {positions: []}, 30)",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col table cell of a two digit price as text",
+      "markup": "root = Col([t])\nt = Table([\"Field\", \"Value\"], [[\"LTP\", \"45\"]])",
+      "refused": false,
+      "typed": true
+    },
+    {
       "name": "a Col read formatted to two places",
       "markup": "root = Col([t])\nt = Title(@Format(q.quote.ltp, \"number\", 2), \"2xl\")\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
       "refused": false,
@@ -688,6 +712,8 @@
       "13 cr",
       "Close 1980",
       "Reliance 1250",
+      "Reliance 2026",
+      "LTP of 2045",
       "Top 5 market 2450",
       "SBIN close on 22 Dec 1980",
       "LTP #24500",

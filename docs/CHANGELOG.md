@@ -16,16 +16,18 @@ your own data or on figures from a web page it opened.
 
 - **A number nobody read is always labelled.** Only a figure read by OpenAlgo
   or a connector counts as read. One the assistant wrote, also as text ("24k"),
-  as a fallback or through a picker's value, says "Numbers typed by the
-  assistant" or names the page it came from, in new and in saved chats.
+  as a fallback, through a picker's value or worked into a read one, says
+  "Numbers typed by the assistant" or names the page it came from, in new and in
+  saved chats.
 - **Market figures are never typed into a dashboard**: a price, a candle,
   volume, open interest, a Greek or P&L must be read. Price-to-book, an issue
   price, inflation, a volume in tonnes or a company's P&L statement may come
   from the web, labelled.
 - Before-and-after, interval and distribution charts scroll at a readable
   width on a phone and in the /trading panel.
-- A report sent to Telegram, WhatsApp or email carries the figures of every
-  dashboard chart.
+- A report sent to Telegram, WhatsApp, Slack or Discord carries the figures of
+  every dashboard chart, and says first where typed ones came from, so the line
+  is no longer lost when a long report is cut.
 
 ### 200-level market depth on Dhan
 

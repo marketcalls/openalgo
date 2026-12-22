@@ -25,9 +25,17 @@ const FRAME = cn(
   // A dashboard in a message sits on the message's own edge, as a data view does.
   '[&_.openui-dashboard-dashboard]:p-0!',
   // @openuidev/dashboard-library 1.1.1 lays the rows of Dumbbell, Intervals and
-  // Distribution out with fixed label and value columns, so on a phone their track
-  // shrinks to nothing; they scroll at a readable width instead.
-  '[&_.openui-dashboard-rowchart]:overflow-x-auto [&_.openui-dashboard-rowchart>div:not(.openui-dashboard-sr-only)]:min-w-[26rem]'
+  // Distribution out with fixed label and value columns, so in a narrow card (its
+  // own container) their track shrinks to nothing; they scroll at a readable width
+  // there. Its hovered row's band reaches 8px past the row on each side.
+  '@max-[26rem]:[&_.openui-dashboard-rowchart]:-mx-2 @max-[26rem]:[&_.openui-dashboard-rowchart]:px-2',
+  '@max-[26rem]:[&_.openui-dashboard-rowchart]:overflow-x-auto @max-[26rem]:[&_.openui-dashboard-rowchart]:overflow-y-hidden',
+  '@max-[26rem]:[&_.openui-dashboard-rowchart>div:not(.openui-dashboard-sr-only)]:min-w-[26rem]',
+  // Its tooltip follows the pointer inside the rows, where the scroller would cut
+  // it, so in a narrow card it hangs on the card, at the rows' top right.
+  '@max-[26rem]:[&_.openui-dashboard-rowchart-rows]:static!',
+  '@max-[26rem]:[&_.openui-dashboard-rowchart_.openui-dashboard-rowtip]:inset-x-auto! @max-[26rem]:[&_.openui-dashboard-rowchart_.openui-dashboard-rowtip]:top-auto!',
+  '@max-[26rem]:[&_.openui-dashboard-rowchart_.openui-dashboard-rowtip]:right-4! @max-[26rem]:[&_.openui-dashboard-rowchart_.openui-dashboard-rowtip]:transform-none!'
 )
 
 export function DashboardStage({ mode, ...stage }: ViewStageProps & { mode: 'light' | 'dark' }) {

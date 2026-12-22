@@ -234,7 +234,7 @@ function passedOn(name: string, args: readonly unknown[]): unknown[] {
 
 /** Whether a factor only moves the unit of a read, or averages two: 100, 0.01, 2. */
 function isPlainFactor(value: string | number): boolean {
-  if (typeof value !== 'number' || value === 0) return false
+  if (typeof value !== 'number') return false
   const size = Math.abs(value)
   return size === 2 || size === 0.5 || Number.isInteger(Number(Math.log10(size).toFixed(9)))
 }

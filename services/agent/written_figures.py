@@ -3,11 +3,12 @@
 A figure is written wherever a number in the program can reach the screen as
 the value itself: a literal, a ``$variable``'s starting value, one branch of a
 choice, a fallback beside a read, an operand of a sum, an argument a function
-passes on. A number that only decides, counts or scales does not: a
-condition, a comparison, a row index, the decimals of a round, a factor on a
-read. ``frontend/src/lib/agent/writtenFigures.ts`` answers the same question in
-the browser, and ``test/fixtures/agent_views/typed_figures.json`` holds both to
-the same cases.
+passes on. A number that only decides or counts does not: a condition, a
+comparison, a row index, the decimals of a round. A factor on a read is not
+refused here, and the browser labels it.
+``frontend/src/lib/agent/writtenFigures.ts`` answers the same question in the
+browser, and ``test/fixtures/agent_views/typed_figures.json`` holds both to the
+same cases.
 
 :meth:`Figures.refusal` is the rule ``render_ui`` applies to a dashboard:
 
