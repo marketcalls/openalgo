@@ -139,7 +139,6 @@ test/test_fivepaisaxts_xts_docs.py                   # unreviewed
 test/test_flattrade_collateral.py                    # unreviewed
 test/test_flattrade_issue_1806.py                    # unreviewed
 test/test_flattrade_issue_1965.py                    # unreviewed
-test/test_flattrade_issue_2205.py                    # unreviewed
 test/test_flattrade_issue_2324.py                    # unreviewed
 test/test_flattrade_issue_2386.py                    # unreviewed
 test/test_flattrade_issue_2464.py                    # unreviewed

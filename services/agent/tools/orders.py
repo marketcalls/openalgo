@@ -123,6 +123,7 @@ from utils.constants import (
     VALID_PRODUCT_TYPES,
 )
 from utils.logging import get_logger
+from utils.order_priority_limiter import order_read
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from services.agent.safety.risk import RiskGuard
@@ -1661,15 +1662,16 @@ class OrdersToolkit(OpenAlgoToolkit):
         try:
             from services.openposition_service import get_open_position
 
-            success, response, _status = get_open_position(
-                position_data={
-                    "strategy": self.strategy,
-                    "symbol": symbol,
-                    "exchange": exchange,
-                    "product": product,
-                },
-                api_key=self.api_key,
-            )
+            with order_read():
+                success, response, _status = get_open_position(
+                    position_data={
+                        "strategy": self.strategy,
+                        "symbol": symbol,
+                        "exchange": exchange,
+                        "product": product,
+                    },
+                    api_key=self.api_key,
+                )
         except Exception:
             logger.exception(
                 "Agent order tools could not read the open position in %s on %s", symbol, exchange
@@ -1768,7 +1770,10 @@ def last_traded_price(symbol: str, exchange: str, api_key: str | None) -> Decima
     try:
         from services.quotes_service import get_quotes
 
-        success, response, status = get_quotes(symbol=symbol, exchange=exchange, api_key=api_key)
+        with order_read():
+            success, response, status = get_quotes(
+                symbol=symbol, exchange=exchange, api_key=api_key
+            )
     except Exception:
         logger.exception(
             "Agent order tools could not read a quote for %s on %s; the guard's pricing "
@@ -1817,7 +1822,8 @@ def available_funds(api_key: str | None) -> Decimal | None:
     try:
         from services.funds_service import get_funds
 
-        success, response, status = get_funds(api_key=api_key)
+        with order_read():
+            success, response, status = get_funds(api_key=api_key)
     except Exception:
         logger.exception(
             "Agent order tools could not read account funds; the guard's affordability "

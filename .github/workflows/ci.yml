@@ -154,6 +154,9 @@ jobs:
             test/test_latency_queue_wait.py \
             test/test_order_priority_limiter.py \
             test/test_flattrade_order_delay.py \
+            test/test_flattrade_issue_2205.py \
+            test/test_order_reads_are_marked.py \
+            test/test_scalping_stop_exit.py \
             test/test_scalping_risk_monitor.py \
             test/sandbox/test_charges.py \
             test/test_migrate_sandbox_charges.py \

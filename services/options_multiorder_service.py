@@ -28,6 +28,7 @@ from services.quotes_service import get_quotes
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
 from utils.logging import get_logger
+from utils.order_priority_limiter import order_read
 
 logger = get_logger(__name__)
 
@@ -375,9 +376,10 @@ def resolve_and_place_leg(
     try:
         # Step 1: Resolve option symbol
         # Use leg-specific expiry_date if provided, otherwise fall back to common expiry_date
-        success, symbol_response, status_code = resolve_leg_symbol(
-            leg_data, common_data, api_key, underlying_ltp
-        )
+        with order_read():
+            success, symbol_response, status_code = resolve_leg_symbol(
+                leg_data, common_data, api_key, underlying_ltp
+            )
 
         if not success:
             return {
@@ -615,7 +617,8 @@ def process_multiorder_with_auth(
     underlying = common_data.get("underlying")
     exchange = common_data.get("exchange")
     if legs and legs_share_one_reference(underlying, exchange):
-        success, ltp, error_msg = get_underlying_ltp(underlying, exchange, api_key)
+        with order_read():
+            success, ltp, error_msg = get_underlying_ltp(underlying, exchange, api_key)
         if success:
             underlying_ltp = ltp
             logger.info(f"Using single LTP fetch for all legs: {underlying_ltp}")
