@@ -10,13 +10,25 @@ export type CommandBotRef = number | 'builtin'
 export interface CommandLevelChoice {
   level: CommandLevel
   label: string
+  /** What the level means for a command. */
   hint: string
+  /** What the level means for every tool. */
+  approval_hint: string
 }
 
-/** A bot's command settings, and what this computer lets a command reach. */
+/** A bot's approval level and command settings, and what this computer lets a command reach. */
 export interface CommandSettings {
   on: boolean
+  /** The level its commands run at. */
   level: CommandLevel
+  /** The level every other tool asks at. */
+  approval_level: CommandLevel
+  /** Both levels in words, as the chat composer shows them. */
+  approval_label: string
+  /** Saved before approval levels: everything but commands asks until a level is chosen. */
+  set_before_levels: boolean
+  /** How orders are approved at every level. */
+  orders_kept: string
   folder: string
   /** The folder is the bot's own, under OpenAlgo's data folder. */
   own_folder: boolean
@@ -87,7 +99,14 @@ function readLevels(value: unknown): CommandLevelChoice[] {
   return value.flatMap((entry) => {
     const item = record(entry)
     return isCommandLevel(item.level)
-      ? [{ level: item.level, label: text(item.label), hint: text(item.hint) }]
+      ? [
+          {
+            level: item.level,
+            label: text(item.label),
+            hint: text(item.hint),
+            approval_hint: text(item.approval_hint),
+          },
+        ]
       : []
   })
 }
@@ -97,6 +116,10 @@ export function readCommandSettings(value: unknown): CommandSettings {
   return {
     on: raw.on === true,
     level: isCommandLevel(raw.level) ? raw.level : 'ask',
+    approval_level: isCommandLevel(raw.approval_level) ? raw.approval_level : 'ask',
+    approval_label: text(raw.approval_label),
+    set_before_levels: raw.set_before_levels === true,
+    orders_kept: text(raw.orders_kept),
     folder: text(raw.folder),
     own_folder: raw.own_folder !== false,
     default_folder: text(raw.default_folder),
@@ -183,11 +206,17 @@ export async function getCommandRuns(bot: CommandBotRef): Promise<CommandRun[]> 
     .filter((row): row is CommandRun => row !== null)
 }
 
-/** A chat's own level, and its bot's switch and level that it follows when it has none. */
+/** A chat's own approval level, and its bot's that it follows when it has none. */
 export interface ChatCommandLevel {
+  /** The chat's own level; null follows its bot. */
+  level: CommandLevel | null
+  /** The level the chat runs at now, in words. */
+  label: string
   command_level: CommandLevel | null
   bot_on: boolean
   bot_level: CommandLevel
+  /** The bot's level in words. */
+  bot_label: string
   /** What the trader confirms before choosing Full access for this chat; null when nothing. */
   full_access_confirmation: string | null
 }
@@ -196,15 +225,17 @@ export async function getChatCommandLevel(conversationId: number): Promise<ChatC
   const response = await webClient.get(`${BASE}/conversations/${conversationId}/level`)
   const raw = record(dataOf(response.data))
   return {
+    level: isCommandLevel(raw.level) ? raw.level : null,
+    label: text(raw.label),
     command_level: isCommandLevel(raw.command_level) ? raw.command_level : null,
     bot_on: raw.bot_on === true,
     bot_level: isCommandLevel(raw.bot_level) ? raw.bot_level : 'ask',
+    bot_label: text(raw.bot_label),
     full_access_confirmation: confirmation(raw.full_access_confirmation),
   }
 }
 
-/** A chat's own command level; null follows its bot. */
-/** `confirmed` sends the trader's confirmation of Full access, which a container requires. */
+/** A chat's own approval level, null to follow its bot; `confirmed` sends the trader's confirmation of Full access, which a container requires. */
 export async function putChatCommandLevel(
   conversationId: number,
   level: CommandLevel | null,

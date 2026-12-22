@@ -351,6 +351,7 @@ describe('hydrateMessages', () => {
       runId: 'run-1',
       sessionId: 'session-1',
       requirements: confirm.requirements,
+      level: null,
     })
   })
 
@@ -527,6 +528,7 @@ describe('hydrateMessages engine requests', () => {
           missing: [],
           expires_at: 1_800_000_300,
           paper: false,
+          level: null,
         },
         outcome: { status: 'ended' },
         at: 'Placing it.'.length,
@@ -599,6 +601,7 @@ describe('hydrateMessages engine requests', () => {
       missing: ['arguments'],
       expires_at: 0,
       paper: false,
+      level: null,
     })
   })
 

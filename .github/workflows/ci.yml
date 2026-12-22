@@ -320,6 +320,8 @@ jobs:
             test/test_agent_run_queue.py \
             test/test_agent_run_queue_resources.py \
             test/test_migrate_agent_commands.py \
+            test/test_migrate_agent_approval_levels.py \
+            test/test_agent_approval_levels.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
             test/test_agent_commands_floor.py \
@@ -750,6 +752,8 @@ jobs:
           test/test_agent_run_queue_resources.py
           test/test_gthread_agent_run_queue.py
           test/test_migrate_agent_commands.py
+          test/test_migrate_agent_approval_levels.py
+          test/test_agent_approval_levels.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
           test/test_agent_commands_floor.py
