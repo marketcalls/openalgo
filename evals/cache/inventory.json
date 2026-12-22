@@ -1624,7 +1624,7 @@
    "why_no_invalidation": "Full results kept for paging a call that already ran."
   },
   {
-   "id": "services/agent/tools/openui.py:library",
+   "id": "services/agent/tools/openui.py:_components_doc",
    "role": "cache",
    "owner": "OpenUI views",
    "holds": "derived",
