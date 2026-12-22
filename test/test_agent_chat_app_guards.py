@@ -13,7 +13,7 @@ import test_agent_chat_app_socket as socket_tests
 import test_agent_discord_chat as discord_tests
 import test_agent_slack_chat as slack_tests
 from agent_engines_harness import agent_app
-from chat_app_fakes import DISCORD_TOKEN, SLACK_APP_TOKEN, Platform
+from chat_app_fakes import Platform
 from test_agent_chat_app_socket import wait_until
 
 from blueprints.agent_chat_apps import agent_chat_apps_bp
@@ -332,7 +332,13 @@ class TestThePickedChannel:
         assert discord_tests.contents(discord_platform, discord_tests.DM) == ["P&L -42,000"]
 
 
-@pytest.mark.parametrize("token", [SLACK_APP_TOKEN, DISCORD_TOKEN])
+NEVER_SAVED = {
+    "slack": "xapp-never-saved-not-a-real-token",
+    "discord": "never-saved-not-a-real-id.fakefk.never-saved-not-a-real-token",
+}
+
+
+@pytest.mark.parametrize("token", NEVER_SAVED.values(), ids=list(NEVER_SAVED))
 def test_a_token_not_saved_here_is_masked_in_outgoing_text(token: str) -> None:
     assert token not in outbound.redacted(f"refused {token}")
 

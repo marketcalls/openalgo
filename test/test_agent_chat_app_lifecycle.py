@@ -82,6 +82,24 @@ class TestTheConnection:
         assert connection.stop()
         assert wait_until(lambda: serving.up == 0)
 
+    def test_a_stop_while_a_start_waits_for_the_earlier_one_means_it_never_starts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        serving = Serving()
+        connection = SocketConnection("slack", serving)
+        join = connection._join_ending
+
+        def stopped_meanwhile(timeout: float) -> bool:
+            monkeypatch.setattr(connection, "_join_ending", join)
+            assert connection.stop()
+            return join(timeout)
+
+        monkeypatch.setattr(connection, "_join_ending", stopped_meanwhile)
+
+        assert connection.start({}) is False
+        assert not connection.active and connection.state() == chat_app_socket.State()
+        assert serving.up == 0
+
     def test_a_stop_that_ran_out_of_time_is_not_a_success_when_pressed_again(self) -> None:
         serving = Serving()
         serving.stubborn.set()
