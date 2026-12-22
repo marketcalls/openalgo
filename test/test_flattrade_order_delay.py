@@ -345,6 +345,78 @@ def test_an_approved_order_that_was_never_posted_is_offered_back(
     assert broker.orders == []
 
 
+def hold(broker: FakeFlattrade, monkeypatch: pytest.MonkeyPatch, count: int, **row: str) -> None:
+    """Open ``count`` positions that show a last price of 50 unless told otherwise."""
+    monkeypatch.setattr(order_api, "get_symbol", lambda token, _exchange: f"NIFTY30DEC26{token}CE")
+    broker.positions = [
+        {
+            "stat": "Ok",
+            "exch": "NFO",
+            "prd": "M",
+            "netqty": "75",
+            "lp": "50",
+            "token": str(i),
+            **row,
+        }
+        for i in range(count)
+    ]
+
+
+def fill_the_polling_share(clock: BrokerQueueClock) -> None:
+    for i in range(94):
+        clock.at(i * 0.15, order_api.DATA_LIMITER.acquire)
+    clock.run(16)
+
+
+@pytest.mark.parametrize("gthread", [False, True], ids=["eventlet", "gthread"])
+def test_a_square_off_sends_every_exit_and_prices_each(clock, broker, monkeypatch, gthread) -> None:
+    """Twenty exits need more quotes than polling left room for."""
+    monkeypatch.setattr(runtime, "gthread_active", lambda: gthread)
+    hold(broker, monkeypatch, 20)
+    fill_the_polling_share(clock)
+    outcome = run_one(clock, lambda: order_api.close_all_positions("key", "token"))
+
+    assert outcome.result[1] == 200
+    assert len({order["tsym"] for order in broker.orders}) == 20
+    assert {order["prctyp"] for order in broker.orders} == {"LMT"}
+    prices = {order["prc"] for order in broker.orders}
+    assert prices == ({"98.0", "48.5"} if gthread else {"98.0"})
+    assert most_in_any(broker.data_request_times(), 60.0) <= 110
+
+
+def test_a_square_off_that_cannot_read_a_price_says_so(clock, broker, monkeypatch) -> None:
+    monkeypatch.setattr(runtime, "gthread_active", lambda: True)
+    hold(broker, monkeypatch, 20, lp="0")
+    fill_the_polling_share(clock)
+    answer, status = run_one(clock, lambda: order_api.close_all_positions("key", "token")).result
+    assert status == 429
+    assert answer["message"].startswith(
+        f"{20 - len(broker.orders)} of 20 open positions were not squared off, because "
+        "Flattrade's request limit is used up"
+    )
+    assert "orders per minute" not in answer["message"]
+
+
+def test_a_square_off_over_the_order_limit_names_that_limit(clock, broker, monkeypatch) -> None:
+    monkeypatch.setattr(runtime, "gthread_active", lambda: True)
+    monkeypatch.setattr(order_api.ORDER_LIMITER, "max_per_minute", 5)
+    hold(broker, monkeypatch, 8)
+    answer, status = run_one(clock, lambda: order_api.close_all_positions("key", "token")).result
+    assert (status, len(broker.orders)) == (429, 5)
+    assert "3 of 8 open positions were not squared off" in answer["message"]
+    assert "orders per minute" in answer["message"]
+    assert "request limit is used up" not in answer["message"]
+
+
+def test_a_price_from_the_position_book_is_not_used_once_it_is_old(clock) -> None:
+    price = transform_data.PositionPrice.of({"lp": "50"}, clock.now)
+    clock.run(10)
+    assert price.usable()
+    clock.run(1)
+    assert not price.usable()
+    assert not transform_data.PositionPrice.of({"lp": "NA"}, clock.now).usable()
+
+
 def test_polling_keeps_its_own_backoff(clock, broker) -> None:
     broker.quote_rejections = 1
     assert run_one(clock, poll_quote).seconds == pytest.approx(2.08, abs=0.01)

@@ -2,6 +2,8 @@
 # Mapping Flattrade Broking Parameters https://piconnect.flattrade.in/docs/
 
 import math
+import time
+from dataclasses import dataclass
 from decimal import Decimal
 
 from broker.flattrade.api.data import BrokerData
@@ -74,7 +76,69 @@ def slm_limit_from_trigger(trigger, action, symbol, tick_size):
     return _snap_to_tick(max(trigger * (1 + pct), trigger + tick), tick, "ceil")
 
 
-def transform_data(data, token, auth_token=None):
+#: How long the price in a position book still protects an order, in seconds.
+_POSITION_PRICE_MAX_AGE = 10.0
+
+
+@dataclass(frozen=True)
+class PositionPrice:
+    """The price a position book showed for a position about to be closed.
+
+    Attributes:
+        ltp: The last traded price.
+        read_at: ``time.monotonic()`` when the book was read.
+    """
+
+    ltp: float
+    read_at: float
+
+    @classmethod
+    def of(cls, position: dict, read_at: float) -> "PositionPrice":
+        """The price in one row of Flattrade's PositionBook."""
+        try:
+            return cls(float(position.get("lp") or 0), read_at)
+        except (TypeError, ValueError):
+            return cls(0.0, read_at)
+
+    def usable(self) -> bool:
+        """Whether an order may still be priced from it."""
+        return self.ltp > 0 and time.monotonic() - self.read_at <= _POSITION_PRICE_MAX_AGE
+
+
+def _quote_for_protection(broker_data, data, position_price):
+    """The quote a MARKET order is priced from.
+
+    A square-off read every position's price a moment ago. When the request
+    limit leaves no turn for a quote, that price is used instead, so the exit
+    still goes out and still goes out protected.
+
+    Raises:
+        BrokerBusyError: No quote and no recent price.
+    """
+    try:
+        with order_read():
+            return broker_data.get_quotes(data["symbol"], data["exchange"])
+    except BrokerBusyError:
+        if position_price is None or not position_price.usable():
+            raise
+        logger.warning(
+            f"MPP: no turn for a quote of Symbol={data['symbol']}; "
+            "using the price from the position book"
+        )
+        return {"ltp": position_price.ltp, "tick_size": _master_contract_tick(data)}
+
+
+def _master_contract_tick(data):
+    """The tick size OpenAlgo's symbol list has for an order, or None."""
+    try:
+        info = get_symbol_info(data["symbol"], data["exchange"])
+    except Exception:
+        logger.exception(f"Master contract tick lookup failed for Symbol={data['symbol']}")
+        return None
+    return getattr(info, "tick_size", None)
+
+
+def transform_data(data, token, auth_token=None, position_price=None):
     """
     Transforms the new API request structure to the current expected structure.
     MARKET orders are sent as LMT priced off the LTP using MPP (Market Price
@@ -86,6 +150,7 @@ def transform_data(data, token, auth_token=None):
         data: Order data dictionary
         token: Instrument token
         auth_token: Authentication token for fetching quotes (passed from order_api)
+        position_price: The PositionPrice of a position being closed, if known
 
     Raises:
         BrokerBusyError: A MARKET order's quote got no turn within the broker's
@@ -124,14 +189,7 @@ def transform_data(data, token, auth_token=None):
                     f"using the master contract tick"
                 )
         if not tick_size:
-            try:
-                info = get_symbol_info(data["symbol"], data["exchange"])
-                tick_size = getattr(info, "tick_size", None)
-            except Exception:
-                logger.exception(
-                    f"SL-M: master contract tick lookup failed for Symbol={data['symbol']}; "
-                    f"using the trigger as the limit"
-                )
+            tick_size = _master_contract_tick(data)
         limit = slm_limit_from_trigger(trigger, action, data["symbol"], tick_size)
         price = str(limit)
         order_type = "SL-LMT"
@@ -152,8 +210,7 @@ def transform_data(data, token, auth_token=None):
                 broker_data = BrokerData(auth_token)
 
                 # Fetch quotes for the symbol (includes tick_size from API)
-                with order_read():
-                    quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
+                quote_data = _quote_for_protection(broker_data, data, position_price)
                 logger.info(
                     f"MPP Quote Response: Symbol={data['symbol']}, Exchange={data['exchange']}, "
                     f"LTP={quote_data.get('ltp')}, Bid={quote_data.get('bid')}, Ask={quote_data.get('ask')}, "
