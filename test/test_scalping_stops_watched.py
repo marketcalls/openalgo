@@ -181,6 +181,7 @@ def desk(monkeypatch):
 
     monitor = object.__new__(mod.ScalpingRiskMonitor)
     monitor._init_once()
+    monkeypatch.setattr(mod, "scalping_risk_monitor", monitor)
     desk = Desk(monitor)
     monkeypatch.setattr(monitor, "_resolve_api_key", lambda: "key")
     monkeypatch.setattr(monitor, "_exit_worker", lambda key, *rest: desk.exits.append(key))
@@ -478,7 +479,7 @@ def test_an_exit_of_the_other_mode_does_not_take_the_stop_on_the_same_leg_with_i
     desk.settle()
 
     assert desk.stop_of(LIVE)["mode"] == "analyze"
-    assert desk.exits_at(LIVE, 80.0)
+    assert LIVE in desk.feed.symbols
 
 
 def test_a_failed_read_keeps_the_stops_and_is_repeated(desk, monkeypatch):

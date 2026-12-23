@@ -269,7 +269,7 @@ class ScalpingRiskMonitor:
         self.request_sync()
         from database.settings_db import on_analyze_mode_set
 
-        on_analyze_mode_set(self.request_sync)
+        on_analyze_mode_set(notify_sl_changed)
 
     def request_sync(self) -> None:
         """Schedule a reconcile on the background worker (NEVER blocks the caller).
@@ -1009,7 +1009,7 @@ def start_scalping_risk_monitor() -> None:
 
 
 def notify_sl_changed() -> None:
-    """Event hook: an SL was saved/deleted — reconcile the watched symbol set.
+    """Event hook: an SL was saved/deleted or the mode set — reconcile the watched symbol set.
 
     Non-blocking: schedules the reconcile on the monitor's background worker so the
     HTTP request that triggered it returns immediately (sync() does blocking WS
