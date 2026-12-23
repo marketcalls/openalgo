@@ -245,7 +245,7 @@ describe('EnginesPanel', () => {
 
     expect(api.installEngine).toHaveBeenCalledWith('opencode')
     expect(await within(opencode).findByRole('status')).toHaveTextContent(
-      'Installing OpenCode 2.5.1 for OpenAlgo: 40 of 136 MB.'
+      'Installing OpenCode 2.5.1: 40 of 136 MB.'
     )
   })
 
@@ -1690,12 +1690,12 @@ describe('EnginesPanel automatic safety test', () => {
       )
 
     it.each([
-      claudeSnapshot({ tests_on_set_up: true }),
-      codexSnapshot({ tests_on_set_up: true }),
-      opencodeSnapshot({ tests_on_set_up: true }),
-      antigravitySnapshot({ signed_in: true, tests_on_set_up: true }),
+      claudeSnapshot({ set_up_step: 'test' }),
+      codexSnapshot({ set_up_step: 'test' }),
+      opencodeSnapshot({ set_up_step: 'test' }),
+      antigravitySnapshot({ signed_in: true, set_up_step: 'test' }),
     ])('starts the first test of $title once and shows it running', async (engine) => {
-      const waiting = { ...engine, test_waiting: true, tests_on_set_up: false }
+      const waiting = { ...engine, test_waiting: true, set_up_step: null }
       api.setUpEngine.mockImplementation(async () => {
         served = listing([waiting])
         return waiting
@@ -1713,7 +1713,7 @@ describe('EnginesPanel automatic safety test', () => {
       expect(within(region).getByText(/one short request, which counts against/)).toBeVisible()
       await pressed(engine.title)
       await client.refetchQueries()
-      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith(engine.kind)
+      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith(engine.kind, 'test')
       expect(api.testEngine).not.toHaveBeenCalled()
     })
 
@@ -1721,7 +1721,7 @@ describe('EnginesPanel automatic safety test', () => {
       ['with the setting off', claudeSnapshot()],
       ['signed out', claudeSnapshot({ signed_in: false })],
       [
-        'after a test that did not finish',
+        'after a test that did not finish, with automatic tests off',
         claudeSnapshot({
           last_test: {
             result: 'inconclusive',
@@ -1749,8 +1749,8 @@ describe('EnginesPanel automatic safety test', () => {
         version: null,
         refused: true,
       }
-      const engine = claudeSnapshot({ tests_on_set_up: true, last_test: refused })
-      api.setUpEngine.mockResolvedValue({ ...engine, test_waiting: true, tests_on_set_up: false })
+      const engine = claudeSnapshot({ set_up_step: 'test', last_test: refused })
+      api.setUpEngine.mockResolvedValue({ ...engine, test_waiting: true, set_up_step: null })
       served = listing([engine])
       renderPanel()
       const region = await screen.findByRole('region', { name: 'Claude Code' })
@@ -1763,12 +1763,12 @@ describe('EnginesPanel automatic safety test', () => {
 
       await pressed('Claude Code')
 
-      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code')
+      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code', 'test')
     })
 
     it('does not start one on Close, and says when it could not be asked for', async () => {
       api.setUpEngine.mockRejectedValue(serverRefusal('OpenAlgo could not start the test.'))
-      served = listing([claudeSnapshot({ tests_on_set_up: true })])
+      served = listing([claudeSnapshot({ set_up_step: 'test' })])
       renderPanel()
       await pressed('Claude Code')
       const region = screen.getByRole('region', { name: 'Claude Code' })

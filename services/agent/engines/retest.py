@@ -21,8 +21,9 @@ for an engine the trader chose in OpenAlgo, on a request kept for it
 (``database.agent_engine_tests_db``). These acts make one, for an engine that
 answers chats and is saved ``untested``: a sign-in OpenAlgo started that ended
 signed in (:func:`_note_sign_ins`), an API key saved for the engine, Check again
-on the terminal sign-in step of a signed-out engine (:func:`ask_for_test`), and Set up
-pressed on an engine found signed in and never sent a Test (:func:`ask_on_set_up`). An
+on the install or terminal sign-in step of an engine (:func:`ask_for_test`), and Set up
+pressed on an engine it installs, or finds signed in and not passed
+(:mod:`services.agent.engines.set_up`). An
 engine only found signed in waits for one of them. A request is spent in the database before its Test
 starts, so none runs twice, a restart included; it lapses after
 :data:`REQUEST_LASTS_S` and is dropped by a sign-out, a removed key or a Test of
@@ -57,8 +58,8 @@ How it ends:
   restart, and one inbox line asks for Test. When an updated program changed again
   after the Test read it, the newer one is due instead and no line is left;
 - ended by OpenAlgo stopping: a Test after an update is due again after the
-  restart. A first Test is not, since its request was spent, and the engine's card
-  asks for Test (:func:`last_test`).
+  restart. A first Test is not, since its request was spent, and the engine's row
+  asks for Set up or Test (:func:`last_test`).
 """
 
 from __future__ import annotations
@@ -224,23 +225,20 @@ def ask_for_test(spec: EngineSpec, at: float | None = None) -> bool:
 
 
 def tests_on_set_up(spec: EngineSpec, confinement_state: str) -> bool:
-    """Whether the trader pressing Set up on ``spec`` starts its first Test: found able to
-    run one, never sent one, and with no Test running or asked for."""
+    """Whether the trader pressing Set up on ``spec``, installed and signed in, starts its
+    Test: found able to run one, with none running or asked for, and never sent one or the
+    last did not finish. One that passed was turned off since, as by another program path,
+    and one that ended asking for another model waits for the trader's choice."""
     return (
         tests_after_sign_in(spec, confinement_state)
         and _testable(spec) is not None
         and not confinement.testing(spec.kind)
         and not running(spec.kind)
         and _open_request(spec.kind) is None
-        and ((last := last_test(spec.kind)) is None or last["refused"])
+        and ((last := last_test(spec.kind)) is None or last["result"] == confinement.INCONCLUSIVE)
+        and engine_chat.safety_test_note(spec.kind, engine_chat.safety_test_model(spec.kind))
+        is None
     )
-
-
-def ask_on_set_up(spec: EngineSpec) -> bool:
-    """Keep the trader's press on Set up as a request for ``spec``'s first Test, where
-    :func:`tests_on_set_up` allows one. True when a request was kept."""
-    confinement_state = agent_engines_db.engine_switch(spec.kind).confinement
-    return tests_on_set_up(spec, confinement_state) and ask_for_test(spec)
 
 
 def reset_state() -> None:

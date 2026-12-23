@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { DeviceCodeCard } from './DeviceCodeCard'
+import { listedSigningIn } from './engineListing'
 import { PastedCodeCard } from './PastedCodeCard'
 import { SafetyCheckNote } from './SafetyCheckNote'
 
@@ -32,7 +33,8 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
   const queryClient = useQueryClient()
   const { kind, title } = engine
   const flowKey = engineQueryKeys.signIn(kind)
-  const [startedFlowId, setStartedFlowId] = useState<string | null>(null)
+  /** The sign-in this card saw under way: how it ends is shown, an older one's end is not. */
+  const [followedFlowId, setFollowedFlowId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmingSignOut, setConfirmingSignOut] = useState(false)
   const [sending, setSending] = useState(false)
@@ -46,6 +48,9 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
     queryFn: async () => {
       const previous = queryClient.getQueryData<EngineSignInFlow>(flowKey)
       const next = await getEngineSignIn(kind)
+      if (isLiveSignIn(next.state) || listedSigningIn(queryClient, kind)) {
+        setFollowedFlowId(next.flow_id)
+      }
       if (isLiveSignIn(previous?.state) && !isLiveSignIn(next.state)) void refreshListing()
       return next
     },
@@ -56,7 +61,7 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
     mutationFn: (force: boolean) => startEngineSignIn(kind, force),
     onMutate: () => setActionError(null),
     onSuccess: (next) => {
-      setStartedFlowId(next.flow_id)
+      setFollowedFlowId(next.flow_id)
       setSendError(null)
       queryClient.setQueryData(flowKey, next)
       if (!isLiveSignIn(next.state)) void refreshListing()
@@ -104,7 +109,8 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
   const live = isLiveSignIn(current?.state)
   const showCard =
     current !== undefined &&
-    (live || (current.flow_id !== null && current.flow_id === startedFlowId))
+    (live || (current.flow_id !== null && current.flow_id === followedFlowId))
+  const starting = start.isPending || (engine.signing_in && !showCard)
 
   return (
     <div className="space-y-3">
@@ -135,8 +141,8 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
       {live ? null : (
         <SignInActions
           engine={engine}
-          busy={start.isPending || cancel.isPending || signOut.isPending}
-          starting={start.isPending}
+          busy={starting || cancel.isPending || signOut.isPending}
+          starting={starting}
           signingOut={signOut.isPending}
           onStart={(force) => start.mutate(force)}
           onSignOut={() => setConfirmingSignOut(true)}

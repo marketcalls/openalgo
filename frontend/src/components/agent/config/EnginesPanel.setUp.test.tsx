@@ -1,0 +1,350 @@
+/** One press of Set up on an engine's row, from nothing installed to ready. */
+
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { EngineSignInFlow, EngineSnapshot, EnginesListing } from '@/api/agentEngines'
+import { AgentEvents } from '@/components/agent/AgentEvents'
+import {
+  claudeSnapshot,
+  codexSnapshot,
+  listing,
+  opencodeSnapshot,
+  signInFlow,
+} from '@/test/engineFixtures'
+import { testSocket } from '@/test/fakeSocket'
+import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { EngineRows } from './EnginesPanel'
+
+const api = vi.hoisted(() => ({
+  getEngines: vi.fn(),
+  installEngine: vi.fn(),
+  refreshEngines: vi.fn(),
+  startEngineSignIn: vi.fn(),
+  getEngineSignIn: vi.fn(),
+  setUpEngine: vi.fn(),
+  testEngine: vi.fn(),
+}))
+
+vi.mock('@/api/agentEngines', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentEngines')>()),
+  ...api,
+}))
+
+vi.mock('@/components/socket/SocketProvider', async () => {
+  const { testSocket } = await import('@/test/fakeSocket')
+  return { useSocketContext: () => ({ socket: testSocket, playAlertSound: () => {} }) }
+})
+
+const STATUS = { selector: '[data-settings-status]' }
+const OWN = {
+  state: 'absent' as const,
+  version: '2.5.1',
+  bytes: 136_000_000,
+  done: 0,
+  reason: null,
+}
+const NOTHING = signInFlow({
+  flow_id: null,
+  state: 'idle',
+  verification_url: null,
+  user_code: null,
+  expires_at: null,
+})
+
+const missing = opencodeSnapshot({
+  installed: false,
+  path: null,
+  candidates: [],
+  version: null,
+  signed_in: null,
+  sign_in_method: null,
+  own_copy: OWN,
+  set_up_step: 'install',
+  tests_after_sign_in: true,
+})
+const installing = {
+  ...missing,
+  own_copy: { ...OWN, state: 'installing' as const, done: 40_000_000 },
+  set_up_step: null,
+}
+const signedOut = codexSnapshot({
+  signed_in: false,
+  set_up_step: 'sign_in',
+  tests_after_sign_in: true,
+})
+
+let served: EnginesListing
+
+function serve(...engines: EngineSnapshot[]) {
+  served = listing(engines)
+}
+
+/** Set up answers with `engine`, which the listing then shows. */
+function setsUp(engine: EngineSnapshot) {
+  api.setUpEngine.mockImplementation(async () => {
+    serve(engine)
+    return engine
+  })
+}
+
+function renderPanel() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <QueryClientProvider client={client}>
+      <AgentEvents />
+      <EngineRows />
+    </QueryClientProvider>
+  )
+  return client
+}
+
+async function openMore() {
+  await userEvent.click(await screen.findByRole('button', { name: /^More providers/ }))
+}
+
+const card = (name: string) => screen.findByRole('region', { name })
+
+async function press(region: HTMLElement, name: string | RegExp) {
+  await userEvent.click(within(region).getByRole('button', { name }))
+}
+
+function refused(message: string) {
+  return Object.assign(new Error('Request failed'), {
+    response: { status: 409, data: { status: 'error', message } },
+  })
+}
+
+beforeEach(() => {
+  for (const fn of Object.values(api)) fn.mockReset()
+  api.getEngines.mockImplementation(async () => served)
+  api.refreshEngines.mockResolvedValue(undefined)
+  api.getEngineSignIn.mockResolvedValue(NOTHING)
+})
+
+describe('Set up on an engine OpenAlgo may install', () => {
+  it('says what it downloads and spends, then installs, tests and is ready from one press', async () => {
+    serve(missing)
+    setsUp(installing)
+    const client = renderPanel()
+    await openMore()
+    const opencode = await card('OpenCode')
+    expect(
+      within(opencode).getByText(
+        /Set up downloads OpenCode 2.5.1 \(136 MB\), then sends one short test request/,
+        STATUS
+      )
+    ).toBeVisible()
+    await client.refetchQueries()
+    expect(api.setUpEngine).not.toHaveBeenCalled()
+
+    await press(opencode, 'Set up')
+
+    expect(await within(opencode).findByRole('status')).toHaveTextContent(
+      'Installing OpenCode 2.5.1: 40 of 136 MB.'
+    )
+    expect(within(opencode).queryByText('npm install -g opencode-ai')).toBeNull()
+
+    serve(opencodeSnapshot({ test_waiting: true }))
+    testSocket.push('agent_engines', {})
+    expect(await within(opencode).findByText('Checking safety', STATUS)).toBeVisible()
+
+    serve(opencodeSnapshot({ confinement: 'confined', enabled: true }))
+    testSocket.push('agent_engines', {})
+    expect(await within(opencode).findByText('Ready', STATUS)).toBeVisible()
+
+    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('opencode', 'install')
+    expect(api.testEngine).not.toHaveBeenCalled()
+  })
+
+  it('keeps the open row where it was opened until it is closed', async () => {
+    serve(missing, claudeSnapshot())
+    setsUp(installing)
+    renderPanel()
+    await openMore()
+    await press(await card('OpenCode'), 'Set up')
+
+    serve(opencodeSnapshot({ confinement: 'confined', enabled: true }), claudeSnapshot())
+    testSocket.push('agent_engines', {})
+    await within(await card('OpenCode')).findByText('Ready', STATUS)
+    expect(screen.getByRole('button', { name: /^More providers/ })).toBeVisible()
+
+    await press(await card('OpenCode'), 'Close')
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /^More providers/ })).toBeNull()
+    )
+    expect(within(await card('OpenCode')).getByRole('button', { name: 'Manage' })).toBeVisible()
+  })
+
+  it('says why an install failed, and tries again from the card or the row', async () => {
+    const failed = {
+      ...missing,
+      own_copy: { ...OWN, state: 'failed' as const, reason: 'The download failed with HTTP 503.' },
+    }
+    serve(missing)
+    setsUp(failed)
+    renderPanel()
+    await openMore()
+    const opencode = await card('OpenCode')
+    await press(opencode, 'Set up')
+
+    const status = await within(opencode).findByText(/^Could not be installed/, STATUS)
+    expect(status).toHaveTextContent('Could not be installed. The download failed with HTTP 503.')
+    await press(opencode, 'Try installing OpenCode 2.5.1 again')
+    expect(api.setUpEngine).toHaveBeenLastCalledWith('opencode', 'install')
+    expect(api.installEngine).not.toHaveBeenCalled()
+
+    await press(opencode, 'Close')
+    expect(status).toHaveTextContent(/HTTP 503\. Set up downloads OpenCode 2\.5\.1/)
+    await press(opencode, 'Set up')
+    expect(api.setUpEngine).toHaveBeenCalledTimes(3)
+  })
+
+  it('only opens a heavy one, which keeps its own Install button', async () => {
+    serve({ ...missing, set_up_step: null })
+    api.installEngine.mockResolvedValue(undefined)
+    renderPanel()
+    await openMore()
+    const opencode = await card('OpenCode')
+    expect(within(opencode).getByText('Not installed', STATUS)).toBeVisible()
+
+    await press(opencode, 'Set up')
+    expect(api.setUpEngine).not.toHaveBeenCalled()
+    await press(opencode, 'Install OpenCode 2.5.1')
+    expect(api.installEngine).toHaveBeenCalledExactlyOnceWith('opencode')
+  })
+
+  it('goes on from Check again once the trader ran the vendor install', async () => {
+    serve(claudeSnapshot({ ...missing, kind: 'claude_code', title: 'Claude Code', own_copy: null }))
+    renderPanel()
+    await openMore()
+    const claude = await card('Claude Code')
+    await press(claude, 'Set up')
+    expect(
+      within(claude).getByText(
+        'Starts by itself once it is signed in, with one short request on that account'
+      )
+    ).toBeVisible()
+
+    await press(claude, 'Check again')
+    expect(api.refreshEngines).toHaveBeenLastCalledWith('claude_code')
+  })
+})
+
+describe('Set up on an engine that is signed out', () => {
+  const live: EngineSignInFlow = signInFlow()
+
+  function startsSignIn() {
+    api.setUpEngine.mockImplementation(async () => {
+      api.getEngineSignIn.mockResolvedValue(live)
+      serve({ ...signedOut, signing_in: true, set_up_step: null })
+      return served.engines[0]
+    })
+  }
+
+  it('starts its sign-in and shows the code, with no second button to press', async () => {
+    serve(signedOut)
+    startsSignIn()
+    renderPanel()
+    const codex = await card('Codex')
+    expect(
+      within(codex).getByText(/^Not signed in\. Set up starts its sign-in/, STATUS)
+    ).toBeVisible()
+
+    await press(codex, 'Set up')
+
+    expect(await within(codex).findByText('ABCD-EFGH')).toBeVisible()
+    expect(within(codex).getByText('Waiting for you to sign in', STATUS)).toBeVisible()
+    expect(within(codex).queryByRole('button', { name: 'Sign in to Codex' })).toBeNull()
+    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('codex', 'sign_in')
+    expect(api.startEngineSignIn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['ran out of time', 'expired' as const, 'The code was not entered in time.'],
+    ['failed', 'failed' as const, 'Codex refused the sign-in.'],
+  ])('says so when the sign-in %s, and offers it again', async (_how, state, message) => {
+    serve(signedOut)
+    startsSignIn()
+    renderPanel()
+    const codex = await card('Codex')
+    await press(codex, 'Set up')
+    await within(codex).findByText('ABCD-EFGH')
+
+    api.getEngineSignIn.mockResolvedValue(
+      signInFlow({ state, message, user_code: null, verification_url: null })
+    )
+    serve(signedOut)
+    testSocket.push('agent_sign_in', { provider: 'codex' })
+
+    expect(await within(codex).findByText(message)).toBeVisible()
+    expect(within(codex).getByRole('button', { name: 'Sign in to Codex' })).toBeEnabled()
+    await press(codex, 'Close')
+    expect(
+      within(codex).getByText(/^Not signed in\. Set up starts its sign-in/, STATUS)
+    ).toBeVisible()
+  })
+
+  it('says so when a sign-in ended before the page could show it', async () => {
+    serve(signedOut)
+    api.setUpEngine.mockImplementation(async () => {
+      api.getEngineSignIn.mockResolvedValue(
+        signInFlow({ state: 'failed', message: 'Codex stopped.', user_code: null })
+      )
+      return { ...signedOut, signing_in: true, set_up_step: null }
+    })
+    renderPanel()
+    const codex = await card('Codex')
+    await press(codex, 'Set up')
+
+    expect(await within(codex).findByText('Codex stopped.')).toBeVisible()
+    expect(await within(codex).findByRole('button', { name: 'Sign in to Codex' })).toBeEnabled()
+  })
+
+  it('says why it could not start, and leaves its own button', async () => {
+    serve(signedOut)
+    api.setUpEngine.mockRejectedValue(refused('Two sign-ins are already running.'))
+    renderPanel()
+    const codex = await card('Codex')
+    await press(codex, 'Set up')
+
+    expect(await within(codex).findByRole('alert')).toHaveTextContent(
+      'Two sign-ins are already running.'
+    )
+    expect(within(codex).getByRole('button', { name: 'Sign in to Codex' })).toBeEnabled()
+  })
+})
+
+describe('Set up after a step stopped', () => {
+  const ended = {
+    result: 'inconclusive' as const,
+    message: "OpenAlgo stopped while Claude Code's safety check ran, so it did not finish.",
+    at: 1,
+    automatic: true,
+    version: null,
+    refused: false,
+  }
+
+  it('runs a test that did not finish again, saying why and what it spends first', async () => {
+    const engine = claudeSnapshot({ set_up_step: 'test', last_test: ended })
+    serve(engine)
+    setsUp({ ...engine, test_waiting: true, set_up_step: null })
+    renderPanel()
+    const claude = await card('Claude Code')
+    expect(within(claude).getByText(/^OpenAlgo stopped while/, STATUS)).toHaveTextContent(
+      'so it did not finish. Set up tries again, with one short test request on its account.'
+    )
+
+    await press(claude, 'Set up')
+    expect(await within(claude).findByText('Checking safety', STATUS)).toBeVisible()
+    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code', 'test')
+  })
+
+  it('starts nothing on an engine that is off', async () => {
+    serve(claudeSnapshot({ switched_off: true }))
+    renderPanel()
+    const claude = await card('Claude Code')
+    await press(claude, 'Set up')
+    expect(within(claude).queryByRole('list', { name: 'Setting up Claude Code' })).toBeNull()
+    expect(api.setUpEngine).not.toHaveBeenCalled()
+  })
+})

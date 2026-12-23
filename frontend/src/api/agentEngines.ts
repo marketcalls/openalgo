@@ -20,7 +20,7 @@
  * | cancelEngineSignIn   | DELETE /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | sendEngineSignInCode | POST   /agent/api/engines/<kind>/sign-in/code | `{flow_id, code}` | EngineSignInFlow |
  * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
- * | setUpEngine (202)    | POST   /agent/api/engines/<kind>/set-up | `{}`              | EngineSnapshot       |
+ * | setUpEngine (202)    | POST   /agent/api/engines/<kind>/set-up | `{step}`          | EngineSnapshot       |
  * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{model?}`        | EngineTestOutcome    |
  *
  * `addEngineModel` answers `{status, data, message}`; the page shows that
@@ -148,6 +148,14 @@ export interface EngineModelList {
 }
 
 /** One engine as discovery last saw it. */
+/**
+ * What one press of Set up does: download OpenAlgo's own copy, whose safety test follows by
+ * itself, start the sign-in OpenAlgo may start, or run the safety test.
+ */
+export type EngineSetUpStep = 'install' | 'sign_in' | 'test'
+
+const SET_UP_STEPS: ReadonlySet<unknown> = new Set<EngineSetUpStep>(['install', 'sign_in', 'test'])
+
 export interface EngineSnapshot {
   kind: EngineKind
   /** Plain-text name, shown as is. */
@@ -201,8 +209,13 @@ export interface EngineSnapshot {
   test_refusal: string | null
   /** Signing the engine in from OpenAlgo now is followed by its safety test, by itself. */
   tests_after_sign_in: boolean
-  /** Pressing Set up now starts the first safety test of an engine found signed in. */
-  tests_on_set_up: boolean
+  /**
+   * What pressing Set up on the engine's row does now; null when it only opens the row. The
+   * row says it, and what it spends, before the press.
+   */
+  set_up_step: EngineSetUpStep | null
+  /** True while a sign-in OpenAlgo started waits for the trader. */
+  signing_in: boolean
   /**
    * Why the engine cannot be confined: the sentence saved with
    * `cannot_confine` by a failed safety test or a reply that was stopped.
@@ -520,7 +533,8 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
         ? engine.test_refusal
         : null,
     tests_after_sign_in: engine.tests_after_sign_in === true,
-    tests_on_set_up: engine.tests_on_set_up === true,
+    set_up_step: SET_UP_STEPS.has(engine.set_up_step) ? engine.set_up_step : null,
+    signing_in: engine.signing_in === true,
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
@@ -572,9 +586,17 @@ function readDocker(docker: unknown): EngineDocker | null {
   return typeof container === 'string' && typeof volume === 'string' ? { container, volume } : null
 }
 
-/** The trader pressed Set up: the server starts the first safety test where one is due. */
-export async function setUpEngine(kind: EngineKind): Promise<EngineSnapshot> {
-  const response = await webClient.post<{ data: EngineSnapshot }>(engineUrl(kind, '/set-up'), {})
+/**
+ * The trader pressed Set up on a row that showed `step`. The server takes that step only
+ * while it is still the engine's next one, and answers how the engine stands.
+ */
+export async function setUpEngine(
+  kind: EngineKind,
+  step: EngineSetUpStep
+): Promise<EngineSnapshot> {
+  const response = await webClient.post<{ data: EngineSnapshot }>(engineUrl(kind, '/set-up'), {
+    step,
+  })
   return readSnapshot(response.data.data)
 }
 
@@ -631,8 +653,9 @@ export async function removeEngineKey(kind: EngineKind, env: string): Promise<En
 }
 
 /**
- * Look for every engine again. `signedIn` names a signed-out engine the trader
- * has just signed in to in a terminal: its safety test follows by itself.
+ * Look for every engine again. `signedIn` names a missing or signed-out engine the trader
+ * has just installed or signed in to in a terminal: found signed in, its safety test
+ * follows by itself.
  */
 export async function refreshEngines(signedIn?: EngineKind): Promise<void> {
   await webClient.post(`${ENGINES_BASE}/refresh`, signedIn ? { signed_in: signedIn } : {})

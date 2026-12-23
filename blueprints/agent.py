@@ -75,7 +75,6 @@ from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
-from services.agent import attachments as agent_attachments
 from services.agent import (
     approval_levels,
     automation_switches,
@@ -127,6 +126,7 @@ from services.agent import (
     watches,
     whatsapp_chat,
 )
+from services.agent import attachments as agent_attachments
 from services.agent import channels as agent_channels
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
@@ -144,6 +144,7 @@ from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import keys as engine_keys
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
+from services.agent.engines import set_up as engine_set_up
 from services.agent.engines import standalone as engine_standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
@@ -2549,7 +2550,8 @@ def _engine_snapshot(
         "last_test": engine_retest.last_test(spec.kind),
         "test_refusal": engine_chat.test_unready(spec) or engine_retest.no_api_key(),
         "tests_after_sign_in": engine_retest.tests_after_sign_in(spec, confinement),
-        "tests_on_set_up": not changed and engine_retest.tests_on_set_up(spec, confinement),
+        "set_up_step": engine_set_up.next_step(spec),
+        "signing_in": engine_set_up.signing_in(spec),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2745,9 +2747,9 @@ def refresh_engines():
 
     Returns at once. While a refresh runs, one more is queued behind it
     however many times this is called. The body may name the engine
-    (``{signed_in: kind}``) whose terminal sign-in the trader just did: found
-    signed out before, it then has its first safety Test once the check finds
-    it signed in.
+    (``{signed_in: kind}``) the trader just installed or signed in to in a
+    terminal: found missing or signed out before, it then has its first safety
+    Test once the check finds it signed in.
 
     Returns:
         202 ``{data: {refreshing: true}}``; 404 for an unknown engine.
@@ -2759,7 +2761,7 @@ def refresh_engines():
     spec = None
     if signed_in is not None:
         if not isinstance(signed_in, str):
-            return _error("Name the engine you signed in to.", 400)
+            return _error("Name the engine you installed or signed in to.", 400)
         spec, refusal = _engine_spec_or_404(signed_in)
         if refusal:
             return refusal
@@ -2767,7 +2769,7 @@ def refresh_engines():
     if refusal:
         return refusal
     try:
-        if spec is not None and _reads_signed_out(spec):
+        if spec is not None and _waited_for_the_trader(spec):
             engine_retest.ask_for_test(spec)
         engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings))
     except Exception:
@@ -2778,32 +2780,50 @@ def refresh_engines():
 
 @agent_bp.route("/api/engines/<kind>/set-up", methods=["POST"])
 @check_session_validity
-@_api_limit
+@_test_limit
 def set_up_engine(kind: str):
-    """The trader pressed Set up on the engine's row. One found signed in and never tested
-    then has its first safety Test, which spends one short request on its account;
-    anything else is left as it is.
+    """The trader pressed Set up on the engine's row. The body is ``{step}``, the snapshot's
+    ``set_up_step`` that row showed: ``install`` its own copy, start its ``sign_in``, or run
+    its ``test``, which spends one short request on its account. A step that is no longer the
+    next one is not taken, and the answer shows how the engine stands. Returns at once.
 
     Returns:
-        202 ``{data: EngineSnapshot}``; 404 for an unknown engine.
+        202 ``{data: EngineSnapshot}``; 404 for an unknown engine; 400 or 409 with the
+        trader's sentence for a body that names no step or a sign-in that cannot start.
     """
     spec, refusal = _engine_spec_or_404(kind)
     if refusal:
         return refusal
+    body, refusal = _json_body(optional=True)
+    if refusal:
+        return refusal
+    shown = body.get("step")
+    if not isinstance(shown, str) or shown not in list(engine_set_up.Step):
+        return _error("Load this page again, then press Set up.", 400)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
     try:
-        engine_retest.ask_on_set_up(spec)
-        settings, refusal = _saved_engines()
-        if refusal:
-            return refusal
+        engine_set_up.take(
+            spec, engine_set_up.Step(shown), engine_discovery.saved_cli_paths(settings)
+        )
         return _ok({"data": _one_engine(settings, spec.kind)}, 202)
-    except Exception:
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
         logger.exception("Could not set up engine %s", spec.kind)
-        return _error(f"OpenAlgo could not start the safety test for {spec.title}. Try again.", 500)
+        return _error(f"OpenAlgo could not set up {spec.title}. Try again.", 500)
 
 
-def _reads_signed_out(spec: EngineSpec) -> bool:
+def _waited_for_the_trader(spec: EngineSpec) -> bool:
+    """Whether the engine was last found missing or signed out, for the trader to see to."""
     state = engine_discovery.current_state(spec.kind)
-    return state is not None and state.sign_in is not None and state.sign_in.signed_in is False
+    if state is None:
+        return False
+    return state.installed is False or (
+        state.sign_in is not None and state.sign_in.signed_in is False
+    )
 
 
 @agent_bp.route("/api/engines/<kind>/install", methods=["POST"])

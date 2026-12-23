@@ -542,7 +542,7 @@ def test_what_is_kept_of_a_test_holds_no_key_or_account(client, engines):
 
 def set_up(client, kind: str = KIND) -> dict[str, Any]:
     """The trader presses Set up on the engine's row; the engine as the answer lists it."""
-    status, body = ask(client, "post", f"{ENGINES}/{kind}/set-up")
+    status, body = ask(client, "post", f"{ENGINES}/{kind}/set-up", {"step": "test"})
     assert status == 202, body
     return body["data"]
 
@@ -556,11 +556,11 @@ def test_set_up_on_an_engine_found_signed_in_tests_it_once(
     monkeypatch.setattr(retest, "_look_again", lambda: None)
     monkeypatch.setattr(confinement, "_test", ends(result))
     for _ in range(3):
-        assert listed(client, kind)["tests_on_set_up"] is True
+        assert listed(client, kind)["set_up_step"] == "test"
         assert retest.check() is None
 
     row = set_up(client, kind)
-    assert row["test_waiting"] is True and row["tests_on_set_up"] is False
+    assert row["test_waiting"] is True and row["set_up_step"] is None
     asked = agent_engine_tests_db.kept_request(kind)
     set_up(client, kind)
     assert agent_engine_tests_db.kept_request(kind) == asked
@@ -568,16 +568,14 @@ def test_set_up_on_an_engine_found_signed_in_tests_it_once(
     finished(kind)
 
     assert listed(client, kind)["last_test"]["result"] == result
-    for _ in range(2):
-        assert set_up(client, kind)["test_waiting"] is False
-        assert retest.check() is None
+    assert [retest.check() for _ in range(2)] == [None] * 2
     assert agent_engine_tests_db.kept_request(kind) is None
 
 
 @pytest.mark.parametrize("kind", sorted(engine_chat.CHAT_ENGINES))
 def test_set_up_on_an_engine_signed_out_asks_for_no_test(client, monkeypatch, tmp_path, kind):
     found(monkeypatch, tmp_path, signed_in=False)
-    assert listed(client, kind)["tests_on_set_up"] is False
+    assert listed(client, kind)["set_up_step"] != "test"
 
     set_up(client, kind)
     assert agent_engine_tests_db.kept_request(kind) is None
@@ -589,7 +587,7 @@ def test_set_up_with_the_setting_off_leaves_the_test_button(client, engines):
     refresh()
 
     row = set_up(client)
-    assert row["tests_on_set_up"] is False and row["test_refusal"] is None
+    assert row["set_up_step"] is None and row["test_refusal"] is None
     agent_settings.update({agent_settings.KEY_ENGINE_RETEST: True})
     assert retest.check() is None
     assert turns(engines.home) == 0
@@ -610,12 +608,12 @@ def test_without_an_openalgo_api_key_nothing_is_promised_and_the_row_says_what_i
         assert set_up(client)["test_waiting"] is False
         row = listed(client)
         assert row["test_refusal"] == retest.NO_API_KEY and "/apikey" in retest.NO_API_KEY
-        assert row["tests_on_set_up"] is False
+        assert row["set_up_step"] is None
         assert agent_engine_tests_db.kept_request(KIND) is None
         assert retest.check() is None
 
     row = listed(client)
-    assert row["test_refusal"] is None and row["tests_on_set_up"] is True
+    assert row["test_refusal"] is None and row["set_up_step"] == "test"
     assert retest.check() is None and turns(engines.home) == 0
 
     set_up(client)
@@ -660,7 +658,7 @@ def test_a_first_test_refused_twice_says_why_and_set_up_or_test_works(
     last = row["last_test"]
     assert last["refused"] is True and last["automatic"] is True
     assert last["message"] == "OpenAlgo could not prepare the safety test."
-    assert row["test_waiting"] is False and row["tests_on_set_up"] is True
+    assert row["test_waiting"] is False and row["set_up_step"] == "test"
     assert row["confinement"] == "untested" and row["enabled"] is False
     assert [retest.check() for _ in range(3)] == [None] * 3
     assert len(asked) == 2 and turns(engines.home) == 0
@@ -703,7 +701,7 @@ def test_set_up_leaves_an_engine_that_changed_since_its_test_to_the_update_test(
     agent_db.db_session.commit()
 
     assert listed(client)["changed_since_test"] is True
-    assert set_up(client)["tests_on_set_up"] is False
+    assert set_up(client)["set_up_step"] is None
     assert agent_engine_tests_db.kept_request(KIND) is None
 
 
@@ -851,8 +849,7 @@ def test_nothing_tests_an_engine_the_trader_switched_off_until_the_trader_presse
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
     nothing_runs()
-    status, body = ask(client, "post", f"{ENGINES}/{KIND}/set-up")
-    assert status == 202 and body["data"]["tests_on_set_up"] is False
+    assert set_up(client)["set_up_step"] is None
     nothing_runs()
     set_knobs(engines.home, "claude", status="out")
     refresh()
@@ -991,10 +988,10 @@ def test_after_a_program_path_change_the_card_knows_the_engine_passed_another_pr
 
     row = listed(client)
     assert (row["confinement"], row["enabled"]) == ("untested", False)
-    assert row["last_test"]["result"] == "pass" and row["tests_on_set_up"] is False
+    assert row["last_test"]["result"] == "pass" and row["set_up_step"] is None
     assert row["switched_off"] is has_model
     assert retest.check() is None
 
 
 def test_set_up_names_an_engine_openalgo_knows(client, engines):
-    assert ask(client, "post", f"{ENGINES}/another_engine/set-up")[0] == 404
+    assert ask(client, "post", f"{ENGINES}/another_engine/set-up", {"step": "test"})[0] == 404

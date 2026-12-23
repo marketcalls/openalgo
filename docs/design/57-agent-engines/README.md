@@ -88,7 +88,9 @@ what breaks the compliance rules.
   included. engines.md 4 lists every credential store not to read and the
   question to ask the CLI instead.
 - **No automatic CLI installation.** OpenAlgo shows the vendor's command as
-  copyable text. Antigravity, which some apps download and update themselves, is installed by the
+  copyable text and never runs it. The one program it installs is a copy of its
+  own from a release it pins (`EngineSpec.release`), only on the trader's press.
+  Antigravity, which some apps download and update themselves, is installed by the
   user with Google's own installer, and OpenAlgo finds `agy` on the search path
   or in `%LOCALAPPDATA%\agy\bin`.
 - **No CLI shell or file tools.** An engine gets OpenAlgo's tools and, while
@@ -700,7 +702,7 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
      (true | false | null), account, sign_in_method (subscription | api_key |
      null), confinement (untested | confined | cannot_confine), retesting,
      testing, test_waiting, last_test, test_refusal, tests_after_sign_in,
-     tests_on_set_up,
+     set_up_step (install | sign_in | test | null), signing_in,
      reason, install_command, sign_in_command, sign_out_command,
      sign_in_per_provider, docs_url, checked_at`. "Installed" and "signed in" stay separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
@@ -1951,20 +1953,40 @@ engines is new work, proven per engine by its batch spike.
        so it follows only something the trader did in OpenAlgo to use that
        engine: a sign-in OpenAlgo ran that ended signed in; an API key saved
        for the engine; "Check again" at the terminal sign-in step of an engine
-       last seen signed out (`POST /engines/refresh` with `{signed_in: kind}`);
-       or Set up pressed on an engine found signed in and never tested
-       (`POST /engines/<kind>/set-up`). An engine discovery merely finds signed
+       last seen missing or signed out (`POST /engines/refresh` with
+       `{signed_in: kind}`);
+       or Set up pressed (`POST /engines/<kind>/set-up`, **One press of Set
+       up** below). An engine discovery merely finds signed
        in waits for one of these: loading, refreshing or re-reading the page
-       makes no request. The sign-in step says that the check follows and uses
-       one short request, whenever `tests_after_sign_in` is true, and the row
-       says the same of Set up before the press, whenever `tests_on_set_up` is.
+       makes no request. The install and sign-in steps say that the check
+       follows and uses one short request, whenever `tests_after_sign_in` is
+       true, and the row says what Set up starts and spends before the press.
      - **Without an OpenAlgo API key** no Test can run, so no request is made
        and neither step promises one. `test_refusal` names the missing key and
        where to generate it, and the row shows it.
-     - **Set up asks once.** The server keeps the request only when the program
-       can run a Test, no Test runs or is asked for, and no Test was sent
-       before. Opening the row again after a Test that failed or did not finish
-       starts nothing: that one waits for Test again.
+     - **One press of Set up** (`engines/set_up.py`) takes one step, the
+       snapshot's `set_up_step`, for an engine that answers chats:
+       - `install`: no program was found, no path is saved, and OpenAlgo's
+         own copy may be installed by Set up (`Release.set_up_installs`, off
+         unless the release says so: OpenCode today). A heavy download leaves
+         it off and keeps its own Install button. The press also keeps the
+         request for the Test, so the Test follows the install by itself.
+       - `sign_in`: signed out, with a sign-in OpenAlgo may start and none
+         running. The Test follows it as any sign-in from OpenAlgo.
+       - `test`: signed in, no Test running or asked for, and never sent one or
+         the last did not finish. Not where that one asks for another model
+         (`test_note`), which only the trader chooses.
+       - null, and the press only opens the row: ready, failed, needing an
+         update, a vendor's install, a terminal sign-in, or an engine the
+         trader switched off, which only Test turns on again.
+
+       The press sends the step its row put into words (`{step}`), and the
+       server takes it only while it is still the next one, so a page left open
+       starts no download, sign-in or Test it did not announce. No sign-in
+       follows an install by itself. Two presses at once start one step, and
+       both pages show it. The step is worked out from what discovery found and
+       what is saved, and is kept nowhere: after a closed page, a failed step or
+       a restart, the same button is at the step still to do.
      - **Once:** each of these keeps one request per engine in `ag_setting`
        (`database/agent_engine_tests_db.py`, no migration). It is marked spent
        by a compare-and-set before the Test starts, so a repeated callback, a
@@ -1972,7 +1994,7 @@ engines is new work, proven per engine by its batch spike.
        begun after the trader's act answers it too, even before the clock saw
        that act. However the Test ended (failed, inconclusive, timed
        out, or cut off by OpenAlgo stopping), it is not run again by itself.
-       Signing in again allows one more. A request refused before anything was
+       Signing in or pressing Set up again allows one more. A request refused before anything was
        sent (a full disk, both engine slots busy) is handed back and tried on
        the next tick. Refused again, it ends: `last_test` keeps the reason with
        `refused` true, the row shows it with the next step, and Set up or Test
@@ -3126,8 +3148,8 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | Route | Purpose |
 | --- | --- |
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
-| `POST /engines/refresh` | `{signed_in?}`; start the single-flight refresh; 202. `signed_in` names a signed-out engine the trader just signed in to, whose first Test then follows |
-| `POST /engines/<kind>/set-up` | the trader pressed Set up; asks for the first Test of an engine found signed in and never tested, and leaves any other as it is; 202 with the snapshot |
+| `POST /engines/refresh` | `{signed_in?}`; start the single-flight refresh; 202. `signed_in` names a missing or signed-out engine the trader just installed or signed in to, whose first Test then follows |
+| `POST /engines/<kind>/set-up` | `{step: install|sign_in|test}`, the `set_up_step` the row showed; takes it while it is still the next one, else changes nothing; 202 with the snapshot, 400 without a step, 409 for a sign-in that cannot start |
 | `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint; no page sends `enabled`, which older clients do; switching on an engine with no model row adds its `<kind>/default` row, once, and so does a passing Test the trader or their sign-in started (never the Test after an update) |
 | `POST /engines/<kind>/models` | `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 409 for a model that already has a row, so `{model: null}` is a 409 once the switch-on added the default row; 400 for an engine that is off or not `confined`. The chat's model menu adds through `POST /model-catalog/pick`, which calls the same function and answers with the existing row on that 409 |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |

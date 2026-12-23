@@ -10,6 +10,7 @@ import type { EngineSnapshot } from '@/api/agentEngines'
 import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
 import { changedSinceTest, engineRowState } from './engineRowState'
+import { downloaded, nextTry, setUpStarts } from './engineSetUp'
 
 /** A row's one line: a few plain words, with a dot when it is ready or needs the trader. */
 export interface RowStatus {
@@ -26,16 +27,60 @@ function withAccount(text: string, account: string | null | undefined): string {
 
 const OFF: RowStatus = { tone: 'attention', text: 'Off. Run its safety test to use it again' }
 
-/** What the trader can do about an automatic safety test that could not start. */
-export function refusedNextStep(engine: EngineSnapshot): string {
-  if (engine.changed_since_test) return 'OpenAlgo tries again within the hour, or press Test.'
-  return engine.tests_on_set_up
-    ? 'Set up tries again, with one short test request on its account.'
-    : 'Press Test to try again.'
+function sentences(...parts: (string | null | undefined)[]): string {
+  return parts
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .map((part) => (/[.!?]$/.test(part as string) ? part : `${part}.`))
+    .join(' ')
 }
 
-/** An engine's line, and whether it belongs among the providers set up on this machine. */
-export function engineStatus(engine: EngineSnapshot): {
+function notInstalled(engine: EngineSnapshot, starts: string | null): RowStatus {
+  const copy = engine.own_copy
+  if (copy?.state === 'installing') return { tone: null, text: downloaded(engine, copy) }
+  if (copy?.state === 'installed') return { tone: null, text: 'Installed, being checked' }
+  if (copy?.state === 'failed' && engine.set_up_step === 'install') {
+    return { tone: 'attention', text: sentences('Could not be installed', copy.reason, starts) }
+  }
+  return { tone: null, text: starts ? sentences('Not installed', starts) : 'Not installed' }
+}
+
+function untested(engine: EngineSnapshot, open: boolean): RowStatus {
+  const { last_test: last, title } = engine
+  const attention = (text: string): RowStatus => ({ tone: 'attention', text })
+  if (engine.switched_off) return OFF
+  if (engine.test_refusal) return attention(engine.test_refusal)
+  if (last?.refused) {
+    return attention(
+      sentences('The safety test could not start', last.message, nextTry(engine, open))
+    )
+  }
+  if (changedSinceTest(engine)) return attention('Changed since its safety test')
+  if (last && engine.test_note) {
+    return attention(sentences(`${title} did not answer its safety test`, 'Test another model'))
+  }
+  if (last) {
+    return attention(
+      engine.set_up_step === 'test' && !open
+        ? sentences(last.message, nextTry(engine, open))
+        : 'Has not passed the safety test yet'
+    )
+  }
+  const signedIn = engine.signed_in === true ? 'Signed in' : 'Sign-in not known'
+  const starts = open ? null : setUpStarts(engine)
+  const line = `${signedIn}, not set up yet`
+  return attention(starts ? sentences(line, starts) : line)
+}
+
+/**
+ * An engine's line, and whether it belongs among the providers set up on this machine.
+ * What a press of Set up starts and spends is said while the row is closed: once it is
+ * `open` its button reads Close, and the step's own button is in the card.
+ */
+export function engineStatus(
+  engine: EngineSnapshot,
+  open = false
+): {
   status: RowStatus
   action: RowAction
   featured: boolean
@@ -44,6 +89,7 @@ export function engineStatus(engine: EngineSnapshot): {
   const chats = CHAT_ENGINES.has(engine.kind)
   const featured = state !== 'unavailable' && state !== 'not_installed'
   const signedIn = engine.signed_in === true ? 'Signed in' : 'Sign-in not known'
+  const starts = open ? null : setUpStarts(engine)
   const setUp = (status: RowStatus) => ({ status, action: 'Set up' as const, featured })
   const manage = (status: RowStatus) => ({ status, action: 'Manage' as const, featured })
   switch (state) {
@@ -52,14 +98,21 @@ export function engineStatus(engine: EngineSnapshot): {
     case 'unavailable':
       return manage({ tone: null, text: 'Not available here' })
     case 'not_installed':
-      return setUp({ tone: null, text: 'Not installed' })
+      return setUp(notInstalled(engine, starts))
     case 'error':
       return setUp({
         tone: 'attention',
         text: engine.needs_update ? 'Needs an update' : 'Needs attention',
       })
     case 'signed_out':
-      return setUp({ tone: 'attention', text: 'Not signed in' })
+      return setUp({
+        tone: 'attention',
+        text: engine.signing_in
+          ? 'Waiting for you to sign in'
+          : starts
+            ? sentences('Not signed in', starts)
+            : 'Not signed in',
+      })
     case 'cannot_confine':
       return manage({ tone: 'attention', text: 'Did not pass the safety test' })
     case 'untested':
@@ -68,26 +121,7 @@ export function engineStatus(engine: EngineSnapshot): {
       if (engine.testing || engine.test_waiting) {
         return manage({ tone: null, text: 'Checking safety' })
       }
-      if (engine.switched_off) return setUp(OFF)
-      if (engine.test_refusal) return setUp({ tone: 'attention', text: engine.test_refusal })
-      if (engine.last_test?.refused) {
-        return setUp({
-          tone: 'attention',
-          text: `The safety test could not start. ${engine.last_test.message} ${refusedNextStep(engine)}`,
-        })
-      }
-      if (changedSinceTest(engine)) {
-        return setUp({ tone: 'attention', text: 'Changed since its safety test' })
-      }
-      if (engine.last_test) {
-        return setUp({ tone: 'attention', text: 'Has not passed the safety test yet' })
-      }
-      return setUp({
-        tone: 'attention',
-        text: engine.tests_on_set_up
-          ? 'Signed in, not set up yet. Set up sends one short test request on its account.'
-          : `${signedIn}, not set up yet`,
-      })
+      return setUp(untested(engine, open))
     case 'ready':
       if (engine.switched_off) return setUp(OFF)
       if (engine.changed_since_test) {

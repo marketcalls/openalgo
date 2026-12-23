@@ -218,10 +218,7 @@ def checking_sentence(title: str) -> str:
 
 def stopped_during_sentence(title: str) -> str:
     """How an automatic Test reads when OpenAlgo stopped before it ended."""
-    return (
-        f"OpenAlgo stopped while {title}'s safety check ran, so it did not finish. Press Test "
-        "to run it again."
-    )
+    return f"OpenAlgo stopped while {title}'s safety check ran, so it did not finish."
 
 
 def retesting_sentence(title: str) -> str:
