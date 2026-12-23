@@ -82,7 +82,7 @@ from pathlib import Path
 from subprocess import list2cmdline
 from typing import Any
 
-from services.agent import events
+from services.agent import clock_bell, events
 from services.agent.engines import keys as engine_keys
 from services.agent.engines import procs, standalone
 from services.agent.engines.acp import sessions as engine_sessions
@@ -107,6 +107,7 @@ from services.agent.engines.spec import (
     current_platform,
     follow_versions,
     get_spec,
+    known_engines,
 )
 from services.agent.engines.status import SignInStatus, check_sign_in
 from utils import real_threading
@@ -950,7 +951,11 @@ def _paths_key(cli_paths: Mapping[str, str] | None) -> tuple[tuple[str, str], ..
 
 def saved_cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
     """``{kind: path}`` for the engines whose ``agent_db.engine_settings`` row saves a path."""
-    return {kind: saved["cli_path"] for kind, saved in settings.items() if saved.get("cli_path")}
+    return {
+        kind: saved["cli_path"]
+        for kind, saved in known_engines(settings).items()
+        if saved.get("cli_path")
+    }
 
 
 def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | None:
@@ -1040,6 +1045,7 @@ def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> No
             probe_worker.submit(lambda: _refresh(*follow, True))
         else:
             events.engines_checked()
+            clock_bell.ring_from_any_thread()
 
 
 def snapshot(cli_paths: Mapping[str, str] | None = None) -> Snapshot:

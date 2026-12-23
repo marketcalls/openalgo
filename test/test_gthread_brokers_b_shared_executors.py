@@ -204,7 +204,9 @@ def _nubra(monkeypatch):
     from broker.nubra.api import data
 
     monkeypatch.setattr(
-        data.BrokerData, "get_quotes", _slow(lambda self, symbol, exchange: {"ltp": 1.0})
+        data.BrokerData,
+        "_read_quote",
+        _slow(lambda self, symbol, exchange: {"ltp": 1.0, "oi": 1}),
     )
     symbols = [{"symbol": f"S{i}", "exchange": "NSE"} for i in range(20)]
     return data, data.BrokerData("tok"), symbols

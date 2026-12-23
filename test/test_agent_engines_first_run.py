@@ -1,9 +1,9 @@
 """A new install with only an engine reaches the Agent chat once the engine is on.
 
-Signing in, the safety Test and the chat switch are all such an install does on
-the Engines page, so an engine that passed its Test and is switched on for
-chats gets its default model row, once, and the setup gate opens. An engine
-that already has a model row gets no other.
+Signing in and the safety Test are all such an install does on the Engines page.
+An engine that is on gets its default model row, once, and the setup gate opens;
+an engine that already has a model row gets no other. These tests go through the
+API's ``enabled`` field, which older clients send.
 
 Every agent table lives in a temporary SQLite file; ``codex`` and ``agy`` are
 the offline fakes in ``test/fixtures/engines``, each signed in. Codex lists its
