@@ -152,10 +152,19 @@ class ExecutionEngine:
     _position_lock = threading.Lock()
 
     def check_and_execute_pending_orders(self):
+        """One cycle: every resting order, then every GTT.
+
+        A GTT is often the only thing resting in the book, so it is looked at
+        whether or not there are ordinary orders.
         """
-        Main execution loop - checks all pending orders and executes if conditions met
-        Respects rate limits through batch processing
-        """
+        self._check_pending_orders()
+        try:
+            self._check_pending_gtts()
+        except Exception as e:
+            logger.exception(f"Error checking pending GTTs: {e}")
+
+    def _check_pending_orders(self):
+        """Execute every resting order whose price condition the market meets."""
         try:
             # Get all pending orders - "open" (resting in the regular book) and
             # "trigger pending" (SL/SL-M resting in the exchange's Stop-Loss
@@ -229,14 +238,6 @@ class ExecutionEngine:
 
         except Exception as e:
             logger.exception(f"Error in execution engine: {e}")
-
-        # GTTs are evaluated on every tick regardless of whether there were
-        # regular orders: a GTT is the only thing resting in the book when a
-        # user has no open orders, which is the common case.
-        try:
-            self._check_pending_gtts()
-        except Exception as e:
-            logger.exception(f"Error checking pending GTTs: {e}")
 
     def _check_pending_gtts(self):
         """Fire any GTT leg whose trigger the market has crossed.

@@ -50,12 +50,35 @@ def market(request: pytest.FixtureRequest) -> Market:
 
 @pytest.fixture
 def ledger(monkeypatch: pytest.MonkeyPatch) -> Iterator[Ledger]:
+    """An account in a database where nothing rests but what the test places."""
+    from database.sandbox_db import SandboxOrders, db_session
     from sandbox import websocket_execution_engine as wse
+    from sandbox.resting_orders import PENDING_ORDER_STATUSES
 
     open_account(monkeypatch, USER)
+    SandboxOrders.query.filter(SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES)).delete()
+    db_session.commit()
+    db_session.remove()
     monkeypatch.setattr(wse, "_websocket_execution_engine", None)
     yield Ledger(USER)
     close_account()
+
+
+@pytest.fixture
+def listed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
+    """The GTT and trigger of each leg the evaluator last got from the real list."""
+    from sandbox import gtt_manager
+
+    legs: list[tuple[str, float]] = []
+    read = gtt_manager.get_active_legs
+
+    def record() -> list[Any]:
+        rows = read()
+        legs[:] = [(g.gtt_id, float(leg.trigger_price)) for leg, g in rows if g.user_id == USER]
+        return rows
+
+    monkeypatch.setattr(gtt_manager, "get_active_legs", record)
+    return legs
 
 
 @pytest.fixture(params=["polling", "websocket", "catch-up"])
@@ -148,11 +171,12 @@ def _assert_bought(ledger: Ledger, market: Market) -> None:
 
 
 def test_a_single_gtt_fires_after_a_restart(
-    ledger: Ledger, market: Market, restart: Callable[[], Tick]
+    ledger: Ledger, market: Market, listed: list[tuple[str, float]], restart: Callable[[], Tick]
 ) -> None:
     gtt = _place(market, trigger_type="SINGLE", price=market.low, triggerprice_sl=market.low)
     tick = restart()
     tick(market.above_low)
+    assert listed == [(gtt, market.low)]
     assert _state(gtt) == ("active", True, ["pending"])
     tick(market.low)
     assert _state(gtt) == ("triggered", False, ["triggered"])
@@ -161,7 +185,11 @@ def test_a_single_gtt_fires_after_a_restart(
 
 @pytest.mark.parametrize("fires", ["stoploss", "target"])
 def test_a_two_leg_gtt_fires_one_leg_after_a_restart(
-    ledger: Ledger, market: Market, restart: Callable[[], Tick], fires: str
+    ledger: Ledger,
+    market: Market,
+    listed: list[tuple[str, float]],
+    restart: Callable[[], Tick],
+    fires: str,
 ) -> None:
     gtt = _place(
         market,
@@ -175,6 +203,7 @@ def test_a_two_leg_gtt_fires_one_leg_after_a_restart(
     tick = restart()
     tick(market.above_low)
     tick(market.below_high)
+    assert sorted(listed) == [(gtt, market.low), (gtt, market.high)]
     assert _state(gtt) == ("active", True, ["pending", "pending"])
     first, second = market.low, market.high
     legs = ["triggered", "cancelled"]
