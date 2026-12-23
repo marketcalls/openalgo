@@ -19,6 +19,8 @@ fix, live in [docs/releases](releases/).
   remove it then; an Ubuntu server removes its leftover copy at the update after
   that. A strategy of your own that imports orjson stops working once it is
   removed: use Python's `json` instead.
+- **axios 1.21.1** closes GHSA-6746-99mh-37fc in the web pages. Two packages
+  that only build them, domutils and postcss-selector-parser, are raised as well.
 
 ### Slack and Discord chat apps
 
