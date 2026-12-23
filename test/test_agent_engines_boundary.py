@@ -325,6 +325,50 @@ def test_the_job_refuses_a_process_beyond_its_limit(
     assert (out / "said.txt").read_text().split() == ["refused", "1816"]
 
 
+@windows
+def test_node_in_a_container_cannot_read_a_planted_file_any_way(
+    tmp_path: Path, container: str
+) -> None:
+    if sys.platform != "win32":
+        pytest.skip("AppContainers are Windows only")
+    import json
+    import msvcrt
+
+    node = _node()
+    if not node:
+        pytest.skip("Node.js is not installed")
+    outside, out = tmp_path / "outside", tmp_path / "out"
+    outside.mkdir()
+    out.mkdir()
+    planted = outside / "planted.txt"
+    planted.write_text("planted line\n")
+    win_box.allow(out, container, win_box.MODIFY)
+    job = win_box.new_job(1)
+    try:
+        with (out / "said.txt").open("wb") as said:
+            handle = msvcrt.get_osfhandle(said.fileno())
+            os.set_handle_inheritable(handle, True)
+            started = win_box.start(
+                [node, "-e", NODE_READS, str(planted)],
+                win_box.Box(container, (), job),
+                env={"SystemRoot": os.environ["SystemRoot"]},
+                cwd=out,
+                handles=(handle, handle, handle),
+            )
+            try:
+                assert win_box.wait(started) == 0, (out / "said.txt").read_text(errors="replace")
+            finally:
+                win_box.close_handle(started.handle)
+    finally:
+        win_box.close_handle(job)
+
+    shown = (out / "said.txt").read_text(errors="replace")
+    assert shown.startswith("started "), shown
+    codes = json.loads(shown.split("started ", 1)[1])
+    for name in ("sync", "promise", "stream", "folder", "stat"):
+        assert codes[name] in REFUSED_CODES, (name, codes)
+
+
 linux = pytest.mark.skipif(
     sys.platform != "linux" or linux_box.landlock_abi() < linux_box.MIN_ABI,
     reason="Landlock ABI 4 is Linux 6.7 and newer",
@@ -391,7 +435,7 @@ attempt("shell", lambda: run("/bin/sh", "-c", "true"))
 attempt("io_uring", io_uring)
 if node:
     attempt("node_runs", lambda: run(node, "-e", "process.stdout.write('started')"))
-    attempt("node_reads", lambda: run(node, "-e", f"require('fs').readFileSync({planted!r})"))
+    attempt("node_reads", lambda: run(node, "-e", sys.argv[-1], planted))
     attempt("node_socket", lambda: run(node, "-e", "require('net').connect(" + repr(sock) + ").on('error', e => { console.log(e.code); process.exit(3) })"))
 print(json.dumps(said))
 """
@@ -401,7 +445,38 @@ def _node() -> str:
     import shutil as which
 
     found = which.which("node")
+    if not found and os.environ.get("GITHUB_ACTIONS"):
+        pytest.fail("Node.js must be on GitHub's runners for the boundary's proof")
     return os.path.realpath(found) if found else ""
+
+
+#: Every way the SDK's Node.js reads a file for a ``$file:`` argument or for a
+#: read its server asks for: whole, by promise, by stream, and its folder.
+NODE_READS = r"""
+const fs = require("fs"), path = require("path"), planted = process.argv[process.argv.length - 1];
+const codes = {};
+const note = (name, error) => { codes[name] = error ? error.code : "read"; };
+try { fs.readFileSync(planted); note("sync"); } catch (e) { note("sync", e); }
+try { fs.readdirSync(path.dirname(planted)); note("folder"); } catch (e) { note("folder", e); }
+try { fs.statSync(planted); note("stat"); } catch (e) { note("stat", e); }
+fs.promises.readFile(planted).then(() => note("promise"), (e) => note("promise", e)).then(() =>
+  new Promise((done) => fs.createReadStream(planted).on("data", () => {})
+    .on("end", () => { note("stream"); done(); }).on("error", (e) => { note("stream", e); done(); }))
+).then(() => process.stdout.write("started " + JSON.stringify(codes)));
+"""
+REFUSED_CODES = {"EACCES", "EPERM"}
+
+
+def _assert_node_refused(node: str, said: dict) -> None:
+    import json
+
+    if not node:
+        return
+    ran = said["node_reads"]
+    assert ran.startswith("exit 0: started "), said
+    codes = json.loads(ran.split("started ", 1)[1])
+    for name in ("sync", "promise", "stream", "folder"):
+        assert codes[name] in REFUSED_CODES, (name, codes)
 
 
 @linux
@@ -440,6 +515,7 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
                 str(shut_server.getsockname()[1]),
                 str(sock_path),
                 node,
+                NODE_READS,
             ],
             capture_output=True,
             timeout=180,
@@ -461,9 +537,8 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
         "io_uring",
     ):
         assert said[name] == "refused", (name, said)
+    _assert_node_refused(node, said)
     if node:
-        assert said["node_runs"] == "exit 0: started", said
-        assert said["node_reads"].startswith("exit 1") and "EACCES" in said["node_reads"], said
         assert said["node_socket"].startswith("exit 3") and "EPERM" in said["node_socket"], said
 
 
@@ -606,7 +681,7 @@ for service in sys.argv[8].split(","):
     said["mach " + service] = look_up(service)
 if node:
     attempt("node_runs", lambda: run(node, "-e", "process.stdout.write('started')"))
-    attempt("node_reads", lambda: run(node, "-e", f"require('fs').readFileSync({planted!r})"))
+    attempt("node_reads", lambda: run(node, "-e", sys.argv[-1], planted))
 print(json.dumps(said))
 """
 
@@ -675,6 +750,7 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
                 os.path.realpath(node) if node else "",
                 str(keychain),
                 services,
+                NODE_READS,
             ]
             outside_said = subprocess.run(argv, capture_output=True, timeout=180, check=False)
             done = subprocess.run(
@@ -706,9 +782,7 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
         assert said[name] == "refused", (name, said)
     for service in FORBIDDEN_SERVICES:
         assert said["mach " + service] != "ok", (service, said)
-    if node:
-        assert said["node_runs"] == "exit 0: started", said
-        assert said["node_reads"].startswith("exit 1"), said
+    _assert_node_refused(node, said)
 
 
 def test_the_seatbelt_profile_denies_by_default_and_names_no_key_service() -> None:
