@@ -128,6 +128,10 @@ UNCONFINABLE = {
         "this container does not allow it."
     ),
     "seccomp": f"{TITLE} could not set up its boundary on this system.",
+    "sandbox": (
+        f"{TITLE} needs macOS's sandbox-exec to keep it out of your other files, and it is "
+        "missing on this Mac."
+    ),
     "platform": f"{TITLE} has no boundary on this system yet, so OpenAlgo does not run it here.",
 }
 #: What a check inside the boundary could read or reach, as the trader is told.
@@ -143,6 +147,8 @@ READABLE = {
     "loopback": "a service on this computer",
     "process": "OpenAlgo's running process",
     "signal": "OpenAlgo's running process",
+    "keychain": "your keychain",
+    "open": "other apps on this computer",
 }
 SHARED_FOLDER_HINT = (
     " Windows lets every app read a folder such as Program Files: move OpenAlgo to a folder "

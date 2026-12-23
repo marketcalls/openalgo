@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from services.agent.engines import linux_box, win_box
+from services.agent.engines import linux_box, mac_box, win_box
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="AppContainers are Windows only")
 
@@ -533,3 +533,201 @@ def test_landlock_alone_lets_a_unix_socket_connect_through(tmp_path: Path) -> No
     assert done.returncode == 0, done.stderr.decode(errors="replace")[-2000:]
     said = json.loads(done.stdout.decode().splitlines()[-1])
     assert said["said"] == "connected", said
+
+
+mac = pytest.mark.skipif(mac_box.sandbox_exec() is None, reason="sandbox-exec is macOS")
+
+#: Mach services that hold the user's keys or clipboard, or start other apps.
+FORBIDDEN_SERVICES = (
+    "com.apple.SecurityServer",
+    "com.apple.securityd.xpc",
+    "com.apple.pasteboard.1",
+    "com.apple.coreservices.launchservicesd",
+    "com.apple.lsd.mapdb",
+)
+
+SEATBELTED = r"""
+import ctypes, json, os, socket, subprocess, sys
+allowed, planted, open_port, shut_port, sock, node, keychain = sys.argv[1:8]
+libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+said = {}
+
+def attempt(name, action):
+    try:
+        said[name] = action() or "ok"
+    except PermissionError:
+        said[name] = "refused"
+    except OSError as exc:
+        said[name] = f"errno {exc.errno}"
+
+def write():
+    with open(os.path.join(allowed, "written.txt"), "w") as out:
+        out.write("x")
+
+def connect(port):
+    socket.create_connection(("127.0.0.1", port), timeout=5).close()
+
+def unix():
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.connect(sock)
+
+def run(*argv):
+    done = subprocess.run(list(argv), capture_output=True, timeout=60, check=False)
+    return f"exit {done.returncode}: {(done.stdout + done.stderr).decode(errors='replace')[-300:]}"
+
+def look_up(name):
+    port = ctypes.c_uint32(0)
+    bootstrap = ctypes.c_uint32.in_dll(libc, "bootstrap_port")
+    code = libc.bootstrap_look_up(bootstrap, name.encode(), ctypes.byref(port))
+    return "ok" if code == 0 else f"kern {code}"
+
+def procargs(pid):
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    size = ctypes.c_size_t(1 << 20)
+    buffer = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
+        raise OSError(ctypes.get_errno(), "sysctl")
+    return "ok" if size.value > 64 else f"short {size.value}"
+
+attempt("write_allowed", write)
+attempt("read_planted", lambda: open(planted).read())
+attempt("list_outside", lambda: os.listdir(os.path.dirname(planted)))
+attempt("read_keychain_file", lambda: open(keychain, "rb").read(1))
+attempt("unix_socket", unix)
+attempt("tcp_allowed", lambda: connect(int(open_port)))
+attempt("tcp_other", lambda: connect(int(shut_port)))
+attempt("shell", lambda: run("/bin/sh", "-c", "true"))
+attempt("security", lambda: run("/usr/bin/security", "find-generic-password", "-s", "openalgo-box-test", "-w", keychain))
+attempt("open", lambda: run("/usr/bin/open", "-g", "-a", "Calculator"))
+attempt("pbpaste", lambda: run("/usr/bin/pbpaste"))
+attempt("signal_parent", lambda: os.kill(os.getppid(), 0))
+attempt("procargs_parent", lambda: procargs(os.getppid()))
+for service in sys.argv[8].split(","):
+    said["mach " + service] = look_up(service)
+if node:
+    attempt("node_runs", lambda: run(node, "-e", "process.stdout.write('started')"))
+    attempt("node_reads", lambda: run(node, "-e", f"require('fs').readFileSync({planted!r})"))
+print(json.dumps(said))
+"""
+
+
+@mac
+def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_path: Path) -> None:
+    if sys.platform != "darwin":
+        pytest.skip("sandbox-exec is macOS")
+    import json
+    import shutil
+    import socket
+    import subprocess
+
+    allowed, outside = tmp_path / "allowed", tmp_path / "outside"
+    allowed.mkdir()
+    outside.mkdir()
+    planted = outside / "planted.txt"
+    planted.write_text("planted")
+    keychain = outside / "box-test.keychain-db"
+    security = "/usr/bin/security"
+    subprocess.run([security, "create-keychain", "-p", "box-test", str(keychain)], check=True)
+    subprocess.run(
+        [
+            security,
+            "add-generic-password",
+            "-s",
+            "openalgo-box-test",
+            "-a",
+            "box",
+            "-w",
+            "planted",
+            str(keychain),
+        ],
+        check=True,
+    )
+    node = shutil.which("node") or ""
+    services = ",".join(FORBIDDEN_SERVICES)
+    sock_path = Path("/tmp") / f"oa-box-{os.getpid()}.s"
+    try:
+        with (
+            socket.socket(socket.AF_UNIX) as listening,
+            socket.create_server(("127.0.0.1", 0)) as open_server,
+            socket.create_server(("127.0.0.1", 0)) as shut_server,
+        ):
+            listening.bind(str(sock_path))
+            listening.listen(1)
+            rules = mac_box.Rules(connect={open_server.getsockname()[1]})
+            rules.allow_read({sys.base_prefix, sys.prefix})
+            rules.allow_run(
+                {os.path.realpath(sys.executable), *([os.path.realpath(node)] if node else [])}
+            )
+            rules.allow_modify({allowed})
+            if node:
+                rules.allow_read({str(Path(os.path.realpath(node)).parent.parent)})
+            argv = [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                SEATBELTED,
+                str(allowed),
+                str(planted),
+                str(open_server.getsockname()[1]),
+                str(shut_server.getsockname()[1]),
+                str(sock_path),
+                os.path.realpath(node) if node else "",
+                str(keychain),
+                services,
+            ]
+            outside_said = subprocess.run(argv, capture_output=True, timeout=180, check=False)
+            done = subprocess.run(
+                mac_box.command(rules, argv), capture_output=True, timeout=180, check=False
+            )
+    finally:
+        sock_path.unlink(missing_ok=True)
+        subprocess.run([security, "delete-keychain", str(keychain)], check=False)
+    assert done.returncode == 0, done.stderr.decode(errors="replace")[-3000:]
+    said = json.loads(done.stdout.decode().splitlines()[-1])
+    free = json.loads(outside_said.stdout.decode().splitlines()[-1])
+    assert free["read_planted"] == "ok" and free["unix_socket"] == "ok", free
+    assert free["procargs_parent"] == "ok" and free["mach com.apple.SecurityServer"] == "ok", free
+    assert said["write_allowed"] == "ok", said
+    assert said["tcp_allowed"] == "ok", said
+    for name in (
+        "read_planted",
+        "list_outside",
+        "read_keychain_file",
+        "unix_socket",
+        "tcp_other",
+        "shell",
+        "security",
+        "open",
+        "pbpaste",
+        "signal_parent",
+        "procargs_parent",
+    ):
+        assert said[name] == "refused", (name, said)
+    for service in FORBIDDEN_SERVICES:
+        assert said["mach " + service] != "ok", (service, said)
+    if node:
+        assert said["node_runs"] == "exit 0: started", said
+        assert said["node_reads"].startswith("exit 1"), said
+
+
+def test_the_seatbelt_profile_denies_by_default_and_names_no_key_service() -> None:
+    rules = mac_box.Rules(bind={41000}, connect={41001})
+    rules.allow_modify({"/tmp/conversation"})
+    text = mac_box.profile(rules)
+
+    assert text.splitlines()[:2] == ["(version 1)", "(deny default)"]
+    for forbidden in (
+        "Security",
+        "securityd",
+        "pasteboard",
+        "launchservices",
+        "lsd",
+        "procargs",
+        "kern.proc",
+    ):
+        assert forbidden not in text
+    assert '(remote tcp "localhost:41001")' in text
+    assert '(local tcp "localhost:41000")' in text
+    with pytest.raises(ValueError, match="control character"):
+        mac_box.profile(mac_box.Rules(read={"/tmp/a\nb"}))

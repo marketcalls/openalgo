@@ -2,7 +2,8 @@
 
 Run by a turn as ``python -I -B grok_build_box.py --sdk <folder>`` (with
 ``--runtime <folder>`` on Windows) in the conversation's working folder,
-outside the boundary. Linux is :mod:`grok_build_box_posix`; on Windows it:
+outside the boundary. Linux and macOS are :mod:`grok_build_box_posix`; on
+Windows it:
 
 1. refuses a working folder inside a git repository;
 2. makes the folder's container (:func:`win_box.container_name`) and lets it
@@ -309,8 +310,11 @@ def _arguments(argv: list[str]) -> tuple[Path, Path | None]:
 
 
 def run(sdk: Path, runtime: Path | None) -> int:
-    if sys.platform == "linux":
+    if sys.platform in ("linux", "darwin"):
         posix = _load("openalgo_grok_build_box_posix", HERE / "grok_build_box_posix.py")
+        if sys.platform == "darwin":
+            mac_box = _load("openalgo_mac_box", HERE.parent / "mac_box.py")
+            return int(posix.run_mac(sdk, sys.modules[__name__], mac_box))
         linux_box = _load("openalgo_linux_box", HERE.parent / "linux_box.py")
         return int(posix.run_linux(sdk, sys.modules[__name__], linux_box))
     if sys.platform != "win32" or runtime is None:

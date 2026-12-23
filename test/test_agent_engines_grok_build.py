@@ -1688,7 +1688,7 @@ ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
 LAUNCHER_ARGV = grok_build.adapter_argv
 LINUX_UNCONFINABLE = sys.platform == "linux" and linux_box.landlock_abi() < linux_box.MIN_ABI
 confinable = pytest.mark.skipif(
-    sys.platform not in ("win32", "linux") or LINUX_UNCONFINABLE,
+    sys.platform not in ("win32", "linux", "darwin") or LINUX_UNCONFINABLE,
     reason="no boundary on this system, refused instead",
 )
 

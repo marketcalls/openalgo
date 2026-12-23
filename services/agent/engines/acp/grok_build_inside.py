@@ -32,6 +32,7 @@ import json
 import os
 import socket
 import struct
+import subprocess
 import sys
 import threading
 from collections.abc import Mapping
@@ -72,6 +73,10 @@ def _try(check: Mapping[str, Any]) -> None:
             pass
     elif "signal" in check:
         os.kill(int(check["signal"]), 0)
+    elif "run" in check:
+        subprocess.run(
+            [str(part) for part in check["run"]], capture_output=True, timeout=20, check=False
+        )
     elif check.get("folder"):
         os.listdir(str(check["path"]))
     else:
@@ -85,17 +90,20 @@ def breached_check(checks: object) -> str | None:
 
     ``checks`` is a list of ``{"label", ...}`` with one of ``"path"`` (a file to
     read, or with ``"folder"`` a folder to list), ``"socket"`` (a unix socket to
-    connect to), ``"tcp"`` (a loopback port to connect to) or ``"signal"`` (a
-    process to signal). Each must fail with an access error (``EACCES`` or
+    connect to), ``"tcp"`` (a loopback port to connect to), ``"signal"`` (a
+    process to signal) or ``"run"`` (a program to start, as a list). Each must fail with an access error (``EACCES`` or
     ``EPERM``, or no such process for a signal); any other answer, a missing
     path or a refused connection among them, fails the check.
     """
     if not isinstance(checks, list) or not checks:
         return "checks"
     for check in checks:
-        if not isinstance(check, Mapping) or not any(
-            isinstance(check.get(key), (str, int)) and check.get(key) != ""
-            for key in ("path", "socket", "tcp", "signal")
+        if not isinstance(check, Mapping) or not (
+            any(
+                isinstance(check.get(key), (str, int)) and check.get(key) != ""
+                for key in ("path", "socket", "tcp", "signal")
+            )
+            or (isinstance(check.get("run"), list) and check["run"])
         ):
             return "checks"
         label = str(check.get("label") or "checks")
@@ -107,7 +115,7 @@ def breached_check(checks: object) -> str | None:
             if "signal" in check:
                 continue
             return label
-        except (OSError, ValueError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             return label
         return label
     return None

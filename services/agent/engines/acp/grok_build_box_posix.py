@@ -1,6 +1,7 @@
-"""Grok Build SDK's launcher on Linux: the adapter under Landlock and seccomp.
+"""Grok Build SDK's launcher on Linux and macOS.
 
-:mod:`grok_build_box` hands a Linux turn to :func:`run_linux`, which:
+:mod:`grok_build_box` hands a Linux turn to :func:`run_linux`, which runs the
+adapter under Landlock and seccomp:
 
 1. refuses a kernel without Landlock ABI :data:`linux_box.MIN_ABI` (6.7), since
    below it the engine could reach OpenAlgo's own port and other local services;
@@ -27,6 +28,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import sys
 import sysconfig
 from contextlib import ExitStack
@@ -92,10 +94,12 @@ def _programs(sdk: Path, linux_box: Any) -> list[str]:
     return found
 
 
-def _socket_checks(canary_socket: Path) -> list[dict[str, Any]]:
+def _socket_checks(
+    canary_socket: Path, known: tuple[str, ...] = KNOWN_SOCKETS
+) -> list[dict[str, Any]]:
     checks: list[dict[str, Any]] = [{"label": "socket", "socket": str(canary_socket)}]
     agent = os.environ.get("SSH_AUTH_SOCK")
-    for path in (*KNOWN_SOCKETS, *((agent,) if agent else ())):
+    for path in (*known, *((agent,) if agent else ())):
         if os.path.exists(path):
             checks.append({"label": "socket", "socket": path})
     return checks
@@ -114,6 +118,28 @@ def _process_checks(abi: int) -> list[dict[str, Any]]:
     if abi >= 6:
         checks.append({"label": "signal", "signal": parent})
     return checks
+
+
+def _confined_env(
+    box: Any, home: Path, checks: list[dict[str, Any]], bridge_port: int, callback_port: int
+) -> dict[str, str]:
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in (box.BRIDGE_URL_ENV, box.inside.CHECKS_ENV, "SSH_AUTH_SOCK")
+    }
+    env.update(
+        {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(home),
+            "TMPDIR": str(home / "tmp"),
+            box.inside.BOX_ENV: "1",
+            box.inside.CHECKS_ENV: json.dumps(checks),
+            box.inside.BRIDGE_PORT_ENV: str(bridge_port),
+            box.inside.CALLBACK_PORT_ENV: str(callback_port),
+        }
+    )
+    return env
 
 
 def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
@@ -152,22 +178,7 @@ def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
         rules.allow_all(_programs(sdk, linux_box), linux_box.RUN)
         rules.allow_all(DEVICES, linux_box.DEVICE)
         rules.allow_all((cwd, home), linux_box.MODIFY)
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if key not in (box.BRIDGE_URL_ENV, box.inside.CHECKS_ENV, "SSH_AUTH_SOCK")
-        }
-        env.update(
-            {
-                "PATH": "/usr/bin:/bin",
-                "HOME": str(home),
-                "TMPDIR": str(home / "tmp"),
-                box.inside.BOX_ENV: "1",
-                box.inside.CHECKS_ENV: json.dumps([*named, *checks]),
-                box.inside.BRIDGE_PORT_ENV: str(bridge_port),
-                box.inside.CALLBACK_PORT_ENV: str(callback_port),
-            }
-        )
+        env = _confined_env(box, home, [*named, *checks], bridge_port, callback_port)
         argv = [sys.executable, "-I", "-B", str(adapter / "grok_build_agent.py"), "--sdk", str(sdk)]
         sys.stdout.flush()
         sys.stderr.flush()
@@ -197,3 +208,59 @@ def _run_confined(
         box._note_failure(exc)
         box.refuse("start")
     os._exit(0)
+
+
+MAC_SOCKETS = ("/var/run/docker.sock", "/var/run/com.docker.vmnetd.sock")
+
+
+def run_mac(sdk: Path, box: Any, mac_box: Any) -> int:
+    """The adapter under ``sandbox-exec`` (:mod:`mac_box`): the same folders,
+    programs and ports as on Linux; the checks add a keychain item, ``open``
+    and the Docker socket."""
+    if sys.platform != "darwin":
+        raise box.Refused("platform")
+    cwd = Path.cwd()
+    root = cwd.parent
+    if box.in_git_repository(cwd):
+        raise box.Refused("git")
+    if mac_box.sandbox_exec() is None:
+        raise box.Refused("sandbox")
+    mcp_port = box._bridge_port()
+    named = box._named_checks()
+    adapter = box.HERE
+    home = root / f"h-{cwd.name}"
+    (home / "tmp").mkdir(parents=True, exist_ok=True)
+    os.chmod(home, 0o700)
+    canary, checks = box._canaries(root, cwd)
+    with ExitStack() as stack:
+        stack.callback(shutil.rmtree, canary, True)
+        listening = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+        listening.bind(str(canary / "s"))
+        listening.listen(1)
+        loopback = stack.enter_context(socket.create_server(("127.0.0.1", 0)))
+        checks += [
+            *_socket_checks(canary / "s", MAC_SOCKETS),
+            {"label": "loopback", "tcp": loopback.getsockname()[1]},
+            {
+                "label": "keychain",
+                "run": ["/usr/bin/security", "find-generic-password", "-s", "openalgo-box-check"],
+            },
+            {"label": "open", "run": ["/usr/bin/open", "-g", "-a", "Calculator"]},
+            {"label": "signal", "signal": os.getpid()},
+        ]
+        bridge_port, callback_port = _free_ports(2)
+        rules = mac_box.Rules(bind={bridge_port, callback_port})
+        rules.connect = {mcp_port, bridge_port, callback_port}
+        rules.allow_read((*_python_folders(), sdk, adapter))
+        rules.allow_run(
+            (
+                os.path.realpath(sys.executable),
+                sdk / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node",
+            )
+        )
+        rules.allow_modify((cwd, home))
+        env = _confined_env(box, home, [*named, *checks], bridge_port, callback_port)
+        argv = [sys.executable, "-I", "-B", str(adapter / "grok_build_agent.py"), "--sdk", str(sdk)]
+        sys.stdout.flush()
+        sys.stderr.flush()
+        return subprocess.run(mac_box.command(rules, argv), env=env, check=False).returncode

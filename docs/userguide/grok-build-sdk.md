@@ -133,10 +133,30 @@ boundary the operating system enforces, and never without it:
   vault, or another conversation's folder. It cannot reach services on this
   computer, OpenAlgo's included, other than OpenAlgo's tools for that turn,
   and it cannot start any program beyond the SDK's own two.
+- **Linux, and OpenAlgo's Docker image:** each turn runs under Landlock and a
+  seccomp filter, set by the Linux kernel. It may read the system's programs
+  and libraries, OpenAlgo's Python and the engine's own program folder, read
+  and write that conversation's working folder and a home beside it, and
+  connect to port 443 on the internet and to OpenAlgo's tools for that turn.
+  It cannot read your home folder, OpenAlgo's folder, `.env`, database or key
+  vault, another conversation's folder or `/proc` (so not OpenAlgo's
+  environment either), connect to any unix socket (Docker's, an SSH agent's,
+  or any other), connect to another port on this computer, or start any
+  program but OpenAlgo's Python and the SDK's Node.js, not even a shell. This
+  needs **Linux kernel 6.7 or newer** with Landlock switched on; on an older
+  kernel the turn is refused in a plain sentence, and the other engines
+  still work.
+- **macOS:** each turn runs under macOS's own sandbox (`sandbox-exec`), with
+  the same folders, programs and ports as on Linux. It also cannot reach your
+  keychain or the clipboard, open other apps, or read other programs'
+  arguments and environment.
 
 Before each turn, from inside the boundary, the engine checks that it cannot
 read OpenAlgo's `.env`, database, key vault and folder, your user folder, and
-another conversation's folder. If any one of them is readable, or a check
+another conversation's folder; on Linux and macOS also that it cannot connect
+to a unix socket or a port on this computer outside its own, on Linux that it
+cannot read OpenAlgo's process under `/proc`, and on macOS that it cannot
+signal OpenAlgo's process or start the keychain's `security` tool or `open`. If any one of them is readable, or a check
 cannot run, the turn does not start and the Agent says which one in a plain
 sentence. There is no setting to skip the boundary or the check.
 
@@ -147,6 +167,16 @@ sentence. There is no setting to skip the boundary or the check.
 - If the conversation's working folder is inside a git repository, the turn
   is refused, because the engine would send that repository's file names and
   branch to Grok Build.
+
+Known limits of the boundary, written down rather than hidden:
+
+- On Linux and macOS it may still send UDP, which name lookups need; it
+  cannot connect to anything over TCP beyond what is listed above.
+- On a Linux kernel before 6.12 it could still send a signal, such as one
+  that ends a program, to your other programs that run as the same user;
+  from 6.12 the kernel keeps signals inside the boundary.
+- On Linux and macOS it may see whether a path exists, its size and its dates,
+  though not its contents or a folder's listing.
 
 Every engine tells its provider the folder it works in. On Windows that
 folder is under `%LOCALAPPDATA%\OpenAlgo\engines`, so the path the provider
