@@ -159,12 +159,7 @@ def parse_record(value: object, *, now: float | None = None) -> Held | None:
     return None if held.expired(now) else held
 
 
-def held() -> Held | None:
-    """The key OpenAlgo holds, None when it holds none or it has ended.
-
-    Raises:
-        Unreadable: when the row is there but does not open here.
-    """
+def _stored() -> object:
     try:
         stored = _on_hub(agent_db.read_secret, SECRET_NAME)
     except SecretUnreadable:
@@ -172,10 +167,28 @@ def held() -> Held | None:
     if stored is None:
         return None
     try:
-        record = json.loads(stored)
+        return json.loads(stored)
     except ValueError:
         raise Unreadable(unreadable_sentence("The Grok Build sign-in")) from None
-    return parse_record(record)
+
+
+def held() -> Held | None:
+    """The key OpenAlgo holds, None when it holds none or it has ended.
+
+    Raises:
+        Unreadable: when the row is there but does not open here.
+    """
+    return parse_record(_stored())
+
+
+def ended() -> bool:
+    """True when OpenAlgo holds a key whose 90 days are over.
+
+    Raises:
+        Unreadable: when the row is there but does not open here.
+    """
+    record = _stored()
+    return parse_record(record) is None and parse_record(record, now=0.0) is not None
 
 
 def _save(found: Held) -> bool:

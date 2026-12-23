@@ -1033,6 +1033,13 @@ def setup_environment(app):
             except Exception:
                 logger.exception("Could not make the engines' folder this account's alone")
 
+            try:
+                from services.agent.engines import leftovers as engine_leftovers
+
+                engine_leftovers.stale_in_background()
+            except Exception:
+                logger.exception("Could not clear what engines left for deleted chats")
+
             # Auto-start analyzer mode services (depends on DB being ready)
             try:
                 from database.agent_db import any_paper_bot

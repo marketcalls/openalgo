@@ -147,7 +147,8 @@ def _ledger(root: Path) -> dict[str, str]:
 
 
 def _remember(root: Path, name: str, folder: str) -> None:
-    """Note a container; a failure only leaves it for the next uninstall to miss."""
+    """Note a container before it is made, so that one whose launch fails is
+    deleted too; a failure here only leaves it for the next uninstall to miss."""
     entry = root / LEDGER / name
     try:
         if entry.is_file() and entry.read_text(encoding="utf-8").strip() == folder:
@@ -179,21 +180,36 @@ def sweep(root: Path) -> None:
         _drop(root, name)
 
 
+def _take_back(root: Path, name: str, folder: str) -> bool:
+    """Take back the container's grants on its two folders and delete it."""
+    try:
+        sid = win_box.container_sid(name)
+        for path in (root / folder, root / f"h-{folder}"):
+            if path.exists():
+                win_box.revoke(path, sid)
+        win_box.delete_container(name)
+    except OSError:
+        return False
+    _drop(root, name)
+    return True
+
+
+def forget_folder(folder: Path) -> bool:
+    """Delete the container of one conversation's working ``folder``, as a
+    deleted chat does; False when Windows would not."""
+    return _take_back(folder.parent, win_box.container_name(KIND, folder), folder.name)
+
+
+def forget_containers(root: Path) -> list[str]:
+    """Delete every container the ledger in ``root`` names; returns those that
+    could not be deleted."""
+    return [name for name, folder in _ledger(root).items() if not _take_back(root, name, folder)]
+
+
 def forget(root: Path, kind_folder: Path) -> list[str]:
     """Take back every grant this engine made and delete its containers, as an
     uninstall does; returns the containers that could not be deleted."""
-    left: list[str] = []
-    for name, folder in _ledger(root).items():
-        try:
-            sid = win_box.container_sid(name)
-            for path in (root / folder, root / f"h-{folder}"):
-                if path.exists():
-                    win_box.revoke(path, sid)
-            win_box.delete_container(name)
-        except OSError:
-            left.append(name)
-            continue
-        _drop(root, name)
+    left = forget_containers(root)
     capability = win_box.capability_sid(CAPABILITY)
     for path in kind_folder.glob("*"):
         if path.is_dir() and _granted(path, capability):
@@ -368,6 +384,7 @@ def run(sdk: Path, runtime: Path | None) -> int:
     port = None if signing_in() else _bridge_port()
     named = _named_checks()
     name = win_box.container_name(KIND, cwd)
+    _remember(root, name, cwd.name)
     try:
         container = win_box.create_container(name, "OpenAlgo Grok Build SDK")
         capability = win_box.capability_sid(CAPABILITY)
@@ -380,7 +397,6 @@ def run(sdk: Path, runtime: Path | None) -> int:
             _let_in(folder, container, win_box.MODIFY)
     except OSError as exc:
         raise Refused("container") from exc
-    _remember(root, name, cwd.name)
     sweep(root)
     canary, checks = _canaries(root, cwd)
     checks.append({"label": "registry", "registry": "Environment"})

@@ -22,12 +22,13 @@ import json
 import os
 import platform
 import re
+import shutil
 import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from services.agent.engines import standalone
+from services.agent.engines import procs, standalone
 from services.agent.engines.acp.launch import AcpLaunch, Authentication
 from services.agent.engines.discovery import EngineState
 from services.agent.engines.models import EngineModels, keep_listed
@@ -36,6 +37,7 @@ from services.agent.engines.spec import (
     EngineSpec,
     Install,
     InstallStep,
+    Leftovers,
     LinkRule,
     ModelList,
     Release,
@@ -104,6 +106,24 @@ KIND = "grok_build"
 VERSION = "1.6.1"
 ADAPTER = Path(__file__).resolve().with_name("grok_build_agent.py")
 BOX = Path(__file__).resolve().with_name("grok_build_box.py")
+#: OpenAlgo's own code a turn runs: the adapter, its sign-in and the boundary.
+BOUNDARY_FILES = (
+    *(
+        ADAPTER.with_name(name)
+        for name in (
+            "grok_build_agent.py",
+            "grok_build_inside.py",
+            "grok_build_login.py",
+            "grok_build_login.cjs",
+            "grok_build_box.py",
+            "grok_build_box_posix.py",
+        )
+    ),
+    *(
+        ADAPTER.parent.parent / name
+        for name in ("win_box.py", "win_access.py", "linux_box.py", "mac_box.py")
+    ),
+)
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 BRIDGE_URL_ENV = "OPENALGO_BRIDGE_URL"
 CHECKS_ENV = "OPENALGO_BOX_CHECKS"
@@ -410,6 +430,8 @@ def sign_in_status() -> SignInStatus:
     except auth.Unreadable as exc:
         return SignInStatus(None, detail=exc.sentence)
     if held is None:
+        if auth.ended():
+            return SignInStatus(False, {"method": "subscription"}, detail=auth.EXPIRED)
         return SignInStatus(False)
     found = account.verdict(held.key)
     who = {"method": "subscription"}
@@ -417,7 +439,7 @@ def sign_in_status() -> SignInStatus:
     if email:
         who["email"] = email
     if found.plan == "rejected":
-        return SignInStatus(False, detail=account.REFUSED_KEY)
+        return SignInStatus(False, who, detail=account.REFUSED_KEY)
     if found.plan == "required":
         return SignInStatus(False, who, detail=account.PAID_PLAN)
     if found.plan == "unknown":
@@ -470,8 +492,10 @@ def probe(spec: EngineSpec, *, source: Mapping[str, str] | None = None) -> Engin
 
 
 def launched_files(files: list[str]) -> list[str]:
-    """The package files a turn runs beyond the bundled Node.js among ``files``:
-    its Python entry, its bridge's manifest and the SDK the bridge loads."""
+    """The files a turn runs beyond the bundled Node.js among ``files``: the
+    package's Python entry, its bridge's manifest and the SDK the bridge loads,
+    and OpenAlgo's adapter and boundary code, so that a change to any of them
+    asks for the safety Test again."""
     node = next((Path(file) for file in files if Path(file).parent.parent.name == "bridge"), None)
     if node is None:
         return []
@@ -481,6 +505,7 @@ def launched_files(files: list[str]) -> list[str]:
         str(folder / "cursor_sdk" / "__init__.py"),
         str(bridge / "manifest.json"),
         str(bridge / "node_modules" / "@cursor" / "sdk" / "dist" / "cjs" / "index.js"),
+        *(str(path) for path in BOUNDARY_FILES),
     ]
 
 
@@ -605,6 +630,51 @@ def error_sentence(error: Mapping[str, Any], _model: str | None) -> tuple[str, s
     return None
 
 
+def _box() -> Any:
+    from services.agent.engines.acp import grok_build_box
+
+    return grok_build_box
+
+
+def _remove(folder: Path) -> None:
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def forget_conversation(conversation_id: int) -> None:
+    """Delete a deleted chat's working folder and home, and on Windows its
+    app container first."""
+    try:
+        folder = procs.engine_conversation_dir(SPEC, conversation_id)
+    except (OSError, procs.ScratchRootError):
+        return
+    if sys.platform == "win32" and not _box().forget_folder(folder):
+        logger.warning("Could not delete a deleted chat's Grok Build container")
+    for path in (folder, folder.with_name(f"h-{folder.name}")):
+        _remove(path)
+
+
+def forget_stale() -> None:
+    """Delete the app containers whose chat folder is gone. Windows only."""
+    if sys.platform == "win32":
+        _box().sweep(procs.scratch_root_path())
+
+
+def forget_everything() -> None:
+    """Delete every container, grant, chat folder and home this engine made."""
+    root = procs.scratch_root_path()
+    if sys.platform == "win32":
+        left = _box().forget(root, standalone.programs_root() / KIND)
+        if left:
+            logger.warning(f"Could not delete {len(left)} Grok Build container(s)")
+    try:
+        homes = [path for path in root.glob("h-c-*") if path.is_dir()]
+    except OSError:
+        return
+    for home in homes:
+        _remove(root / home.name.removeprefix("h-"))
+        _remove(home)
+
+
 SPEC = EngineSpec(
     kind=KIND,
     title=TITLE,
@@ -620,6 +690,7 @@ SPEC = EngineSpec(
         },
         docs_url="https://cursor.com/docs/sdk/python",
         refused_here=refused_here,
+        leftovers=Leftovers(forget_conversation, forget_stale, forget_everything),
     ),
     sign_in=SignIn(
         kind="browser",

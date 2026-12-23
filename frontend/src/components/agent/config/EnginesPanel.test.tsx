@@ -22,6 +22,7 @@ import { type EngineRowState, engineRowState } from './engineRowState'
 const api = vi.hoisted(() => ({
   getEngines: vi.fn(),
   installEngine: vi.fn(),
+  removeEngine: vi.fn(),
   refreshEngines: vi.fn(),
   saveEngineKey: vi.fn(),
   removeEngineKey: vi.fn(),
@@ -224,7 +225,14 @@ describe('EnginesPanel', () => {
 
   it('offers to install OpenCode for OpenAlgo where the machine has none', async () => {
     const missing = { installed: false, path: null, candidates: [], version: null }
-    const copy = { state: 'absent', version: '2.5.1', bytes: 135_743_753, done: 0, reason: null }
+    const copy = {
+      state: 'absent',
+      version: '2.5.1',
+      bytes: 135_743_753,
+      done: 0,
+      reason: null,
+      only_own: false,
+    }
     served = listing([opencodeSnapshot({ ...missing, own_copy: { ...copy, state: 'absent' } })])
     api.installEngine.mockImplementation(async () => {
       served = listing([
@@ -545,7 +553,14 @@ describe('EnginesPanel', () => {
   })
 
   it('offers only its own install for Grok Build SDK', async () => {
-    const copy = { state: 'absent', version: '1.6.1', bytes: 49_363_859, done: 0, reason: null }
+    const copy = {
+      state: 'absent',
+      version: '1.6.1',
+      bytes: 49_363_859,
+      done: 0,
+      reason: null,
+      only_own: true,
+    }
     served = listing([
       grokBuildSnapshot({
         installed: false,
@@ -560,9 +575,48 @@ describe('EnginesPanel', () => {
     const grok = await row('Grok Build SDK')
     expect(within(grok).getByText(/Only OpenAlgo installs it/)).toBeInTheDocument()
     expect(within(grok).queryByText(/Run the vendor's command/)).not.toBeInTheDocument()
+    expect(within(grok).queryByText(/A copy you install yourself/)).not.toBeInTheDocument()
     expect(
       within(grok).getByRole('button', { name: 'Install Grok Build SDK 1.6.1' })
     ).toBeInTheDocument()
+  })
+
+  it('removes Grok Build SDK only once the trader confirms', async () => {
+    const copy = {
+      state: 'installed',
+      version: '1.6.1',
+      bytes: 49_363_859,
+      done: 0,
+      reason: null,
+      only_own: true,
+    }
+    served = listing([grokBuildSnapshot({ own_copy: copy })])
+    const user = userEvent.setup()
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    await user.click(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' }))
+    expect(api.removeEngine).not.toHaveBeenCalled()
+    expect(within(grok).getByText(/your sign-in stay/)).toBeInTheDocument()
+    await user.click(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' }))
+    await waitFor(() => expect(api.removeEngine).toHaveBeenCalledWith('grok_build'))
+  })
+
+  it('offers Sign out for a Grok Build key the account refuses', async () => {
+    served = listing([
+      grokBuildSnapshot({
+        signed_in: false,
+        account: { email: 'trader@example.com', method: 'subscription' },
+        can_sign_out: true,
+      }),
+    ])
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    expect(
+      within(grok).getByRole('button', { name: 'Sign in to Grok Build SDK' })
+    ).toBeInTheDocument()
+    expect(within(grok).getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
   })
 
   it('signs Antigravity in with the code Google shows, pasted back here', async () => {

@@ -335,8 +335,8 @@ export interface EngineCommandSandbox {
 
 /** The copy of an engine OpenAlgo installs for its own use. */
 export interface EngineOwnCopy {
-  /** `absent`, `installing`, `failed` or `installed` (its program matches the pin). */
-  state: 'absent' | 'installing' | 'failed' | 'installed'
+  /** `absent`, `installing`, `removing`, `failed` or `installed` (its program matches the pin). */
+  state: 'absent' | 'installing' | 'removing' | 'failed' | 'installed'
   /** The pinned release. */
   version: string
   /** The download's size in bytes. */
@@ -345,6 +345,8 @@ export interface EngineOwnCopy {
   done: number
   /** Why the last install failed, for the trader; null otherwise. */
   reason: string | null
+  /** True for a package OpenAlgo runs only from its own copy, never one the trader installed. */
+  only_own: boolean
 }
 
 /** An API key the trader may save for an engine, described and never shown. */
@@ -457,7 +459,11 @@ function readOwnCopy(value: unknown): EngineOwnCopy | null {
   const copy = value as Record<string, unknown>
   const state = copy.state
   if (
-    (state !== 'absent' && state !== 'installing' && state !== 'failed' && state !== 'installed') ||
+    (state !== 'absent' &&
+      state !== 'installing' &&
+      state !== 'removing' &&
+      state !== 'failed' &&
+      state !== 'installed') ||
     typeof copy.version !== 'string' ||
     typeof copy.bytes !== 'number'
   ) {
@@ -469,6 +475,7 @@ function readOwnCopy(value: unknown): EngineOwnCopy | null {
     bytes: copy.bytes,
     done: typeof copy.done === 'number' ? copy.done : 0,
     reason: typeof copy.reason === 'string' && copy.reason.trim() ? copy.reason : null,
+    only_own: copy.only_own === true,
   }
 }
 
@@ -622,6 +629,11 @@ export async function testEngine(
 
 export async function installEngine(kind: EngineKind): Promise<void> {
   await webClient.post(`${ENGINES_BASE}/${kind}/install`, {})
+}
+
+/** Remove the engine's own copy and what it left on this machine; its sign-in stays. */
+export async function removeEngine(kind: EngineKind): Promise<void> {
+  await webClient.delete(`${ENGINES_BASE}/${kind}/install`)
 }
 
 /** Seal an API key for the engine in OpenAlgo's vault; a check of the engine follows. */

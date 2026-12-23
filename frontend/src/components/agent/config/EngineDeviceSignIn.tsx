@@ -188,13 +188,18 @@ function SignInActions({
   if (engine.signed_in !== true) {
     return (
       <div className="space-y-2">
-        <p className="text-sm text-muted-foreground">
-          {signInSentence(engine, title, account)}
-        </p>
+        <p className="text-sm text-muted-foreground">{signInSentence(engine, title, account)}</p>
         <SafetyCheckNote engine={engine} />
-        <Button type="button" size="sm" disabled={busy} onClick={() => onStart(false)}>
-          {starting ? 'Starting' : pastedCode ? `Sign in with ${account}` : `Sign in to ${title}`}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" size="sm" disabled={busy} onClick={() => onStart(false)}>
+            {starting ? 'Starting' : pastedCode ? `Sign in with ${account}` : `Sign in to ${title}`}
+          </Button>
+          {engine.can_sign_out && engine.account ? (
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignOut}>
+              {signingOut ? 'Signing out' : 'Sign out'}
+            </Button>
+          ) : null}
+        </div>
       </div>
     )
   }

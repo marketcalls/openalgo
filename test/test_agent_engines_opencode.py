@@ -3052,7 +3052,29 @@ def test_the_listing_offers_openalgos_own_opencode_at_the_checked_release(client
         "bytes": opencode.RELEASE.assets[standalone.release_platform()].size,
         "done": 0,
         "reason": None,
+        "only_own": False,
     }
+
+
+def test_removing_its_own_opencode_deletes_every_version_and_refreshes(
+    client, engines, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(standalone, "_states", {})
+    monkeypatch.setattr(standalone, "programs_root", lambda *_a: tmp_path / "programs")
+    for version in ("1.0.0", opencode.MIN_VERSION_2):
+        (tmp_path / "programs" / "opencode" / version / "bin").mkdir(parents=True)
+    refreshed = threading.Event()
+    monkeypatch.setattr(
+        agent_routes.engine_discovery, "request_refresh", lambda *_a, **_k: refreshed.set()
+    )
+
+    status, body = ask(client, "delete", f"{ENGINES}/opencode/install")
+
+    assert status == 202, body
+    assert refreshed.wait(10)
+    assert not (tmp_path / "programs" / "opencode").exists()
+    assert (tmp_path / "programs").is_dir()
+    assert opencode_row(client)["own_copy"]["state"] == "absent"
 
 
 def test_its_own_opencode_installs_once_at_a_time_and_says_why_it_failed(

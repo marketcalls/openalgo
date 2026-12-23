@@ -852,12 +852,18 @@ class AcpStream:
         if not self._explained:
             code = f" (exit code {returncode})" if returncode is not None else ""
             title = self._spec.title
-            sentence = (
-                f"{title} stopped before it finished the reply{code}. Try again."
-                if self._started
-                else f"{title} did not start{code}. Check that {self._spec.cli_names[0]} "
-                "starts in a terminal on the machine running OpenAlgo, then try again."
-            )
+            if self._started:
+                sentence = f"{title} stopped before it finished the reply{code}. Try again."
+            elif self._spec.cli_names:
+                sentence = (
+                    f"{title} did not start{code}. Check that {self._spec.cli_names[0]} "
+                    "starts in a terminal on the machine running OpenAlgo, then try again."
+                )
+            else:
+                sentence = (
+                    f"{title} did not start{code}. Install {title} again from Agent "
+                    "settings, Engines, then try again."
+                )
             frames.append(Error(message=sentence, kind=ErrorKind.PROVIDER))
         frames.append(_incomplete())
         return frames

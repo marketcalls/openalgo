@@ -109,6 +109,18 @@ def script(url: str, shell: str = "bash") -> InstallStep:
 
 
 @dataclass(frozen=True)
+class Leftovers:
+    """What an engine leaves beside its program: ``conversation`` clears one
+    deleted chat's, ``stale`` those whose chat is gone, at app start, and
+    ``everything`` all of them, before its own copy is removed. Each runs on a
+    real thread and raises nothing."""
+
+    conversation: Callable[[int], None]
+    stale: Callable[[], None]
+    everything: Callable[[], None]
+
+
+@dataclass(frozen=True)
 class Install:
     """How a person installs and updates the CLI themselves.
 
@@ -119,7 +131,9 @@ class Install:
     installer, which needs no Node.js: OpenAlgo's Docker image has none, so it is
     the step shown there in place of an ``npm`` one. ``refused_here`` says why
     this machine cannot run the engine at all (no boundary it needs), or None;
-    the row shows it in place of Install and Sign in.
+    the row shows it in place of Install and Sign in. ``leftovers`` is what an
+    engine leaves on this machine beside its program, for
+    :mod:`services.agent.engines.leftovers` to clear.
     """
 
     steps: Mapping[str, InstallStep]
@@ -128,6 +142,7 @@ class Install:
     update_args: tuple[str, ...] | None = None
     native: InstallStep | None = None
     refused_here: Callable[[], str | None] | None = None
+    leftovers: Leftovers | None = None
 
     def step_for(self, platform: str) -> InstallStep | None:
         for key in _platform_keys(platform):

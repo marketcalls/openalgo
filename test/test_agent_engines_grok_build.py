@@ -37,6 +37,7 @@ from agent_engines_harness import (
     FIXTURES,
     bound_marker_walk,
     isolate,
+    real_box,
     scratch_agent_db,
     set_knobs,
     wait_until,
@@ -54,6 +55,7 @@ from services.agent.engines import (
     confinement,
     device_login,
     discovery,
+    leftovers,
     linux_box,
     procs,
     standalone,
@@ -245,7 +247,10 @@ def grok(monkeypatch, tmp_path) -> Iterator[Grok]:
     acp_core.forget_given()
     stream_registry._reset_for_tests()
     refresh()
-    yield Grok(iso.home, tmp_path, stub, grok_build.sdk_folder(node))
+    try:
+        yield Grok(iso.home, tmp_path, stub, grok_build.sdk_folder(node))
+    finally:
+        _delete_containers(tmp_path)
     auth.reset_for_tests()
     account.use_fetch(None)
     account.forget()
@@ -253,6 +258,20 @@ def grok(monkeypatch, tmp_path) -> Iterator[Grok]:
     discovery.reset_state()
     stream_registry._reset_for_tests()
     cleanup()
+
+
+def _delete_containers(tmp_path: Path) -> None:
+    """Delete every app container a boxed turn of this test made, failed or not."""
+    if sys.platform != "win32":
+        return
+    from services.agent.engines.acp import grok_build_box
+
+    left = [
+        name
+        for ledger in tmp_path.rglob(grok_build_box.LEDGER)
+        for name in grok_build_box.forget_containers(ledger.parent)
+    ]
+    assert not left, f"app containers left on this machine: {left}"
 
 
 class _Raw(logging.Handler):
@@ -592,6 +611,101 @@ def test_the_image_holds_no_proprietary_package():
     assert "engines.standalone" not in dockerfile
     assert "cursor" not in dockerfile.lower()
     assert "grok_build" not in dockerfile
+
+
+class _Box:
+    """The box module's container calls, recorded rather than made."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, Any]] = []
+
+    def forget_folder(self, folder: Path) -> bool:
+        self.calls.append(("forget_folder", folder))
+        return True
+
+    def sweep(self, root: Path) -> None:
+        self.calls.append(("sweep", root))
+
+    def forget(self, root: Path, kind_folder: Path) -> list[str]:
+        self.calls.append(("forget", (root, kind_folder)))
+        return []
+
+
+def test_a_change_to_the_adapter_or_the_boundary_asks_for_the_safety_test_again(
+    grok, monkeypatch, tmp_path
+):
+    import types
+
+    copies = []
+    for source in grok_build.BOUNDARY_FILES:
+        copy = tmp_path / "code" / source.name
+        copy.parent.mkdir(exist_ok=True)
+        copy.write_bytes(source.read_bytes())
+        copies.append(copy)
+    monkeypatch.setattr(grok_build, "BOUNDARY_FILES", tuple(copies))
+    node = grok.folder / node_member()
+    state = types.SimpleNamespace(
+        kind=KIND, installed=True, path=str(node), version=grok_build.VERSION, argv=[]
+    )
+    before = confinement.program_fingerprint(state)
+    assert before is not None
+
+    for copy in copies:
+        original = copy.read_bytes()
+        copy.write_bytes(original + b"\n")
+        assert confinement.program_fingerprint(state) != before, copy.name
+        copy.write_bytes(original)
+
+
+class TestLeftovers:
+    @pytest.fixture
+    def box(self, grok, monkeypatch) -> _Box:
+        recorded = _Box()
+        monkeypatch.setattr(grok_build, "_box", lambda: recorded)
+        return recorded
+
+    def test_a_deleted_chat_takes_its_folder_home_and_container_with_it(self, grok, box):
+        folder = procs.engine_conversation_dir(grok_build.SPEC, 41)
+        home = folder.with_name(f"h-{folder.name}")
+        other = procs.engine_conversation_dir(grok_build.SPEC, 42)
+        for path in (folder / "work", home / "tmp", other):
+            path.mkdir(parents=True, exist_ok=True)
+
+        assert leftovers.after_delete(KIND, 41)
+
+        assert wait_until(lambda: not folder.exists() and not home.exists(), 10)
+        assert other.is_dir()
+        expected = [("forget_folder", folder)] if sys.platform == "win32" else []
+        assert box.calls == expected
+
+    def test_an_engine_that_leaves_nothing_starts_no_clearing(self):
+        assert not leftovers.after_delete("codex", 41)
+        assert not leftovers.after_delete(None, 41)
+        assert not leftovers.after_delete("no-such-engine", 41)
+
+    def test_app_start_deletes_the_containers_of_chats_that_are_gone(self, grok, box):
+        grok_build.forget_stale()
+
+        expected = [("sweep", procs.scratch_root_path())] if sys.platform == "win32" else []
+        assert box.calls == expected
+
+    def test_removing_the_engine_clears_every_chat_it_had_and_nothing_else(self, grok, box):
+        root = procs.scratch_root_path()
+        mine = procs.engine_conversation_dir(grok_build.SPEC, 7)
+        theirs = procs.conversation_dir("codex-chat")
+        for path in (mine, root / f"h-{mine.name}", theirs):
+            path.mkdir(parents=True, exist_ok=True)
+
+        leftovers.everything(grok_build.SPEC)
+
+        assert not mine.exists() and not (root / f"h-{mine.name}").exists()
+        assert theirs.is_dir()
+        expected = (
+            [("forget", (root, standalone.programs_root() / KIND))]
+            if sys.platform == "win32"
+            else []
+        )
+        assert box.calls == expected
 
 
 class TestDiscovery:
@@ -1076,7 +1190,39 @@ class TestTurns:
         assert error["kind"] == "signed_out" and error["message"] == account.REFUSED_KEY
         status = grok_build.sign_in_status()
         assert status.signed_in is False and status.detail == account.REFUSED_KEY
+        assert status.account is not None, "the key is still held, so Sign out shows"
         self.assert_a_new_sign_in_starts(grok)
+
+    def test_an_adapter_that_ends_at_once_keeps_its_exit_code_in_the_sentence(
+        self, grok, monkeypatch, tmp_path
+    ):
+        ends = tmp_path / "ends_at_once.py"
+        ends.write_text("raise SystemExit(3)\n", encoding="utf-8")
+        seal()
+        monkeypatch.setattr(
+            grok_build,
+            "adapter_argv",
+            lambda folder: (sys.executable, "-I", "-B", str(ends), "--sdk", str(folder)),
+        )
+        refresh()
+
+        error = error_of(play(request()))
+
+        assert error["message"] == (
+            "Grok Build SDK did not start (exit code 3). Install Grok Build SDK again from "
+            "Agent settings, Engines, then try again."
+        ), error
+
+    def test_an_ended_key_says_it_has_ended_and_can_be_signed_out(self, grok):
+        record = {"apiKey": KEY, "expiresAtMs": now_ms() - DAY_MS}
+        ok, _ = agent_db.set_secret(auth.SECRET_NAME, json.dumps(record))
+        assert ok
+
+        status = grok_build.sign_in_status()
+
+        assert status.signed_in is False and status.detail == auth.EXPIRED
+        assert status.account == {"method": "subscription"}
+        assert grok.account.asked == [], "an ended key is never sent"
 
     @staticmethod
     def assert_a_new_sign_in_starts(grok: Grok) -> None:
@@ -1592,6 +1738,7 @@ def snapshot(folder: Path) -> dict[str, tuple[int, int]]:
     }
 
 
+@real_box
 class TestRealPackage:
     """The installed cursor-sdk itself, where this machine has it: its bridge
     starts and stops through the adapter's own code, with no key and no
@@ -2038,6 +2185,7 @@ def _boxed_sign_in(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, A
     return lines
 
 
+@real_box
 @confinable
 class TestBoundary:
     def test_the_sign_in_runs_inside_the_same_boundary(self, grok):

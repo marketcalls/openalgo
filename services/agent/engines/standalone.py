@@ -704,18 +704,21 @@ _states_lock = real_threading.Lock()
 def state_of(spec: EngineSpec) -> dict[str, Any] | None:
     """What the Engines page shows of ``spec``'s own copy: None when there is no
     pinned release for this machine, else its version, size and install state
-    (``absent``, ``installing``, ``failed`` or ``installed``)."""
+    (``absent``, ``installing``, ``removing``, ``failed`` or ``installed``), and ``only_own``
+    for a package OpenAlgo runs only from its own copy."""
     release, asset = spec.release, offered(spec)
     if release is None or asset is None:
         return None
     with _states_lock:
         known = _states.get(spec.kind)
-    if known is not None and known.state in ("installing", "failed"):
-        return known.as_dict()
-    found = verified_program(spec) is not None
-    return InstallState(
-        "installed" if found else "absent", release.version, download_size(release, asset)
-    ).as_dict()
+    if known is not None and known.state in ("installing", "removing", "failed"):
+        shown = known.as_dict()
+    else:
+        found = verified_program(spec) is not None
+        shown = InstallState(
+            "installed" if found else "absent", release.version, download_size(release, asset)
+        ).as_dict()
+    return {**shown, "only_own": not spec.cli_names}
 
 
 def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
@@ -760,4 +763,47 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
             done()
 
     real_threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
+    return True
+
+
+def start_remove(spec: EngineSpec, before: Callable[[], None], done: Callable[[], None]) -> bool:
+    """Remove ``spec``'s own copy in the background, every version of it, after
+    ``before`` clears what it left, then call ``done``. False while one
+    installs or removes."""
+    release, asset = spec.release, offered(spec)
+    if release is None or asset is None:
+        return False
+    with _states_lock:
+        known = _states.get(spec.kind)
+        if known is not None and known.state in ("installing", "removing"):
+            return False
+        _states[spec.kind] = InstallState(
+            "removing", release.version, download_size(release, asset)
+        )
+
+    def run() -> None:
+        try:
+            before()
+            folder = programs_root() / spec.kind
+            shutil.rmtree(folder, ignore_errors=True)
+            left = folder.exists()
+        except Exception:
+            logger.exception(f"{spec.title} could not be removed")
+            left = True
+        with _states_lock:
+            if left:
+                _states[spec.kind] = InstallState(
+                    "failed",
+                    release.version,
+                    download_size(release, asset),
+                    reason=(
+                        f"OpenAlgo could not remove all of {spec.title}: a file is in use. "
+                        "Close its chats, then choose Remove again."
+                    ),
+                )
+            else:
+                _states.pop(spec.kind, None)
+        done()
+
+    real_threading.Thread(target=run, name=f"remove-{spec.kind}", daemon=True).start()
     return True

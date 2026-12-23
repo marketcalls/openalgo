@@ -13,6 +13,7 @@ import {
   getEngines,
   installEngine,
   refreshEngines,
+  removeEngine,
   setUpEngine,
 } from '@/api/agentEngines'
 
@@ -237,7 +238,12 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
 
 /** How often to read the listing while something runs whose pushed end a dropped socket could lose. */
 function pollMs(engines: EngineSnapshot[]): number | false {
-  if (engines.some((engine) => engine.own_copy?.state === 'installing')) return INSTALL_POLL_MS
+  if (
+    engines.some(
+      (engine) => engine.own_copy?.state === 'installing' || engine.own_copy?.state === 'removing'
+    )
+  )
+    return INSTALL_POLL_MS
   if (engines.some((engine) => engine.testing || engine.test_waiting)) return TEST_POLL_MS
   return false
 }
@@ -364,12 +370,66 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
         Or let OpenAlgo install {name} for its own use ({megabytes(copy.bytes)} MB), checked against
-        the release OpenAlgo was tested on. A copy you install yourself always comes first.
+        the release OpenAlgo was tested on.
+        {copy.only_own ? null : ' A copy you install yourself always comes first.'}
       </p>
       {failed ? <p className="text-sm text-loss">{failed}</p> : null}
       <Button type="button" size="sm" disabled={install.isPending} onClick={() => install.mutate()}>
         {copy.state === 'failed' ? `Try installing ${name} again` : `Install ${name}`}
       </Button>
+    </div>
+  )
+}
+
+function RemoveOwnCopy({ engine }: { engine: EngineSnapshot }) {
+  const queryClient = useQueryClient()
+  const [asking, setAsking] = useState(false)
+  const remove = useMutation({
+    mutationFn: () => removeEngine(engine.kind),
+    onSettled: () => {
+      setAsking(false)
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+    },
+  })
+  const copy = engine.own_copy
+  if (!copy?.only_own || engine.installed !== true) return null
+  if (copy.state === 'removing') {
+    return <output className="block text-sm text-muted-foreground">Removing {engine.title}.</output>
+  }
+  const failed = remove.error
+    ? engineErrorMessage(remove.error, `OpenAlgo could not remove ${engine.title}.`)
+    : copy.state === 'failed'
+      ? copy.reason
+      : null
+  return (
+    <div className="space-y-2">
+      {failed ? <p className="text-sm text-loss">{failed}</p> : null}
+      {asking ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            This deletes {engine.title}, its chats' working folders and what it kept for them on
+            this machine. Your chats in OpenAlgo and your sign-in stay.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              {remove.isPending ? 'Removing' : `Remove ${engine.title}`}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>
+              Keep it
+            </Button>
+          </div>
+        </>
+      ) : (
+        <Button type="button" size="sm" variant="outline" onClick={() => setAsking(true)}>
+          Remove {engine.title}
+        </Button>
+      )}
     </div>
   )
 }
@@ -501,6 +561,7 @@ function RowBody({
             <Facts engine={engine} />
             <EngineModels engine={engine} />
             <EnginePathOverride engine={engine} />
+            <RemoveOwnCopy engine={engine} />
           </Details>
         </>
       )
@@ -526,6 +587,7 @@ function RowBody({
             <EngineModels engine={engine} />
             {signedIn ? signIn : null}
             <EnginePathOverride engine={engine} />
+            <RemoveOwnCopy engine={engine} />
           </Details>
         </>
       )
