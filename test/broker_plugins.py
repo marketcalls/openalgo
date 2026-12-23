@@ -6,6 +6,8 @@ import contextlib
 import copy
 import importlib
 import sys
+import threading
+import time
 from collections import deque
 from collections.abc import Callable
 from types import ModuleType, SimpleNamespace
@@ -21,6 +23,16 @@ from utils import httpx_client
 from utils.lazy import LazyInit
 
 TOKEN = "3045"
+
+
+def fake_sleep_here(monkeypatch: pytest.MonkeyPatch, fake: Callable[[float], object]) -> None:
+    """Fake ``time.sleep`` for the calling thread; threads of other tests keep the real one."""
+    here, real = threading.get_ident(), time.sleep
+
+    def sleep(seconds: float) -> None:
+        (fake if threading.get_ident() == here else real)(seconds)
+
+    monkeypatch.setattr(time, "sleep", sleep)
 
 
 class _Payload(dict):

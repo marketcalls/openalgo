@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import time
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -25,7 +24,7 @@ from typing import Any, NamedTuple
 
 import httpx
 import pytest
-from broker_plugins import TOKEN, _Payload, load_plugin, use_network
+from broker_plugins import TOKEN, _Payload, fake_sleep_here, load_plugin, use_network
 from test_position_read_failure import SPECS
 
 from utils import runtime
@@ -214,7 +213,7 @@ class Broker:
 
     def run(self, name: str, write: str, answer: Callable[[], httpx.Response]) -> Any:
         patch = self._monkeypatch.setattr
-        patch(time, "sleep", lambda _seconds: None)
+        fake_sleep_here(self._monkeypatch, lambda _seconds: None)
         part, call = WRITES[write]
         api = load_plugin(self._monkeypatch, name, part)
         if hasattr(api, "transform_modify_order_data"):
@@ -352,7 +351,7 @@ def pauses(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
         turns = iter(answers)
 
         def answer() -> httpx.Response:
-            monkeypatch.setattr(time, "sleep", waited.append)
+            fake_sleep_here(monkeypatch, waited.append)
             turn = next(turns)
             return _raise(turn("")) if isinstance(turn, type) else turn
 
@@ -475,7 +474,7 @@ def test_a_429_that_carries_iifls_unclear_error_is_not_sent_again(send):
     [("paytm", "a 500"), ("iiflcapital", "EC003 with a 200"), ("coindcx", "a 403 page")],
 )
 def test_a_read_is_still_repeated(monkeypatch, name, answer):
-    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    fake_sleep_here(monkeypatch, lambda _seconds: None)
     api = load_plugin(monkeypatch, name)
     reads: list[str] = []
 
