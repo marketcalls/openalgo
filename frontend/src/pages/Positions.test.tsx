@@ -182,7 +182,10 @@ describe('Positions close button', () => {
 
 describe('what a failed close says', () => {
   const advice = 'The order may have been placed. Check the order book before sending it again.'
-  const refused = { response: { status: 500, data: { status: 'error', message: advice } } }
+  const answered = (message: unknown) => ({
+    response: { status: 500, data: { status: 'error', message } },
+  })
+  const refused = answered(advice)
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -192,6 +195,9 @@ describe('what a failed close says', () => {
   it.each([
     [refused, advice],
     [new Error('Network Error'), 'Failed to close all positions'],
+    [answered('<!DOCTYPE html><h1>502</h1>'), 'Failed to close all positions'],
+    [answered({ quantity: ['Not a number.'] }), 'Failed to close all positions'],
+    [answered(''), 'Failed to close all positions'],
   ])('Close All shows the words of the server, and its own only without them', async (error, said) => {
     mocks.closeAllPositions.mockRejectedValue(error)
     await renderPositions([OPEN_POSITION])

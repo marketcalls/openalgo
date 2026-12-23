@@ -65,9 +65,12 @@ interface Preferences {
   filters: FilterState
 }
 
+/** The server's sentence, or the fallback when a broker's web page or an object came in its place. */
 function serverMessage(error: unknown, fallback: string): string {
-  const { response } = error as { response?: { data?: { message?: string } } }
-  return response?.data?.message || fallback
+  const { response } = error as { response?: { data?: { message?: unknown } } }
+  const said = response?.data?.message
+  if (typeof said !== 'string' || said.length > 400 || /<\/?[a-z!]/i.test(said)) return fallback
+  return said.trim() || fallback
 }
 
 function parseSymbol(symbol: string, exchange: string) {
