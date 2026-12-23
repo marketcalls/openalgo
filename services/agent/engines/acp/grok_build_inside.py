@@ -6,7 +6,9 @@ Standard library only: the adapter runs isolated, and this file is copied
 beside it.
 
 Everywhere, the adapter first checks that it cannot read, reach or signal
-what it must not (:func:`breached_check`). On Linux and macOS it then gives
+what it must not (:func:`breached_check`), and its HTTP servers on a loopback
+address name themselves by that address (:class:`LoopbackHTTPServer`). On
+Linux and macOS it then gives
 the bridge and the SDK's tool callback the fixed ports the boundary lets them
 listen on (:func:`fixed_ports`).
 
@@ -29,9 +31,11 @@ does by default, so the adapter also:
 from __future__ import annotations
 
 import errno
+import ipaddress
 import json
 import os
 import socket
+import socketserver
 import struct
 import subprocess
 import sys
@@ -395,6 +399,41 @@ def read_frame(stream: Any, limit: int = MAX_BODY) -> tuple[dict[str, Any], byte
     return head, _read_exact(stream, body_size)
 
 
+class LoopbackHTTPServer(ThreadingHTTPServer):
+    """A threading HTTP server that, on a loopback address, takes that address as
+    its name: http.server's own ``server_bind`` asks the resolver for the name
+    (``socket.getfqdn``), which waited 35 s on GitHub's macOS runners and waits
+    as long as a slow or missing DNS server does anywhere."""
+
+    def server_bind(self) -> None:
+        host = str(self.server_address[0])
+        if not _loopback(host):
+            super().server_bind()
+            return
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = host
+        self.server_port = int(self.server_address[1])
+
+
+def _loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def servers_named_by_address() -> None:
+    """The SDK's tool and store callback servers in this process start as
+    :class:`LoopbackHTTPServer`."""
+    import cursor_sdk._store_callback as store_callback
+    import cursor_sdk._tool_callback as tool_callback
+
+    store_callback.ThreadingHTTPServer = LoopbackHTTPServer
+    tool_callback.ThreadingHTTPServer = LoopbackHTTPServer
+
+
 class McpRelay:
     """A loopback MCP address inside the container whose ``POST`` requests go,
     one per pipe connection, to the launcher, which sends them to the bridge."""
@@ -431,7 +470,7 @@ class McpRelay:
                 self.wfile.write(body)
 
         self.pipe = pipe
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

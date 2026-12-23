@@ -830,6 +830,7 @@ def main() -> int:
             inside.local_pipes()
             inside.stop_without_taskkill()
         inside.fixed_ports()
+    inside.servers_named_by_address()
     asyncio.run(serve())
     return 0
 

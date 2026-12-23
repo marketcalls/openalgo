@@ -121,6 +121,8 @@ def wheel(extra: dict[str, bytes] | None = None, node: bytes = NODE, comment: by
         "cursor_sdk/errors.py": (SDK / "cursor_sdk" / "errors.py").read_bytes(),
         "cursor_sdk/asyncio.py": (SDK / "cursor_sdk" / "asyncio.py").read_bytes(),
         "cursor_sdk/_async_bridge.py": (SDK / "cursor_sdk" / "_async_bridge.py").read_bytes(),
+        "cursor_sdk/_tool_callback.py": (SDK / "cursor_sdk" / "_tool_callback.py").read_bytes(),
+        "cursor_sdk/_store_callback.py": (SDK / "cursor_sdk" / "_store_callback.py").read_bytes(),
         node_member(): node,
         "cursor_sdk/_vendor/bridge/manifest.json": b'{"sdkVersion": "1.6.1"}',
         SDK_JS: b"module.exports = {}\n",
@@ -1974,7 +1976,7 @@ class TestRealPackage:
         said = proc.stderr.read().decode(errors="replace")
 
         assert "result" in found, (found, said[-2000:], _bridge_error(folder, env, cwd))
-        assert found["result"]["seconds"] < 30, found
+        assert found["result"]["seconds"] < 10, found
         assert started, "the bridge started no process"
         assert wait_until(lambda: all(map(gone, started)), 15)
         assert snapshot(folder) == before
@@ -2661,6 +2663,66 @@ def test_launchers_starting_together_keep_every_container_in_the_ledger(tmp_path
         )
 
     assert grok_build_box._ledger(tmp_path) == {name: f"c-{name[-6:]}" for name in names}
+
+
+def _resolver_that_hangs(calls: list[str]) -> Any:
+    def getfqdn(name: str = "") -> str:
+        calls.append(name)
+        threading.Event().wait(5)
+        raise OSError("no answer from the resolver")
+
+    return getfqdn
+
+
+def test_the_sdks_callback_servers_start_without_asking_the_resolver(monkeypatch):
+    import http.server
+    import socket
+
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    monkeypatch.syspath_prepend(str(SDK))
+    import cursor_sdk._store_callback as store_callback
+    import cursor_sdk._tool_callback as tool_callback
+
+    for module in (store_callback, tool_callback):
+        monkeypatch.setattr(module, "ThreadingHTTPServer", module.ThreadingHTTPServer)
+    calls: list[str] = []
+    monkeypatch.setattr(socket, "getfqdn", _resolver_that_hangs(calls))
+
+    inside.servers_named_by_address()
+    started = time.monotonic()
+    servers = [
+        module.ThreadingHTTPServer(("127.0.0.1", 0), http.server.BaseHTTPRequestHandler)
+        for module in (store_callback, tool_callback)
+    ]
+    elapsed = time.monotonic() - started
+    for server in servers:
+        server.server_close()
+
+    assert elapsed < 1, elapsed
+    assert calls == []
+    assert [server.server_name for server in servers] == ["127.0.0.1", "127.0.0.1"]
+    assert all(server.server_port == server.server_address[1] for server in servers)
+
+
+def test_a_server_on_another_address_still_takes_its_name_from_the_resolver(monkeypatch):
+    import http.server
+    import socket
+    import socketserver
+
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    calls: list[str] = []
+    monkeypatch.setattr(socket, "getfqdn", lambda name="": calls.append(name) or "named")
+    monkeypatch.setattr(socketserver.TCPServer, "server_bind", lambda self: None)
+    server = inside.LoopbackHTTPServer(
+        ("192.0.2.1", 8080), http.server.BaseHTTPRequestHandler, bind_and_activate=False
+    )
+    server.server_bind()
+    server.server_close()
+
+    assert calls == ["192.0.2.1"]
+    assert server.server_name == "named"
 
 
 def test_a_framework_python_on_a_mac_may_run_its_app_program_and_nothing_else_beside_it(
