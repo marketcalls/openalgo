@@ -53,23 +53,38 @@ For the stops you set on `/scalping`, with every broker.
 - **A position book that cannot be read is no longer taken for a closed
   position**, which removed the stop. This includes an expired session or a
   server error at Flattrade.
-- **Close and the stop no longer sell the same part.** A stop that is selling
-  sends no further order once you press Close, Close all or F6, and your Close
-  leaves out what the stop has sold already. If the broker refuses your Close, the
-  stop goes on, also with a part that was refused. One order of the stop can still
-  be on its way when you press; if it was sold twice, you are told how much.
+- **Close and the stop no longer sell the same part.** An accepted Close takes
+  its stop with it at once, so a price that reaches the stop a moment later sells
+  nothing again. A stop that is selling sends no further order once you press
+  Close, Close all or F6. Your Close sends the rest right away and leaves out what
+  the stop has sold, what is still on its way and what got no clear answer, and it
+  says so. If the broker refuses your Close, the stop goes on, also with a part
+  that was refused.
+- **An order without a clear answer is only sent again when you say so.** Look in
+  your order book first. A Close you press 3 seconds or more after you were told
+  sends it again.
+- **After a Close without a clear answer a stop that has not fired stays on**, and
+  sends nothing for 30 seconds, until the position book shows what became of it.
+  You are told at once.
 - **Removing a stop stops it**, also in the middle of an exit of several orders.
   You are told what went out and how much is still open without a stop.
-- **A second press on Close sends nothing** until the first has its answer. Close
-  all leaves out a position you are closing already, and says so.
+- **A second press on Close sends nothing** until the first has its answer, and for
+  3 seconds after that it leaves out what the first has closed. What you bought in
+  between on the Scalping page can be closed at once. Close all leaves out a
+  position you are closing already, and says so.
+- **Close all does not hold up your other positions.** When the broker hangs on one
+  of them, the stops and the Close buttons of the others go on working.
+- **Nothing is sent in the wrong mode.** When you switch between Live and Analyze
+  while a stop or a Close waits, it sends nothing more, and a Close says so.
 - **Close all waits 5 seconds at most for the position book.** If that cannot be
   read, nothing is sent, your stops go on, and the message says so.
 - **Close, Close all and F6 report a success only when every order was
   accepted.** Otherwise they say how much went out.
 - **Set in the Risk column no longer crashes the page** with Zerodha and the
   other brokers that send the average price as text.
-- **A stop that could not be saved is no longer shown as set.** The row goes back
-  to what OpenAlgo has, and an error stays on the page until you close it.
+- **A stop that could not be saved or removed is no longer shown as if it were.**
+  The row goes back to what OpenAlgo has, and an error stays on the page until you
+  close it.
 - **A split order says "2 of 2 SELL orders placed for ..."**, as an error when
   fewer were placed. It used to look the same either way.
 - **Upgrade from 2.0.4.4:** nothing to run. OpenAlgo adds one small table when it
