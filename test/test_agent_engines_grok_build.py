@@ -63,7 +63,7 @@ from services.agent.engines import (
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import core as acp_core
-from services.agent.engines.acp import grok_build
+from services.agent.engines.acp import grok_build, grok_build_box_posix
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.codex_stream import tools_missing
 from services.agent.engines.run import TurnHooks, breach_sentence
@@ -2210,7 +2210,9 @@ ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
 LAUNCHER_ARGV = grok_build.adapter_argv
 LINUX_UNCONFINABLE = sys.platform == "linux" and linux_box.landlock_abi() < linux_box.MIN_ABI
 confinable = pytest.mark.skipif(
-    sys.platform not in ("win32", "linux", "darwin"), reason="no boundary on this system"
+    sys.platform not in ("win32", "linux", "darwin")
+    or (sys.platform == "darwin" and not grok_build_box_posix.MAC_READY),
+    reason="no boundary on this system, or Grok Build SDK is switched off on it",
 )
 
 
