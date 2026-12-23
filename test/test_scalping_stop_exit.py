@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from scalping_desk import FREEZE, LEG, use_database
 from sqlalchemy import create_engine, event, text
+from sqlalchemy.exc import OperationalError
 
 import blueprints.scalping as scalping
 import database
@@ -24,6 +25,7 @@ from broker.flattrade.api import order_api as flattrade
 from broker.flattrade.mapping import order_data as flattrade_mapping
 from database import scalping_db
 from services import positionbook_service
+from services import scalping_risk_monitor_service as monitor_module
 
 pytest_plugins = ["scalping_desk"]
 
@@ -401,6 +403,35 @@ def test_a_record_is_not_for_a_stop_that_an_older_release_saved(desk, levels, wh
     assert desk.stop_row()["exit_state"] is None
     desk.breach(5)
     assert sizes(exchange) == [150]
+
+
+@pytest.mark.parametrize("closes_meanwhile", [False, True])
+def test_a_record_that_cannot_be_read_at_the_start_is_read_later(
+    desk, monkeypatch, closes_meanwhile
+) -> None:
+    """Without it the stop would sell all that a late book shows. A Close since then is newer."""
+    exchange = desk.open(FREEZE * 3, ["fill", "refused", "refused"])
+    exchange.position_lag = 120.0
+    desk.breach(1)
+    fails = [True] * 3
+    read = scalping_db.get_stop_exits
+
+    def read_later(mode: str) -> list[dict]:
+        if fails:
+            fails.pop()
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+        return read(mode)
+
+    monkeypatch.setattr(scalping_db, "get_stop_exits", read_later)
+    desk.start_app()
+    if closes_meanwhile:
+        exchange.script = ["fill", "refused"]
+        desk.press(scalping.close_leg, {**LEG, "action": "SELL", "quantity": FREEZE * 2}, seconds=1)
+    desk.clock.run(3 * monitor_module.LOAD_AGAIN_SEC + 1)
+    assert desk.stop_row()["exit_state"] == (None if closes_meanwhile else "retrying")
+    desk.breach(10)
+    assert exchange.may_close() == FREEZE * 3
+    assert not desk.stop_is_on()
 
 
 def test_a_record_whose_stop_an_older_release_removed_is_left_out(desk) -> None:

@@ -100,6 +100,7 @@ HEARD_SEC = 3.0  # after hearing of an unclear order this long, a Close may repe
 JUST_CLOSED_SEC = 3.0  # what was closed counts this long for a Close, whatever the book shows
 READ_GOOD_SEC = 3.0  # how long a Close all goes by its read of the positions
 DELETE_AGAIN_SEC = (5.0, 30.0, 120.0, 600.0)  # waits before a removed stop is deleted again
+LOAD_AGAIN_SEC = 5.0  # wait before unfinished exits that could not be read are read again
 SUBSCRIBE_MODE = "LTP"
 #: What a restart finds on record while the trader's Close is under way.
 CLOSE_CUT_OFF = "OpenAlgo stopped while your Close was under way."
@@ -459,6 +460,7 @@ class ScalpingRiskMonitor:
         self._to_delete: set[tuple[str, str]] = set()
         self._modes_with_exits_loaded: set[str] = set()
         self._exits_loaded_at = 0.0
+        self._modes_loading_again: set[str] = set()
         self.exit_writes = threading.Lock()
         self._last_persist: dict[str, float] = {}
         self._last_emit: dict[str, float] = {}
@@ -1433,22 +1435,44 @@ class ScalpingRiskMonitor:
     def _load_exits(self, mode: str | None) -> None:
         """Read the exits an earlier run of OpenAlgo did not finish, once per trading mode.
 
-        A failed read is tried again on the next sync, and stops fire without it.
+        A failed read is tried again in the background, and stops fire without it.
         """
-        from database.scalping_db import get_stop_exits
-
         if mode is None or mode in self._modes_with_exits_loaded:
             return
         try:
-            rows = get_stop_exits(mode)
+            self._read_exits(mode)
         except Exception:
-            logger.exception("Unfinished stop exits could not be read")
-            return
+            logger.exception("Unfinished stop exits could not be read, trying again")
+            with self._lock:
+                if mode in self._modes_loading_again:
+                    return
+                self._modes_loading_again.add(mode)
+            if not self._in_background(self._keep_loading, mode):
+                self._modes_loading_again.discard(mode)
+
+    def _keep_loading(self, mode: str) -> None:
+        while mode not in self._modes_with_exits_loaded:
+            time.sleep(LOAD_AGAIN_SEC)
+            if not self._is_mode(mode):
+                continue
+            try:
+                self._read_exits(mode)
+            except Exception as e:
+                logger.debug("Unfinished stop exits could still not be read: %s", e)
+            finally:
+                self._remove_session("database.scalping_db")
+        self._modes_loading_again.discard(mode)
+
+    def _read_exits(self, mode: str) -> None:
+        """Take in the unfinished exits on file, but for legs something was sent for since."""
+        from database.scalping_db import get_stop_exits
+
+        rows = get_stop_exits(mode)
         loaded = []
         with self._lock:
             for row in rows:
                 run = self._new_run(_slkey(row["symbol"], row["exchange"], row["product"]), row)
-                if run.exit_key in self._revisions or run.exit_key in self._exits:
+                if any(run.exit_key in newer for newer in (self._revisions, self._exits, self._last)):
                     continue
                 self._exits[run.exit_key] = StopExit.after_restart(row["sent"])
                 loaded.append((run, self._exits[run.exit_key]))
@@ -1457,6 +1481,7 @@ class ScalpingRiskMonitor:
         for run, unfinished in loaded:
             logger.warning("Unfinished stop exit for %s: %s", run.leg.symbol, unfinished.message)
             self._tell(run, again=bool(unfinished.unknown or unfinished.close_message))
+            self._emit_update(run.key, None, **run.leg._asdict())
             self._in_background(self._remind, run)
 
     def unfinished_exits(self, mode: str) -> dict[tuple[str, str, str], StopExit]:
