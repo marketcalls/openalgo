@@ -4365,7 +4365,12 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
 - **A card belongs to the account it was sent to**, in every chat app
   (`Waiting.asked`). Another account the trader paired in its place approves and
   denies nothing on it, which the Discord channel they picked would let it press:
-  the call stays held, and the press is told to answer it in the Inbox.
+  the call stays held, and the press is told to answer it in the Inbox. A
+  WhatsApp pairing is the OpenAlgo user's, whichever phone they link, so there
+  the time the phone was linked is part of the account
+  (`channel_approvals.account_key`): a phone linked again, the same or another,
+  answers no card or question sent before. The phone's own number is not used,
+  since the WhatsApp library does not always give it.
 - Turns from either app book usage source `chat_app`, as Telegram's do.
 
 | method | path | purpose |
@@ -4857,15 +4862,25 @@ OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
   commands keep their level. Its Approval level page says so until a level is
   chosen. The app's start adds the three columns empty
   (`agent_start_db.add_approval_levels`), and so does
-  `upgrade/migrate_agent_approval_levels.py`, whichever runs first. A store
-  locked through the start is tried again in the background
-  (`agent_start_db.RETRY_SECONDS`), then at the next start.
+  `upgrade/migrate_agent_approval_levels.py`, whichever runs first.
+- **A start on a locked store.** Every step of the start
+  (`agent_start_db.STEPS`), the tables, the columns, the usage ledger's source
+  and the saved keys to hide among them, is tried again in the background after
+  `RETRY_SECONDS` until it is done, then at the next start. The log says so once
+  at the start and once at the end. While the saved keys to hide could not be
+  read, no turn starts (`agent_db.saved_keys_hidden`, 503).
 - **Back from an older release.** Every write here gives both columns one
   level, or leaves `approval_level` null. A release from before approval levels
   writes `command_level` alone, so where the two differ the trader last chose
   there: that level holds for commands, and everything else asks until they
   choose here again (`approval_levels.resolve`). A chat that release set to
-  follow its bot does so for commands, and asks for the rest.
+  follow its bot does so for commands, and asks for the rest. A chat with only a
+  `command_level` asks for the rest too, whatever its bot's level: that release
+  stores just this when one chat of a bot at Full access is lowered.
+- **Saves at the same moment.** A change of a bot's command settings writes only
+  the fields it names (`agent_commands_db.save_commands`), so it never brings
+  back a level lowered meanwhile. In a container the write itself refuses to
+  bring a bot to Full access unconfirmed.
 - **Unattended runs.** A routine's run follows its bot's level. Where its
   level asks, the card goes to the Inbox and expires as before; it never
   hangs.

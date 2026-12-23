@@ -1,15 +1,15 @@
 """What the agent's store from an earlier release is given when the app starts.
 
 ``git pull`` and a restart run no script in ``upgrade/``, so
-:func:`database.agent_db.init_db` calls :func:`bring_forward` before any chat or
-chat app reads the store. The scripts call the same functions, so either may run
-first.
+:func:`database.agent_db.init_db` calls :func:`start` before any chat or chat app
+reads the store. The scripts call the same functions, so either may run first.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from sqlalchemy import inspect
@@ -17,6 +17,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from database import agent_db, agent_vault
 from database.agent_db import (
     CHECK_BACK_ACTIVE,
     WATCH_ACTIVE,
@@ -221,66 +222,175 @@ def unplaced_line(found: dict[str, list[int]]) -> str:
     )
 
 
-def bring_forward(engine: Engine) -> None:
-    """Give a store from an earlier release what this one needs.
+@dataclass(frozen=True)
+class Step:
+    """One thing a start does to the store, safe to do again while chats run.
 
-    What a locked or unreadable store refuses is tried again in the background
-    (:func:`try_again`), and at the next start.
+    Attributes:
+        what: What it does, in the words that follow "could not".
+        run: Does it, or raises.
+        raises: False for one that keeps its failure to itself, so it is done
+            again whenever another failed.
     """
-    failure = _forward(engine)
-    if failure is None:
-        _tell_unplaced(engine)
-        return
-    logger.warning(
-        "Agent DB: the store could not be brought forward from its last release, so chats may "
-        "not open yet. OpenAlgo tries again by itself.",
-        exc_info=failure,
-    )
-    try_again(engine)
+
+    what: str
+    run: Callable[[Engine], object]
+    raises: bool = True
 
 
-def try_again(engine: Engine) -> None:
-    """Try :func:`bring_forward`'s work a few more times, alongside the caller."""
-    spawn_background(lambda: _keep_trying(engine), "AgentStoreForward")
+def _make_tables(engine: Engine) -> None:
+    from database.db_init_helper import init_db_with_logging
+
+    init_db_with_logging(agent_db.Base, engine, "Agent DB", logger)
 
 
-def _keep_trying(engine: Engine) -> None:
-    failure: SQLAlchemyError | None = None
-    for wait in RETRY_SECONDS:
-        time.sleep(wait)
-        failure = _forward(engine)
-        if failure is None:
-            logger.info("Agent DB: the store is brought forward from its last release now")
-            _tell_unplaced(engine)
-            return
-    logger.error(
-        "Agent DB: the store still could not be brought forward from its last release. Close "
-        "whatever holds the database, then restart OpenAlgo.",
-        exc_info=failure,
-    )
+def _add_levels(engine: Engine) -> None:
+    for part in add_approval_levels(engine):
+        logger.info("Agent DB: added the column %s", part)
 
 
-def _forward(engine: Engine) -> SQLAlchemyError | None:
-    """Do what is left to do, each part whatever became of the other; the last failure."""
-    failure: SQLAlchemyError | None = None
-    try:
-        for part in add_approval_levels(engine):
-            logger.info("Agent DB: added the column %s", part)
-    except SQLAlchemyError as exc:
-        failure = exc
-    try:
-        for table, count in settle_send_places(engine).items():
-            logger.info("Agent DB: %s in %s keep sending to their alert channel", count, table)
-    except SQLAlchemyError as exc:
-        failure = exc
-    return failure
-
-
-def _tell_unplaced(engine: Engine) -> None:
-    try:
-        found = unplaced_sends(engine)
-    except SQLAlchemyError:
-        logger.exception("Agent DB: could not read where Also send to Slack or Discord goes")
-        return
+def _settle_places(engine: Engine) -> None:
+    for table, count in settle_send_places(engine).items():
+        logger.info("Agent DB: %s in %s keep sending to their alert channel", count, table)
+    found = unplaced_sends(engine)
     if found:
         logger.warning("Agent DB: %s", unplaced_line(found))
+
+
+def _keep_the_highest_id(_engine: Engine) -> None:
+    agent_db.settle_conversation_id_floor()
+
+
+def _add_usage_source(engine: Engine) -> None:
+    from database.agent_usage_db import settle_source_column
+
+    if settle_source_column(engine):
+        logger.info("Agent DB: the usage ledger now keeps who started the work")
+
+
+def _add_connector_rows(engine: Engine) -> None:
+    from services.agent.mcp.store import seed_connector_rows
+
+    seed_connector_rows(engine)
+
+
+def _put_back_steered(_engine: Engine) -> None:
+    agent_db.unsteer_all_queued()
+
+
+def _seal_keys(_engine: Engine) -> None:
+    """Sealed by the app as the user it runs as, never by an upgrade script: an update may
+    run those as root, and a key file root makes is one the web server cannot read."""
+    try:
+        agent_db.reseal_secrets()
+    except agent_vault.VaultUnavailable as exc:
+        logger.warning(
+            "Agent DB: %s did not answer, so the saved agent keys stay as they are for now",
+            exc.where,
+        )
+
+
+def _make_the_builtin_bot(_engine: Engine) -> None:
+    agent_db.settle_builtin_bot()
+
+
+def _ask_about_skills(_engine: Engine) -> None:
+    from services.agent.skills.offer import settle_install
+
+    settle_install()
+
+
+def _rename_uploaded_skills(_engine: Engine) -> None:
+    from services.agent.skills.catalog import settle_uploaded_names
+
+    settle_uploaded_names()
+
+
+def _turn_on_engines(_engine: Engine) -> None:
+    from services.agent.engines.chat import turn_on_passed_engines
+
+    for kind in turn_on_passed_engines():
+        logger.info("Agent DB: engine %s passed its safety test, so it is on now", kind)
+
+
+def _hide_saved_keys(_engine: Engine) -> None:
+    agent_db.hold_secrets_for_masking()
+    if agent_vault.masking_unread():
+        raise RuntimeError("The saved keys could not be read")
+
+
+#: The other steps need the tables, but the keys: what cannot be hidden must be known.
+TABLES = Step("make the agent's tables", _make_tables)
+KEYS = Step("read the saved keys it hides", _hide_saved_keys)
+
+#: Everything a start does, in order.
+STEPS = (
+    TABLES,
+    Step("add the approval levels", _add_levels),
+    Step("record where Also send to Slack or Discord goes", _settle_places),
+    Step("keep the highest conversation id", _keep_the_highest_id),
+    Step("add who started the work to the usage ledger", _add_usage_source),
+    Step("add the connectors' rows", _add_connector_rows),
+    Step("put the messages of ended turns back to wait", _put_back_steered),
+    Step("seal the saved keys", _seal_keys),
+    Step("make the built-in bot's row", _make_the_builtin_bot),
+    Step("decide whether to ask about skills", _ask_about_skills, raises=False),
+    Step("settle the names of the uploaded skills", _rename_uploaded_skills, raises=False),
+    Step("turn on the engines that passed their safety test", _turn_on_engines),
+    KEYS,
+)
+
+
+def start(engine: Engine) -> None:
+    """Do every step; what a locked store refuses is tried again in the background."""
+    left, failed = _do(engine, STEPS)
+    if not left:
+        return
+    logger.warning(
+        "Agent DB: the start could not %s. Chats may not open until that is done; OpenAlgo "
+        "tries again by itself.",
+        _named(failed),
+        exc_info=next(iter(failed.values())),
+    )
+    spawn_background(lambda: _keep_trying(engine, left), "AgentStoreStart")
+
+
+def _do(engine: Engine, steps: Sequence[Step]) -> tuple[list[Step], dict[Step, Exception]]:
+    """Do ``steps`` in order: those still to do, and why each that failed did."""
+    failed: dict[Step, Exception] = {}
+    for step in steps:
+        if TABLES in failed and step is not KEYS:
+            continue
+        try:
+            step.run(engine)
+        except Exception as exc:  # noqa: BLE001 - the caller tells it
+            agent_db.db_session.rollback()
+            failed[step] = exc
+    agent_db.db_session.remove()
+    if TABLES in failed:
+        return list(steps), failed
+    return [step for step in steps if step in failed or (failed and not step.raises)], failed
+
+
+def _keep_trying(engine: Engine, left: Sequence[Step]) -> None:
+    missing = "finish what the start left"
+    failed: dict[Step, Exception] = {}
+    try:
+        for wait in RETRY_SECONDS:
+            time.sleep(wait)
+            left, failed = _do(engine, left)
+            if not left:
+                logger.info("Agent DB: everything the start could not do is done now")
+                return
+            missing = _named(failed)
+        raise next(iter(failed.values()))
+    except Exception:
+        logger.exception(
+            "Agent DB: OpenAlgo still could not %s. Close any other program that holds the "
+            "database, then restart OpenAlgo.",
+            missing,
+        )
+
+
+def _named(failed: Mapping[Step, Exception]) -> str:
+    return ", ".join(f"{step.what} ({type(exc).__name__})" for step, exc in failed.items())

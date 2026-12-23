@@ -52,7 +52,9 @@ SECURITY: a release from before approval levels, run on this store after this
 one, writes ``command_level`` alone. This one always writes both columns with
 one level, so where the two differ the trader last chose there, for commands
 only: ``approval_level`` then counts for nothing, and everything but commands
-asks until they choose a level here.
+asks until they choose a level here. So does a chat with only a
+``command_level``, which that release may have lowered under a bot that is at
+Full access here.
 
 Every decision reads the level when it is made (:func:`current`), so a level
 changed while the bot works applies to its next call: an API model's commands,
@@ -339,11 +341,9 @@ def resolve(
     the level stored for them.
     """
     bot = _of_row(bot_level, bot_commands)
-    if chat_commands is None:
-        return bot if chat_level is None else Levels(ASK, bot.commands)
-    if chat_level is None:
-        return Levels(bot.level, level_of(chat_commands))
-    return _of_row(chat_level, chat_commands)
+    if chat_commands is not None:
+        return _of_row(chat_level, chat_commands)
+    return bot if chat_level is None else Levels(ASK, bot.commands)
 
 
 def _of_row(level: str | None, commands: str) -> Levels:

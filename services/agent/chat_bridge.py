@@ -79,6 +79,9 @@ ASKED_ANOTHER = (
     "This request was sent to another account, paired here before yours. "
     "Answer it in OpenAlgo's Inbox: {url}"
 )
+ASKED_BEFORE_LINKING = (
+    "This request was sent before WhatsApp was linked again. Answer it in OpenAlgo's Inbox: {url}"
+)
 APP_NAMES = {
     "telegram": "Telegram",
     "whatsapp": "WhatsApp",
@@ -903,8 +906,10 @@ def decide(
     if not channel_approvals.answers(link):
         return off_here(link, token)
     held = channel_approvals.peek(token, str(link["user_id"]))
-    if held is not None and held.asked not in (None, _presser(link)):
-        return ASKED_ANOTHER.format(url=build_external_url("/agent/inbox"))
+    presser = channel_approvals.account_key(_account_of(link))
+    if held is not None and held.asked not in (None, presser):
+        said = ASKED_BEFORE_LINKING if link["kind"] == "whatsapp" else ASKED_ANOTHER
+        return said.format(url=build_external_url("/agent/inbox"))
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
         return ENDED
@@ -936,10 +941,6 @@ def decide(
             return refused.message
         return APPROVED if approve else DENIED
     return _resume(waiting, approve, messenger, token)
-
-
-def _presser(link: Mapping[str, Any]) -> tuple[str, str]:
-    return str(link.get("external_id")), str(link.get("chat_id"))
 
 
 def _resume(waiting: Waiting, approve: bool, messenger: Messenger, token: str) -> str:

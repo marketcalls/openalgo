@@ -22,7 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from test_agent_chat_app_socket import wait_until
 
 from blueprints.agent_chat_apps import agent_chat_apps_bp
-from database import agent_db
+from database import agent_db, whatsapp_db
 from services.agent import (
     channel_approvals,
     channels,
@@ -39,6 +39,7 @@ from services.agent import (
     report_delivery,
     slack_chat,
     slack_socket,
+    whatsapp_chat,
 )
 from services.agent.chat_app_socket import SocketConnection
 
@@ -731,7 +732,8 @@ class TestACardIsForTheAccountItWasSentTo:
         said = self.press(_account(kind, "999"), token)
 
         assert answered == [] and channel_approvals.is_held(token)
-        assert "another account" in said and "/agent/inbox" in said
+        assert ("linked again" if kind == "whatsapp" else "another account") in said
+        assert "/agent/inbox" in said
 
     @pytest.mark.parametrize("how", ["message", "queued", "question", "resumed"])
     def test_every_turn_keeps_the_account_its_cards_go_to(
@@ -764,7 +766,69 @@ class TestACardIsForTheAccountItWasSentTo:
             chat_bridge.answer(account, "Yes", app_tests.Messages())
 
         (turn,) = turns
-        assert turn.account == ("111", "111-chat")
+        assert turn.account == channel_approvals.account_key(account)
+
+
+class TestAPhoneLinkedAgain:
+    """A WhatsApp pairing is the OpenAlgo user's, so what was sent to one phone must not be
+    answered from another they link later."""
+
+    @pytest.fixture
+    def linked(self, store: None, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+        config = {"owner_username": USER, "paired_at": "09:00"}
+        monkeypatch.setattr(whatsapp_db, "get_bot_config", lambda: dict(config))
+        monkeypatch.setattr(chat_bridge, "run_in_app", lambda work, _name: work())
+        channel_approvals._reset_for_tests()
+        whatsapp_chat._reset_for_tests()
+        assert channels.turn_on(USER, whatsapp_chat.account_of(USER))
+        return config
+
+    def phone(self, said: list[str]) -> whatsapp_chat.WhatsAppMessenger:
+        return whatsapp_chat.WhatsAppMessenger(USER, send=lambda text: not said.append(text))
+
+    @pytest.mark.parametrize("word", ["approve", "deny"])
+    @pytest.mark.parametrize("again", [False, True])
+    def test_a_card_is_answered_only_from_the_phone_it_went_to(
+        self,
+        linked: dict[str, Any],
+        bridge: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        again: bool,
+        word: str,
+    ) -> None:
+        answered: list[bool] = []
+        monkeypatch.setattr(
+            chat_bridge.inbox, "answer_engine", lambda *_args, allow: answered.append(allow)
+        )
+        mine = channel_approvals.account_key(whatsapp_chat.account_of(USER))
+        chat_bridge.offer(
+            app_tests.ENGINE_ORDER, chat_bridge.Turn(USER, 7, True, mine), self.phone([])
+        )
+        (token,) = channel_approvals._held
+        if again:
+            linked["paired_at"] = "10:00"
+            assert channels.turn_on(USER, whatsapp_chat.account_of(USER))
+        said: list[str] = []
+
+        whatsapp_chat.on_self_chat(USER, word, self.phone(said))
+
+        assert answered == ([] if again else [word == "approve"])
+        assert channel_approvals.is_held(token) is again
+        assert ("linked again" in said[0] and "/agent/inbox" in said[0]) is again
+
+    @pytest.mark.parametrize("again", [False, True])
+    def test_a_question_is_answered_only_from_the_phone_it_went_to(
+        self, linked: dict[str, Any], again: bool
+    ) -> None:
+        asked = channel_approvals.written_in(whatsapp_chat.account_of(USER))
+        channel_approvals.hold_question("whatsapp", USER, "run-7", asked=asked)
+        if again:
+            linked["paired_at"] = "10:00"
+
+        sender = channel_approvals.written_in(whatsapp_chat.account_of(USER))
+        taken = channel_approvals.take_question("whatsapp", USER, sender=sender)
+
+        assert (taken is None) is again
 
 
 @pytest.mark.parametrize("where", [discord_tests.DM, discord_tests.PICKED])

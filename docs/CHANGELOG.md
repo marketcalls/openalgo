@@ -30,12 +30,15 @@ one-time code. Neither needs a public address.
 - A question is answered only in the chat it was asked in: a message in your
   Discord server channel never answers one asked in your direct message.
 - An approval card is answered only by the account it was sent to, in every chat
-  app. An account you pair in its place is told to answer it in the Inbox.
+  app. An account you pair in its place is told to answer it in the Inbox. On
+  WhatsApp the same goes for cards and questions sent before you linked a phone
+  again, the same one or another.
 - **Upgrade from 2.0.4.4:** nothing to do. The first start records that your
   routines, check-backs and watches that already send to Slack or Discord go to
   the alert channel they use now, and they stay there when you pair the app.
   `upgrade/migrate_all.py` does the same if you run it. If another program holds
-  the database then, OpenAlgo tries again by itself for a few minutes.
+  the database then, OpenAlgo finishes its start by itself within a few minutes,
+  and chats wait until it can hide your saved keys.
 - **If you go back to 2.0.4.4:** it knows only the alert channel, so a report you
   chose for your direct message goes there meanwhile. A routine you edit there
   sends nothing to Slack or Discord once you come forward, until you turn that
@@ -128,6 +131,11 @@ shows the built-in bot's. The command levels are now this one setting.
   existing bot and chat works exactly as before: everything
   but commands asks, and commands keep their level. The bot's Approval level
   page says "Set before approval levels" until you choose a level.
+- A chat you gave its own command level in 2.0.4.4 keeps it for commands and asks
+  for everything else, also when you give its bot Full access here, until you
+  choose a level in that chat.
+- Two changes to a bot's commands saved at the same moment no longer undo each
+  other: changing its folder never brings back a level you just lowered.
 - **If you go back to 2.0.4.4 and change a level there**, that level holds for
   commands once you come forward, and everything else asks until you choose a
   level again. Two cases are easy to miss:

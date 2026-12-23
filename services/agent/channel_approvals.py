@@ -11,7 +11,8 @@ SECURITY: a question is held for the chat it was asked in and the account it was
 sent to. Unpairing forgets it, and a message written anywhere else, such as a
 Discord server channel others read, or by any other account the trader pairs,
 never answers it. A call is held for the account its card was sent to, so
-another account paired in its place cannot approve it.
+another account paired in its place cannot approve it. On WhatsApp a phone
+linked again, the same or another, counts as another account.
 """
 
 from __future__ import annotations
@@ -21,6 +22,8 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+
+from database import whatsapp_db
 
 if TYPE_CHECKING:
     from database.agent_db import ChannelAccount
@@ -112,15 +115,23 @@ class HeldQuestion:
     asked: tuple[str, str] | None = None
 
 
+def _who(account: ChannelAccount) -> str:
+    """Who an account is, which for WhatsApp includes when its phone was linked: that
+    pairing is the OpenAlgo user's, whichever phone they link."""
+    if account.kind != "whatsapp":
+        return account.external_id
+    return f"{account.external_id} {whatsapp_db.get_bot_config().get('paired_at')}"
+
+
 def account_key(account: ChannelAccount) -> tuple[str, str]:
     """What tells one account in a chat app from another: who it is, and its private chat."""
-    return account.external_id, account.chat_id
+    return _who(account), account.chat_id
 
 
 def written_in(account: ChannelAccount) -> tuple[str, str]:
     """Who wrote a message and the chat it was written in, which for the Discord channel
     the trader picked is not the private one they paired in."""
-    return account.external_id, account.reply_to or account.chat_id
+    return _who(account), account.reply_to or account.chat_id
 
 
 _questions: dict[tuple[str, str], HeldQuestion] = {}

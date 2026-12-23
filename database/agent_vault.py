@@ -587,9 +587,11 @@ class Vault:
 
 
 class _Held:
-    """The saved values to hide, as one pattern swapped whole."""
+    """The saved values to hide, as one pattern swapped whole, and whether the last
+    read of them failed."""
 
     pattern: re.Pattern[str] | None = None
+    unread: bool = False
 
 
 _held = _Held()
@@ -607,6 +609,17 @@ def hold_for_masking(values: Iterable[str]) -> None:
         {value for value in values if len(value) >= MIN_MASKED_CHARS}, key=len, reverse=True
     )
     _held.pattern = re.compile("|".join(re.escape(value) for value in wanted)) if wanted else None
+    _held.unread = False
+
+
+def note_unread() -> None:
+    """Say that the saved values could not be read, so :func:`mask` may miss one."""
+    _held.unread = True
+
+
+def masking_unread() -> bool:
+    """Whether the saved values could not be read when last asked for."""
+    return _held.unread
 
 
 def mask(text: str) -> str:

@@ -288,9 +288,14 @@ class TestResolve:
         assert al.resolve(FULL, FULL, ASK, ASK) == al.ASK_ALL
         assert al.resolve(ASK, ASK, FULL, FULL) == al.Levels(FULL, FULL)
 
-    def test_a_chat_level_from_before_moves_only_its_commands(self) -> None:
-        assert al.resolve(FULL, FULL, None, ASK) == al.Levels(FULL, ASK)
-        assert al.resolve(None, ASK, None, FULL) == al.Levels(ASK, FULL)
+    @pytest.mark.parametrize("bot", [None, ASK, AUTO, FULL])
+    @pytest.mark.parametrize("commands", [ASK, AUTO, FULL])
+    def test_a_chat_with_only_a_command_level_asks_for_the_rest_whatever_its_bot_does(
+        self, bot: str | None, commands: str
+    ) -> None:
+        """An older release stores just this when the trader lowers one chat of a bot at Full
+        access here, so the bot's level never answers for the chat."""
+        assert al.resolve(bot, bot or ASK, None, commands) == al.Levels(ASK, commands)
 
     @pytest.mark.parametrize("chosen_here", [ASK, AUTO, FULL])
     @pytest.mark.parametrize("older", [ASK, AUTO, FULL])
@@ -455,6 +460,15 @@ class TestBackFromAnOlderRelease:
 
         assert al.current(USER, bot_id, chat) == al.ASK_ALL
 
+    def test_a_chat_that_followed_its_bot_and_was_lowered_there_stays_lowered(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": FULL})
+        chat = new_chat(bot_id)
+
+        older_release_sets(agent_db.AgConversation, chat, ASK)
+
+        assert al.current(USER, bot_id, chat) == al.ASK_ALL
+
     def test_commands_raised_there_run_and_saves_still_ask(self) -> None:
         bot_id = new_bot()
         settings.update(bot_id, USER, {"on": True, "level": ASK})
@@ -495,6 +509,63 @@ class TestBackFromAnOlderRelease:
             seen.append(stored_pair(agent_db.AgConversation, chat))
 
         assert [pair for pair in seen if pair[0] != pair[1]] == []
+
+
+@pytest.mark.usefixtures("store")
+class TestTwoSavesAtOnce:
+    """A bot's settings saved by one request while another request's save is between its read
+    and its write."""
+
+    def meanwhile(self, monkeypatch: pytest.MonkeyPatch, do: Any) -> None:
+        real, done = settings._changes, []
+
+        def between(*args: Any) -> Any:
+            if not done:
+                done.append(True)
+                do()
+            return real(*args)
+
+        monkeypatch.setattr(settings, "_changes", between)
+
+    @pytest.mark.parametrize("built_in", [False, True])
+    @pytest.mark.parametrize("change", [{"folder": None}, {"on": True}, {"on": False}])
+    def test_a_level_lowered_meanwhile_stays_lowered(
+        self, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], built_in: bool
+    ) -> None:
+        bot_id = None if built_in else new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": FULL})
+        self.meanwhile(monkeypatch, lambda: settings.update(bot_id, USER, {"level": ASK}))
+
+        settings.update(bot_id, USER, change)
+
+        stored = agent_commands_db.stored_commands(bot_id, USER)
+        assert (stored.approval, stored.level) == (ASK, ASK)
+        assert al.current(USER, bot_id, new_chat(bot_id)) == al.ASK_ALL
+
+    def test_commands_turned_off_meanwhile_stay_off(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": AUTO})
+        self.meanwhile(monkeypatch, lambda: settings.update(bot_id, USER, {"on": False}))
+
+        settings.update(bot_id, USER, {"level": FULL})
+
+        assert agent_commands_db.stored_commands(bot_id, USER).on is False
+
+    @pytest.mark.parametrize(
+        ("change", "other"), [({"on": True}, {"level": FULL}), ({"level": FULL}, {"on": True})]
+    )
+    def test_in_a_container_two_halves_never_make_full_access_unconfirmed(
+        self, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], other: dict[str, Any]
+    ) -> None:
+        monkeypatch.setattr(install_kind, "in_container", lambda: True)
+        bot_id = new_bot()
+        self.meanwhile(monkeypatch, lambda: settings.update(bot_id, USER, other))
+
+        with pytest.raises(settings.FullAccessUnconfirmed):
+            settings.update(bot_id, USER, change)
+
+        stored = agent_commands_db.stored_commands(bot_id, USER)
+        assert (stored.on, stored.level) != (True, FULL)
 
 
 @pytest.fixture
