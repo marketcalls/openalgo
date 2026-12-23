@@ -2,6 +2,7 @@
 # Mapping TradeSmart (Noren v2) order parameters
 
 from database.token_db import get_br_symbol
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
 
@@ -128,7 +129,8 @@ def _apply_mpp(data, action, pricetype, supplied_price, auth_token):
     try:
         from broker.tradesmart.api.data import BrokerData
 
-        quote = BrokerData(auth_token).get_quotes(data["symbol"], data["exchange"])
+        with price_read():
+            quote = BrokerData(auth_token).get_quotes(data["symbol"], data["exchange"])
         ltp = float(quote.get("ltp", 0))
         tick_size = quote.get("tick_size")
         instrument_type = get_instrument_type_from_symbol(data["symbol"])

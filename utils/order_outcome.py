@@ -87,21 +87,32 @@ _REASON_KEYS = (
     "code",
 )
 
-#: Error texts that leave open whether the order went in. Brokers have sent
-#: these for orders that were placed: Upstox UDAPI100500 "Something went wrong",
-#: IIFL Capital and Alice Blue EC003, Angel AB1004, IndMoney "no order number in
-#: RS response". Kotak says "Client OrderID already exists" when it has one.
-_LEAVES_OPEN = re.compile(
-    r"time[d -]*out|internal[ _]?(server[ _]?)?error|network ?(error|exception)|data ?exception"
-    r"|went wrong|unable to (serve|communicate)|try (again )?(later|after some ?time)"
-    r"|no order number|no response|bad gateway|already exists|duplicate"
-    r"|(?<!un)successful|\bEC003\b|\bAB1004\b|\bAB2001\b|\bGA003\b|\bDH-90[89]\b",
+#: Error texts that say the order may be at the broker, or that nobody knows.
+#: Brokers have sent these for orders that were placed: IIFL Capital and Alice
+#: Blue EC003, Angel AB1004, IndMoney "no order number in RS response". Kotak
+#: says "Client OrderID already exists" when it has one.
+_MAY_EXIST = re.compile(
+    r"already exists|duplicate|no order number|(?<!un)successful|being processed"
+    r"|status (is )?(not known|unknown)"
+    r"|(check|verify|see|refer to) (in )?(the |your )?(order|trade|position)s?[ -]?"
+    r"(book|status|history|list|report)"
+    r"|\bEC003\b|\bAB1004\b|\bAB200[01]\b|\bGA003\b|\bDH-9(08|09|10)\b",
     re.IGNORECASE,
 )
-_RATE_LIMITED = re.compile(r"rate ?limit|too many request|exceeds limit", re.IGNORECASE)
+#: Error texts that say only that something broke, like Upstox UDAPI100500
+#: "Something went wrong", which it has sent for an order that was placed.
+_BROKE = re.compile(
+    r"time[d -]*out|internal[ _]?(server[ _]?)?error|network ?(error|exception)|data ?exception"
+    r"|went wrong|unable to (serve|communicate|process)|try (again )?(later|after some ?time)"
+    r"|no response|bad gateway|server error|unknown error|not specified|not reachable"
+    r"|connection (reset|refused|closed|lost|error)",
+    re.IGNORECASE,
+)
+_RATE_LIMITED = re.compile(
+    r"rate ?limit|too many request|exceeds limit|exceeding (the )?access rate", re.IGNORECASE
+)
+_RATE_LIMIT_REASON = "Too many requests"
 
-#: A price read with a POST while an order is placed. No order goes to such a path.
-_PRICE_REQUEST = re.compile(r"quote|ltp|marketfeed", re.IGNORECASE)
 #: Where the position book is read. Some plugins add what the account's wallet holds.
 _POSITION_REQUEST = re.compile(r"position|balances", re.IGNORECASE)
 #: Brokers beyond EMPTY_BOOK_MESSAGE_FIELDS that answer an empty book with an error.
@@ -165,6 +176,12 @@ def send_order(broker_module: Any, order_data: dict[str, Any], auth_token: str) 
     return answer
 
 
+def last_order_is_unclear() -> bool:
+    """Whether the last order this thread sent under a watch may be at the broker or not."""
+    sent = getattr(_watch, "sent", None)
+    return bool(sent) and sent[-1].outcome is Outcome.UNKNOWN
+
+
 def judge(
     answers: Sequence[BrokerAnswer],
     busy: bool = False,
@@ -174,8 +191,7 @@ def judge(
     """What became of one order, from everything the broker answered while it was placed.
 
     Args:
-        answers: The answers, in order. A plugin may read a price with a POST
-            before the order. Whether that worked says nothing about the order.
+        answers: The answers, in order. A price read says nothing about the order.
         busy: OpenAlgo refused to send it, to stay inside a rate limit.
         accepted: The plugin reports it as placed.
         has_order_id: The plugin found its order number.
@@ -199,8 +215,7 @@ def judge(
 
 
 def _may_be_the_order(answer: BrokerAnswer) -> bool:
-    path = answer.target.partition("?")[0]
-    return answer.is_write and answer.was_sent and not _PRICE_REQUEST.search(path)
+    return answer.is_write and answer.was_sent and not answer.is_price_read
 
 
 def failed_position_read(answers: Sequence[BrokerAnswer], broker: str) -> bool:
@@ -230,6 +245,8 @@ def _read(answer: BrokerAnswer, is_book: bool = False) -> tuple[_Reading, str]:
     status = answer.status
     if status is None or status >= 500 or 300 <= status < 400 or status in _TIMEOUT_STATUSES:
         return _Reading.NOTHING, ""
+    if _is_rate_limit(answer):
+        return _Reading.REFUSAL, _rate_limit_reason(answer)
     try:
         payload = json.loads(answer.body)
     except ValueError:
@@ -250,9 +267,26 @@ def _read(answer: BrokerAnswer, is_book: bool = False) -> tuple[_Reading, str]:
     return _Reading.REFUSAL, reason
 
 
+def _is_rate_limit(answer: BrokerAnswer) -> bool:
+    """Whether the broker took nothing because too much was asked, in whatever form it says so."""
+    said = answer.body.decode("utf-8", "replace")
+    if answer.status != 429 and not (answer.status == 403 and _RATE_LIMITED.search(said)):
+        return False
+    return not _MAY_EXIST.search(said)
+
+
+def _rate_limit_reason(answer: BrokerAnswer) -> str:
+    try:
+        return _reason(json.loads(answer.body)) or _RATE_LIMIT_REASON
+    except ValueError:
+        return _RATE_LIMIT_REASON
+
+
 def _leaves_open(payload: dict) -> bool:
     said = " ".join(_texts(payload))
-    return bool(_LEAVES_OPEN.search(said)) and not _RATE_LIMITED.search(said)
+    if _MAY_EXIST.search(said):
+        return True
+    return bool(_BROKE.search(said)) and not _RATE_LIMITED.search(said)
 
 
 def _texts(node: Any) -> Iterator[str]:

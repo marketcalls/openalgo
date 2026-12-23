@@ -38,6 +38,10 @@ class Leg(NamedTuple):
 
 
 CLOSE_THE_REST = "Check the order book, and close what is left yourself."
+ARM_AGAIN = (
+    "The stop sends nothing more by itself. Check the order book, then press Close or Arm "
+    "again. If the price is beyond the stop, Arm again closes the position at once."
+)
 
 
 def _total(orders: Sequence[OrderOutcome]) -> int:
@@ -53,12 +57,14 @@ class ExitAnswer:
         response: What the order service answered with.
         status_code: Its HTTP status.
         queued: It waits for the trader's approval in Semi-Auto mode.
+        advice: What the trader is told to do about an order that did not go out.
     """
 
     orders: tuple[OrderOutcome, ...]
     response: dict
     status_code: int
     queued: bool = False
+    advice: str = CLOSE_THE_REST
 
     @property
     def complete(self) -> bool:
@@ -77,7 +83,7 @@ class ExitAnswer:
             return True, self.response, self.status_code
         if self.all_refused and self.response.get("status") == "error":
             return False, self.response, self.status_code
-        message = f"{symbol}: {describe(self.orders)} {CLOSE_THE_REST}"
+        message = f"{symbol}: {describe(self.orders)} {self.advice}"
         return False, {**self.response, "status": "error", "message": message}, 502
 
 
@@ -135,7 +141,7 @@ class StopExit:
     @property
     def news(self) -> str:
         """What the trader is told about once, and again when it changes."""
-        return f"{self.state} added" if self.added else self.state
+        return " ".join([self.state, str(len(self.unknown)), *(["added"] if self.added else [])])
 
     def seeing(self, open_quantity: int) -> StopExit:
         """This exit once a read has shown ``open_quantity`` still open.
@@ -188,7 +194,7 @@ class StopExit:
     def message(self) -> str:
         """Where this exit stands, for the row and the alert."""
         if self.close_message:
-            return f"{self.close_message} This stop does not fire again until you save it."
+            return f"{self.close_message} {ARM_AGAIN}"
         orders = self.gone + self.refused
         grown = (
             f"The position has grown by {self.added} since then, and that part has no stop."
@@ -197,7 +203,7 @@ class StopExit:
         )
         text = " ".join(filter(None, (describe(orders) if orders else "", grown, self.problem)))
         if self.stopped:
-            return f"{text} {CLOSE_THE_REST} This stop does not fire again until you save it."
+            return f"{text} {ARM_AGAIN}"
         if self.unknown:
             return (
                 f"{text} Check the order book for it. What was refused is tried again while "
@@ -238,7 +244,7 @@ class StopExit:
             ).interrupted()
         except (ValueError, KeyError, TypeError):
             logger.exception("The record of an unfinished stop exit could not be read")
-            return cls("", close_message=f"An earlier exit may have sent orders. {CLOSE_THE_REST}")
+            return cls("", close_message="An earlier exit may have sent orders.")
 
 
 def _orders(rows: Sequence[Sequence]) -> tuple[OrderOutcome, ...]:

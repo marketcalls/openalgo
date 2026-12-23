@@ -18,7 +18,7 @@ from utils.constants import (
 from utils.event_bus import bus
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
-from utils.order_outcome import send_order
+from utils.order_outcome import last_order_is_unclear, send_order
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -158,6 +158,11 @@ def place_single_order(
             if unanswered
             else "Failed to place order due to internal error",
         }
+
+
+def _marked(result: dict[str, Any]) -> dict[str, Any]:
+    """The result of the order just sent, marked when nobody knows whether it went in."""
+    return {**result, "unclear": True} if last_order_is_unclear() else result
 
 
 def split_order_with_auth(
@@ -390,7 +395,7 @@ def split_order_with_auth(
         order_data = copy.deepcopy(split_data)
         order_data["quantity"] = str(split_size)
         result = place_single_order(order_data, broker_module, auth_token, i + 1, total_orders)
-        results.append(result)
+        results.append(_marked(result))
 
     # Place remaining quantity order if any
     if remaining_qty > 0:
@@ -401,7 +406,7 @@ def split_order_with_auth(
         result = place_single_order(
             order_data, broker_module, auth_token, total_orders, total_orders
         )
-        results.append(result)
+        results.append(_marked(result))
 
     # Log the split order results
     response_data = {

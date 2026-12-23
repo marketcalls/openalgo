@@ -5,6 +5,7 @@ import math
 from decimal import Decimal
 
 from database.token_db import get_br_symbol, get_symbol_info
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import (
     calculate_protected_price,
@@ -110,11 +111,12 @@ def transform_data(data, token, auth_token=None):
                 from broker.shoonya.api.data import BrokerData
 
                 # Shoonya's quote carries the exchange tick ("ti").
-                tick_size = (
-                    BrokerData(auth_token)
-                    .get_quotes(data["symbol"], data["exchange"])
-                    .get("tick_size")
-                )
+                with price_read():
+                    tick_size = (
+                        BrokerData(auth_token)
+                        .get_quotes(data["symbol"], data["exchange"])
+                        .get("tick_size")
+                    )
             except Exception:
                 logger.exception(
                     f"SL-M: quote for the tick size failed for Symbol={data['symbol']}; "
@@ -152,7 +154,8 @@ def transform_data(data, token, auth_token=None):
                 broker_data = BrokerData(auth_token)
 
                 # Fetch quotes for the symbol
-                quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
+                with price_read():
+                    quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
                 logger.info(
                     f"MPP Quote Response: Symbol={data['symbol']}, Exchange={data['exchange']}, "
                     f"LTP={quote_data.get('ltp')}, Bid={quote_data.get('bid')}, Ask={quote_data.get('ask')}, "

@@ -25,6 +25,7 @@ from decimal import Decimal
 
 from broker.ibulls.api.data import BrokerData
 from database.token_db import get_symbol_info
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import get_instrument_type_from_symbol, get_mpp_percentage
 
@@ -96,7 +97,8 @@ def _stored_feed_token():
 
 def _ltp(symbol: str, exchange: str, auth_token) -> float:
     try:
-        return float(BrokerData(auth_token, _stored_feed_token()).get_ltp(symbol, exchange) or 0)
+        with price_read():
+            return float(BrokerData(auth_token, _stored_feed_token()).get_ltp(symbol, exchange) or 0)
     except Exception as e:
         logger.warning(f"MPP: no LTP for {exchange}:{symbol} ({e})")
         return 0.0

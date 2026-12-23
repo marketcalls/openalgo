@@ -6,7 +6,7 @@ with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import httpx
@@ -38,13 +38,14 @@ UNANSWERED_ORDER_MESSAGE = (
 _RETRYABLE_READ_ERRORS = (httpx.NetworkError, httpx.RemoteProtocolError)
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# Raised before the request left OpenAlgo, so the broker never saw it. Any
-# other transport error on a write means it may have arrived.
+# Raised when no connection to the broker was made, so it never saw the request.
+# Any other error on a write means it may have arrived. LocalProtocolError is
+# not one of these: httpcore 1.x also raises it for an answer it cannot read,
+# such as one that shares a packet with the HTTP/2 GOAWAY before it.
 _NOT_SENT_ERRORS = (
     httpx.ConnectError,
     httpx.ConnectTimeout,
     httpx.PoolTimeout,
-    httpx.LocalProtocolError,
     httpx.UnsupportedProtocol,
     httpx.ProxyError,
 )
@@ -87,6 +88,7 @@ class BrokerAnswer:
         status: The HTTP status, or None when no whole answer arrived.
         body: The decoded body. It and the query can hold a token: never log them.
         was_sent: False when the broker cannot have received the request.
+        is_price_read: Whether it was made inside :func:`price_read`.
     """
 
     is_write: bool
@@ -94,6 +96,23 @@ class BrokerAnswer:
     status: int | None
     body: bytes = b""
     was_sent: bool = True
+    is_price_read: bool = False
+
+
+@contextmanager
+def price_read() -> Iterator[None]:
+    """Mark the requests of this thread as reads of a price, whatever their method.
+
+    Many brokers serve quotes over POST. A plugin that reads a price while it
+    places an order does it inside this, so that a price that did not arrive
+    is never taken for an order without an answer.
+    """
+    previous = getattr(_watch, "is_price_read", False)
+    _watch.is_price_read = True
+    try:
+        yield
+    finally:
+        _watch.is_price_read = previous
 
 
 @contextmanager
@@ -105,7 +124,8 @@ def watch_for_answers() -> Iterator[list[BrokerAnswer]]:
     The answer does. Outside a watch no answer is read here.
 
     Yields:
-        list[BrokerAnswer]: One entry per request, answered or not.
+        list[BrokerAnswer]: One entry per request. It is there from before the
+            request goes out, without a status until the whole answer is.
     """
     previous = getattr(_watch, "answers", None)
     answers: list[BrokerAnswer] = []
@@ -116,32 +136,38 @@ def watch_for_answers() -> Iterator[list[BrokerAnswer]]:
         _watch.answers = previous
 
 
+#: Where a request keeps its entry of :func:`watch_for_answers`.
+_ENTRY = "openalgo_answer"
+
+
+def _expect_answer(request: httpx.Request) -> None:
+    """Record for a watch in this thread that ``request`` is about to go out."""
+    answers = getattr(_watch, "answers", None)
+    if answers is None:
+        return
+    request.extensions[_ENTRY] = (answers, len(answers))
+    answers.append(
+        BrokerAnswer(
+            is_write=request.method not in _READ_METHODS,
+            target=request.url.raw_path.decode("ascii", "replace"),
+            status=None,
+            is_price_read=getattr(_watch, "is_price_read", False),
+        )
+    )
+
+
+def _update_answer(request: httpx.Request, **known: object) -> None:
+    entry = request.extensions.get(_ENTRY)
+    if entry is not None:
+        answers, index = entry
+        answers[index] = replace(answers[index], **known)
+
+
 def _note_answer(response: httpx.Response) -> None:
-    """Response hook: record the answer for a watch in this thread."""
-    answers = getattr(_watch, "answers", None)
-    if answers is None:
-        return
-    request = response.request
-    is_write = request.method not in _READ_METHODS
-    try:
+    """Response hook: record the whole answer for a watch in this thread."""
+    if _ENTRY in response.request.extensions:
         body = response.read()
-    except httpx.HTTPError:
-        answers.append(BrokerAnswer(is_write, _target(request), None))
-        raise
-    answers.append(BrokerAnswer(is_write, _target(request), response.status_code, body))
-
-
-def _note_no_answer(request: httpx.Request, error: httpx.TransportError) -> None:
-    answers = getattr(_watch, "answers", None)
-    if answers is None:
-        return
-    is_write = request.method not in _READ_METHODS
-    was_sent = request_may_have_been_sent(error)
-    answers.append(BrokerAnswer(is_write, _target(request), None, was_sent=was_sent))
-
-
-def _target(request: httpx.Request) -> str:
-    return request.url.raw_path.decode("ascii", "replace")
+        _update_answer(response.request, status=response.status_code, body=body)
 
 
 #: Phrases brokers put in the body when they refuse a token, matched in lower
@@ -272,10 +298,11 @@ class _BrokerTransport(httpx.HTTPTransport):
     """Retries a broken read once, and records a broken write instead."""
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
+        _expect_answer(request)
         try:
             return self._answer(request)
-        except httpx.TransportError as e:
-            _note_no_answer(request, e)
+        except _NOT_SENT_ERRORS:
+            _update_answer(request, was_sent=False)
             raise
 
     def _answer(self, request: httpx.Request) -> httpx.Response:

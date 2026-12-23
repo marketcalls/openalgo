@@ -9,6 +9,7 @@ persists each active leg's SL config so it survives a page reload — keyed by
 - scoped_session registered in app.py teardown_appcontext for FD hygiene
 """
 
+import json
 import logging
 
 from sqlalchemy import (
@@ -24,6 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql import func
 
 from database import lock_wait
@@ -105,7 +107,10 @@ class ScalpingStopExit(Base):
     """What an unfinished exit of a stop has sent, one row per stop.
 
     Written before the exit's first order goes out and gone with the stop, so a
-    restart in the middle knows which orders may be at the broker.
+    restart in the middle knows which orders may be at the broker. It belongs to
+    one saved stop: OpenAlgo 2.0.4.4 and earlier replace a stop without knowing
+    of this table, and what an exit of the old one sent says nothing about the
+    new one.
     """
 
     __tablename__ = "scalping_stop_exit"
@@ -118,6 +123,7 @@ class ScalpingStopExit(Base):
     exchange = Column(String(10), nullable=False)
     product = Column(String(10), nullable=False)
     mode = Column(String(10), nullable=False)
+    stop = Column(Text, nullable=False)  # which saved stop, see _stop_identity
     sent = Column(Text, nullable=False)  # JSON, see services.scalping_exit.StopExit
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -263,11 +269,26 @@ def _to_dict(row: "ScalpingSLState") -> dict:
     }
 
 
-def upsert_sl_state(data: dict, set_by_trader: bool = False) -> dict | None:
+def _stop_identity(row: "ScalpingSLState | None") -> str:
+    """Which stop this is: when the trader saved it, and at which levels. Trailing keeps it."""
+    if row is None:
+        return ""
+    levels = (row.side, row.entry_price, row.initial_sl, row.target)
+    return json.dumps([str(row.created_at), str(row.updated_at), *levels])
+
+
+def upsert_sl_state(
+    data: dict, set_by_trader: bool = False, exit_under_way: bool = False
+) -> dict | None:
     """Create or update the SL state for a (symbol, exchange, product, mode) leg.
 
-    A stop the trader sets forgets what an earlier exit of the leg sent, in the
-    same transaction, so nothing old can hold it back.
+    Args:
+        data: The leg and the fields to change.
+        set_by_trader: The trader saved it, which makes it a new stop. Otherwise
+            it was trailed and stays the one it was.
+        exit_under_way: The leg's position is being closed right now, so what
+            that exit sent counts for the new stop too. Otherwise a new stop
+            forgets what an earlier exit sent, in the same transaction.
     """
     try:
         symbol = data["symbol"]
@@ -305,7 +326,12 @@ def upsert_sl_state(data: dict, set_by_trader: bool = False) -> dict | None:
             if field in data and data[field] is not None:
                 setattr(row, field, data[field])
 
-        if set_by_trader:
+        if not set_by_trader:
+            if row.updated_at is not None:
+                flag_modified(row, "updated_at")  # keeps onupdate from replacing it
+        elif exit_under_way:
+            _give_stop_exit_to(row)
+        else:
             _forget_stop_exit(symbol, exchange, product, mode)
         db_session.commit()
         return _to_dict(row)
@@ -350,12 +376,34 @@ def delete_sl_state(symbol: str, exchange: str, product: str, mode: str | None =
         return False
 
 
-def _forget_stop_exit(symbol: str, exchange: str, product: str, mode: str | None) -> None:
-    """Delete the leg's exit record in the caller's transaction.
+def _has_stop_exits() -> bool:
+    """Whether the table is there. A database without it must still take the stop."""
+    return inspect(db_session.connection()).has_table(ScalpingStopExit.__tablename__)
 
-    A database without the table has no record, and must still take the stop.
-    """
-    if not inspect(db_session.connection()).has_table(ScalpingStopExit.__tablename__):
+
+def _give_stop_exit_to(row: ScalpingSLState) -> None:
+    """Make the leg's exit record belong to ``row``, in the caller's transaction."""
+    db_session.flush()
+    if not _has_stop_exits():
+        return
+    db_session.query(ScalpingStopExit).filter_by(
+        symbol=row.symbol, exchange=row.exchange, product=row.product, mode=row.mode
+    ).update({"stop": _stop_identity(row)})
+
+
+def forget_stop_exit(symbol: str, exchange: str, product: str, mode: str) -> None:
+    """Delete what the leg's exit sent, and leave its stop as it is."""
+    try:
+        _forget_stop_exit(symbol, exchange, product, mode)
+        db_session.commit()
+    except Exception as e:
+        logger.exception(f"Error forgetting a scalping stop exit: {e}")
+        db_session.rollback()
+
+
+def _forget_stop_exit(symbol: str, exchange: str, product: str, mode: str | None) -> None:
+    """Delete the leg's exit record in the caller's transaction."""
+    if not _has_stop_exits():
         return
     leg = {"symbol": symbol, "exchange": exchange, "product": product}
     if mode is not None:
@@ -371,10 +419,12 @@ def save_stop_exit(symbol: str, exchange: str, product: str, mode: str, sent: st
     leg = {"symbol": symbol, "exchange": exchange, "product": product, "mode": mode}
     try:
         with lock_wait(EXIT_SAVE_WAIT_SECONDS):
+            stop = _stop_identity(db_session.query(ScalpingSLState).filter_by(**leg).first())
             row = db_session.query(ScalpingStopExit).filter_by(**leg).first()
             if row is None:
                 row = ScalpingStopExit(**leg)
                 db_session.add(row)
+            row.stop = stop
             row.sent = sent
             db_session.commit()
         return True
@@ -385,16 +435,22 @@ def save_stop_exit(symbol: str, exchange: str, product: str, mode: str, sent: st
 
 
 def get_stop_exits(mode: str) -> list[dict]:
-    """Return every recorded exit of a trading mode, as leg columns plus ``sent``.
+    """Return the recorded exits of a trading mode's stops, as leg columns plus ``sent``.
+
+    A record of a stop that was removed or replaced since is left out.
 
     Raises:
         sqlalchemy.exc.SQLAlchemyError: They could not be read, which is not
             the same as none.
     """
     try:
-        if not inspect(db_session.connection()).has_table(ScalpingStopExit.__tablename__):
+        if not _has_stop_exits():
             return []
         rows = db_session.query(ScalpingStopExit).filter_by(mode=mode).all()
+        stops = {
+            (stop.symbol, stop.exchange, stop.product): _stop_identity(stop)
+            for stop in db_session.query(ScalpingSLState).filter_by(mode=mode)
+        }
         return [
             {
                 "symbol": row.symbol,
@@ -404,6 +460,7 @@ def get_stop_exits(mode: str) -> list[dict]:
                 "sent": row.sent,
             }
             for row in rows
+            if stops.get((row.symbol, row.exchange, row.product)) == row.stop
         ]
     except Exception:
         db_session.rollback()

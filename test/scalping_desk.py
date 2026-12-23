@@ -34,6 +34,7 @@ import blueprints.scalping as scalping
 import extensions
 import services.scalping_risk_monitor_service as monitor_module
 from database import scalping_db
+from events.scalping_events import StopExitEvent
 from services import place_order_service, positionbook_service, split_order_service
 from services.scalping_risk_monitor_service import ScalpingRiskMonitor
 from test.test_position_read_failure import SPECS, TOKEN
@@ -319,6 +320,8 @@ class Desk:
         self.broker = broker
         self.exchange = Exchange(clock, broker, 0, [])
         self.notices: list[tuple[str, str]] = []
+        self.shown: list[dict] = []
+        self.alerts: list[StopExitEvent] = []
         self._monkeypatch = monkeypatch
         self._app = Flask(__name__)
         self._killed: list = []
@@ -339,11 +342,20 @@ class Desk:
             ("_mode", lambda: "live"),
             ("_resolve_auth", lambda: ("key", None, None)),
             ("_resolve_api_key", lambda: None),
+            ("_username", lambda: "trader"),
         ):
             self._monkeypatch.setattr(self.monitor, name, value)
         self._monkeypatch.setattr(monitor_module, "scalping_risk_monitor", self.monitor)
-        self.clock.at(0, self.monitor.sync)
+        self._monkeypatch.setattr(extensions, "connect_listeners", [])
+        self.clock.at(0, self.monitor.start)
         self.clock.run(0)
+
+    def open_browser(self) -> list[dict]:
+        """What a browser is shown when it connects."""
+        before = len(self.shown)
+        for listener in extensions.connect_listeners:
+            listener("browser")
+        return self.shown[before:]
 
     def open(self, quantity: int, script: list[str]) -> Exchange:
         """Hold ``quantity`` with a stop on it."""
@@ -365,9 +377,10 @@ class Desk:
         self.clock.run(seconds)
         return answers[0]
 
-    def set_stop(self) -> None:
+    def set_stop(self, distance: float = 5.0) -> None:
+        """Save a stop ``distance`` away from the price the position was opened at."""
         is_long = self.exchange.opened > 0
-        price = 95.0 if is_long else 105.0
+        price = 100.0 - distance if is_long else 100.0 + distance
         body, _code = self.press(
             scalping.upsert_sl,
             {
@@ -382,6 +395,12 @@ class Desk:
         )
         assert body["status"] == "success", body
 
+    def remove_stop(self) -> None:
+        self.press(scalping.delete_sl, dict(LEG), seconds=0)
+
+    def arm_again(self) -> tuple:
+        return self.press(scalping.arm_sl_again, dict(LEG), seconds=0)
+
     def close_row(self, quantity: int) -> tuple:
         action = "SELL" if self.exchange.opened > 0 else "BUY"
         return self.press(scalping.close_leg, {**LEG, "action": action, "quantity": quantity})
@@ -391,12 +410,14 @@ class Desk:
         return self.press(scalping.close_all)
 
     # ------------------------------------------------------------- what happens
+    def tick(self, price: float = 90.0) -> None:
+        self.monitor._on_tick({**LEG, "type": "market_data", "data": {"ltp": price}})
+
     def breach(self, seconds: int) -> None:
         """The price stays beyond the stop for ``seconds``, a tick every second."""
         price = 90.0 if self.exchange.opened > 0 else 110.0
-        tick = {**LEG, "type": "market_data", "data": {"ltp": price}}
         for second in range(seconds):
-            self.clock.at(second, lambda: self.monitor._on_tick(tick))
+            self.clock.at(second, lambda: self.tick(price))
         self.clock.run(seconds)
 
     def stop_row(self) -> dict | None:
@@ -413,7 +434,7 @@ class Desk:
 
 
 def use_database(monkeypatch: pytest.MonkeyPatch, engine: Engine) -> Any:
-    session = scoped_session(sessionmaker(bind=engine))
+    session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
     monkeypatch.setattr(scalping_db, "db_session", session)
     monkeypatch.setattr(scalping_db, "engine", engine)
     return session
@@ -475,11 +496,14 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
         )
         use_network(monkeypatch, lambda request: desk.exchange.answer(request))
 
-        def emit(event: str, data: dict) -> None:
+        def emit(event: str, data: dict, **to: str) -> None:
             if event == "order_notification":
-                desk.notices.append((data["status"], data["message"]))
+                desk.shown.append(data)
+                if not to:
+                    desk.notices.append((data["status"], data["message"]))
 
         monkeypatch.setattr(extensions.socketio, "emit", emit)
+        monkeypatch.setattr(monitor_module, "bus", SimpleNamespace(publish=desk.alerts.append))
         return desk
 
     yield make

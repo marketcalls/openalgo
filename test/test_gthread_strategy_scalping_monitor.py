@@ -88,7 +88,7 @@ def monitor(monkeypatch):
     mon = ScalpingRiskMonitor()
     monkeypatch.setattr(mon, "_states", {})
     monkeypatch.setattr(mon, "_subscribed", set())
-    monkeypatch.setattr(mon, "_exit_inflight", set())
+    monkeypatch.setattr(mon, "_exit_inflight", {})
     monkeypatch.setattr(mon, "_last_exit_attempt", {})
     monkeypatch.setattr(mon, "_last_persist", {})
     monkeypatch.setattr(mon, "_last_emit", {})
@@ -179,7 +179,7 @@ def test_a_breach_starts_one_exit_however_many_ticks_arrive(monitor, monkeypatch
         started.append(key)
         release.wait(2)
         with monitor._lock:
-            monitor._exit_inflight.discard(key)
+            monitor._exit_inflight.pop(key, None)
 
     monkeypatch.setattr(monitor, "_exit_worker", exit_worker)
     monitor._states[KEY] = _long(trailing_enabled=False)

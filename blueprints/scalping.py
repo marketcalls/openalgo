@@ -974,8 +974,6 @@ def get_sl_states():
 @check_session_validity
 def upsert_sl():
     """Create or update the stop-loss config for a (symbol, exchange, product) leg."""
-    from database.scalping_db import upsert_sl_state
-
     data = request.get_json(silent=True) or {}
     symbol = (data.get("symbol") or "").strip()
     exchange = (data.get("exchange") or "").strip().upper()
@@ -1024,11 +1022,7 @@ def upsert_sl():
 
     from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-    monitor = get_scalping_risk_monitor()
-    with monitor.exit_writes:
-        result = upsert_sl_state(cleaned, set_by_trader=True)
-        if result is not None:
-            monitor.forget_exit(symbol, exchange, product, cleaned["mode"], result)
+    result = get_scalping_risk_monitor().save_stop(cleaned)
     if result is None:
         return jsonify({"status": "error", "message": "Failed to save SL state"}), 500
     _notify_risk_monitor()
@@ -1039,8 +1033,6 @@ def upsert_sl():
 @check_session_validity
 def delete_sl():
     """Remove the stop-loss state for a leg (position closed or SL cleared)."""
-    from database.scalping_db import delete_sl_state
-
     data = request.get_json(silent=True) or {}
     symbol = (data.get("symbol") or "").strip()
     exchange = (data.get("exchange") or "").strip().upper()
@@ -1049,13 +1041,33 @@ def delete_sl():
     if not symbol or exchange not in VALID_LEG_EXCHANGES or product not in VALID_PRODUCTS:
         return jsonify({"status": "error", "message": "Invalid symbol/exchange/product"}), 400
 
+    from services.scalping_exit import Leg
     from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-    mode = _current_mode()
-    monitor = get_scalping_risk_monitor()
-    with monitor.exit_writes:
-        deleted = delete_sl_state(symbol, exchange, product, mode=mode)
-        if deleted:
-            monitor.forget_exit(symbol, exchange, product, mode, None)
+    leg = Leg(symbol, exchange, product)
+    deleted = get_scalping_risk_monitor().remove_stop(leg, _current_mode())
     _notify_risk_monitor()
     return jsonify({"status": "success", "deleted": deleted})
+
+
+@scalping_bp.route("/scalping/api/sl/arm_again", methods=["POST"])
+@check_session_validity
+def arm_sl_again():
+    """Let a stop that waits for the trader fire again, once they have checked the order book.
+
+    Unlike saving the stop, it can only do that: a second press does not arm a
+    stop whose exit has gone out since the first.
+    """
+    from services.scalping_exit import Leg
+    from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+
+    data = request.get_json(silent=True) or {}
+    leg = Leg(
+        str(data.get("symbol") or "").strip(),
+        str(data.get("exchange") or "").strip().upper(),
+        str(data.get("product") or "").strip().upper(),
+    )
+    if not get_scalping_risk_monitor().arm_again(leg, _current_mode()):
+        message = f"{leg.symbol}: this stop is not waiting for you, so nothing was changed."
+        return jsonify({"status": "error", "message": message}), 409
+    return jsonify({"status": "success", "message": f"{leg.symbol}: the stop is armed again."})

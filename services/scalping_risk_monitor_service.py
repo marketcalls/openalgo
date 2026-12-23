@@ -18,8 +18,9 @@ On breach the monitor fires a freeze-safe, whole-lot risk-reducing exit
 clears the SL only when the broker accepted every order of it, or a successful
 read shows the position flat. Otherwise the SL stays with a record of what was
 sent (services.scalping_exit.StopExit): a refused part is tried again while the
-price is beyond the stop, and a part whose outcome is unknown never is. Any
-stop the trader saves forgets that record.
+price is beyond the stop, and a part whose outcome is unknown never is. A stop
+the trader saves forgets that record and fires in full, unless an exit of the
+same position is under way: then it takes the new level and nothing else.
 
 FD / thread hygiene:
   * One shared WebSocket connection via the websocket_client singleton (subscribe
@@ -53,17 +54,22 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from enum import Enum, auto
 from functools import partial
 
+from events.scalping_events import StopExitEvent
 from services.scalping_exit import (
+    CLOSE_THE_REST,
     Auth,
     ExitAnswer,
     Leg,
     StopExit,
+    describe,
     read_open_quantity,
     send_exit,
 )
 from utils import real_threading as _real_threading
+from utils.event_bus import bus
 from utils.logging import get_logger
 from utils.order_outcome import Outcome
 
@@ -72,10 +78,11 @@ logger = get_logger(__name__)
 MIN_TRAIL_PROFIT = 1.0  # don't trail until >= 1 in profit (matches the UI engine)
 PERSIST_THROTTLE_SEC = 1.5  # rate-limit trailing-SL writes (latest value, bounds restart staleness)
 EMIT_THROTTLE_SEC = 1.0  # debounce browser SL-update pushes
-EXIT_RETRY_COOLDOWN_SEC = 3.0  # wait before an exit is tried again, doubled per refusal
+EXIT_RETRY_COOLDOWN_SEC = 3.0  # wait after an exit before the leg's next, doubled per refusal
 EXIT_RETRY_LONGEST_SEC = 60.0  # up to this
 EXIT_QUIET_SEC = 120.0  # after this long without a try, the waits start small again
 TELL_AFTER_SEC = 90.0  # how long an exit may keep failing before the trader is told
+REMIND_AFTER_SEC = (300.0, 600.0)  # waits before an exit that needs the trader is told again
 FILL_WAIT_SEC = 3.0  # time an order gets to show in the position
 EXIT_WRITES_WAIT_SEC = 0.5  # longest an exit waits for exit_writes before it goes out anyway
 SUBSCRIBE_MODE = "LTP"
@@ -163,6 +170,18 @@ def evaluate_trail(state: dict, ltp: float) -> dict:
     }
 
 
+def _not_closed(unfinished: StopExit) -> str:
+    return f"The stop has not closed it. {unfinished.message}"
+
+
+class _StopNow(Enum):
+    """What the trader did with a stop while its position was being closed."""
+
+    UNCHANGED = auto()
+    SAVED = auto()
+    REMOVED = auto()
+
+
 @dataclass
 class _ExitRun:
     """One attempt to close the position of a stop.
@@ -172,13 +191,17 @@ class _ExitRun:
         leg: The position it protects.
         mode: The trading mode, ``live`` or ``analyze``.
         revision: The stop's revision when this attempt started. A newer one
-            means the trader changed the stop, and this attempt is void.
+            means the stop is another one now, and this attempt is void.
+        stop_now: What became of the stop while this attempt was under way. A
+            stop saved meanwhile is for the same position, so it belongs to
+            this attempt.
     """
 
     key: str
     leg: Leg
     mode: str
     revision: int
+    stop_now: _StopNow = _StopNow.UNCHANGED
 
     @property
     def exit_key(self) -> tuple[str, str]:
@@ -209,13 +232,15 @@ class ScalpingRiskMonitor:
         self._subscribed: set[str] = set()  # symkey currently subscribed on the feed
         self._ws = None
         self._callbacks_registered = False
-        self._exit_inflight: set[str] = set()
+        self._exit_inflight: dict[str, _ExitRun] = {}
         self._last_exit_attempt: dict[str, float] = {}
-        # Keyed by (slkey, mode): exits that are not finished, and how often the
-        # trader changed the stop. A database that cannot be written does not
-        # hold them up, so this is the truth while the process lives.
+        # Keyed by (slkey, mode): exits that are not finished, how often the stop
+        # became another one, and the revision the trader is being reminded of. A
+        # database that cannot be written does not hold them up, so this is the
+        # truth while the process lives.
         self._exits: dict[tuple[str, str], StopExit] = {}
         self._revisions: dict[tuple[str, str], int] = {}
+        self._reminding: dict[tuple[str, str], int] = {}
         self._modes_with_exits_loaded: set[str] = set()
         self.exit_writes = threading.Lock()
         self._last_persist: dict[str, float] = {}
@@ -240,6 +265,10 @@ class ScalpingRiskMonitor:
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
         """Initial reconcile at boot (non-blocking). Idles when nothing is set."""
+        from extensions import connect_listeners
+
+        if self.show_unfinished not in connect_listeners:
+            connect_listeners.append(self.show_unfinished)
         self.request_sync()
 
     def request_sync(self) -> None:
@@ -554,7 +583,7 @@ class ScalpingRiskMonitor:
             if unfinished is not None and last is not None and now - last > EXIT_QUIET_SEC:
                 self._exits[run.exit_key] = replace(unfinished, failures=0)
             self._last_exit_attempt[key] = now
-            self._exit_inflight.add(key)
+            self._exit_inflight[key] = run
             snapshot = dict(state)
         worker = threading.Thread(
             target=self._exit_worker,
@@ -609,7 +638,7 @@ class ScalpingRiskMonitor:
                 )
                 self._note_failure(run, "The position could not be read, so nothing was sent.")
             elif net_qty == 0:
-                self._finish(run, "The position is closed.")
+                self._finish(run, "The position is closed.", spare_new_stop=True)
                 logger.info("Scalping SL for %s already flat, cleared", symbol)
             else:
                 look_later = self._close(run, net_qty, auth, reason or "sl", ltp)
@@ -617,15 +646,13 @@ class ScalpingRiskMonitor:
             logger.exception("Scalping auto-exit error for %s: %s", symbol, e)
         finally:
             with self._lock:
-                self._exit_inflight.discard(key)
-                unfinished = self._exits.get(run.exit_key)
-                if unfinished is not None and not self._is_void(run):
-                    self._exits[run.exit_key] = unfinished.interrupted()
-                    self._last_exit_attempt[key] = time.monotonic()
+                self._end_run(run)
             self._remove_sessions()
+        self._tell(run)
         if look_later is not None:
             look_later()
-        self._tell(run)
+            self._tell(run)
+        self._remind(run)
 
     def _close(
         self, run: _ExitRun, net_qty: int, auth: Auth, reason: str, ltp: float
@@ -647,14 +674,19 @@ class ScalpingRiskMonitor:
         if quantity == 0:
             return None
 
-        started = before
+        started: StopExit | None = before
 
         def starting(sizes) -> bool:
             nonlocal started
             started = before.start(sizes)
-            return self._keep(run, started)
+            if not self._keep(run, started):
+                started = None
+            return started is not None
 
         answer = send_exit(run.leg, action, quantity, auth, starting)
+        if started is None:
+            logger.info("Scalping auto-exit for %s called off, its stop is gone", symbol)
+            return None
         if answer.queued:
             self._finish(run, "The exit waits for your approval.")
             logger.info("Scalping auto-exit for %s waits for approval", symbol)
@@ -667,13 +699,26 @@ class ScalpingRiskMonitor:
             )
             return partial(self._look_for_added, run, after) if before.gone else None
         logger.error("Scalping auto-exit for %s not finished: %s", symbol, after.message)
-        if self._keep(run, after):
-            self._emit_update(run.key, None, symbol=symbol, exchange=exchange, product=product)
+        if not self._keep(run, after):
+            self._tell_without_stop(run, after)
+            return None
+        self._emit_update(run.key, None, symbol=symbol, exchange=exchange, product=product)
         return partial(self._look_again, run) if len(after.unknown) > len(before.unknown) else None
 
     def _look_again(self, run: _ExitRun) -> None:
         """See whether an order without a clear answer closed the position after all."""
-        net_qty = self._read_after_exit(run)
+        time.sleep(FILL_WAIT_SEC)
+        self._shows_open(run)
+
+    def _shows_open(self, run: _ExitRun) -> bool:
+        """Whether a read shows the position of an unfinished exit still open.
+
+        One that shows it closed ends the exit, and its stop goes with it.
+        """
+        with self._lock:
+            if self._is_void(run):
+                return False
+        net_qty = self._read_position(run)
         with self._lock:
             unfinished = self._exits.get(run.exit_key)
             if (
@@ -682,34 +727,39 @@ class ScalpingRiskMonitor:
                 or self._is_void(run)
                 or run.key in self._exit_inflight
             ):
-                return
-            if net_qty and (net_qty > 0) == (unfinished.action == "SELL"):
+                return False
+            is_open = net_qty != 0 and unfinished.action in ("", "SELL" if net_qty > 0 else "BUY")
+            if is_open:
                 self._exits[run.exit_key] = unfinished.seeing(abs(net_qty))
         if net_qty == 0:
             self._finish(run, "The position is closed.")
+        return is_open
 
     def _look_for_added(self, run: _ExitRun, done: StopExit) -> None:
         """Tell the trader when something is open after an exit that took several tries.
 
         The exit closed what was open when it began, and its stop is gone.
         """
-        net_qty = self._read_after_exit(run)
+        time.sleep(FILL_WAIT_SEC)
+        net_qty = self._read_position(run)
         with self._lock:
             has_new_stop = run.key in self._states
         if not net_qty or has_new_stop or (net_qty > 0) != (done.action == "SELL"):
             return
         self._notify(
-            run.leg.symbol,
-            "error",
-            f"The stop sent orders for the {done.covered} it covered, and {abs(net_qty)} still "
-            "shows as open. If you added to the position after the stop fired, that part has "
-            "no stop.",
+            run,
+            "warning",
+            f"The stop sent orders for the {done.covered} it covered. The position book still "
+            f"shows {abs(net_qty)} open; it may be late. If you added to the position after the "
+            "stop fired, that part has no stop.",
         )
 
-    def _read_after_exit(self, run: _ExitRun) -> int | None:
-        """The leg's signed open quantity once its orders had time to fill, None if unknown."""
-        time.sleep(FILL_WAIT_SEC)
+    def _read_position(self, run: _ExitRun) -> int | None:
+        """The leg's signed open quantity some time after its exit, None if unknown."""
         try:
+            mode = self._mode()
+            if run.mode and mode is not None and mode != run.mode:
+                return None
             auth = self._resolve_auth()
             return self._live_net_qty(run, auth) if auth else None
         except Exception:
@@ -722,13 +772,14 @@ class ScalpingRiskMonitor:
 
     def _end_reversed(self, run: _ExitRun) -> None:
         """End an exit whose position the trader has turned to the other side."""
-        if self._finish(run, None):
+        if self._finish(run, None, spare_new_stop=True):
             self._notify(
-                run.leg.symbol,
+                run,
                 "error",
                 "The position is now on the other side, so the stop sent nothing more and was "
                 "removed. What is open now has no stop. Check the order book for orders that "
                 "are still open.",
+                urgent=True,
             )
 
     # ---------------------------------------------------------- unfinished exits
@@ -739,11 +790,27 @@ class ScalpingRiskMonitor:
             return _ExitRun(key, leg, mode, self._revisions.get((key, mode), 0))
 
     def _is_void(self, run: _ExitRun) -> bool:
-        """Whether the trader changed the stop since ``run`` started. Takes the lock held."""
+        """Whether the stop became another one since ``run`` started. Takes the lock held."""
         return self._revisions.get(run.exit_key, 0) != run.revision
 
+    def _end_run(self, run: _ExitRun) -> None:
+        """Let the leg's next exit start, after a wait. Takes the lock held.
+
+        The wait gives the position book time to show the orders of this one,
+        whichever stop fires next.
+        """
+        if self._exit_inflight.get(run.key) is run:
+            del self._exit_inflight[run.key]
+            self._last_exit_attempt[run.key] = time.monotonic()
+        if self._is_void(run):
+            return
+        if run.stop_now is _StopNow.REMOVED:
+            self._void_runs(run.exit_key)
+        elif run.exit_key in self._exits:
+            self._exits[run.exit_key] = self._exits[run.exit_key].interrupted()
+
     def _keep(self, run: _ExitRun, unfinished: StopExit) -> bool:
-        """Remember what ``run`` has sent. Returns False when the run is void.
+        """Remember what ``run`` has sent. Returns False when its stop is gone.
 
         A record that cannot be saved is kept in memory only: a busy or
         read-only database must not keep a position from being closed.
@@ -753,8 +820,11 @@ class ScalpingRiskMonitor:
         can_save = self.exit_writes.acquire(timeout=EXIT_WRITES_WAIT_SEC)
         try:
             with self._lock:
-                if self._is_void(run):
+                if self._is_void(run) or run.stop_now is _StopNow.REMOVED:
                     return False
+                now = self._exits.get(run.exit_key)
+                if now is not None and now.close_message:
+                    unfinished = replace(unfinished, refused=(), close_message=now.close_message)
                 self._exits[run.exit_key] = unfinished
             if can_save:
                 try:
@@ -781,35 +851,115 @@ class ScalpingRiskMonitor:
         doublings = min(max(unfinished.failures - 1, 0), 10)
         return min(EXIT_RETRY_COOLDOWN_SEC * 2**doublings, EXIT_RETRY_LONGEST_SEC)
 
-    def _finish(self, run: _ExitRun, outcome: str | None) -> bool:
-        """Remove a stop that has done its work, unless the trader changed it meanwhile.
+    def _finish(self, run: _ExitRun, outcome: str | None, spare_new_stop: bool = False) -> bool:
+        """Remove a stop that has done its work, unless it is another one now.
 
         Args:
             run: The attempt that did it.
-            outcome: What a trader hears who was told that the stop had not closed it.
+            outcome: What the trader hears who was told that the stop had not
+                closed it, or who changed the stop while it was closing it.
+            spare_new_stop: Keep a stop saved during ``run``, and let it start
+                afresh: the position it is for is not the one ``run`` was closing.
 
         Returns:
             Whether the stop was removed.
         """
         with self._lock:
             unfinished = self._exits.get(run.exit_key)
-        removed = self._clear_state(run.key, *run.leg, run.mode or None, run=run)
-        if removed and outcome and unfinished is not None and unfinished.told:
-            self._notify(run.leg.symbol, "success", outcome)
-        return removed
+        if spare_new_stop and self._leave_new_stop(run):
+            return False
+        if not self._clear_state(run.key, *run.leg, run.mode or None, run=run):
+            return False
+        was_told = unfinished is not None and bool(unfinished.told)
+        if outcome and run.stop_now is not _StopNow.UNCHANGED:
+            did = (
+                "removed it"
+                if run.stop_now is _StopNow.REMOVED
+                else "changed it, so the new level went with it"
+            )
+            self._notify(
+                run,
+                "warning",
+                f"The stop had already fired when you {did}. {outcome}",
+                urgent=was_told,
+            )
+        elif outcome and was_told:
+            self._notify(run, "success", outcome, urgent=True)
+        return True
 
-    def _tell(self, run: _ExitRun) -> None:
+    def _leave_new_stop(self, run: _ExitRun) -> bool:
+        """Forget what ``run`` sent if the trader saved a stop during it."""
+        from database.scalping_db import forget_stop_exit
+
+        with self.exit_writes:
+            with self._lock:
+                if self._is_void(run) or run.stop_now is not _StopNow.SAVED:
+                    return False
+                self._end_run(run)
+                self._void_runs(run.exit_key)
+            forget_stop_exit(*run.leg, run.mode)
+        return True
+
+    def _tell(self, run: _ExitRun, again: bool = False) -> None:
         """Tell the trader once where an unfinished exit stands, and again when that changes."""
         with self._lock:
             unfinished = self._exits.get(run.exit_key)
-            if unfinished is None or unfinished.sending or self._is_void(run):
+            if unfinished is None or self._is_void(run):
                 return
-            news = unfinished.news
             failing_for = time.monotonic() - unfinished.failing_since
-            if news == unfinished.told or (news == "retrying" and failing_for < TELL_AFTER_SEC):
+            can_wait = unfinished.state == "retrying" and not unfinished.added
+            if not again and (
+                unfinished.sending
+                or unfinished.news == unfinished.told
+                or (can_wait and failing_for < TELL_AFTER_SEC)
+            ):
                 return
-            self._exits[run.exit_key] = replace(unfinished, told=news)
-        self._notify(run.leg.symbol, "error", f"The stop has not closed it. {unfinished.message}")
+            self._exits[run.exit_key] = replace(unfinished, told=unfinished.news)
+        self._notify(run, "error", _not_closed(unfinished), urgent=True)
+
+    def _tell_without_stop(self, run: _ExitRun, after: StopExit) -> None:
+        """Tell the trader what an exit has sent whose stop went away during it."""
+        if run.stop_now is _StopNow.REMOVED and after.gone:
+            said = (
+                "The stop had already fired when you removed it. "
+                f"{describe(after.gone + after.refused)} It sends nothing more."
+            )
+        elif run.stop_now is not _StopNow.REMOVED and after.unknown:
+            said = (
+                "The stop was sending an order when you closed the position. "
+                f"{describe(after.unknown)}"
+            )
+        else:
+            return
+        self._notify(run, "error", f"{said} Check the order book.", urgent=True)
+
+    def _remind(self, run: _ExitRun) -> None:
+        """Tell the trader again, twice, while an order without a clear answer still shows open.
+
+        It takes a quarter of an hour, so call it at the end of a thread.
+        """
+        with self._lock:
+            unfinished = self._exits.get(run.exit_key)
+            if (
+                unfinished is None
+                or not (unfinished.unknown or unfinished.close_message)
+                or self._is_void(run)
+                or self._reminding.get(run.exit_key) == run.revision
+            ):
+                return
+            self._reminding[run.exit_key] = run.revision
+        for wait in REMIND_AFTER_SEC:
+            time.sleep(wait)
+            if self._shows_open(run):
+                self._tell(run, again=True)
+        with self._lock:
+            if self._reminding.get(run.exit_key) == run.revision:
+                del self._reminding[run.exit_key]
+
+    def _start_reminding(self, run: _ExitRun) -> None:
+        threading.Thread(
+            target=self._remind, args=(run,), name="scalping-remind", daemon=True
+        ).start()
 
     def _load_exits(self, mode: str | None) -> None:
         """Read the exits an earlier run of OpenAlgo did not finish, once per trading mode.
@@ -836,7 +986,8 @@ class ScalpingRiskMonitor:
             self._modes_with_exits_loaded.add(mode)
         for run, unfinished in loaded:
             logger.warning("Unfinished stop exit for %s: %s", run.leg.symbol, unfinished.message)
-            self._tell(run)
+            self._tell(run, again=bool(unfinished.unknown or unfinished.close_message))
+            self._start_reminding(run)
 
     def unfinished_exits(self, mode: str) -> dict[tuple[str, str, str], StopExit]:
         """The exits of a trading mode that need the trader or are tried again, by leg."""
@@ -847,25 +998,73 @@ class ScalpingRiskMonitor:
                 if (unfinished := self._exits.get((key, mode))) is not None and unfinished.state
             }
 
-    def forget_exit(
-        self, symbol: str, exchange: str, product: str, mode: str, stop: dict | None
-    ) -> None:
-        """Forget what an earlier exit sent, because the trader set or removed the stop.
+    def save_stop(self, stop: dict) -> dict | None:
+        """Save a stop the trader set. Returns it as stored, None when it could not be.
 
-        Args:
-            symbol, exchange, product, mode: The leg.
-            stop: The stop now saved for it, or None when it was removed.
-
-        Call it with ``exit_writes`` held, after the change is saved.
+        Nothing an earlier exit left behind holds it back. While an exit is
+        under way it is still for the position that exit is closing: that takes
+        the new level, and nothing is armed again.
         """
-        key = _slkey(symbol, exchange, product)
+        from database.scalping_db import upsert_sl_state
+
+        leg = Leg(stop["symbol"], stop["exchange"], stop["product"])
+        with self.exit_writes:
+            run = self._under_way(leg, stop["mode"])
+            saved = upsert_sl_state(stop, set_by_trader=True, exit_under_way=run is not None)
+            if saved is not None:
+                self._replace_stop(leg, stop["mode"], run, saved)
+        return saved
+
+    def remove_stop(self, leg: Leg, mode: str) -> bool:
+        """Remove a stop for the trader. Returns whether there was one."""
+        from database.scalping_db import delete_sl_state
+
+        with self.exit_writes:
+            run = self._under_way(leg, mode)
+            deleted = delete_sl_state(*leg, mode=mode)
+            if deleted:
+                self._replace_stop(leg, mode, run, None)
+        return deleted
+
+    def arm_again(self, leg: Leg, mode: str) -> bool:
+        """Let a stop that waits for the trader fire again. Returns False when it does not wait."""
+        from database.scalping_db import forget_stop_exit
+
+        key = _slkey(*leg)
+        with self.exit_writes:
+            with self._lock:
+                unfinished = self._exits.get((key, mode))
+                if (
+                    unfinished is None
+                    or not unfinished.stopped
+                    or key not in self._states
+                    or key in self._exit_inflight
+                ):
+                    return False
+                self._void_runs((key, mode))
+            forget_stop_exit(*leg, mode)
+        self._emit_update(key, None, **leg._asdict())
+        return True
+
+    def _under_way(self, leg: Leg, mode: str) -> _ExitRun | None:
+        """The attempt that is closing the position of this stop now, if there is one."""
         with self._lock:
-            self._void_runs((key, mode))
-            self._last_exit_attempt.pop(key, None)
+            run = self._exit_inflight.get(_slkey(*leg))
+            return run if run and run.mode == mode and not self._is_void(run) else None
+
+    def _replace_stop(self, leg: Leg, mode: str, run: _ExitRun | None, stop: dict | None) -> None:
+        """Watch ``stop`` from now on, or nothing, in place of the leg's stop until now."""
+        key = _slkey(*leg)
+        is_on = stop is not None and bool(stop.get("is_active"))
+        with self._lock:
+            if run is None:
+                self._void_runs((key, mode))
+            else:
+                run.stop_now = _StopNow.SAVED if is_on else _StopNow.REMOVED
             watched = self._states.get(key)
             if watched is None or watched.get("mode") != mode:
                 return
-            if stop is not None and stop.get("is_active"):
+            if is_on:
                 self._states[key] = dict(stop)
             else:
                 del self._states[key]
@@ -880,41 +1079,103 @@ class ScalpingRiskMonitor:
         """Run the trader's own Close of a leg in place of its unfinished stop exit.
 
         The exit sends nothing while ``send`` runs. When every order was
-        accepted the stop goes with it. When something may be at the broker
-        the stop sends nothing more, because that could close it twice.
+        accepted the stop goes with it. A part that was refused is closed by
+        the stop later. When something may be at the broker the stop sends
+        nothing more, because that could close it twice.
         """
         key = _slkey(*leg)
         run = self._new_run(key, {**leg._asdict(), "mode": mode})
         with self._lock:
-            unfinished = self._exits.get(run.exit_key)
-            takes_over = unfinished is not None and key not in self._exit_inflight
+            takes_over = run.exit_key in self._exits and key not in self._exit_inflight
             if takes_over:
-                self._exit_inflight.add(key)
+                self._exit_inflight[key] = run
         try:
             answer = send()
-            if unfinished is None:
-                return answer
-            if answer.complete:
-                self._finish(run, "Every order to close the position has gone out.")
-            elif not answer.all_refused:
-                _ok, body, _code = answer.for_trader(leg.symbol)
-                self._keep(run, replace(unfinished, refused=(), close_message=body["message"]))
-                self._emit_update(key, None, **leg._asdict())
-            return answer
+            self._settle_close(run, answer, alone=takes_over)
+            return self._with_advice(run, answer)
         finally:
             if takes_over:
                 with self._lock:
-                    self._exit_inflight.discard(key)
+                    self._end_run(run)
 
-    def _notify(self, symbol: str, status: str, message: str) -> None:
+    def _settle_close(self, run: _ExitRun, answer: ExitAnswer, alone: bool) -> None:
+        """Bring the leg's unfinished exit up to date with the trader's own Close.
+
+        Unless the Close was ``alone``, the exit was sending orders beside it.
+        """
+        with self._lock:
+            unfinished = self._exits.get(run.exit_key)
+        if unfinished is None or self._is_void(run) or answer.all_refused:
+            return
+        if answer.complete:
+            self._finish(run, "Every order to close the position has gone out.")
+            return
+        if answer.of(Outcome.UNKNOWN) or not alone:
+            said = f"Your Close did not finish. {describe(answer.orders)}"
+            closed = replace(unfinished, refused=(), close_message=said)
+            self._keep(run, replace(closed, told=closed.news))
+            self._start_reminding(run)
+        else:
+            self._keep(run, unfinished.settle(answer.orders, time.monotonic()))
+        self._emit_update(run.key, None, **run.leg._asdict())
+
+    def _with_advice(self, run: _ExitRun, answer: ExitAnswer) -> ExitAnswer:
+        """The answer to a Close that was partly refused, with how much is still open."""
+        refused = sum(order.quantity for order in answer.of(Outcome.REFUSED))
+        if not refused or answer.of(Outcome.UNKNOWN):
+            return answer
+        with self._lock:
+            has_stop = run.key in self._states
+        rest = "and the stop stays on for it." if has_stop else f"without a stop. {CLOSE_THE_REST}"
+        return replace(answer, advice=f"{refused} is still open, {rest}")
+
+    # ------------------------------------------------------------------ telling the trader
+    def _notify(self, run: _ExitRun, status: str, message: str, urgent: bool = False) -> None:
+        """Say something in the browser. ``urgent`` goes to the alert channels too, and an
+        urgent error stays in the browser until the trader closes it."""
+        self._show(
+            run, {"status": status, "message": message, "stays": urgent and status == "error"}
+        )
+        if not urgent:
+            return
+        try:
+            bus.publish(
+                StopExitEvent(
+                    **run.leg._asdict(),
+                    username=self._username(),
+                    mode=run.mode,
+                    text=message,
+                    needs_trader=status == "error",
+                )
+            )
+        except Exception:
+            logger.exception("The alert channels were not told about %s", run.leg.symbol)
+
+    def _show(self, run: _ExitRun, notice: dict, **to: str) -> None:
+        """Show a notice about a stop in the browser, in place of the one before it."""
         try:
             from extensions import socketio
 
             socketio.emit(
-                "order_notification", {"symbol": symbol, "status": status, "message": message}
+                "order_notification",
+                {"symbol": run.leg.symbol, "id": f"stop-exit:{run.key}", **notice},
+                **to,
             )
         except Exception as e:
             logger.debug("Stop exit notice emit failed: %s", e)
+
+    def show_unfinished(self, sid: str) -> None:
+        """Show a browser that connects which stops wait for the trader."""
+        with self._lock:
+            waiting = [
+                (self._new_run(key, state), unfinished)
+                for key, state in self._states.items()
+                if (unfinished := self._exits.get((key, state.get("mode") or ""))) is not None
+                and (unfinished.unknown or unfinished.close_message)
+            ]
+        for run, unfinished in waiting:
+            notice = {"status": "error", "message": _not_closed(unfinished)}
+            self._show(run, {**notice, "stays": True, "seen_before": True}, to=sid)
 
     def _void_runs(self, exit_key: tuple[str, str]) -> None:
         """Forget what a stop's exits sent, and keep one under way from recording more.
@@ -952,9 +1213,10 @@ class ScalpingRiskMonitor:
                 self._remove_session("database.scalping_db")
             with self._lock:
                 self._states.pop(key, None)
+                if run is not None:
+                    self._end_run(run)
                 self._void_runs((key, mode or ""))
                 self._last_persist.pop(key, None)
-                self._last_exit_attempt.pop(key, None)
                 self._last_emit.pop(key, None)
                 self._mark_cleared(key)
         with self._lock:
@@ -974,7 +1236,9 @@ class ScalpingRiskMonitor:
                 )
             if wanted_again:
                 self._subscribe({symkey})
-        self._emit_update(key, None, cleared=True, symbol=symbol, exchange=exchange, product=product)
+        self._emit_update(
+            key, None, cleared=True, symbol=symbol, exchange=exchange, product=product
+        )
         return True
 
     # ------------------------------------------------------------------ emit
@@ -1067,6 +1331,15 @@ class ScalpingRiskMonitor:
             if not api_key:
                 return None
             return api_key, None, None
+        finally:
+            self._remove_session("database.user_db")
+
+    def _username(self) -> str:
+        from database.user_db import find_user_by_username
+
+        try:
+            user = find_user_by_username()
+            return user.username if user else ""
         finally:
             self._remove_session("database.user_db")
 

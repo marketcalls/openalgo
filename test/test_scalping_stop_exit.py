@@ -3,7 +3,9 @@
 Each part of an exit goes out once. A part the broker refused may go again. A
 part without a clear answer never does: the stop stays, says so, and leaves the
 rest to the trader. A stop the trader saves always fires, whatever an earlier
-exit left behind. The harness is in ``scalping_desk``.
+exit left behind. The harness is in ``scalping_desk``. What the trader does while
+an exit is on its way is in ``test_scalping_stop_changes``, and how they hear of
+one that needs them in ``test_scalping_stop_alerts``.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from scalping_desk import FREEZE, LEG, use_database
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 
 import blueprints.scalping as scalping
 from broker.flattrade.api import order_api as flattrade
@@ -205,8 +207,10 @@ def test_what_was_added_after_a_part_went_out_is_told_and_not_sold(desk) -> None
     assert sizes(exchange) == [1800, 1800, 1800]
     assert exchange.left() == 750
     assert not desk.stop_is_on()
-    assert "750 still shows as open" in desk.errors[-1]
-    assert "that part has no stop" in desk.errors[-1]
+    status, message = desk.notices[-1]
+    assert status == "warning"
+    assert "The position book still shows 750 open; it may be late." in message
+    assert "that part has no stop" in message
 
 
 def test_a_large_addition_is_told_while_the_exit_is_still_tried(desk) -> None:
@@ -239,15 +243,15 @@ def test_a_reversed_position_ends_the_exit(desk, script) -> None:
 @pytest.mark.parametrize("opened", [3600, 75], ids=["split", "one order"])
 def test_an_order_without_a_clear_answer_is_never_sent_again(desk, opened, outcome) -> None:
     exchange = desk.open(opened, [outcome] * 2)
-    exchange.position_lag = 30.0
+    exchange.position_lag = 2000.0
     orders = 2 if opened == 3600 else 1
     desk.breach(1800)
     assert len(exchange.asked) == orders
     row = desk.stop_row()
     assert row["exit_state"] == "needs_you"
     assert "may have been placed" in row["exit_message"]
-    assert "Check the order book, and close what is left yourself." in row["exit_message"]
-    assert len(desk.errors) == 1
+    assert "Check the order book, then press Close or Arm again." in row["exit_message"]
+    assert "Arm again closes the position at once" in row["exit_message"]
     assert row["exit_message"] in desk.errors[0]
 
 
@@ -256,7 +260,7 @@ def test_an_unclear_order_that_filled_takes_the_stop_with_it(desk) -> None:
     desk.breach(10)
     assert exchange.left() == 0
     assert not desk.stop_is_on()
-    assert desk.notices == []
+    assert [status for status, _message in desk.notices] == ["error", "success"]
 
 
 def test_the_refused_part_goes_again_and_the_unclear_part_does_not(desk) -> None:
@@ -335,22 +339,10 @@ def test_a_new_stop_fires_in_full_after_an_unfinished_exit(desk, left_by, second
     desk.set_stop()
     row = desk.stop_row()
     assert row["exit_state"] is None and row["exit_message"] is None
-    desk.breach(2)
+    desk.breach(5)
     assert sizes(exchange) == [1800, 1800, 1800]
     assert exchange.left() == 0
     assert not desk.stop_is_on()
-
-
-def test_a_new_stop_waits_only_for_the_answer_to_an_order_on_its_way(desk) -> None:
-    """Two exits at once could sell the position twice."""
-    exchange = desk.open(3600, ["slow", "refused"])
-    desk.breach(2)
-    exchange.new_position(5400, ["refused"])
-    desk.set_stop()
-    desk.breach(28)
-    assert len(exchange.asked) == 0
-    desk.breach(10)
-    assert exchange.left() == 0
 
 
 @pytest.mark.parametrize("left_by", UNFINISHED)
@@ -364,33 +356,57 @@ def test_a_new_stop_fires_in_full_after_a_restart(desk, left_by) -> None:
     assert sizes(exchange) == [1800]
 
 
-def test_a_stop_saved_while_its_exit_is_under_way_is_not_removed_by_it(desk) -> None:
-    exchange = desk.open(3600, ["fill", "fill"])
-    desk.monitor._on_tick({**LEG, "data": {"ltp": 90.0}})
-    desk.clock.run(0.1)
-    assert len(exchange.asked) == 1
-    desk.set_stop()
-    desk.clock.run(5)
-    assert desk.stop_is_on()
-    assert desk.stop_row()["exit_state"] is None
-
-
-def test_a_stop_saved_before_the_first_order_keeps_the_old_one_from_firing(desk) -> None:
-    exchange = desk.open(3600, [])
-    desk.monitor._on_tick({**LEG, "data": {"ltp": 90.0}})
-    desk.clock.run(0.01)
-    desk.set_stop()
-    desk.clock.run(5)
-    assert exchange.asked == []
-    assert desk.stop_is_on()
+def set_saved_time(when: str) -> None:
+    """The database's own clock has seconds only, and a test takes less."""
+    with scalping_db.engine.begin() as connection:
+        connection.execute(text("UPDATE scalping_sl_state SET updated_at = :at"), {"at": when})
 
 
 def test_trailing_the_stop_does_not_clear_the_mark(desk) -> None:
-    desk.open(75, ["lost_before"])
+    desk.open(75, [])
+    set_saved_time("2026-12-01 09:20:00")
+    desk.exchange.script = ["lost_before"]
     desk.breach(10)
-    scalping_db.upsert_sl_state({**LEG, "mode": "live", "highest_price": 101.0})
+    scalping_db.upsert_sl_state({**LEG, "mode": "live", "current_sl": 96.0, "highest_price": 101.0})
     desk.start_app()
     assert desk.stop_row()["exit_state"] == "needs_you"
+
+
+@pytest.mark.parametrize(
+    ("levels", "when"),
+    [
+        ({"entry_price": 200.0, "initial_sl": 190.0, "current_sl": 190.0}, "2026-12-01 09:20:00"),
+        ({}, "2026-12-01 11:45:00"),
+    ],
+    ids=["other levels", "the same levels, later"],
+)
+def test_a_record_is_not_for_a_stop_that_an_older_release_saved(desk, levels, when) -> None:
+    """OpenAlgo 2.0.4.4 ran in between: it saves stops and does not know of the record."""
+    desk.open(75, [])
+    set_saved_time("2026-12-01 09:20:00")
+    desk.exchange.script = ["lost_before"]
+    desk.breach(10)
+    assert len(scalping_db.get_stop_exits("live")) == 1
+    exchange = desk.exchange
+    exchange.new_position(150)
+    if levels:
+        columns = ", ".join(f"{name} = :{name}" for name in levels)
+        with scalping_db.engine.begin() as connection:
+            connection.execute(text(f"UPDATE scalping_sl_state SET {columns}"), levels)
+    set_saved_time(when)
+
+    desk.start_app()
+    assert desk.stop_row()["exit_state"] is None
+    desk.breach(5)
+    assert sizes(exchange) == [150]
+
+
+def test_a_record_whose_stop_an_older_release_removed_is_left_out(desk) -> None:
+    desk.open(75, ["lost_before"])
+    desk.breach(10)
+    with scalping_db.engine.begin() as connection:
+        connection.execute(text("DELETE FROM scalping_sl_state"))
+    assert scalping_db.get_stop_exits("live") == []
 
 
 def test_removing_the_stop_removes_what_its_exit_left(desk) -> None:
@@ -680,6 +696,28 @@ def test_a_close_without_a_clear_answer_ends_the_tries(desk, outcome) -> None:
     row = desk.stop_row()
     assert row["exit_state"] == "needs_you"
     assert "may have been placed" in row["exit_message"]
+
+
+def test_a_close_refused_in_part_leaves_the_stop_on_for_the_rest(desk) -> None:
+    exchange = desk.open(3600, ["refused", "refused"])
+    desk.breach(1)
+    exchange.script = ["fill", "refused", "refused"]
+    body, code = desk.close_row(3600)
+    assert (body["status"], code) == ("error", 502)
+    assert "1 of 2 orders to close 3600 went out, for 1800." in body["message"]
+    assert "1800 is still open, and the stop stays on for it." in body["message"]
+    assert desk.stop_row()["exit_state"] == "retrying"
+    desk.breach(30)
+    assert exchange.left() == 0
+    assert exchange.may_close() == 3600
+    assert not desk.stop_is_on()
+
+
+def test_a_close_refused_in_part_says_that_no_stop_is_left(desk) -> None:
+    desk.open(3600, ["fill", "refused"])
+    desk.remove_stop()
+    body, _code = desk.close_row(3600)
+    assert "1800 is still open, without a stop." in body["message"]
 
 
 def test_a_refused_close_leaves_the_tries_going(desk) -> None:
