@@ -139,9 +139,10 @@ describe('useOptionChainPreferences', () => {
     expect(result.current.barDataSource).toBe('volume')
     // The saved arrangement survives rather than resetting.
     expect(result.current.visibleColumns).toEqual(['ce_oi', 'ce_ltp', 'strike', 'pe_ltp', 'pe_oi'])
-    // Columns added since are appended so they can still be enabled.
-    expect(result.current.columnOrder).toContain('ce_delta')
-    expect(result.current.columnOrder).toContain('pe_iv')
+    // Columns added since go outside the saved ones, the same way on both sides.
+    const added = 'spread ask_qty ask bid bid_qty volume delta gamma theta vega iv'.split(' ')
+    expect(outward(result.current.columnOrder, 'ce')).toEqual(['ltp', 'oi', ...added])
+    expect(outward(result.current.columnOrder, 'pe')).toEqual(['ltp', 'oi', ...added])
 
     // Greeks mode still gets its defaults.
     act(() => result.current.setViewMode('greeks'))
@@ -181,5 +182,88 @@ describe('useOptionChainPreferences', () => {
     const { result } = renderHook(() => useOptionChainPreferences())
     expect(result.current.visibleColumns).not.toContain('ce_retired')
     expect(result.current.columnOrder).not.toContain('ce_retired')
+  })
+
+  // The words a side shows, read outward from the strike.
+  const outward = (order: ColumnKey[], side: 'ce' | 'pe'): string[] => {
+    const words = order.filter((key) => key.startsWith(`${side}_`)).map((key) => key.slice(3))
+    return side === 'ce' ? words.reverse() : words
+  }
+  const PRICE_OUTWARD =
+    'spread ask_qty ask ltp bid bid_qty volume oi delta gamma theta vega iv'.split(' ')
+  const GREEKS_OUTWARD =
+    'ltp delta gamma theta vega iv spread ask_qty ask bid bid_qty volume oi'.split(' ')
+
+  // The defaults saved for every visitor before the two sides mirrored.
+  const SAVED_CE_PRICE =
+    'ce_oi ce_volume ce_bid_qty ce_bid ce_ltp ce_ask ce_ask_qty ce_spread ce_iv ce_vega ce_theta ce_gamma ce_delta'
+  const SAVED_CE_GREEKS =
+    'ce_iv ce_vega ce_theta ce_gamma ce_delta ce_ltp ce_oi ce_volume ce_bid_qty ce_bid ce_ask ce_ask_qty ce_spread'
+  const savedOrder = (ce: string, peOutward: string[]) =>
+    [...ce.split(' '), 'strike', ...peOutward.map((word) => `pe_${word}`)] as ColumnKey[]
+
+  const store = (price: ColumnKey[], greeks: ColumnKey[]) =>
+    localStorage.setItem(
+      LOCALSTORAGE_KEY,
+      JSON.stringify({
+        modes: {
+          price: { visibleColumns: price, columnOrder: price },
+          greeks: { visibleColumns: greeks, columnOrder: greeks },
+        },
+      })
+    )
+
+  it('orders both sides as mirror images by default, in both modes', () => {
+    const { result } = renderHook(() => useOptionChainPreferences())
+    expect(outward(result.current.columnOrder, 'ce')).toEqual(PRICE_OUTWARD)
+    expect(outward(result.current.columnOrder, 'pe')).toEqual(PRICE_OUTWARD)
+
+    act(() => result.current.setViewMode('greeks'))
+    expect(outward(result.current.columnOrder, 'ce')).toEqual(GREEKS_OUTWARD)
+    expect(outward(result.current.columnOrder, 'pe')).toEqual(GREEKS_OUTWARD)
+  })
+
+  it('mirrors a saved default order that was never rearranged', () => {
+    // A layout from before view modes, re-saved with every Greek at the end.
+    const ce = SAVED_CE_PRICE.split(' ')
+    const pe = PRICE_OUTWARD.map((word) => `pe_${word}`)
+    const price = [
+      ...ce.slice(0, 8),
+      'strike',
+      ...pe.slice(0, 8),
+      ...ce.slice(8),
+      ...pe.slice(8),
+    ] as ColumnKey[]
+    const greeks = savedOrder(SAVED_CE_GREEKS, GREEKS_OUTWARD)
+    store(price, greeks)
+
+    // Every column was switched on, and stays on.
+    const { result } = renderHook(() => useOptionChainPreferences())
+    expect(outward(result.current.columnOrder, 'ce')).toEqual(PRICE_OUTWARD)
+    expect(result.current.visibleColumns).toEqual(price)
+    act(() => result.current.setViewMode('greeks'))
+    expect(outward(result.current.columnOrder, 'ce')).toEqual(GREEKS_OUTWARD)
+    expect(result.current.visibleColumns).toEqual(greeks)
+  })
+
+  it('keeps a saved order in which either side was rearranged', () => {
+    const putMoved = savedOrder(SAVED_CE_PRICE, [...PRICE_OUTWARD].reverse())
+    const callMoved = savedOrder(SAVED_CE_GREEKS.split(' ').reverse().join(' '), GREEKS_OUTWARD)
+    store(putMoved, callMoved)
+
+    const { result } = renderHook(() => useOptionChainPreferences())
+    expect(result.current.columnOrder).toEqual(putMoved)
+    act(() => result.current.setViewMode('greeks'))
+    expect(result.current.columnOrder).toEqual(callMoved)
+  })
+
+  it('keeps the former default when the trader drags the columns back to it', () => {
+    const chosen = savedOrder(SAVED_CE_PRICE, PRICE_OUTWARD)
+    const first = renderHook(() => useOptionChainPreferences())
+    act(() => first.result.current.reorderColumns(chosen))
+    first.unmount()
+
+    const { result } = renderHook(() => useOptionChainPreferences())
+    expect(result.current.columnOrder).toEqual(chosen)
   })
 })

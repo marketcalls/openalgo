@@ -164,6 +164,13 @@ shows the built-in bot's. The command levels are now this one setting.
 - Still 0 after the close: an index's open, high and low, and a future's open
   interest, which Nubra's quote service does not send then.
 
+### Option Chain column order
+
+- **Greeks turned on in Price mode sit at the outer edge on both sides.** On the
+  call side they used to land between Spread and the strike, so calls and puts
+  did not mirror each other. Price columns turned on in Greeks mode follow the
+  same rule. A column order you arranged yourself is kept.
+
 ## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release
