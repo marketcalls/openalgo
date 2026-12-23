@@ -92,7 +92,8 @@ Grok Build sign-in has ended" and ask for a new sign-in.
 ### Sign out
 
 **Sign out** deletes the key OpenAlgo holds. It shows whenever OpenAlgo holds
-a key, also one that has ended or that Grok Build refused. The key itself stays valid at
+a key, also one that has ended or that Grok Build refused, and after you
+remove the package. The key itself stays valid at
 Grok Build until it ends: to end it now, delete the key named OpenAlgo on
 [Grok Build's API keys page](https://cursor.com/dashboard?tab=integrations).
 
@@ -105,10 +106,16 @@ and on Windows its app container. When OpenAlgo starts, it deletes the app
 containers of chats that are gone.
 
 To remove Grok Build SDK itself, open its row's **Details** and choose
-**Remove Grok Build SDK**. OpenAlgo deletes the package, its Python, the
-working folders and homes of every Grok Build chat and, on Windows, their app
-containers and every permission it gave them. Your chats in OpenAlgo stay, and
-so does the sign-in: choose **Sign out** first to delete the key as well.
+**Remove Grok Build SDK**. OpenAlgo deletes the package and its Python, then
+the working folders, homes and sign-in folders of this install's Grok Build
+chats and, on Windows, their app containers. Remove waits until no Grok Build
+SDK chat is answering and no sign-in is running, and while it runs no chat,
+sign-in or install of it starts.
+
+If another OpenAlgo install under the same account still has Grok Build SDK
+chats, Remove keeps the package for it and the row says so; that install's
+chats are never touched. Your chats in OpenAlgo stay, and so does the
+sign-in: choose **Sign out** to delete the key as well.
 
 ***
 

@@ -214,7 +214,7 @@ function SignInActions({
             {starting ? 'Starting' : pastedCode ? `Sign in with ${account}` : `Sign in to ${title}`}
           </Button>
           <SignOutButton
-            shown={Boolean(engine.can_sign_out && engine.account)}
+            shown={engine.can_sign_out && (Boolean(engine.account) || engine.holds_sign_in)}
             busy={busy}
             signingOut={signingOut}
             onSignOut={onSignOut}

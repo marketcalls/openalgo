@@ -50,7 +50,7 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import run_queue
-from services.agent.engines import discovery, egress, procs
+from services.agent.engines import discovery, egress, procs, standalone
 from services.agent.engines.acp.core import AcpStream, masked
 from services.agent.engines.acp.launch import AcpLaunch
 from services.agent.engines.bridge_host import TOKEN_ENV
@@ -130,6 +130,10 @@ def memory_unread_sentence(title: str) -> str:
         f"OpenAlgo could not read how much memory {title} was using, so it stopped this reply. "
         "Try again."
     )
+
+
+def removing_sentence(title: str) -> str:
+    return f"OpenAlgo is removing {title} from this machine, so it answers no chat now."
 
 
 def breach_sentence(title: str) -> str:
@@ -432,6 +436,8 @@ def _try_claim(run: EngineRun, key: str) -> tuple[EngineRun | None, EngineRun | 
     with _lock:
         if run.spec.kind in _tripped:
             raise EngineUnavailable(kept_off_sentence(run.spec.title))
+        if standalone.removing(run.spec.kind):
+            raise EngineUnavailable(removing_sentence(run.spec.title))
         holder = _conversations.get(key)
         if holder is not None and holder.record_overdue(time.monotonic()):
             displaced, holder = holder, None

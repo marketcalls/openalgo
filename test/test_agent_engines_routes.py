@@ -99,6 +99,7 @@ SNAPSHOT_KEYS = {
     "sign_in_per_provider",
     "sign_ins",
     "can_sign_out",
+    "holds_sign_in",
     "signs_in_own_home",
     "own_copy",
     "keys",

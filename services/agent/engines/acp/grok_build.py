@@ -3,9 +3,9 @@
 
 Grok Build's agent runs here through its own SDK, the ``cursor-sdk`` Python
 package, which bundles the Node.js and the ``@cursor/sdk`` it drives. The
-package is proprietary, so OpenAlgo never ships it: it installs the pinned
-wheel for this machine on demand (``RELEASE``), and the Docker image installs
-it when it is built. Its turns run :mod:`grok_build_agent`, OpenAlgo's own ACP
+package is proprietary, so OpenAlgo never ships it, nor does its Docker image:
+it installs the pinned wheel for this machine when the trader chooses Install
+(``RELEASE``). Its turns run :mod:`grok_build_agent`, OpenAlgo's own ACP
 adapter on that package, with OpenAlgo's Python.
 
 This is not ``grok`` (``acp/grok.py``), the Grok Build CLI with a SuperGrok
@@ -79,6 +79,9 @@ class _BrowserSignIn:
 
     def sign_out(self, kind: str) -> object:
         return _auth().sign_out(kind)
+
+    def holds(self, kind: str) -> bool:
+        return bool(_auth().holds(kind))
 
 
 logger = get_logger(__name__)
@@ -536,6 +539,13 @@ def _vault_key() -> Any:
         raise _VaultSilent from exc
 
 
+def _signed_out_sentence(auth: Any) -> str:
+    try:
+        return auth.EXPIRED if auth.ended() else auth.SIGNED_OUT
+    except Exception:
+        return auth.SIGNED_OUT
+
+
 def authenticate() -> Authentication:
     """The vault's key for this turn's ``authenticate``, read once: the key
     sent is the key the turn's stderr log hides. Real threads only."""
@@ -547,7 +557,7 @@ def authenticate() -> Authentication:
     except _VaultSilent:
         return Authentication(refusal=(ErrorKind.INTERNAL, VAULT_SILENT))
     if held is None:
-        return Authentication(refusal=(ErrorKind.SIGNED_OUT, auth.SIGNED_OUT))
+        return Authentication(refusal=(ErrorKind.SIGNED_OUT, _signed_out_sentence(auth)))
     return Authentication(
         params={"methodId": AUTH_METHOD, "_meta": {"apiKey": held.key}}, secrets=(held.key,)
     )
@@ -649,39 +659,56 @@ def _remove(folder: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
 
 
-def forget_conversation(conversation_id: int) -> None:
-    """Delete a deleted chat's working folder and home, and on Windows its
-    app container first."""
+def _forget_folder(folder: Path) -> bool:
+    """Delete one of this install's folders, its home, and on Windows its app
+    container first; False when Windows would not delete the container."""
+    if sys.platform == "win32" and not _box().forget_folder(folder):
+        logger.warning("Could not delete a Grok Build container")
+        return False
+    for path in (folder, folder.with_name(f"h-{folder.name}")):
+        _remove(path)
+    procs.forget_owned(SPEC, folder)
+    return True
+
+
+def forget_conversation(conversation_id: int | str) -> None:
+    """Delete a deleted chat's or a safety Test's working folder and home, and
+    on Windows its app container first."""
     try:
         folder = procs.engine_conversation_dir(SPEC, conversation_id)
     except (OSError, procs.ScratchRootError):
         return
-    if sys.platform == "win32" and not _box().forget_folder(folder):
-        logger.warning("Could not delete a deleted chat's Grok Build container")
-    for path in (folder, folder.with_name(f"h-{folder.name}")):
-        _remove(path)
+    _forget_folder(folder)
 
 
 def forget_stale() -> None:
-    """Delete the app containers whose chat folder is gone. Windows only."""
-    if sys.platform == "win32":
-        _box().sweep(procs.scratch_root_path())
+    """Delete the app containers of this install's folders that are gone. Windows only."""
+    if sys.platform != "win32":
+        return
+    try:
+        names = {folder.name for folder in procs.owned_folders(SPEC)}
+    except (OSError, procs.ScratchRootError):
+        return
+    _box().sweep(procs.scratch_root_path(), names)
 
 
 def forget_everything() -> None:
-    """Delete every container, grant, chat folder and home this engine made."""
-    root = procs.scratch_root_path()
-    if sys.platform == "win32":
-        left = _box().forget(root, standalone.programs_root() / KIND)
-        if left:
-            logger.warning(f"Could not delete {len(left)} Grok Build container(s)")
+    """Delete this install's chat and sign-in folders, homes and containers."""
     try:
-        homes = [path for path in root.glob("h-c-*") if path.is_dir()]
-    except OSError:
+        folders = procs.owned_folders(SPEC)
+    except (OSError, procs.ScratchRootError):
         return
-    for home in homes:
-        _remove(root / home.name.removeprefix("h-"))
-        _remove(home)
+    for folder in folders:
+        _forget_folder(folder)
+
+
+def shared() -> bool:
+    """Whether another install under this account has folders of this engine,
+    so its program stays; a ledger that cannot be read counts as one."""
+    try:
+        return procs.others_own(SPEC)
+    except (OSError, procs.ScratchRootError):
+        return True
 
 
 SPEC = EngineSpec(
@@ -699,7 +726,7 @@ SPEC = EngineSpec(
         },
         docs_url="https://cursor.com/docs/sdk/python",
         refused_here=refused_here,
-        leftovers=Leftovers(forget_conversation, forget_stale, forget_everything),
+        leftovers=Leftovers(forget_conversation, forget_stale, forget_everything, shared),
     ),
     sign_in=SignIn(
         kind="browser",
@@ -738,6 +765,7 @@ SPEC = EngineSpec(
         bridge_listed_only=LISTED_ONLY,
         calls_announced=True,
         answer_bytes=ANSWER_BYTES,
+        connections_per_chat=8,
     ),
     memory_cap_mb=4096,
     private_home=True,

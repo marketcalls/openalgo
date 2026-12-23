@@ -59,7 +59,13 @@ def stale_in_background() -> None:
 
 
 def everything(spec: EngineSpec) -> None:
-    """Clear all ``spec`` left, before its own copy is removed. Real threads only."""
+    """Clear all ``spec`` left for this install. Real threads only."""
     leftovers = _of(spec)
     if leftovers is not None:
         leftovers.everything()
+
+
+def shared(spec: EngineSpec) -> bool:
+    """Whether another install under this account still uses ``spec``'s own copy."""
+    leftovers = _of(spec)
+    return leftovers is not None and leftovers.shared()

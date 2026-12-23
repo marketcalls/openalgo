@@ -4,7 +4,9 @@ The launcher (:mod:`grok_build_box`) runs this where it runs a turn's adapter.
 It makes the same checks as a turn, then runs the SDK's Node.js on
 ``grok_build_login.cjs``, whose JSON lines go straight to OpenAlgo. A check it
 can still carry out, or no boundary at all, ends it with
-``{"failed": "boundary", "check": <label>}`` before any SDK code runs.
+``{"failed": "boundary", "check": <label>}`` before any SDK code runs, and a
+sign-in service whose name does not resolve inside the boundary with
+``{"failed": "lookup"}``.
 Standard library only, like the adapter.
 """
 
@@ -46,6 +48,11 @@ def main(argv: list[str]) -> int:
         null = inside.null_device()
     except OSError:
         return _refused("devnull")
+    if inside.lookup_failed():
+        os.close(null)
+        sys.stdout.write(json.dumps({"failed": "lookup"}) + "\n")
+        sys.stdout.flush()
+        return 0
     try:
         done = subprocess.run(
             login_command(os.path.abspath(argv[1])), stdin=null, stderr=null, check=False

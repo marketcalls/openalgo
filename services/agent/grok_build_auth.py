@@ -70,6 +70,7 @@ READ_POLL_S = 0.05
 HUB_CALL_TIMEOUT_S = 30.0
 MAX_KEY_CHARS = 4096
 MAX_OUTPUT_BYTES = 64 * 1024
+MAX_SAID_BYTES = 2048
 _KEY = re.compile(r"[\x21-\x7e]{8,4096}")
 _EMAIL = re.compile(r"[^\s@]{1,128}@[^\s@]{1,125}\.[^\s@]{1,64}")
 
@@ -239,6 +240,7 @@ class _Flow:
     status: LoginStatus | None = None
     proc: Any = None
     deadline: float = 0.0
+    said: bytearray = field(default_factory=bytearray)
 
 
 _lock = real_threading.Lock()
@@ -247,6 +249,19 @@ _flow: _Flow | None = None
 
 def can_sign_out(_kind: str = KIND) -> bool:
     return True
+
+
+def holds(_kind: str = KIND) -> bool:
+    """True while the vault holds a Grok Build key, usable, ended or unreadable."""
+    try:
+        return _stored() is not None
+    except Unreadable:
+        return True
+    except Exception as exc:
+        logger.warning(
+            f"The vault did not say whether it holds a Grok Build key: {type(exc).__name__}"
+        )
+        return False
 
 
 def link_hosts(kind: str = KIND) -> list[str]:
@@ -277,6 +292,10 @@ def start(kind: str = KIND, *, force: bool = False) -> LoginStatus:
     never = discovery.never_runs_here(spec)
     if never is not None:
         raise SignInRefused("unavailable", never)
+    if standalone.removing(kind):
+        raise SignInRefused(
+            "busy", "OpenAlgo is removing Grok Build SDK from this machine. Try again after."
+        )
     with _lock:
         running = _flow if _flow is not None and not _flow.done.is_set() else None
     if running is not None and not force:
@@ -389,7 +408,17 @@ def _run(flow: _Flow) -> None:
             finally:
                 procs.close_pipes(proc)
         _end(flow, "failed", DID_NOT_FINISH)
+        _log_said(flow)
         flow.done.set()
+
+
+def _log_said(flow: _Flow) -> None:
+    """The launcher's last line, which names a class and never a key, for a
+    sign-in that did not finish."""
+    status = flow.status
+    lines = bytes(flow.said).decode("utf-8", errors="replace").strip().splitlines()
+    if lines and status is not None and status.state == "failed":
+        logger.warning("The Grok Build sign-in's launcher said: %s", lines[-1][:300])
 
 
 def _spawn(flow: _Flow) -> Any:
@@ -397,7 +426,7 @@ def _spawn(flow: _Flow) -> Any:
         _end(flow, "failed", NOT_INSTALLED)
         return None
     try:
-        cwd, tmp = procs.login_dirs(flow.spec.kind)
+        cwd, tmp = procs.engine_login_dirs(flow.spec)
     except procs.ScratchRootError as exc:
         logger.exception("Could not prepare the folder for the Grok Build sign-in")
         _end(flow, "failed", exc.sentence)
@@ -412,7 +441,7 @@ def _spawn(flow: _Flow) -> Any:
             env=env,
             cwd=cwd,
             purpose="login",
-            stdio=procs.Stdio(stdin=procs.DEVNULL, stdout=procs.PIPE, stderr=procs.DEVNULL),
+            stdio=procs.Stdio(stdin=procs.DEVNULL, stdout=procs.PIPE, stderr=procs.PIPE),
         )
     except (OSError, procs.ArgvRefused):
         logger.exception("Could not start the Grok Build sign-in")
@@ -442,8 +471,11 @@ def _sign_in(flow: _Flow) -> None:
     if proc is None:
         return
     reader = procs.PipeReader(proc.stdout)
+    errors = procs.PipeReader(proc.stderr)
     buffer = bytearray()
     while True:
+        flow.said += errors.read()
+        del flow.said[:-MAX_SAID_BYTES]
         if flow.cancel.is_set():
             procs.kill_tree(proc, grace=KILL_GRACE_S)
             _end(flow, "cancelled", CANCELLED)
@@ -490,10 +522,12 @@ def _take(flow: _Flow, proc: Any, message: object) -> bool:
         _finish(flow, found)
         return True
     if "failed" in message:
-        if message.get("failed") == "boundary":
-            from services.agent.engines.acp import grok_build
+        from services.agent.engines.acp import grok_build
 
+        if message.get("failed") == "boundary":
             _end(flow, "failed", grok_build.boundary_sentence(message.get("check")))
+        elif message.get("failed") == "lookup":
+            _end(flow, "failed", grok_build.LOOKUP_FAILED)
         else:
             _end(flow, "failed", DID_NOT_FINISH)
         return True

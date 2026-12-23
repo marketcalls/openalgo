@@ -180,10 +180,11 @@ def _gone(path: Path) -> bool:
     return False
 
 
-def sweep(root: Path) -> None:
-    """Delete the containers whose working folder is certainly gone."""
+def sweep(root: Path, mine: set[str]) -> None:
+    """Delete the containers of the working folders in ``mine`` (this install's)
+    whose folder is certainly gone."""
     for name, folder in _ledger(root).items():
-        if not _gone(root / folder):
+        if folder not in mine or not _gone(root / folder):
             continue
         try:
             win_box.delete_container(name)
@@ -222,6 +223,14 @@ def forget(root: Path, kind_folder: Path) -> list[str]:
     """Take back every grant this engine made and delete its containers, as an
     uninstall does; returns the containers that could not be deleted."""
     left = forget_containers(root)
+    revoke_program(kind_folder)
+    if not left:
+        shutil.rmtree(root / LEDGER, ignore_errors=True)
+    return left
+
+
+def revoke_program(kind_folder: Path) -> None:
+    """Take back the engine capability's grants on its program's folders."""
     capability = win_box.capability_sid(CAPABILITY)
     for path in kind_folder.glob("*"):
         if path.is_dir() and _granted(path, capability):
@@ -229,9 +238,6 @@ def forget(root: Path, kind_folder: Path) -> list[str]:
     for path in kind_folder.glob("*/" + RUNTIME):
         if _granted(path, capability):
             win_box.revoke(path, capability)
-    if not left:
-        shutil.rmtree(root / LEDGER, ignore_errors=True)
-    return left
 
 
 def _canaries(root: Path, cwd: Path) -> tuple[Path, list[dict[str, Any]]]:
@@ -409,7 +415,6 @@ def run(sdk: Path, runtime: Path | None) -> int:
             _let_in(folder, container, win_box.MODIFY)
     except OSError as exc:
         raise Refused("container") from exc
-    sweep(root)
     canary, checks = _canaries(root, cwd)
     checks.append({"label": "registry", "registry": "Environment"})
     pipe = rf"\\.\pipe\openalgo-{secrets.token_hex(16)}"

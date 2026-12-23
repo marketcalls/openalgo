@@ -4,8 +4,9 @@ Prints what the real script prints, one JSON line each: the sign-in link, then
 the key the SDK minted or a failure. The ``login`` knob in
 ``$HOME/.oa-fake/grok_build_login.json`` picks the play: ``ok`` (default),
 ``expiring`` (a key that ends in 3 days), ``hang`` (never finishes),
-``bad_link`` (a link on another site), ``fail``, ``garbage`` and ``boundary``
-(the launcher's refusal, before any link). ``login_delay``
+``bad_link`` (a link on another site), ``fail``, ``garbage``, ``boundary``
+(the launcher's refusal, before any link) and ``lookup`` (the sign-in
+service's name not found inside the boundary, with a line on stderr). ``login_delay``
 waits that many seconds after the link. The key is made up here and is no
 credential anywhere. Each run appends its argv and variable names to
 ``grok_build_login-calls.jsonl``.
@@ -45,6 +46,10 @@ def main() -> int:
         )
     settings = knobs(CLI)
     play = settings.get("login", "ok")
+    if play == "lookup":
+        sys.stderr.write("grok-build-sdk: launcher: OSError\n")
+        say({"failed": "lookup"})
+        return 0
     if play == "boundary":
         say({"failed": "boundary", "check": "kernel"})
         return 0

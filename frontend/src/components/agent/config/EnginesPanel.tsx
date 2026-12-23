@@ -15,6 +15,7 @@ import {
   refreshEngines,
   removeEngine,
   setUpEngine,
+  signOutEngine,
 } from '@/api/agentEngines'
 
 const INSTALL_POLL_MS = 1500
@@ -392,7 +393,7 @@ function RemoveOwnCopy({ engine }: { engine: EngineSnapshot }) {
     },
   })
   const copy = engine.own_copy
-  if (!copy?.only_own || engine.installed !== true) return null
+  if (!copy?.only_own || !(engine.installed === true || copy.left)) return null
   if (copy.state === 'removing') {
     return <output className="block text-sm text-muted-foreground">Removing {engine.title}.</output>
   }
@@ -404,12 +405,15 @@ function RemoveOwnCopy({ engine }: { engine: EngineSnapshot }) {
   return (
     <div className="space-y-2">
       {failed ? <p className="text-sm text-loss">{failed}</p> : null}
+      {copy.state === 'kept' ? <Reason text={copy.reason ?? undefined} /> : null}
       {asking ? (
         <>
           <p className="text-sm text-muted-foreground">
             This deletes {engine.title} from this machine, and with it the working folders of all
-            your {engine.title} chats and everything it kept for them. The chats themselves stay in
-            OpenAlgo, and so does your sign-in. A chat that is answering must finish first.
+            this install's {engine.title} chats and everything it kept for them, so those chats
+            start afresh in {engine.title}. The chats themselves stay in OpenAlgo, and so does your
+            sign-in. Another OpenAlgo install on this computer keeps its own chats, and the program
+            stays while it uses it. A chat that is answering must finish first.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -429,6 +433,52 @@ function RemoveOwnCopy({ engine }: { engine: EngineSnapshot }) {
       ) : (
         <Button type="button" size="sm" variant="outline" onClick={() => setAsking(true)}>
           Remove {engine.title}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function HeldSignOut({ engine }: { engine: EngineSnapshot }) {
+  const queryClient = useQueryClient()
+  const [asking, setAsking] = useState(false)
+  const signOut = useMutation({
+    mutationFn: () => signOutEngine(engine.kind),
+    onSettled: () => {
+      setAsking(false)
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+    },
+  })
+  if (!engine.holds_sign_in) return null
+  const account = engine.sign_in_account ?? engine.title
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        OpenAlgo still holds your {account} sign-in for {engine.title}.
+      </p>
+      {signOut.error ? (
+        <p className="text-sm text-loss">
+          {engineErrorMessage(signOut.error, `OpenAlgo could not sign ${engine.title} out.`)}
+        </p>
+      ) : null}
+      {asking ? (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={signOut.isPending}
+            onClick={() => signOut.mutate()}
+          >
+            {signOut.isPending ? 'Signing out' : 'Delete the sign-in'}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>
+            Keep it
+          </Button>
+        </div>
+      ) : (
+        <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(true)}>
+          Sign out
         </Button>
       )}
     </div>
@@ -458,6 +508,7 @@ function NotInstalled({
       )}
       <InstallHelp engine={engine} />
       {engine.own_copy ? <OwnCopy engine={engine} copy={engine.own_copy} /> : null}
+      <HeldSignOut engine={engine} />
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
     </div>
   )
@@ -550,6 +601,7 @@ function RowBody({
           <EngineChats engine={engine} state={state} />
           <Details>
             <EnginePathOverride engine={engine} />
+            <RemoveOwnCopy engine={engine} />
           </Details>
         </>
       )

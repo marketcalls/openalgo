@@ -220,6 +220,8 @@ def signed_out(spec: EngineSpec) -> str | None:
     sign_in = state.sign_in if state is not None else None
     if sign_in is None or sign_in.signed_in is not False:
         return None
+    if spec.sign_in.browser is not None and sign_in.detail:
+        return sign_in.detail
     then = "Sign in to it as Agent settings shows, then choose Check again."
     if spec.sign_in.terminal_in_own_home:
         return spec.sign_in.signed_out(spec.title, then)
@@ -1153,6 +1155,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
             http=spec.bridge_mount == "acp_http",
             announced_only=spec.confinement.calls_announced,
             answer_bytes=spec.confinement.answer_bytes,
+            connection_limit=spec.confinement.connections_per_chat,
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None

@@ -582,12 +582,8 @@ def _put_extras(
 
 
 def _make_folders(spec: EngineSpec, base: Path, source: Mapping[str, str] | None) -> None:
-    """The folders ``spec``'s copy goes in: private ones under OpenAlgo's own root,
-    plain ones in the image."""
+    """The private folders ``spec``'s copy goes in."""
     kind_folder = base / spec.kind
-    if base != programs_root(source):
-        kind_folder.mkdir(parents=True, exist_ok=True)
-        return
     if procs.IS_WINDOWS:
         procs.scratch_root(check_markers=False, source=source)
     for folder in (base.parent, base, kind_folder):
@@ -600,12 +596,8 @@ def install(
     progress: Progress = lambda _done: None,
     client: httpx.Client | None = None,
     source: Mapping[str, str] | None = None,
-    root: Path | None = None,
 ) -> Path:
     """Install ``spec``'s pinned program for this machine and return its path.
-
-    ``root`` puts it under that folder rather than OpenAlgo's own, as the
-    Docker image does when it is built.
 
     Raises:
         InstallRefused: with the sentence for the trader.
@@ -613,7 +605,7 @@ def install(
     release, asset = spec.release, offered(spec)
     if release is None or asset is None:
         raise InstallRefused(f"OpenAlgo has no {spec.title} of its own for this system.")
-    base = programs_root(source) if root is None else root
+    base = programs_root(source)
     version_folder = base / spec.kind / release.version
     target = (
         version_folder.joinpath(*PurePosixPath(asset.program).parts)
@@ -704,21 +696,31 @@ _states_lock = real_threading.Lock()
 def state_of(spec: EngineSpec) -> dict[str, Any] | None:
     """What the Engines page shows of ``spec``'s own copy: None when there is no
     pinned release for this machine, else its version, size and install state
-    (``absent``, ``installing``, ``removing``, ``failed`` or ``installed``), and ``only_own``
-    for a package OpenAlgo runs only from its own copy."""
+    (``absent``, ``installing``, ``removing``, ``failed``, ``kept`` after a Remove
+    that left the program for another install, or ``installed``), ``only_own``
+    for a package OpenAlgo runs only from its own copy, and ``left`` while its
+    program folder or this install's folders for it are still here, which
+    Remove clears."""
     release, asset = spec.release, offered(spec)
     if release is None or asset is None:
         return None
     with _states_lock:
         known = _states.get(spec.kind)
-    if known is not None and known.state in ("installing", "removing", "failed"):
+    if known is not None and known.state in ("installing", "removing", "failed", "kept"):
         shown = known.as_dict()
     else:
         found = verified_program(spec) is not None
         shown = InstallState(
             "installed" if found else "absent", release.version, download_size(release, asset)
         ).as_dict()
-    return {**shown, "only_own": not spec.cli_names}
+    return {**shown, "only_own": not spec.cli_names, "left": _left(spec)}
+
+
+def _left(spec: EngineSpec) -> bool:
+    try:
+        return (programs_root() / spec.kind).exists() or bool(procs.owned_folders(spec))
+    except (OSError, procs.ScratchRootError):
+        return False
 
 
 def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
@@ -729,7 +731,7 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
         return False
     with _states_lock:
         known = _states.get(spec.kind)
-        if known is not None and known.state == "installing":
+        if known is not None and known.state in ("installing", "removing"):
             return False
         state = InstallState("installing", release.version, download_size(release, asset))
         _states[spec.kind] = state
@@ -766,32 +768,77 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
     return True
 
 
-def start_remove(spec: EngineSpec, before: Callable[[], None], done: Callable[[], None]) -> bool:
-    """Remove ``spec``'s own copy in the background, every version of it, after
-    ``before`` clears what it left, then call ``done``. False while one
-    installs or removes."""
+#: Shown after Remove when the program stays for another install.
+KEPT_FOR_OTHERS = (
+    "This install's {title} chats' folders were deleted. Another OpenAlgo install on this "
+    "computer still uses {title}, so its program stays; Remove it there too to delete it."
+)
+
+
+def removing(kind: str) -> bool:
+    """Whether ``kind``'s own copy is being removed now."""
+    with _states_lock:
+        known = _states.get(kind)
+    return known is not None and known.state == "removing"
+
+
+def start_remove(
+    spec: EngineSpec,
+    after: Callable[[], None],
+    done: Callable[[], None],
+    *,
+    busy: Callable[[], str | None] = lambda: None,
+    shared: Callable[[], bool] = lambda: False,
+) -> str | None:
+    """Remove ``spec``'s own copy in the background, every version of it, unless
+    ``shared`` says another install still uses it; then let ``after`` clear
+    what it left for this install, and call ``done``. ``busy``, asked once the
+    state reads removing (so nothing new starts after it answers), names what
+    is still running.
+
+    Returns:
+        None once started, else why not.
+    """
     release, asset = spec.release, offered(spec)
     if release is None or asset is None:
-        return False
+        return f"OpenAlgo has no {spec.title} of its own for this system."
     with _states_lock:
         known = _states.get(spec.kind)
         if known is not None and known.state in ("installing", "removing"):
-            return False
+            return f"OpenAlgo is installing or removing {spec.title} now."
         _states[spec.kind] = InstallState(
             "removing", release.version, download_size(release, asset)
         )
+    running = busy()
+    if running is not None:
+        with _states_lock:
+            if known is None:
+                _states.pop(spec.kind, None)
+            else:
+                _states[spec.kind] = known
+        return running
 
     def run() -> None:
+        kept = False
         try:
-            before()
+            kept = shared()
             folder = programs_root() / spec.kind
-            shutil.rmtree(folder, ignore_errors=True)
-            left = folder.exists()
+            if not kept:
+                shutil.rmtree(folder, ignore_errors=True)
+            after()
+            left = not kept and folder.exists()
         except Exception:
             logger.exception(f"{spec.title} could not be removed")
             left = True
         with _states_lock:
-            if left:
+            if kept:
+                _states[spec.kind] = InstallState(
+                    "kept",
+                    release.version,
+                    download_size(release, asset),
+                    reason=KEPT_FOR_OTHERS.format(title=spec.title),
+                )
+            elif left:
                 _states[spec.kind] = InstallState(
                     "failed",
                     release.version,
@@ -806,4 +853,4 @@ def start_remove(spec: EngineSpec, before: Callable[[], None], done: Callable[[]
         done()
 
     real_threading.Thread(target=run, name=f"remove-{spec.kind}", daemon=True).start()
-    return True
+    return None

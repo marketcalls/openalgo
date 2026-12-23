@@ -943,6 +943,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
                 http=plan.spec.bridge_mount == "acp_http",
                 announced_only=plan.spec.confinement.calls_announced,
                 answer_bytes=plan.spec.confinement.answer_bytes,
+                connection_limit=plan.spec.confinement.connections_per_chat,
             )
         except bridge_host.BridgeUnavailable as exc:
             raise SafetyTestRefused(exc.sentence, 500) from None
@@ -1126,7 +1127,12 @@ def report_name(spec: EngineSpec, bridge_name: str) -> str:
 
 
 def _remove_workdir(spec: EngineSpec, conversation: str) -> None:
-    """Delete the Test's working folder, which ``run`` left as a conversation's."""
+    """Delete the Test's working folder, which ``run`` left as a conversation's,
+    and what the engine keeps beside it, as for a deleted chat."""
+    leftovers = spec.install.leftovers
+    if leftovers is not None:
+        leftovers.conversation(conversation)
+        return
     try:
         folder = procs.engine_conversation_dir(spec, conversation)
     except (OSError, procs.ScratchRootError):

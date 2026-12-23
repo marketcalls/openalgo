@@ -232,6 +232,7 @@ describe('EnginesPanel', () => {
       done: 0,
       reason: null,
       only_own: false,
+      left: false,
     }
     served = listing([opencodeSnapshot({ ...missing, own_copy: { ...copy, state: 'absent' } })])
     api.installEngine.mockImplementation(async () => {
@@ -351,6 +352,7 @@ describe('EnginesPanel', () => {
           done: 1_000,
           reason: 'The download did not match the release OpenAlgo checked.',
           only_own: false,
+          left: false,
         },
       }),
     ])
@@ -561,6 +563,7 @@ describe('EnginesPanel', () => {
       done: 0,
       reason: null,
       only_own: true,
+      left: false,
     }
     served = listing([
       grokBuildSnapshot({
@@ -590,6 +593,7 @@ describe('EnginesPanel', () => {
       done: 0,
       reason: null,
       only_own: true,
+      left: false,
     }
     served = listing([grokBuildSnapshot({ own_copy: copy })])
     const user = userEvent.setup()
@@ -603,12 +607,60 @@ describe('EnginesPanel', () => {
     await waitFor(() => expect(api.removeEngine).toHaveBeenCalledWith('grok_build'))
   })
 
-  it('offers Sign out for a Grok Build key the account refuses', async () => {
+  it('offers Remove while folders are left after the program is gone', async () => {
+    served = listing([
+      grokBuildSnapshot({
+        installed: false,
+        path: null,
+        version: null,
+        signed_in: null,
+        own_copy: {
+          state: 'absent',
+          version: '1.6.1',
+          bytes: 49_363_859,
+          done: 0,
+          reason: null,
+          only_own: true,
+          left: true,
+        },
+      }),
+    ])
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    expect(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' })).toBeInTheDocument()
+  })
+
+  it('says the program stays when another install still uses it', async () => {
+    const reason =
+      "This install's Grok Build SDK chats' folders were deleted. Another OpenAlgo install on this computer still uses Grok Build SDK, so its program stays; Remove it there too to delete it."
+    served = listing([
+      grokBuildSnapshot({
+        own_copy: {
+          state: 'kept',
+          version: '1.6.1',
+          bytes: 49_363_859,
+          done: 0,
+          reason,
+          only_own: true,
+          left: false,
+        },
+      }),
+    ])
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    expect(within(grok).getByText(reason)).toBeInTheDocument()
+    expect(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' })).toBeInTheDocument()
+  })
+
+  it('offers Sign out for a Grok Build key that has ended, as the API sends it', async () => {
     served = listing([
       grokBuildSnapshot({
         signed_in: false,
-        account: { email: 'trader@example.com', method: 'subscription' },
+        account: null,
         can_sign_out: true,
+        holds_sign_in: true,
       }),
     ])
     renderPanel()
@@ -618,6 +670,36 @@ describe('EnginesPanel', () => {
       within(grok).getByRole('button', { name: 'Sign in to Grok Build SDK' })
     ).toBeInTheDocument()
     expect(within(grok).getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+  })
+
+  it('offers Sign out on a removed Grok Build SDK while a key is held', async () => {
+    served = listing([
+      grokBuildSnapshot({
+        installed: false,
+        path: null,
+        version: null,
+        signed_in: null,
+        account: null,
+        can_sign_out: true,
+        holds_sign_in: true,
+        own_copy: {
+          state: 'absent',
+          version: '1.6.1',
+          bytes: 49_363_859,
+          done: 0,
+          reason: null,
+          only_own: true,
+          left: false,
+        },
+      }),
+    ])
+    const user = userEvent.setup()
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    await user.click(within(grok).getByRole('button', { name: 'Sign out' }))
+    await user.click(within(grok).getByRole('button', { name: 'Delete the sign-in' }))
+    await waitFor(() => expect(api.signOutEngine).toHaveBeenCalledWith('grok_build'))
   })
 
   it('signs Antigravity in with the code Google shows, pasted back here', async () => {

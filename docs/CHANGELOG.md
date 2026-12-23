@@ -104,17 +104,23 @@ shows the built-in bot's. The command levels are now this one setting.
 - **Install from Engines.** OpenAlgo downloads `cursor-sdk` 1.6.1 for your
   machine from PyPI, checks it against the sha256 it was tested with, and
   keeps it in its own engines folder, never in its Python environment. The
-  package is proprietary, so it is never in this repository; the Docker
-  image installs it when it is built. Every file of the package is checked
-  again before each sign-in and each turn. If 1.6.1 leaves PyPI, a new
-  install fails while existing installs and images already built keep
-  working; a new `docker build` of this release then fails at its install
-  step.
+  package is proprietary, so it is in neither this repository nor the Docker
+  image: in Docker, Install fetches it into the home volume as anywhere else.
+  Every file of the package is checked again before each sign-in and each
+  turn. If 1.6.1 leaves PyPI, a new install fails while existing installs
+  keep working.
+- **Remove from Engines, per install.** Remove deletes this install's Grok
+  Build SDK chat folders, homes and sign-in folders, and the package unless
+  another OpenAlgo install under the same account still has chats with it;
+  then the row says the package stays. Remove waits while a chat answers or
+  a sign-in runs, and no chat, sign-in or install starts while it runs.
 - **Sign in from the browser.** OpenAlgo shows Grok Build's sign-in link;
   signing in makes a key named OpenAlgo, sealed in the Agent's vault. **The
   key lasts 90 days: sign in again when the row asks** (from 7 days before
-  it ends). Sign out deletes it from OpenAlgo; to end it at Grok Build too,
-  delete it on the dashboard's API keys page, which the Sign out dialog links.
+  it ends). Sign out deletes it from OpenAlgo, and shows while OpenAlgo holds
+  a key, also one that has ended and after Remove; to end it at Grok Build
+  too, delete it on the dashboard's API keys page, which the Sign out dialog
+  links.
 - **A paid plan is needed.** A Free account, the one SuperGrok includes, reads
   "Grok Build SDK needs a paid Grok Build plan".
 - **Only OpenAlgo's tools.** The SDK's built-in tools are off, and of its MCP

@@ -133,6 +133,7 @@ _PURPOSES = (*PURPOSES, "kill")
 SCRATCH_BASE: Path | None = None
 SCRATCH_REFUSED = "OpenAlgo cannot prepare a private folder for engines."
 _RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_OWNED_NAME = re.compile(r"(c-[0-9a-f]{16}|login-[a-z][a-z0-9_]{1,31}-[0-9a-f]{12})")
 
 
 class ScratchRootError(Exception):
@@ -627,14 +628,92 @@ def conversation_dir(conversation_id: object) -> Path:
 def engine_conversation_dir(spec: EngineSpec, conversation_id: object) -> Path:
     """``spec``'s working folder for a conversation: for
     ``EngineSpec.private_home_per_instance`` one of this install's own, since
-    two installs under one account count their conversations alike.
+    two installs under one account count their conversations alike, noted in
+    this install's ledger (:func:`owned_folders`).
 
     Raises:
         ScratchRootError: This install's name could not be read.
     """
     if not spec.private_home_per_instance:
         return conversation_dir(conversation_id)
-    return conversation_dir(f"{_instance(spec)}-{conversation_id}")
+    folder = conversation_dir(f"{_instance(spec)}-{conversation_id}")
+    _note_owned(spec, folder.name)
+    return folder
+
+
+def engine_login_dirs(spec: EngineSpec) -> tuple[Path, Path]:
+    """``(cwd, tmp)`` for ``spec``'s sign-in: for
+    ``EngineSpec.private_home_per_instance`` a folder of this install's own,
+    noted in its ledger.
+
+    Raises:
+        ScratchRootError: The folder or this install's name could not be made or read.
+    """
+    if not spec.private_home_per_instance:
+        return login_dirs(spec.kind)
+    cwd = _private_child(f"login-{spec.kind}-{_instance(spec)}", check_markers=False)
+    _note_owned(spec, cwd.name)
+    return cwd, _ensure_private_dir(cwd / "tmp")
+
+
+def _ledger_name(spec: EngineSpec, instance: str) -> str:
+    return f"i-{instance}-{spec.kind}"
+
+
+def _note_owned(spec: EngineSpec, name: str) -> None:
+    ledger = _private_child(_ledger_name(spec, _instance(spec)), check_markers=False)
+    try:
+        (ledger / name).touch(exist_ok=True)
+    except OSError as exc:
+        raise ScratchRootError(
+            str(exc),
+            sentence=f"OpenAlgo could not note {spec.title}'s folder for this install.",
+        ) from exc
+
+
+def owned_folders(spec: EngineSpec) -> list[Path]:
+    """The folders this install made for ``spec`` (chats and sign-in), which
+    only it may delete; their homes sit beside them as ``h-<name>``.
+
+    Raises:
+        ScratchRootError: This install's name could not be read.
+    """
+    root = scratch_root_path()
+    try:
+        names = [entry.name for entry in (root / _ledger_name(spec, _instance(spec))).iterdir()]
+    except FileNotFoundError:
+        return []
+    return [root / name for name in sorted(names) if _OWNED_NAME.fullmatch(name)]
+
+
+def forget_owned(spec: EngineSpec, folder: Path) -> None:
+    """Take ``folder`` out of this install's ledger for ``spec``."""
+    try:
+        (scratch_root_path() / _ledger_name(spec, _instance(spec)) / folder.name).unlink(
+            missing_ok=True
+        )
+    except OSError:
+        return
+
+
+def others_own(spec: EngineSpec) -> bool:
+    """Whether another install under this account has folders of ``spec``
+    noted, or a ledger that cannot be read, which counts as having some."""
+    root = scratch_root_path()
+    mine = _ledger_name(spec, _instance(spec))
+    try:
+        ledgers = [path for path in root.glob(f"i-*-{spec.kind}") if path.name != mine]
+    except OSError:
+        return True
+    for ledger in ledgers:
+        try:
+            if any(ledger.iterdir()):
+                return True
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return True
+    return False
 
 
 def run_dir(run_id: str) -> Path:

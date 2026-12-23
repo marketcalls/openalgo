@@ -60,6 +60,7 @@ from services.agent.engines import (
     procs,
     standalone,
 )
+from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import core as acp_core
 from services.agent.engines.acp import grok_build
@@ -622,12 +623,8 @@ class _Box:
         self.calls.append(("forget_folder", folder))
         return True
 
-    def sweep(self, root: Path) -> None:
-        self.calls.append(("sweep", root))
-
-    def forget(self, root: Path, kind_folder: Path) -> list[str]:
-        self.calls.append(("forget", (root, kind_folder)))
-        return []
+    def sweep(self, root: Path, mine: set[str]) -> None:
+        self.calls.append(("sweep", (root, mine)))
 
 
 def test_a_change_to_the_adapter_or_the_boundary_asks_for_the_safety_test_again(
@@ -674,8 +671,14 @@ def test_app_start_deletes_a_container_only_when_its_folder_is_certainly_gone(
     root = tmp_path / "engines"
     (root / "c-kept").mkdir(parents=True)
     (root / "c-unreadable").mkdir()
-    for name, folder in (("kept", "c-kept"), ("gone", "c-gone"), ("unreadable", "c-unreadable")):
+    for name, folder in (
+        ("kept", "c-kept"),
+        ("gone", "c-gone"),
+        ("unreadable", "c-unreadable"),
+        ("theirs", "c-theirs"),
+    ):
         grok_build_box._remember(root, name, folder)
+    mine = {"c-kept", "c-gone", "c-unreadable"}
     real_stat = Path.stat
 
     def stat(self, *args, **kwargs):
@@ -684,11 +687,11 @@ def test_app_start_deletes_a_container_only_when_its_folder_is_certainly_gone(
         return real_stat(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "stat", stat)
-    grok_build_box.sweep(root)
-    grok_build_box.sweep(tmp_path / "not mounted" / "engines")
+    grok_build_box.sweep(root, mine)
+    grok_build_box.sweep(tmp_path / "not mounted" / "engines", mine)
 
     assert containers.deleted == ["gone"]
-    assert sorted(grok_build_box._ledger(root)) == ["kept", "unreadable"]
+    assert sorted(grok_build_box._ledger(root)) == ["kept", "theirs", "unreadable"]
 
 
 class TestLeftovers:
@@ -711,35 +714,77 @@ class TestLeftovers:
         assert other.is_dir()
         expected = [("forget_folder", folder)] if sys.platform == "win32" else []
         assert box.calls == expected
+        assert procs.owned_folders(grok_build.SPEC) == [other]
+
+    def test_a_safety_test_clears_its_folder_and_home_as_a_deleted_chat_does(self, grok, box):
+        folder = procs.engine_conversation_dir(grok_build.SPEC, "test-abc")
+        home = folder.with_name(f"h-{folder.name}")
+        for path in (folder / "work", home / "tmp"):
+            path.mkdir(parents=True, exist_ok=True)
+
+        confinement._remove_workdir(grok_build.SPEC, "test-abc")
+
+        assert not folder.exists() and not home.exists()
+        assert folder not in procs.owned_folders(grok_build.SPEC)
 
     def test_an_engine_that_leaves_nothing_starts_no_clearing(self):
         assert not leftovers.after_delete("codex", 41)
         assert not leftovers.after_delete(None, 41)
         assert not leftovers.after_delete("no-such-engine", 41)
 
-    def test_app_start_deletes_the_containers_of_chats_that_are_gone(self, grok, box):
+    def test_app_start_deletes_the_containers_of_this_install_s_chats_that_are_gone(
+        self, grok, box
+    ):
+        mine = procs.engine_conversation_dir(grok_build.SPEC, 3)
+
         grok_build.forget_stale()
 
-        expected = [("sweep", procs.scratch_root_path())] if sys.platform == "win32" else []
-        assert box.calls == expected
-
-    def test_removing_the_engine_clears_every_chat_it_had_and_nothing_else(self, grok, box):
-        root = procs.scratch_root_path()
-        mine = procs.engine_conversation_dir(grok_build.SPEC, 7)
-        theirs = procs.conversation_dir("codex-chat")
-        for path in (mine, root / f"h-{mine.name}", theirs):
-            path.mkdir(parents=True, exist_ok=True)
-
-        leftovers.everything(grok_build.SPEC)
-
-        assert not mine.exists() and not (root / f"h-{mine.name}").exists()
-        assert theirs.is_dir()
         expected = (
-            [("forget", (root, standalone.programs_root() / KIND))]
-            if sys.platform == "win32"
-            else []
+            [("sweep", (procs.scratch_root_path(), {mine.name}))] if sys.platform == "win32" else []
         )
         assert box.calls == expected
+
+    def test_removing_the_engine_clears_this_install_s_chats_and_sign_in_and_nothing_else(
+        self, grok, box
+    ):
+        root = procs.scratch_root_path()
+        mine = procs.engine_conversation_dir(grok_build.SPEC, 7)
+        login, _tmp = procs.engine_login_dirs(grok_build.SPEC)
+        codex = procs.conversation_dir("codex-chat")
+        for path in (mine, root / f"h-{mine.name}", root / f"h-{login.name}", codex):
+            path.mkdir(parents=True, exist_ok=True)
+
+        assert not leftovers.shared(grok_build.SPEC)
+        leftovers.everything(grok_build.SPEC)
+
+        for path in (mine, login, root / f"h-{mine.name}", root / f"h-{login.name}"):
+            assert not path.exists(), path
+        assert codex.is_dir()
+        assert procs.owned_folders(grok_build.SPEC) == []
+        expected = (
+            [("forget_folder", login), ("forget_folder", mine)] if sys.platform == "win32" else []
+        )
+        assert sorted(box.calls, key=str) == sorted(expected, key=str)
+
+    def test_remove_in_one_install_leaves_another_install_s_chats_and_program(self, grok, box):
+        root = procs.scratch_root_path()
+        mine = procs.engine_conversation_dir(grok_build.SPEC, 7)
+        theirs = root / "c-0123456789abcdef"
+        ledger = root / f"i-0123456789ab-{KIND}"
+        for path in (mine, theirs / "work", root / f"h-{theirs.name}", ledger):
+            path.mkdir(parents=True, exist_ok=True)
+        (ledger / theirs.name).touch()
+
+        assert leftovers.shared(grok_build.SPEC)
+        leftovers.everything(grok_build.SPEC)
+
+        assert not mine.exists()
+        assert (theirs / "work").is_dir() and (root / f"h-{theirs.name}").is_dir()
+        assert (ledger / theirs.name).is_file()
+        assert ("forget_folder", theirs) not in box.calls
+
+        (ledger / theirs.name).unlink()
+        assert not leftovers.shared(grok_build.SPEC)
 
 
 class TestDiscovery:
@@ -846,6 +891,16 @@ class TestSignIn:
         assert flow["state"] == "failed"
         assert flow["message"] == grok_build.boundary_sentence("kernel")
         assert agent_db.secret_state(auth.SECRET_NAME) == "missing"
+
+    def test_a_sign_in_whose_service_does_not_resolve_says_so_and_logs_the_launcher(
+        self, grok, raw_logs
+    ):
+        set_knobs(grok.home, "grok_build_login", login="lookup")
+        device_login.start(KIND)
+        flow = settled()
+        assert flow["state"] == "failed"
+        assert flow["message"] == grok_build.LOOKUP_FAILED
+        assert wait_until(lambda: any("launcher: OSError" in text for _n, text in raw_logs), 10)
 
     @pytest.mark.parametrize("play", ["fail", "garbage"])
     def test_a_sign_in_that_did_not_finish_seals_nothing(self, grok, play):
@@ -1257,6 +1312,14 @@ class TestTurns:
         assert status.signed_in is False and status.detail == auth.EXPIRED
         assert status.account == {"method": "subscription"}
         assert grok.account.asked == [], "an ended key is never sent"
+        assert grok_build.SPEC.sign_in.browser is not None
+        assert grok_build.SPEC.sign_in.browser.holds(KIND)
+        refusal = grok_build.authenticate().refusal
+        assert refusal is not None and refusal[1] == auth.EXPIRED
+        refresh()
+        assert engine_chat.signed_out(grok_build.SPEC) == auth.EXPIRED
+        assert auth.sign_out(KIND).ok
+        assert not auth.holds()
 
     @staticmethod
     def assert_a_new_sign_in_starts(grok: Grok) -> None:
@@ -2269,7 +2332,7 @@ def _boxed_sign_in(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, A
         runtime = grok_build.runtime_folder(grok.folder)
         if not (runtime / "Lib").is_dir():
             _copy_runtime(runtime)
-    cwd, _tmp = procs.login_dirs(KIND)
+    cwd, _tmp = procs.engine_login_dirs(grok_build.SPEC)
     env = {
         name: os.environ[name]
         for name in ("SystemRoot", "LOCALAPPDATA", "USERNAME")

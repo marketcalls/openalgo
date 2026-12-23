@@ -131,6 +131,14 @@ def lookup_failed() -> bool:
 MSG_FASTOPEN = getattr(socket, "MSG_FASTOPEN", 0x20000000)
 
 
+def _open_registry_key(path: str) -> None:
+    if sys.platform != "win32":
+        raise PermissionError("no registry here")
+    import winreg
+
+    winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, path))
+
+
 def _try(check: Mapping[str, Any]) -> None:
     """Do what ``check`` names; raises the OS's refusal when the boundary holds."""
     if "socket" in check:
@@ -144,9 +152,7 @@ def _try(check: Mapping[str, Any]) -> None:
         with socket.create_connection(("127.0.0.1", int(check["tcp"])), timeout=5):
             pass
     elif "registry" in check:
-        import winreg
-
-        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, str(check["registry"])))
+        _open_registry_key(str(check["registry"]))
     elif "fast_open" in check:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(5)
@@ -248,7 +254,8 @@ def local_pipes() -> None:
 
     # Adapted from CPython 3.14 Lib/asyncio/windows_utils.py (pipe), Copyright
     # Python Software Foundation, PSF License Version 2; changed: the pipe name
-    # is under \\.\pipe\LOCAL\, the one namespace an app container may create in.
+    # is under \\.\pipe\LOCAL\, the one namespace an app container may create in,
+    # and ends in os.urandom bytes where tempfile.mktemp made it.
     def pipe(
         *, duplex: bool = False, overlapped: tuple[bool, bool] = (True, True), bufsize: int = 8192
     ) -> tuple[int, int]:
@@ -275,6 +282,7 @@ def local_pipes() -> None:
             _winapi.NMPWAIT_WAIT_FOREVER,
             _winapi.NULL,
         )
+        client = None
         try:
             client = _winapi.CreateFile(
                 address, access, 0, _winapi.NULL, _winapi.OPEN_EXISTING, flags, _winapi.NULL
@@ -283,6 +291,8 @@ def local_pipes() -> None:
             connected.GetOverlappedResult(True)
         except BaseException:
             _winapi.CloseHandle(server)
+            if client is not None:
+                _winapi.CloseHandle(client)
             raise
         return server, client
 

@@ -110,14 +110,17 @@ def script(url: str, shell: str = "bash") -> InstallStep:
 
 @dataclass(frozen=True)
 class Leftovers:
-    """What an engine leaves beside its program: ``conversation`` clears one
-    deleted chat's, ``stale`` those whose chat is gone, at app start, and
-    ``everything`` all of them, before its own copy is removed. Each runs on a
-    real thread and raises nothing."""
+    """What an engine leaves beside its program, for this install only:
+    ``conversation`` clears one deleted chat's, ``stale`` those whose chat is
+    gone, at app start, and ``everything`` all of them, after its own copy is
+    removed; ``shared`` says whether another install under the account still
+    has folders of it, which keeps that copy. Each runs on a real thread and
+    raises nothing."""
 
-    conversation: Callable[[int], None]
+    conversation: Callable[[int | str], None]
     stale: Callable[[], None]
     everything: Callable[[], None]
+    shared: Callable[[], bool]
 
 
 @dataclass(frozen=True)
@@ -371,6 +374,10 @@ class BrowserSignIn(Protocol):
     def cancel(self, kind: str) -> object: ...
 
     def sign_out(self, kind: str) -> object: ...
+
+    def holds(self, kind: str) -> bool:
+        """Whether the vault holds a sign-in of ``kind``'s, usable or not."""
+        ...
 
 
 @dataclass(frozen=True)
@@ -662,6 +669,11 @@ class Confinement:
     takes in whole; with it, the bridge sends a longer answer in numbered
     parts and every answer without local paths
     (:mod:`services.agent.engines.answer_parts`). 0 sends answers whole.
+
+    ``connections_per_chat`` is the most bridge connections one chat of an
+    engine that runs inside an OS boundary may hold at once, counting only
+    those that proved its token; a further one waits for a free place. None
+    for no limit of its own.
     """
 
     lever: str = ""
@@ -678,6 +690,7 @@ class Confinement:
     bridge_listed_only: tuple[str, ...] = ()
     calls_announced: bool = False
     answer_bytes: int = 0
+    connections_per_chat: int | None = None
 
 
 @dataclass(frozen=True)

@@ -2567,6 +2567,7 @@ def _engine_snapshot(
         "sign_in_per_provider": sign_in.per_provider,
         "sign_ins": spec.sign_ins() if spec.sign_ins is not None else [],
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
+        "holds_sign_in": sign_in.browser is not None and sign_in.browser.holds(spec.kind),
         "signs_in_own_home": sign_in.terminal_in_own_home,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
@@ -2860,22 +2861,32 @@ def remove_engine(kind: str):
         return refusal
     if engine_standalone.offered(spec) is None:
         return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
-    if any(run.spec.kind == spec.kind for run in engine_run.running()):
-        return _error(
-            f"A {spec.title} chat is answering. Stop it or let it finish, then choose Remove again.",
-            409,
-        )
     settings, refusal = _saved_engines()
     if refusal:
         return refusal
     paths = engine_discovery.saved_cli_paths(settings)
-    started = engine_standalone.start_remove(
+
+    def busy() -> str | None:
+        if any(run.spec.kind == spec.kind for run in engine_run.running()):
+            return (
+                f"A {spec.title} chat is answering. Stop it or let it finish, "
+                "then choose Remove again."
+            )
+        if _device_login().status(spec.kind).live:
+            return (
+                f"A {spec.title} sign-in is running. Finish or cancel it, then choose Remove again."
+            )
+        return None
+
+    refused = engine_standalone.start_remove(
         spec,
         lambda: engine_leftovers.everything(spec),
         lambda: engine_discovery.request_refresh(paths),
+        busy=busy,
+        shared=lambda: engine_leftovers.shared(spec),
     )
-    if not started:
-        return _error(f"OpenAlgo is installing or removing {spec.title} now.", 409)
+    if refused is not None:
+        return _error(refused, 409)
     return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
 
 

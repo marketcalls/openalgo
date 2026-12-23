@@ -278,6 +278,8 @@ export interface EngineSnapshot {
   sign_in_per_provider: boolean
   /** The sign-out route runs the CLI's own sign-out for this engine. */
   can_sign_out: boolean
+  /** OpenAlgo's vault holds a sign-in of this engine's own, usable or not. */
+  holds_sign_in: boolean
   /** The engine's sign-ins with their last failure, for an engine with several. */
   sign_ins: EngineSignIn[]
   /**
@@ -335,8 +337,11 @@ export interface EngineCommandSandbox {
 
 /** The copy of an engine OpenAlgo installs for its own use. */
 export interface EngineOwnCopy {
-  /** `absent`, `installing`, `removing`, `failed` or `installed` (its program matches the pin). */
-  state: 'absent' | 'installing' | 'removing' | 'failed' | 'installed'
+  /**
+   * `absent`, `installing`, `removing`, `failed`, `kept` (a Remove left the program for
+   * another install) or `installed` (its program matches the pin).
+   */
+  state: 'absent' | 'installing' | 'removing' | 'failed' | 'kept' | 'installed'
   /** The pinned release. */
   version: string
   /** The download's size in bytes. */
@@ -347,6 +352,8 @@ export interface EngineOwnCopy {
   reason: string | null
   /** True for a package OpenAlgo runs only from its own copy, never one the trader installed. */
   only_own: boolean
+  /** Something of it is still on this machine for this install: the program folder or chat folders. */
+  left: boolean
 }
 
 /** An API key the trader may save for an engine, described and never shown. */
@@ -463,6 +470,7 @@ function readOwnCopy(value: unknown): EngineOwnCopy | null {
       state !== 'installing' &&
       state !== 'removing' &&
       state !== 'failed' &&
+      state !== 'kept' &&
       state !== 'installed') ||
     typeof copy.version !== 'string' ||
     typeof copy.bytes !== 'number'
@@ -476,6 +484,7 @@ function readOwnCopy(value: unknown): EngineOwnCopy | null {
     done: typeof copy.done === 'number' ? copy.done : 0,
     reason: typeof copy.reason === 'string' && copy.reason.trim() ? copy.reason : null,
     only_own: copy.only_own === true,
+    left: copy.left === true,
   }
 }
 
@@ -549,6 +558,7 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
     tripped_by: readNames(engine.tripped_by),
     sandbox_blocked: engine.sandbox_blocked === true,
     signs_in_own_home: engine.signs_in_own_home === true,
+    holds_sign_in: engine.holds_sign_in === true,
     own_copy: readOwnCopy(engine.own_copy),
     keys: readKeys(engine.keys),
     sign_out_command:
