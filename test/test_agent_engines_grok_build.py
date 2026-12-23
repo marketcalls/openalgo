@@ -1804,10 +1804,33 @@ def _boxed_turn(
     )
     answers = [json.loads(line) for line in done.stdout.decode().splitlines() if line]
     said = done.stderr.decode(errors="replace")[-3000:]
-    assert answers, said
+    assert answers, (f"exit {done.returncode}", said, _mac_denials())
     assert not any(_check_of(answer) == "start" for answer in answers), said
     BOXED_STDERR[:] = [f"exit {done.returncode}", said]
     return answers
+
+
+def _mac_denials() -> str:
+    """The sandbox's own record of what it refused in the last minutes, on macOS."""
+    if sys.platform != "darwin":
+        return ""
+    done = subprocess.run(
+        [
+            "/usr/bin/log",
+            "show",
+            "--last",
+            "3m",
+            "--style",
+            "compact",
+            "--predicate",
+            'sender == "Sandbox" OR eventMessage CONTAINS "deny("',
+        ],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    lines = [line for line in done.stdout.decode(errors="replace").splitlines() if "deny" in line]
+    return "\n".join(lines[-60:]) or done.stderr.decode(errors="replace")[-500:]
 
 
 #: The launcher's exit code and stderr from the last boxed turn, for a failing
