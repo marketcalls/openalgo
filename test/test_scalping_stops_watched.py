@@ -329,13 +329,18 @@ def test_every_tenth_look_connects_although_the_broker_seems_logged_out(desk, mo
 def test_what_the_trader_does_connects_although_the_broker_seems_logged_out(
     desk, monkeypatch, asks
 ):
-    looks = []
-    monkeypatch.setattr(broker_keys, "is_logged_out", lambda: looks.append(1) or True)
+    looked = threading.Event()
+
+    def is_logged_out():
+        looked.set()
+        return True
+
+    monkeypatch.setattr(broker_keys, "is_logged_out", is_logged_out)
     monkeypatch.setattr(mod, "FEED_WAITS_SEC", (0.05, 60.0))
     desk.is_feed_there = False
     desk.save(LIVE, "live")
     desk.monitor.start()
-    wait_for(lambda: looks)
+    assert looked.wait(5)
     assert desk.connects == 1
 
     desk.is_feed_there = True

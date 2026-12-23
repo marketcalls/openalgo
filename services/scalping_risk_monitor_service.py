@@ -53,7 +53,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 FEED_WAITS_SEC = (5.0, 10.0, 30.0, 60.0)  # between looks for missing prices, the last one repeats
-QUIET_LOOKS = 9  # after a failed connect, looks that do not connect while logged out
+CONNECT_EVERY = 10  # of the looks nobody asked for, the ones that connect though logged out
 QUIET_SEC = 120.0  # after this long without trouble, the waits start small again
 EXIT_LOOK_SEC = 1.0  # between looks while the exit of a leg is under way
 LEVEL_FIELDS = ("current_sl", "highest_price", "lowest_price")
@@ -254,7 +254,7 @@ class ScalpingRiskMonitor:
         self._stopped = False
         self._wake = threading.Event()
         self._waits = _Waits()
-        self._quiet_looks = 0
+        self._needs_login = False
         self._refused: set[str] = set()
         #: When another part of the app last unsubscribed the symbol of a stop.
         self._taken_at: dict[str, float] = {}
@@ -303,6 +303,7 @@ class ScalpingRiskMonitor:
         """Sync when asked, and again until every active stop is watched."""
         left: _Left | None = None
         told: _Left | None = None
+        looks = 0
         while True:
             with self._sync_lock:
                 asked, self._sync_pending = self._sync_pending, False
@@ -314,12 +315,13 @@ class ScalpingRiskMonitor:
                     return
             if asked:
                 self._waits.start_again()
-                self._quiet_looks = 0
             elif self._wake.wait(EXIT_LOOK_SEC if left is _Left.EXIT else self._waits.next()):
                 continue
             if self._is_stopping():
                 continue
             self._prices_lost = False
+            looks = 0 if asked else looks + 1
+            self._needs_login = looks % CONNECT_EVERY != 0
             error: Exception | None = None
             try:
                 left = self.sync()
@@ -505,8 +507,7 @@ class ScalpingRiskMonitor:
     def _ensure_ws(self) -> bool:
         if _client_usable(self._ws):
             return True
-        if self._quiet_looks and self._is_logged_out():
-            self._quiet_looks -= 1
+        if self._needs_login and self._is_logged_out():
             return False
         api_key = self._resolve_api_key()
         if not api_key:
@@ -516,10 +517,8 @@ class ScalpingRiskMonitor:
 
             ws = get_websocket_client(api_key)
         except Exception as e:
-            self._quiet_looks = QUIET_LOOKS
             logger.debug("Scalping risk monitor: feed not available yet: %s", e)
             return False
-        self._quiet_looks = 0
         with self._lock:
             if ws is not self._ws:
                 # A replacement client holds none of our subscriptions, so none
