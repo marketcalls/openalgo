@@ -25,7 +25,8 @@ one-time code. Neither needs a public address.
 - Disconnect or unpair while a bot is still answering, and nothing more of that
   answer is sent. It stays in the chat in OpenAlgo. The same goes for a report
   still waiting to be sent, and a question a report asked there is no longer
-  answered from it, also when you pair another account.
+  answered from it, also when you pair another account. The question rule holds
+  for Telegram and WhatsApp too.
 - **Upgrade from 2.0.4.4:** nothing to do. The first start records that your
   routines, check-backs and watches that already send to Slack or Discord go to
   the alert channel they use now, and they stay there when you pair the app.
