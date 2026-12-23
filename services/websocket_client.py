@@ -980,7 +980,7 @@ CONNECT_FAILED_MESSAGE = "Failed to connect to WebSocket server"
 
 
 def get_websocket_client(
-    api_key: str, host: str = "localhost", port: int = 8765
+    api_key: str, host: str = "localhost", port: int | None = None
 ) -> WebSocketClient:
     """
     Get or create a WebSocket client instance for the given API key.
@@ -995,7 +995,8 @@ def get_websocket_client(
     Args:
         api_key: API key for authentication
         host: WebSocket server host
-        port: WebSocket server port
+        port: WebSocket server port, by default the one this OpenAlgo's own
+            server listens on (WEBSOCKET_PORT)
 
     Returns:
         WebSocketClient instance
@@ -1003,6 +1004,8 @@ def get_websocket_client(
     Raises:
         ConnectionError: The server could not be reached or refused the key.
     """
+    if port is None:
+        port = int(os.getenv("WEBSOCKET_PORT", "8765"))
     with _client_lock:
         client = _client_instances.get(api_key)
         if client is not None and client.alive:

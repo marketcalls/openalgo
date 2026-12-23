@@ -152,6 +152,17 @@ def test_a_failed_connect_leaves_no_thread_behind(fast, forget_clients):
     )
 
 
+def test_the_port_is_the_one_this_openalgo_listens_on(fast_backoff, forget_clients, monkeypatch):
+    stub = ProxyStub()
+    monkeypatch.setenv("WEBSOCKET_PORT", str(stub.port))
+    forget_clients.append("gt-own-port-key")
+    try:
+        assert wc.get_websocket_client("gt-own-port-key").connected
+        assert stub.auths == 1
+    finally:
+        stub.close()
+
+
 def test_a_slow_connect_for_one_key_does_not_hold_up_another(
     fast_backoff, forget_clients, monkeypatch
 ):
