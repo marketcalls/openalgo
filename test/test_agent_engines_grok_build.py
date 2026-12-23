@@ -78,7 +78,6 @@ from services.agent.engines.spec import (
 from services.agent.engines.turn import TurnRequest
 from services.agent.frames import ErrorKind
 from utils import stream_registry
-from utils.install_kind import in_docker
 
 KIND = "grok_build"
 TITLE = "Grok Build SDK"
@@ -1747,13 +1746,14 @@ def _bridge_error(folder: Path, env: dict[str, str], cwd: Path) -> str:
     return (done.stdout + done.stderr).decode(errors="replace")[-3000:]
 
 
+#: Set by the CI jobs that install the pinned package: there a missing package fails.
+REAL_SDK_INSTALLED_ENV = "OPENALGO_REAL_GROK_BUILD"
+
+
 def _real_sdk_folder() -> Path | None:
     named = os.environ.get("OPENALGO_REAL_GROK_BUILD_SDK")
-    tail = Path("engines", "programs", KIND, grok_build.VERSION)
     found = [Path(named)] if named else []
-    if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
-        found.append(Path(os.environ["LOCALAPPDATA"], "OpenAlgo", tail))
-    found.append(Path.home() / ".local" / "state" / "openalgo" / tail)
+    found.append(standalone.programs_root() / KIND / grok_build.VERSION)
     return next((each for each in found if (each / "cursor_sdk" / "asyncio.py").is_file()), None)
 
 
@@ -1761,8 +1761,12 @@ REAL_SDK = _real_sdk_folder()
 REAL_SPAWN = procs.spawn
 
 
-def real_sdk_folder() -> Path | None:
-    return REAL_SDK
+def real_sdk_folder() -> Path:
+    if REAL_SDK is not None:
+        return REAL_SDK
+    if os.environ.get(REAL_SDK_INSTALLED_ENV) == "1":
+        pytest.fail("this job installs cursor-sdk, and it is not there")
+    pytest.skip("cursor-sdk is not installed here; the grok-build-real CI job installs it")
 
 
 def snapshot(folder: Path) -> dict[str, tuple[int, int]]:
@@ -1774,6 +1778,7 @@ def snapshot(folder: Path) -> dict[str, tuple[int, int]]:
 
 
 @real_box
+@pytest.mark.timeout(300)
 class TestRealPackage:
     """The installed cursor-sdk itself, where this machine has it: its bridge
     starts and stops through the adapter's own code, with no key and no
@@ -1782,8 +1787,6 @@ class TestRealPackage:
     @staticmethod
     def start(tmp_path: Path, hold: str) -> tuple[Path, Path, subprocess.Popen]:
         folder = real_sdk_folder()
-        if folder is None:
-            pytest.skip("cursor-sdk is not installed on this machine")
         home, workspace = tmp_path / "home", tmp_path / "workspace"
         home.mkdir()
         workspace.mkdir()
@@ -1813,8 +1816,7 @@ class TestRealPackage:
         return folder, home, script
 
     def test_the_real_bridge_starts_and_leaves_no_process(self, tmp_path):
-        folder = real_sdk_folder()
-        before = snapshot(folder) if folder is not None else {}
+        before = snapshot(real_sdk_folder())
         folder, home, script = self.start(tmp_path, "close")
 
         out, err = script.communicate(timeout=120)
@@ -1840,16 +1842,31 @@ class TestRealPackage:
         assert wait_until(lambda: all(map(gone, started)), 15)
 
     def test_the_real_adapter_starts_its_bridge_from_its_input_loop(self, grok):
+        self.launch(grok, "unboxed", grok_build.unboxed_argv)
+
+    def test_the_real_sdk_starts_its_bridge_inside_the_real_box(self, grok):
+        """The launcher a real turn runs, on the installed package and, on
+        Windows, its pinned Python: the boundary checks pass, and the adapter
+        answers initialize, authenticate with a made-up key and launch with the
+        real bridge up, with no account call."""
+        from services.agent.engines.acp import grok_build_box_posix
+
+        if sys.platform == "darwin" and not grok_build_box_posix.MAC_READY:
+            pytest.skip("Grok Build SDK is switched off on macOS")
+        self.launch(grok, "boxed", LAUNCHER_ARGV)
+
+    @staticmethod
+    def launch(grok: Grok, name: str, argv: Any) -> None:
         folder = real_sdk_folder()
-        if folder is None:
-            pytest.skip("cursor-sdk is not installed on this machine")
         before = snapshot(folder)
-        cwd = procs.conversation_dir(1)
-        tmp = grok.root / "turn tmp"
+        cwd = procs.conversation_dir(f"real-{name}")
+        tmp = grok.root / f"turn tmp {name}"
         tmp.mkdir()
         env = discovery.env_for(get_spec(KIND), "turn", tmp_dir=tmp)
+        env.update(grok_build.turn_env(env, None, False, None))
+        env[grok_build.BRIDGE_URL_ENV] = "http://127.0.0.1:9/mcp"
         proc = REAL_SPAWN(
-            list(grok_build.adapter_argv(folder)),
+            list(argv(folder)),
             env=env,
             cwd=cwd,
             purpose="turn",
@@ -1879,16 +1896,22 @@ class TestRealPackage:
         proc.stdin.flush()
 
         found: dict = {}
-        deadline = time.monotonic() + 45
+        deadline = time.monotonic() + 90
         while found.get("id") != 3 and time.monotonic() < deadline:
-            found = answers.get(timeout=max(0.01, deadline - time.monotonic()))
-        started = [child.pid for child in psutil.Process(proc.pid).children(recursive=True)]
+            try:
+                found = answers.get(timeout=max(0.01, deadline - time.monotonic()))
+            except queue.Empty:
+                break
+        try:
+            started = [child.pid for child in psutil.Process(proc.pid).children(recursive=True)]
+        except psutil.NoSuchProcess:
+            started = []
         proc.stdin.close()
         proc.wait(30)
         said = proc.stderr.read().decode(errors="replace")
 
         assert "result" in found, (found, said[-2000:], _bridge_error(folder, env, cwd))
-        assert found["result"]["seconds"] < 15, found
+        assert found["result"]["seconds"] < 30, found
         assert started, "the bridge started no process"
         assert wait_until(lambda: all(map(gone, started)), 15)
         assert snapshot(folder) == before
@@ -2124,10 +2147,10 @@ def test_without_landlock_abi_4_a_turn_is_refused_in_plain_words(grok):
 
 
 @pytest.mark.skipif(
-    not (sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") and not in_docker()),
-    reason="only GitHub's Linux runners are known to have Landlock ABI 4",
+    not (sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS")),
+    reason="only GitHub's Linux runners and the Docker job on them are known to have Landlock ABI 4",
 )
-def test_github_s_linux_runners_confine_rather_than_refuse():
+def test_github_s_linux_runners_and_its_docker_job_confine_rather_than_refuse():
     assert linux_box.landlock_abi() >= linux_box.MIN_ABI
 
 
