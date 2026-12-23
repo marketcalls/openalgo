@@ -129,7 +129,10 @@ Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
   contract once it has expired, and one settled after that booked its profit as
   if it were a whole coin. A position from before the upgrade gets its size at
   the next start. When the size is not known anywhere, the position stays open
-  and the position book says why.
+  and keeps its margin, and the position book and a close by hand say why. A
+  sandbox reset frees the margin.
+- **The turnover in the cost report counts the contract size.** 20 contracts of
+  0.001 at 500 showed 10,000 instead of 10. Indian figures are unchanged.
 - **A GTT fires when it is the only thing in the book.** The polling engine
   looked at GTTs only when an ordinary order was resting too.
 - **Crypto contracts settle at 17:30 IST** and the intraday square-off leaves
@@ -156,7 +159,8 @@ Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
   success. A delivery sale cannot be raised past the shares held.
 - An old migration of the orders table, for installs from before 2.0.1.6, keeps
   every column and index it finds. If it was interrupted, the next run brings
-  back the orders it had set aside.
+  back the orders it had set aside: the ones that were still open come back
+  cancelled, and none from before the last sandbox reset comes back.
 
 Contributed by punksterlabs (#1628, #1703, #1659). Fractional quantities reported
 by venugopalreddy22169-a11y (#2903).
