@@ -86,7 +86,7 @@ class _Part:
         """:meth:`value`, a ``$variable`` read as what it starts as."""
         node = self.args.get(name)
         if isinstance(node, openui_lang.State):
-            statement = self.program.statements.get(node.name)
+            statement = self.program.statements.get(f"${node.name}")
             node = statement.value if statement is not None else None
             return None if node is None else openui_lang.constant(node, self.program.statements)
         return self.value(name)

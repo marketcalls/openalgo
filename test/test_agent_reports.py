@@ -17,10 +17,12 @@ from blueprints import agent as agent_routes
 from database import agent_db
 from services.agent import (
     compaction,
+    dashboard_text,
     data_text,
     events,
     inbox,
     live_turns,
+    openui_names,
     report_delivery,
     reports,
     routines,
@@ -799,7 +801,8 @@ class TestViewsInAReport:
             ),
             (
                 'Card("Employees", [Stat(601546, "number", 590000, "up", "FY26")])',
-                "**Employees**\n\n| Label | Value |\n|---|---|\n| FY26 | 6,01,546 |",
+                "**Employees**\n\n| Label | Value | Previous |\n|---|---|---|\n"
+                "| FY26 | 6,01,546 | 5,90,000 |",
             ),
             (
                 'Card("Margin", [Heatmap(["TCS", "TCS", "INFY"], ["Q1", "Q2", "Q1"], '
@@ -810,8 +813,8 @@ class TestViewsInAReport:
             (
                 'Card("Retention", [Cohorts(["2024", "2024", "2025"], ["Month 0", "Month 1", '
                 '"Month 0"], [100, 62, 100], [500, 500, 640])])',
-                "**Retention**\n\n| Label | Month 0 | Month 1 |\n|---|---|---|\n"
-                "| 2024 | 100 | 62 |\n| 2025 | 100 | - |",
+                "**Retention**\n\n| Label | Size | Month 0 | Month 1 |\n|---|---|---|---|\n"
+                "| 2024 | 500 | 100% | 62% |\n| 2025 | 640 | 100% | - |",
             ),
             (
                 'Card("Feeds", [StatusTimeline(["NSE", "BSE", "NSE"], ["Mon", "Mon", "Tue"], '
@@ -863,39 +866,61 @@ class TestViewsInAReport:
 
         assert sent_text == (
             "Numbers typed by the assistant:\n\n"
-            "| Label | Value |\n|---|---|\n| Revenue | 63,437 |\n| Margin | 24.5 |"
+            "| Label | Value |\n|---|---|\n| Revenue | 63,437 |\n| Margin | 24.5% |"
         )
 
     @pytest.mark.parametrize(
-        "markup",
+        ("card", "named"),
         [
-            'root = Dashboard([lead])\nq = Query("positions", {}, {positions: []})\n'
-            'lead = Section("", [Row([c])])\nc = Card("P&L", [Leaderboard('
-            "q.positions.symbol, q.positions.pnl)])",
-            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
-            'c = Card("Odd", [Heatmap(["A"], ["Q1"], [1, 2])])',
-            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
-            'c = Card("Odd", [Heatmap(["A"], ["Q1"], [[1]])])',
-            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
-            'c = Card("Odd", [Dumbbell(["A", "B"], [1, 2], [3])])',
-            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\nc = Card("x", rows)\n'
-            "rows = more\nmore = rows",
-            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
-            'c = Card("Odd", [Table([Column("A", [1, 2]), Column("B", [1])])])',
-            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
-            'c = Card("x", [Table(rows)])\nrows = more\nmore = rows',
+            ('Card("P&L", [Leaderboard(q.positions.symbol, q.positions.pnl)])', "P&L"),
+            ('Card("Odd", [Heatmap(["A"], ["Q1"], [1, 2])])', "Odd"),
+            ('Card("Odd", [Heatmap(["A"], ["Q1"], [[1]])])', "Odd"),
+            ('Card("Odd", [Dumbbell(["A", "B"], [1, 2], [3])])', "Odd"),
+            ('Card("Loop", [Table(rows)])\nrows = more\nmore = rows', "Loop"),
+            ('Card("Sorted", [Bars(@Sort(["A"], "a"), [Series("S", [1])])])', "Sorted"),
+            ('Card("Drawn", [Table([Column("Trend", [[1, 2]], "sparkline")])])', "Drawn"),
+            ('Card("Empty", [Donut(["A", "B"], [0, -1])])', "Empty"),
+            ('Card("", [TimeSeries(["A"], [Series("S", q.positions.pnl)])])', "time series"),
+            (
+                '$v == "a" ? Card("One", [Stat(1)]) : Card("Two", [Stat(2)])\n$v = "a"',
+                "One, Two",
+            ),
+            (
+                'Card("Names", [Table([Column("Symbol", ["SBIN"]), '
+                'Column("P&L", q.positions.pnl)])])',
+                "Names",
+            ),
+            (
+                'Card("Found", [Table([Column("Day", ["2026-05-14"]), Column("Close", [5])], '
+                '10, false, "May")])',
+                "Found",
+            ),
         ],
         ids=[
-            "query",
-            "ragged-grid",
-            "grid-of-lists",
-            "ragged-lists",
-            "cycle",
-            "ragged-table",
-            "column-cycle",
+            *("query", "ragged-grid", "grid-of-lists", "ragged-lists", "column-cycle"),
+            *("function", "drawing", "nothing-above-zero", "no-title", "choice"),
+            *("labels-only", "search-in-dates"),
         ],
     )
-    def test_a_dashboard_figure_it_cannot_read_is_skipped_safely(self, markup: str) -> None:
+    def test_a_card_that_cannot_be_put_into_text_is_named_in_one_line(
+        self, card: str, named: str
+    ) -> None:
+        markup = (
+            'root = Dashboard([lead])\nq = Query("positions", {}, {positions: []})\n'
+            f'lead = Section("", [Row([c])])\nc = {card}'
+        )
+
+        assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == [
+            f"Only in the view in OpenAlgo: {named}."
+        ]
+
+    @pytest.mark.timeout(10)
+    def test_a_dashboard_whose_card_holds_a_cycle_sends_nothing(self) -> None:
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\nc = Card("x", rows)\n'
+            "rows = more\nmore = rows"
+        )
+
         assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
 
     def test_lists_of_uneven_length_leave_the_other_cards_in_the_report(self) -> None:
@@ -907,7 +932,205 @@ class TestViewsInAReport:
 
         (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
 
-        assert "**Good**" in sent_text and "Odd" not in sent_text
+        assert "**Good**" in sent_text and "**Odd**" not in sent_text
+        assert sent_text.endswith("\n\nOnly in the view in OpenAlgo: Odd.")
+
+    @pytest.mark.parametrize(
+        ("card", "table"),
+        [
+            (
+                'Waterfall(["Start", "Sales", "Costs", "Gross", "Tax"], [100, 20, -60, 0, -10], '
+                '"number", "Net", "up", ["Gross"])',
+                "| Label | Value |\n|---|---|\n| Start | 100 |\n| Sales | +20 |\n| Costs | -60 |\n"
+                "| Gross | 60 |\n| Tax | -10 |\n| Net | 50 |",
+            ),
+            (
+                'Leaderboard(["A", "B", "C", "D"], [1, 3, 2, null], null, null, null, 2)',
+                "| Label | Value |\n|---|---|\n| B | 3 |\n| C | 2 |\n\nand 2 more rows",
+            ),
+            (
+                'GeoMap("world", ["India", "Japan"], [1, 3], null, null, null, 1, "total")',
+                "| Label | Value |\n|---|---|\n| Japan | 75% |\n\nand 1 more row",
+            ),
+            (
+                'Donut(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"], '
+                "[9, 8, 7, 6, 5, 4, 3, 2, 1, 0])",
+                "| Label | Value |\n|---|---|\n| A | 9 |\n| B | 8 |\n| C | 7 |\n| D | 6 |\n| E | 5 |\n"
+                "| F | 4 |\n| G | 3 |\n| Other \\(2 parts\\) | 3 |\n\nand 1 more row",
+            ),
+            (
+                'Table([Column("Symbol", ["SBIN", "TCS", "SBILIFE", "SBICARD"]), '
+                'Column("Value", [10, 20, 30, 40], "number", null, null, null, "sum")], '
+                "2, true, $find)",
+                "| Symbol | Value |\n|---|---|\n| SBIN | 10 |\n| SBILIFE | 30 |\n| Total | 80 |\n\n"
+                "and 2 more rows",
+            ),
+            (
+                'Table([Column("Symbol", ["A", "B", "C"]), Column("Price", [1200, 12400, 90], '
+                '"number", {type: "currency", currency: "USD"})], 10, false, "$12,4")',
+                "| Symbol | Price |\n|---|---|\n| B | $12,400 |\n\nand 2 more rows",
+            ),
+            (
+                'Table([Column("Sector", ["Bank", "IT", "Bank"]), Column("Return", [1, 2, 3], '
+                '"delta", null, null, null, "average")], 10, true, "", "Sector")',
+                "| Sector | Return |\n|---|---|\n| Bank | +1% |\n| Bank | +3% |\n| IT | +2% |\n"
+                "| Total | 2 |",
+            ),
+            (
+                'Table([Column("Symbol", ["A"]), Column("Tags", [["PSU", "Bank"]], "chip"), '
+                'Column("Feeds", [["good", "bad"]], "states"), Column("Done", [40], "progress")])',
+                "| Symbol | Tags | Feeds | Done |\n|---|---|---|---|\n"
+                "| A | PSU, Bank | 1 of 2 good | 40% |",
+            ),
+            (
+                'Table([Column("A", [1, 2]), Column("B", [1])])',
+                "| A | B |\n|---|---|\n| 1 | 1 |\n| 2 | - |",
+            ),
+            (
+                'Flow(["Sales", "Costs", "Sales"], ["Costs", "Sales", "Tax"], [5, 4, 0])',
+                "| From | To | Value |\n|---|---|---|\n| Sales | Costs | 5 |\n\nand 2 more rows",
+            ),
+            (
+                'Heatmap(["A", "A", "B"], ["Q1", "Q2", "Q1"], [1, 3, 4], null, true, null, "row")',
+                "| Label | Q1 | Q2 |\n|---|---|---|\n| A | 25% | 75% |\n| B | 100% | - |",
+            ),
+            (
+                'Cohorts(["2024", "2024"], ["Month 0", "Month 1"], [100, 62.5], [500, 500], '
+                'null, "people", true)',
+                "| Label | Size | Month 0 | Month 1 |\n|---|---|---|---|\n| 2024 | 500 | 500 | 313 |",
+            ),
+            (
+                'TimeSeries(["FY25", "FY26", "FY27"], [Series("Sales", [1, 2, 3])], "line", '
+                'null, null, null, null, null, null, "FY27")',
+                "| Label | Sales |\n|---|---|\n| FY25 | 1 |\n| FY26 | 2 |\n"
+                "| FY27 \\(forecast\\) | 3 |",
+            ),
+            (
+                'Funnel(["Seen", "Bought"], [10, 4], null, null, null, '
+                '[Series("New", [6, 1]), Series("Old", [4, 3])])',
+                "| Label | Value | New | Old |\n|---|---|---|---|\n| Seen | 10 | 6 | 4 |\n"
+                "| Bought | 4 | 1 | 3 |",
+            ),
+        ],
+        ids=[
+            *("waterfall", "ranking", "map-shares", "parts", "table-search", "table-search-shown"),
+            *("table-groups", "table-cells", "table-short-column", "flow", "heatmap-shares"),
+            *("cohort-people", "forecast", "funnel-segments"),
+        ],
+    )
+    def test_a_dashboard_report_shows_the_rows_and_numbers_the_card_shows(
+        self, card: str, table: str
+    ) -> None:
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n$find = "sbi"\n'
+            f'c = Card("Now", [{card}])'
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text == f"Numbers typed by the assistant:\n\n**Now**\n\n{table}"
+
+    @pytest.mark.parametrize(
+        ("value", "fmt", "text"),
+        [
+            ("0.245", '"ratio"', "24.5%"),
+            ("24.5", '"percent"', "24.5%"),
+            ("64259", '{type: "number", suffix: " cr"}', "64,259 cr"),
+            ("6425900", '{type: "currency", currency: "INR"}', "\u20b964,25,900"),
+            ("6425900", '{type: "currency", currency: "USD"}', "$6,425,900"),
+            ("1250000", '"compact"', "1.25M"),
+            ("22.45", '"multiplier"', "22.5x"),
+            ("1.005", "null", "1.01"),
+            ("0.001", "null", "\\<0.01"),
+            ("95", '"duration"', "1m 35s"),
+            ("null", '"percent"', "-"),
+        ],
+    )
+    def test_a_reported_figure_keeps_its_own_format_and_unit(
+        self, value: str, fmt: str, text: str
+    ) -> None:
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            f'c = Card("Now", [KeyValues([KeyValue("Figure", {value}, {fmt})])])'
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text.endswith(f"| Figure | {text} |")
+
+    def test_headline_numbers_that_can_be_read_are_sent_and_the_others_named(self) -> None:
+        markup = (
+            'root = Dashboard([lead])\nq = Query("quotes", {}, {quote: {}})\n'
+            'lead = Section("Today", [Kpis([Kpi("LTP", q.quote.ltp), Kpi("Margin", 24.5, '
+            '"percent", 22), Kpi("Sales", 60, null, null, null, null, Progress(80)), '
+            'Kpi("Staff", 4, null, null, null, null, Split(["Desk", "Field"], [3, 1])), '
+            'Kpi("Change", $p == "1D" ? 1 : 5)])])\n$p = "1D"'
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text == (
+            "Numbers typed by the assistant:\n\n**Today**\n\n"
+            "| Label | Value | Previous | Target |\n|---|---|---|---|\n"
+            "| Margin | 24.5% | 22% |  |\n| Sales | 60 |  | 80 |\n| Staff | 4 |  |  |\n\n"
+            "**Staff**\n\n| Part | Share |\n|---|---|\n| Desk | 75% |\n| Field | 25% |\n\n"
+            "Only in the view in OpenAlgo: LTP in Today, Change in Today."
+        )
+
+    def test_a_line_or_a_column_that_cannot_be_read_is_named_beside_the_others(self) -> None:
+        markup = (
+            'root = Dashboard([lead])\nq = Query("quotes", {}, {quote: {}})\n'
+            'lead = Section("", [Row([a, b])])\n'
+            'a = Card("Lines", [Bars(["FY26"], [Series("Sales", [5]), Series("LTP", q.x)])])\n'
+            'b = Card("Peers", [Table([Column("P/E", [22.5]), Column("Price", q.y)]), '
+            "Leaderboard(q.a, q.b)])"
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert "| FY26 | 5 |" in sent_text and "| 22.5 |" in sent_text
+        assert sent_text.endswith(
+            "\n\nOnly in the view in OpenAlgo: LTP in Lines, Price in Peers, part of Peers."
+        )
+
+    def test_lists_read_from_written_rows_are_sent(self) -> None:
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Kpis(@Each(rows, "r", '
+            "Kpi(r.name, r.value))), Row([c])])\n"
+            'rows = [{name: "P/E", value: 22.5}, {name: "ROE", value: 18}]\n'
+            'd = {names: ["TCS"], margin: [24]}\n'
+            'c = Card("Peers", [Leaderboard(rows.name, rows.value), Leaderboard(d.names, '
+            "d.margin)])"
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text.count("| P/E | 22.5 |") == 2 and "| TCS | 24 |" in sent_text
+        assert "Only in the view" not in sent_text
+
+    def test_a_long_waterfall_keeps_its_last_total(self) -> None:
+        names = ", ".join(f'"N{at}"' for at in range(20))
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            f'c = Card("Bridge", [Waterfall([{names}], [{", ".join(["1"] * 20)}])])'
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text.endswith("| N14 | +1 |\n| End | 20 |\n\nand 5 more rows")
+
+    def test_a_dashboard_too_large_to_read_leaves_one_line(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(dashboard_text, "Budget", lambda: openui_names.Budget(3))
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            'c = Card("Now", [Stat(1), Stat(2), Stat(3)])'
+        )
+
+        assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == [
+            "Only in the view in OpenAlgo: the whole dashboard."
+        ]
 
     def test_a_grid_too_sparse_to_print_whole_is_a_row_for_each_cell(self) -> None:
         names = ", ".join(f'"N{at}"' for at in range(100))
@@ -951,7 +1174,7 @@ class TestViewsInAReport:
         (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
 
         assert sent_text.count("**Ratios**") == 1
-        assert "Untabled" not in sent_text
+        assert sent_text.endswith("\n\nOnly in the view in OpenAlgo: Untabled.")
         assert "| Margin | 3 |" in sent_text
 
     @pytest.mark.timeout(10)

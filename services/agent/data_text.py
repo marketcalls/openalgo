@@ -126,6 +126,10 @@ def _text_tables(spec: Mapping[str, Any]) -> list[_TextTable]:
     return [_one(table, TEXT_ROWS)]
 
 
+def _more_rows(left: int) -> str:
+    return f"and {left} more row" + ("" if left == 1 else "s")
+
+
 def _closing(spec: Mapping[str, Any]) -> list[str]:
     """What follows the rows: what each read left out, then why the view is a table.
 
@@ -168,7 +172,7 @@ def as_text(spec: Mapping[str, Any], title: str = "") -> str:
             lines.append(" | ".join(table.headers))
         lines.extend(" | ".join(row) for row in table.rows)
         if table.left:
-            lines.append(f"and {table.left} more rows")
+            lines.append(_more_rows(table.left))
     lines.extend(_closing(spec))
     return "\n".join(lines)
 
@@ -198,7 +202,7 @@ def _markdown(
             "| " + " | ".join(_markdown_cell(cell) for cell in row) + " |" for row in table.rows
         )
         if table.left:
-            lines.extend(["", f"and {table.left} more rows"])
+            lines.extend(["", _more_rows(table.left)])
     for line in closing:
         lines.extend(["", line])
     return "\n".join(lines)
