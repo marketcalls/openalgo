@@ -50,6 +50,7 @@ from services.agent.engines import (
     confinement,
     device_login,
     discovery,
+    linux_box,
     procs,
     standalone,
 )
@@ -231,8 +232,7 @@ def grok(monkeypatch, tmp_path) -> Iterator[Grok]:
     spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive))
     monkeypatch.setattr(grok_build, "SPEC", spec)
     node = standalone.install(spec, client=serving(archive))
-    if sys.platform == "win32":
-        monkeypatch.setattr(grok_build, "adapter_argv", grok_build.unboxed_argv)
+    monkeypatch.setattr(grok_build, "adapter_argv", grok_build.unboxed_argv)
     stub = Account()
     account.use_fetch(stub)
     account.forget()
@@ -1639,15 +1639,18 @@ def _copy_runtime(into: Path) -> None:
 
 
 def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    runtime = grok_build.runtime_folder(grok.folder)
-    if not (runtime / "Lib").is_dir():
-        _copy_runtime(runtime)
+    if sys.platform == "win32":
+        runtime = grok_build.runtime_folder(grok.folder)
+        if not (runtime / "Lib").is_dir():
+            _copy_runtime(runtime)
     cwd = procs.conversation_dir(f"boxed-{len(checks)}")
     env = {
         name: os.environ[name]
         for name in ("SystemRoot", "LOCALAPPDATA", "USERNAME")
         if name in os.environ
     }
+    if sys.platform != "win32":
+        env.update({"PATH": "/usr/bin:/bin", "HOME": str(grok.home)})
     env[grok_build.BRIDGE_URL_ENV] = "http://127.0.0.1:9/mcp"
     env[grok_build.CHECKS_ENV] = json.dumps(checks)
     lines = [
@@ -1665,18 +1668,8 @@ def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]
             "params": {"cwd": str(cwd), "mcpServers": []},
         },
     ]
-    argv = [
-        sys.executable,
-        "-I",
-        "-B",
-        str(grok_build.BOX),
-        "--sdk",
-        str(grok.folder),
-        "--runtime",
-        str(runtime),
-    ]
     done = subprocess.run(
-        argv,
+        list(LAUNCHER_ARGV(grok.folder)),
         input="".join(json.dumps(line) + "\n" for line in lines).encode(),
         capture_output=True,
         cwd=cwd,
@@ -1692,9 +1685,36 @@ def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]
 ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="the container is Windows only")
-class TestWindowsBoundary:
-    def test_the_adapter_answers_from_its_own_container(self, grok):
+LAUNCHER_ARGV = grok_build.adapter_argv
+LINUX_UNCONFINABLE = sys.platform == "linux" and linux_box.landlock_abi() < linux_box.MIN_ABI
+confinable = pytest.mark.skipif(
+    sys.platform not in ("win32", "linux") or LINUX_UNCONFINABLE,
+    reason="no boundary on this system, refused instead",
+)
+
+
+@pytest.mark.skipif(not LINUX_UNCONFINABLE, reason="this kernel can confine the engine")
+def test_without_landlock_abi_4_a_turn_is_refused_in_plain_words(grok):
+    answers = _boxed_turn(grok, grok_build.boundary_checks())
+
+    check = answers[0]["error"]["data"]["check"]
+    assert check in ("kernel", "landlock")
+    _kind, sentence = grok_build.error_sentence(answers[0]["error"], None) or ("", "")
+    assert sentence.endswith("The other engines still work.")
+    assert "6.7" in sentence or "Landlock" in sentence
+
+
+@pytest.mark.skipif(
+    not (sys.platform == "linux" and os.environ.get("GITHUB_ACTIONS") and not in_docker()),
+    reason="only GitHub's Linux runners are known to have Landlock ABI 4",
+)
+def test_github_s_linux_runners_confine_rather_than_refuse():
+    assert linux_box.landlock_abi() >= linux_box.MIN_ABI
+
+
+@confinable
+class TestBoundary:
+    def test_the_adapter_answers_from_inside(self, grok):
         checks = [
             *grok_build.boundary_checks(),
             {"label": "profile", "path": str(grok.root), "folder": True},
@@ -1717,8 +1737,9 @@ class TestWindowsBoundary:
         kind, sentence = grok_build.error_sentence(error, None) or ("", "")
         assert kind == ErrorKind.CONFIG
         assert sentence.startswith("Grok Build SDK was not started: inside its boundary it could")
-        assert "Program Files" in sentence
+        assert ("Program Files" in sentence) is (sys.platform == "win32")
 
+    @pytest.mark.skipif(sys.platform != "win32", reason="Program Files is a Windows folder")
     def test_openalgo_in_a_folder_every_app_may_read_is_refused(self, grok, tmp_path):
         from services.agent.engines import win_box
 

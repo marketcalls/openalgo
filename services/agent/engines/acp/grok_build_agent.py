@@ -518,7 +518,7 @@ class Server:
                 for item in entry.get("headers") or ()
                 if isinstance(item, Mapping)
             }
-            if inside.boxed():
+            if inside.in_container():
                 url = self.relay().url
             mcp[name] = cursor_sdk.HttpMcpServerConfig(url=url, headers=headers)
         bridge = next(iter(mcp), None)
@@ -564,6 +564,7 @@ class Server:
             confine_children()
             client = await AsyncClient.launch_bridge(
                 inside.bridge_command(SDK_FOLDER) if inside.boxed() else None,
+                port=inside.bridge_port(),
                 workspace=cwd,
                 state_root=state_root(),
                 allow_api_key_env_fallback=False,
@@ -811,8 +812,10 @@ def main() -> int:
         if breached is not None:
             refuse_boundary(breached)
             return 0
-        inside.local_pipes()
-        inside.stop_without_taskkill()
+        if inside.in_container():
+            inside.local_pipes()
+            inside.stop_without_taskkill()
+        inside.fixed_ports()
     asyncio.run(serve())
     return 0
 

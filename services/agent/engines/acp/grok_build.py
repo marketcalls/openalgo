@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 import sys
 from collections.abc import Mapping
@@ -45,6 +46,7 @@ from services.agent.engines.spec import (
 )
 from services.agent.engines.status import SignInStatus
 from services.agent.frames import ErrorKind
+from utils.install_kind import in_docker
 from utils.logging import get_logger
 
 
@@ -107,10 +109,28 @@ BRIDGE_URL_ENV = "OPENALGO_BRIDGE_URL"
 CHECKS_ENV = "OPENALGO_BOX_CHECKS"
 RUNTIME_FOLDER = "runtime"
 BOUNDARY_FAILED = (
-    f"{TITLE} was not started: Windows could not set up the boundary that keeps it out of "
+    f"{TITLE} was not started: the system could not set up the boundary that keeps it out of "
     "your other files. Try again, and restart the computer if it keeps failing."
 )
-#: What a check inside the boundary could read, as the trader is told.
+OTHERS_WORK = " The other engines still work."
+#: Why no boundary can be set up here, as the trader is told.
+UNCONFINABLE = {
+    "kernel": (
+        f"{TITLE} needs Linux kernel 6.7 or newer, which can keep it away from OpenAlgo's own "
+        "port and the other services on this computer; this one runs {release}."
+    ),
+    "landlock": (
+        f"{TITLE} needs the Linux Landlock feature to keep it out of your other files, and it "
+        "is switched off on this system."
+    ),
+    "landlock_docker": (
+        f"{TITLE} needs the Linux Landlock feature to keep it out of your other files, and "
+        "this container does not allow it."
+    ),
+    "seccomp": f"{TITLE} could not set up its boundary on this system.",
+    "platform": f"{TITLE} has no boundary on this system yet, so OpenAlgo does not run it here.",
+}
+#: What a check inside the boundary could read or reach, as the trader is told.
 READABLE = {
     "env": "OpenAlgo's .env file",
     "database": "OpenAlgo's database",
@@ -119,6 +139,10 @@ READABLE = {
     "profile": "your user folder",
     "canary": "another conversation's folder",
     "other_conversation": "another conversation's folder",
+    "socket": "a local socket outside its folders",
+    "loopback": "a service on this computer",
+    "process": "OpenAlgo's running process",
+    "signal": "OpenAlgo's running process",
 }
 SHARED_FOLDER_HINT = (
     " Windows lets every app read a folder such as Program Files: move OpenAlgo to a folder "
@@ -304,20 +328,12 @@ def runtime_folder(folder: Path) -> Path:
 
 def adapter_argv(folder: Path) -> tuple[str, ...]:
     """The turn's program: OpenAlgo's Python, isolated and writing no bytecode
-    into the package, running the adapter on the SDK; on Windows the launcher,
-    which runs the adapter in a container of its own (:mod:`grok_build_box`)."""
+    into the package, running the launcher, which runs the adapter on the SDK
+    inside a boundary the OS enforces (:mod:`grok_build_box`)."""
+    launcher = (sys.executable, "-I", "-B", str(BOX), "--sdk", str(folder))
     if sys.platform == "win32":
-        return (
-            sys.executable,
-            "-I",
-            "-B",
-            str(BOX),
-            "--sdk",
-            str(folder),
-            "--runtime",
-            str(runtime_folder(folder)),
-        )
-    return unboxed_argv(folder)
+        return (*launcher, "--runtime", str(runtime_folder(folder)))
+    return launcher
 
 
 def unboxed_argv(folder: Path) -> tuple[str, ...]:
@@ -484,8 +500,7 @@ def turn_env(
     _env: Mapping[str, str], _bridge: str | None, _web: bool, model: str | None
 ) -> dict[str, str]:
     values = {MODEL_ENV: model} if model else {}
-    if sys.platform == "win32":
-        values[CHECKS_ENV] = json.dumps(boundary_checks())
+    values[CHECKS_ENV] = json.dumps(boundary_checks())
     return values
 
 
@@ -493,10 +508,15 @@ def boundary_sentence(check: object) -> str:
     """Why the boundary refused a turn, from the label the launcher or adapter sent."""
     if check == "git":
         return IN_GIT
+    if check == "landlock" and in_docker():
+        check = "landlock_docker"
+    if check in UNCONFINABLE:
+        return UNCONFINABLE[str(check)].format(release=platform.release()) + OTHERS_WORK
     what = READABLE.get(str(check))
     if what is None:
         return BOUNDARY_FAILED
-    hint = SHARED_FOLDER_HINT if check in ("env", "database", "vault", "openalgo") else ""
+    shared = sys.platform == "win32" and check in ("env", "database", "vault", "openalgo")
+    hint = SHARED_FOLDER_HINT if shared else ""
     return (
         f"{TITLE} was not started: inside its boundary it could still read {what}, and "
         f"OpenAlgo runs it only where it cannot.{hint}"

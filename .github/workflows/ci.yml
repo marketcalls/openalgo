@@ -1158,6 +1158,7 @@ jobs:
             test/test_agent_commands_docker.py \
             test/test_agent_engines_antigravity.py \
             test/test_agent_engines_grok_build.py \
+            test/test_agent_engines_boundary.py \
             -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 

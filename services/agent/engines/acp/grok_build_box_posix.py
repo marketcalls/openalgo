@@ -1,0 +1,199 @@
+"""Grok Build SDK's launcher on Linux: the adapter under Landlock and seccomp.
+
+:mod:`grok_build_box` hands a Linux turn to :func:`run_linux`, which:
+
+1. refuses a kernel without Landlock ABI :data:`linux_box.MIN_ABI` (6.7), since
+   below it the engine could reach OpenAlgo's own port and other local services;
+2. makes the conversation's home beside its working folder, and opens the
+   canaries the adapter must fail to reach: a file and a folder standing for
+   another conversation, a listening unix socket and a listening loopback port;
+3. forks a child that starts a session of its own, confines itself
+   (:func:`linux_box.confine`) and runs the adapter on OpenAlgo's Python. It may
+   read the system's code, that Python, the SDK and the adapter's own folder
+   (OpenAlgo's code, which the Docker image keeps where no copy can go); read
+   and write its working folder and home; run that Python, the SDK's Node.js
+   and their loader and nothing else, not even a shell; listen on the
+   bridge's and the tool callback's ports and connect to those, to OpenAlgo's
+   bridge and to port 443;
+4. holds the canaries open until the adapter ends, then ends with its code.
+
+The adapter's own check (``grok_build_inside.breached_check``) runs first
+inside, so a boundary that does not hold refuses the turn there.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import socket
+import sys
+import sysconfig
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any
+
+#: System code the adapter and Node.js load, by real path when it is a link.
+SYSTEM_CODE = ("/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin")
+#: System files name and certificate lookups read; nothing else under /etc.
+SYSTEM_FILES = (
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/nsswitch.conf",
+    "/etc/host.conf",
+    "/etc/hosts",
+    "/etc/resolv.conf",
+    "/etc/gai.conf",
+    "/etc/localtime",
+    "/etc/passwd",
+    "/etc/group",
+    "/etc/ssl",
+    "/etc/ca-certificates",
+    "/etc/pki",
+)
+DEVICES = ("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random")
+#: Sockets that hand over the machine or the user's keys, checked when present.
+KNOWN_SOCKETS = ("/var/run/docker.sock", "/run/docker.sock", "/run/containerd/containerd.sock")
+
+
+def _free_ports(count: int) -> list[int]:
+    with ExitStack() as stack:
+        found = []
+        for _ in range(count):
+            probe = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            probe.bind(("127.0.0.1", 0))
+            found.append(probe.getsockname()[1])
+        return found
+
+
+def _python_folders() -> list[str]:
+    """The folders OpenAlgo's Python reads its own code from."""
+    paths = sysconfig.get_paths()
+    return sorted(
+        {
+            sys.base_prefix,
+            sys.prefix,
+            *(paths[key] for key in ("stdlib", "platstdlib", "purelib", "platlib")),
+        }
+    )
+
+
+def _programs(sdk: Path, linux_box: Any) -> list[str]:
+    """The only files the confined process may run: OpenAlgo's Python, the
+    SDK's Node.js, and the ELF interpreter each names."""
+    python = os.path.realpath(sys.executable)
+    node = str(sdk / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node")
+    found = [python, node]
+    for program in (python, node):
+        loader = linux_box.interpreter(program)
+        if loader:
+            found.append(loader)
+    return found
+
+
+def _socket_checks(canary_socket: Path) -> list[dict[str, Any]]:
+    checks: list[dict[str, Any]] = [{"label": "socket", "socket": str(canary_socket)}]
+    agent = os.environ.get("SSH_AUTH_SOCK")
+    for path in (*KNOWN_SOCKETS, *((agent,) if agent else ())):
+        if os.path.exists(path):
+            checks.append({"label": "socket", "socket": path})
+    return checks
+
+
+def _process_checks(abi: int) -> list[dict[str, Any]]:
+    """OpenAlgo's own process: its environment must stay unreadable, and from
+    ABI 6 it must not take a signal from inside."""
+    parent = os.getppid()
+    checks: list[dict[str, Any]] = [
+        {"label": "process", "path": f"/proc/{parent}/environ", "folder": False},
+        {"label": "process", "path": "/proc", "folder": True},
+    ]
+    if os.path.exists("/proc/1/environ") and parent != 1:
+        checks.append({"label": "process", "path": "/proc/1/environ", "folder": False})
+    if abi >= 6:
+        checks.append({"label": "signal", "signal": parent})
+    return checks
+
+
+def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
+    if sys.platform != "linux":
+        raise box.Refused("platform")
+    cwd = Path.cwd()
+    root = cwd.parent
+    if box.in_git_repository(cwd):
+        raise box.Refused("git")
+    abi = linux_box.landlock_abi()
+    if abi < linux_box.MIN_ABI:
+        raise box.Refused("kernel" if abi else "landlock")
+    mcp_port = box._bridge_port()
+    named = box._named_checks()
+    adapter = box.HERE
+    home = root / f"h-{cwd.name}"
+    (home / "tmp").mkdir(parents=True, exist_ok=True)
+    os.chmod(home, 0o700)
+    canary, checks = box._canaries(root, cwd)
+    with ExitStack() as stack:
+        stack.callback(shutil.rmtree, canary, True)
+        listening = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+        listening.bind(str(canary / "s"))
+        listening.listen(1)
+        loopback = stack.enter_context(socket.create_server(("127.0.0.1", 0)))
+        checks += [
+            *_socket_checks(canary / "s"),
+            {"label": "loopback", "tcp": loopback.getsockname()[1]},
+            *_process_checks(abi),
+        ]
+        bridge_port, callback_port = _free_ports(2)
+        rules = linux_box.Rules(bind={bridge_port, callback_port})
+        rules.connect = {443, mcp_port, bridge_port, callback_port}
+        rules.allow_all((*SYSTEM_CODE, *_python_folders(), str(sdk)), linux_box.READ)
+        rules.allow_all((*SYSTEM_FILES, str(adapter)), linux_box.READ)
+        rules.allow_all(_programs(sdk, linux_box), linux_box.RUN)
+        rules.allow_all(DEVICES, linux_box.DEVICE)
+        rules.allow_all((cwd, home), linux_box.MODIFY)
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in (box.BRIDGE_URL_ENV, box.inside.CHECKS_ENV, "SSH_AUTH_SOCK")
+        }
+        env.update(
+            {
+                "PATH": "/usr/bin:/bin",
+                "HOME": str(home),
+                "TMPDIR": str(home / "tmp"),
+                box.inside.BOX_ENV: "1",
+                box.inside.CHECKS_ENV: json.dumps([*named, *checks]),
+                box.inside.BRIDGE_PORT_ENV: str(bridge_port),
+                box.inside.CALLBACK_PORT_ENV: str(callback_port),
+            }
+        )
+        argv = [sys.executable, "-I", "-B", str(adapter / "grok_build_agent.py"), "--sdk", str(sdk)]
+        sys.stdout.flush()
+        sys.stderr.flush()
+        child = os.fork()
+        if child == 0:
+            _run_confined(argv, env, rules, box, linux_box)
+        _pid, status = os.waitpid(child, 0)
+        return os.waitstatus_to_exitcode(status)
+
+
+def _run_confined(
+    argv: list[str], env: dict[str, str], rules: Any, box: Any, linux_box: Any
+) -> None:
+    """In the forked child: confine, then become the adapter; never returns."""
+    if sys.platform != "linux":
+        os._exit(1)
+    try:
+        os.setsid()
+        linux_box.confine(rules)
+    except OSError as exc:
+        box._note_failure(exc)
+        box.refuse(getattr(exc, "what", "start"))
+        os._exit(0)
+    try:
+        os.execve(argv[0], argv, env)
+    except OSError as exc:
+        box._note_failure(exc)
+        box.refuse("start")
+    os._exit(0)

@@ -1,7 +1,8 @@
-"""Grok Build SDK's launcher on Windows: the adapter, in an AppContainer of its own.
+"""Grok Build SDK's launcher: the adapter, inside a boundary the OS enforces.
 
-Run by a turn as ``python -I -B grok_build_box.py --sdk <folder> --runtime
-<folder>`` in the conversation's working folder, outside the container. It:
+Run by a turn as ``python -I -B grok_build_box.py --sdk <folder>`` (with
+``--runtime <folder>`` on Windows) in the conversation's working folder,
+outside the boundary. Linux is :mod:`grok_build_box_posix`; on Windows it:
 
 1. refuses a working folder inside a git repository;
 2. makes the folder's container (:func:`win_box.container_name`) and lets it
@@ -13,11 +14,12 @@ Run by a turn as ``python -I -B grok_build_box.py --sdk <folder> --runtime
    in that job may open, and sends each MCP request read from it to the
    bridge's address (``OPENALGO_BRIDGE_URL``) and nowhere else.
 
-Before the adapter answers anything, it checks inside the container that it
+Before the adapter answers anything, it checks inside the boundary that it
 cannot read a canary file, another conversation's folder, or the paths
 OpenAlgo names in ``OPENALGO_BOX_CHECKS`` (its ``.env``, database, vault and
 the user's profile). Anything this launcher cannot set up, it refuses by
 answering ``initialize`` with ``{"grokBuild": "boundary", "check": <label>}``.
+Where no boundary exists for the system, it refuses the same way.
 
 Security invariants: no grant goes to ``ALL APPLICATION PACKAGES`` or to any
 SID but this engine's capability and the folder's own container; no access
@@ -298,14 +300,20 @@ def refuse(label: str) -> int:
     return 0
 
 
-def _arguments(argv: list[str]) -> tuple[Path, Path]:
+def _arguments(argv: list[str]) -> tuple[Path, Path | None]:
     if len(argv) == 4 and argv[0] == "--sdk" and argv[2] == "--runtime":
         return Path(argv[1]), Path(argv[3])
-    raise SystemExit("usage: grok_build_box.py --sdk <folder> --runtime <folder>")
+    if len(argv) == 2 and argv[0] == "--sdk":
+        return Path(argv[1]), None
+    raise SystemExit("usage: grok_build_box.py --sdk <folder> [--runtime <folder>]")
 
 
-def run(sdk: Path, runtime: Path) -> int:
-    if sys.platform != "win32":
+def run(sdk: Path, runtime: Path | None) -> int:
+    if sys.platform == "linux":
+        posix = _load("openalgo_grok_build_box_posix", HERE / "grok_build_box_posix.py")
+        linux_box = _load("openalgo_linux_box", HERE.parent / "linux_box.py")
+        return int(posix.run_linux(sdk, sys.modules[__name__], linux_box))
+    if sys.platform != "win32" or runtime is None:
         raise Refused("platform")
     cwd = Path.cwd()
     root = cwd.parent
@@ -348,6 +356,7 @@ def run(sdk: Path, runtime: Path) -> int:
                 "APPDATA": str(home),
                 "TEMP": str(home / "tmp"),
                 "TMP": str(home / "tmp"),
+                inside.BOX_ENV: "1",
                 inside.PIPE_ENV: pipe,
                 inside.CHECKS_ENV: json.dumps([*named, *checks]),
                 SITE_ENV: str(runtime / "site"),

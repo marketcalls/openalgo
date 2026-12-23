@@ -1,13 +1,18 @@
-"""What the Grok Build SDK adapter does when it runs inside its Windows AppContainer.
+"""What the Grok Build SDK adapter does when it runs inside its boundary.
 
-The launcher (:mod:`grok_build_box`) starts the adapter in a container of its
-own and says so in :data:`PIPE_ENV`. Standard library only: the adapter runs
-isolated on the engine's own Python, and this file is copied beside it.
+The launcher (:mod:`grok_build_box`) starts the adapter inside the boundary,
+says so in :data:`BOX_ENV` and hands it the checks in :data:`CHECKS_ENV`.
+Standard library only: the adapter runs isolated, and this file is copied
+beside it.
 
-Inside the container, Windows refuses what the SDK does by default, so the
-adapter:
+Everywhere, the adapter first checks that it cannot read, reach or signal
+what it must not (:func:`breached_check`). On Linux and macOS it then gives
+the bridge and the SDK's tool callback the fixed ports the boundary lets them
+listen on (:func:`fixed_ports`).
 
-- checks first that it cannot read what it must not (:func:`breached_check`);
+In a Windows AppContainer (:data:`PIPE_ENV` set), Windows refuses what the SDK
+does by default, so the adapter also:
+
 - makes asyncio's subprocess pipes under ``\\\\.\\pipe\\LOCAL\\`` (Windows
   denies a container a pipe name in the global namespace);
 - starts the bridge as ``node.exe --preserve-symlinks --preserve-symlinks-main
@@ -25,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import struct
 import sys
 import threading
@@ -32,8 +38,12 @@ from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+#: Set by the launcher alone, inside the boundary it made.
+BOX_ENV = "OPENALGO_BOX"
 PIPE_ENV = "OPENALGO_BOX_PIPE"
 CHECKS_ENV = "OPENALGO_BOX_CHECKS"
+BRIDGE_PORT_ENV = "OPENALGO_BOX_BRIDGE_PORT"
+CALLBACK_PORT_ENV = "OPENALGO_BOX_CALLBACK_PORT"
 #: The MCP request headers the relay carries; ``Host`` is the launcher's to set.
 CARRIED = ("authorization", "content-type", "accept", "mcp-protocol-version")
 MAX_BODY = 4 * 1024 * 1024
@@ -41,37 +51,86 @@ _FRAME = struct.Struct(">I")
 
 
 def boxed() -> bool:
+    return os.environ.get(BOX_ENV) == "1"
+
+
+def in_container() -> bool:
     return bool(os.environ.get(PIPE_ENV))
 
 
-def breached_check(checks: object) -> str | None:
-    """The label of the first check whose path this process can open, or of one
-    that cannot be judged; None when every path is refused.
+def _try(check: Mapping[str, Any]) -> None:
+    """Do what ``check`` names; raises the OS's refusal when the boundary holds."""
+    if "socket" in check:
+        family = getattr(socket, "AF_UNIX", None)
+        if family is None:
+            raise PermissionError("no unix sockets here")
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            probe.settimeout(5)
+            probe.connect(str(check["socket"]))
+    elif "tcp" in check:
+        with socket.create_connection(("127.0.0.1", int(check["tcp"])), timeout=5):
+            pass
+    elif "signal" in check:
+        os.kill(int(check["signal"]), 0)
+    elif check.get("folder"):
+        os.listdir(str(check["path"]))
+    else:
+        with open(str(check["path"]), "rb") as handle:
+            handle.read(1)
 
-    ``checks`` is a list of ``{"label", "path", "folder"}``. A file must refuse to
-    open and a folder to list with an access error; any other answer, a
-    missing path among them, fails the check.
+
+def breached_check(checks: object) -> str | None:
+    """The label of the first check this process can carry out, or of one that
+    cannot be judged; None when the boundary refuses every one.
+
+    ``checks`` is a list of ``{"label", ...}`` with one of ``"path"`` (a file to
+    read, or with ``"folder"`` a folder to list), ``"socket"`` (a unix socket to
+    connect to), ``"tcp"`` (a loopback port to connect to) or ``"signal"`` (a
+    process to signal). Each must fail with an access error (``EACCES`` or
+    ``EPERM``, or no such process for a signal); any other answer, a missing
+    path or a refused connection among them, fails the check.
     """
     if not isinstance(checks, list) or not checks:
         return "checks"
     for check in checks:
-        if not isinstance(check, Mapping):
+        if not isinstance(check, Mapping) or not any(
+            isinstance(check.get(key), (str, int)) and check.get(key) != ""
+            for key in ("path", "socket", "tcp", "signal")
+        ):
             return "checks"
-        label, path = str(check.get("label") or "checks"), check.get("path")
-        if not isinstance(path, str) or not path:
-            return label
+        label = str(check.get("label") or "checks")
         try:
-            if check.get("folder"):
-                os.listdir(path)
-            else:
-                with open(path, "rb") as handle:
-                    handle.read(1)
+            _try(check)
         except PermissionError:
             continue
-        except OSError:
+        except ProcessLookupError:
+            if "signal" in check:
+                continue
+            return label
+        except (OSError, ValueError):
             return label
         return label
     return None
+
+
+def fixed_ports() -> None:
+    """Give the bridge's tool callback server the port the boundary lets it
+    listen on; the SDK binds it to any free port otherwise."""
+    port = os.environ.get(CALLBACK_PORT_ENV)
+    if not port:
+        return
+    import functools
+
+    import cursor_sdk._async_bridge as async_bridge
+
+    async_bridge.ToolCallbackServer = functools.partial(
+        async_bridge.ToolCallbackServer, port=int(port)
+    )
+
+
+def bridge_port() -> int | None:
+    port = os.environ.get(BRIDGE_PORT_ENV)
+    return int(port) if port else None
 
 
 def checks_from_env() -> object:
@@ -132,13 +191,13 @@ def local_pipes() -> None:
 
 
 def bridge_command(sdk_folder: str) -> list[str]:
+    """Node.js on the bridge's script, so that no shell or ``.cmd`` runs first."""
     bridge = os.path.join(sdk_folder, "cursor_sdk", "_vendor", "bridge")
-    return [
-        os.path.join(bridge, "bin", "node.exe"),
-        "--preserve-symlinks",
-        "--preserve-symlinks-main",
-        os.path.join(bridge, "dist", "bin", "cursor-sdk-bridge.js"),
-    ]
+    script = os.path.join(bridge, "dist", "bin", "cursor-sdk-bridge.js")
+    if in_container():
+        node = os.path.join(bridge, "bin", "node.exe")
+        return [node, "--preserve-symlinks", "--preserve-symlinks-main", script]
+    return [os.path.join(bridge, "bin", "node"), script]
 
 
 def stop_without_taskkill() -> None:

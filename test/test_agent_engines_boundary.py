@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from services.agent.engines import win_box
+from services.agent.engines import linux_box, win_box
 
 windows = pytest.mark.skipif(sys.platform != "win32", reason="AppContainers are Windows only")
 
@@ -323,3 +323,213 @@ def test_the_job_refuses_a_process_beyond_its_limit(
         win_box.close_handle(job)
 
     assert (out / "said.txt").read_text().split() == ["refused", "1816"]
+
+
+linux = pytest.mark.skipif(
+    sys.platform != "linux" or linux_box.landlock_abi() < linux_box.MIN_ABI,
+    reason="Landlock ABI 4 is Linux 6.7 and newer",
+)
+
+CONFINED = r"""
+import importlib.util, json, os, shutil, socket, subprocess, sys
+spec = importlib.util.spec_from_file_location("linux_box", sys.argv[1])
+box = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(box)
+allowed, planted, open_port, shut_port, sock, node = sys.argv[2:8]
+rules = box.Rules(connect={int(open_port)})
+for path in ("/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", sys.base_prefix, sys.prefix):
+    rules.allow(path, box.READ)
+programs = [os.path.realpath(sys.executable), *([node] if node else [])]
+for program in list(programs):
+    loader = box.interpreter(program)
+    if loader:
+        programs.append(loader)
+rules.allow_all(programs, box.RUN)
+rules.allow("/dev/null", box.DEVICE)
+rules.allow(allowed, box.MODIFY)
+said = {"abi": box.confine(rules)}
+
+def attempt(name, action):
+    try:
+        said[name] = action() or "ok"
+    except PermissionError:
+        said[name] = "refused"
+    except OSError as exc:
+        said[name] = f"errno {exc.errno}"
+
+def write():
+    with open(os.path.join(allowed, "written.txt"), "w") as out:
+        out.write("x")
+
+def connect(port):
+    socket.create_connection(("127.0.0.1", port), timeout=5).close()
+
+def unix():
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.connect(sock)
+
+def io_uring():
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    params = ctypes.create_string_buffer(120)
+    if libc.syscall(425, 1, params) < 0:
+        raise OSError(ctypes.get_errno(), "io_uring_setup")
+
+def run(*argv):
+    done = subprocess.run(list(argv), capture_output=True, timeout=60, check=False)
+    return f"exit {done.returncode}: {(done.stdout + done.stderr).decode(errors='replace')[-300:]}"
+
+attempt("write_allowed", write)
+attempt("read_planted", lambda: open(planted).read())
+attempt("list_outside", lambda: os.listdir(os.path.dirname(planted)))
+attempt("unix_socket", unix)
+attempt("tcp_allowed", lambda: connect(int(open_port)))
+attempt("tcp_other", lambda: connect(int(shut_port)))
+attempt("proc_parent", lambda: open(f"/proc/{os.getppid()}/environ", "rb").read())
+attempt("proc_list", lambda: os.listdir("/proc"))
+attempt("shell", lambda: run("/bin/sh", "-c", "true"))
+attempt("io_uring", io_uring)
+if node:
+    attempt("node_runs", lambda: run(node, "-e", "process.stdout.write('started')"))
+    attempt("node_reads", lambda: run(node, "-e", f"require('fs').readFileSync({planted!r})"))
+    attempt("node_socket", lambda: run(node, "-e", "require('net').connect(" + repr(sock) + ").on('error', e => { console.log(e.code); process.exit(3) })"))
+print(json.dumps(said))
+"""
+
+
+def _node() -> str:
+    import shutil as which
+
+    found = which.which("node")
+    return os.path.realpath(found) if found else ""
+
+
+@linux
+def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: Path) -> None:
+    if sys.platform != "linux":
+        pytest.skip("Landlock is Linux")
+    import json
+    import socket
+    import subprocess
+
+    allowed, outside = tmp_path / "allowed", tmp_path / "outside"
+    allowed.mkdir()
+    outside.mkdir()
+    planted = outside / "planted.txt"
+    planted.write_text("planted")
+    sock_path = outside / "s"
+    with (
+        socket.socket(socket.AF_UNIX) as listening,
+        socket.create_server(("127.0.0.1", 0)) as open_server,
+        socket.create_server(("127.0.0.1", 0)) as shut_server,
+    ):
+        listening.bind(str(sock_path))
+        listening.listen(1)
+        node = _node()
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                CONFINED,
+                str(Path(linux_box.__file__)),
+                str(allowed),
+                str(planted),
+                str(open_server.getsockname()[1]),
+                str(shut_server.getsockname()[1]),
+                str(sock_path),
+                node,
+            ],
+            capture_output=True,
+            timeout=180,
+            check=False,
+        )
+    assert done.returncode == 0, done.stderr.decode(errors="replace")[-3000:]
+    said = json.loads(done.stdout.decode().splitlines()[-1])
+    assert said["abi"] >= linux_box.MIN_ABI
+    assert said["write_allowed"] == "ok"
+    assert said["tcp_allowed"] == "ok"
+    for name in (
+        "read_planted",
+        "list_outside",
+        "unix_socket",
+        "tcp_other",
+        "proc_parent",
+        "proc_list",
+        "shell",
+        "io_uring",
+    ):
+        assert said[name] == "refused", (name, said)
+    if node:
+        assert said["node_runs"] == "exit 0: started", said
+        assert said["node_reads"].startswith("exit 1") and "EACCES" in said["node_reads"], said
+        assert said["node_socket"].startswith("exit 3") and "EPERM" in said["node_socket"], said
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Landlock is Linux")
+def test_below_abi_4_confining_refuses_and_names_the_kernel() -> None:
+    if linux_box.landlock_abi() >= linux_box.MIN_ABI:
+        pytest.skip("this kernel can confine")
+    with pytest.raises(linux_box.Unconfinable) as refused:
+        linux_box.confine(linux_box.Rules())
+    assert refused.value.what == "kernel"
+
+
+def test_the_seccomp_filter_refuses_unix_sockets_and_kills_other_architectures() -> None:
+    import struct
+
+    for arch in linux_box.ARCHES.values():
+        program = linux_box.seccomp_program(arch)
+        code = [struct.unpack_from("<HBBI", program, at) for at in range(0, len(program), 8)]
+        assert code[0] == (0x20, 0, 0, 4)
+        assert code[1] == (0x15, 1, 0, arch.audit)
+        assert code[2] == (0x06, 0, 0, 0x80000000)
+        assert (0x15, 0, 3, arch.socket) in code
+        assert code[-1] == (0x06, 0, 0, 0x7FFF0000)
+        assert code[-2] == (0x06, 0, 0, 0x00050001)
+
+
+LANDLOCK_ONLY = r"""
+import importlib.util, json, socket, sys
+spec = importlib.util.spec_from_file_location("linux_box", sys.argv[1])
+box = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(box)
+rules = box.Rules()
+for path in ("/usr", "/lib", "/lib64", "/bin", sys.base_prefix, sys.prefix):
+    rules.allow(path, box.READ)
+abi = box.landlock_abi()
+box._landlock(rules, abi)
+try:
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.connect(sys.argv[2])
+    said = "connected"
+except PermissionError:
+    said = "refused"
+print(json.dumps({"abi": abi, "said": said}))
+"""
+
+
+@linux
+def test_landlock_alone_lets_a_unix_socket_connect_through(tmp_path: Path) -> None:
+    """Why the seccomp filter refuses unix sockets: Landlock's file rules do not
+    cover connecting to a socket file outside the allowed folders."""
+    if sys.platform != "linux":
+        pytest.skip("Landlock is Linux")
+    import json
+    import socket
+    import subprocess
+
+    sock_path = tmp_path / "s"
+    with socket.socket(socket.AF_UNIX) as listening:
+        listening.bind(str(sock_path))
+        listening.listen(1)
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", LANDLOCK_ONLY, linux_box.__file__, str(sock_path)],
+            capture_output=True,
+            timeout=60,
+            check=False,
+        )
+    assert done.returncode == 0, done.stderr.decode(errors="replace")[-2000:]
+    said = json.loads(done.stdout.decode().splitlines()[-1])
+    assert said["said"] == "connected", said
