@@ -587,9 +587,7 @@ class FeedServer:
             if action == "authenticate":
                 connection.send(json.dumps({"type": "auth", "status": "success"}))
                 continue
-            done = [
-                {**s, "mode": request["mode"], "status": "success"} for s in request["symbols"]
-            ]
+            done = [{**s, "mode": request["mode"], "status": "success"} for s in request["symbols"]]
             names = {s["symbol"] for s in done}
             is_new = action == "subscribe"
             self.symbols = self.symbols | names if is_new else self.symbols - names
