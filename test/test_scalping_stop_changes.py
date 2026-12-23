@@ -157,6 +157,22 @@ def test_a_stop_removed_while_the_database_is_busy_is_not_armed_beside_its_exit(
     assert not desk.stop_is_on()
 
 
+def test_an_exit_that_ends_while_its_stop_is_removed_leaves_no_record(desk, monkeypatch) -> None:
+    """Else a stop for the next position, entered at the same price, would sell only a part."""
+    exchange = desk.open(3600, ["fill", "refused@1"])
+    price = exchange.entry_price
+    save_slowly(monkeypatch, "delete_sl_state", 5.0)
+    fire(desk, 0.5)
+    desk.clock.at(0, lambda: desk.monitor.remove_stop(scalping_leg(), "live"))
+    desk.clock.run(6)
+    assert not desk.stop_is_on()
+    exchange.new_position(3600)
+    exchange.entry_price = price
+    desk.set_stop()
+    fall_on(desk, 30)
+    assert exchange.may_close() == 3600
+
+
 @pytest.mark.parametrize("lag", [0.5, 4, 60])
 @pytest.mark.parametrize("script", [["fill", "refused"], ["fill", "refused", "refused"]])
 @pytest.mark.parametrize("restart", [False, True])
