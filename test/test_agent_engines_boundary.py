@@ -7,6 +7,7 @@ test needs administrator rights or reaches the network.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import sys
 import uuid
@@ -367,6 +368,108 @@ def test_node_in_a_container_cannot_read_a_planted_file_any_way(
     codes = json.loads(shown.split("started ", 1)[1])
     for name in ("sync", "promise", "stream", "folder", "stat"):
         assert codes[name] in REFUSED_CODES, (name, codes)
+
+
+UI_PROBE = r"""
+import ctypes, json, winreg
+from ctypes import wintypes
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+for name in ("GetProcessWindowStation", "GetThreadDesktop", "OpenInputDesktop", "OpenWindowStationW", "GetDC"):
+    getattr(user32, name).restype = wintypes.HANDLE
+user32.GetUserObjectInformationW.argtypes = (
+    wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+user32.GetThreadDesktop.argtypes = (wintypes.DWORD,)
+user32.OpenWindowStationW.argtypes = (wintypes.LPCWSTR, wintypes.BOOL, wintypes.DWORD)
+user32.OpenInputDesktop.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+user32.GetDC.argtypes = (wintypes.HWND,)
+
+def name_of(handle):
+    buffer = ctypes.create_unicode_buffer(256)
+    need = wintypes.DWORD()
+    if not user32.GetUserObjectInformationW(handle, 2, buffer, ctypes.sizeof(buffer), ctypes.byref(need)):
+        return f"error {ctypes.get_last_error()}"
+    return buffer.value
+
+said = {
+    "station": name_of(user32.GetProcessWindowStation()),
+    "desktop": name_of(user32.GetThreadDesktop(kernel32.GetCurrentThreadId())),
+    "input_desktop": bool(user32.OpenInputDesktop(0, False, 0x0001)),
+    "winsta0": bool(user32.OpenWindowStationW("WinSta0", False, 0x0200)),
+}
+try:
+    winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment"))
+    said["registry"] = "opened"
+except PermissionError:
+    said["registry"] = "refused"
+except OSError as exc:
+    said["registry"] = f"error {exc.winerror}"
+print(json.dumps(said))
+"""
+
+
+@windows
+def test_a_contained_process_sees_no_screen_desktop_or_registry_of_the_trader(
+    tmp_path: Path, container: str, runtime: Path
+) -> None:
+    """Its own window station and desktop, no way to the trader's (WinSta0,
+    whose screen it could read), and the user's registry closed to it."""
+    if sys.platform != "win32":
+        pytest.skip("AppContainers are Windows only")
+    import json
+    import msvcrt
+
+    from services.agent.engines import win_access
+
+    capability = win_box.capability_sid(f"openAlgoTest{uuid.uuid4().hex[:8]}")
+    win_box.allow(runtime, capability, win_box.READ)
+    out = tmp_path / "out"
+    out.mkdir()
+    win_box.allow(out, container, win_box.MODIFY)
+    (out / "probe.py").write_text(UI_PROBE)
+    job = win_box.new_job(1)
+    desktop = win_box.own_desktop(win_access.this_account(), container)
+    try:
+        with (out / "said.txt").open("wb") as said:
+            handle = msvcrt.get_osfhandle(said.fileno())
+            os.set_handle_inheritable(handle, True)
+            started = win_box.start(
+                [str(runtime / "python.exe"), "-I", "-B", str(out / "probe.py")],
+                win_box.Box(container, (capability,), job, desktop),
+                env={"SystemRoot": os.environ["SystemRoot"]},
+                cwd=out,
+                handles=(handle, handle, handle),
+            )
+            try:
+                code = win_box.wait(started)
+            finally:
+                win_box.close_handle(started.handle)
+    finally:
+        win_box.close_handle(job)
+        win_box.close_desktop(desktop)
+
+    shown = (out / "said.txt").read_text(errors="replace")
+    assert code == 0, (code, shown)
+    probe = json.loads(shown.strip().splitlines()[-1])
+    assert probe["station"] == desktop.name.split("\\")[0], probe
+    assert probe["station"] != "WinSta0" and probe["desktop"] == "Default", probe
+    assert probe["input_desktop"] is False and probe["winsta0"] is False, probe
+    assert probe["registry"] == "refused", probe
+
+
+@windows
+def test_an_environment_with_a_character_beyond_the_basic_plane_fits_its_block() -> None:
+    if sys.platform != "win32":
+        pytest.skip("CreateProcessW blocks are Windows only")
+    home = "C:\\Users\\\U0002000b\U0001f600"
+    block = win_box.environment_block({"HOME": home, "TEMP": home + "\\tmp"})
+
+    assert ctypes_text(block) == f"HOME={home}\0TEMP={home}\\tmp\0\0"
+
+
+def ctypes_text(block: ctypes.Array[ctypes.c_wchar]) -> str:
+    return ctypes.string_at(ctypes.addressof(block), ctypes.sizeof(block)).decode("utf-16-le")
 
 
 linux = pytest.mark.skipif(sys.platform != "linux", reason="Landlock is Linux")

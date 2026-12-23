@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import secrets
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -44,13 +45,25 @@ def container_name(kind: str, folder: Path) -> str:
 
 
 @dataclass(frozen=True)
+class Desktop:
+    """A window station and desktop of the container's own (:func:`own_desktop`):
+    ``name`` for :func:`start`, and the handles to close once its processes end."""
+
+    name: str
+    station: int
+    desktop: int
+
+
+@dataclass(frozen=True)
 class Box:
     """Where :func:`start` runs a process: the container's SID, the capability
-    SIDs it holds beside ``internetClient``, and the job from :func:`new_job`."""
+    SIDs it holds beside ``internetClient``, the job from :func:`new_job`, and
+    the desktop from :func:`own_desktop`, if any."""
 
     container: str
     capabilities: tuple[str, ...]
     job: int
+    desktop: Desktop | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +90,13 @@ if sys.platform == "win32":
     _SE_GROUP_ENABLED = 0x4
     _PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
     _PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = 0x00020009
+    _PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY = 0x0002000F
+    _ALL_APPLICATION_PACKAGES_OPT_OUT = 0x01
+    _JOB_BASIC_UI_RESTRICTIONS = 4
+    #: Handles, both clipboards, system parameters, display settings, global
+    #: atoms, desktops and exiting Windows.
+    _JOB_UILIMIT_ALL = 0xFF
+    _GENERIC_ALL = 0x10000000
     _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
     _CREATE_UNICODE_ENVIRONMENT = 0x00000400
     _CREATE_SUSPENDED = 0x00000004
@@ -99,6 +119,7 @@ if sys.platform == "win32":
     _INVALID_HANDLE = wintypes.HANDLE(-1).value
 
     _userenv = ctypes.WinDLL("userenv")
+    _user32 = ctypes.WinDLL("user32", use_last_error=True)
     _advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _kernelbase = ctypes.WinDLL("kernelbase", use_last_error=True)
@@ -330,6 +351,30 @@ if sys.platform == "win32":
         ctypes.c_void_p,
         wintypes.DWORD,
     )
+    _user32.CreateWindowStationW.restype = wintypes.HANDLE
+    _user32.CreateWindowStationW.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+    )
+    _user32.GetProcessWindowStation.restype = wintypes.HANDLE
+    _user32.GetProcessWindowStation.argtypes = ()
+    _user32.SetProcessWindowStation.restype = wintypes.BOOL
+    _user32.SetProcessWindowStation.argtypes = (wintypes.HANDLE,)
+    _user32.CreateDesktopW.restype = wintypes.HANDLE
+    _user32.CreateDesktopW.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+    )
+    _user32.CloseDesktop.restype = wintypes.BOOL
+    _user32.CloseDesktop.argtypes = (wintypes.HANDLE,)
+    _user32.CloseWindowStation.restype = wintypes.BOOL
+    _user32.CloseWindowStation.argtypes = (wintypes.HANDLE,)
     _kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
     _kernel32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
     _kernel32.IsProcessInJob.restype = wintypes.BOOL
@@ -513,13 +558,63 @@ if sys.platform == "win32":
             _JOB_KILL_ON_CLOSE | _JOB_ACTIVE_PROCESS | _JOB_DIE_ON_UNHANDLED_EXCEPTION
         )
         limits.BasicLimitInformation.ActiveProcessLimit = active_processes
-        if not _kernel32.SetInformationJobObject(
-            job, _JOB_EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)
+        interface = wintypes.DWORD(_JOB_UILIMIT_ALL)
+        for kind, value, size in (
+            (_JOB_EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)),
+            (_JOB_BASIC_UI_RESTRICTIONS, ctypes.byref(interface), ctypes.sizeof(interface)),
         ):
-            error = ctypes.get_last_error()
-            _kernel32.CloseHandle(job)
-            raise _failed("SetInformationJobObject", error)
+            if not _kernel32.SetInformationJobObject(job, kind, value, size):
+                error = ctypes.get_last_error()
+                _kernel32.CloseHandle(job)
+                raise _failed("SetInformationJobObject", error)
         return int(job)
+
+    def environment_block(values: Mapping[str, str]) -> ctypes.Array[ctypes.c_wchar]:
+        """``values`` as CreateProcessW reads them, sized in UTF-16 units: a
+        character beyond U+FFFF, in a user name for one, takes two."""
+        block = "".join(f"{key}={value}\0" for key, value in values.items()) + "\0"
+        return ctypes.create_unicode_buffer(block, len(block.encode("utf-16-le")) // 2)
+
+    def own_desktop(user: str, container: str) -> Desktop:
+        """A new window station with one desktop, which only ``user`` and
+        ``container`` may open: a process started there shares no screen,
+        clipboard or windows with the trader's desktop."""
+        sddl = f"D:P(A;;GA;;;{user})(A;;GA;;;{container})S:(ML;;NW;;;LW)"
+        descriptor = ctypes.c_void_p()
+        if not _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, _SDDL_REVISION_1, ctypes.byref(descriptor), None
+        ):
+            raise _failed("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+        name = f"OpenAlgo-{secrets.token_hex(8)}"
+        try:
+            attributes = _SecurityAttributes(
+                ctypes.sizeof(_SecurityAttributes), descriptor.value, False
+            )
+            station = _user32.CreateWindowStationW(name, 0, _GENERIC_ALL, ctypes.byref(attributes))
+            if not station:
+                raise _failed("CreateWindowStationW")
+            mine = _user32.GetProcessWindowStation()
+            if not _user32.SetProcessWindowStation(station):
+                error = ctypes.get_last_error()
+                _user32.CloseWindowStation(station)
+                raise _failed("SetProcessWindowStation", error)
+            try:
+                desktop = _user32.CreateDesktopW(
+                    "Default", None, None, 0, _GENERIC_ALL, ctypes.byref(attributes)
+                )
+                error = ctypes.get_last_error()
+            finally:
+                _user32.SetProcessWindowStation(mine)
+            if not desktop:
+                _user32.CloseWindowStation(station)
+                raise _failed("CreateDesktopW", error)
+        finally:
+            _kernel32.LocalFree(descriptor)
+        return Desktop(f"{name}\\Default", int(station), int(desktop))
+
+    def close_desktop(desktop: Desktop) -> None:
+        _user32.CloseDesktop(desktop.desktop)
+        _user32.CloseWindowStation(desktop.station)
 
     def start(
         argv: Sequence[str],
@@ -530,9 +625,11 @@ if sys.platform == "win32":
         handles: tuple[int, int, int],
         extra: tuple[int, ...] = (),
     ) -> Started:
-        """Start ``argv`` in ``box``, with ``handles`` (stdin, stdout, stderr) as
-        its standard streams, ``extra`` inherited beside them, and no other
-        handle of this process."""
+        """Start ``argv`` in ``box`` as a less privileged app container (one that
+        entries for every app package do not let in, the user's registry among
+        them), with ``handles`` (stdin, stdout, stderr) as its standard streams,
+        ``extra`` inherited beside them, no other handle of this process, and on
+        the box's own desktop when it has one."""
         app = _binary(box.container)
         held = [_binary(sid) for sid in (INTERNET_CLIENT, *box.capabilities)]
         caps = (_SidAndAttributes * len(held))(
@@ -541,10 +638,11 @@ if sys.platform == "win32":
         security = _SecurityCapabilities(app.value, caps, len(held), 0)
         passed = sorted({*handles, *extra})
         inherited = (wintypes.HANDLE * len(passed))(*passed)
+        opt_out = wintypes.DWORD(_ALL_APPLICATION_PACKAGES_OPT_OUT)
         size = ctypes.c_size_t()
-        _kernel32.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
+        _kernel32.InitializeProcThreadAttributeList(None, 3, 0, ctypes.byref(size))
         attributes = ctypes.create_string_buffer(size.value)
-        if not _kernel32.InitializeProcThreadAttributeList(attributes, 2, 0, ctypes.byref(size)):
+        if not _kernel32.InitializeProcThreadAttributeList(attributes, 3, 0, ctypes.byref(size)):
             raise _failed("InitializeProcThreadAttributeList")
         try:
             for attribute, value, length in (
@@ -554,6 +652,11 @@ if sys.platform == "win32":
                     ctypes.sizeof(security),
                 ),
                 (_PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, ctypes.sizeof(inherited)),
+                (
+                    _PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY,
+                    ctypes.byref(opt_out),
+                    ctypes.sizeof(opt_out),
+                ),
             ):
                 if not _kernel32.UpdateProcThreadAttribute(
                     attributes, 0, attribute, value, length, None, None
@@ -561,6 +664,8 @@ if sys.platform == "win32":
                     raise _failed("UpdateProcThreadAttribute")
             info = _StartupInfoEx()
             info.StartupInfo.cb = ctypes.sizeof(_StartupInfoEx)
+            if box.desktop is not None:
+                info.StartupInfo.lpDesktop = box.desktop.name
             info.StartupInfo.dwFlags = _STARTF_USESTDHANDLES
             info.StartupInfo.hStdInput, info.StartupInfo.hStdOutput, info.StartupInfo.hStdError = (
                 handles
@@ -570,8 +675,7 @@ if sys.platform == "win32":
             # whose environment lacks LOCALAPPDATA: the container's own folders are
             # found from it.
             values = {"LOCALAPPDATA": os.environ.get("LOCALAPPDATA", ""), **env}
-            block = "".join(f"{key}={value}\0" for key, value in values.items()) + "\0"
-            environment = ctypes.create_unicode_buffer(block, len(block))
+            environment = environment_block(values)
             line = ctypes.create_unicode_buffer(_command_line(argv))
             process = _ProcessInformation()
             if not _kernel32.CreateProcessW(
@@ -733,6 +837,12 @@ else:
         raise _absent()
 
     def new_job(active_processes: int) -> int:
+        raise _absent()
+
+    def own_desktop(user: str, container: str) -> Desktop:
+        raise _absent()
+
+    def close_desktop(desktop: Desktop) -> None:
         raise _absent()
 
     def start(

@@ -143,6 +143,10 @@ def _try(check: Mapping[str, Any]) -> None:
     elif "tcp" in check:
         with socket.create_connection(("127.0.0.1", int(check["tcp"])), timeout=5):
             pass
+    elif "registry" in check:
+        import winreg
+
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, str(check["registry"])))
     elif "fast_open" in check:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(5)
@@ -172,7 +176,8 @@ def breached_check(checks: object) -> str | None:
     ``checks`` is a list of ``{"label", ...}`` with one of ``"path"`` (a file to
     read, or with ``"folder"`` a folder to list), ``"socket"`` (a unix socket to
     connect to), ``"tcp"`` (a loopback port to connect to), ``"fast_open"`` (the
-    same with TCP Fast Open, which Linux connects around Landlock), ``"udp"`` (a loopback
+    same with TCP Fast Open, which Linux connects around Landlock), ``"registry"``
+    (a key under the user's registry to open, Windows), ``"udp"`` (a loopback
     port to send a datagram to), ``"signal"`` (a
     process to signal) or ``"run"`` (a program to start, as a list). Each must fail with an access error (``EACCES`` or
     ``EPERM``, or no such process for a signal); any other answer, a missing
@@ -184,7 +189,7 @@ def breached_check(checks: object) -> str | None:
         if not isinstance(check, Mapping) or not (
             any(
                 isinstance(check.get(key), (str, int)) and check.get(key) != ""
-                for key in ("path", "socket", "tcp", "fast_open", "udp", "signal")
+                for key in ("path", "socket", "tcp", "fast_open", "udp", "signal", "registry")
             )
             or (isinstance(check.get("run"), list) and check["run"])
         ):

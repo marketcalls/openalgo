@@ -383,10 +383,13 @@ def run(sdk: Path, runtime: Path | None) -> int:
     _remember(root, name, cwd.name)
     sweep(root)
     canary, checks = _canaries(root, cwd)
+    checks.append({"label": "registry", "registry": "Environment"})
     pipe = rf"\\.\pipe\openalgo-{secrets.token_hex(16)}"
     stack = ExitStack()
     try:
         job = win_box.new_job(PROCESSES)
+        desktop = win_box.own_desktop(win_access.this_account(), container)
+        stack.callback(win_box.close_desktop, desktop)
         if port is not None:
             threading.Thread(
                 target=_serve_pipe, args=(pipe, container, job, port), daemon=True
@@ -431,7 +434,7 @@ def run(sdk: Path, runtime: Path | None) -> int:
                 "--sdk",
                 str(sdk),
             ],
-            win_box.Box(container, (capability,), job),
+            win_box.Box(container, (capability,), job, desktop),
             env=env,
             cwd=cwd,
             handles=(handles[0], handles[1], handles[2]),

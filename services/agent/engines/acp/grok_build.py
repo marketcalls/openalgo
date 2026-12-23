@@ -160,6 +160,7 @@ READABLE = {
     "socket": "a local socket outside its folders",
     "loopback": "a service on this computer",
     "udp": "the network by UDP",
+    "registry": "your Windows settings in the registry, your environment variables among them",
     "process": "OpenAlgo's running process",
     "signal": "OpenAlgo's running process",
     "keychain": "your keychain",
