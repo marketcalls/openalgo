@@ -586,7 +586,7 @@ class TestAViewsArgumentsMatchTheLibrary:
             "required": True,
             "enum": ["bar", "line", "area", "pie", "donut", "scatter"],
         }
-        assert chart[1] == {"name": "data", "required": True}
+        assert chart[1] == {"name": "data", "required": True, "holds": "figure"}
         assert chart[2] == {"name": "x", "required": False}
 
 
@@ -1099,7 +1099,7 @@ class TestADashboardViewFollowsTheChooser:
         (text,) = data_text.tables_drawn([stored])
 
         assert frame.pages == ()
-        assert "| Promoters | 50.1 |" in text and "| Public | 11.2 |" in text
+        assert "| Promoters | 50.1% |" in text and "| Public | 11.2% |" in text
         assert text.startswith("Numbers typed by the assistant:\n\n**RELIANCE shareholding**")
 
     def test_a_literal_ltp_column_is_refused(self):
@@ -1135,6 +1135,16 @@ class TestADashboardViewFollowsTheChooser:
         )
 
         assert len(self._render(markup)) == 1
+
+    def test_nine_series_drawn_by_a_loop_are_refused_too(self):
+        said = self._refusal(
+            _dashboard(
+                f'c = Card("Sales", [TimeSeries(["Q1", "Q2"], @Each({json.dumps(list("ABCDEFGHI"))}, '
+                '"n", Series(n, [1, 2])))])'
+            )
+        )
+
+        assert "9" in said and "SmallMultiples" in said
 
     def test_nine_series_in_a_time_series_are_refused_naming_small_multiples(self):
         said = self._refusal(

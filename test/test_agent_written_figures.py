@@ -293,6 +293,16 @@ class TestReadingAProgram:
 
         assert self._held("\n".join(["v = n0", *steps, "n60 = 5"])) == [5]
 
+    @requires_agno
+    def test_a_price_in_a_loop_too_long_to_write_out_is_refused(self):
+        prices = ",".join(["245"] * 4_000)
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Kpis(@Each([' + prices + '], "v", '
+            'Kpi("LTP", v, null, null, null, "Read", null, null)))])'
+        )
+
+        assert "LTP" in _refusal(markup)
+
     def test_a_field_of_written_rows_is_written(self):
         assert self._held('v = rows.ltp\nrows = [{s: "A", ltp: 24500}]') == [24500]
 

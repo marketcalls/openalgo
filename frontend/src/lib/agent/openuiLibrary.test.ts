@@ -13,11 +13,12 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { dashboardComponents } from '@openuidev/dashboard-library'
 import { library as intelligentLibrary } from '@openuidev/intelligent-ui-library'
-import { generateSystemPrompt } from '@openuidev/react-lang'
+import { generateSystemPrompt, type Library } from '@openuidev/react-lang'
 import { describe, expect, it } from 'vitest'
 import { AgentChart } from '@/components/agent/viz/AgentChart'
 import { dashboardViewLibrary } from '@/components/agent/viz/dashboardView'
 import { agentViewLibrary } from '@/components/agent/viz/viewComponents'
+import { componentParameters, type ParameterHolds } from './componentParameters'
 import {
   AGENT_UI_COMPONENTS_PATH,
   AGENT_UI_CORE_PATH,
@@ -64,6 +65,73 @@ describe('the committed files', () => {
     expect(repoFile(AGENT_UI_COMPONENTS_PATH)).toBe(renderAgentUiComponentsFile())
     expect(repoFile(AGENT_UI_DASHBOARD_PATH)).toBe(renderAgentUiDashboardFile(registry))
     expect(repoFile(AGENT_UI_CORE_PATH)).toBe(renderAgentUiCoreFile())
+  })
+})
+
+/** Every parameter of a library that holds this, as `Component.parameter`. */
+function holding(holds: ParameterHolds, library: Library): string[] {
+  return Object.entries(componentParameters(library)).flatMap(([component, parameters]) =>
+    parameters
+      .filter((parameter) => parameter.holds === holds)
+      .map(({ name }) => `${component}.${name}`)
+  )
+}
+
+describe('what a number written into a parameter is', () => {
+  it('is a size, so no figure, in these dashboard parameters alone', () => {
+    expect(holding('size', dashboardViewLibrary).sort()).toEqual([
+      'GeoMap.limit',
+      'Leaderboard.limit',
+      'Row.height',
+      'SmallMultiples.columns',
+      'Table.pageSize',
+    ])
+  })
+
+  it('is a size in these other parameters alone, drawn shapes aside', () => {
+    const shapes = /^(Circle|Ellipse|G|Line|Path|Polygon|Polyline|Rect|Svg|SvgText)\./
+    const sizes = holding('size', agentViewLibrary).filter((name) => !shapes.test(name))
+    expect(sizes.sort()).toEqual([
+      'Box.flex',
+      'Box.gap',
+      'Box.height',
+      'Box.padding',
+      'Box.radius',
+      'Box.width',
+      'Card.gap',
+      'Card.padding',
+      'Carousel.gap',
+      'Carousel.itemWidth',
+      'Chart.height',
+      'Col.gap',
+      'Grid.columns',
+      'Grid.gap',
+      'Grid.minChildWidth',
+      'Pressable.padding',
+      'Pressable.radius',
+      'Row.gap',
+      'Slider.step',
+      'Text.maxLines',
+      'TextArea.rows',
+      'Timer.seconds',
+    ])
+  })
+
+  it('is a figure wherever a dashboard part draws a value', () => {
+    expect(holding('figure', dashboardViewLibrary)).toEqual(
+      expect.arrayContaining([
+        'Column.values',
+        'Goal.target',
+        'KeyValue.value',
+        'Kpi.previous',
+        'Kpi.value',
+        'Leaderboard.values',
+        'Reference.value',
+        'Series.values',
+        'Stat.value',
+        'Waterfall.values',
+      ])
+    )
   })
 })
 
