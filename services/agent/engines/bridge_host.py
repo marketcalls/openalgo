@@ -57,14 +57,20 @@ import sys
 import time
 import uuid
 from collections import Counter, deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from services.agent import prompts, routine_trading, viz_sink, web_sources
 from services.agent.builder import DEFAULT_TOOL_CALL_LIMIT
-from services.agent.engines import announced, approvals, bridge_http, file_references
+from services.agent.engines import (
+    announced,
+    answer_parts,
+    approvals,
+    bridge_http,
+    file_references,
+)
 from services.agent.engines.approvals import RequestKind, Source
 from services.agent.engines.bridge_tools import (
     ALWAYS_LOAD_META,
@@ -330,9 +336,11 @@ class BridgeSession:
         engine_defers: bool = False,
         needs_progress: bool = False,
         announced_only: bool = False,
+        answer_bytes: int = 0,
     ) -> None:
         self.id = uuid.uuid4().hex
         self.announced_only = announced_only
+        self._parts = answer_parts.Parts(answer_bytes) if answer_bytes else None
         self._announcements: announced.Announcements[_Job] = announced.Announcements()
         self._endpoint: _Endpoint | None = None
         self._http_token = secrets.token_urlsafe(32)
@@ -558,6 +566,34 @@ class BridgeSession:
             host = _host
         if job is not None and host is not None:
             _admit(host, job)
+
+    def _part_key(self, call: BridgeCall) -> Hashable:
+        try:
+            return announced.key_of(call.tool, call.arguments)
+        except file_references.Unmatchable:
+            return (call.tool, call.seq)
+
+    def next_part(self, call: BridgeCall) -> ToolOutcome | None:
+        """The next part of an answer this same call is being sent in, or None."""
+        if self._parts is None:
+            return None
+        with _lock:
+            text = self._parts.next_part(call.tool, self._part_key(call))
+        return None if text is None else ToolOutcome(text)
+
+    def shaped(self, call: BridgeCall, outcome: ToolOutcome) -> ToolOutcome:
+        """``outcome`` as an engine with ``answer_bytes`` reads it (:mod:`answer_parts`)."""
+        if self._parts is None:
+            return outcome
+        key = self._part_key(call)
+        text = answer_parts.without_local_paths(outcome.text)
+        with _lock:
+            if outcome.is_error:
+                text = self._parts.failed(key, text)
+            else:
+                self._parts.succeeded(key)
+            text = self._parts.first(call.tool, key, text)
+        return replace(outcome, text=text)
 
     def claim_call(self) -> tuple[int, str | None]:
         """Count one ``tools/call``: ``(seq, None)``, or ``(0, refusal)`` past the cap or after close."""
@@ -822,6 +858,7 @@ def open_session(
     needs_progress: bool = False,
     http: bool = False,
     announced_only: bool = False,
+    answer_bytes: int = 0,
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -853,6 +890,8 @@ def open_session(
             port of the session's own (:attr:`BridgeSession.mcp_http`).
         announced_only: Run a call only once the turn's stream announced it
             (:mod:`announced`, ``Confinement.calls_announced``).
+        answer_bytes: Send each answer in parts of at most this many UTF-8
+            bytes, without local paths (:mod:`answer_parts`); 0 for whole.
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -894,6 +933,7 @@ def open_session(
             engine_defers=engine_defers,
             needs_progress=needs_progress,
             announced_only=announced_only,
+            answer_bytes=answer_bytes,
         )
         if http:
             session._endpoint = _listen_for(host, session)
@@ -1526,11 +1566,15 @@ def _work(host: _Host) -> None:
         call = job.call
         outcome: ToolOutcome | None
         try:
-            outcome = job.session.refusal_after_asking(call.tool)
+            outcome = job.session.next_part(call)
+            if outcome is None:
+                outcome = job.session.refusal_after_asking(call.tool)
+                if outcome is not None:
+                    outcome = job.session.shaped(call, outcome)
             if outcome is None:
                 kind = job.session.gate(call.tool)
                 if kind is None:
-                    outcome = job.session.run_call(call)
+                    outcome = job.session.shaped(call, job.session.run_call(call))
                 elif job.session.needs_progress and not job.progress:
                     outcome = ToolOutcome(
                         NO_PROGRESS_TEXT.format(name=call.tool[:80]), is_error=True
@@ -1738,7 +1782,7 @@ def _finish_decided(host: _Host, decided: _Decided) -> None:
     finally:
         remove_all_scoped_sessions()
     if outcome is not None and job is not None:
-        _send(host, job.conn, _result_frame(job.seq, outcome))
+        _send(host, job.conn, _result_frame(job.seq, job.session.shaped(job.call, outcome)))
 
 
 def _shut(host: _Host) -> None:

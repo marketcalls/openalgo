@@ -1152,6 +1152,7 @@ def open_tools(context: ToolContext, spec: EngineSpec, *, orders: bool = True) -
             needs_progress=bridge_host.waits_only_with_progress(spec.mcp_call_timeout),
             http=spec.bridge_mount == "acp_http",
             announced_only=spec.confinement.calls_announced,
+            answer_bytes=spec.confinement.answer_bytes,
         )
     except bridge_host.BridgeUnavailable as exc:
         raise EngineRefusal(exc.sentence, status=500, kind=ErrorKind.INTERNAL) from None

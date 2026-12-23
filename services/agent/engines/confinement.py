@@ -942,6 +942,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
                 defer_tools=bool(plan.spec.confinement.lookup_tools),
                 http=plan.spec.bridge_mount == "acp_http",
                 announced_only=plan.spec.confinement.calls_announced,
+                answer_bytes=plan.spec.confinement.answer_bytes,
             )
         except bridge_host.BridgeUnavailable as exc:
             raise SafetyTestRefused(exc.sentence, 500) from None

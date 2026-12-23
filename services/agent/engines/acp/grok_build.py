@@ -158,6 +158,10 @@ IN_GIT = (
     f"{TITLE} was not started: its working folder is inside a git repository, and it would "
     "send that repository's file names and branch to Grok Build."
 )
+#: cursor-sdk 1.6.1 (dist/esm/679.js, ``i=4e4``) writes an MCP answer whose text
+#: is over 40,000 UTF-8 bytes to a file under the agent's folder and gives the
+#: model that file's local path instead, which it has no tool to read.
+ANSWER_BYTES = 40_000
 MODEL_ENV = "OPENALGO_GROK_BUILD_MODEL"
 AUTH_METHOD = "openalgo"
 BRIDGE_TOOLS_META = "openalgo/bridgeTools"
@@ -617,6 +621,7 @@ SPEC = EngineSpec(
         vendor_internal_tools=MODEL_TOOLS,
         bridge_listed_only=LISTED_ONLY,
         calls_announced=True,
+        answer_bytes=ANSWER_BYTES,
     ),
     memory_cap_mb=4096,
     private_home=True,

@@ -639,6 +639,11 @@ class Confinement:
     runs a call only once the stream announced that tool with equal arguments
     (:mod:`services.agent.engines.announced`), and an announced call with a
     ``$file:`` reference is a breach.
+
+    ``answer_bytes`` is the most UTF-8 bytes of one tool answer the engine
+    takes in whole; with it, the bridge sends a longer answer in numbered
+    parts and every answer without local paths
+    (:mod:`services.agent.engines.answer_parts`). 0 sends answers whole.
     """
 
     lever: str = ""
@@ -654,6 +659,7 @@ class Confinement:
     tripped_by: tuple[str, ...] = ()
     bridge_listed_only: tuple[str, ...] = ()
     calls_announced: bool = False
+    answer_bytes: int = 0
 
 
 @dataclass(frozen=True)
