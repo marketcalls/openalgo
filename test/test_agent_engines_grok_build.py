@@ -691,6 +691,14 @@ class TestSignIn:
         assert flow["verification_url"] is None
         assert agent_db.secret_state(auth.SECRET_NAME) == "missing"
 
+    def test_a_sign_in_the_boundary_refuses_says_why_in_the_turn_s_words(self, grok):
+        set_knobs(grok.home, "grok_build_login", login="boundary")
+        device_login.start(KIND)
+        flow = settled()
+        assert flow["state"] == "failed"
+        assert flow["message"] == grok_build.boundary_sentence("kernel")
+        assert agent_db.secret_state(auth.SECRET_NAME) == "missing"
+
     @pytest.mark.parametrize("play", ["fail", "garbage"])
     def test_a_sign_in_that_did_not_finish_seals_nothing(self, grok, play):
         set_knobs(grok.home, "grok_build_login", login=play)
@@ -1990,8 +1998,66 @@ def test_a_name_lookup_that_fails_inside_the_linux_boundary_is_named(monkeypatch
     assert "by TCP on port 53" in sentence and sentence.endswith("The other engines still work.")
 
 
+def test_the_sign_in_is_the_launcher_in_its_sign_in_mode(tmp_path):
+    sdk = tmp_path / "grok_build" / "1.6.1"
+    node = sdk / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node"
+
+    argv = auth.login_command(node)
+
+    assert argv == [*grok_build.adapter_argv(sdk), "--login"]
+    assert str(grok_build.BOX) in argv
+
+
+def _boxed_sign_in(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What the launcher in sign-in mode prints, with the fake SDK, whose Node.js
+    cannot start: past the checks it can only fail as "other"."""
+    if sys.platform == "win32":
+        runtime = grok_build.runtime_folder(grok.folder)
+        if not (runtime / "Lib").is_dir():
+            _copy_runtime(runtime)
+    cwd, _tmp = procs.login_dirs(KIND)
+    env = {
+        name: os.environ[name]
+        for name in ("SystemRoot", "LOCALAPPDATA", "USERNAME")
+        if name in os.environ
+    }
+    if sys.platform != "win32":
+        env.update({"PATH": "/usr/bin:/bin", "HOME": str(grok.home)})
+    env[grok_build.CHECKS_ENV] = json.dumps(checks)
+    done = subprocess.run(
+        [*LAUNCHER_ARGV(grok.folder), "--login"],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        cwd=cwd,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    lines = [json.loads(line) for line in done.stdout.decode().splitlines() if line]
+    assert lines, (f"exit {done.returncode}", done.stderr.decode(errors="replace")[-3000:])
+    return lines
+
+
 @confinable
 class TestBoundary:
+    def test_the_sign_in_runs_inside_the_same_boundary(self, grok):
+        planted = procs.conversation_dir("boxed-sign-in") / "planted.txt"
+        planted.write_text("planted", encoding="utf-8")
+
+        lines = _boxed_sign_in(grok, [{"label": "env", "path": str(planted), "folder": False}])
+
+        if LINUX_UNCONFINABLE:
+            assert lines[0]["check"] in ("kernel", "landlock"), lines
+            return
+        assert lines == [{"failed": "boundary", "check": "env"}]
+
+    def test_the_sign_in_reaches_the_sdk_only_once_every_check_is_refused(self, grok):
+        lines = _boxed_sign_in(grok, grok_build.boundary_checks())
+
+        if LINUX_UNCONFINABLE:
+            return
+        assert lines == [{"failed": "other"}], lines
+
     def test_the_adapter_answers_from_inside(self, grok):
         checks = [
             *grok_build.boundary_checks(),
@@ -2252,3 +2318,22 @@ def test_launchers_starting_together_keep_every_container_in_the_ledger(tmp_path
         )
 
     assert grok_build_box._ledger(tmp_path) == {name: f"c-{name[-6:]}" for name in names}
+
+
+def test_a_machine_that_cannot_hold_the_boundary_says_so_before_install_or_sign_in(monkeypatch):
+    from services.agent.engines import mac_box
+    from services.agent.engines.device_login import SignInRefused
+
+    monkeypatch.setattr(linux_box, "landlock_abi", lambda: 3)
+    monkeypatch.setattr(mac_box, "sandbox_exec", lambda: None)
+    expected = {
+        "linux": grok_build.boundary_sentence("kernel"),
+        "darwin": grok_build.boundary_sentence("sandbox"),
+    }.get(sys.platform)
+
+    assert grok_build.refused_here() == expected
+    assert discovery.unavailable_reason(grok_build.SPEC) == expected
+    if expected is not None:
+        with pytest.raises(SignInRefused) as refused:
+            auth.start()
+        assert refused.value.sentence == expected

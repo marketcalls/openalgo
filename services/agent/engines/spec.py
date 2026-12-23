@@ -117,7 +117,9 @@ class Install:
     update subcommand where it has one; otherwise the update is the install step
     again at the latest release. ``native`` is the vendor's self-contained
     installer, which needs no Node.js: OpenAlgo's Docker image has none, so it is
-    the step shown there in place of an ``npm`` one.
+    the step shown there in place of an ``npm`` one. ``refused_here`` says why
+    this machine cannot run the engine at all (no boundary it needs), or None;
+    the row shows it in place of Install and Sign in.
     """
 
     steps: Mapping[str, InstallStep]
@@ -125,6 +127,7 @@ class Install:
     unavailable: str | None = None
     update_args: tuple[str, ...] | None = None
     native: InstallStep | None = None
+    refused_here: Callable[[], str | None] | None = None
 
     def step_for(self, platform: str) -> InstallStep | None:
         for key in _platform_keys(platform):

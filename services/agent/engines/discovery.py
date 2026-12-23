@@ -966,6 +966,10 @@ def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | N
     here = current_platform()
     platform = platform or here
     step = spec.install.step_for(platform)
+    if step is not None and platform == here and spec.install.refused_here is not None:
+        refused = spec.install.refused_here()
+        if refused is not None:
+            return refused
     if step is not None and not (
         step.method == "pip" and platform == here and standalone.offered(spec) is None
     ):

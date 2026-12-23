@@ -138,7 +138,7 @@ def _process_checks(abi: int) -> list[dict[str, Any]]:
 
 
 def _confined_env(
-    box: Any, home: Path, checks: list[dict[str, Any]], bridge_port: int, callback_port: int
+    box: Any, home: Path, checks: list[dict[str, Any]], ports: list[int] | None
 ) -> dict[str, str]:
     env = {
         key: value
@@ -152,11 +152,15 @@ def _confined_env(
             "TMPDIR": str(home / "tmp"),
             box.inside.BOX_ENV: "1",
             box.inside.CHECKS_ENV: json.dumps(checks),
-            box.inside.BRIDGE_PORT_ENV: str(bridge_port),
-            box.inside.CALLBACK_PORT_ENV: str(callback_port),
         }
     )
+    if ports is not None:
+        env[box.inside.BRIDGE_PORT_ENV], env[box.inside.CALLBACK_PORT_ENV] = map(str, ports)
     return env
+
+
+def _inner_argv(box: Any, sdk: Path) -> list[str]:
+    return [sys.executable, "-I", "-B", str(box.HERE / box.inner_program()), "--sdk", str(sdk)]
 
 
 def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
@@ -169,7 +173,7 @@ def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
     abi = linux_box.landlock_abi()
     if abi < linux_box.MIN_ABI:
         raise box.Refused("kernel" if abi else "landlock")
-    mcp_port = box._bridge_port()
+    mcp_port = None if box.signing_in() else box._bridge_port()
     named = box._named_checks()
     adapter = box.HERE
     home = root / f"h-{cwd.name}"
@@ -187,17 +191,17 @@ def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
             {"label": "udp", "udp": loopback.getsockname()[1]},
             *_process_checks(abi),
         ]
-        bridge_port, callback_port = _free_ports(2)
-        rules = linux_box.Rules(bind={bridge_port, callback_port})
-        rules.connect = {DNS_PORT, 443, mcp_port, bridge_port, callback_port}
+        ports = None if mcp_port is None else _free_ports(2)
+        rules = linux_box.Rules(bind=set(ports or ()))
+        rules.connect = {DNS_PORT, 443, *(() if ports is None else (mcp_port, *ports))}
         rules.allow_all((*SYSTEM_CODE, *_python_folders(), str(sdk)), linux_box.READ)
         rules.allow_all((*SYSTEM_FILES, str(adapter)), linux_box.READ)
         rules.allow_all(_programs(sdk, linux_box), linux_box.RUN)
         rules.allow_all(DEVICES, linux_box.DEVICE)
         rules.allow_all((cwd, home), linux_box.MODIFY)
-        env = _confined_env(box, home, [*named, *checks], bridge_port, callback_port)
+        env = _confined_env(box, home, [*named, *checks], ports)
         env["RES_OPTIONS"] = f"{env.get('RES_OPTIONS', '')} use-vc".strip()
-        argv = [sys.executable, "-I", "-B", str(adapter / "grok_build_agent.py"), "--sdk", str(sdk)]
+        argv = _inner_argv(box, sdk)
         sys.stdout.flush()
         sys.stderr.flush()
         child = os.fork()
@@ -262,7 +266,7 @@ def run_mac(sdk: Path, box: Any, mac_box: Any) -> int:
         raise box.Refused("git")
     if mac_box.sandbox_exec() is None:
         raise box.Refused("sandbox")
-    mcp_port = box._bridge_port()
+    mcp_port = None if box.signing_in() else box._bridge_port()
     named = box._named_checks()
     adapter = box.HERE
     home = root / f"h-{cwd.name}"
@@ -284,11 +288,12 @@ def run_mac(sdk: Path, box: Any, mac_box: Any) -> int:
             {"label": "open", "run": ["/usr/bin/open", "-g", "-a", "Calculator"]},
             {"label": "signal", "signal": os.getpid()},
         ]
-        bridge_port, callback_port = _free_ports(2)
-        rules = mac_rules(mac_box, sdk, adapter, (cwd, home), {bridge_port, callback_port})
-        rules.connect |= {mcp_port}
-        env = _confined_env(box, home, [*named, *checks], bridge_port, callback_port)
-        argv = [sys.executable, "-I", "-B", str(adapter / "grok_build_agent.py"), "--sdk", str(sdk)]
+        ports = None if mcp_port is None else _free_ports(2)
+        rules = mac_rules(mac_box, sdk, adapter, (cwd, home), set(ports or ()))
+        if mcp_port is not None:
+            rules.connect |= {mcp_port}
+        env = _confined_env(box, home, [*named, *checks], ports)
+        argv = _inner_argv(box, sdk)
         sys.stdout.flush()
         sys.stderr.flush()
         return subprocess.run(mac_box.command(rules, argv), env=env, check=False).returncode

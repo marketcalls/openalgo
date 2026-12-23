@@ -2829,6 +2829,9 @@ def install_engine(kind: str):
         return refusal
     if engine_standalone.offered(spec) is None:
         return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
+    never = engine_discovery.never_runs_here(spec)
+    if never is not None:
+        return _error(never, 409)
     settings, refusal = _saved_engines()
     if refusal:
         return refusal

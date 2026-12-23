@@ -133,6 +133,10 @@ UNCONFINABLE = {
         "this container does not allow it."
     ),
     "seccomp": f"{TITLE} could not set up its boundary on this system.",
+    "capabilities": (
+        f"{TITLE} could not give up the administrator rights OpenAlgo runs with here, so "
+        "OpenAlgo does not run it. Run OpenAlgo as an ordinary user."
+    ),
     "sandbox": (
         f"{TITLE} needs macOS's sandbox-exec to keep it out of your other files, and it is "
         "missing on this Mac."
@@ -525,6 +529,23 @@ def turn_env(
     return values
 
 
+def refused_here() -> str | None:
+    """Why this machine cannot hold the boundary every sign-in and turn runs in:
+    Linux without Landlock ABI 4, or macOS without ``sandbox-exec``."""
+    if sys.platform == "linux":
+        from services.agent.engines import linux_box
+
+        abi = linux_box.landlock_abi()
+        if abi < linux_box.MIN_ABI:
+            return boundary_sentence("kernel" if abi else "landlock")
+    if sys.platform == "darwin":
+        from services.agent.engines import mac_box
+
+        if mac_box.sandbox_exec() is None:
+            return boundary_sentence("sandbox")
+    return None
+
+
 def boundary_sentence(check: object) -> str:
     """Why the boundary refused a turn, from the label the launcher or adapter sent."""
     if check == "git":
@@ -597,6 +618,7 @@ SPEC = EngineSpec(
             "win32": InstallStep(method="pip", text=f"OpenAlgo installs cursor-sdk {VERSION}"),
         },
         docs_url="https://cursor.com/docs/sdk/python",
+        refused_here=refused_here,
     ),
     sign_in=SignIn(
         kind="browser",

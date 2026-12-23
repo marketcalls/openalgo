@@ -54,7 +54,13 @@ BRIDGE_URL_ENV = "OPENALGO_BRIDGE_URL"
 SITE_ENV = "OPENALGO_BOX_SITE"
 LEDGER = "grok_build-containers"
 RUNTIME = "runtime"
-ADAPTER_FILES = ("grok_build_agent.py", "grok_build_inside.py")
+ADAPTER_FILES = (
+    "grok_build_agent.py",
+    "grok_build_inside.py",
+    "grok_build_login.py",
+    "grok_build_login.cjs",
+)
+LOGIN_FLAG = "--login"
 #: The adapter and its bridge; anything more the job refuses to start.
 PROCESSES = 2
 RELAY_TIMEOUT_S = 300.0
@@ -299,8 +305,25 @@ def _serve_pipe(name: str, container: str, job: int, port: int) -> None:
         threading.Thread(target=_relay, args=(handle, port), daemon=True).start()
 
 
+def signing_in() -> bool:
+    """Whether this launch is the sign-in rather than a turn."""
+    return LOGIN_FLAG in sys.argv[1:]
+
+
+def inner_program() -> str:
+    """What runs inside the boundary: the sign-in or the adapter."""
+    return "grok_build_login.py" if signing_in() else "grok_build_agent.py"
+
+
 def refuse(label: str) -> int:
-    """Answer the turn's ``initialize`` with the boundary's refusal, then end."""
+    """Answer the turn's ``initialize``, or the sign-in, with the boundary's
+    refusal, then end."""
+    if signing_in():
+        sys.stdout.buffer.write(
+            (json.dumps({"failed": "boundary", "check": label}) + "\n").encode()
+        )
+        sys.stdout.buffer.flush()
+        return 0
     line = sys.stdin.buffer.readline(1024 * 1024)
     try:
         request = json.loads(line)
@@ -320,11 +343,12 @@ def refuse(label: str) -> int:
 
 
 def _arguments(argv: list[str]) -> tuple[Path, Path | None]:
+    argv = [word for word in argv if word != LOGIN_FLAG]
     if len(argv) == 4 and argv[0] == "--sdk" and argv[2] == "--runtime":
         return Path(argv[1]), Path(argv[3])
     if len(argv) == 2 and argv[0] == "--sdk":
         return Path(argv[1]), None
-    raise SystemExit("usage: grok_build_box.py --sdk <folder> [--runtime <folder>]")
+    raise SystemExit("usage: grok_build_box.py --sdk <folder> [--runtime <folder>] [--login]")
 
 
 def run(sdk: Path, runtime: Path | None) -> int:
@@ -341,7 +365,7 @@ def run(sdk: Path, runtime: Path | None) -> int:
     root = cwd.parent
     if in_git_repository(cwd):
         raise Refused("git")
-    port = _bridge_port()
+    port = None if signing_in() else _bridge_port()
     named = _named_checks()
     name = win_box.container_name(KIND, cwd)
     try:
@@ -363,7 +387,10 @@ def run(sdk: Path, runtime: Path | None) -> int:
     stack = ExitStack()
     try:
         job = win_box.new_job(PROCESSES)
-        threading.Thread(target=_serve_pipe, args=(pipe, container, job, port), daemon=True).start()
+        if port is not None:
+            threading.Thread(
+                target=_serve_pipe, args=(pipe, container, job, port), daemon=True
+            ).start()
         env = {
             key: value
             for key, value in os.environ.items()
@@ -400,7 +427,7 @@ def run(sdk: Path, runtime: Path | None) -> int:
                 str(runtime / "python.exe"),
                 "-I",
                 "-B",
-                str(adapter / "grok_build_agent.py"),
+                str(adapter / inner_program()),
                 "--sdk",
                 str(sdk),
             ],

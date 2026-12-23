@@ -1,9 +1,13 @@
 # Partly ported from OpenMausBot (server/drivers/grok-build/bridge.ts, server/drivers/grok-build/credentials.ts, server/drivers/grok-build/driver.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python, the key sealed in OpenAlgo's vault instead of a file, one sign-in at a time with Cancel.
 """Grok Build SDK's browser sign-in, and the key it mints, held in OpenAlgo's vault.
 
-Grok Build's own SDK signs in from a browser: OpenAlgo starts the SDK's bundled
-Node.js with :data:`LOGIN_SCRIPT`, which calls ``Cursor.auth.login`` with no
-credential store, opens no browser and prints one link. Agent settings shows
+Grok Build's own SDK signs in from a browser: OpenAlgo starts the engine's
+launcher in its sign-in mode, which sets up the same boundary as a turn, with
+its own folder and ports 53 and 443 only, makes the same checks, and only then
+runs the SDK's bundled Node.js on :data:`LOGIN_SCRIPT`. That calls
+``Cursor.auth.login`` with no credential store, opens no browser and prints
+one link. Where the boundary cannot be set up the sign-in is refused, in the
+sentence a turn would get. Agent settings shows
 the link; the trader signs in on any device, and the SDK mints a user API key
 named "OpenAlgo", valid for 90 days. The script prints it once, as one JSON
 line on its stdout pipe; OpenAlgo seals it at once in one ``ag_secret`` row,
@@ -202,9 +206,11 @@ def verified_node(spec: EngineSpec, found: Path) -> bool:
 
 
 def login_command(node: Path) -> list[str]:
-    """The sign-in: the SDK's Node.js running OpenAlgo's login script on the SDK beside it."""
-    bridge = node.parent.parent
-    return [str(node), str(LOGIN_SCRIPT), str(bridge)]
+    """The sign-in: the engine's launcher, in sign-in mode, on the SDK this
+    Node.js belongs to (``<sdk>/cursor_sdk/_vendor/bridge/bin/node``)."""
+    from services.agent.engines.acp import grok_build
+
+    return [*grok_build.adapter_argv(node.parents[4]), "--login"]
 
 
 @dataclass(eq=False)
@@ -255,6 +261,9 @@ def start(kind: str = KIND, *, force: bool = False) -> LoginStatus:
     """
     global _flow
     spec = get_spec(kind)
+    never = discovery.never_runs_here(spec)
+    if never is not None:
+        raise SignInRefused("unavailable", never)
     with _lock:
         running = _flow if _flow is not None and not _flow.done.is_set() else None
     if running is not None and not force:
@@ -380,7 +389,10 @@ def _spawn(flow: _Flow) -> Any:
         logger.exception("Could not prepare the folder for the Grok Build sign-in")
         _end(flow, "failed", exc.sentence)
         return None
+    from services.agent.engines.acp import grok_build
+
     env = discovery.env_for(flow.spec, "login", tmp_dir=tmp)
+    env[grok_build.CHECKS_ENV] = json.dumps(grok_build.boundary_checks())
     try:
         proc = procs.spawn(
             flow.argv,
@@ -465,7 +477,12 @@ def _take(flow: _Flow, proc: Any, message: object) -> bool:
         _finish(flow, found)
         return True
     if "failed" in message:
-        _end(flow, "failed", DID_NOT_FINISH)
+        if message.get("failed") == "boundary":
+            from services.agent.engines.acp import grok_build
+
+            _end(flow, "failed", grok_build.boundary_sentence(message.get("check")))
+        else:
+            _end(flow, "failed", DID_NOT_FINISH)
         return True
     return False
 

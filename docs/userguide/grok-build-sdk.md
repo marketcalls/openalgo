@@ -71,6 +71,13 @@ before each use and never puts on any other program's path.
 The link works for 20 minutes; **Cancel sign-in** stops it at once. One
 sign-in runs at a time.
 
+The sign-in runs the SDK's code, so it runs inside the same boundary as a turn
+(see [Where it runs](#where-it-runs)), with a folder of its own and only ports
+53 and 443, after the same checks. On a machine that cannot hold that
+boundary, such as Linux before kernel 6.7 or a Mac without `sandbox-exec`, the
+Engines row says so in place of Install and Sign in, before anything is
+downloaded.
+
 Signing in makes a Grok Build API key named **OpenAlgo** on your account. It
 is valid for **90 days**. OpenAlgo seals it in its vault (the same one that
 holds your provider keys and the ChatGPT sign-in) and never writes it to a
@@ -125,8 +132,9 @@ under any other server, fails the test.
 #### Where it runs
 
 The SDK starts a local agent of its own, and that agent can read files on
-the machine without asking OpenAlgo. So OpenAlgo runs Grok Build SDK inside a
-boundary the operating system enforces, and never without it:
+the machine without asking OpenAlgo. So OpenAlgo runs Grok Build SDK, its
+sign-in included, inside a boundary the operating system enforces, and never
+without it:
 
 - **Windows:** each conversation's turns run in a Windows app container of
   their own (the kind Store apps run in). It may read the engine's own
