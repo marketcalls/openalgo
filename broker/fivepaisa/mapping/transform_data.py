@@ -5,6 +5,7 @@ import math
 from decimal import Decimal
 
 from database.token_db import get_br_symbol, get_symbol_info
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import (
     calculate_protected_price,
@@ -119,7 +120,8 @@ def transform_data(data, token, auth_token=None):
                 from broker.fivepaisa.api.data import BrokerData
 
                 broker_data = BrokerData(auth_token)
-                quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
+                with price_read():
+                    quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
                 ltp = float((quote_data or {}).get("ltp", 0))
 
                 # 5Paisa quotes don't carry tick size; pull it from the symbol DB.

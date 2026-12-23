@@ -189,7 +189,7 @@ def desk(monkeypatch):
     monkeypatch.setattr(extensions.socketio, "emit", lambda *a, **k: None)
     monkeypatch.setattr(broker_keys, "is_logged_out", lambda: False)
     monkeypatch.setattr(mod, "FEED_WAITS_SEC", (0.05,))
-    monkeypatch.setattr(mod, "EXIT_LOOK_SEC", 0.05)
+    monkeypatch.setattr(mod, "CHANGED_LOOK_SEC", 0.05)
 
     monitor = object.__new__(mod.ScalpingRiskMonitor)
     monitor._init_once()
@@ -570,6 +570,54 @@ def test_an_exit_of_the_other_mode_does_not_take_the_stop_on_the_same_leg_with_i
     assert LIVE in desk.feed.symbols
 
 
+def test_an_exit_that_ends_during_the_read_after_a_switch_leaves_the_other_stop_on(
+    desk, monkeypatch
+):
+    desk.save(LIVE, "live")
+    desk.save(LIVE, "analyze", level=85.0)
+    desk.start()
+    assert desk.exits_at(LIVE, 80.0)
+    read = scalping_db.get_active_sl_states
+
+    def end_the_exit_meanwhile(mode=None):
+        rows = read(mode)
+        if desk.monitor._exit_inflight:
+            desk.monitor._exit_inflight.clear()
+            desk.monitor._clear_state(key_of(LIVE), LIVE, "NFO", "NRML", "live")
+        return rows
+
+    monkeypatch.setattr(scalping_db, "get_active_sl_states", end_the_exit_meanwhile)
+    desk.switch(True)
+    desk.settle()
+
+    assert desk.stop_of(LIVE)["mode"] == "analyze"
+    assert LIVE in desk.feed.symbols
+
+
+@pytest.mark.parametrize("has_thread", [True, False], ids=["a thread for it", "no thread"])
+def test_unfinished_exits_that_could_not_be_read_are_read_again(desk, monkeypatch, has_thread):
+    reads = []
+    read = scalping_db.get_stop_exits
+
+    def fail_twice(mode):
+        reads.append(mode)
+        if len(reads) <= 2:
+            raise OperationalError("select", {}, Exception("database is locked"))
+        return read(mode)
+
+    monkeypatch.setattr(mod, "LOAD_AGAIN_SEC", 0.05)
+    monkeypatch.setattr(scalping_db, "get_stop_exits", fail_twice)
+    if not has_thread:
+        monkeypatch.setattr(desk.monitor, "_in_background", lambda *work: False)
+    desk.save(LIVE, "live")
+    desk.start()
+    assert desk.exits_at(LIVE, 80.0)
+    wait_for(lambda: desk.monitor._modes_with_exits_loaded == {"live"})
+    wait_for(lambda: not desk.monitor._modes_loading_again)
+
+    assert reads == ["live"] * 3
+
+
 def test_a_failed_read_keeps_the_stops_and_is_repeated(desk, monkeypatch):
     desk.save(LIVE, "live")
     desk.start()
@@ -897,10 +945,12 @@ def test_the_old_client_delivers_until_the_stops_are_subscribed_on_the_new_one(d
 def test_a_price_that_both_clients_deliver_sends_one_exit(desk, move, monkeypatch):
     monitor, exits = desk.monitor, []
 
-    def reducing_exit(symbol, *_rest):
+    def reducing_exit(symbol, *rest):
+        starting = rest[-2]
+        assert starting([75])
         exits.append(symbol)
         time.sleep(0.2)
-        return True, {}, 200
+        return True, {"status": "success", "orderid": "1"}, 200
 
     monkeypatch.setattr(
         monitor, "_exit_worker", mod.ScalpingRiskMonitor._exit_worker.__get__(monitor)
@@ -914,7 +964,8 @@ def test_a_price_that_both_clients_deliver_sends_one_exit(desk, move, monkeypatc
     def deliver(feed):
         is_ready.wait(5)
         end = time.monotonic() + 0.5
-        while time.monotonic() < end:
+        while time.monotonic() < end or monitor._exit_inflight:
+            assert time.monotonic() < end + 5
             move.tick(feed, 80.0)
 
     def both_deliver():

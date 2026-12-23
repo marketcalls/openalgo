@@ -112,7 +112,87 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   The React `useTrailingSL` hook is now **config + display only** (no executor) — exactly
   one engine, no double-exit.
 - **Freeze-safe exits** sized to the *current* live position via
-  `blueprints.scalping._reducing_exit`; SL cleared only on a confirmed exit.
+  `blueprints.scalping._reducing_exit`.
+- **No order of an exit is sent twice** (`services/scalping_exit.py`). Each order of an exit
+  ends as accepted, refused or unknown, read from the broker's own answer
+  (`utils/order_outcome.py`):
+  - *Refused* means nothing is at the broker: OpenAlgo held the order back, the broker
+    rejected it in its own words, or it asked for fewer requests (any HTTP 429). It is tried
+    again while the price is beyond the stop, with waits of 3 s that double up to 60 s, and the
+    position is read before each try. A position closed in the broker's own app meanwhile can be
+    sold once more when the position book is late, so the row and the alert say to remove the
+    stop first.
+  - *Unknown* is everything else: a timeout, a dropped connection, HTTP 5xx, an answer that is
+    empty, unreadable or has no order id, and any text that says to check the order book first.
+    It is never sent again. Only a connection that was never made proves that nothing went out.
+  - A price that a plugin reads for the order is marked in the plugin (`price_read()` in
+    `utils/httpx_client.py`) and says nothing about the order.
+  - From the first order that was accepted or is unknown, all tries together send no more
+    than the exit set out to close. A position read can lower that, never raise it.
+- **The SL is cleared** when every order was accepted or a successful read shows the position
+  flat. A failed position read is never flat.
+- **"Needs you".** An exit with an unknown order keeps its stop and does not fire by itself
+  again. The row says what went out and what did not, with **Close** and **Arm again**. Saving a
+  stop for the leg clears this too, and the new stop fires for the whole open position.
+- **Told after 10 s without an answer.** When an order of an exit has had no answer for 10 s, the
+  trader is told, once for each exit and on the same channels, to wait for the next message before
+  closing anything by hand. The exit goes on as if nobody had looked. How it ended is always told,
+  also when the trader closed the position, moved the stop or removed it meanwhile. A position read
+  that hangs before any order goes out is not covered.
+- **Told at once.** An order without a clear answer is told before the position is read again: in
+  the browser, on every page, until the trader closes it, and to every alert channel that hears of
+  orders ([alerts](../alerts.md)). Again after 5 and 15 minutes while a read shows the position
+  open, and after a restart. WhatsApp connects some time after OpenAlgo has started, so a notice
+  about a stop waits up to 2 minutes for it.
+- **A stop saved while its exit is on its way** is for the position that exit is closing, and arms
+  nothing again. It goes with an exit whose orders were all accepted, takes over for refused orders,
+  and needs the trader when an order is unknown. The same holds between two tries, once a part was
+  sold, for a stop with the same side and entry price that is saved within two minutes of the last
+  try: it is a new level for the same position. What it does not cover is told. Any other stop saved
+  after the exit has ended fires in full.
+- **Each part has one sender, the stop or the trader.** Close from the row, Close all and F6 mark
+  a leg before they read or send anything for it. A marked leg's stop starts no exit, and an exit
+  under way waits before its next order (`split_order` asks an optional `may_go_on`):
+  - A Close beside an exit reads the position, for 5 s at most, and sends the smaller of what was
+    asked and what is open, less what the exit had accepted, what is on its way and what has no
+    clear answer. It says what it leaves out. After a read that failed it goes by what the exit
+    set out to close. A read that shows nothing open ends the exit.
+  - The order that was on its way stays the stop's: refused, the stop goes on with it; unclear, it
+    "needs you".
+  - An order without a clear answer is repeated only by a Close pressed 3 s or more after the
+    trader last heard of it.
+  - Every order of the Close accepted: the stop is out of memory at once and goes with it. All
+    refused: the exit goes on. A part refused, with every answer clear: the stop goes on with
+    exactly that part, as with its own refused orders. Unclear: "Needs you" when the stop had
+    fired. One that had not fired stays armed and sends nothing for 30 s. If the price is beyond
+    it then, it sends at most what the book shows, less what the Close had accepted.
+  - Close all marks all legs while it reads once for all, and then each only while its own orders
+    go out. It reads a leg again when anything was sent for it since or more than 3 s have passed,
+    and closes no more than was open at the press. When the first read fails or takes over 5 s
+    nothing is sent, and the stops go on. A late answer is dropped.
+  - A second Close of a leg gets a 409 until the first has its answer, and nothing is sent. For 3 s
+    after that, what the first had accepted counts as closed, whatever the book shows. An order of
+    the Scalping page that adds to the leg meanwhile is added to that. Close all leaves out a leg
+    that is being closed and names it.
+  - The mode is compared before each order, of the stop and of a Close. After a switch between Live
+    and Analyze nothing more is sent, and an unfinished exit stays on record under its own mode.
+  - Not covered: ways to close a position that do not know of a stop's exit under way. These are
+    the close-position API, the sandbox's square-off at the end of the day, flows, agent and MCP
+    tools, orders from a chart and the Sell key.
+- **Removing the stop** ends its exit before the next order. The trader is told what went out and
+  how much is open without a stop. A removal the database refuses is an error, and the stop stays
+  on. After an exit or a Close the stop is out of memory first: its row is deleted in the
+  background, again when that fails, and it neither fires nor shows meanwhile.
+- **3 s between exits.** After an exit has ended, whatever its result, no stop of the same contract
+  and product fires for 3 s, the time a position book needs. A stop saved after that, while the book
+  is later still, can sell again: nothing tells it from a stop for a new position.
+- **Restart-safe.** What an exit sends is saved in `scalping_stop_exit` before the first order
+  goes out. After a restart only orders recorded as refused may go again. When the records cannot
+  be read then, that is tried every 5 s, and stops fire without them meanwhile. If the save fails,
+  the exit is sent all the same. The record is for one saved stop, and is ignored when the stop
+  in the table is another one.
+- **Reversed or added to.** A position turned to the other side ends the exit without an order.
+  A quantity added after an order went out is not sold; the trader is told that it has no stop.
 - **Reconnect-safe** (re-subscribes on auth), **FD-safe** (one shared WS connection, per-
   iteration scoped-session cleanup, `atexit` teardown).
 
@@ -158,10 +238,11 @@ position is ≥1 in profit.
 | `GET /scalping/api/futures` | Futures contracts (nearest-first) |
 | `GET /scalping/api/search` | Equity/instrument search |
 | `POST /scalping/api/order` | Place MARKET order (validated, tracked w/ mode) |
-| `POST /scalping/api/close_leg` | Freeze-safe single-leg exit |
-| `POST /scalping/api/close_all` | Close scalping-scoped positions (current mode) |
+| `POST /scalping/api/close_leg` | Freeze-safe single-leg exit; a success only when every order was accepted; 409 while another Close of the leg has no answer; `is_shown` when Analyze mode has shown the refusal itself |
+| `POST /scalping/api/close_all` | Close scalping-scoped positions (current mode); a success only when every order was accepted; `left_out` names legs that another Close is closing; `is_shown` as above |
 | `POST /scalping/api/cancel_all` | Cancel all open orders |
-| `GET/POST/DELETE /scalping/api/sl` | SL/TP/TSL state (mode-scoped; notifies monitor) |
+| `GET/POST/DELETE /scalping/api/sl` | SL/TP/TSL state (mode-scoped; notifies monitor); GET adds `exit_state` and `exit_message` of an unfinished exit; DELETE is an error when the stop could not be removed |
+| `POST /scalping/api/sl/arm_again` | Let a stop that "needs you" fire again; 409 for any other stop |
 | `GET/DELETE /scalping/api/tracked` | Scalping list (mode-scoped) |
 
 ---
@@ -171,6 +252,8 @@ position is ≥1 in profit.
 - **`ScalpingSLState`** — one row per leg's SL config: side, entry, qty, initial/current SL,
   trailing on/step, highest/lowest, target, **mode**, is_active.
 - **`ScalpingTrackedSymbol`** — (symbol, exchange, product, **mode**) the terminal has traded.
+- **`ScalpingStopExit`**: what the unfinished exit of a leg's stop has sent (**mode**-scoped).
+  Created at startup; removed with the stop, or when the stop is saved again.
 
 Both migrate idempotently (added `lowest_price`, `target`, `mode` columns).
 
@@ -180,6 +263,14 @@ Both migrate idempotently (added `lowest_price`, `target`, `mode` columns).
 
 - **Unit:** `test/test_scalping_risk_monitor.py` (23 tests) — SL/TP/TSL triggers for long &
   short, trailing edge cases, event-driven `_on_tick`, and **mode segregation**.
+- **Stop exits:** `test/test_scalping_stop_exit.py` drives the shipped routes, monitor and
+  Zerodha plugin against a fake exchange that fails a test when more was sent than was open.
+  `test/test_scalping_stop_changes.py` does the same while the trader moves, removes and saves the
+  stop, `test/test_scalping_stop_close.py` and `test/test_scalping_stop_press.py` while they close
+  it, and `test/test_scalping_stop_runs.py` with two contracts and a trader who does all of that at
+  random. `test/test_scalping_stop_alerts.py` checks when and where the trader is told.
+  `test/test_order_outcome.py` checks what each broker plugin's answers are taken for, and
+  `test/test_broker_http2_answers.py` what a connection that closes too early is taken for.
 - **Sandbox lifecycle:** `docs/scalping/ORDER_LIFECYCLE_TESTS.md` (20/20) — entry/scale/
   partial+full exit, short cycle, freeze-split (28→27+1), futures, guards, cancel-all,
   tracking; plus a live end-to-end of the server engine (entry → breach tick → auto-exit →

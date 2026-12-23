@@ -31,6 +31,7 @@ import math
 from decimal import Decimal
 
 from database.token_db import get_symbol_info, get_token
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import get_instrument_type_from_symbol, get_mpp_percentage
 
@@ -123,7 +124,8 @@ def _ltp(symbol: str, exchange: str, auth_token) -> float:
     try:
         from broker.pocketful.api.data import BrokerData
 
-        ltp = float(BrokerData(auth_token).get_ltp(symbol, exchange) or 0)
+        with price_read():
+            ltp = float(BrokerData(auth_token).get_ltp(symbol, exchange) or 0)
     except Exception:
         logger.exception(f"MPP: could not read the LTP of {exchange}:{symbol}")
         return 0.0

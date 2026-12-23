@@ -123,6 +123,26 @@ def test_a_signed_in_broker_session_connects_and_is_pushed_to(server):
     assert _receives_a_broadcast(server, client)
 
 
+def test_a_browser_that_was_let_in_can_be_told_what_it_missed(server, monkeypatch):
+    import extensions
+
+    def tell(sid: str) -> None:
+        server.sio.emit("missed", {}, to=sid)
+
+    def broken(_sid: str) -> None:
+        raise RuntimeError("the monitor has not started")
+
+    earlier = _connect(server, _broker_session())
+    monkeypatch.setattr(extensions, "connect_listeners", [broken, tell])
+    stranger = _connect(server, None)
+    client = _connect(server, _broker_session())
+
+    assert client.is_connected()
+    assert [packet["name"] for packet in client.get_received()] == ["missed"]
+    assert earlier.get_received() == []
+    assert not stranger.is_connected()
+
+
 def test_no_cookie_is_refused_and_receives_nothing(server):
     listener = _connect(server, None)
     assert not listener.is_connected()

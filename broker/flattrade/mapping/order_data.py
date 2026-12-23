@@ -3,6 +3,7 @@ import re
 
 from database.token_db import get_oa_symbol, get_symbol
 from utils.logging import get_logger
+from utils.position_read import PositionBookUnreadable
 
 logger = get_logger(__name__)
 
@@ -11,6 +12,13 @@ logger = get_logger(__name__)
 # message, never as a substring, so a real failure such as
 # "no database connection" is not mistaken for an empty book.
 _EMPTY_BOOK_EMSG = re.compile(r'no data|error occurred\s*:\s*5\s*"no data"', re.IGNORECASE)
+
+
+def _is_empty_book(response) -> bool:
+    """Whether a response without rows says the book is empty, not that it failed."""
+    if not isinstance(response, dict):
+        return False
+    return _EMPTY_BOOK_EMSG.fullmatch(str(response.get("emsg", "")).strip()) is not None
 
 
 def _log_unavailable_book(response, book):
@@ -32,7 +40,7 @@ def _log_unavailable_book(response, book):
         logger.warning(f"Flattrade returned no response for the {book}.")
         return
     emsg = str(response.get("emsg", "")).strip()
-    if _EMPTY_BOOK_EMSG.fullmatch(emsg):
+    if _is_empty_book(response):
         logger.debug(f"Flattrade {book} is empty ({emsg}).")
         return
     logger.warning(f"Flattrade could not read the {book}: {emsg or response}")
@@ -368,11 +376,18 @@ def map_position_data(position_data):
 
     Returns:
     - The modified position_data with updated 'tradingsymbol' and 'product' fields.
+
+    Raises:
+    - PositionBookUnreadable: The book could not be read. An empty list here would show an
+      open position as flat, and a stop-loss takes flat as closed.
     """
     if position_data is None or (
         isinstance(position_data, dict) and position_data.get("stat") == "Not_Ok"
     ):
         _log_unavailable_book(position_data, "position book")
+        if not _is_empty_book(position_data):
+            emsg = str((position_data or {}).get("emsg") or "no answer").strip()
+            raise PositionBookUnreadable(f"Your Flattrade positions could not be read: {emsg}")
         position_data = {}  # or set it to an empty list if it's supposed to be a list
     else:
         position_data = position_data

@@ -8,6 +8,89 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Scalping: a stop-loss exit is never sent twice
+
+For the stops you set on `/scalping`, with every broker.
+
+- **A stop no longer sells more than you hold.** If the broker's answer to the
+  exit order was lost or unclear, the stop used to send the whole exit again
+  after 3 seconds, which could leave you with a new position the other way.
+  An order that may have reached the broker is now never sent again.
+- **"Needs you".** When OpenAlgo cannot tell what became of an order, the stop
+  stays on the row, stops firing by itself, and tells you how much went out and
+  what to check. Look at the order book, then press **Close** or **Arm again**.
+  If the price is beyond the stop, Arm again closes the position at once.
+- **When the broker does not answer, you hear of it after 10 seconds**, once for
+  each exit, not only when the wait is over, which can take minutes. Wait for the
+  next message before you close anything yourself: it says how the exit ended, and
+  it also comes when you closed the position or removed the stop meanwhile.
+- **You hear of it wherever you are.** That message is sent at once, stays on
+  every page of OpenAlgo until you close it, and goes to Telegram, WhatsApp,
+  Slack and Discord where you have alerts for orders switched on. It is sent
+  twice more, after 5 and 15 minutes, while the position is still open, and again
+  when OpenAlgo restarts. An order without a clear answer is no longer called
+  rejected in an alert, and a split order that has one is titled "Split Order
+  Needs You".
+- **Moving the stop while it is selling does not sell twice.** A stop you save
+  while its exit is on its way goes with that exit. It takes over for whatever the
+  broker refused. So does a new level for the same position while the refused part
+  is tried again, or up to two minutes later. What you added meanwhile is then not
+  sold, and you are told on your phone too. Saved later, a stop covers all that is
+  open.
+- **After an exit has ended, a stop of the same contract and product waits
+  3 seconds before it can fire**, whatever the result, so that the broker's
+  position book can catch up. If you enter again within those 3 seconds and the
+  new stop is hit, its exit goes out when they are over.
+- **"Trying again".** An order the broker refused is tried again while the price
+  is beyond the stop, after 3 seconds and then less often, up to once a minute.
+  You are told after about a minute and a half, and again when it goes through.
+  If you close the position in your broker's app meanwhile, remove the stop in
+  OpenAlgo first: the position book can be late, and the stop would sell again.
+- **A large exit that went out in part is finished, not repeated.** Above the
+  exchange's freeze limit an exit is several orders. When some were accepted and
+  some refused, the stop was removed with part of the position open. The refused
+  part now follows.
+- **A position book that cannot be read is no longer taken for a closed
+  position**, which removed the stop. This includes an expired session or a
+  server error at Flattrade.
+- **Close and the stop no longer sell the same part.** An accepted Close takes
+  its stop with it at once, so a price that reaches the stop a moment later sells
+  nothing again. A stop that is selling sends no further order once you press
+  Close, Close all or F6. Your Close sends the rest right away and leaves out what
+  the stop has sold, what is still on its way and what got no clear answer, and it
+  says so. If the broker refuses your Close, the stop goes on, also with a part
+  that was refused.
+- **An order without a clear answer is only sent again when you say so.** Look in
+  your order book first. A Close you press 3 seconds or more after you were told
+  sends it again.
+- **After a Close without a clear answer a stop that has not fired stays on**, and
+  sends nothing for 30 seconds, until the position book shows what became of it.
+  You are told at once.
+- **Removing a stop stops it**, also in the middle of an exit of several orders.
+  You are told what went out and how much is still open without a stop.
+- **A second press on Close sends nothing** until the first has its answer, and for
+  3 seconds after that it leaves out what the first has closed. What you bought in
+  between on the Scalping page can be closed at once. Close all leaves out a
+  position you are closing already, and says so.
+- **Close all does not hold up your other positions.** When the broker hangs on one
+  of them, the stops and the Close buttons of the others go on working.
+- **Nothing is sent in the wrong mode.** When you switch between Live and Analyze
+  while a stop or a Close waits, it sends nothing more, and a Close says so.
+- **Close all waits 5 seconds at most for the position book.** If that cannot be
+  read, nothing is sent, your stops go on, and the message says so.
+- **Close, Close all and F6 report a success only when every order was
+  accepted.** Otherwise they say how much went out.
+- **Set in the Risk column no longer crashes the page** with Zerodha and the
+  other brokers that send the average price as text.
+- **A stop that could not be saved or removed is no longer shown as if it were.**
+  The row goes back to what OpenAlgo has, and an error stays on the page until you
+  close it.
+- **A split order says "2 of 2 SELL orders placed for ..."**, as an error when
+  fewer were placed. It used to look the same either way.
+- **Upgrade from 2.0.4.4:** nothing to run. OpenAlgo adds one small table when it
+  starts. Your saved stops stay as they are, and they fire even where that table
+  cannot be added.
+
 ### Dashboard charts in the assistant's answers
 
 A view the assistant draws can now be a whole dashboard: headline numbers,
