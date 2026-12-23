@@ -102,9 +102,8 @@ def restart(
 
         callbacks: list[Callable[[dict[str, Any]], None]] = []
         engine = WebSocketExecutionEngine()
-        engine.market_data_service = SimpleNamespace(
-            subscribe_critical=lambda callback, **_: callbacks.append(callback)
-        )
+        feed = SimpleNamespace(subscribe_critical=lambda callback, **_: callbacks.append(callback))
+        monkeypatch.setattr(engine, "market_data_service", feed)
         monkeypatch.setattr(engine, "_subscribe_ws_symbols", lambda *_: None)
         monkeypatch.setattr(engine, "_unsubscribe_ws_symbols", lambda *_: None)
         monkeypatch.setattr(engine, "_start_health_monitor", lambda: None)
