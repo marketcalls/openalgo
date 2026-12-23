@@ -104,14 +104,14 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   symbol set changes only when an SL is saved/deleted or the mode is switched;
   trailing updates and auto-clears are pushed to the browser via a SocketIO
   `scalping_sl_update` event.
+- **Looks again while a stop has no prices** (feed not there yet, subscription refused or
+  taken away by another part of the app): after 5, 10, 30 and then every 60 seconds, in one
+  thread that ends with the last such stop. Until the broker login it does not connect.
 - **Browser-independent.** Works after the user leaves `/scalping` or closes the browser.
   The React `useTrailingSL` hook is now **config + display only** (no executor) — exactly
   one engine, no double-exit.
 - **Freeze-safe exits** sized to the *current* live position via
   `blueprints.scalping._reducing_exit`; SL cleared only on a confirmed exit.
-- **Looks again while a stop has no prices** (feed not there yet, subscription refused or
-  taken away by another part of the app): after 5, 10, 30 and then every 60 seconds, in one
-  thread that ends with the last such stop. Until the broker login it does not connect.
 - **Reconnect-safe** (re-subscribes on auth), **FD-safe** (one shared WS connection, per-
   iteration scoped-session cleanup, `atexit` teardown).
 
