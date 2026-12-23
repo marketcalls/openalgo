@@ -432,6 +432,19 @@ def test_an_order_held_back_after_an_unclear_one_is_unknown():
     assert judge([lost], busy=True)[0] is Outcome.UNKNOWN
 
 
+@pytest.mark.parametrize(
+    "target",
+    ["/PiConnectAPI/GetQuotes", "/instruments/quotes", "/rest/report/v3/getltpdata"],
+)
+def test_a_price_read_without_an_answer_says_nothing_about_the_order(target):
+    price = httpx_client.BrokerAnswer(True, target, None)
+    refused = _answers(400, {"status": "error", "message": "Insufficient funds"})
+    lost = httpx_client.BrokerAnswer(True, "/orders", None)
+    assert judge([price, *refused])[0] is Outcome.REFUSED
+    assert judge([price], busy=True)[0] is Outcome.REFUSED
+    assert judge([price, lost])[0] is Outcome.UNKNOWN
+
+
 def test_a_plugin_that_refuses_to_send_is_refused_with_its_reason():
     def busy(_data, _auth):
         raise BrokerBusyError("Too many requests are waiting.")

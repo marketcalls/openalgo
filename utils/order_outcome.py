@@ -100,6 +100,8 @@ _LEAVES_OPEN = re.compile(
 )
 _RATE_LIMITED = re.compile(r"rate ?limit|too many request|exceeds limit", re.IGNORECASE)
 
+#: A price read with a POST while an order is placed. No order goes to such a path.
+_PRICE_REQUEST = re.compile(r"quote|ltp|marketfeed", re.IGNORECASE)
 #: Where the position book is read. Some plugins add what the account's wallet holds.
 _POSITION_REQUEST = re.compile(r"position|balances", re.IGNORECASE)
 #: Brokers beyond EMPTY_BOOK_MESSAGE_FIELDS that answer an empty book with an error.
@@ -172,8 +174,8 @@ def judge(
     """What became of one order, from everything the broker answered while it was placed.
 
     Args:
-        answers: The answers, in order. A plugin may read a quote with a POST
-            before the order, so the last write is the order.
+        answers: The answers, in order. A plugin may read a price with a POST
+            before the order. Whether that worked says nothing about the order.
         busy: OpenAlgo refused to send it, to stay inside a rate limit.
         accepted: The plugin reports it as placed.
         has_order_id: The plugin found its order number.
@@ -181,7 +183,7 @@ def judge(
     Returns:
         The outcome, and the broker's words when it is a refusal.
     """
-    readings = [_read(answer) for answer in answers if answer.is_write and answer.was_sent]
+    readings = [_read(answer) for answer in answers if _may_be_the_order(answer)]
     last, reason = readings[-1] if readings else (None, "")
     if last is _Reading.REFUSAL and not any(
         reading in (_Reading.NOTHING, _Reading.ERROR) for reading, _reason in readings
@@ -194,6 +196,11 @@ def judge(
     if last is None and not accepted:
         return Outcome.REFUSED, ""
     return Outcome.UNKNOWN, ""
+
+
+def _may_be_the_order(answer: BrokerAnswer) -> bool:
+    path = answer.target.partition("?")[0]
+    return answer.is_write and answer.was_sent and not _PRICE_REQUEST.search(path)
 
 
 def failed_position_read(answers: Sequence[BrokerAnswer], broker: str) -> bool:
