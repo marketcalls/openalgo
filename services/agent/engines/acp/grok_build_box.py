@@ -105,6 +105,29 @@ def _let_in(path: Path, sid: str, rights: int) -> None:
         win_box.allow(path, sid, rights)
 
 
+def _let_in_session(path: Path, logon: str) -> None:
+    """Give this sign-in's logon SID a conversation's folder, taking back the
+    entries of earlier sign-ins, which Windows never gives again."""
+    try:
+        old = [
+            sid
+            for sid in win_access.read(path).allowed
+            if sid.startswith(win_box.LOGON_PREFIX) and sid != logon
+        ]
+    except OSError:
+        old = []
+    for sid in old:
+        win_box.revoke(path, sid)
+    _let_in(path, logon, win_box.MODIFY)
+
+
+def _take_back_session(path: Path, logon: str) -> None:
+    try:
+        win_box.revoke(path, logon)
+    except OSError:
+        pass
+
+
 def adapter_copy(programs: Path) -> Path:
     """The adapter's files, copied once into a folder of the engine's, named by
     their content, so the container never reads OpenAlgo's own folder."""
@@ -230,14 +253,15 @@ def forget(root: Path, kind_folder: Path) -> list[str]:
 
 
 def revoke_program(kind_folder: Path) -> None:
-    """Take back the engine capability's grants on its program's folders."""
+    """Take back the grants on its program's folders: the engine capability's and
+    BUILTIN\\Users'."""
     capability = win_box.capability_sid(CAPABILITY)
-    for path in kind_folder.glob("*"):
-        if path.is_dir() and _granted(path, capability):
-            win_box.revoke(path, capability)
-    for path in kind_folder.glob("*/" + RUNTIME):
-        if _granted(path, capability):
-            win_box.revoke(path, capability)
+    folders = [path for path in kind_folder.glob("*") if path.is_dir()]
+    folders += list(kind_folder.glob("*/" + RUNTIME))
+    for path in folders:
+        for sid in (capability, win_box.USERS):
+            if _granted(path, sid):
+                win_box.revoke(path, sid)
 
 
 def _canaries(root: Path, cwd: Path) -> tuple[Path, list[dict[str, Any]]]:
@@ -316,12 +340,11 @@ def _relay(handle: int, port: int) -> None:
             return
 
 
-def _serve_pipe(name: str, container: str, job: int, port: int) -> None:
-    user = win_access.this_account()
+def _serve_pipe(name: str, logon: str, container: str, job: int, port: int) -> None:
     first = True
     while True:
         try:
-            handle = win_box.pipe_instance(name, user=user, container=container, first=first)
+            handle = win_box.pipe_instance(name, user=logon, container=container, first=first)
         except OSError:
             if first:
                 raise
@@ -401,31 +424,49 @@ def run(sdk: Path, runtime: Path | None) -> int:
         raise Refused("git")
     port = None if signing_in() else _bridge_port()
     named = _named_checks()
+    found = win_box.machine_secrets()
+    if found:
+        raise Refused(found[0])
+    try:
+        session = win_box.open_session()
+    except OSError as exc:
+        raise Refused("logon") from exc
+    stack = ExitStack()
+    stack.callback(win_box.close_session, session)
     name = win_box.container_name(KIND, cwd)
     _remember(root, name, cwd.name)
+    home = root / f"h-{cwd.name}"
     try:
         container = win_box.create_container(name, "OpenAlgo Grok Build SDK")
         capability = win_box.capability_sid(CAPABILITY)
         adapter = adapter_copy(sdk.parent)
         for folder in (sdk, runtime, adapter):
             _let_in(folder, capability, win_box.READ)
-        home = root / f"h-{cwd.name}"
+            _let_in(folder, win_box.USERS, win_box.READ)
         (home / "tmp").mkdir(parents=True, exist_ok=True)
         for folder in (cwd, home):
             _let_in(folder, container, win_box.MODIFY)
+            _let_in_session(folder, session.logon)
+            stack.callback(_take_back_session, folder, session.logon)
     except OSError as exc:
+        stack.close()
         raise Refused("container") from exc
     canary, checks = _canaries(root, cwd)
-    checks.append({"label": "registry", "registry": "Environment"})
+    checks += [
+        {"label": "registry", "registry": "Environment"},
+        {"label": "registry", "registry": "Software"},
+        {"label": "network", "works": "loopback"},
+    ]
     pipe = rf"\\.\pipe\openalgo-{secrets.token_hex(16)}"
-    stack = ExitStack()
     try:
         job = win_box.new_job(PROCESSES)
-        desktop = win_box.own_desktop(win_access.this_account(), container, capability)
+        desktop = win_box.own_desktop(session.logon, container, capability)
         stack.callback(win_box.close_desktop, desktop)
         if port is not None:
             threading.Thread(
-                target=_serve_pipe, args=(pipe, container, job, port), daemon=True
+                target=_serve_pipe,
+                args=(pipe, session.logon, container, job, port),
+                daemon=True,
             ).start()
         env = {
             key: value
@@ -467,7 +508,7 @@ def run(sdk: Path, runtime: Path | None) -> int:
                 "--sdk",
                 str(sdk),
             ],
-            win_box.Box(container, (capability,), job, desktop),
+            win_box.Box(container, (capability,), job, session, desktop),
             env=env,
             cwd=cwd,
             handles=(handles[0], handles[1], handles[2]),

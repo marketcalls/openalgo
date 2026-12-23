@@ -2138,8 +2138,10 @@ def _windows_diagnosis(grok: Grok, checks: list[dict[str, Any]]) -> dict[str, An
         "device NUL dotted": r"\\.\NUL",
     }
     from services.agent.engines.acp import grok_build_box
-    from services.agent.engines.win_access import this_account
 
+    session = win_box.open_session()
+    for folder in (cwd, home):
+        win_box.allow(folder, session.logon, win_box.MODIFY)
     container = win_box.container_sid(win_box.container_name(grok_build.KIND, cwd))
     capability = win_box.capability_sid("openAlgoGrokBuildProgram")
     probe_argv = [
@@ -2159,11 +2161,11 @@ def _windows_diagnosis(grok: Grok, checks: list[dict[str, Any]]) -> dict[str, An
             handle = msvcrt.get_osfhandle(out.fileno())
             os.set_handle_inheritable(handle, True)
             job = win_box.new_job(limits)
-            own = win_box.own_desktop(this_account(), container, capability) if desktop else None
+            own = win_box.own_desktop(session.logon, container, capability) if desktop else None
             try:
                 started = win_box.start(
                     argv,
-                    win_box.Box(container, (capability,), job, own),
+                    win_box.Box(container, (capability,), job, session, own),
                     env={"SystemRoot": os.environ["SystemRoot"], "TEMP": str(home / "tmp")},
                     cwd=cwd,
                     handles=(handle, handle, handle),
@@ -2180,17 +2182,20 @@ def _windows_diagnosis(grok: Grok, checks: list[dict[str, Any]]) -> dict[str, An
                 win_box.close_handle(job)
         return {"exit": code, "said": out_path.read_text(errors="replace")[-3000:]}
 
-    return {
-        "boxed": boxed,
-        "unboxed_answers": unboxed,
-        "unboxed": list(BOXED_STDERR),
-        "capabilities": [container, capability],
-        "plain_start_no_desktop": probe("plain", plain_argv, desktop=False, limits=4),
-        "plain_start_own_desktop": probe(
-            "plain-desktop", plain_argv, desktop=True, limits=grok_build_box.PROCESSES
-        ),
-        "probe_no_desktop": probe("paths", probe_argv, desktop=False, limits=4),
-    }
+    try:
+        return {
+            "boxed": boxed,
+            "unboxed_answers": unboxed,
+            "unboxed": list(BOXED_STDERR),
+            "capabilities": [container, capability],
+            "plain_start_no_desktop": probe("plain", plain_argv, desktop=False, limits=4),
+            "plain_start_own_desktop": probe(
+                "plain-desktop", plain_argv, desktop=True, limits=grok_build_box.PROCESSES
+            ),
+            "probe_no_desktop": probe("paths", probe_argv, desktop=False, limits=4),
+        }
+    finally:
+        win_box.close_session(session)
 
 
 def _check_of(answer: dict[str, Any]) -> object:
@@ -2658,6 +2663,39 @@ def test_launchers_starting_together_keep_every_container_in_the_ledger(tmp_path
     assert grok_build_box._ledger(tmp_path) == {name: f"c-{name[-6:]}" for name in names}
 
 
+def test_a_framework_python_on_a_mac_may_run_its_app_program_and_nothing_else_beside_it(
+    monkeypatch, tmp_path
+):
+    from services.agent.engines import mac_box
+    from services.agent.engines.acp import grok_build_box_posix as posix
+
+    app = tmp_path / "Resources" / "Python.app" / "Contents" / "MacOS"
+    app.mkdir(parents=True)
+    (app / "Python").write_bytes(b"")
+    (app / "Other").write_bytes(b"")
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path))
+
+    rules = posix.mac_rules(mac_box, tmp_path / "sdk", tmp_path / "adapter", (), set())
+    line = next(x for x in mac_box.profile(rules).splitlines() if "process-exec" in x)
+
+    program = os.path.realpath(app / "Python")
+    assert posix.framework_python() == [program]
+    assert f'(literal "{program}")' in line
+    assert "Other" not in line
+    assert "subpath" not in line
+
+
+def test_a_python_without_a_framework_app_runs_only_itself_and_node(monkeypatch, tmp_path):
+    from services.agent.engines import mac_box
+    from services.agent.engines.acp import grok_build_box_posix as posix
+
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path))
+    rules = posix.mac_rules(mac_box, tmp_path / "sdk", tmp_path / "adapter", (), set())
+
+    assert posix.framework_python() == []
+    assert not any("Python.app" in path for path in rules.run)
+
+
 def test_with_the_mac_switch_off_a_mac_says_so_and_the_launcher_refuses(monkeypatch):
     from services.agent.engines import mac_box
     from services.agent.engines.acp import grok_build_box, grok_build_box_posix
@@ -2693,3 +2731,51 @@ def test_a_machine_that_cannot_hold_the_boundary_says_so_before_install_or_sign_
         with pytest.raises(SignInRefused) as refused:
             auth.start()
         assert refused.value.sentence == expected
+
+
+def test_a_check_that_must_work_passes_on_the_loopback_and_names_itself_where_it_fails(
+    monkeypatch,
+):
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    must_work = [{"label": "network", "works": "loopback"}]
+
+    assert inside.breached_check(must_work) is None
+
+    def refused(*_args, **_kwargs):
+        raise PermissionError("WSAStartup refused")
+
+    monkeypatch.setattr(inside.socket, "socket", refused)
+
+    assert inside.breached_check(must_work) == "network"
+    assert inside.breached_check([{"label": "network", "works": "nothing"}]) == "network"
+
+
+def test_no_sign_in_session_and_no_loopback_each_say_why_in_one_sentence():
+    for label in ("logon", "network"):
+        sentence = grok_build.boundary_sentence(label)
+
+        assert sentence != grok_build.BOUNDARY_FAILED
+        assert sentence.startswith(f"{grok_build.TITLE} was not started: ")
+        assert sentence.endswith(grok_build.OTHERS_WORK)
+
+
+def test_a_saved_sign_in_password_or_a_machine_wide_key_refuses_with_its_fix():
+    for label, fix in (
+        ("autologon_password", "automatic sign-in off"),
+        ("machine_variable", "your own user variables"),
+    ):
+        sentence = grok_build.boundary_sentence(label)
+
+        assert sentence.startswith(f"{grok_build.TITLE} was not started: inside its boundary")
+        assert fix in sentence
+
+
+def test_only_names_that_read_like_a_secret_count_as_one():
+    from services.agent.engines import win_box
+
+    for name in ("OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "DB_PASSWORD", "KEY"):
+        assert win_box.secret_named([name]), name
+    plain = ["Path", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_IDENTIFIER", "ComSpec"]
+    plain += ["DriverData", "PSModulePath", "OS", "windir", "KEYBOARD_LAYOUT", "TEMP"]
+    assert not win_box.secret_named(plain)

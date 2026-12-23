@@ -130,6 +130,15 @@ shows the built-in bot's. The command levels are now this one setting.
   sign-in tool listed under OpenAlgo's tools, which is always refused and
   whose call is a breach. As with
   Antigravity, its chats get no order tools.
+- **Inside a boundary the operating system enforces.** Each turn and each
+  sign-in runs inside it, and a check from inside refuses the turn in a plain
+  sentence if OpenAlgo's files or keys, your user folder or another chat's
+  folder can be read. On Windows it is a less privileged app container that
+  holds `registryRead` (Windows starts Python and its network library there
+  only with it), under a copy of your sign-in with your own account switched
+  off, so your part of the registry stays closed; OpenAlgo must then run
+  under a Windows sign-in of its own, not as a service. The guide lists what
+  it still reaches.
 - **Telemetry.** The SDK reports usage events to Cursor, Grok Build's
   provider, under your key (runs created and completed, timings, errors).
   OpenAlgo cannot switch this off.

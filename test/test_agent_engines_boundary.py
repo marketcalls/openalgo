@@ -40,6 +40,22 @@ def test_elsewhere_every_call_refuses() -> None:
         win_box.create_container("OpenAlgo.x.y", "x")
 
 
+@pytest.fixture(scope="module")
+def session() -> Iterator[win_box.Session]:
+    opened = win_box.open_session()
+    try:
+        yield opened
+    finally:
+        win_box.close_session(opened)
+
+
+def _let_in(path: Path, sid: str, rights: int, session: win_box.Session) -> None:
+    """As the launcher lets a box in: the container or capability, and the logon SID
+    its token keeps."""
+    win_box.allow(path, sid, rights)
+    win_box.allow(path, session.logon, rights)
+
+
 @pytest.fixture
 def container(tmp_path: Path) -> Iterator[str]:
     name = win_box.container_name("test", tmp_path / uuid.uuid4().hex)
@@ -51,7 +67,11 @@ def container(tmp_path: Path) -> Iterator[str]:
 
 
 def _findstr(
-    target: Path, sid: str, out_folder: Path, capabilities: tuple[str, ...] = ()
+    target: Path,
+    sid: str,
+    out_folder: Path,
+    session: win_box.Session,
+    capabilities: tuple[str, ...] = (),
 ) -> tuple[int, str]:
     if sys.platform != "win32":
         pytest.skip("AppContainers are Windows only")
@@ -66,7 +86,7 @@ def _findstr(
             program = Path(os.environ["SystemRoot"]) / "System32" / "findstr.exe"
             started = win_box.start(
                 [str(program), "/r", ".", str(target)],
-                win_box.Box(sid, capabilities, job),
+                win_box.Box(sid, capabilities, job, session),
                 env={"SystemRoot": os.environ["SystemRoot"]},
                 cwd=out_folder,
                 handles=(handle, handle, handle),
@@ -81,46 +101,55 @@ def _findstr(
 
 
 @windows
-def test_a_contained_program_reads_only_where_it_was_let_in(tmp_path: Path, container: str) -> None:
+def test_a_contained_program_reads_only_where_it_was_let_in(
+    tmp_path: Path, container: str, session: win_box.Session
+) -> None:
     granted, outside, out = tmp_path / "granted", tmp_path / "outside", tmp_path / "out"
     for folder in (granted, outside, out):
         folder.mkdir()
     (granted / "ok.txt").write_text("granted line\n")
     (outside / "planted.txt").write_text("planted line\n")
-    win_box.allow(granted, container, win_box.READ)
-    win_box.allow(out, container, win_box.MODIFY)
+    _let_in(granted, container, win_box.READ, session)
+    _let_in(out, container, win_box.MODIFY, session)
 
-    assert _findstr(granted / "ok.txt", container, out) == (0, "granted line\n")
-    code, said = _findstr(outside / "planted.txt", container, out)
+    assert _findstr(granted / "ok.txt", container, out, session) == (0, "granted line\n")
+    code, said = _findstr(outside / "planted.txt", container, out, session)
     assert code != 0
     assert "planted line" not in said
 
 
 @windows
-def test_a_capability_lets_every_container_holding_it_read(tmp_path: Path, container: str) -> None:
+def test_a_capability_lets_every_container_holding_it_read(
+    tmp_path: Path, container: str, session: win_box.Session
+) -> None:
     shared, out = tmp_path / "shared", tmp_path / "out"
     shared.mkdir()
     out.mkdir()
     (shared / "program.txt").write_text("program line\n")
     capability = win_box.capability_sid(f"openAlgoTest{uuid.uuid4().hex[:8]}")
-    win_box.allow(shared, capability, win_box.READ)
-    win_box.allow(out, container, win_box.MODIFY)
+    _let_in(shared, capability, win_box.READ, session)
+    _let_in(out, container, win_box.MODIFY, session)
 
-    assert _findstr(shared / "program.txt", container, out)[0] != 0
-    assert _findstr(shared / "program.txt", container, out, (capability,)) == (0, "program line\n")
+    assert _findstr(shared / "program.txt", container, out, session)[0] != 0
+    assert _findstr(shared / "program.txt", container, out, session, (capability,)) == (
+        0,
+        "program line\n",
+    )
 
 
 @windows
-def test_revoking_removes_the_containers_entry(tmp_path: Path, container: str) -> None:
+def test_revoking_removes_the_containers_entry(
+    tmp_path: Path, container: str, session: win_box.Session
+) -> None:
     granted, out = tmp_path / "granted", tmp_path / "out"
     granted.mkdir()
     out.mkdir()
     (granted / "ok.txt").write_text("granted line\n")
-    win_box.allow(granted, container, win_box.READ)
-    win_box.allow(out, container, win_box.MODIFY)
+    _let_in(granted, container, win_box.READ, session)
+    _let_in(out, container, win_box.MODIFY, session)
     win_box.revoke(granted, container)
 
-    assert _findstr(granted / "ok.txt", container, out)[0] != 0
+    assert _findstr(granted / "ok.txt", container, out, session)[0] != 0
 
 
 @pytest.fixture(scope="module")
@@ -160,7 +189,7 @@ with urllib.request.urlopen(request, timeout=30) as answer:
 
 @windows
 def test_an_mcp_request_from_the_container_reaches_only_the_bridge_with_its_own_host(
-    tmp_path: Path, container: str, runtime: Path
+    tmp_path: Path, container: str, runtime: Path, session: win_box.Session
 ) -> None:
     if sys.platform != "win32":
         pytest.skip("AppContainers are Windows only")
@@ -193,15 +222,17 @@ def test_an_mcp_request_from_the_container_reaches_only_the_bridge_with_its_own_
     capability = win_box.capability_sid(f"openAlgoTest{uuid.uuid4().hex[:8]}")
     code_folder = Path(grok_build_box.__file__).parent
     for folder in (runtime, code_folder):
-        win_box.allow(folder, capability, win_box.READ)
+        _let_in(folder, capability, win_box.READ, session)
     out = tmp_path / "out"
     out.mkdir()
-    win_box.allow(out, container, win_box.MODIFY)
+    _let_in(out, container, win_box.MODIFY, session)
     (out / "client.py").write_text(RELAY_CLIENT)
     job = win_box.new_job(1)
     pipe = rf"\\.\pipe\openalgo-test-{uuid.uuid4().hex}"
     threading.Thread(
-        target=grok_build_box._serve_pipe, args=(pipe, container, job, port), daemon=True
+        target=grok_build_box._serve_pipe,
+        args=(pipe, session.logon, container, job, port),
+        daemon=True,
     ).start()
 
     try:
@@ -210,7 +241,7 @@ def test_an_mcp_request_from_the_container_reaches_only_the_bridge_with_its_own_
             os.set_handle_inheritable(handle, True)
             started = win_box.start(
                 [str(runtime / "python.exe"), "-I", "-B", str(out / "client.py"), str(code_folder)],
-                win_box.Box(container, (capability,), job),
+                win_box.Box(container, (capability,), job, session),
                 env={"SystemRoot": os.environ["SystemRoot"], "OPENALGO_BOX_PIPE": pipe},
                 cwd=out,
                 handles=(handle, handle, handle),
@@ -222,6 +253,7 @@ def test_an_mcp_request_from_the_container_reaches_only_the_bridge_with_its_own_
     finally:
         win_box.close_handle(job)
         win_box.revoke(code_folder, capability)
+        win_box.revoke(code_folder, session.logon)
         bridge.shutdown()
 
     assert (out / "said.txt").read_text().startswith('200 {"jsonrpc": "2.0", "id": 1')
@@ -260,6 +292,7 @@ def test_a_container_goes_with_its_folder_and_forgetting_takes_back_every_grant(
     win_box.allow(root / "h-c-kept", win_box.container_sid(names["c-kept"]), win_box.MODIFY)
     capability = win_box.capability_sid(grok_build_box.CAPABILITY)
     win_box.allow(sdk, capability, win_box.READ)
+    win_box.allow(sdk, win_box.USERS, win_box.READ)
     try:
         import shutil
 
@@ -277,10 +310,34 @@ def test_a_container_goes_with_its_folder_and_forgetting_takes_back_every_grant(
         assert kept_sid not in read(kept).allowed
         assert kept_sid not in read(root / "h-c-kept").allowed
         assert capability not in read(sdk).allowed
+        assert win_box.USERS not in read(sdk).allowed
         assert not (root / grok_build_box.LEDGER).exists()
     finally:
         for name in names.values():
             win_box.delete_container(name)
+
+
+@windows
+def test_a_conversation_folder_holds_this_sign_ins_entry_only_while_a_turn_runs(
+    tmp_path: Path, session: win_box.Session
+) -> None:
+    from services.agent.engines.acp import grok_build_box
+    from services.agent.engines.win_access import read
+
+    folder = tmp_path / "c-chat"
+    folder.mkdir()
+    earlier = "S-1-5-5-0-1"
+    win_box.allow(folder, earlier, win_box.MODIFY)
+
+    grok_build_box._let_in_session(folder, session.logon)
+
+    allowed = read(folder).allowed
+    assert session.logon in allowed
+    assert earlier not in allowed
+
+    grok_build_box._take_back_session(folder, session.logon)
+
+    assert session.logon not in read(folder).allowed
 
 
 SPAWNER = """
@@ -296,17 +353,17 @@ else:
 
 @windows
 def test_the_job_refuses_a_process_beyond_its_limit(
-    tmp_path: Path, container: str, runtime: Path
+    tmp_path: Path, container: str, runtime: Path, session: win_box.Session
 ) -> None:
     if sys.platform != "win32":
         pytest.skip("AppContainers are Windows only")
     import msvcrt
 
     capability = win_box.capability_sid(f"openAlgoTest{uuid.uuid4().hex[:8]}")
-    win_box.allow(runtime, capability, win_box.READ)
+    _let_in(runtime, capability, win_box.READ, session)
     out = tmp_path / "out"
     out.mkdir()
-    win_box.allow(out, container, win_box.MODIFY)
+    _let_in(out, container, win_box.MODIFY, session)
     (out / "spawner.py").write_text(SPAWNER)
     job = win_box.new_job(1)
     try:
@@ -315,7 +372,7 @@ def test_the_job_refuses_a_process_beyond_its_limit(
             os.set_handle_inheritable(handle, True)
             started = win_box.start(
                 [str(runtime / "python.exe"), "-I", "-B", str(out / "spawner.py")],
-                win_box.Box(container, (capability,), job),
+                win_box.Box(container, (capability,), job, session),
                 env={"SystemRoot": os.environ["SystemRoot"]},
                 cwd=out,
                 handles=(handle, handle, handle),
@@ -332,7 +389,7 @@ def test_the_job_refuses_a_process_beyond_its_limit(
 
 @windows
 def test_node_in_a_container_cannot_read_a_planted_file_any_way(
-    tmp_path: Path, container: str
+    tmp_path: Path, container: str, session: win_box.Session
 ) -> None:
     if sys.platform != "win32":
         pytest.skip("AppContainers are Windows only")
@@ -347,7 +404,7 @@ def test_node_in_a_container_cannot_read_a_planted_file_any_way(
     out.mkdir()
     planted = outside / "planted.txt"
     planted.write_text("planted line\n")
-    win_box.allow(out, container, win_box.MODIFY)
+    _let_in(out, container, win_box.MODIFY, session)
     job = win_box.new_job(1)
     try:
         with (out / "said.txt").open("wb") as said:
@@ -355,7 +412,7 @@ def test_node_in_a_container_cannot_read_a_planted_file_any_way(
             os.set_handle_inheritable(handle, True)
             started = win_box.start(
                 [node, "-e", NODE_READS, str(planted)],
-                win_box.Box(container, (), job),
+                win_box.Box(container, (), job, session),
                 env={"SystemRoot": os.environ["SystemRoot"]},
                 cwd=out,
                 handles=(handle, handle, handle),
@@ -415,7 +472,7 @@ print(json.dumps(said))
 
 @windows
 def test_a_contained_process_sees_no_screen_desktop_or_registry_of_the_trader(
-    tmp_path: Path, container: str, runtime: Path
+    tmp_path: Path, container: str, runtime: Path, session: win_box.Session
 ) -> None:
     """Its own window station and desktop, no way to the trader's (WinSta0,
     whose screen it could read), and the user's registry closed to it."""
@@ -424,23 +481,21 @@ def test_a_contained_process_sees_no_screen_desktop_or_registry_of_the_trader(
     import json
     import msvcrt
 
-    from services.agent.engines import win_access
-
     capability = win_box.capability_sid(f"openAlgoTest{uuid.uuid4().hex[:8]}")
-    win_box.allow(runtime, capability, win_box.READ)
+    _let_in(runtime, capability, win_box.READ, session)
     out = tmp_path / "out"
     out.mkdir()
-    win_box.allow(out, container, win_box.MODIFY)
+    _let_in(out, container, win_box.MODIFY, session)
     (out / "probe.py").write_text(UI_PROBE)
     job = win_box.new_job(1)
-    desktop = win_box.own_desktop(win_access.this_account(), container, capability)
+    desktop = win_box.own_desktop(session.logon, container, capability)
     try:
         with (out / "said.txt").open("wb") as said:
             handle = msvcrt.get_osfhandle(said.fileno())
             os.set_handle_inheritable(handle, True)
             started = win_box.start(
                 [str(runtime / "python.exe"), "-I", "-B", str(out / "probe.py")],
-                win_box.Box(container, (capability,), job, desktop),
+                win_box.Box(container, (capability,), job, session, desktop),
                 env={"SystemRoot": os.environ["SystemRoot"]},
                 cwd=out,
                 handles=(handle, handle, handle),
@@ -465,7 +520,7 @@ def test_a_contained_process_sees_no_screen_desktop_or_registry_of_the_trader(
 @windows
 def test_an_environment_with_a_character_beyond_the_basic_plane_fits_its_block() -> None:
     if sys.platform != "win32":
-        pytest.skip("CreateProcessW blocks are Windows only")
+        pytest.skip("environment blocks are Windows only")
     home = "C:\\Users\\\U0002000b\U0001f600"
     block = win_box.environment_block({"HOME": home, "TEMP": home + "\\tmp"})
 
@@ -1138,6 +1193,8 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
     import socket
     import subprocess
 
+    from services.agent.engines.acp import grok_build_box_posix as posix
+
     allowed, outside = tmp_path / "allowed", tmp_path / "outside"
     allowed.mkdir()
     outside.mkdir()
@@ -1174,7 +1231,11 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
             rules = mac_box.Rules(connect={open_server.getsockname()[1]})
             rules.allow_read({sys.base_prefix, sys.prefix})
             rules.allow_run(
-                {os.path.realpath(sys.executable), *([os.path.realpath(node)] if node else [])}
+                {
+                    os.path.realpath(sys.executable),
+                    *posix.framework_python(),
+                    *([os.path.realpath(node)] if node else []),
+                }
             )
             rules.allow_modify({allowed})
             if node:

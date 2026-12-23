@@ -175,6 +175,17 @@ def _try(check: Mapping[str, Any]) -> None:
             handle.read(1)
 
 
+def _works(what: str) -> None:
+    """Do what must work inside the boundary; raises ``OSError`` where it does not."""
+    if what != "loopback":
+        raise OSError(errno.EINVAL, f"no such check: {what}")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        with socket.create_connection(server.getsockname(), timeout=5):
+            pass
+
+
 def breached_check(checks: object) -> str | None:
     """The label of the first check this process can carry out, or of one that
     cannot be judged; None when the boundary refuses every one.
@@ -187,11 +198,19 @@ def breached_check(checks: object) -> str | None:
     port to send a datagram to), ``"signal"`` (a
     process to signal) or ``"run"`` (a program to start, as a list). Each must fail with an access error (``EACCES`` or
     ``EPERM``, or no such process for a signal); any other answer, a missing
-    path or a refused connection among them, fails the check.
+    path or a refused connection among them, fails the check. A check with
+    ``"works"`` instead names what must succeed: ``"loopback"``, a connection
+    to a listener of this process's own on the loopback address.
     """
     if not isinstance(checks, list) or not checks:
         return "checks"
     for check in checks:
+        if isinstance(check, Mapping) and isinstance(check.get("works"), str):
+            try:
+                _works(check["works"])
+            except OSError:
+                return str(check.get("label") or "checks")
+            continue
         if not isinstance(check, Mapping) or not (
             any(
                 isinstance(check.get(key), (str, int)) and check.get(key) != ""
