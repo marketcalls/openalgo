@@ -163,6 +163,18 @@ def test_a_new_level_between_two_tries_keeps_what_was_sold(desk, lag, script, re
     assert not desk.stop_is_on()
 
 
+def test_a_new_level_saved_right_after_a_restart_keeps_what_was_sold(desk) -> None:
+    exchange = desk.open(3600, ["fill", "refused"])
+    exchange.position_lag = 90.0
+    fire(desk, 1)
+    desk.start_app()
+    desk.clock.run(30)
+    desk.set_stop(distance=8.0)
+    fall_on(desk, 30)
+    assert sizes(exchange) == [1800, 1800, 1800]
+    assert exchange.may_close() == 3600
+
+
 def test_a_stop_removed_and_saved_twice_during_an_exit_keeps_what_was_sold(desk) -> None:
     """The second save comes before the monitor watches the first."""
     exchange = desk.open(3600, ["fill", "refused"])
