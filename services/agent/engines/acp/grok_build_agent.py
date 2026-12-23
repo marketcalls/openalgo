@@ -124,16 +124,19 @@ class Wire:
 
 def take_wire() -> None:
     """Move the ACP input and output to descriptors of their own, which no child
-    inherits, and leave the null device on descriptors 0 and 1."""
+    inherits: descriptor 0 becomes an input that is already at its end, and 1 a
+    copy of stderr. Not the null device: GitHub's windows-latest runner refuses
+    it to an AppContainer (PermissionError on ``nul``)."""
     source = os.fdopen(os.dup(0), "rb")
     sink = os.fdopen(os.dup(1), "wb")
     sys.stdout.flush()
-    null = os.open(os.devnull, os.O_RDWR)
+    ended, writer = os.pipe()
+    os.close(writer)
     try:
-        os.dup2(null, 0)
-        os.dup2(null, 1)
+        os.dup2(ended, 0)
     finally:
-        os.close(null)
+        os.close(ended)
+    os.dup2(2, 1)
     Wire.source, Wire.sink = source, sink
 
 
