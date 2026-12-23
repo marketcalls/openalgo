@@ -125,6 +125,13 @@ Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
   profit the same way. Indian contracts are unchanged.
 - **An expired contract whose margin cannot be released stays open** and is
   tried again, instead of closing with its margin still blocked.
+- **A crypto position keeps the size of its contract.** A broker stops listing a
+  contract once it has expired, and one settled after that booked its profit as
+  if it were a whole coin. A position from before the upgrade gets its size at
+  the next start. When the size is not known anywhere, the position stays open
+  and the position book says why.
+- **A GTT fires when it is the only thing in the book.** The polling engine
+  looked at GTTs only when an ordinary order was resting too.
 - **Crypto contracts settle at 17:30 IST** and the intraday square-off leaves
   them alone. A crypto broker sees only the sandbox settings it uses.
 - **A position your current broker does not offer waits.** The square-off tried
@@ -147,7 +154,9 @@ Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
 - **A modify is checked like a new order.** An Indian quantity that is not a
   whole number above zero is refused; 0.5 was stored as 0 and reported as a
   success. A delivery sale cannot be raised past the shares held.
-- An old migration of the orders table keeps every column and index it finds.
+- An old migration of the orders table, for installs from before 2.0.1.6, keeps
+  every column and index it finds. If it was interrupted, the next run brings
+  back the orders it had set aside.
 
 Contributed by punksterlabs (#1628, #1703, #1659). Fractional quantities reported
 by venugopalreddy22169-a11y (#2903).

@@ -103,24 +103,115 @@ def _constraint_allows_trigger_pending(conn) -> bool:
     return "trigger pending" in row[0]
 
 
+def _exists(conn, table: str) -> bool:
+    """Whether the database has this table."""
+    query = text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:table")
+    return conn.execute(query, {"table": table}).fetchone() is not None
+
+
+def _index_statements(conn, table: str) -> list[str]:
+    """The CREATE INDEX statements of a table, naming sandbox_orders whatever it is called now."""
+    query = text(
+        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=:table AND sql IS NOT NULL"
+    )
+    return [
+        re.sub(rf'(\bON\s+)"?{table}"?', r"\1sandbox_orders", sql, count=1, flags=re.IGNORECASE)
+        for (sql,) in conn.execute(query, {"table": table})
+    ]
+
+
+def _create_indexes(conn, statements: list[str]) -> None:
+    """Create each index whose name is free, then the canonical set as a backstop."""
+    for statement in statements:
+        create = re.sub(
+            r"^(CREATE\s+(?:UNIQUE\s+)?INDEX\s+)(?!IF\b)",
+            r"\1IF NOT EXISTS ",
+            statement,
+            flags=re.IGNORECASE,
+        )
+        conn.exec_driver_sql(create)
+    for statement in SANDBOX_ORDERS_INDEXES:
+        conn.execute(text(statement))
+
+
+def _columns(conn, table: str) -> dict[str, str]:
+    """Each column of a table with its declared type."""
+    return {row[1]: row[2] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
+
+
+def finish_interrupted_move(conn) -> None:
+    """Bring back the orders an interrupted run left in sandbox_orders_old.
+
+    Earlier versions of this script committed each step on its own, so one that
+    was killed could leave the orders set aside under that name, with no
+    sandbox_orders or with one the app has made since and may have used.
+    """
+    if not _exists(conn, "sandbox_orders_old"):
+        return
+    if not _exists(conn, "sandbox_orders"):
+        conn.execute(text("ALTER TABLE sandbox_orders_old RENAME TO sandbox_orders"))
+        logger.info("Restored sandbox_orders, which an interrupted run had renamed")
+        return
+
+    set_aside = _columns(conn, "sandbox_orders_old")
+    current = _columns(conn, "sandbox_orders")
+    for name, kind in set_aside.items():
+        if name not in current:
+            conn.exec_driver_sql(f'ALTER TABLE sandbox_orders ADD COLUMN "{name}" {kind}')
+
+    # The orders placed since then were numbered from 1 again. Nothing refers to
+    # an order by this number, so they move behind the older ones.
+    highest = conn.execute(
+        text(
+            "SELECT (SELECT COALESCE(MAX(id), 0) FROM sandbox_orders_old)"
+            " + (SELECT COALESCE(MAX(id), 0) FROM sandbox_orders)"
+        )
+    ).scalar()
+    conn.execute(text("UPDATE sandbox_orders SET id = id + :highest"), {"highest": highest})
+    names = ", ".join(f'"{name}"' for name in set_aside)
+    # An order id carries its day and millisecond, so one found in both is one order.
+    moved = conn.exec_driver_sql(
+        f"INSERT INTO sandbox_orders ({names}) SELECT {names} FROM sandbox_orders_old "
+        "WHERE orderid NOT IN (SELECT orderid FROM sandbox_orders)"
+    ).rowcount
+    indexes = _index_statements(conn, "sandbox_orders_old")
+    conn.execute(text("DROP TABLE sandbox_orders_old"))
+    _create_indexes(conn, indexes)
+    logger.info(f"Brought back {moved} orders an interrupted run had set aside")
+
+
+def _work_left(conn) -> bool:
+    """Whether an earlier run was interrupted, or the constraint is still the old one."""
+    return _exists(conn, "sandbox_orders_old") or (
+        _exists(conn, "sandbox_orders") and not _constraint_allows_trigger_pending(conn)
+    )
+
+
 def widen_order_status_constraint(conn):
     """Rebuild sandbox_orders with 'trigger pending' added to the CHECK constraint.
 
-    Idempotent: if the constraint already allows 'trigger pending' (e.g. a
-    fresh install created via database/sandbox_db.py's up-to-date model, or
-    this migration already ran), this is a no-op.
+    One transaction: a run that is killed changes nothing, and the next one
+    starts over. Idempotent: if the constraint already allows 'trigger pending'
+    (e.g. a fresh install created via database/sandbox_db.py's up-to-date model,
+    or this migration already ran), this is a no-op.
     """
-    result = conn.execute(
-        text("SELECT name FROM sqlite_master WHERE type='table' AND name='sandbox_orders'")
-    )
-    if not result.fetchone():
-        logger.info("sandbox_orders table does not exist yet, nothing to migrate")
+    if not _work_left(conn):
+        logger.info("sandbox_orders needs no change, skipping")
         return
 
-    if _constraint_allows_trigger_pending(conn):
-        logger.info("order_status CHECK constraint already allows 'trigger pending', skipping")
-        return
+    conn.execute(text("PRAGMA foreign_keys=OFF"))
+    # sqlite3 opens a transaction only for INSERT, UPDATE and DELETE, so without
+    # this each ALTER and CREATE is committed on its own.
+    conn.execute(text("BEGIN IMMEDIATE"))
+    finish_interrupted_move(conn)
+    if _work_left(conn):
+        _rebuild(conn)
+    conn.commit()
+    conn.execute(text("PRAGMA foreign_keys=ON"))
 
+
+def _rebuild(conn) -> None:
+    """Replace sandbox_orders with a copy whose constraint is widened, WITHOUT committing."""
     logger.info("Rebuilding sandbox_orders to widen the order_status CHECK constraint...")
 
     # Derive the replacement schema from the LIVE table rather than hardcoding it.
@@ -137,15 +228,7 @@ def widen_order_status_constraint(conn):
     old_ddl = conn.execute(
         text("SELECT sql FROM sqlite_master WHERE type='table' AND name='sandbox_orders'")
     ).scalar()
-    old_indexes = [
-        row[0]
-        for row in conn.execute(
-            text(
-                "SELECT sql FROM sqlite_master WHERE type='index' "
-                "AND tbl_name='sandbox_orders' AND sql IS NOT NULL"
-            )
-        )
-    ]
+    old_indexes = _index_statements(conn, "sandbox_orders")
 
     new_ddl, replaced = re.subn(
         r"order_status\s+IN\s*\([^)]*\)",
@@ -160,12 +243,8 @@ def widen_order_status_constraint(conn):
         )
         return
 
-    conn.execute(text("PRAGMA foreign_keys=OFF"))
-
     conn.execute(text("ALTER TABLE sandbox_orders RENAME TO sandbox_orders_old"))
-
-    conn.execute(text(new_ddl))
-
+    conn.exec_driver_sql(new_ddl)
     conn.execute(text("INSERT INTO sandbox_orders SELECT * FROM sandbox_orders_old"))
 
     result = conn.execute(text("SELECT COUNT(*) FROM sandbox_orders_old"))
@@ -179,19 +258,9 @@ def widen_order_status_constraint(conn):
         )
     logger.info(f"Copied {new_count} existing orders to the rebuilt table")
 
+    # Dropping the old table drops its indexes with it.
     conn.execute(text("DROP TABLE sandbox_orders_old"))
-
-    # Dropping the old table drops its indexes with it, so replay the ones the
-    # table actually had, then the canonical set as an IF NOT EXISTS backstop for
-    # installations predating any of them.
-    for stmt in old_indexes:
-        conn.execute(text(stmt))
-    for stmt in SANDBOX_ORDERS_INDEXES:
-        conn.execute(text(stmt))
-
-    conn.execute(text("PRAGMA foreign_keys=ON"))
-
-    conn.commit()
+    _create_indexes(conn, old_indexes)
     logger.info("sandbox_orders rebuilt with widened order_status CHECK constraint")
 
 
@@ -224,6 +293,10 @@ def status():
         engine = get_sandbox_db_engine()
 
         with engine.connect() as conn:
+            if _exists(conn, "sandbox_orders_old"):
+                logger.info("An interrupted run left orders in sandbox_orders_old")
+                logger.info("   Migration needed")
+                return False
             if _constraint_allows_trigger_pending(conn):
                 logger.info("order_status CHECK constraint allows 'trigger pending'")
                 return True
