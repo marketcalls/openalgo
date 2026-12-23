@@ -131,8 +131,10 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   again. The row says what went out and what did not, with **Close** and **Arm again**. Saving a
   stop for the leg clears this too, and the new stop fires for the whole open position.
 - **Told after 10 s without an answer.** When an order of an exit has had no answer for 10 s, the
-  trader is told once how many are still open, on the same channels. The exit goes on as if nobody
-  had looked, and how it ended is told as well.
+  trader is told, once for each exit and on the same channels, to wait for the next message before
+  closing anything by hand. The exit goes on as if nobody had looked. How it ended is always told,
+  also when the trader closed the position, moved the stop or removed it meanwhile. A position read
+  that hangs before any order goes out is not covered.
 - **Told at once.** An order without a clear answer is told before the position is read again: in
   the browser, on every page, until the trader closes it, and to every alert channel that hears of
   orders ([alerts](../alerts.md)). Again after 5 and 15 minutes while a read shows the position
@@ -141,8 +143,9 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
 - **A stop saved while its exit is on its way** is for the position that exit is closing, and arms
   nothing again. It goes with an exit whose orders were all accepted, takes over for refused orders,
   and needs the trader when an order is unknown. The same holds between two tries, once a part was
-  sold, for a stop with the same side and entry price: it is a new level for the same position. Any
-  other stop saved after the exit has ended fires in full.
+  sold, for a stop with the same side and entry price that is saved within two minutes of the last
+  try: it is a new level for the same position. What it does not cover is told. Any other stop saved
+  after the exit has ended fires in full.
 - **3 s between exits.** After an exit has ended, whatever its result, no stop of the same contract
   and product fires for 3 s, the time a position book needs. A stop saved after that, while the book
   is later still, can sell again: nothing tells it from a stop for a new position.

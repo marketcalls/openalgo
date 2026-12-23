@@ -1,8 +1,9 @@
 """A stop that did not close its position is heard: in the browser and on the phone.
 
-Ten seconds after an order went out without an answer, at once when it got no
-clear one, twice more while it still shows as open, and again after a restart, for a trader who is not looking at /scalping
-or at OpenAlgo at all. The harness is in ``scalping_desk``.
+Ten seconds after an order went out without an answer, and then how it ended. At
+once when it got no clear one, twice more while it still shows as open, and
+again after a restart, for a trader who is not looking at /scalping or at
+OpenAlgo at all. The harness is in ``scalping_desk``.
 """
 
 from __future__ import annotations
@@ -46,31 +47,29 @@ class Heard(list):
 # ---------------------------------------------------------------- when
 
 
-NO_ANSWER = "No answer from the broker yet for {} of this exit. Check the order book."
+NO_ANSWER = (
+    "No answer from the broker yet for 1 order of this exit. Check the order book. "
+    "Wait for the next message before you close anything yourself."
+)
 
 
 @pytest.mark.parametrize(
-    ("opened", "script", "when", "orders"),
+    ("opened", "script", "when"),
     [
-        (75, ["slow"], 10, "1 order"),
-        (3600, ["slow", "slow"], 10, "2 orders"),
-        (5400, ["fill", "fill", "slow"], 11, "1 order"),
-        (5400, ["fill@4", "fill@4", "fill@120"], 19, "1 order"),
+        (75, ["slow"], 10),
+        (3600, ["slow", "slow"], 10),
+        (5400, ["fill", "fill", "slow"], 11),
+        (5400, ["fill@4", "fill@4", "fill@120"], 19),
     ],
 )
-def test_the_trader_hears_after_ten_seconds_without_an_answer(
-    desk, opened, script, when, orders
-) -> None:
+def test_the_trader_hears_after_ten_seconds_without_an_answer(desk, opened, script, when) -> None:
     exchange = desk.open(opened, script)
     desk.notices = heard = Heard(desk)
     desk.breach(400)
-    said = [message for _status, message in heard if "No answer from the broker yet" in message]
-    assert len(said) == 1
-    assert said[0].startswith(NO_ANSWER.format(orders))
-    assert "what you close yourself now may be closed twice" in said[0]
-    assert heard[0] == ("error", said[0])
+    assert heard[0] == ("error", NO_ANSWER)
+    assert heard.count(("error", NO_ANSWER)) == 1
     assert heard.at[0] == pytest.approx(when, abs=1)
-    assert desk.alerts[0].text == said[0]
+    assert desk.alerts[0].text == NO_ANSWER
     assert desk.alerts[0].needs_trader
     assert len(exchange.asked) == len(script)
 
@@ -89,8 +88,136 @@ def test_who_heard_that_there_is_no_answer_hears_that_the_orders_went_out(desk) 
 def test_who_heard_that_there_is_no_answer_hears_when_a_later_try_closes_it(desk) -> None:
     exchange = desk.open(75, ["refused@15"])
     desk.breach(120)
-    assert [status for status, _message in desk.notices] == ["error", "success"]
+    waiting, refused, closed = desk.notices
+    assert waiting == ("error", NO_ANSWER)
+    assert refused[0] == "error"
+    assert "It is tried again while the price is beyond the stop." in refused[1]
+    assert closed[0] == "success"
     assert len(exchange.asked) == 2
+
+
+def test_each_exit_says_only_once_that_there_is_no_answer(desk) -> None:
+    desk.open(75, ["refused@12"] * 400)
+    desk.breach(3600)
+    assert desk.notices.count(("error", NO_ANSWER)) == 1
+    desk.clock.run(130)
+    desk.breach(60)
+    assert desk.notices.count(("error", NO_ANSWER)) == 2
+    assert "It is tried again" in desk.errors[-1]
+
+
+ANSWERS = ["fill@25", "refused@25", "lost_resting@25", "gateway@25", "no_route@25"]
+CHANGES = {
+    "nothing": lambda desk: None,
+    "closed": lambda desk: desk.close_row(desk.exchange.opened),
+    "removed": lambda desk: desk.remove_stop(),
+    "moved": lambda desk: desk.set_stop(distance=8.0),
+}
+
+
+@pytest.mark.parametrize("opened", [75, 3600])
+@pytest.mark.parametrize("answer", ANSWERS)
+@pytest.mark.parametrize("change", CHANGES)
+def test_who_heard_that_there_is_no_answer_always_hears_the_end(
+    desk, opened, answer, change
+) -> None:
+    """A Close beside the exit can sell twice, as in every release. The trader is told."""
+    exchange = desk.open(opened, [answer])
+    desk.tick()
+    desk.clock.run(12)
+    assert desk.notices == [("error", NO_ANSWER)]
+    CHANGES[change](desk)
+    desk.clock.run(60)
+    exchange.faults.clear()
+    assert len(desk.notices) > 1
+    assert ("error", NO_ANSWER) not in desk.notices[1:]
+    assert [alert.text for alert in desk.alerts] == [message for _status, message in desk.notices]
+
+
+@pytest.mark.parametrize(
+    ("change", "answer", "end"),
+    [
+        (
+            "closed",
+            "fill@25",
+            (
+                "error",
+                "The stop was sending an order when you closed the position. The broker confirmed "
+                "the order to close 75. The position may have been closed twice. Check the order "
+                "book and the position.",
+            ),
+        ),
+        (
+            "closed",
+            "no_route@25",
+            (
+                "success",
+                "The stop was sending an order when you closed the position. The order to close 75 "
+                "was refused. Only your Close went out.",
+            ),
+        ),
+        (
+            "removed",
+            "no_route@25",
+            (
+                "error",
+                "The stop had already fired when you removed it. The order to close 75 was "
+                "refused. It sends nothing more. What is still open has no stop. Check the order "
+                "book and the position.",
+            ),
+        ),
+        (
+            "removed",
+            "fill@25",
+            (
+                "warning",
+                "The stop had already fired when you removed it. Every order to close the position "
+                "has gone out.",
+            ),
+        ),
+    ],
+)
+def test_the_last_message_says_what_happened_and_what_to_check(desk, change, answer, end) -> None:
+    exchange = desk.open(75, [answer])
+    desk.tick()
+    desk.clock.run(12)
+    CHANGES[change](desk)
+    desk.clock.run(60)
+    assert exchange.faults == (
+        ["150 sent with 75 open"] if change + answer == "closedfill@25" else []
+    )
+    exchange.faults.clear()
+    assert desk.notices == [("error", NO_ANSWER), end]
+
+
+def test_a_close_that_did_not_finish_beside_an_exit_that_did_is_no_success(desk) -> None:
+    exchange = desk.open(3600, ["fill", "refused"])
+    desk.tick()
+    desk.clock.run(4)
+    exchange.script = ["fill@5", "lost_resting"]
+    desk.tick()
+    desk.clock.run(1)
+    body, _code = desk.close_row(1800)
+    assert body["status"] == "error"
+    exchange.faults.clear()
+    status, message = desk.notices[-1]
+    assert status == "error"
+    assert "The position may have been closed twice." in message
+
+
+def test_the_end_never_comes_before_the_message_that_there_is_no_answer(desk, monkeypatch) -> None:
+    desk.open(75, ["fill@10.3"])
+    show = desk.monitor._show
+
+    def slow_to_show(run, notice, **to) -> None:
+        if notice["message"] == NO_ANSWER:
+            desk.clock.sleep(3)
+        show(run, notice, **to)
+
+    monkeypatch.setattr(desk.monitor, "_show", slow_to_show)
+    desk.tick()
+    desk.clock.run(60)
+    assert [status for status, _message in desk.notices] == ["error", "success"]
 
 
 def test_an_exit_that_takes_long_but_is_answered_says_nothing(desk) -> None:
@@ -336,6 +463,21 @@ def test_a_notice_about_a_stop_waits_until_whatsapp_has_connected(
     ((message, when),) = device.sent
     assert message.startswith("*Stop Needs You*")
     assert when == after
+
+
+def test_the_notices_that_wait_for_whatsapp_arrive_in_order(monkeypatch, clock) -> None:
+    device = WhatsApp(monkeypatch, clock, after=8.2)
+    texts = ["first", "second", "third"]
+    for wait, text in zip((0, 0.5, 0.7), texts, strict=True):
+        alert = alert_for(replace(EVENT, text=text))
+        clock.at(wait, lambda alert=alert: WhatsAppChannel().deliver(alert))
+    clock.run(30)
+    arrived = "".join(message for message, _when in device.sent)
+    assert [arrived.count(text) for text in texts] == [1, 1, 1]
+    assert sorted(texts, key=arrived.index) == texts
+    WhatsAppChannel().deliver(alert_for(replace(EVENT, text="fourth")))
+    clock.run(1)
+    assert len(device.sent) == 4
 
 
 def test_a_notice_about_a_stop_is_dropped_when_whatsapp_stays_away(monkeypatch, clock) -> None:

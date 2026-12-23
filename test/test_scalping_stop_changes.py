@@ -179,6 +179,20 @@ def test_a_stop_removed_and_saved_twice_during_an_exit_keeps_what_was_sold(desk)
     assert exchange.may_close() == 3600
 
 
+@pytest.mark.parametrize("answer", ["fill@12", "lost@12"])
+def test_a_stop_removed_and_saved_during_an_exit_does_not_sell_again_after_a_restart(
+    desk, answer
+) -> None:
+    exchange = desk.open(1800, [answer])
+    fire(desk, 1)
+    desk.remove_stop()
+    desk.set_stop(distance=8.0)
+    desk.start_app()
+    assert desk.stop_row()["exit_state"] == "needs_you"
+    fall_on(desk, 30)
+    assert sizes(exchange) == [1800]
+
+
 def test_a_new_level_does_not_send_an_unclear_part_again(desk) -> None:
     exchange = desk.open(3600, ["lost_resting", "refused"])
     exchange.position_lag = 60.0
@@ -216,6 +230,51 @@ def test_a_stop_for_another_position_between_two_tries_fires_in_full(desk, chang
     assert exchange.left() == 0
 
 
+ADDED, REOPENED = "added to", "closed and opened again"
+
+
+def change_position(exchange, change: str) -> None:
+    """The trader ends up with more than what the stop still wants to sell, at the same price."""
+    if change == ADDED:
+        exchange.opened += 1800
+        return
+    price = exchange.entry_price
+    exchange.new_position(7200)
+    exchange.entry_price = price
+
+
+@pytest.mark.parametrize("change", [ADDED, REOPENED])
+@pytest.mark.parametrize("wait", [600, 3600])
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_stop_saved_long_after_the_last_try_covers_all_that_is_open(
+    desk, change, wait, restart
+) -> None:
+    exchange = desk.open(3600, ["fill", "refused"])
+    fire(desk, 1)
+    if restart:
+        desk.start_app()
+    desk.clock.run(wait)
+    change_position(exchange, change)
+    desk.set_stop(distance=8.0)
+    assert desk.stop_row()["exit_state"] is None
+    fall_on(desk, 30)
+    assert exchange.left() == 0
+    assert not desk.stop_is_on()
+
+
+@pytest.mark.parametrize("change", [ADDED, REOPENED])
+def test_the_phone_hears_what_a_stop_saved_soon_after_a_try_does_not_cover(desk, change) -> None:
+    exchange = desk.open(3600, ["fill", "refused"])
+    fire(desk, 1)
+    desk.clock.run(30)
+    change_position(exchange, change)
+    desk.set_stop(distance=8.0)
+    fall_on(desk, 30)
+    assert exchange.left() == (1800 if change == ADDED else 5400)
+    assert "that part has no stop" in desk.alerts[-1].text
+    assert desk.alerts[-1].needs_trader
+
+
 def test_a_stop_saved_while_the_trader_closes_does_not_fire_again(desk) -> None:
     exchange = desk.open(3600, ["refused"] * 4)
     exchange.position_lag = 60.0
@@ -244,7 +303,8 @@ def test_a_close_ends_a_try_that_then_gets_no_clear_answer(desk) -> None:
     assert stored_exits() == 0
     (message,) = desk.errors
     assert "The stop was sending an order when you closed the position." in message
-    assert "it may have been placed. Check the order book." in message
+    assert "it may have been placed." in message
+    assert "Check the order book and the position." in message
 
 
 @pytest.mark.parametrize("quantity", [1800, 3600])
@@ -480,10 +540,14 @@ def test_changing_the_stop_at_any_moment_of_an_exit_never_sells_twice(desk, seed
     The trader moves, removes and saves the stop at any moment while an exit is
     on its way, and moves it between two tries, with books up to two minutes
     late. After that they act only once the book has caught up, which is the
-    limit of every release.
+    limit of every release. Some answers take twelve seconds, and whoever hears
+    that there is none yet hears how it ended.
     """
     chance = random.Random(seed)
-    script = [chance.choice(OUTCOMES) for _ in range(chance.randint(0, 10))]
+    script = [
+        chance.choice(OUTCOMES) + chance.choice(["", "", "", "@12"])
+        for _ in range(chance.randint(0, 10))
+    ]
     exchange = desk.open(chance.choice([75, 1800, 3600, 5400]), script)
     exchange.position_lag = float(chance.choice([0, 0.3, 1, 4, 20, 60, 120]))
     changes = [
@@ -510,7 +574,10 @@ def test_changing_the_stop_at_any_moment_of_an_exit_never_sells_twice(desk, seed
         exits += 1
         if chance.random() < 0.2:
             desk.start_app()
+            desk.notices.clear()
         if chance.random() < 0.3:
+            while desk.monitor._exit_inflight:
+                desk.clock.run(1)
             desk.clock.run(exchange.position_lag + 4)
             for order in exchange.placed:
                 waiting = order["quantity"] - sum(q for q, _when in order["fills"])
@@ -521,6 +588,8 @@ def test_changing_the_stop_at_any_moment_of_an_exit_never_sells_twice(desk, seed
                 desk.set_stop()
     assert exchange.may_close() <= exchange.opened
     assert exchange.opened % FREEZE in (0, 75)
+    desk.clock.run(60)
+    assert not desk.notices or not desk.notices[-1][1].startswith("No answer from the broker yet")
 
 
 def scalping_leg():

@@ -209,9 +209,10 @@ def test_what_was_added_after_a_part_went_out_is_told_and_not_sold(desk) -> None
     assert exchange.left() == 750
     assert not desk.stop_is_on()
     status, message = desk.notices[-1]
-    assert status == "warning"
+    assert status == "error"
     assert "The position book still shows 750 open; it may be late." in message
     assert "that part has no stop" in message
+    assert desk.alerts[-1].text == message
 
 
 def test_a_large_addition_is_told_while_the_exit_is_still_tried(desk) -> None:

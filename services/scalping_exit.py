@@ -103,6 +103,8 @@ class StopExit:
         failures: Tries in a row that closed nothing.
         failing_since: ``time.monotonic()`` of the first of them.
         told: The :attr:`news` the trader was last told.
+        told_to_wait: The trader has heard that the broker does not answer. Told
+            once for each exit, and not saved.
         close_message: What the trader's own Close ended with, when it did not
             finish. The stop then sends nothing more.
     """
@@ -116,6 +118,7 @@ class StopExit:
     failures: int = 0
     failing_since: float = 0.0
     told: str = ""
+    told_to_wait: bool = False
     close_message: str = ""
 
     @property
@@ -270,6 +273,7 @@ def describe(orders: Sequence[OrderOutcome]) -> str:
                 f"The broker gave no clear answer to the order to close {total}, "
                 "so it may have been placed."
             )
+        return f"The broker confirmed the order to close {total}."
     sentences = [f"The broker confirmed none of the {len(orders)} orders to close {total}."]
     if accepted:
         sentences = [

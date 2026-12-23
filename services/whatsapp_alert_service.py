@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -66,6 +67,10 @@ class WhatsAppAlertService:
 
     def __init__(self) -> None:
         self.enabled = True
+        #: Notices about stops that are not sent yet: (jid, message, wait until).
+        self._stop_notices: deque[tuple[str, str, float]] = deque()
+        self._lock = threading.Lock()
+        self._is_sending_notices = False
 
     # ------------------------------------------------------------------
     # Formatting. The fields come from services/alerts/formatting.py, which
@@ -137,26 +142,33 @@ class WhatsAppAlertService:
     def _dispatch(self, order_type: str, whatsapp_jid: str, message: str) -> None:
         """Send an alert without holding up the caller.
 
-        One about a stop waits for a connection, on a daemon thread: Python waits
-        for the pool's threads when OpenAlgo stops.
+        Those about a stop wait for a connection and go out in order, on one
+        daemon thread: Python waits for the pool's threads when OpenAlgo stops.
         """
         if order_type != STOP_EXIT_NOTICE:
             alert_executor.submit(self.send_alert_sync, whatsapp_jid, message)
             return
-        threading.Thread(
-            target=self._send_once_connected,
-            args=(whatsapp_jid, message),
-            name="whatsapp-stop-notice",
-            daemon=True,
-        ).start()
+        with self._lock:
+            wait_until = time.monotonic() + CONNECT_WAIT_SECONDS
+            self._stop_notices.append((whatsapp_jid, message, wait_until))
+            if not self._is_sending_notices:
+                threading.Thread(
+                    target=self._send_stop_notices, name="whatsapp-stop-notice", daemon=True
+                ).start()
+                self._is_sending_notices = True
 
-    def _send_once_connected(self, whatsapp_jid: str, message: str) -> bool:
+    def _send_stop_notices(self) -> None:
         from services.whatsapp_bot_service import whatsapp_bot_service
 
-        deadline = time.monotonic() + CONNECT_WAIT_SECONDS
-        while not whatsapp_bot_service.is_ready() and time.monotonic() < deadline:
-            time.sleep(1.0)
-        return self.send_alert_sync(whatsapp_jid, message)
+        while True:
+            with self._lock:
+                if not self._stop_notices:
+                    self._is_sending_notices = False
+                    return
+                whatsapp_jid, message, wait_until = self._stop_notices.popleft()
+            while not whatsapp_bot_service.is_ready() and time.monotonic() < wait_until:
+                time.sleep(1.0)
+            self.send_alert_sync(whatsapp_jid, message)
 
     def send_order_alert(
         self,

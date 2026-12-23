@@ -20,8 +20,10 @@ For the stops you set on `/scalping`, with every broker.
   stays on the row, stops firing by itself, and tells you how much went out and
   what to check. Look at the order book, then press **Close** or **Arm again**.
   If the price is beyond the stop, Arm again closes the position at once.
-- **When the broker does not answer, you hear of it after 10 seconds**, not only
-  when the wait is over, which can take minutes. How the orders ended follows.
+- **When the broker does not answer, you hear of it after 10 seconds**, once for
+  each exit, not only when the wait is over, which can take minutes. Wait for the
+  next message before you close anything yourself: it says how the exit ended, and
+  it also comes when you closed the position or removed the stop meanwhile.
 - **You hear of it wherever you are.** That message is sent at once, stays on
   every page of OpenAlgo until you close it, and goes to Telegram, WhatsApp,
   Slack and Discord where you have alerts for orders switched on. It is sent
@@ -32,7 +34,9 @@ For the stops you set on `/scalping`, with every broker.
 - **Moving the stop while it is selling does not sell twice.** A stop you save
   while its exit is on its way goes with that exit. It takes over for whatever the
   broker refused. So does a new level for the same position while the refused part
-  is tried again.
+  is tried again, or up to two minutes later. What you added meanwhile is then not
+  sold, and you are told on your phone too. Saved later, a stop covers all that is
+  open.
 - **After an exit has ended, a stop of the same contract and product waits
   3 seconds before it can fire**, whatever the result, so that the broker's
   position book can catch up. If you enter again within those 3 seconds and the
