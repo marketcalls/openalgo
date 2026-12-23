@@ -1745,7 +1745,9 @@ def _copy_runtime(into: Path) -> None:
     )
 
 
-def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _boxed_turn(
+    grok: Grok, checks: list[dict[str, Any]], argv: list[str] | None = None
+) -> list[dict[str, Any]]:
     if sys.platform == "win32":
         runtime = grok_build.runtime_folder(grok.folder)
         if not (runtime / "Lib").is_dir():
@@ -1776,7 +1778,7 @@ def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]
         },
     ]
     done = subprocess.run(
-        list(LAUNCHER_ARGV(grok.folder)),
+        argv or list(LAUNCHER_ARGV(grok.folder)),
         input="".join(json.dumps(line) + "\n" for line in lines).encode(),
         capture_output=True,
         cwd=cwd,
@@ -1788,12 +1790,97 @@ def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]
     said = done.stderr.decode(errors="replace")[-3000:]
     assert answers, said
     assert not any(_check_of(answer) == "start" for answer in answers), said
-    BOXED_STDERR[:] = [said]
+    BOXED_STDERR[:] = [f"exit {done.returncode}", said]
     return answers
 
 
-#: The launcher's stderr from the last boxed turn, for a failing assertion.
+#: The launcher's exit code and stderr from the last boxed turn, for a failing
+#: assertion.
 BOXED_STDERR: list[str] = []
+
+#: Run inside the turn's own app container: what of each path the bridge needs
+#: it can open, with the Windows error, and whether it can start a child.
+CONTAINER_PROBE = r"""
+import json, os, subprocess, sys
+said = {}
+for name, path in json.loads(sys.argv[1]).items():
+    try:
+        if os.path.isdir(path):
+            os.listdir(path)
+            said[name] = "listed"
+        else:
+            os.close(os.open(path, os.O_RDWR if name.startswith("device") else os.O_RDONLY))
+            said[name] = "opened"
+    except OSError as exc:
+        said[name] = f"{type(exc).__name__} errno={exc.errno} winerror={getattr(exc, 'winerror', None)}"
+for name, extra in (("child", {}), ("child_devnull", {"stdout": subprocess.DEVNULL})):
+    try:
+        said[name] = f"exit {subprocess.run([sys.executable, '-c', 'pass'], timeout=30, **extra).returncode}"
+    except Exception as exc:
+        said[name] = f"{type(exc).__name__}: {str(exc)[:200]}"
+print(json.dumps(said))
+"""
+
+
+def _windows_diagnosis(grok: Grok, checks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Everything that can name why a boxed session failed on Windows, in one
+    run: the same turn without the container, and a probe inside the turn's
+    container of each path the bridge needs."""
+    if sys.platform != "win32":
+        return {}
+    import msvcrt
+
+    from services.agent.engines import win_box
+
+    boxed = list(BOXED_STDERR)
+    cwd = procs.conversation_dir(f"boxed-{len(checks)}")
+    try:
+        unboxed: object = _boxed_turn(grok, checks, list(grok_build.unboxed_argv(grok.folder)))
+    except AssertionError as exc:
+        unboxed = f"no answers: {str(exc)[-2000:]}"
+    sdk = grok.folder
+    runtime = grok_build.runtime_folder(grok.folder)
+    home = cwd.parent / f"h-{cwd.name}"
+    paths = {
+        "python": str(runtime / "python.exe"),
+        "runtime": str(runtime),
+        "sdk": str(sdk),
+        "cwd": str(cwd),
+        "home": str(home),
+        "temp": str(home / "tmp"),
+        "system32": str(Path(os.environ["SystemRoot"]) / "System32"),
+        "device nul": os.devnull,
+        "device NUL dotted": r"\\.\NUL",
+    }
+    container = win_box.container_sid(win_box.container_name(grok_build.KIND, cwd))
+    capability = win_box.capability_sid("openAlgoGrokBuildProgram")
+    out_path = home / "tmp" / "probe.txt"
+    with out_path.open("wb") as out:
+        handle = msvcrt.get_osfhandle(out.fileno())
+        os.set_handle_inheritable(handle, True)
+        job = win_box.new_job(3)
+        try:
+            started = win_box.start(
+                [str(runtime / "python.exe"), "-I", "-B", "-c", CONTAINER_PROBE, json.dumps(paths)],
+                win_box.Box(container, (capability,), job),
+                env={"SystemRoot": os.environ["SystemRoot"], "TEMP": str(home / "tmp")},
+                cwd=cwd,
+                handles=(handle, handle, handle),
+            )
+            try:
+                code = win_box.wait(started)
+            finally:
+                win_box.close_handle(started.handle)
+        finally:
+            win_box.close_handle(job)
+    return {
+        "boxed": boxed,
+        "unboxed_answers": unboxed,
+        "unboxed": list(BOXED_STDERR),
+        "capabilities": [container, capability],
+        "probe_exit": code,
+        "probe": out_path.read_text(errors="replace")[-4000:],
+    }
 
 
 def _check_of(answer: dict[str, Any]) -> object:
@@ -1867,7 +1954,8 @@ class TestBoundary:
             return
 
         assert [answer.get("id") for answer in answers] == [1, 2, 3], answers
-        assert "sessionId" in answers[2].get("result", {}), (answers, BOXED_STDERR)
+        if "sessionId" not in answers[2].get("result", {}):
+            pytest.fail(json.dumps({"answers": answers, **_windows_diagnosis(grok, checks)}))
 
     def test_a_path_it_can_read_inside_refuses_the_turn_in_plain_words(self, grok):
         planted = procs.conversation_dir("boxed-1") / "planted.txt"
