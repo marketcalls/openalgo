@@ -565,6 +565,40 @@ def test_a_read_that_shows_nothing_open_ends_the_exit(desk, presses, press) -> N
     assert not desk.stop_is_on()
 
 
+def test_a_close_all_that_cannot_read_does_not_end_the_exit(desk, presses) -> None:
+    exchange = desk.open(FREEZE * 3, ["fill@6"])
+
+    def close() -> None:
+        exchange.position_answer = lambda: (False, {"status": "error", "message": "timeout"}, 500)
+        presses.close_all()
+        exchange.position_answer = None
+
+    once(desk, lambda: bool(exchange.asked), lambda: desk.clock.at(1, close))
+    desk.tick(94.0)
+    desk.clock.run(30)
+    assert sizes(exchange) == [FREEZE] * 3
+
+
+def test_an_empty_book_of_the_other_mode_does_not_end_the_exit(desk, presses) -> None:
+    """The mode changes while Close all reads, and is back before the stop's next order."""
+    exchange = desk.open(FREEZE * 3, ["fill@6"])
+
+    def read_the_other_book() -> tuple[bool, dict, int]:
+        desk.mode = "analyze"
+        return True, {"status": "success", "data": []}, 200
+
+    def close() -> None:
+        exchange.position_answer = read_the_other_book
+        presses.close_all()
+        exchange.position_answer = None
+        desk.mode = "live"
+
+    once(desk, lambda: bool(exchange.asked), lambda: desk.clock.at(1, close))
+    desk.tick(94.0)
+    desk.clock.run(30)
+    assert sizes(exchange) == [FREEZE] * 3
+
+
 def test_a_late_book_that_shows_nothing_yet_does_not_take_the_stop(desk, presses) -> None:
     """The position is so new that the book does not show it. What is left is sent later."""
     exchange = desk.open(FREEZE * 2, [])
