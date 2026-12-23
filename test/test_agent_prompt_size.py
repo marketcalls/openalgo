@@ -26,12 +26,15 @@ from services.agent.engines.claude import SPEC as CLAUDE_SPEC
 from services.agent.tools import ToolContext
 from services.agent.web_prompt import web_prompt_section
 
-PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
+#: Raised by the view core every surface carries (``prompts.OPENUI_CORE``, about
+#: 2,300 characters with its routing lines): a first view is drawn right without
+#: a guide, and a dashboard is the root it reaches for.
+PROMPT_CEILINGS = {"chat": 20_000, "chart": 22_000, "voice": 21_000}
 #: A run with every switch its surface can have off at once names each one: on the
 #: chat surface, a chat app's turn of a bot with its orders, account tools and
 #: connectors off while the platform's trading and connectors are off too.
-EVERY_SWITCH_OFF_CEILINGS = {"chat": 19_000, "chart": 20_000, "voice": 19_500}
-ENGINE_PROMPT_CEILINGS = {"chat": 18_000, "chart": 20_500}
+EVERY_SWITCH_OFF_CEILINGS = {"chat": 20_500, "chart": 22_000, "voice": 21_000}
+ENGINE_PROMPT_CEILINGS = {"chat": 21_000, "chart": 23_000}
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 80_500, "voice": 82_500}
 #: The Claude Code listing measures 224 characters more on Python 3.12 and 3.13 than
@@ -260,3 +263,51 @@ def test_the_view_guide_stays_under_its_ceiling_and_out_of_every_prompt() -> Non
     for surface in PROMPT_CEILINGS:
         assert "## Component Signatures" not in prompts.build_system_prompt(surface=surface)
     assert "## Component Signatures" not in prompts.build_engine_system_prompt(read_tools=True)
+
+
+#: The view core every prompt carries in place of a pointer to the guide: the
+#: roots, the signatures a first view needs, the chooser rules and one example.
+OPENUI_CORE_CEILING = 3_500
+#: Budgets the core must survive: the default and one too small for the rest.
+TRIMMED_BUDGETS = (builder.DEFAULT_MAX_PROMPT_CHARS, 2_000)
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart", "voice"])
+def test_the_view_core_is_in_every_api_and_voice_prompt_and_survives_the_trim(
+    surface: str,
+) -> None:
+    core = prompts.OPENUI_CORE
+
+    assert 2_000 < len(core) <= OPENUI_CORE_CEILING, over(len(core), OPENUI_CORE_CEILING)
+    assert core in prompts.build_system_prompt(surface=surface)
+    for budget in TRIMMED_BUDGETS:
+        assert core in prompts.build_system_prompt(surface=surface, max_chars=budget), budget
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_the_view_core_is_in_every_engine_prompt(surface: str) -> None:
+    missing = CLAUDE_SPEC.confinement.missing_tools
+    assert missing is not None
+    prefix = missing.prefix.format(server=bridge_host.bridge_name(1))
+
+    for tool_prefix in ("", prefix):
+        prompt = prompts.build_engine_system_prompt(
+            surface=surface, read_tools=True, tool_prefix=tool_prefix
+        )
+        assert prompts.tools_in_full(prompts.OPENUI_CORE, tool_prefix) in prompt
+
+
+#: The dashboard guide ``read_ui_guide`` answers for topic dashboard: the 45
+#: dashboard components' signatures and chooser notes, read only before a
+#: dashboard is drawn.
+DASHBOARD_GUIDE_CEILING = 48_000
+
+
+def test_the_dashboard_guide_stays_under_its_ceiling_and_out_of_every_prompt() -> None:
+    guide = prompts.UI_GUIDES["dashboard"]
+
+    assert "## Component Signatures" in guide
+    assert len(guide) <= DASHBOARD_GUIDE_CEILING, over(len(guide), DASHBOARD_GUIDE_CEILING)
+    for surface in PROMPT_CEILINGS:
+        assert "Cohorts(cohorts: string[]" not in prompts.build_system_prompt(surface=surface)
+    assert "Cohorts(cohorts: string[]" not in prompts.build_engine_system_prompt(read_tools=True)

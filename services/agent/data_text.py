@@ -7,9 +7,13 @@ way, times as dates, and rows of every result the view drew.
 A report also carries the figures of a data tool's card (its read's rows; a
 book's price, totals and both sides) and of a ``render_ui`` view whose
 ``Table`` or ``Chart`` rows the model wrote out, labelled as typed or with the
-sites the view cites. A view that reads its figures with a Query, or a market
-component, has no figures in its program, so it adds nothing. A card's title
-says when it was read, and that it was read in the analyzer, as the card does.
+sites the view cites. Such a view that reads its figures with a Query, or a
+market component, has no figures in its program, so it adds nothing. A view
+rooted at ``Dashboard`` adds what its cards show
+(:mod:`services.agent.dashboard_text`), each under its Card's title, and names
+the parts, such as figures read from data, that only the view shows. A card's
+title says when it was read, and that it was read in the analyzer, as the card
+does.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from services.agent import openui_lang
+from services.agent import dashboard_text, openui_lang
 from services.agent.data_shapes import VIEW_KIND, table_spec
 from services.agent.data_table import (
     IST,
@@ -32,10 +36,13 @@ from services.agent.data_table import (
     time_labels,
     time_value,
 )
+from services.agent.openui_library import DASHBOARD
+from services.agent.openui_names import resolved
 from services.agent.viz_sink import SNAPSHOT_KIND
 from utils.logging import get_logger
 
 __all__ = [
+    "ONLY_IN_VIEW",
     "TEXT_ROWS",
     "TYPED_BY_ASSISTANT",
     "as_markdown",
@@ -100,10 +107,11 @@ def _one(table: Mapping[str, Any], limit: int, heading: str = "") -> _TextTable:
         for position, column in enumerate(columns)
     ]
     dropped = table.get("dropped")
+    foot = [[str(cell) for cell in row] for row in table.get("foot") or ()]
     return _TextTable(
         heading=heading,
         headers=[str(column.get("label") or column.get("key")) for column in columns],
-        rows=[list(cells) for cells in zip(*texts, strict=True)],
+        rows=[*(list(cells) for cells in zip(*texts, strict=True)), *foot],
         left=len(rows) - len(shown) + (dropped if isinstance(dropped, int) else 0),
     )
 
@@ -116,6 +124,10 @@ def _text_tables(spec: Mapping[str, Any]) -> list[_TextTable]:
         each = max(_ROWS_EACH, TEXT_ROWS // len(parts))
         return [_one(part, each, str(part.get("name") or "")) for part in parts]
     return [_one(table, TEXT_ROWS)]
+
+
+def _more_rows(left: int) -> str:
+    return f"and {left} more row" + ("" if left == 1 else "s")
 
 
 def _closing(spec: Mapping[str, Any]) -> list[str]:
@@ -160,7 +172,7 @@ def as_text(spec: Mapping[str, Any], title: str = "") -> str:
             lines.append(" | ".join(table.headers))
         lines.extend(" | ".join(row) for row in table.rows)
         if table.left:
-            lines.append(f"and {table.left} more rows")
+            lines.append(_more_rows(table.left))
     lines.extend(_closing(spec))
     return "\n".join(lines)
 
@@ -190,7 +202,7 @@ def _markdown(
             "| " + " | ".join(_markdown_cell(cell) for cell in row) + " |" for row in table.rows
         )
         if table.left:
-            lines.extend(["", f"and {table.left} more rows"])
+            lines.extend(["", _more_rows(table.left)])
     for line in closing:
         lines.extend(["", line])
     return "\n".join(lines)
@@ -297,32 +309,68 @@ def _book(depth: Any, title: str) -> str:
     )
 
 
+#: What names, at the end of a report, the parts of a dashboard only its view shows.
+ONLY_IN_VIEW = "Only in the view in OpenAlgo"
+#: The most parts :data:`ONLY_IN_VIEW` names.
+_NAMED_PARTS = 8
+
+
 def _typed_view(markup: str, pages: Sequence[Any]) -> str:
-    """The Tables and Charts a view's program writes its rows out for, as Markdown; else empty."""
+    """The figures a view's program writes out, as Markdown tables; else empty.
+
+    Where they came from stands first: a channel cuts a long report at its end.
+    """
     program = openui_lang.parse(markup)
     if program.entry is None or any(code == "too-deep" for code, _ in program.errors):
         return ""
+    root = resolved(program, program.statements[program.entry].value)
+    if isinstance(root, openui_lang.Call) and root.name == DASHBOARD:
+        dashboard = dashboard_text.read_dashboard(program)
+        return _written_view("", dashboard.tables, pages, _only_in_view(dashboard.only_in_view))
     view = _Typed(program)
-    for call in view.shown_calls():
-        if call.name == "Title" and not view.title and call.args:
-            view.title = view.text(call.args[0])
-        elif call.name == "Table":
-            view.add_table(call)
-        elif call.name == "Chart":
-            view.add_chart(call)
-    if not view.tables:
-        return ""
-    each = max(_ROWS_EACH, TEXT_ROWS // len(view.tables))
-    return _markdown(view.title, [_one(table, each) for table in view.tables], [_provenance(pages)])
+    view.read_view()
+    return _written_view(view.title, view.tables, pages)
+
+
+def _written_view(
+    title: str,
+    found: Sequence[Mapping[str, Any]],
+    pages: Sequence[Any],
+    closing: Sequence[str] = (),
+) -> str:
+    if not found:
+        return "\n".join(closing)
+    each = max(_ROWS_EACH, TEXT_ROWS // len(found))
+    tables = [_one(table, each, str(table.get("heading") or "")) for table in found]
+    return f"{_provenance(pages)}\n\n{_markdown(title, tables, closing)}"
+
+
+def _only_in_view(names: Sequence[str]) -> list[str]:
+    """The line that names what a report leaves to the view, if there is anything."""
+    if not names:
+        return []
+    listed = ", ".join(_markdown_cell(name) for name in names[:_NAMED_PARTS])
+    more = len(names) - _NAMED_PARTS
+    return [f"{ONLY_IN_VIEW}: {listed}" + (f" and {more} more." if more > 0 else ".")]
 
 
 @dataclass
 class _Typed:
-    """The figures a view's program writes out, read the way the browser draws them."""
+    """The figures a view rooted at Col writes out, read the way the browser draws them."""
 
     program: openui_lang.Program
     title: str = ""
     tables: list[dict[str, Any]] = field(default_factory=list)
+
+    def read_view(self) -> None:
+        """The Tables and Charts of a view rooted at Col."""
+        for call in self.shown_calls():
+            if call.name == "Title" and not self.title and call.args:
+                self.title = self.text(call.args[0])
+            elif call.name == "Table":
+                self.add_table(call)
+            elif call.name == "Chart":
+                self.add_chart(call)
 
     def literal(self, node: openui_lang.Node) -> Any:
         """``node``'s value when the model wrote it out, through named values; else NotConstant.
@@ -485,8 +533,8 @@ def _provenance(pages: Sequence[Any]) -> str:
     sites = list(dict.fromkeys(_site(page) for page in pages if isinstance(page, str)))
     sites = [site for site in sites if site]
     if not sites:
-        return f"{TYPED_BY_ASSISTANT}."
-    return f"From the web ({', '.join(sites)})."
+        return f"{TYPED_BY_ASSISTANT}:"
+    return f"From the web ({', '.join(sites)}):"
 
 
 def _site(url: str) -> str:

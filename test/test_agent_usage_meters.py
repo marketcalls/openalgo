@@ -351,6 +351,45 @@ class TestTheStampOnEachTurn:
         followed.frames.close()  # type: ignore[attr-defined]
         assert wait_until(lambda: sources_booked() == ["chat_app"])
 
+    @pytest.mark.parametrize(
+        ("kind", "external_id", "chat_id"),
+        [("slack", "U0TRADER", "D0TRADER"), ("discord", "111111111111111111", "222")],
+    )
+    def test_a_message_sent_from_slack_or_discord_is_the_chat_apps(
+        self, turns, monkeypatch, kind, external_id, chat_id
+    ):
+        from database.agent_db import ChannelAccount
+        from services.agent import channels, chat_bridge
+
+        app = agent_app()
+        monkeypatch.setattr(
+            chat_bridge,
+            "_connection",
+            chat_bridge._Connection(
+                app, agent_routes.start_channel_turn, agent_routes.start_channel_resume
+            ),
+        )
+        account = ChannelAccount(kind, external_id, chat_id, "@trader")
+        paired = channels.pair(account, channels.new_code(USER, kind).text)
+        assert paired.user_id == USER
+        said: list[str] = []
+        messenger = type(
+            "Said",
+            (),
+            {
+                "say": lambda _self, text: said.append(text),
+                "working": lambda _self: None,
+                "ask": lambda _self, *_a, **_k: None,
+                "show": lambda _self, _media: True,
+            },
+        )()
+
+        with app.app_context():
+            chat_bridge.answer(account, "Is NIFTY up?", messenger)
+
+        assert said == ["NIFTY is up."]
+        assert wait_until(lambda: sources_booked() == ["chat_app"])
+
     def test_an_approved_call_resumes_under_the_source_that_started_the_run(
         self, turns, monkeypatch
     ):

@@ -20,11 +20,11 @@ def _ok(ts):
 
 
 @pytest.fixture
-def fyers(monkeypatch):
+def fyers(monkeypatch, module_sleep):
     """Return (run, calls, sleeps): run(replies, start, end) fetches 5m history."""
     calls, sleeps = [], []
     monkeypatch.setattr(fyers_data, "get_br_symbol", lambda symbol, exchange: "NSE:SBIN-EQ")
-    monkeypatch.setattr(fyers_data.time, "sleep", sleeps.append)
+    module_sleep(fyers_data, sleeps.append)
 
     def run(replies, start="2026-11-07", end="2026-11-08"):
         queue = list(replies)

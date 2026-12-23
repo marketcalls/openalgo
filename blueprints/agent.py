@@ -85,6 +85,8 @@ from services.agent import (
     bots,
     builder,
     catalog,
+    chat_app_service,
+    chat_app_store,
     chat_bridge,
     chatgpt_models,
     chatgpt_oauth,
@@ -4817,7 +4819,7 @@ def routine_channels():
     """The channels set up now, which a routine's "Also send to" may choose."""
     if not _current_user():
         return _error("Not authenticated", 401)
-    return _ok({"data": report_delivery.channels_set_up()})
+    return _ok({"data": report_delivery.channels_set_up(_current_user())})
 
 
 @agent_bp.route("/api/bots/<bot_ref>/routines", methods=["POST"])
@@ -4838,7 +4840,7 @@ def create_bot_routine(bot_ref: str):
     if error:
         return error
     try:
-        values = routines.checked(_routine_body(), creating=True)
+        values = routines.checked(_routine_body(), creating=True, user_id=username)
         routines.check_report_chat(values.get("options") or {}, username, bot_id, {})
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
@@ -4870,7 +4872,7 @@ def change_routine(routine_id: int):
     if stored is None:
         return _error(agent_db.ROUTINE_NOT_FOUND, 404)
     try:
-        values = routines.checked(_routine_body(), creating=False, stored=stored)
+        values = routines.checked(_routine_body(), creating=False, stored=stored, user_id=username)
         routines.check_report_chat(
             values.get("options") or {},
             username,
@@ -5081,11 +5083,14 @@ def _change_send_to(
         )
     try:
         chosen = report_delivery.checked(
-            body.get("send_to"), agent_db.send_to_stored(model, row_id, username)
+            body.get("send_to"), agent_db.send_to_stored(model, row_id, username), username
         )
+        places = report_delivery.places_for(chosen, username)
     except report_delivery.SendToRefused as refusal:
         return _error(str(refusal), 400, {"kind": "input"})
-    done, message = agent_db.change_send_to(model, row_id, conversation_id, username, chosen)
+    done, message = agent_db.change_send_to(
+        model, row_id, conversation_id, username, chosen, places
+    )
     if not done:
         missing = message in (agent_db.CHECK_BACK_NOT_FOUND, agent_db.WATCH_NOT_FOUND)
         return _error(message or "Could not change it", 404 if missing else 500)
@@ -5376,6 +5381,15 @@ def _telegram_bot() -> dict[str, Any]:
     }
 
 
+def _chat_app_bot(kind: str) -> dict[str, Any]:
+    """Whether a Slack or Discord connection is on, and its bot's name, for pairing."""
+    who = chat_app_store.identity(kind) if kind in chat_app_store.KINDS else None
+    return {
+        "running": who is not None and chat_app_service.active(kind),
+        "bot_username": who.bot_name if who else None,
+    }
+
+
 def _whatsapp_config() -> dict[str, Any]:
     from database.whatsapp_db import get_bot_config
 
@@ -5409,6 +5423,8 @@ def channels_list():
                 "channels": paired,
                 "telegram": _telegram_bot(),
                 "whatsapp": _whatsapp_device(username, _whatsapp_config()),
+                "slack": chat_app_service.status(chat_app_store.SLACK),
+                "discord": chat_app_service.status(chat_app_store.DISCORD),
             }
         }
     )
@@ -5457,10 +5473,12 @@ def channel_code(kind: str):
         return _error("Not authenticated", 401)
     if kind not in agent_db.CHANNEL_KINDS:
         return _error("Unknown chat app", 404)
-    bot = _telegram_bot()
+    bot = _telegram_bot() if kind == "telegram" else _chat_app_bot(kind)
     if not bot["running"]:
         return _error(
-            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it.",
+            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it."
+            if kind == "telegram"
+            else f"Connect {chat_bridge.APP_NAMES[kind]} above first: the code is sent to its bot.",
             409,
             {"kind": "config"},
         )
@@ -6781,6 +6799,7 @@ def _send_answer(
             also.send_to,
             inbox.subject_of(unattended.opening),
             answer,
+            places=also.places,
         )
     except Exception:
         logger.exception("Could not send check-back %s's answer on", also.check_back_id)
@@ -7302,6 +7321,12 @@ def _chat_preconditions(*, api_model: bool = True):
 
 def _preconditions_for(username: str, *, api_model: bool = True):
     """``(api_key, error_response)`` for a turn of ``username``'s, with or without a request."""
+    if not agent_db.saved_keys_hidden():
+        return None, _error(
+            "OpenAlgo could not read its saved keys yet, so chats wait until it can. "
+            "Try again in a moment.",
+            503,
+        )
     if api_model and not agent_db.is_configured():
         return None, _not_configured()
     api_key = _openalgo_api_key(username)

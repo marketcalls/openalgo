@@ -33,6 +33,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     confine,
+    finished_lines,
     isolate,
     its_default_row,
     let_in,
@@ -720,31 +721,19 @@ def frames_of(response) -> list[dict[str, Any]]:
 
 
 def rpc(home: Path) -> list[dict[str, Any]]:
-    path = home / ".oa-fake" / f"{CLI}-rpc.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-rpc.jsonl")
 
 
 def offered_lists(home: Path) -> list[list[str]]:
-    path = home / ".oa-fake" / f"{CLI}-commands.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-commands.jsonl")
 
 
 def answers(home: Path) -> list[dict[str, Any]]:
-    path = home / ".oa-fake" / f"{CLI}-answers.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-answers.jsonl")
 
 
 def loaded(home: Path) -> list[dict[str, Any]]:
-    path = home / ".oa-fake" / f"{CLI}-loaded.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-loaded.jsonl")
 
 
 def test_the_listing_offers_a_google_sign_in_from_agent_settings(client, engines):

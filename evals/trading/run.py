@@ -179,7 +179,7 @@ def run(args: argparse.Namespace, root: Path | None = None) -> dict[str, Any]:
                     "views": [
                         {
                             key: view.get(key)
-                            for key in ("view", "shape", "asked", "reason", "pages")
+                            for key in ("view", "shape", "asked", "reason", "pages", "root")
                         }
                         for view in turn.views
                     ],

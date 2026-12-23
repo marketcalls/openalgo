@@ -10,7 +10,8 @@ import sys
 import threading
 from pathlib import Path
 
-from agent_engines_harness import FIXTURES
+import pytest
+from agent_engines_harness import FIXTURES, finished_lines
 
 WRITERS = 6
 LINES = 150
@@ -84,3 +85,18 @@ def test_the_claude_fake_fetches_an_https_page_over_tls_inside_the_tunnel() -> N
     assert seen["connect"].startswith(b"CONNECT example.invalid:443 ")
     # 0x16 opens a TLS handshake record; a plaintext request would start "GET ".
     assert seen["tunnel"][:1] == b"\x16"
+
+
+def test_a_line_still_being_written_waits_and_a_finished_broken_one_raises(tmp_path: Path) -> None:
+    log = tmp_path / "turns.jsonl"
+    assert finished_lines(log) == []
+    whole = json.dumps({"n": 1, "text": "\u20ac" * 3000}, ensure_ascii=False).encode() + b"\n"
+    log.write_bytes(whole[:4093])
+    assert finished_lines(log) == []
+    log.write_bytes(whole + b'{"n": 2, "text": "\xe2\x82')
+    assert finished_lines(log) == [{"n": 1, "text": "\u20ac" * 3000}]
+    log.write_bytes(whole + b'{"n": 2}\n')
+    assert [line["n"] for line in finished_lines(log)] == [1, 2]
+    log.write_bytes(whole + b'{"n": 3\n')
+    with pytest.raises(json.JSONDecodeError):
+        finished_lines(log)

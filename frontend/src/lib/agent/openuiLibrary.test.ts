@@ -11,18 +11,28 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { dashboardComponents } from '@openuidev/dashboard-library'
 import { library as intelligentLibrary } from '@openuidev/intelligent-ui-library'
-import { generateSystemPrompt } from '@openuidev/react-lang'
+import { generateSystemPrompt, type Library } from '@openuidev/react-lang'
 import { describe, expect, it } from 'vitest'
 import { AgentChart } from '@/components/agent/viz/AgentChart'
+import { dashboardViewLibrary } from '@/components/agent/viz/dashboardView'
 import { agentViewLibrary } from '@/components/agent/viz/viewComponents'
+import { componentParameters, type ParameterHolds } from './componentParameters'
 import {
   AGENT_UI_COMPONENTS_PATH,
+  AGENT_UI_CORE_PATH,
+  AGENT_UI_DASHBOARD_PATH,
   AGENT_UI_PROMPT_PATH,
   buildAgentUiPrompt,
+  buildDashboardUiPrompt,
+  buildViewCore,
   foldToAscii,
+  generationDashboardLibrary,
   generationLibrary,
   renderAgentUiComponentsFile,
+  renderAgentUiCoreFile,
+  renderAgentUiDashboardFile,
   renderAgentUiPromptFile,
 } from './openuiLibrary'
 import {
@@ -53,6 +63,108 @@ describe('the committed files', () => {
   it('are what the library and the view reads generate now', () => {
     expect(repoFile(AGENT_UI_PROMPT_PATH)).toBe(renderAgentUiPromptFile(registry))
     expect(repoFile(AGENT_UI_COMPONENTS_PATH)).toBe(renderAgentUiComponentsFile())
+    expect(repoFile(AGENT_UI_DASHBOARD_PATH)).toBe(renderAgentUiDashboardFile(registry))
+    expect(repoFile(AGENT_UI_CORE_PATH)).toBe(renderAgentUiCoreFile())
+  })
+})
+
+/** Every parameter of a library that holds this, as `Component.parameter`. */
+function holding(holds: ParameterHolds, library: Library): string[] {
+  return Object.entries(componentParameters(library)).flatMap(([component, parameters]) =>
+    parameters
+      .filter((parameter) => parameter.holds === holds)
+      .map(({ name }) => `${component}.${name}`)
+  )
+}
+
+describe('what a number written into a parameter is', () => {
+  it('is a size, so no figure, in these dashboard parameters alone', () => {
+    expect(holding('size', dashboardViewLibrary).sort()).toEqual([
+      'GeoMap.limit',
+      'Leaderboard.limit',
+      'Row.height',
+      'SmallMultiples.columns',
+      'Table.pageSize',
+    ])
+  })
+
+  it('is a size in these other parameters alone, the outlines of drawn shapes aside', () => {
+    const outlines = /^\w+\.(opacity|strokeWidth)$/
+    const sizes = holding('size', agentViewLibrary).filter((name) => !outlines.test(name))
+    expect(sizes.sort()).toEqual([
+      'Box.flex',
+      'Box.gap',
+      'Box.height',
+      'Box.padding',
+      'Box.radius',
+      'Box.width',
+      'Card.gap',
+      'Card.padding',
+      'Carousel.gap',
+      'Carousel.itemWidth',
+      'Chart.height',
+      'Circle.cx',
+      'Circle.cy',
+      'Circle.r',
+      'Col.gap',
+      'Ellipse.cx',
+      'Ellipse.cy',
+      'Ellipse.rx',
+      'Ellipse.ry',
+      'Grid.columns',
+      'Grid.gap',
+      'Grid.minChildWidth',
+      'Line.x1',
+      'Line.x2',
+      'Line.y1',
+      'Line.y2',
+      'Path.d',
+      'Pressable.padding',
+      'Pressable.radius',
+      'Rect.rx',
+      'Rect.width',
+      'Rect.x',
+      'Rect.y',
+      'Row.gap',
+      'Slider.max',
+      'Slider.min',
+      'Slider.step',
+      'Svg.height',
+      'Svg.viewBox',
+      'Svg.width',
+      'SvgText.size',
+      'SvgText.x',
+      'SvgText.y',
+      'Text.maxLines',
+      'TextArea.rows',
+      'Timer.seconds',
+    ])
+  })
+
+  it('counts from three digits on in these parameters alone', () => {
+    expect(holding('level', dashboardViewLibrary)).toEqual(['Heatmap.midpoint'])
+    expect(holding('level', agentViewLibrary).sort()).toEqual([
+      'Input.value',
+      'Rect.height',
+      'Slider.value',
+    ])
+  })
+
+  it('is a figure wherever a dashboard part draws a value', () => {
+    expect(holding('figure', dashboardViewLibrary)).toEqual(
+      expect.arrayContaining([
+        'Column.values',
+        'Goal.target',
+        'KeyValue.value',
+        'Kpi.previous',
+        'Kpi.value',
+        'Leaderboard.values',
+        'Reference.value',
+        'Series.values',
+        'Stat.value',
+        'Waterfall.values',
+      ])
+    )
   })
 })
 
@@ -118,11 +230,17 @@ describe('the guide', () => {
       if (!line.includes('WebSources(')) expect(line).not.toMatch(FORBIDDEN_GUIDE_TEXT)
     }
     expect(guide).not.toContain('## Mutation')
-    expect(guide).not.toContain('### Default values')
   })
 
-  it('says Query defaults are always empty and numbers are never typed', () => {
-    expect(guide).toContain('Query defaults are always empty')
+  it("gives each read a default of its result's shape, empty lists and no figures, and never types a number", () => {
+    const section = guide.split('### Default values for Query results')[1]?.split('\n#')[0] ?? ''
+    const listed = section.split('\n').filter((line) => line.startsWith('- '))
+    expect(listed).toContain('- positions: {positions: []}')
+    expect(listed).toContain('- history: {candles: []}')
+    expect(listed).toContain('- funds: {}')
+    for (const line of listed)
+      expect(line.split(': ').slice(1).join(': ')).not.toMatch(/:\s*(-?\d|"|')/)
+    expect(guide).not.toContain('Query defaults are always empty')
     expect(guide).toContain('Never type a price')
   })
 
@@ -189,5 +307,73 @@ describe('the guide', () => {
     expect(generateSystemPrompt({ library: generationLibrary().toSpec() })).not.toMatch(
       /\bundefined\(/
     )
+  })
+})
+
+describe('the dashboard library', () => {
+  it('is the same in the browser as the one its guide is generated from', () => {
+    expect(dashboardViewLibrary.toSpec()).toEqual(generationDashboardLibrary().toSpec())
+  })
+
+  it('is every dashboard component, drawn as the library ships it, with WebSources, rooted at Dashboard', () => {
+    const names = Object.keys(dashboardViewLibrary.components)
+    expect(dashboardComponents).toHaveLength(45)
+    expect(names).toEqual([...dashboardComponents.map((component) => component.name), WEB_SOURCES])
+    expect(dashboardViewLibrary.root).toBe('Dashboard')
+    for (const component of dashboardComponents) {
+      expect(dashboardViewLibrary.components[component.name].component).toBe(component.component)
+    }
+    expect(Object.keys(dashboardViewLibrary.actions ?? {})).toEqual([])
+  })
+
+  it("takes WebSources among the Dashboard's own children", () => {
+    const schema = JSON.stringify(dashboardViewLibrary.toJSONSchema().$defs?.Dashboard)
+    expect(schema).toContain('WebSources')
+  })
+})
+
+describe('the dashboard guide', () => {
+  const guide = buildDashboardUiPrompt(registry)
+
+  it("names every component and every read, with the library's chooser notes", () => {
+    for (const name of Object.keys(dashboardViewLibrary.components)) expect(guide).toContain(name)
+    for (const view of registry.views.filter((entry) => entry.served !== 'component')) {
+      expect(guide).toContain(view.name)
+    }
+    expect(guide).toContain('Pick the group by the question, then the chart')
+    expect(guide).toContain('Many series of one measure -> SmallMultiples')
+    expect(guide).toContain('- positions: {positions: []}')
+  })
+
+  it('teaches nothing a view refuses, and is plain ASCII', () => {
+    expect(forbiddenGuideLines(guide)).toEqual([])
+    expect(guide).not.toMatch(/[^\t\n\r -~]/)
+    expect(guide).toContain('Never type a price')
+    expect(guide).toContain('Numbers typed by the assistant')
+  })
+})
+
+describe('the view core every prompt carries', () => {
+  const core = buildViewCore()
+
+  it('names both roots, the dashboard parts a first view needs, and the chooser rules, under its cap', () => {
+    expect(core.length).toBeGreaterThan(2000)
+    expect(core.length).toBeLessThanOrEqual(3500)
+    for (const text of [
+      'root = Dashboard(',
+      'root = Col(',
+      'Donut(labels, values',
+      'Leaderboard(labels, values',
+      'TimeSeries(labels, series',
+      'SmallMultiples',
+      'WebSources(pages)',
+      'Numbers typed by the assistant',
+      'topic dashboard',
+      'topic openui',
+    ]) {
+      expect(core).toContain(text)
+    }
+    expect(forbiddenGuideLines(core)).toEqual([])
+    expect(core).not.toMatch(/[^\t\n\r -~]/)
   })
 })

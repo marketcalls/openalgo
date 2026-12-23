@@ -111,7 +111,7 @@ def place(switch: Switch, bot_id: int | None = None, conversation_id: object = N
         ),
         Switch.CHAT_APP_TRADING: Place(
             "Placing orders from this chat app",
-            "Trade from Telegram, or Trade from WhatsApp",
+            "Trade from Telegram, Trade from WhatsApp, Trade from Slack, or Trade from Discord",
             "Agent settings, Chat apps",
             "/agent/config/chat-apps",
         ),

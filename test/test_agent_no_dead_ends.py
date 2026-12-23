@@ -1117,6 +1117,7 @@ class TestTheToolFactoryKeepsTheTurn:
             skill_toolkits=frozenset({"market"}),
             skills_off=(("flow-builder", "Flow"),),
             commands=CommandGrant(level="ask", folder="/work", bot_id=7, bot_name="Desk"),
+            approval_level="full",
         )
         carried = [field.name for field in fields(ToolContext) if field.name != "session_state"]
         unset = ToolContext(api_key="unset")

@@ -28,6 +28,7 @@ from agent_engines_harness import (
     agent_app,
     bound_marker_walk,
     confine,
+    finished_lines,
     isolate,
     its_default_row,
     scratch_agent_db,
@@ -170,10 +171,7 @@ def engine_prompt(home: Any, kind: str) -> tuple[str, str]:
 
 
 def rpc(home: Any) -> list[dict[str, Any]]:
-    path = home / ".oa-fake" / "codex-rpc.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / "codex-rpc.jsonl")
 
 
 def resumed(home: Any, kind: str) -> bool:

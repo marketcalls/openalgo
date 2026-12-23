@@ -41,8 +41,6 @@ test/test_agent_fresh_start.py                       # unreviewed
 test/test_agent_live_status.py                       # unreviewed
 test/test_agent_near_month.py                        # unreviewed
 test/test_agent_needs_you_pings.py                   # unreviewed
-test/test_agent_no_dead_ends.py                      # unreviewed
-test/test_agent_openui_lang.py                       # unreviewed
 test/test_agent_save_cards.py                        # unreviewed
 test/test_agent_steering.py                          # unreviewed
 test/test_agent_trading_panel.py                     # unreviewed

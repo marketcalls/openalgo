@@ -235,12 +235,11 @@ def get_conversation_level(conversation_id: int) -> ResponseReturnValue:
     except (SQLAlchemyError, agent_commands_db.BotNotFound):
         logger.exception("Could not read the command level of chat %s", conversation_id)
         return _error("Could not read the chat's command level", 500)
-    own = found.approval if found.approval is not None else found.level
     chat = approval_levels.resolve(bot.approval, bot.level, found.approval, found.level)
     return _ok(
         {
             "conversation_id": conversation_id,
-            "level": own,
+            "level": approval_levels.shown_level(found.approval, found.level),
             "label": chat.label,
             "command_level": found.level,
             "bot_on": bot.on,

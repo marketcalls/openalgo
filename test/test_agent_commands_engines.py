@@ -23,6 +23,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     confine,
+    finished_lines,
     isolate,
     its_default_row,
     scratch_agent_db,
@@ -151,8 +152,7 @@ def after(args: list[str], flag: str) -> str | None:
 
 
 def codex_sent_all(iso: Any, method: str) -> list[dict]:
-    path = iso.home / ".oa-fake" / "codex-rpc.jsonl"
-    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    lines = finished_lines(iso.home / ".oa-fake" / "codex-rpc.jsonl")
     return [line["params"] for line in lines if line.get("method") == method]
 
 
@@ -163,8 +163,7 @@ def codex_sent(iso: Any, method: str) -> dict:
 
 def claude_turn(iso: Any) -> dict:
     """The last turn the fake ``claude`` dumped: its settings and proxy variables."""
-    path = iso.home / ".oa-fake" / "claude-turns.jsonl"
-    return json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+    return finished_lines(iso.home / ".oa-fake" / "claude-turns.jsonl")[-1]
 
 
 def codex_argv(iso: Any) -> list[str]:

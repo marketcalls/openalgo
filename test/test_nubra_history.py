@@ -151,7 +151,7 @@ def history_response(symbol, ts, with_oi):
 
 
 @pytest.fixture
-def history(monkeypatch, nse_calendar):
+def history(monkeypatch, module_sleep, nse_calendar):
     sent = []
 
     def fake_response(endpoint, auth, method="GET", payload=""):
@@ -163,7 +163,7 @@ def history(monkeypatch, nse_calendar):
 
     monkeypatch.setattr(nubra_data, "get_api_response", fake_response)
     monkeypatch.setattr(nubra_data, "get_br_symbol", lambda symbol, exchange: "NIFTY26DECFUT")
-    monkeypatch.setattr(nubra_data.time, "sleep", lambda s: None)
+    module_sleep(nubra_data, lambda s: None)
     return nubra_data.BrokerData("token"), sent
 
 

@@ -162,7 +162,8 @@ export const WEB_GROUP: ComponentGroup = {
   ],
 }
 
-function webSources(render: ViewRenderers) {
+/** The `WebSources` component, drawn by `render.WebSources`, for either library. */
+export function webSourcesComponent(render: ViewRenderers) {
   return defineComponent({
     name: WEB_SOURCES,
     props: z.object({
@@ -256,7 +257,7 @@ export function buildAgentLibrary(render: ViewRenderers): Library {
       }),
       ...marketComponents(render),
       sparkline(render),
-      webSources(render),
+      webSourcesComponent(render),
     ],
     componentGroups: [...(trimmed.componentGroups ?? []), MARKET_GROUP, TREND_GROUP, WEB_GROUP],
     functions: Object.values(trimmed.functions ?? {}).map((fn) =>
@@ -314,7 +315,7 @@ export function viewToolSpecs(registry: ViewRegistry): ToolSpec[] {
 /** The rules a view is written by, added to the Intelligent UI library's own. */
 export const AGENT_UI_RULES: readonly string[] = [
   'A figure a Query can read is bound with Query, never copied into the view, and prices come from a market component. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working. Never type a price, a candle or anything worked out from them (change, % change, 52-week high or low, VWAP), traded volume, open interest, a Greek, or an account figure (your P&L, funds, holdings, positions): read it with a Query or draw it with a market component.',
-  'Query defaults are always empty: {} or [] or null. The card shows defaults as if they were read, so a default holding data is a typed number in disguise and is refused.',
+  "A Query's default has its result's shape with empty lists and no figures, as Default values for Query results lists it: {positions: []} for positions. The card shows defaults as if they were read, so a default holding a number or text is a typed figure in disguise and is refused.",
   'No URLs, links or images anywhere but the page addresses in WebSources. Title a card with literal figures for what it is, e.g. "Example allocation".',
 ]
 
@@ -361,13 +362,13 @@ chart = Candlestick("NIFTY", "NSE_INDEX", "D", $period, $kind)`,
   `A trend table: one history read per row, each line against its reference:
 
 root = Col([Title("Banks today", "lg"), table])
-a = Query("history", {symbol: "HDFCBANK", exchange: "NSE", interval: "5m", sessions: 1}, {})
-b = Query("history", {symbol: "ICICIBANK", exchange: "NSE", interval: "5m", sessions: 1}, {})
+a = Query("history", {symbol: "HDFCBANK", exchange: "NSE", interval: "5m", sessions: 1}, {candles: []})
+b = Query("history", {symbol: "ICICIBANK", exchange: "NSE", interval: "5m", sessions: 1}, {candles: []})
 table = Table(["Symbol", "Today"], [["HDFCBANK", Sparkline(a.candles.close, a.reference_close)], ["ICICIBANK", Sparkline(b.candles.close, b.reference_close)]])`,
   `Open positions with a total and a table:
 
 root = Col([title, total, Card([table])])
-pos = Query("positions", {}, {}, 30)
+pos = Query("positions", {}, {positions: []}, 30)
 title = Title("Open positions", "lg")
 total = Card([Caption("Total P&L"), Title(@Format(@Sum(pos.positions.pnl), "number", 2), "2xl", @Sum(pos.positions.pnl) < 0 ? "danger" : "success")], "soft")
 table = Table(["Symbol", "Qty", "P&L"], @Each(pos.positions, "p", [p.symbol, p.quantity, p.pnl]))`,
@@ -378,14 +379,14 @@ $part = "live"
 title = Title("NIFTY straddle", "lg")
 pick = SegmentedControl($part, [{value: "live", label: "Live"}, {value: "chain", label: "Chain"}])
 body = $part == "live" ? LiveCombo("NIFTY", "straddle") : chainTable
-chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expiry_date: "30-DEC-26", strike_count: 5}, {})
+chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expiry_date: "30-DEC-26", strike_count: 5}, {chain: []})
 chainTable = Table(["Strike", "Call OI", "Put OI"], @Each(chain.chain, "r", [r.strike, r.ce.oi, r.pe.oi]))
-call = Query("symbol_search", {query: "NIFTY30DEC2624000CE", exchange: "NFO"}, {})
+call = Query("symbol_search", {query: "NIFTY30DEC2624000CE", exchange: "NFO"}, {matches: []})
 buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", call.matches[0].lotsize), "outline")`,
   `A connector tool set to Allow, charted and listed from the same read:
 
 root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), chart, table])
-g = Query("mcp:screener/top_gainers", {}, {})
+g = Query("mcp:screener/top_gainers", {}, {rows: []})
 chart = Chart("bar", g.rows, "symbol", ["change"])
 table = Table(["Symbol", "Change %"], @Each(g.rows, "r", [r.symbol, r.change]))`,
   `Shareholding from a page you opened this turn, as a donut cited at the address you opened:
@@ -415,7 +416,7 @@ const PICKER_SECTION = `## Pickers
 
 1. Declare a $variable with a default: \`$tf = "15m"\`
 2. Bind it to an input: \`SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}])\` or \`Select($tf, ["5m", "15m", "1h"], "Candle size")\`
-3. Pass it to a Query or a market component: \`Query("history", {symbol: "INFY", exchange: "NSE", interval: $tf}, {})\` or \`Candlestick("INFY", "NSE", $tf)\`
+3. Pass it to a Query or a market component: \`Query("history", {symbol: "INFY", exchange: "NSE", interval: $tf}, {candles: []})\` or \`Candlestick("INFY", "NSE", $tf)\`
 
 If a picker is shown, every Query and component it is about reads its $variable, and the view reloads with no new answer from you.`
 
@@ -423,9 +424,9 @@ If a picker is shown, every Query and component it is about reads its $variable,
 const DATA_SECTION = `## Data in a view
 
 1. Read with Query on the tools below, or draw with a market component. Never type their numbers into the view.
-2. Query defaults are always empty ({} or [] or null), and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
+2. A Query's default has its result's shape with empty lists and no figures, as Default values for Query results lists it, and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
 3. Derive figures with the @functions (@Sum, @Format, @Each, @Filter, @Top, @Change) on Query results, and chart rows with Chart(type, q.rows, "x", ["y"]). A price over time is a Candlestick, never a Chart.
-4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {}). Its fields are the ones it returned to you.
+4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {rows: []}), its default shaped like what it returned to you, whose fields it reads.
 5. A figure a read here can bring is bound with Query, never copied. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working, such as a company's shareholding or other fundamentals from the web: cite that page in WebSources at the address you opened and the card names it, else it says "Numbers typed by the assistant". Numbers stay raw (5.25, not "5.25%"): show them with @Format, or a Chart's format.`
 
 /** Sections of OpenUI's generated guide a view does not use, by heading. */
@@ -459,13 +460,42 @@ function sections(text: string): string[] {
   return out
 }
 
-function withoutDefaults(section: string): string {
-  const lines = section.split('\n')
+/**
+ * A read's default: its result's shape with every list empty and every figure
+ * left out, so a pluck such as `pos.positions.pnl` reads `[]` before the first
+ * answer and the card never shows a number nobody read.
+ */
+function emptyShape(schema: unknown): string | null {
+  if (!schema || typeof schema !== 'object') return null
+  const node = schema as { type?: unknown; properties?: Record<string, unknown> }
+  if (node.type === 'array') return '[]'
+  if (node.type !== 'object' || !node.properties) return null
+  const entries = Object.entries(node.properties).flatMap(([key, value]) => {
+    const inner = emptyShape(value)
+    return inner === null ? [] : [`${key}: ${inner}`]
+  })
+  return entries.length > 0 ? `{${entries.join(', ')}}` : null
+}
+
+/** The guide's own list of each read's default, in place of OpenUI's, which writes 0 and "". */
+export function queryDefaultsSection(registry: ViewRegistry): string {
+  return [
+    '### Default values for Query results',
+    '',
+    "Pass each read's default as the third argument of its Query: the result's shape with empty lists and no figures. Never put a number or text in a default.",
+    ...viewToolSpecs(registry).map(
+      (tool) => `- ${tool.name}: ${emptyShape(tool.outputSchema) ?? '{}'}`
+    ),
+  ].join('\n')
+}
+
+function withOurDefaults(section: string, defaults: string): string {
   const out: string[] = []
   let skipping = false
-  for (const line of lines) {
+  for (const line of section.split('\n')) {
     if (line.startsWith('### Default values')) {
       skipping = true
+      out.push(defaults)
       continue
     }
     if (skipping && (line.startsWith('CRITICAL') || line.startsWith('## '))) skipping = false
@@ -483,7 +513,7 @@ const REWRITES: ReadonlyArray<[RegExp, string]> = [
   [/\{defaultField: 0, defaultData: \[\]\}/g, '{}'],
   [
     /- Third arg: default data \(rendered immediately before fetch resolves\)/,
-    '- Third arg: defaults, always empty: {} or [] or null',
+    "- Third arg: defaults, the result's shape with empty lists and no figures: see Default values for Query results",
   ],
   [
     /- Fourth arg \(optional\): refresh interval in seconds.*$/m,
@@ -527,13 +557,29 @@ export function buildAgentUiGuide(library: Library, registry: ViewRegistry): str
     toolExamples: [...VIEW_EXAMPLES],
     additionalRules: [...libraryRules(), ...AGENT_UI_RULES],
   })
+  return rewrittenGuide(generated, registry, [ACTION_SECTION, PICKER_SECTION, DATA_SECTION])
+}
+
+/**
+ * OpenUI's generated guide with the sections a view does not use taken out,
+ * `inPlaceOfActions` where its Action section was, and OpenAlgo's defaults.
+ */
+export function rewrittenGuide(
+  generated: string,
+  registry: ViewRegistry,
+  inPlaceOfActions: readonly string[]
+): string {
+  const defaults = queryDefaultsSection(registry)
+  const parts = sections(generated)
+  const dropped = parts.filter((section) => DROPPED_SECTIONS.test(section))
+  const anchor = dropped.find((section) => section.startsWith('## Action')) ?? dropped[0]
   const kept: string[] = []
-  for (const section of sections(generated)) {
+  for (const section of parts) {
     if (DROPPED_SECTIONS.test(section)) {
-      if (section.startsWith('## Action')) kept.push(ACTION_SECTION, PICKER_SECTION, DATA_SECTION)
+      if (section === anchor) kept.push(...inPlaceOfActions)
       continue
     }
-    kept.push(withoutDefaults(section).trimEnd())
+    kept.push(withOurDefaults(section, defaults).trimEnd())
   }
   let guide = kept.join('\n\n')
   for (const [pattern, replacement] of REWRITES) guide = guide.replace(pattern, replacement)

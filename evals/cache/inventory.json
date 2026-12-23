@@ -1502,6 +1502,17 @@
    "why": "The media links offered in each chat, for the chat to open again."
   },
   {
+   "id": "services/agent/openui_library.py:_components_doc",
+   "role": "cache",
+   "owner": "OpenUI views",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
    "id": "services/agent/order_watches.py:_remembered",
    "role": "state",
    "why": "The last order state seen per watched order, to tell a change."
@@ -1621,6 +1632,21 @@
    "why": "Claims on paused runs being resumed."
   },
   {
+   "id": "services/agent/chat_app_service.py:_disconnects",
+   "role": "state",
+   "why": "A mark for each chat app's latest Disconnect, one entry per app, so a Connect that began before it saves nothing."
+  },
+  {
+   "id": "services/agent/discord_chat.py:_shared_client",
+   "role": "registry",
+   "why": "One shared HTTP client."
+  },
+  {
+   "id": "services/agent/slack_chat.py:_shared_client",
+   "role": "registry",
+   "why": "One shared HTTP client."
+  },
+  {
    "id": "services/agent/telegram_chat.py:_shared_client",
    "role": "registry",
    "why": "One shared HTTP client."
@@ -1652,17 +1678,6 @@
    "invalidated_by": [],
    "crosses_processes": false,
    "why_no_invalidation": "Full results kept for paging a call that already ran."
-  },
-  {
-   "id": "services/agent/tools/openui.py:library",
-   "role": "cache",
-   "owner": "OpenUI views",
-   "holds": "derived",
-   "ttl_s": null,
-   "maxsize": 1,
-   "lock": "intrinsic",
-   "invalidated_by": [],
-   "crosses_processes": false
   },
   {
    "id": "services/agent/tools/price_reference.py:_previous_closes",

@@ -2039,6 +2039,7 @@ export interface CheckBack {
   created_at: string
   /** The channels its answer also goes to; empty when it stays in this chat. */
   send_to: ReportChannel[]
+  send_places?: SendPlaces
   /** How each channel took its answer: `delivered` or why it failed. */
   sent: Partial<Record<ReportChannel, string>> | null
 }
@@ -2066,6 +2067,7 @@ export interface Watch {
   created_at: string
   /** The channels its answer also goes to; empty when it stays in this chat. */
   send_to: ReportChannel[]
+  send_places?: SendPlaces
 }
 
 /**
@@ -2196,7 +2198,7 @@ export async function dismissInboxItem(id: number): Promise<void> {
 
 /** A chat app the trader talks to their bots from, once paired. */
 export interface ChatChannel {
-  kind: 'telegram' | 'whatsapp'
+  kind: 'telegram' | 'whatsapp' | ChatAppKind
   /** How the app names the account, such as `@trader` or `+919876543210`. */
   label: string
   bot_id: number | null
@@ -2208,6 +2210,28 @@ export interface ChatChannel {
   created_at: string
 }
 
+/** The chat apps connected with the trader's own app tokens, from Agent settings. */
+export type ChatAppKind = 'slack' | 'discord'
+
+/** How a Slack or Discord connection stands. It never carries a token. */
+export interface ChatAppStatus {
+  /**
+   * `set` when every token is sealed and opens here, `unreadable` when one does not open,
+   * `partial` when only some of the connection is saved.
+   */
+  tokens: 'set' | 'missing' | 'unreadable' | 'partial'
+  /** The bot's name there, once connected. */
+  bot_name: string | null
+  /** The Slack workspace's name; null for Discord. */
+  workspace: string | null
+  /** The Discord channel the trader is also answered in; null for none. */
+  channel_id: string | null
+  running: boolean
+  connected: boolean
+  /** Why it is not connected, in the trader's words. */
+  problem: string | null
+}
+
 export interface ChannelListing {
   channels: ChatChannel[]
   /** Whether OpenAlgo's Telegram bot is running, so a code can be sent to it. */
@@ -2217,7 +2241,14 @@ export interface ChannelListing {
    * can turn it on), and whether its bot is connected to receive messages.
    */
   whatsapp: { linked: boolean; yours: boolean; running: boolean }
+  slack: ChatAppStatus
+  discord: ChatAppStatus
 }
+
+/** The tokens each app connects with: Slack's app-level and bot tokens, Discord's bot token. */
+export type ChatAppTokens =
+  | { kind: 'slack'; app_token: string; bot_token: string }
+  | { kind: 'discord'; bot_token: string }
 
 /** A one-time code that pairs the trader's account in a chat app. */
 export interface PairingCode {
@@ -2261,6 +2292,30 @@ export async function setChannelEnabled(
 
 export async function unpairChannel(kind: ChatChannel['kind']): Promise<void> {
   await webClient.delete(`${AGENT_API_BASE}/channels/${kind}`)
+}
+
+/** Check the tokens with Slack or Discord, seal them and connect. */
+export async function connectChatApp(given: ChatAppTokens): Promise<ChatAppStatus> {
+  const { kind, ...tokens } = given
+  const response = await webClient.put<{ data: ChatAppStatus }>(
+    `${AGENT_API_BASE}/chat-apps/${kind}`,
+    { tokens }
+  )
+  return response.data.data
+}
+
+/** Pick the one Discord channel the trader is also answered in; null for none. */
+export async function pickDiscordChannel(channelId: string | null): Promise<ChatAppStatus> {
+  const response = await webClient.patch<{ data: ChatAppStatus }>(
+    `${AGENT_API_BASE}/chat-apps/discord`,
+    { channel_id: channelId }
+  )
+  return response.data.data
+}
+
+/** Close the connection, remove its tokens and end the trader's pairing there. */
+export async function disconnectChatApp(kind: ChatAppKind): Promise<void> {
+  await webClient.delete(`${AGENT_API_BASE}/chat-apps/${kind}`)
 }
 
 export async function listWatches(conversationId: number): Promise<Watch[]> {
@@ -2426,6 +2481,12 @@ export interface SchedulePreview {
 /** A channel a routine's results may also go to. */
 export type ReportChannel = 'telegram' | 'whatsapp' | 'slack' | 'discord'
 
+/**
+ * Where each Slack or Discord of a `send_to` reaches the trader: their `direct` message with
+ * the bot, or the `webhook` of the alert channel.
+ */
+export type SendPlaces = Partial<Record<ReportChannel, 'direct' | 'webhook'>>
+
 export interface RoutineOptions {
   web_search: boolean
   trading_enabled: boolean
@@ -2433,6 +2494,8 @@ export interface RoutineOptions {
   may_trade?: boolean
   /** The channels its results also go to ("Also send to"); empty for none. */
   send_to?: ReportChannel[]
+  /** Set by the server when a channel is chosen. */
+  send_places?: SendPlaces
   /**
    * The chat its results report into: the bot's `main` chat, its own `results`
    * chat, or a chat's id. A webhook or event routine, and one that runs more

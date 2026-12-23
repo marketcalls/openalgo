@@ -16,6 +16,10 @@
 
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import {
+  ThemeProvider as DashboardThemeProvider,
+  library as dashboardLibrary,
+} from '@openuidev/dashboard-library'
 import { Renderer } from '@openuidev/react-lang'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
@@ -32,7 +36,7 @@ import { contrast } from '@/test/contrast'
 import { feed } from '@/test/marketDataHarness'
 import { BUDGET } from './live'
 import { OpenUiBoundary, OpenUiViz } from './OpenUiViz'
-import { agentViewLibrary, candleArgs, ViewSources } from './viewComponents'
+import { agentViewLibrary, candleArgs, readAgentView, ViewSources } from './viewComponents'
 
 /**
  * The Intelligent UI library's six chart colours (intelligentChart1 to 6), the
@@ -435,7 +439,8 @@ function reads(tool: string): unknown[] {
 
 function answer(by: Record<string, (args: Record<string, unknown>) => unknown>) {
   client.post.mockImplementation(
-    async (_url: string, body: { tool: string; args: Record<string, unknown> }) => {
+    async (_url: string, body?: { tool: string; args: Record<string, unknown> }) => {
+      if (!body) return { data: {} }
       const reply = by[body.tool]
       if (!reply) throw new Error(`no answer for ${body.tool}`)
       const data = reply(body.args)
@@ -770,6 +775,48 @@ describe('a view on real data', () => {
       ].join('\n')
     )
     expect(await screen.findByText(/Numbers typed by the assistant/)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['a $variable in a Title', 'root = Col([t])\n$p = 24500\nt = Title("LTP " + $p, "2xl")'],
+    [
+      'a $variable that reads another',
+      'root = Col([t])\n$a = 24500\n$b = $a\nt = Table(["LTP"], [[$b]])',
+    ],
+    [
+      'a $variable in a Chart',
+      'root = Col([c])\n$d = [{k: "A", v: 24500}]\nc = Chart("bar", $d, "k", ["v"])',
+    ],
+    ['short text', 'root = Col([t])\nt = Text("LTP 24k")'],
+    [
+      'a $variable in a dashboard Kpi',
+      'root = Dashboard([s])\n$p = 24500\ns = Section("", [Kpis([Kpi("LTP", $p)])])',
+    ],
+    [
+      'short text in a dashboard Kpi',
+      'root = Dashboard([s])\ns = Section("", [Kpis([Kpi("LTP", "24k")])])',
+    ],
+  ])('labels %s as typed, and still draws it', async (_name, markup) => {
+    const { container } = view(markup)
+
+    expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
+    expect(container.querySelector('[data-view]')).not.toHaveTextContent('could not be drawn')
+  })
+
+  it('does not call a figure typed for the $variable its read was asked with', async () => {
+    answer({ history: () => ({ candles: [{ close: 1 }, { close: 2 }] }) })
+    view(
+      [
+        'root = Col([p, t])',
+        '$n = 50',
+        'p = Slider($n, 10, 90, 10, "Bars")',
+        'h = Query("history", {symbol: "INFY", exchange: "NSE", interval: "D", bars: $n}, {candles: []})',
+        't = Table(["Close"], @Each(h.candles, "r", [r.close]))',
+      ].join('\n')
+    )
+
+    expect(await screen.findByText(/^Sources:/)).toBeInTheDocument()
+    expect(screen.queryByText(/Numbers typed by the assistant/)).toBeNull()
   })
 
   it('names on the Sources line only the reads a drawn prop shows', async () => {
@@ -1157,7 +1204,7 @@ describe('a view on figures from the web', () => {
       <ViewScopeContext.Provider value={{ conversationId: CHAT, sources }}>
         <Renderer response={CITING} library={agentViewLibrary} onAction={onAction}>
           <Renderer.Content />
-          <ViewSources />
+          <ViewSources program={readAgentView(CITING)} />
         </Renderer>
       </ViewScopeContext.Provider>
     )
@@ -1409,9 +1456,15 @@ describe('a view that fails to draw', () => {
   })
 
   it.each([
-    ['an argument past the last one', 'root = Col([t, b])\nt = Text("Gold.")\nb = Badge("Open", "success", "check", "extra")'],
+    [
+      'an argument past the last one',
+      'root = Col([t, b])\nt = Text("Gold.")\nb = Badge("Open", "success", "check", "extra")',
+    ],
     ['a program with no root line, drawn from its first view', 'main = Col([Text("Gold.")])'],
-    ['an optional argument it drops', 'root = Col([t, c])\nt = Text("Gold.")\nc = Chart("bar", [{k: "a", v: 1}], "k", ["v"], null, "yes")'],
+    [
+      'an optional argument it drops',
+      'root = Col([t, c])\nt = Text("Gold.")\nc = Chart("bar", [{k: "a", v: 1}], "k", ["v"], null, "yes")',
+    ],
   ])('adds no note for %s, which still draws', async (_case, markup) => {
     const { container } = render(<OpenUiViz markup={markup} />)
 
@@ -1426,5 +1479,113 @@ describe('a view that fails to draw', () => {
     expect(screen.getByText('Three open positions.')).toBeInTheDocument()
     await act(async () => {})
     expect(container).not.toHaveTextContent('Part of this view could not be drawn')
+  })
+})
+
+const SHAREHOLDING = 'https://www.bseindia.com/corporates/shpSecurities.aspx?scripcd=500325'
+const DASHBOARD = [
+  'root = Dashboard([lead, detail, src])',
+  'lead = Section("", [Kpis([Kpi("Promoters", 50.1, "percent"), Kpi("Public", 11.2, "percent")]), Row([holders, movers])])',
+  'holders = Card("RELIANCE shareholding", [Donut(["Promoters", "FIIs", "DIIs", "Public"], [50.1, 19.2, 19.5, 11.2], "percent")], "half")',
+  'movers = Card("Largest holders", [Leaderboard(["LIC", "SBI MF", "Vanguard"], [6.4, 2.1, 1.8], "percent")], "half")',
+  'detail = Section("Detail", [Row([Card("Holders", [Table([Column("Holder", ["Promoters", "FIIs"], "primary"), Column("Share", [50.1, 19.2], "number", "percent")])], "full")])])',
+  `src = WebSources([{url: "${SHAREHOLDING}", title: "Shareholding pattern"}])`,
+].join('\n')
+
+/** The dashboard library's class names in a drawn tree, sorted, once each. */
+function dashboardClasses(root: HTMLElement): string[] {
+  const names = new Set<string>()
+  for (const element of root.querySelectorAll('[class]')) {
+    for (const name of element.classList) {
+      if (name.startsWith('openui-dashboard-')) names.add(name)
+    }
+  }
+  return [...names].sort()
+}
+
+describe('a view rooted at Dashboard', () => {
+  beforeEach(() => client.post.mockReset())
+
+  it('is drawn by the dashboard library: the same parts the reference draws for Donut, Leaderboard, Kpis and Table', async () => {
+    const reference = render(
+      <DashboardThemeProvider mode="light">
+        <Renderer
+          response={DASHBOARD.split('\nsrc = ')[0].replace(', src])', '])')}
+          library={dashboardLibrary}
+        />
+      </DashboardThemeProvider>
+    )
+    const expected = dashboardClasses(reference.container)
+    reference.unmount()
+    const { container } = view(DASHBOARD, { pages: [SHAREHOLDING] })
+
+    await waitFor(() => expect(container.querySelector('.openui-dashboard-kpis')).not.toBeNull())
+    expect(expected).toContain('openui-dashboard-kpis')
+    expect(dashboardClasses(container)).toEqual(expected)
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByText('RELIANCE shareholding')).toHaveClass('openui-dashboard-card-title')
+    expect(screen.getByText('Largest holders')).toHaveClass('openui-dashboard-card-title')
+  })
+
+  it('takes Card, Row and Table from the dashboard library under Dashboard and from Intelligent UI under Col', async () => {
+    const dashboard = view(
+      'root = Dashboard([s])\ns = Section("", [Row([Card("Funds", [Table([Column("Fund", ["A"])])])])])'
+    )
+    expect(await screen.findByText('Funds')).toHaveClass('openui-dashboard-card-title')
+    expect(dashboard.container.querySelector('.openui-dashboard-card')).not.toBeNull()
+    expect(dashboard.container.querySelector('.openui-dashboard-row')).not.toBeNull()
+    expect(dashboard.container.querySelector('.openui-intelligent-card')).toBeNull()
+    dashboard.unmount()
+
+    const col = view('root = Col([Card([Row([Text("A")]), Table(["Fund"], [["A"]])])])')
+    expect(col.container.querySelector('.openui-intelligent-card')).not.toBeNull()
+    expect(col.container.querySelector('.openui-intelligent-row')).not.toBeNull()
+    expect(col.container.querySelector('.openui-dashboard-card')).toBeNull()
+    expect(col.container.querySelector('.openui-dashboard-row')).toBeNull()
+  })
+
+  it('draws under the dashboard theme on OpenAlgo surfaces', async () => {
+    const { container } = view(DASHBOARD)
+    await screen.findByText('RELIANCE shareholding')
+    const holder = container.querySelector<HTMLElement>('[data-dashboard-mode]')
+
+    expect(holder?.getAttribute('data-dashboard-mode')).toBe('light')
+    expect(holder?.style.getPropertyValue('--openui-dashboard-surface').trim()).toBe(
+      DASHBOARD_THEME.surface
+    )
+  })
+
+  it('labels written figures with the cited site, and as typed without a page', async () => {
+    const cited = view(DASHBOARD, { pages: [SHAREHOLDING] })
+    expect(await screen.findByText('From the web (bseindia.com)')).toBeInTheDocument()
+    expect(screen.queryByText('Numbers typed by the assistant')).toBeNull()
+    cited.unmount()
+
+    view(DASHBOARD.replace(', src])', '])').split('\nsrc = ')[0])
+    expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
+  })
+
+  it('reads a Query through the view route and draws its rows in the library Table', async () => {
+    answer({
+      positions: () => ({
+        positions: [
+          { symbol: 'SBIN', pnl: 1250.5 },
+          { symbol: 'INFY', pnl: -320 },
+        ],
+      }),
+    })
+    view(
+      [
+        'root = Dashboard([s])',
+        'pos = Query("positions", {}, {positions: []})',
+        's = Section("", [Row([Card("Open positions", [Table([Column("Symbol", pos.positions.symbol, "primary"), Column("P&L", pos.positions.pnl, "number", "currency")])])])])',
+      ].join('\n')
+    )
+
+    const table = await screen.findByRole('table')
+    await waitFor(() => expect(within(table).getByText('SBIN')).toBeInTheDocument())
+    expect(await screen.findByText('Sources: positions read')).toBeInTheDocument()
+    expect(screen.queryByText(/Numbers typed by the assistant/)).toBeNull()
+    expect(reads('positions')).toEqual([{}])
   })
 })

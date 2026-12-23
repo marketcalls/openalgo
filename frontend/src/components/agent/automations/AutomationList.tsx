@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
-import { problemOf, ruleLine, stateOf, statusLine } from '@/lib/agent/automations'
+import { problemOf, ruleLine, stateOf, statusLine, unplacedLine } from '@/lib/agent/automations'
 import { cn } from '@/lib/utils'
 import { DeleteAutomationDialog, QueuedLine, StatusMark } from './parts'
 
@@ -60,7 +60,7 @@ export function AutomationList({
     >
       {routines.map((routine) => {
         const state = stateOf(routine)
-        const problem = problemOf(routine)
+        const problems = [problemOf(routine), unplacedLine(routine)].filter((line) => line !== null)
         const refusal = refusals[routine.id]
         return (
           <li
@@ -90,7 +90,11 @@ export function AutomationList({
               {/* text-2, not text-3: the next run is the line a trader comes for. */}
               <p className="text-xs text-text-2">{statusLine(routine)}</p>
               <QueuedLine routine={routine} className="text-xs" />
-              {problem ? <p className="mt-1 text-xs text-loss">{problem}</p> : null}
+              {problems.map((problem) => (
+                <p key={problem} className="mt-1 text-xs text-loss">
+                  {problem}
+                </p>
+              ))}
               {refusal ? (
                 <p role="alert" className="relative z-10 mt-1 text-xs text-loss">
                   {refusal}

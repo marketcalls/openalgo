@@ -735,6 +735,15 @@ def _must_be_open(item: Mapping[str, Any]) -> None:
         raise Refused(str(item.get("outcome") or NOT_OPEN), 409)
 
 
+def has_ended(user_id: str, run_id: str, request_id: str | None = None) -> bool:
+    """Whether a call was answered or ended; False when it was never kept or cannot be read."""
+    try:
+        item = agent_db.inbox_item_of(user_id, run_id=run_id, request_id=request_id)
+    except agent_db.InboxUnreadable:
+        return False
+    return item is not None and item.get("state") != agent_db.INBOX_OPEN
+
+
 def _must_not_lack(item: Mapping[str, Any]) -> None:
     missing = lacks(item)
     if missing:

@@ -291,13 +291,28 @@ class World:
         elif kind == "viz" and frame.get("kind") == VIEW_KIND:
             turn.views.append({**(frame.get("spec") or {}), "title": frame.get("title", "")})
         elif kind == "ui":
-            turn.views.append({"view": "ui", "pages": list(frame.get("pages") or ())})
+            turn.views.append(
+                {
+                    "view": "ui",
+                    "pages": list(frame.get("pages") or ()),
+                    "root": view_root(str(frame.get("delta") or "")),
+                }
+            )
         elif kind == "quick_model":
             turn.quick_model = str(frame.get("model"))
         elif kind == "error":
             turn.error = str(frame.get("message"))
         elif kind == "done":
             turn.done = str(frame.get("reason"))
+
+
+_ROOT = re.compile(r"^\s*root\s*=\s*([A-Za-z_]\w*)\s*\(", re.MULTILINE)
+
+
+def view_root(markup: str) -> str:
+    """The component a view's program binds root to, or empty."""
+    found = _ROOT.search(markup)
+    return found.group(1) if found else ""
 
 
 def _benchmark_key(username: str) -> str | None:
