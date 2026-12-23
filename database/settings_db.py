@@ -2,7 +2,7 @@
 
 import base64
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -16,7 +16,7 @@ from sqlalchemy.pool import NullPool
 
 from database.auth_db import PEPPER
 from utils.logging import get_logger
-from utils.real_threading import carry_across_hub
+from utils.real_threading import carry_across_hub, submit_to_hub
 from utils.thread_safe_cache import MISSING, LockedTTLCache
 
 logger = get_logger(__name__)
@@ -140,8 +140,21 @@ def get_analyze_mode():
     return mode
 
 
+_mode_listeners: list[Callable[[], object]] = []
+
+
+def on_analyze_mode_set(listener: Callable[[], object]) -> None:
+    """Have ``listener`` called after every write of the analyzer mode, whoever writes it.
+
+    The switch waits for it, so it must return at once. An error in it is
+    logged and does not fail the switch.
+    """
+    if listener not in _mode_listeners:
+        _mode_listeners.append(listener)
+
+
 def set_analyze_mode(mode: bool):
-    """Set analyze mode setting"""
+    """Set analyze mode setting, then tell every listener (see on_analyze_mode_set)."""
     settings = Settings.query.first()
     if not settings:
         settings = Settings(analyze_mode=mode)
@@ -154,6 +167,12 @@ def set_analyze_mode(mode: bool):
     # invalidation rather than a delete: a reader that loaded the old mode
     # before this commit is then refused when it tries to store it.
     _settings_cache.invalidate("analyze_mode")
+
+    for listener in _mode_listeners:
+        try:
+            submit_to_hub(listener)
+        except Exception:
+            logger.exception("A listener for the analyzer mode failed; the mode is set")
 
 
 # SMTP password encryption.

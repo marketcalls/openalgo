@@ -285,16 +285,19 @@ def get_active_sl_states(mode: str | None = None) -> list[dict]:
     """Return active SL states, optionally scoped to a trading mode.
 
     Pass mode="analyze" or "live" to segregate sandbox SLs from live SLs.
+
+    Raises:
+        sqlalchemy.exc.SQLAlchemyError: They could not be read, which is not
+            the same as none.
     """
     try:
         q = db_session.query(ScalpingSLState).filter_by(is_active=True)
         if mode is not None:
             q = q.filter_by(mode=mode)
         return [_to_dict(r) for r in q.all()]
-    except Exception as e:
-        logger.exception(f"Error fetching scalping SL states: {e}")
+    except Exception:
         db_session.rollback()
-        return []
+        raise
 
 
 def delete_sl_state(symbol: str, exchange: str, product: str, mode: str | None = None) -> bool:

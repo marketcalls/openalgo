@@ -511,6 +511,15 @@ def forget_logged_in_broker():
     _logged_in_broker_cache.invalidate()
 
 
+def _read_live_broker():
+    from database.auth_db import Auth
+
+    for row in Auth.query.filter_by(is_revoked=False).all():
+        if row.auth and row.broker and token_still_current(row.name, row.broker):
+            return row.broker
+    return None
+
+
 def live_broker():
     """The broker a current session is logged in to, or None.
 
@@ -519,18 +528,19 @@ def live_broker():
     a crypto broker). A token from an earlier day is dead at the broker and
     does not hold the slot, however many devices resumed it today.
     """
-    from database.auth_db import Auth
-
     try:
-        rows = Auth.query.filter_by(is_revoked=False).all()
-        for row in rows:
-            if not (row.auth and row.broker):
-                continue
-            if token_still_current(row.name, row.broker):
-                return row.broker
+        return _read_live_broker()
     except Exception:
         logger.exception("Could not read which broker is logged in")
     return None
+
+
+def is_logged_out():
+    """Whether no broker session can be live now. False when that cannot be read."""
+    try:
+        return _read_live_broker() is None
+    except Exception:
+        return False
 
 
 def _apply_unlocked(keys):

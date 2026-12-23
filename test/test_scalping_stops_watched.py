@@ -1,0 +1,565 @@
+"""Every stop the Scalping page shows is watched: after a switch of the trading
+mode, when the price feed comes late, and when another part of the app
+unsubscribes its symbol. The monitor, the settings and the stop table are real;
+the feed and the exit order are fakes.
+"""
+
+import threading
+import time
+
+import pytest
+from flask import Flask
+from sqlalchemy.exc import OperationalError
+
+import extensions
+import services.analyzer_service as analyzer
+import services.scalping_risk_monitor_service as mod
+import services.telegram_bot_service as telegram
+import services.websocket_client as websocket_client
+from database import scalping_db, settings_db, token_db
+from utils import broker_keys, stream_registry
+
+LIVE = "NIFTY29DEC2626000CE"
+SANDBOX = "NIFTY29DEC2626000PE"
+
+
+class Feed:
+    """The one connection that every part of the app shares."""
+
+    connected = alive = True
+
+    def __init__(self):
+        self.callbacks = {}
+        self.symbols = set()
+        self.asked = []
+        self.error = None
+        self.refuses = set()
+        self.while_asked = lambda: None
+
+    def register_callback(self, kind, callback):
+        self.callbacks.setdefault(kind, []).append(callback)
+
+    def has_callback(self, kind, callback):
+        return callback in self.callbacks.get(kind, ())
+
+    def subscribe(self, symbols, mode="LTP"):
+        names = {s["symbol"] for s in symbols}
+        self.asked.append(names)
+        if self.error:
+            return {"status": "error", "message": self.error}
+        self.symbols |= names - self.refuses
+        self.while_asked()
+        return {
+            "status": "partial" if names & self.refuses else "success",
+            "subscriptions": [
+                {**s, "status": "error" if s["symbol"] in self.refuses else "success"}
+                for s in symbols
+            ],
+        }
+
+    def unsubscribe(self, symbols, mode="LTP"):
+        self.symbols -= {s["symbol"] for s in symbols}
+        done = [{**s, "mode": mode, "status": "success"} for s in symbols]
+        for callback in self.callbacks.get("unsubscribe", ()):
+            callback({"type": "unsubscribe", "status": "success", "successful": done})
+        return {"status": "success", "successful": done}
+
+
+class Desk:
+    """A running monitor with its feed, and the trader's side of it."""
+
+    def __init__(self, monitor):
+        self.monitor = monitor
+        self.feed = Feed()
+        self.is_feed_there = True
+        self.connects = 0
+        self.exits = []
+
+    def connect(self, _api_key):
+        self.connects += 1
+        if not self.is_feed_there:
+            raise ConnectionError("not logged in")
+        return self.feed
+
+    def start(self):
+        self.monitor.start()
+        self.settle()
+
+    def settle(self):
+        wait_for(lambda: self.monitor._sync_thread is None)
+
+    def switch(self, analyze):
+        analyzer.apply_analyze_mode(analyze, with_scheduler=False, catchup=False)
+
+    def save(self, symbol, mode, level=90.0, **fields):
+        stop = {
+            "symbol": symbol,
+            "exchange": "NFO",
+            "product": "NRML",
+            "mode": mode,
+            "side": "BUY",
+            "entry_price": 100.0,
+            "quantity": 75,
+            "initial_sl": level,
+            "current_sl": level,
+            "highest_price": 100.0,
+            "trailing_enabled": True,
+            "trailing_step": 1.0,
+            **fields,
+        }
+        assert scalping_db.upsert_sl_state(stop)
+
+    def remove(self, symbol, mode):
+        assert scalping_db.delete_sl_state(symbol, "NFO", "NRML", mode=mode)
+        self.monitor.request_sync()
+
+    def tick(self, symbol, price):
+        data = {"type": "market_data", "symbol": symbol, "exchange": "NFO", "data": {"ltp": price}}
+        self.monitor._on_tick(data)
+
+    def exits_at(self, symbol, price):
+        """Whether a tick at this price, if the feed delivers it, starts an exit."""
+        before = len(self.exits)
+        if symbol in self.feed.symbols:
+            self.tick(symbol, price)
+        time.sleep(0.05)
+        return len(self.exits) > before
+
+    def stop_of(self, symbol):
+        return self.monitor._states[key_of(symbol)]
+
+
+def key_of(symbol):
+    return mod._slkey(symbol, "NFO", "NRML")
+
+
+def wait_for(is_met, seconds=5.0):
+    end = time.monotonic() + seconds
+    while not is_met():
+        assert time.monotonic() < end, "it did not happen in time"
+        time.sleep(0.01)
+
+
+class NoWait:
+    """Stands in for the monitor's event: every wait is over at once and is written down."""
+
+    def __init__(self, before_wait=lambda count: None):
+        self.waits = []
+        self.before_wait = before_wait
+
+    def set(self):
+        pass
+
+    def clear(self):
+        pass
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        self.before_wait(len(self.waits))
+        return False
+
+
+def _empty_tables():
+    scalping_db.db_session.query(scalping_db.ScalpingSLState).delete()
+    scalping_db.db_session.commit()
+    settings_db.Settings.query.delete()
+    settings_db.db_session.commit()
+    settings_db._settings_cache.invalidate("analyze_mode")
+
+
+@pytest.fixture
+def desk(monkeypatch):
+    settings_db.Base.metadata.create_all(settings_db.engine)
+    scalping_db.Base.metadata.create_all(scalping_db.engine)
+    _empty_tables()
+    monkeypatch.setattr(settings_db, "_mode_listeners", [])
+    monkeypatch.setattr(analyzer, "_reconcile_sandbox", lambda *a, **k: None)
+    monkeypatch.setattr(extensions.socketio, "emit", lambda *a, **k: None)
+    monkeypatch.setattr(broker_keys, "is_logged_out", lambda: False)
+    monkeypatch.setattr(mod, "FEED_WAITS_SEC", (0.05,))
+    monkeypatch.setattr(mod, "EXIT_LOOK_SEC", 0.05)
+
+    monitor = object.__new__(mod.ScalpingRiskMonitor)
+    monitor._init_once()
+    desk = Desk(monitor)
+    monkeypatch.setattr(monitor, "_resolve_api_key", lambda: "key")
+    monkeypatch.setattr(monitor, "_exit_worker", lambda key, *rest: desk.exits.append(key))
+    monkeypatch.setattr(websocket_client, "get_websocket_client", desk.connect)
+    desk.switch(False)
+    yield desk
+    monitor.stop()
+    desk.settle()
+    _empty_tables()
+
+
+# --- a switch of the trading mode
+
+
+@pytest.mark.parametrize(
+    "switch",
+    [
+        lambda analyze: analyzer.apply_analyze_mode(analyze, with_scheduler=False, catchup=False),
+        telegram._write_analyze_mode_only,
+    ],
+    ids=["page, API and agent", "Telegram"],
+)
+def test_a_switch_brings_the_stops_of_the_new_mode(desk, switch):
+    desk.save(LIVE, "live")
+    desk.save(SANDBOX, "analyze")
+    switch(True)
+    desk.start()
+    assert desk.feed.symbols == {SANDBOX}
+
+    switch(False)
+    desk.settle()
+
+    assert not desk.exits_at(SANDBOX, 80.0)
+    assert desk.exits_at(LIVE, 80.0)
+
+
+def test_many_quick_switches_end_with_the_stops_of_the_last_mode(desk):
+    desk.save(LIVE, "live")
+    desk.save(SANDBOX, "analyze")
+    desk.start()
+    for analyze in [True, False] * 10:
+        desk.switch(analyze)
+    desk.settle()
+
+    assert desk.exits_at(LIVE, 80.0)
+    assert not desk.exits_at(SANDBOX, 80.0)
+    assert desk.connects == 1
+
+
+def test_a_switch_without_stops_connects_to_nothing(desk):
+    desk.save(SANDBOX, "analyze")
+    desk.start()
+    desk.switch(False)
+    desk.settle()
+
+    assert desk.connects == 0
+
+
+def test_a_switch_does_not_wait_for_the_reload(desk, monkeypatch):
+    is_let_go = threading.Event()
+    desk.save(LIVE, "live")
+    desk.start()
+    read = scalping_db.get_active_sl_states
+    monkeypatch.setattr(
+        scalping_db, "get_active_sl_states", lambda mode=None: is_let_go.wait(10) and read(mode)
+    )
+    began = time.monotonic()
+    desk.switch(True)
+    desk.switch(False)
+    took = time.monotonic() - began
+    is_let_go.set()
+
+    assert took < 2
+
+
+def test_a_switch_succeeds_when_the_reload_cannot_be_asked_for(desk):
+    def fail():
+        raise RuntimeError("no thread left")
+
+    settings_db.on_analyze_mode_set(fail)
+    desk.switch(True)
+
+    assert settings_db.get_analyze_mode() is True
+
+
+# --- a feed that comes late
+
+
+def test_the_feed_is_asked_for_after_5_10_30_and_then_every_60_seconds(desk, monkeypatch, caplog):
+    monkeypatch.setattr(mod, "FEED_WAITS_SEC", (5.0, 10.0, 30.0, 60.0))
+
+    def before_wait(count):
+        threads = [t for t in threading.enumerate() if t.name == "scalping-sync"]
+        assert len(threads) == 1
+        desk.is_feed_there = count == 6
+
+    desk.monitor._wake = NoWait(before_wait)
+    desk.is_feed_there = False
+    desk.save(LIVE, "live")
+    with caplog.at_level("INFO", logger=mod.logger.name):
+        desk.start()
+
+    assert desk.monitor._wake.waits == [5.0, 10.0, 30.0, 60.0, 60.0, 60.0]
+    assert desk.exits_at(LIVE, 80.0)
+    told = [r.getMessage() for r in caplog.records if r.name == mod.logger.name]
+    assert len(told) == 2 and LIVE in told[0]
+
+
+def test_a_failed_connect_is_not_repeated_before_the_broker_login(desk, monkeypatch):
+    def before_wait(count):
+        if count == 4:
+            monkeypatch.setattr(broker_keys, "is_logged_out", lambda: False)
+            desk.is_feed_there = True
+
+    monkeypatch.setattr(broker_keys, "is_logged_out", lambda: True)
+    desk.monitor._wake = NoWait(before_wait)
+    desk.is_feed_there = False
+    desk.save(LIVE, "live")
+    desk.start()
+
+    assert desk.connects == 2
+    assert desk.feed.symbols == {LIVE}
+
+
+def test_the_retry_ends_with_the_last_stop(desk):
+    desk.is_feed_there = False
+    desk.save(LIVE, "live")
+    desk.monitor.start()
+    wait_for(lambda: desk.connects > 1)
+    desk.remove(LIVE, "live")
+    desk.settle()
+
+
+@pytest.mark.parametrize("how", ["stop", "app stops"])
+def test_the_retry_ends_with_the_app(desk, monkeypatch, how):
+    monkeypatch.setattr(mod, "FEED_WAITS_SEC", (0.05, 60.0) if how == "stop" else (0.05,))
+    desk.is_feed_there = False
+    desk.save(LIVE, "live")
+    desk.monitor.start()
+    wait_for(lambda: desk.connects > 1)
+    if how == "stop":
+        desk.monitor.stop()
+    else:
+        monkeypatch.setattr(stream_registry, "should_stop", lambda: True)
+    desk.settle()
+
+
+# --- an answer that is an error
+
+
+def test_an_error_answer_does_not_count_as_subscribed(desk):
+    desk.feed.error = "Not connected or authenticated"
+    desk.save(LIVE, "live")
+    desk.monitor.start()
+    wait_for(lambda: len(desk.feed.asked) > 1)
+    assert desk.monitor._subscribed == set()
+
+    desk.feed.error = None
+    desk.settle()
+    assert desk.exits_at(LIVE, 80.0)
+
+
+def test_only_the_refused_symbol_is_asked_for_again(desk, monkeypatch):
+    monkeypatch.setattr(token_db, "get_token", lambda symbol, exchange: "1")
+    desk.feed.refuses = {SANDBOX}
+    desk.save(LIVE, "live")
+    desk.save(SANDBOX, "live")
+    desk.monitor.start()
+    wait_for(lambda: len(desk.feed.asked) > 1)
+    desk.feed.refuses = set()
+    desk.settle()
+
+    assert desk.feed.asked[0] == {LIVE, SANDBOX}
+    assert all(names == {SANDBOX} for names in desk.feed.asked[1:])
+    assert desk.feed.symbols == {LIVE, SANDBOX}
+
+
+def test_a_refused_contract_that_has_expired_is_not_asked_for_again(desk, monkeypatch):
+    listed = []
+    monkeypatch.setattr(token_db, "get_token", lambda symbol, exchange: listed.append(symbol))
+    desk.feed.refuses = {LIVE}
+    desk.save(LIVE, "live")
+    desk.monitor.start()
+    wait_for(lambda: len(listed) > 2)
+
+    assert desk.feed.asked == [{LIVE}]
+
+
+def test_a_reconnect_that_subscribes_nothing_starts_the_retry(desk):
+    desk.save(LIVE, "live")
+    desk.start()
+    desk.feed.symbols.clear()
+    desk.feed.error = "Timed out"
+    desk.monitor._on_auth({"status": "success"})
+    desk.feed.error = None
+    desk.settle()
+
+    assert desk.exits_at(LIVE, 80.0)
+
+
+# --- what a reload keeps
+
+
+def test_an_unsaved_trailed_level_survives_a_switch_there_and_back(desk):
+    desk.save(LIVE, "live")
+    desk.start()
+    desk.tick(LIVE, 110.0)
+    desk.tick(LIVE, 120.0)
+    level = desk.stop_of(LIVE)["current_sl"]
+    saved = scalping_db.get_active_sl_states(mode="live")[0]["current_sl"]
+    assert level > saved
+
+    desk.switch(True)
+    desk.settle()
+    desk.switch(False)
+    desk.settle()
+
+    assert desk.stop_of(LIVE)["current_sl"] == level
+    assert desk.exits_at(LIVE, level - 0.5)
+
+
+def test_a_level_whose_save_failed_survives_a_reload(desk, monkeypatch):
+    desk.save(LIVE, "live")
+    desk.start()
+    monkeypatch.setattr(scalping_db, "upsert_sl_state", lambda stop: None)
+    desk.tick(LIVE, 120.0)
+    level = desk.stop_of(LIVE)["current_sl"]
+    desk.monitor.request_sync()
+    desk.settle()
+
+    assert level > 90.0
+    assert desk.stop_of(LIVE)["current_sl"] == level
+
+
+@pytest.mark.parametrize("new_level", [70.0, 90.0], ids=["a new level", "the first level again"])
+def test_a_level_the_trader_saves_while_it_trails_wins(desk, new_level):
+    desk.save(LIVE, "live")
+    desk.start()
+    desk.tick(LIVE, 120.0)
+    assert desk.stop_of(LIVE)["current_sl"] > 90.0
+
+    desk.save(LIVE, "live", level=new_level)
+    desk.monitor.request_sync()
+    desk.settle()
+
+    assert desk.stop_of(LIVE)["current_sl"] == new_level
+
+
+def test_an_exit_a_tick_has_decided_on_goes_out_after_a_reload(desk):
+    desk.save(LIVE, "live")
+    desk.start()
+    decided_for = desk.stop_of(LIVE)
+    desk.monitor.request_sync()
+    desk.settle()
+    desk.monitor._dispatch_exit(key_of(LIVE), decided_for, "sl", 80.0)
+
+    wait_for(lambda: desk.exits == [key_of(LIVE)])
+
+
+def test_an_exit_decided_for_a_level_the_trader_has_replaced_does_not_go_out(desk):
+    desk.save(LIVE, "live")
+    desk.start()
+    decided_for = desk.stop_of(LIVE)
+    desk.save(LIVE, "live", level=70.0)
+    desk.monitor.request_sync()
+    desk.settle()
+    desk.monitor._dispatch_exit(key_of(LIVE), decided_for, "sl", 80.0)
+
+    assert not desk.exits_at(LIVE, 80.0)
+    assert desk.exits_at(LIVE, 69.0)
+
+
+def test_switches_during_an_exit_do_not_send_it_twice(desk):
+    desk.save(LIVE, "live")
+    desk.start()
+    assert desk.exits_at(LIVE, 80.0)
+    desk.switch(True)
+    desk.switch(False)
+    wait_for(lambda: not desk.monitor._sync_pending)
+
+    assert not desk.exits_at(LIVE, 80.0)
+    desk.monitor._exit_inflight.clear()
+
+
+def test_an_exit_of_the_other_mode_does_not_take_the_stop_on_the_same_leg_with_it(desk):
+    desk.save(LIVE, "live")
+    desk.save(LIVE, "analyze", level=85.0)
+    desk.start()
+    assert desk.exits_at(LIVE, 80.0)
+    desk.switch(True)
+    wait_for(lambda: desk.monitor._states.get(key_of(LIVE), {}).get("mode") == "analyze")
+
+    desk.monitor._clear_state(key_of(LIVE), LIVE, "NFO", "NRML", "live")
+    desk.monitor._exit_inflight.clear()
+    desk.settle()
+
+    assert desk.stop_of(LIVE)["mode"] == "analyze"
+    assert desk.exits_at(LIVE, 80.0)
+
+
+def test_a_failed_read_keeps_the_stops_and_is_repeated(desk, monkeypatch):
+    desk.save(LIVE, "live")
+    desk.start()
+    read = scalping_db.get_active_sl_states
+    failures = []
+
+    def fail(mode=None):
+        failures.append(mode)
+        raise OperationalError("select", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(scalping_db, "get_active_sl_states", fail)
+    desk.monitor.request_sync()
+    wait_for(lambda: len(failures) > 1)
+    assert desk.exits_at(LIVE, 80.0)
+
+    monkeypatch.setattr(scalping_db, "get_active_sl_states", read)
+    desk.settle()
+
+
+def test_the_page_says_that_the_stops_could_not_be_read(desk, monkeypatch):
+    from blueprints import scalping
+
+    def fail(*args):
+        raise OperationalError("select", {}, Exception("database is locked"))
+
+    with monkeypatch.context() as broken, Flask(__name__).test_request_context():
+        broken.setattr(scalping_db.db_session(), "query", fail)
+        answer, status = scalping.get_sl_states.__wrapped__()
+
+    assert status == 500
+    assert answer.get_json() == {"status": "error", "message": "Could not read the stop-losses"}
+
+
+# --- one connection for the whole app
+
+
+def test_a_symbol_the_sandbox_engine_lets_go_of_is_subscribed_again(desk):
+    desk.save(LIVE, "live")
+    desk.start()
+    desk.feed.unsubscribe([{"symbol": LIVE, "exchange": "NFO"}])
+    desk.settle()
+
+    assert desk.exits_at(LIVE, 80.0)
+
+
+def test_a_symbol_let_go_of_while_it_is_asked_for_is_subscribed_again(desk):
+    def let_go():
+        desk.feed.while_asked = lambda: None
+        desk.feed.unsubscribe([{"symbol": LIVE, "exchange": "NFO"}])
+
+    desk.feed.while_asked = let_go
+    desk.save(LIVE, "live")
+    desk.start()
+
+    assert desk.exits_at(LIVE, 80.0)
+
+
+def test_a_symbol_let_go_of_again_and_again_is_asked_for_after_longer_waits(desk, monkeypatch):
+    monkeypatch.setattr(mod, "FEED_WAITS_SEC", (5.0, 10.0, 30.0, 60.0))
+    desk.monitor._wake = NoWait()
+    desk.save(LIVE, "live")
+    desk.start()
+    for _ in range(7):
+        desk.feed.unsubscribe([{"symbol": LIVE, "exchange": "NFO"}])
+        desk.settle()
+
+    assert desk.monitor._wake.waits == [5.0, 10.0, 30.0, 60.0, 60.0, 60.0]
+    assert desk.exits_at(LIVE, 80.0)
+
+
+def test_a_switch_leaves_the_other_modes_symbols_to_whoever_needs_them_now(desk):
+    desk.save(LIVE, "live")
+    desk.start()
+    desk.switch(True)
+    desk.settle()
+    assert desk.feed.symbols == {LIVE}
+
+    desk.switch(False)
+    desk.settle()
+    desk.remove(LIVE, "live")
+    desk.settle()
+    assert desk.feed.symbols == set()

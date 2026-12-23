@@ -929,7 +929,12 @@ def get_sl_states():
     """Return active stop-loss states to rehydrate the terminal on load."""
     from database.scalping_db import get_active_sl_states
 
-    return jsonify({"status": "success", "data": get_active_sl_states(mode=_current_mode())})
+    try:
+        stops = get_active_sl_states(mode=_current_mode())
+    except Exception:
+        logger.exception("The scalping stops could not be read")
+        return jsonify({"status": "error", "message": "Could not read the stop-losses"}), 500
+    return jsonify({"status": "success", "data": stops})
 
 
 @scalping_bp.route("/scalping/api/sl", methods=["POST"])
