@@ -393,7 +393,9 @@ class SandboxGTT(Base):
 
 def _exchange_of_leg(legs):
     """The exchange of a leg's GTT, for a row of the legs table."""
-    return select(SandboxGTT.exchange).where(SandboxGTT.gtt_id == legs.c.gtt_id).scalar_subquery()
+    exchange = select(SandboxGTT.exchange).where(SandboxGTT.gtt_id == legs.c.gtt_id)
+    # Without it SQLAlchemy drops the FROM when the query around it reads the GTT as well.
+    return exchange.correlate(legs).scalar_subquery()
 
 
 class SandboxGTTLeg(Base):

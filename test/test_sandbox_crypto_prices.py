@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from sandbox_ledger import COIN, FUTURE, Ledger, close_account, open_account
-from sqlalchemy import DECIMAL, Column, Integer, String, insert, select, type_coerce
+from sqlalchemy import DECIMAL, Column, Integer, String, false, insert, select, type_coerce
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
 from test_gthread_sandbox_support import release_sessions, run_in_thread
@@ -83,7 +83,12 @@ def _filler(column: Column[Any]) -> Any:
 
 
 def _read_back(column: Column[Any], exchange: str, prices: list[Decimal]) -> list[list[Any]]:
-    """Each price in a fresh in-memory database, read as an entity's column and as 2.0.4.4 did."""
+    """Each price in a fresh in-memory database, read in every way a query can name it.
+
+    The first list is the column on its own and the second is how 2.0.4.4 read
+    it. Then come the column under a label and an alias of its table, and beside
+    each table of the sandbox.
+    """
     from sqlalchemy import create_engine
     from sqlalchemy.pool import StaticPool
 
@@ -116,10 +121,18 @@ def _read_back(column: Column[Any], exchange: str, prices: list[Decimal]) -> lis
             row |= {c.name: i for c in table.columns if c.unique and isinstance(c.type, Integer)}
             conn.execute(insert(table).values({**row, column.name: price}))
         as_before: Any = type_coerce(column, DECIMAL(10, 2))
-        reads = [
-            [row[0] for row in conn.execute(select(wanted).order_by(table.c.id))]
-            for wanted in (column, column.label("shown"), as_before)
+        alias = table.alias()
+        queries = [
+            *(select(wanted).order_by(table.c.id) for wanted in (column, as_before)),
+            select(column.label("shown")).order_by(table.c.id),
+            select(alias.c[column.name]).order_by(alias.c.id),
+            *(
+                select(column).select_from(table.outerjoin(other, false())).order_by(table.c.id)
+                for other in Base.metadata.sorted_tables
+                if other is not table
+            ),
         ]
+        reads = [[row[0] for row in conn.execute(query)] for query in queries]
     engine.dispose()
     return reads
 
@@ -132,15 +145,16 @@ def test_an_indian_price_reads_to_the_digit_as_it_did(column: Column[Any], excha
         Decimal(str(round(pick.uniform(0.01, 99999), pick.choice([0, 1, 2, 3, 4, 12]))))
         for _ in range(400)
     ]
-    now, labelled, before = _read_back(column, exchange, prices)
+    now, before, *others = _read_back(column, exchange, prices)
     assert [str(price) for price in now] == [str(price) for price in before]
-    assert now == labelled
+    assert all(other == now for other in others)
 
 
 @pytest.mark.parametrize("column", _price_columns(), ids=str)
 def test_a_crypto_price_reads_in_full(column: Column[Any]) -> None:
-    now, labelled, _before = _read_back(column, "CRYPTO", [Decimal(price) for price in PRICES])
-    assert now == labelled == [Decimal(price) for price in PRICES]
+    now, _before, *others = _read_back(column, "CRYPTO", [Decimal(price) for price in PRICES])
+    assert now == [Decimal(price) for price in PRICES]
+    assert all(other == now for other in others)
     assert [str(price) for price in now[-2:]] == ["0.10", "7.00"]
 
 

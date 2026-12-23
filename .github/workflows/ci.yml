@@ -175,6 +175,7 @@ jobs:
             test/test_flow_qa_regressions.py \
             test/test_smartorder_logic.py \
             test/test_sandbox_crypto_prices.py \
+            test/test_sandbox_gtt_after_restart.py \
             test/test_sandbox_fractional_quantities.py \
             test/test_sandbox_margin_ledger.py \
             test/test_sandbox_triggered_stop_loss.py \
