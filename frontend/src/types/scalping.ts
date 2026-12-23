@@ -1,6 +1,8 @@
 // Types for the /scalping keyboard-driven options scalping terminal.
 // Order constants mirror OpenAlgo (docs/prompt/order-constants.md).
 
+import type { Position } from './trading'
+
 export type OptionType = 'CE' | 'PE'
 export type ScalpingProduct = 'MIS' | 'NRML' | 'CNC'
 export type ScalpingAction = 'BUY' | 'SELL'
@@ -111,6 +113,12 @@ export interface ScalpingSLState {
   exit_state?: StopExitState | null
   exit_message?: string | null
 }
+
+type PositionFigure = 'quantity' | 'average_price' | 'ltp' | 'pnl'
+
+/** A broker position whose figures are numbers. One the broker did not give is undefined. */
+export type ScalpingPosition = Omit<Position, PositionFigure> &
+  Partial<Pick<Position, PositionFigure>>
 
 export interface SLStatesResponse {
   status: string

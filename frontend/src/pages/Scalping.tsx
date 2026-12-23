@@ -38,7 +38,7 @@ import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTraili
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { clearStopNotice } from '@/lib/orderNotice'
 import { priceDecimals } from '@/lib/scalpingPrice'
-import { buildPositionRows } from '@/lib/scalpingRows'
+import { buildPositionRows, readPositions } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -458,7 +458,7 @@ export default function Scalping() {
   })
   // Memoised so an empty book is the same array from one render to the next,
   // and the memos built on it only recompute when a reply changes it.
-  const positions = useMemo(() => posResp?.data ?? [], [posResp])
+  const positions = useMemo(() => readPositions(posResp?.data ?? []), [posResp])
   const orders = useMemo(() => ordResp?.data?.orders ?? [], [ordResp])
   const trades = useMemo(() => trdResp?.data ?? [], [trdResp])
   const trackedKeys = useMemo(
@@ -664,14 +664,15 @@ export default function Scalping() {
           p.product === slDialogTarget.product
       )
     : undefined
-  const slDialogEntry = slDialogPos?.average_price ?? slDialogTick?.ltp ?? 0
+  const slDialogEntry = slDialogPos?.average_price ?? slDialogTick?.ltp ?? slDialogPos?.ltp
   // A stop-loss is only meaningful for an actual open position — qty is 0 when
   // flat, which blocks the dialog's Save (prevents an SL that would open a fresh
   // naked position on "exit").
-  const slDialogQty = slDialogPos ? Math.abs(slDialogPos.quantity) : 0
+  const slDialogNet = slDialogPos?.quantity ?? 0
+  const slDialogQty = Math.abs(slDialogNet)
   // Side is derived from the actual open position: a short (qty < 0) stops out
   // when price RISES, a long when price FALLS — the SL engine needs this right.
-  const slDialogSide: ScalpingAction = slDialogPos && slDialogPos.quantity < 0 ? 'SELL' : 'BUY'
+  const slDialogSide: ScalpingAction = slDialogNet < 0 ? 'SELL' : 'BUY'
   const slDialogLeg: SelectedLeg | null = slDialogTarget
     ? {
         symbol: slDialogTarget.symbol,

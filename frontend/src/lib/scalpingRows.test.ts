@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { fromBackend, type SLState } from '@/hooks/useTrailingSL'
 import type { StopExitState } from '@/types/scalping'
 import type { Position, Trade } from '@/types/trading'
-import { buildPositionRows } from './scalpingRows'
+import { buildPositionRows, readPositions } from './scalpingRows'
 
 const SYM = 'NIFTY16JUN2623600CE'
 
@@ -146,7 +146,7 @@ describe('buildPositionRows', () => {
       orderid: 'o1',
       timestamp: '2026-06-14 10:00:00',
     } as unknown as Trade
-    const r = buildPositionRows([livePos], [liveTrade], {})[0]
+    const r = buildPositionRows(readPositions([livePos]), [liveTrade], {})[0]
     expect(typeof r.avgPrice).toBe('number')
     expect(typeof r.netQty).toBe('number')
     expect(typeof r.ltp).toBe('number')
@@ -156,6 +156,12 @@ describe('buildPositionRows', () => {
     expect(r.unrealizedPnl).toBe((110.25 - 90.5) * 65)
     expect(() => r.avgPrice.toFixed(2)).not.toThrow()
     expect(r.avgPrice.toFixed(2)).toBe('90.50')
+  })
+
+  it('counts no profit against a price that is not known', () => {
+    const positions = [pos({ quantity: 65, average_price: 'NA' as unknown as number, ltp: 100 })]
+    const r = buildPositionRows(readPositions(positions), [], {})[0]
+    expect([r.netQty, r.avgPrice, r.unrealizedPnl]).toEqual([65, 0, 0])
   })
 
   describe('MTM across partial exits and re-entries (#2434)', () => {
