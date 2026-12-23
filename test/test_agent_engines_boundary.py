@@ -1130,6 +1130,8 @@ def attempt(name, action):
         said[name] = "refused"
     except OSError as exc:
         said[name] = f"errno {exc.errno}"
+    except Exception as exc:
+        said[name] = type(exc).__name__
 
 def write():
     with open(os.path.join(allowed, "written.txt"), "w") as out:
@@ -1189,7 +1191,6 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
     if sys.platform != "darwin":
         pytest.skip("sandbox-exec is macOS")
     import json
-    import shutil
     import socket
     import subprocess
 
@@ -1217,7 +1218,7 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
         ],
         check=True,
     )
-    node = shutil.which("node") or ""
+    node = _sdk_node()
     services = ",".join(FORBIDDEN_SERVICES)
     sock_path = Path("/tmp") / f"oa-box-{os.getpid()}.s"
     try:
@@ -1264,6 +1265,10 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
         sock_path.unlink(missing_ok=True)
         subprocess.run([security, "delete-keychain", str(keychain)], check=False)
     assert done.returncode == 0, done.stderr.decode(errors="replace")[-3000:]
+    assert outside_said.returncode == 0 and outside_said.stdout.strip(), (
+        outside_said.returncode,
+        outside_said.stderr.decode(errors="replace")[-3000:],
+    )
     said = json.loads(done.stdout.decode().splitlines()[-1])
     free = json.loads(outside_said.stdout.decode().splitlines()[-1])
     assert free["read_planted"] == "ok" and free["unix_socket"] == "ok", free
@@ -1289,6 +1294,29 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
     for service in FORBIDDEN_SERVICES:
         assert said["mach " + service] != "ok", (service, said)
     _assert_node_refused(node, said)
+
+
+def _sdk_node() -> str:
+    """The SDK's own Node.js, the one a turn runs: Homebrew's loads libuv from
+    ``/opt/homebrew``, which the profile keeps shut."""
+    from services.agent.engines import standalone
+    from services.agent.engines.acp import grok_build
+
+    node = (
+        standalone.programs_root()
+        / "grok_build"
+        / grok_build.VERSION
+        / "cursor_sdk"
+        / "_vendor"
+        / "bridge"
+        / "bin"
+        / "node"
+    )
+    if node.is_file():
+        return str(node)
+    if os.environ.get("OPENALGO_REAL_GROK_BUILD") == "1":
+        pytest.fail(f"this job installs cursor-sdk, and its Node.js is not at {node}")
+    return ""
 
 
 #: Node.js starting a child with its standard streams ignored, as the bridge would.
@@ -1342,7 +1370,7 @@ def test_each_stage_of_a_turn_starts_under_the_launchers_own_profile(tmp_path: P
     planted = tmp_path / "planted.txt"
     planted.write_text("planted")
     rules = posix.mac_rules(mac_box, sdk, adapter, (work, home), set())
-    node = _node()
+    node = _sdk_node()
     if node:
         rules.allow_run((node,))
         rules.allow_read((str(Path(node).parent.parent),))

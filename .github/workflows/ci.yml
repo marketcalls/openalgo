@@ -834,6 +834,12 @@ jobs:
           if grep SKIPPED grok-real.log | grep -v "switched off on macOS"; then
             echo "::error::a real-package test was skipped"; exit 1
           fi
+      - name: The macOS profile with the SDK's own Node.js
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest test/test_agent_engines_boundary.py -k "sandbox_exec or each_stage" \
+            -q -o addopts= -p no:cacheprovider --timeout 600 -rfEs
 
   # Frontend linting
   frontend-lint:
