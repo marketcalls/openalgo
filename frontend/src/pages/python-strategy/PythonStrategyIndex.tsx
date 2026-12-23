@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   Clock,
   Download,
@@ -38,10 +39,12 @@ import { EmptyState } from '@/components/ui/empty-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
-import type { MasterContractStatus, PythonStrategy } from '@/types/python-strategy'
+import type { MasterContractStatus, PythonStrategy, StrategyFigures } from '@/types/python-strategy'
 import { CRYPTO_EXCHANGE_VALUE, SCHEDULE_DAYS, STATUS_LABELS } from '@/types/python-strategy'
+import { formatPnl, pnlToneClass } from '@/types/strategy_module'
 import { showToast } from '@/utils/toast'
 import { PyBand } from './parts/PyBand'
 import { StrategyStatusPill } from './parts/StrategyStatusPill'
@@ -65,6 +68,8 @@ const ROW_GRID = cn(
  * document where it is drawn, so its Clear follows the screen for Tab.
  */
 const ONE_LINE_ROWS = XL_UP_QUERY
+
+const BOOKS_REFRESH_MS = 15_000
 
 // Row actions: 44 on a phone, 36 on a tablet, 24 on desktop.
 const ROW_BUTTON = 'h-11 px-4 text-sm md:h-9 md:px-3 xl:h-6 xl:px-[7px] xl:text-xs'
@@ -93,6 +98,8 @@ export default function PythonStrategyIndex() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [strategyToDelete, setStrategyToDelete] = useState<PythonStrategy | null>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
+  // Null until read, and again when a read fails: no figure is better than an old one.
+  const [books, setBooks] = useState<Record<string, StrategyFigures> | null>(null)
   const oneLineRows = useMediaQuery(ONE_LINE_ROWS)
 
   const fetchData = async (silent = false) => {
@@ -144,6 +151,26 @@ export default function PythonStrategyIndex() {
       eventSource.close()
     }
   }, [])
+
+  const { isVisible } = usePageVisibility()
+  useEffect(() => {
+    if (!isVisible) return
+    let newestRead = 0
+    const readBooks = () => {
+      const read = ++newestRead
+      pythonStrategyApi.getStrategyBooks().then(
+        (answer) => read === newestRead && setBooks(answer.strategies),
+        () => read === newestRead && setBooks(null)
+      )
+    }
+    readBooks()
+    const timer = setInterval(readBooks, BOOKS_REFRESH_MS)
+    return () => {
+      newestRead = -1
+      clearInterval(timer)
+      setBooks(null)
+    }
+  }, [isVisible])
 
   const handleStart = async (strategy: PythonStrategy) => {
     try {
@@ -494,6 +521,7 @@ export default function PythonStrategyIndex() {
                     <span className="text-text-3 font-mono text-xs leading-4 [overflow-wrap:anywhere]">
                       {strategy.file_name}
                     </span>
+                    <TodayPnl figures={books?.[strategy.id]} />
                   </div>
 
                   <div className="max-lg:contents lg:flex lg:min-w-0 lg:flex-col lg:justify-center lg:[grid-area:status]">
@@ -616,6 +644,17 @@ export default function PythonStrategyIndex() {
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Button variant="ghost" size="icon-xs" className={ROW_ICON_BUTTON} asChild>
+                          <Link to={`/python/${strategy.id}/live`} aria-label="View live P&L">
+                            <Activity className="h-4 w-4" />
+                          </Link>
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Live P&L, legs and orders</TooltipContent>
+                    </Tooltip>
+
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button variant="ghost" size="icon-xs" className={ROW_ICON_BUTTON} asChild>
                           <Link to={`/python/${strategy.id}/logs`} aria-label="View logs">
                             <FileText className="h-4 w-4" />
                           </Link>
@@ -705,6 +744,26 @@ export default function PythonStrategyIndex() {
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+/** Today's P&L under a strategy's name; nothing for one that has not traded. */
+function TodayPnl({ figures }: { figures: StrategyFigures | undefined }) {
+  if (!figures) return null
+  const { today_total, today_realized, open_legs, unpriced_legs, unmatched_legs } = figures
+  if (!today_realized && !open_legs && !unpriced_legs && !unmatched_legs) return null
+  return (
+    <span
+      className="text-text-2 text-xs leading-4"
+      title="Today's Live and Sandbox trades of this strategy, counted together"
+    >
+      P&L today, Live + Sandbox{' '}
+      <span className={cn('font-mono', pnlToneClass(today_total))}>{formatPnl(today_total)}</span>
+      {open_legs ? ` · ${open_legs} open` : ''}
+      {unpriced_legs ? ` · ${unpriced_legs} without a price` : ''}
+      {figures.shares_name ? <span className="text-warning"> · shared name</span> : null}
+      {unmatched_legs ? <span className="text-warning"> · {unmatched_legs} to check</span> : null}
+    </span>
   )
 }
 
