@@ -8,6 +8,7 @@ because the position book can be late. The harness is in ``scalping_desk``.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from types import SimpleNamespace
 
 import pytest
@@ -171,7 +172,7 @@ def test_a_stop_that_cannot_be_deleted_is_off_all_the_same(
     desk, presses, monkeypatch, press
 ) -> None:
     """It is deleted once the database can be written again."""
-    delete = scalping_db.delete_sl_state
+    delete: Callable[..., bool] = scalping_db.delete_sl_state
     fails_until = desk.clock.now + 20
 
     def busy(*args: object, **more: object) -> bool:
@@ -212,7 +213,7 @@ def test_nothing_slow_comes_between_two_orders_of_close_all(desk, presses, monke
     """The feed and the database each take twelve seconds."""
     first = desk.open(FREEZE, [])
     second = desk.open_second(FREEZE, [])
-    delete = scalping_db.delete_sl_state
+    delete: Callable[..., bool] = scalping_db.delete_sl_state
 
     def slowly(*args: object, **more: object) -> bool:
         time.sleep(12)

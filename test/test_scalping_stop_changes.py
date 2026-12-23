@@ -13,7 +13,7 @@ import random
 import time
 
 import pytest
-from scalping_desk import FREEZE, LEG
+from scalping_desk import FREEZE, LEG, SECOND_LEG
 from sqlalchemy import text
 
 import blueprints.scalping as scalping
@@ -126,6 +126,19 @@ def test_a_stop_that_fires_while_a_save_waits_for_the_database_sells_once(
         assert desk.stop_row()["exit_state"] == "needs_you"
     else:
         assert not desk.stop_is_on()
+
+
+def test_an_exit_does_not_wait_for_the_save_of_another_stop(desk, monkeypatch) -> None:
+    exchange = desk.open(FREEZE, [])
+    desk.open_second(FREEZE, [])
+    save_slowly(monkeypatch, "upsert_sl_state", 20.0)
+    second = {**saved_by_hand(), **SECOND_LEG, "current_sl": 92.0}
+    desk.clock.at(0, lambda: desk.monitor.save_stop(second))
+    desk.clock.at(0.05, lambda: desk.tick(94.0))
+    desk.clock.run(1)
+    assert sizes(exchange) == [FREEZE]
+    fall_on(desk, 30)
+    assert sizes(exchange) == [FREEZE]
 
 
 @pytest.mark.parametrize("busy", [0.3, 0.6, 1.0])
