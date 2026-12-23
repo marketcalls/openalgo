@@ -13,6 +13,15 @@ function model(overrides: Partial<AgentModel>): AgentModel {
   } as AgentModel
 }
 
+const REFUSED = {
+  result: 'inconclusive' as const,
+  message: 'Both engine slots are busy.',
+  at: 1,
+  automatic: true,
+  version: null,
+  refused: true,
+}
+
 describe('engineStatus', () => {
   const vectors: Array<[string, EngineSnapshot, RowStatus, 'Set up' | 'Manage', boolean]> = [
     [
@@ -44,9 +53,86 @@ describe('engineStatus', () => {
       true,
     ],
     [
-      'a chat engine before its safety test',
+      'a chat engine found signed in, whose safety test Set up starts',
+      claudeSnapshot({ tests_on_set_up: true }),
+      {
+        tone: 'attention',
+        text: 'Signed in, not set up yet. Set up sends one short test request on its account.',
+      },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine before a safety test the trader starts',
       claudeSnapshot(),
-      { tone: 'attention', text: 'Run the safety test' },
+      { tone: 'attention', text: 'Signed in, not set up yet' },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine that could not say whether it is signed in',
+      claudeSnapshot({ signed_in: null }),
+      { tone: 'attention', text: 'Sign-in not known, not set up yet' },
+      'Set up',
+      true,
+    ],
+    [
+      'an engine with no chats that could not say whether it is signed in',
+      grokSnapshot({ signed_in: null }),
+      { tone: null, text: 'Sign-in not known' },
+      'Manage',
+      true,
+    ],
+    [
+      'a chat engine that passed on the program at another path',
+      claudeSnapshot({ last_test: { ...REFUSED, result: 'pass', message: '', refused: false } }),
+      { tone: 'attention', text: 'Changed since its safety test' },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine whose safety test did not finish',
+      claudeSnapshot({
+        last_test: { ...REFUSED, message: '', refused: false },
+      }),
+      { tone: 'attention', text: 'Has not passed the safety test yet' },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine whose safety test needs something first',
+      claudeSnapshot({ test_refusal: 'There is no OpenAlgo API key yet.', last_test: REFUSED }),
+      { tone: 'attention', text: 'There is no OpenAlgo API key yet.' },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine whose first safety test could not start',
+      claudeSnapshot({ tests_on_set_up: true, last_test: REFUSED }),
+      {
+        tone: 'attention',
+        text: 'The safety test could not start. Both engine slots are busy. Set up tries again, with one short test request on its account.',
+      },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine whose first safety test could not start, with automatic tests off now',
+      claudeSnapshot({ last_test: REFUSED }),
+      {
+        tone: 'attention',
+        text: 'The safety test could not start. Both engine slots are busy. Press Test to try again.',
+      },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine whose safety test after an update could not start',
+      claudeSnapshot({ enabled: true, changed_since_test: true, last_test: REFUSED }),
+      {
+        tone: 'attention',
+        text: 'The safety test could not start. Both engine slots are busy. OpenAlgo tries again within the hour, or press Test.',
+      },
       'Set up',
       true,
     ],
@@ -58,14 +144,46 @@ describe('engineStatus', () => {
       true,
     ],
     [
-      'confined and off',
-      claudeSnapshot({ confinement: 'confined' }),
-      { tone: null, text: 'Off for chats' },
+      'a chat engine whose program changed since it passed',
+      claudeSnapshot({
+        enabled: true,
+        changed_since_test: true,
+        last_test: { ...REFUSED, result: 'pass', message: '', refused: false },
+      }),
+      { tone: 'attention', text: 'Changed since its safety test' },
+      'Set up',
+      true,
+    ],
+    [
+      'an engine in its first safety test',
+      claudeSnapshot({ testing: true }),
+      { tone: null, text: 'Checking safety' },
       'Manage',
       true,
     ],
     [
-      'confined and on, with its account',
+      'an engine whose first safety test is about to start',
+      claudeSnapshot({ test_waiting: true }),
+      { tone: null, text: 'Checking safety' },
+      'Manage',
+      true,
+    ],
+    [
+      'passed its safety test, then switched off',
+      claudeSnapshot({ confinement: 'confined', switched_off: true }),
+      { tone: 'attention', text: 'Off. Run its safety test to use it again' },
+      'Set up',
+      true,
+    ],
+    [
+      'switched off, with another program since',
+      claudeSnapshot({ changed_since_test: true, switched_off: true }),
+      { tone: 'attention', text: 'Off. Run its safety test to use it again' },
+      'Set up',
+      true,
+    ],
+    [
+      'passed its safety test, with its account',
       claudeSnapshot({ confinement: 'confined', enabled: true, account: 'trader@example.com' }),
       { tone: 'ready', text: 'Ready · trader@example.com' },
       'Manage',
@@ -74,7 +192,7 @@ describe('engineStatus', () => {
     [
       'failed its safety test',
       claudeSnapshot({ confinement: 'cannot_confine' }),
-      { tone: 'attention', text: 'Kept off for chats' },
+      { tone: 'attention', text: 'Did not pass the safety test' },
       'Manage',
       true,
     ],
