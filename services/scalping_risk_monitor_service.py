@@ -65,8 +65,6 @@ from enum import Enum, auto
 from functools import partial
 from typing import NamedTuple
 
-from sqlalchemy.exc import SQLAlchemyError
-
 from events.scalping_events import StopExitEvent
 from services.scalping_exit import (
     ARM_AGAIN,
@@ -1958,6 +1956,9 @@ class ScalpingRiskMonitor:
         Close is under way, or an exit has sold a part and is tried again, it is
         still for the position that is being closed: that takes the new level,
         and nothing is armed again.
+
+        Raises:
+            SQLAlchemyError: The stop until now could not be read. Nothing has changed.
         """
         from database.scalping_db import upsert_sl_state
 
@@ -1966,11 +1967,7 @@ class ScalpingRiskMonitor:
         with self.exit_writes:
             since = time.monotonic()
             runs = self._under_way(leg, mode)
-            try:
-                goes_on = bool(runs) or self._moves_a_stop_that_sold(leg, stop)
-            except SQLAlchemyError:
-                logger.exception("A new stop was not saved: the one before could not be read")
-                return None
+            goes_on = bool(runs) or self._moves_a_stop_that_sold(leg, stop)
             with self._lock:
                 was_removed = exit_key in self._to_delete
                 self._to_delete.discard(exit_key)

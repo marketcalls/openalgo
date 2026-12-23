@@ -718,7 +718,8 @@ def test_a_stop_that_cannot_be_compared_with_the_one_before_is_not_saved(desk, m
         answer = app.test_client().post("/scalping/api/sl", json=stop_at(85.0))
 
     assert answer.status_code == 500
-    assert answer.get_json() == {"status": "error", "message": "Failed to save SL state"}
+    message = "The database could not be read, so nothing was changed. Try it again."
+    assert answer.get_json() == {"status": "error", "message": message}
     assert [row["current_sl"] for row in scalping_db.get_active_sl_states("live")] == [90.0]
     assert desk.monitor._exits[key_of(LIVE), "live"] is sold_a_part
 

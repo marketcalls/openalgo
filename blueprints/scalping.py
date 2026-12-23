@@ -1090,7 +1090,12 @@ def upsert_sl():
 
     from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-    result = get_scalping_risk_monitor().save_stop(cleaned)
+    try:
+        result = get_scalping_risk_monitor().save_stop(cleaned)
+    except Exception:
+        logger.exception("The stop of %s could not be saved", symbol)
+        message = "The database could not be read, so nothing was changed. Try it again."
+        return jsonify({"status": "error", "message": message}), 500
     if result is None:
         return jsonify({"status": "error", "message": "Failed to save SL state"}), 500
     _notify_risk_monitor()
