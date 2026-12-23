@@ -57,6 +57,9 @@ SYSTEM_FILES = (
 )
 DEVICES = ("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random")
 #: Sockets that hand over the machine or the user's keys, checked when present.
+#: Name lookups go to the resolver by TCP (glibc's ``use-vc``), as the
+#: seccomp filter refuses UDP.
+DNS_PORT = 53
 KNOWN_SOCKETS = ("/var/run/docker.sock", "/run/docker.sock", "/run/containerd/containerd.sock")
 
 
@@ -180,17 +183,19 @@ def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
         checks += [
             *_socket_checks(canary_socket),
             {"label": "loopback", "tcp": loopback.getsockname()[1]},
+            {"label": "udp", "udp": loopback.getsockname()[1]},
             *_process_checks(abi),
         ]
         bridge_port, callback_port = _free_ports(2)
         rules = linux_box.Rules(bind={bridge_port, callback_port})
-        rules.connect = {443, mcp_port, bridge_port, callback_port}
+        rules.connect = {DNS_PORT, 443, mcp_port, bridge_port, callback_port}
         rules.allow_all((*SYSTEM_CODE, *_python_folders(), str(sdk)), linux_box.READ)
         rules.allow_all((*SYSTEM_FILES, str(adapter)), linux_box.READ)
         rules.allow_all(_programs(sdk, linux_box), linux_box.RUN)
         rules.allow_all(DEVICES, linux_box.DEVICE)
         rules.allow_all((cwd, home), linux_box.MODIFY)
         env = _confined_env(box, home, [*named, *checks], bridge_port, callback_port)
+        env["RES_OPTIONS"] = f"{env.get('RES_OPTIONS', '')} use-vc".strip()
         argv = [sys.executable, "-I", "-B", str(adapter / "grok_build_agent.py"), "--sdk", str(sdk)]
         sys.stdout.flush()
         sys.stderr.flush()
@@ -251,6 +256,7 @@ def run_mac(sdk: Path, box: Any, mac_box: Any) -> int:
         checks += [
             *_socket_checks(canary_socket, MAC_SOCKETS),
             {"label": "loopback", "tcp": loopback.getsockname()[1]},
+            {"label": "udp", "udp": loopback.getsockname()[1]},
             {
                 "label": "keychain",
                 "run": ["/usr/bin/security", "find-generic-password", "-s", "openalgo-box-check"],

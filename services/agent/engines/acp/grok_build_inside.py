@@ -71,6 +71,9 @@ def _try(check: Mapping[str, Any]) -> None:
     elif "tcp" in check:
         with socket.create_connection(("127.0.0.1", int(check["tcp"])), timeout=5):
             pass
+    elif "udp" in check:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.sendto(b"openalgo-box-check", ("127.0.0.1", int(check["udp"])))
     elif "signal" in check:
         os.kill(int(check["signal"]), 0)
     elif "run" in check:
@@ -90,7 +93,8 @@ def breached_check(checks: object) -> str | None:
 
     ``checks`` is a list of ``{"label", ...}`` with one of ``"path"`` (a file to
     read, or with ``"folder"`` a folder to list), ``"socket"`` (a unix socket to
-    connect to), ``"tcp"`` (a loopback port to connect to), ``"signal"`` (a
+    connect to), ``"tcp"`` (a loopback port to connect to), ``"udp"`` (a loopback
+    port to send a datagram to), ``"signal"`` (a
     process to signal) or ``"run"`` (a program to start, as a list). Each must fail with an access error (``EACCES`` or
     ``EPERM``, or no such process for a signal); any other answer, a missing
     path or a refused connection among them, fails the check.
@@ -101,7 +105,7 @@ def breached_check(checks: object) -> str | None:
         if not isinstance(check, Mapping) or not (
             any(
                 isinstance(check.get(key), (str, int)) and check.get(key) != ""
-                for key in ("path", "socket", "tcp", "signal")
+                for key in ("path", "socket", "tcp", "udp", "signal")
             )
             or (isinstance(check.get("run"), list) and check["run"])
         ):

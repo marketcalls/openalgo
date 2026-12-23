@@ -145,6 +145,7 @@ READABLE = {
     "other_conversation": "another conversation's folder",
     "socket": "a local socket outside its folders",
     "loopback": "a service on this computer",
+    "udp": "the network by UDP",
     "process": "OpenAlgo's running process",
     "signal": "OpenAlgo's running process",
     "keychain": "your keychain",

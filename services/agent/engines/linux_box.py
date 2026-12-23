@@ -238,9 +238,12 @@ def _landlock(rules: Rules, abi: int) -> None:
 
 
 def seccomp_program(arch: Arch) -> bytes:
-    """The filter: unix sockets, io_uring, ptrace and process_vm_* refused with
-    EPERM, any other architecture killed, everything else allowed."""
-    ld, jeq, jge, ret = 0x20, 0x15, 0x35, 0x06
+    """The filter: every socket but TCP over IPv4 or IPv6 (unix, UDP, raw,
+    netlink, packet, vsock and the rest), io_uring, ptrace and process_vm_*
+    refused with EPERM, any other architecture killed, everything else allowed.
+    ``socketpair`` stays allowed: Node.js and Python talk to their own child
+    processes through it, and it reaches no one else."""
+    ld, jeq, jge, ret, mask = 0x20, 0x15, 0x35, 0x06, 0x54
     allow, kill, refuse = 0x7FFF0000, 0x80000000, 0x00050000 | errno.EPERM
     code: list[tuple[int, int, int, int]] = [
         (ld, 0, 0, 4),
@@ -252,10 +255,18 @@ def seccomp_program(arch: Arch) -> bytes:
         code += [(jge, 0, 1, 0x40000000), (ret, 0, 0, kill)]
     for number in arch.denied:
         code += [(jeq, 0, 1, number), (ret, 0, 0, refuse)]
+    af_inet, af_inet6, sock_stream, sock_type_mask, ipproto_tcp = 2, 10, 1, 0xF, 6
     code += [
-        (jeq, 0, 3, arch.socket),
+        (jeq, 0, 10, arch.socket),
         (ld, 0, 0, 16),
-        (jeq, 0, 1, 1),
+        (jeq, 1, 0, af_inet),
+        (jeq, 0, 6, af_inet6),
+        (ld, 0, 0, 24),
+        (mask, 0, 0, sock_type_mask),
+        (jeq, 0, 3, sock_stream),
+        (ld, 0, 0, 32),
+        (jeq, 2, 0, 0),
+        (jeq, 1, 0, ipproto_tcp),
         (ret, 0, 0, refuse),
         (ret, 0, 0, allow),
     ]

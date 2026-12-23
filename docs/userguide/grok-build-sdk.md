@@ -137,11 +137,13 @@ boundary the operating system enforces, and never without it:
   seccomp filter, set by the Linux kernel. It may read the system's programs
   and libraries, OpenAlgo's Python and the engine's own program folder, read
   and write that conversation's working folder and a home beside it, and
-  connect to port 443 on the internet and to OpenAlgo's tools for that turn.
+  connect over TCP to port 443 on the internet, to the name server on port
+  53 (name lookups go by TCP) and to OpenAlgo's tools for that turn.
   It cannot read your home folder, OpenAlgo's folder, `.env`, database or key
   vault, another conversation's folder or `/proc` (so not OpenAlgo's
   environment either), connect to any unix socket (Docker's, an SSH agent's,
-  or any other), connect to another port on this computer, or start any
+  or any other), send UDP or open any socket other than TCP, connect to
+  another port on this computer, or start any
   program but OpenAlgo's Python and the SDK's Node.js, not even a shell. This
   needs **Linux kernel 6.7 or newer** with Landlock switched on; on an older
   kernel the turn is refused in a plain sentence, and the other engines
@@ -154,7 +156,7 @@ boundary the operating system enforces, and never without it:
 Before each turn, from inside the boundary, the engine checks that it cannot
 read OpenAlgo's `.env`, database, key vault and folder, your user folder, and
 another conversation's folder; on Linux and macOS also that it cannot connect
-to a unix socket or a port on this computer outside its own, on Linux that it
+to a unix socket or a port on this computer outside its own or send UDP, on Linux that it
 cannot read OpenAlgo's process under `/proc`, and on macOS that it cannot
 signal OpenAlgo's process or start the keychain's `security` tool or `open`. If any one of them is readable, or a check
 cannot run, the turn does not start and the Agent says which one in a plain
@@ -170,8 +172,8 @@ sentence. There is no setting to skip the boundary or the check.
 
 Known limits of the boundary, written down rather than hidden:
 
-- On Linux and macOS it may still send UDP, which name lookups need; it
-  cannot connect to anything over TCP beyond what is listed above.
+- It can reach any internet address on port 443, and on Linux any on port
+  53 over TCP: the kernel's rules name ports, not addresses.
 - On a Linux kernel before 6.12 it could still send a signal, such as one
   that ends a program, to your other programs that run as the same user;
   from 6.12 the kernel keeps signals inside the boundary.

@@ -390,8 +390,10 @@ box = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = box
 spec.loader.exec_module(box)
 allowed, planted, open_port, shut_port, sock, node = sys.argv[2:8]
-rules = box.Rules(connect={int(open_port)})
-for path in ("/usr", "/lib", "/lib64", "/bin", "/etc/ld.so.cache", sys.base_prefix, sys.prefix):
+rules = box.Rules(connect={int(open_port), 53})
+for path in ("/usr", "/lib", "/lib64", "/bin", sys.base_prefix, sys.prefix):
+    rules.allow(path, box.READ)
+for path in ("/etc/ld.so.cache", "/etc/nsswitch.conf", "/etc/hosts", "/etc/resolv.conf", "/etc/gai.conf", "/etc/host.conf"):
     rules.allow(path, box.READ)
 programs = [os.path.realpath(sys.executable), *([node] if node else [])]
 for program in list(programs):
@@ -430,6 +432,12 @@ def udp():
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
         probe.sendto(b"x", ("127.0.0.1", int(shut_port)))
 
+def netlink():
+    socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 0).close()
+
+def lookup():
+    socket.getaddrinfo("github.com", 443, type=socket.SOCK_STREAM)
+
 def io_uring():
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
@@ -447,6 +455,8 @@ attempt("list_outside", lambda: os.listdir(os.path.dirname(planted)))
 attempt("unix_socket", unix)
 attempt("abstract_socket", abstract)
 attempt("udp", udp)
+attempt("netlink", netlink)
+attempt("lookup", lookup)
 attempt("signal_parent", lambda: os.kill(os.getppid(), 0))
 attempt("tcp_allowed", lambda: connect(int(open_port)))
 attempt("tcp_other", lambda: connect(int(shut_port)))
@@ -458,8 +468,21 @@ if node:
     attempt("node_runs", lambda: run(node, "-e", "process.stdout.write('started')"))
     attempt("node_reads", lambda: run(node, "-e", sys.argv[-1], planted))
     attempt("node_socket", lambda: run(node, "-e", "require('net').connect(" + repr(sock) + ").on('error', e => { console.log(e.code); process.exit(3) })"))
+    attempt("node_tcp", lambda: run(node, "-e", "require('net').connect(" + open_port + ", '127.0.0.1').on('connect', () => process.exit(0)).on('error', e => { console.log(e.code); process.exit(3) })"))
+    attempt("node_udp", lambda: run(node, "-e", "const s = require('dgram').createSocket('udp4'); s.on('error', e => { console.log(e.code); process.exit(3) }); s.send('x', " + shut_port + ", '127.0.0.1', e => { if (e) { console.log(e.code); process.exit(3) } process.exit(0) })"))
+    attempt("node_lookup", lambda: run(node, "-e", "require('dns').lookup('github.com', e => { if (e) { console.log(e.code); process.exit(3) } process.exit(0) })"))
 print(json.dumps(said))
 """
+
+
+def _resolves(name: str) -> bool:
+    import socket
+
+    try:
+        socket.getaddrinfo(name, 443)
+    except OSError:
+        return False
+    return True
 
 
 def _node() -> str:
@@ -543,19 +566,28 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
             capture_output=True,
             timeout=180,
             check=False,
+            env={**os.environ, "RES_OPTIONS": "use-vc"},
         )
     assert done.returncode == 0, done.stderr.decode(errors="replace")[-3000:]
     said = json.loads(done.stdout.decode().splitlines()[-1])
     assert said["abi"] >= linux_box.MIN_ABI
+    if _resolves("github.com"):
+        assert said["lookup"] == "ok", ("a name lookup by TCP", said)
+        if node:
+            assert said["node_lookup"].startswith("exit 0"), said
+    if node:
+        assert said["node_tcp"].startswith("exit 0"), said
+        assert said["node_udp"].startswith("exit 3") and "EPERM" in said["node_udp"], said
     assert said["write_allowed"] == "ok"
     assert said["tcp_allowed"] == "ok"
-    assert said["udp"] == "ok", "Landlock has no UDP rules: a known limit, in the guide"
     assert said["signal_parent"] == ("refused" if said["abi"] >= 6 else "ok"), said
     for name in (
         "read_planted",
         "list_outside",
         "unix_socket",
         "abstract_socket",
+        "udp",
+        "netlink",
         "tcp_other",
         "proc_parent",
         "proc_list",
@@ -577,7 +609,7 @@ def test_below_abi_4_confining_refuses_and_names_the_kernel(monkeypatch) -> None
         assert refused.value.what == what
 
 
-def test_the_seccomp_filter_refuses_unix_sockets_and_kills_other_architectures() -> None:
+def test_the_seccomp_filter_lets_only_tcp_sockets_and_kills_other_architectures() -> None:
     import struct
 
     for arch in linux_box.ARCHES.values():
@@ -586,9 +618,62 @@ def test_the_seccomp_filter_refuses_unix_sockets_and_kills_other_architectures()
         assert code[0] == (0x20, 0, 0, 4)
         assert code[1] == (0x15, 1, 0, arch.audit)
         assert code[2] == (0x06, 0, 0, 0x80000000)
-        assert (0x15, 0, 3, arch.socket) in code
+        assert (0x15, 0, 10, arch.socket) in code
+        assert (0x54, 0, 0, 0xF) in code
         assert code[-1] == (0x06, 0, 0, 0x7FFF0000)
         assert code[-2] == (0x06, 0, 0, 0x00050001)
+
+
+def _filter_answer(program: bytes, audit: int, number: int, *args: int) -> int:
+    """What the classic BPF ``program`` returns for one system call."""
+    import struct
+
+    data = struct.pack("<iIQ6Q", number, audit, 0, *args, *([0] * (6 - len(args))))
+    code = [struct.unpack_from("<HBBI", program, at) for at in range(0, len(program), 8)]
+    at, acc = 0, 0
+    while True:
+        op, jt, jf, k = code[at]
+        if op == 0x20:
+            acc = struct.unpack_from("<I", data, k)[0]
+        elif op == 0x54:
+            acc &= k
+        elif op == 0x06:
+            return k
+        elif op in (0x15, 0x35):
+            taken = acc == k if op == 0x15 else acc >= k
+            at += jt if taken else jf
+        else:
+            raise AssertionError(f"unknown instruction {op:#x}")
+        at += 1
+
+
+@pytest.mark.parametrize("name", list(linux_box.ARCHES))
+def test_the_seccomp_filter_answers_each_socket_as_meant(name: str) -> None:
+    arch = linux_box.ARCHES[name]
+    program = linux_box.seccomp_program(arch)
+    allow, kill, refuse = 0x7FFF0000, 0x80000000, 0x00050001
+    flags = 0o4000 | 0o2000000
+
+    def socket_call(family: int, kind: int, protocol: int = 0) -> int:
+        return _filter_answer(program, arch.audit, arch.socket, family, kind, protocol)
+
+    assert socket_call(2, 1) == allow
+    assert socket_call(2, 1 | flags, 6) == allow
+    assert socket_call(10, 1 | flags) == allow
+    assert socket_call(2, 2) == refuse
+    assert socket_call(10, 2 | flags) == refuse
+    assert socket_call(2, 3) == refuse
+    assert socket_call(2, 5) == refuse
+    assert socket_call(2, 1, 132) == refuse
+    for family in (1, 16, 17, 40):
+        assert socket_call(family, 1) == refuse
+        assert socket_call(family, 2) == refuse
+    for number in arch.denied:
+        assert _filter_answer(program, arch.audit, number) == refuse
+    assert _filter_answer(program, arch.audit, 0) == allow
+    assert _filter_answer(program, 0x40000003, arch.socket, 2, 1) == kill
+    if arch.x32:
+        assert _filter_answer(program, arch.audit, 0x40000000 | arch.socket, 2, 1) == kill
 
 
 LANDLOCK_ONLY = r"""
