@@ -168,10 +168,22 @@ def _drop(root: Path, name: str) -> None:
         return
 
 
+def _gone(path: Path) -> bool:
+    """True only when ``path`` is certainly not there; a folder that cannot be
+    read for now, on a drive not mounted for one, counts as there."""
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def sweep(root: Path) -> None:
-    """Delete the containers whose working folder is gone."""
+    """Delete the containers whose working folder is certainly gone."""
     for name, folder in _ledger(root).items():
-        if (root / folder).is_dir():
+        if not _gone(root / folder):
             continue
         try:
             win_box.delete_container(name)

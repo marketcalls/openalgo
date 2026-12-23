@@ -407,8 +407,9 @@ function RemoveOwnCopy({ engine }: { engine: EngineSnapshot }) {
       {asking ? (
         <>
           <p className="text-sm text-muted-foreground">
-            This deletes {engine.title}, its chats' working folders and what it kept for them on
-            this machine. Your chats in OpenAlgo and your sign-in stay.
+            This deletes {engine.title} from this machine, and with it the working folders of all
+            your {engine.title} chats and everything it kept for them. The chats themselves stay in
+            OpenAlgo, and so does your sign-in. A chat that is answering must finish first.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button

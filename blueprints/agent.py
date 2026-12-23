@@ -2853,13 +2853,18 @@ def remove_engine(kind: str):
 
     Returns:
         202 ``{data: {own_copy}}``; 404 for an engine with no copy of its own;
-        409 while it installs or removes.
+        409 while it installs or removes, or while one of its chats answers.
     """
     spec, refusal = _engine_spec_or_404(kind)
     if refusal:
         return refusal
     if engine_standalone.offered(spec) is None:
         return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
+    if any(run.spec.kind == spec.kind for run in engine_run.running()):
+        return _error(
+            f"A {spec.title} chat is answering. Stop it or let it finish, then choose Remove again.",
+            409,
+        )
     settings, refusal = _saved_engines()
     if refusal:
         return refusal

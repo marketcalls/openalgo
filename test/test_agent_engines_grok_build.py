@@ -657,6 +657,41 @@ def test_a_change_to_the_adapter_or_the_boundary_asks_for_the_safety_test_again(
         copy.write_bytes(original)
 
 
+class _Containers:
+    def __init__(self) -> None:
+        self.deleted: list[str] = []
+
+    def delete_container(self, name: str) -> None:
+        self.deleted.append(name)
+
+
+def test_app_start_deletes_a_container_only_when_its_folder_is_certainly_gone(
+    tmp_path, monkeypatch
+):
+    from services.agent.engines.acp import grok_build_box
+
+    containers = _Containers()
+    monkeypatch.setattr(grok_build_box, "win_box", containers)
+    root = tmp_path / "engines"
+    (root / "c-kept").mkdir(parents=True)
+    (root / "c-unreadable").mkdir()
+    for name, folder in (("kept", "c-kept"), ("gone", "c-gone"), ("unreadable", "c-unreadable")):
+        grok_build_box._remember(root, name, folder)
+    real_stat = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if self.name == "c-unreadable":
+            raise PermissionError(13, "not now")
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    grok_build_box.sweep(root)
+    grok_build_box.sweep(tmp_path / "not mounted" / "engines")
+
+    assert containers.deleted == ["gone"]
+    assert sorted(grok_build_box._ledger(root)) == ["kept", "unreadable"]
+
+
 class TestLeftovers:
     @pytest.fixture
     def box(self, grok, monkeypatch) -> _Box:

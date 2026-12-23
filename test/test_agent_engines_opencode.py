@@ -3077,6 +3077,21 @@ def test_removing_its_own_opencode_deletes_every_version_and_refreshes(
     assert opencode_row(client)["own_copy"]["state"] == "absent"
 
 
+def test_remove_is_refused_while_one_of_its_chats_answers(client, engines, monkeypatch):
+    monkeypatch.setattr(standalone, "_states", {})
+    busy = SimpleNamespace(spec=SimpleNamespace(kind="opencode"))
+    monkeypatch.setattr(agent_routes.engine_run, "running", lambda: [busy])
+    started = []
+    monkeypatch.setattr(standalone, "start_remove", lambda *a: started.append(a) or True)
+
+    status, body = ask(client, "delete", f"{ENGINES}/opencode/install")
+    monkeypatch.undo()
+
+    assert status == 409, body
+    assert "is answering" in json.dumps(body)
+    assert started == []
+
+
 def test_its_own_opencode_installs_once_at_a_time_and_says_why_it_failed(
     client, engines, monkeypatch
 ):
