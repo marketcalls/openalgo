@@ -64,7 +64,7 @@ _AXIS_NAMES = {
     "baselineLabel": "baseline",
 }
 #: Parameters that name one entry of each figure list.
-_ENTRY_NAMES = ("labels", "rows")
+_ENTRY_NAMES = ("labels", "rows", "columns", "cohorts", "periods")
 
 #: Functions that pass their first argument's figures on.
 _PASSES_ON = frozenset(
@@ -73,6 +73,8 @@ _PASSES_ON = frozenset(
         *("Filter", "Sort"),
     }
 )
+#: Those of them that answer one item of a list.
+_PICKS_ITEM = frozenset({"First", "Last"})
 _COMPARISONS = frozenset({"==", "!=", ">", "<", ">=", "<="})
 _SCALES = frozenset({"*", "/", "%"})
 
@@ -128,14 +130,65 @@ class Held:
         return isinstance(self.value, (int, float)) and not isinstance(self.value, bool)
 
 
-def _value_parts(node: Node) -> Iterator[Node]:
-    """The parts of a list, an object or a choice that can show as its value."""
-    if isinstance(node, openui_lang.Ternary):
-        yield from (node.then, node.otherwise)
+@dataclass(frozen=True)
+class _At:
+    """An index into a value: the entry it names, or None when only the drawn view knows it."""
+
+    key: str | None = None
+
+
+#: The fields and indexes still to follow into a value: ``.quote[0].ltp``.
+_Path = tuple[str | _At, ...]
+
+
+def _index_key(index: Node) -> str | None:
+    value = index.value if isinstance(index, openui_lang.Lit) else None
+    return str(value) if isinstance(value, (str, int)) and not isinstance(value, bool) else None
+
+
+def _in_item(path: _Path) -> _Path:
+    """``path`` as one item of a list is followed.
+
+    A field of a list is that field of every item, so the first index picks an
+    item, wherever it stands: ``rows.quote[0].ltp`` is ``quote.ltp`` of a row.
+    """
+    at = next((at for at, step in enumerate(path) if isinstance(step, _At)), None)
+    return path if at is None else (*path[:at], *path[at + 1 :])
+
+
+def _entries(node: openui_lang.Obj, path: _Path) -> Iterator[tuple[Node, _Path]]:
+    for name, value in node.entries:
+        if not path or path[0] in (name, _At(name), _At()):
+            yield value, path[1:]
+
+
+def _passed_on(node: openui_lang.Call, path: _Path) -> tuple[Node, _Path] | None:
+    """The argument of a function that its answer shows, with the path to follow into it."""
+    if node.name == "Each" and len(node.args) > 2:
+        return node.args[2], _in_item(path)
+    if node.name in _PASSES_ON and node.args:
+        return node.args[0], (_At(), *path) if node.name in _PICKS_ITEM else path
+    return None
+
+
+def _parts(node: Node, path: _Path) -> Iterator[tuple[Node, _Path]]:
+    """What can show as ``node``'s value at ``path``, each part with the path left in it."""
+    if isinstance(node, openui_lang.Member):
+        yield node.target, (node.field, *path)
     elif isinstance(node, openui_lang.Index):
-        yield node.target
+        yield node.target, (_At(_index_key(node.index)), *path)
+    elif isinstance(node, openui_lang.Obj):
+        yield from _entries(node, path)
+    elif isinstance(node, openui_lang.Arr):
+        yield from ((item, _in_item(path)) for item in node.items)
+    elif isinstance(node, openui_lang.Ternary):
+        yield from ((node.then, path), (node.otherwise, path))
+    elif isinstance(node, openui_lang.Call):
+        passed = _passed_on(node, path)
+        if passed is not None:
+            yield passed
     elif not (isinstance(node, openui_lang.Unary) and node.op == "!"):
-        yield from openui_lang.children(node)
+        yield from ((part, path) for part in openui_lang.children(node))
 
 
 class TooLarge(Exception):
@@ -147,6 +200,8 @@ class TooLarge(Exception):
 MAX_STEPS = 300_000
 #: How long a chain of ``$variables``, each starting as the next, is read.
 MAX_VARIABLE_CHAIN = 4
+#: How many fields and indexes into one value are followed.
+MAX_PATH = 32
 
 
 @dataclass
@@ -163,20 +218,21 @@ class _Budget:
 class _Reader:
     """Reads what one expression can show, each name once for each way it is reached.
 
-    ``variables`` counts the ``$variables`` followed to reach a node.
+    ``variables`` counts the ``$variables`` followed to reach a node, and
+    ``path`` is the fields and indexes still to follow into it.
     """
 
     program: Program
     budget: _Budget
-    seen: set[tuple[str, str | None, bool]] = field(default_factory=set)
+    seen: set[tuple[str, _Path, bool]] = field(default_factory=set)
 
-    def named(self, node: Node, key: str | None, variables: int) -> tuple[Node, int] | None:
+    def named(self, node: Node, path: _Path, variables: int) -> tuple[Node, int] | None:
         """What a name or a ``$variable`` stands for, and how many ``$variables`` led there."""
         is_state = isinstance(node, openui_lang.State)
         name = f"${node.name}" if is_state else node.name  # type: ignore[union-attr]
         statement = self.program.statements.get(name)
         variables += is_state
-        reached = (name, key, variables > 0)
+        reached = (name, path, variables > 0)
         if statement is None or statement.kind not in ("value", "state") or reached in self.seen:
             return None
         if variables > MAX_VARIABLE_CHAIN:
@@ -184,30 +240,35 @@ class _Reader:
         self.seen.add(reached)
         return statement.value, variables
 
-    def values(self, node: Node, variables: int = 0) -> Iterator[Held]:
+    def values(self, node: Node, variables: int = 0, path: _Path = ()) -> Iterator[Held]:
         self.budget.spend()
+        if len(path) > MAX_PATH:
+            raise TooLarge
         if isinstance(node, openui_lang.Lit):
-            yield Held(node.value, variables > 0)
+            if not any(isinstance(step, str) for step in path):
+                yield Held(node.value, variables > 0)
         elif isinstance(node, openui_lang.Ref | openui_lang.State):
-            target = self.named(node, None, variables)
+            target = self.named(node, path, variables)
             if target is not None:
-                yield from self.values(*target)
+                yield from self.values(*target, path)
         elif isinstance(node, openui_lang.Binary):
-            yield from self._binary(node, variables)
-        elif isinstance(node, openui_lang.Member):
-            yield from self.fields(node.target, node.field, variables)
-        elif isinstance(node, openui_lang.Call):
-            if node.at:
-                yield from self._function(node, variables)
+            yield from self._binary(node, variables, path)
+        elif isinstance(node, openui_lang.Call) and openui_lang.is_component(node):
+            if path:
+                # A drawn part is an object too: ``card.props.value`` is its argument.
+                for argument in node.args:
+                    yield from self.values(argument, variables)
         else:
-            for part in _value_parts(node):
-                yield from self.values(part, variables)
+            for part, left in _parts(node, path):
+                yield from self.values(part, variables, left)
+            if isinstance(node, openui_lang.Call) and node.name == "Each":
+                yield from self._looped(node, variables)
 
-    def _binary(self, node: openui_lang.Binary, variables: int) -> Iterator[Held]:
+    def _binary(self, node: openui_lang.Binary, variables: int, path: _Path) -> Iterator[Held]:
         if node.op in _COMPARISONS:
             return
         if node.op == "&&":
-            yield from self.values(node.right, variables)
+            yield from self.values(node.right, variables, path)
             return
         if node.op == "+":
             joined = self._joined(node)
@@ -219,12 +280,12 @@ class _Reader:
             # A factor beside a read is only labelled: the browser says it was typed.
             parts = [part for part in parts if self.reads(part)] or parts
         for part in parts:
-            yield from self.values(part, variables)
+            yield from self.values(part, variables, path)
 
     def _joined(self, node: Node) -> str | float | None:
         """Literals added or joined by ``+``; None when anything else is among them."""
         self.budget.spend()
-        node = resolved(self.program, node)
+        node = settled(self.program, self.budget, node)
         if isinstance(node, openui_lang.Lit):
             written = isinstance(node.value, (str, int, float)) and not isinstance(node.value, bool)
             return node.value if written else None
@@ -237,15 +298,10 @@ class _Reader:
             return f"{left}{right}"
         return left + right
 
-    def _function(self, node: openui_lang.Call, variables: int) -> Iterator[Held]:
-        if node.name in _PASSES_ON and node.args:
-            yield from self.values(node.args[0], variables)
-        elif node.name == "Each" and len(node.args) > 2:
-            yield from self.values(node.args[2], variables)
-            yield from self._looped(node, variables)
-
     def _looped(self, node: openui_lang.Call, variables: int) -> Iterator[Held]:
         """The list an ``@Each`` goes over, when what it draws reads its loop variable."""
+        if len(node.args) < 3:
+            return
         listed, variable, drawn = node.args[:3]
         name = variable.value if isinstance(variable, openui_lang.Lit) else None
         for part in openui_lang.walk(drawn):
@@ -254,50 +310,28 @@ class _Reader:
                 yield from self.values(listed, variables)
                 return
 
-    def fields(self, node: Node, key: str, variables: int) -> Iterator[Held]:
-        """What ``node.key`` can show: that field of an object, or of each object in a list."""
-        self.budget.spend()
-        if isinstance(node, openui_lang.Obj):
-            for name, value in node.entries:
-                if name == key:
-                    yield from self.values(value, variables)
-        elif isinstance(node, openui_lang.Ref | openui_lang.State):
-            target = self.named(node, key, variables)
-            if target is not None:
-                yield from self.fields(target[0], key, target[1])
-        elif isinstance(node, openui_lang.Member | openui_lang.Index):
-            yield from self.fields(node.target, key, variables)
-        elif isinstance(node, openui_lang.Call):
-            yield from self._fields_of_call(node, key, variables)
-        else:
-            for child in openui_lang.children(node):
-                yield from self.fields(child, key, variables)
-
-    def _fields_of_call(self, node: openui_lang.Call, key: str, variables: int) -> Iterator[Held]:
-        if node.name == "Each" and len(node.args) > 2:
-            yield from self.fields(node.args[2], key, variables)
-            yield from self._looped(node, variables)
-        elif node.name in _PASSES_ON and node.args:
-            yield from self.fields(node.args[0], key, variables)
-
     def reads(self, node: Node) -> bool:
         """Whether a Query's answer can reach ``node``'s value."""
-        seen: set[str] = set()
-        pending = [node]
+        seen: set[tuple[str, _Path]] = set()
+        pending: list[tuple[Node, _Path]] = [(node, ())]
         while pending:
             self.budget.spend()
-            part = pending.pop()
+            part, path = pending.pop()
+            if len(path) > MAX_PATH:
+                raise TooLarge
             if isinstance(part, openui_lang.Ref | openui_lang.State):
                 name = f"${part.name}" if isinstance(part, openui_lang.State) else part.name
                 statement = self.program.statements.get(name)
-                if statement is None or name in seen:
+                if statement is None or (name, path) in seen:
                     continue
                 if statement.kind == "query":
                     return True
-                seen.add(name)
-                pending.append(statement.value)
+                seen.add((name, path))
+                pending.append((statement.value, path))
+            elif isinstance(part, openui_lang.Call) and (not path or part.name == "Each"):
+                pending += [(argument, ()) for argument in part.args]
             elif not (isinstance(part, openui_lang.Binary) and part.op in _COMPARISONS):
-                pending += _value_parts(part)
+                pending += _parts(part, path)
         return False
 
 
@@ -308,6 +342,29 @@ def resolved(program: Program, node: Node) -> Node:
             break
         node = program.statements[node.name].value
     return node
+
+
+def settled(program: Program, budget: _Budget, node: Node, depth: int = 0) -> Node:
+    """The expression a name, or a field or an index of a written value, stands for.
+
+    ``node`` itself when only the drawn view knows it.
+    """
+    budget.spend()
+    node = resolved(program, node)
+    if depth > MAX_PATH or not isinstance(node, openui_lang.Member | openui_lang.Index):
+        return node
+    holder = settled(program, budget, node.target, depth + 1)
+    key = node.field if isinstance(node, openui_lang.Member) else _index_key(node.index)
+    found: Node | None = None
+    if isinstance(holder, openui_lang.Obj):
+        budget.spend(len(holder.entries))
+        found = dict(holder.entries).get(key) if key is not None else None
+    elif isinstance(holder, openui_lang.Arr) and isinstance(node, openui_lang.Member):
+        budget.spend(len(holder.items))
+        return openui_lang.Arr(tuple(openui_lang.Member(item, node.field) for item in holder.items))
+    elif isinstance(holder, openui_lang.Arr) and key is not None and key.isdecimal():
+        found = holder.items[int(key)] if int(key) < len(holder.items) else None
+    return node if found is None else settled(program, budget, found, depth + 1)
 
 
 @dataclass
@@ -321,6 +378,7 @@ class Figures:
     #: Each dashboard component's parameters, in order.
     signatures: dict[str, Any]
     budget: _Budget = field(default_factory=_Budget)
+    _stands_for: dict[int, tuple[Node, Node]] = field(default_factory=dict)
     _written: dict[int, tuple[bool, bool]] = field(default_factory=dict)
     _named_parts: dict[str, bool] = field(default_factory=dict)
     _entries: dict[int, tuple[bool, ...]] = field(default_factory=dict)
@@ -331,6 +389,12 @@ class Figures:
         if node is None:
             return []
         return list(_Reader(self.program, self.budget).values(node))
+
+    def _settled(self, node: Node) -> Node:
+        """:func:`settled`, once for each node: the other caches are keyed by its answers."""
+        if id(node) not in self._stands_for:
+            self._stands_for[id(node)] = (node, settled(self.program, self.budget, node))
+        return self._stands_for[id(node)][1]
 
     def texts(self, node: Node | None) -> list[str]:
         """Every piece of written text ``node`` can show."""
@@ -370,7 +434,7 @@ class Figures:
         """Whether ``node`` can show a written figure, and one that came through a $variable."""
         if node is None:
             return False, False
-        node = resolved(self.program, node)
+        node = self._settled(node)
         if id(node) not in self._written:
             figures = [part for part in self.held(node) if part.is_figure]
             through_state = any(part.through_state for part in figures)
@@ -378,7 +442,7 @@ class Figures:
         return self._written[id(node)]
 
     def _items(self, node: Node | None) -> tuple[Node, ...]:
-        listed = resolved(self.program, node) if node is not None else None
+        listed = self._settled(node) if node is not None else None
         return listed.items if isinstance(listed, openui_lang.Arr) else ()
 
     def _arguments(self, call: openui_lang.Call) -> dict[str, Node]:
@@ -445,15 +509,13 @@ class Figures:
         """The first row, column or entry label that names a market figure written beside it."""
         lists = list(self._figures(call).values())
         for part in self._items(args.get("series")):
-            series = resolved(self.program, part)
+            series = self._settled(part)
             if isinstance(series, openui_lang.Call):
                 lists += self._figures(series).values()
         for name in _ENTRY_NAMES:
             found = self._written_beside(args.get(name), lists)
             if found is not None:
                 return found
-        if call.name == "Heatmap":
-            return self._written_beside(args.get("columns"), self._items(args.get("values")))
         if call.name == "Table":
             return self._market_row(args)
         return None
@@ -462,7 +524,7 @@ class Figures:
         columns = [
             values
             for part in self._items(args.get("columns"))
-            if isinstance(column := resolved(self.program, part), openui_lang.Call)
+            if isinstance(column := self._settled(part), openui_lang.Call)
             and (values := self._arguments(column).get("values")) is not None
         ]
         for labels in columns:
@@ -478,7 +540,7 @@ class Figures:
         positions = self._market_positions(labels)
         if not positions:
             return None
-        distinct = {id(resolved(self.program, node)): node for node in lists}
+        distinct = {id(self._settled(node)): node for node in lists}
         for node in distinct.values():
             self.budget.spend(len(positions))
             entries = self._written_entries(node)
@@ -490,14 +552,14 @@ class Figures:
 
     def _written_entries(self, node: Node) -> tuple[bool, ...]:
         """Which entries of a list are written figures; one answer for anything else."""
-        listed = resolved(self.program, node)
+        listed = self._settled(node)
         if id(listed) not in self._entries:
             items = self._items(listed) or (listed,)
             self._entries[id(listed)] = tuple(self._writes(item)[0] for item in items)
         return self._entries[id(listed)]
 
     def _market_positions(self, node: Node) -> list[tuple[int, str]]:
-        listed = resolved(self.program, node)
+        listed = self._settled(node)
         if id(listed) not in self._markets:
             labels = [" ".join(self.texts(item)[:1]) for item in self._items(listed)]
             flags = names_market_figures(labels)

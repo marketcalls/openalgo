@@ -224,13 +224,12 @@ const PASSES_ON: Readonly<Record<string, readonly number[]>> = {
   Toggle: [0, 1],
   Update: [0, 4],
 }
+/** Functions that answer one item of the list they are given. */
+const PICKS_ITEM = new Set(['First', 'Last'])
+/** Functions whose arguments after the first go into the list as items. */
+const ADDS_ITEM = new Set(['Append', 'Pad', 'Prepend', 'Toggle'])
 /** Functions that answer objects with fields of their own, such as `@Stats(v).mean`. */
 const NAMES_FIELDS = new Set(['Bucket', 'GroupBy', 'Histogram', 'Pivot', 'Stats'])
-
-/** The arguments `node`, a call of `name`, can show as they are. */
-function passedOn(name: string, args: readonly unknown[]): unknown[] {
-  return (PASSES_ON[name] ?? [0]).map((at) => args[at])
-}
 
 /** Whether a factor only moves the unit of a read, or averages two: 100, 0.01, 2. */
 function isPlainFactor(value: string | number): boolean {
@@ -244,6 +243,53 @@ const NOT_WRITTEN = '\uFFFC'
 
 /** What the loop variables of the enclosing `@Each` calls stand for. */
 type Loops = ReadonlyMap<string, unknown>
+
+/** An index into a value: the entry it names, or null when only the drawn view knows it. */
+interface At {
+  at: string | null
+}
+/** The fields and indexes still to follow into a value: `.quote[0].ltp`. */
+type Path = readonly (string | At)[]
+const ANY: At = { at: null }
+
+/** A value to look into, the loops around it and the path left in it. */
+type Inside = readonly [value: unknown, loops: Loops, path: Path]
+
+/**
+ * `path` as one item of a list is followed. A field of a list is that field of
+ * every item, so the first index picks an item wherever it stands:
+ * `rows.quote[0].ltp` is `quote.ltp` of a row.
+ */
+function inItem(path: Path): Path {
+  const at = path.findIndex((step) => typeof step !== 'string')
+  return at < 0 ? path : [...path.slice(0, at), ...path.slice(at + 1)]
+}
+
+/** Whether `path` ends in the length of the list it is followed into. */
+function countsItems(path: Path): boolean {
+  for (const step of path) {
+    if (typeof step !== 'string') return false
+    if (step === 'length') return true
+  }
+  return false
+}
+
+function indexKey(index: unknown): string | null {
+  if (typeof index === 'string' || typeof index === 'number') return String(index)
+  return isExpr(index) && (index.k === 'Str' || index.k === 'Num') ? String(index.v) : null
+}
+
+function itemsOf(value: unknown): unknown[] | undefined {
+  if (Array.isArray(value)) return value
+  return isExpr(value) && value.k === 'Arr' ? (value.els as unknown[]) : undefined
+}
+
+/** The fields of an object, written in the program or held by a `$variable`. */
+function entriesOf(value: unknown): [string, unknown][] | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
+  if (!isExpr(value)) return Object.entries(value)
+  return value.k === 'Obj' ? (value.entries as [string, unknown][]) : undefined
+}
 
 interface Shown {
   value: string | number
@@ -278,65 +324,90 @@ class Reader {
     if (this.steps > MAX_STEPS) throw new TooLarge()
   }
 
-  /** The written text and numbers `value` can show; the components inside it join `parts`. */
-  shown(value: unknown, loops: Loops, formatted = false): Shown[] {
+  /** The written text and numbers `value` can show at `path`; the components inside it join `parts`. */
+  shown(value: unknown, loops: Loops, formatted = false, path: Path = []): Shown[] {
     this.step()
-    if (typeof value === 'string' || typeof value === 'number') return [{ value, formatted }]
-    if (typeof value !== 'object' || value === null) return []
-    if (Array.isArray(value)) return value.flatMap((item) => this.shown(item, loops, formatted))
-    if (isElement(value)) {
-      this.parts.push({ name: value.typeName, props: value.props, loops })
-      return []
+    if (typeof value === 'string' || typeof value === 'number') {
+      if (typeof value === 'string' && countsItems(path)) return [{ value: 0, formatted }]
+      return path.some((step) => typeof step === 'string') ? [] : [{ value, formatted }]
     }
-    if (isExpr(value)) return this.expression(value, loops, formatted)
-    return Object.values(value).flatMap((item) => this.shown(item, loops, formatted))
+    if (typeof value !== 'object' || value === null) return []
+    if (isElement(value)) return this.component(value.typeName, value.props, loops, path)
+    const items = itemsOf(value)
+    if (items && countsItems(path)) return this.counted(items, loops, formatted)
+    if (isExpr(value)) {
+      if (value.k === 'Str' || value.k === 'Num') return this.shown(value.v, loops, formatted, path)
+      if (value.k === 'BinOp') return this.operation(value, loops, formatted, path)
+      if (value.k === 'Comp') return this.call(value, loops, formatted, path)
+    }
+    return this.inside(value, loops, path).flatMap(([part, around, left]) =>
+      this.shown(part, around, formatted, left)
+    )
   }
 
-  private expression(node: ExprNode, loops: Loops, formatted: boolean): Shown[] {
+  /** What a list, an object, a name or a choice shows at `path`. */
+  private inside(value: object, loops: Loops, path: Path): Inside[] {
+    const items = itemsOf(value)
+    if (items) return items.map((item) => [item, loops, inItem(path)])
+    const entries = entriesOf(value)
+    if (entries) {
+      const [step, ...left] = path
+      const key = typeof step === 'object' ? step.at : step
+      return entries
+        .filter(([name]) => key === undefined || key === null || name === key)
+        .map(([, entry]) => [entry, loops, left])
+    }
+    const node = value as ExprNode
     switch (node.k) {
-      case 'Str':
-      case 'Num':
-        return this.shown(node.v, loops, formatted)
       case 'StateRef':
-        return this.shown(this.state[String(node.n)], loops, formatted)
-      case 'Ref':
-        return this.shown(loops.get(String(node.n)), without(loops, String(node.n)), formatted)
-      case 'Arr':
-        return this.shown(node.els, loops, formatted)
-      case 'Obj':
-        return (node.entries as [string, unknown][]).flatMap(([, item]) =>
-          this.shown(item, loops, formatted)
-        )
+        return [[this.state[String(node.n)], loops, path]]
+      case 'Ref': {
+        const name = String(node.n)
+        return [[loops.get(name), without(loops, name), [ANY, ...path]]]
+      }
+      case 'Member':
+        return [[node.obj, loops, [String(node.field), ...path]]]
+      case 'Index':
+        return [[node.obj, loops, [{ at: indexKey(node.index) }, ...path]]]
       case 'UnaryOp':
-        return node.op === '!' ? [] : this.shown(node.operand, loops, formatted)
-      case 'BinOp':
-        return this.operation(node, loops, formatted)
+        return node.op === '!' ? [] : [[node.operand, loops, path]]
       case 'Ternary':
         return [
-          ...this.shown(node.then, loops, formatted),
-          ...this.shown(node.else, loops, formatted),
+          [node.then, loops, path],
+          [node.else, loops, path],
         ]
-      case 'Member':
-        return this.field(node.obj, String(node.field), loops, formatted)
-      case 'Index':
-        return this.shown(node.obj, loops, formatted)
-      case 'Comp':
-        return this.call(node, loops, formatted)
       default:
         return []
     }
   }
 
-  private operation(node: ExprNode, loops: Loops, formatted: boolean): Shown[] {
+  /** A drawn part shows its own figures; read as an object, `card.props.value`, it shows its props. */
+  private component(
+    name: string,
+    props: Record<string, unknown>,
+    loops: Loops,
+    path: Path
+  ): Shown[] {
+    if (path.length > 0) return this.shown(Object.values(props), loops)
+    this.parts.push({ name, props, loops })
+    return []
+  }
+
+  /** How many items a list holds, written when the items are. */
+  private counted(items: readonly unknown[], loops: Loops, formatted: boolean): Shown[] {
+    return items.some((item) => this.reads(item, loops)) ? [] : [{ value: 0, formatted }]
+  }
+
+  private operation(node: ExprNode, loops: Loops, formatted: boolean, path: Path): Shown[] {
     const op = String(node.op)
     if (COMPARISONS.has(op)) return []
-    if (op === '&&') return this.shown(node.right, loops, formatted)
+    if (op === '&&') return this.shown(node.right, loops, formatted, path)
     if (op === '+') {
-      const joined = this.joined(node, loops)
+      const joined = this.joined(node)
       if (joined !== undefined) return [{ value: joined, formatted }]
     }
     if (SCALES.has(op)) return this.workedOut([node.left, node.right], loops, formatted)
-    return this.shown([node.left, node.right], loops, formatted)
+    return [node.left, node.right].flatMap((side) => this.shown(side, loops, formatted, path))
   }
 
   /** What a product, a ratio or a formula of `values` shows: beside a read, a plain factor is not a figure. */
@@ -349,115 +420,104 @@ class Reader {
     })
   }
 
-  /** The text or sum of literals and `$variables` joined by `+`, or undefined when it reads anything. */
-  private joined(value: unknown, loops: Loops): string | number | undefined {
+  /** What a name, a field or an index of a written value stands for, or `value` itself. */
+  private settled(value: unknown): unknown {
     this.step()
+    if (!isExpr(value)) return value
+    if (value.k === 'StateRef') return this.state[String(value.n)]
+    if (value.k !== 'Member' && value.k !== 'Index') return value
+    const holder = this.settled(value.obj)
+    const key = value.k === 'Member' ? String(value.field) : indexKey(value.index)
+    if (key === null) return value
+    const found =
+      value.k === 'Index' && itemsOf(holder)
+        ? itemsOf(holder)?.[Number(key)]
+        : new Map(entriesOf(holder)).get(key)
+    return found === undefined ? value : this.settled(found)
+  }
+
+  /** The text or sum of literals and `$variables` joined by `+`, or undefined when it reads anything. */
+  private joined(part: unknown): string | number | undefined {
+    const value = this.settled(part)
     if (typeof value === 'string' || typeof value === 'number') return value
     if (!isExpr(value)) return undefined
     if (value.k === 'Str' || value.k === 'Num') return value.v as string | number
-    if (value.k === 'StateRef') {
-      const held = this.state[String(value.n)]
-      return typeof held === 'string' || typeof held === 'number' ? held : undefined
-    }
     if (value.k !== 'BinOp' || value.op !== '+') return undefined
-    const left = this.joined(value.left, loops)
-    const right = this.joined(value.right, loops)
+    const left = this.joined(value.left)
+    const right = this.joined(value.right)
     if (left === undefined || right === undefined) return undefined
     return typeof left === 'number' && typeof right === 'number' ? left + right : `${left}${right}`
   }
 
-  private call(node: ExprNode, loops: Loops, formatted: boolean): Shown[] {
+  private call(node: ExprNode, loops: Loops, formatted: boolean, path: Path): Shown[] {
     const name = String(node.name)
     const args = (node.args ?? []) as unknown[]
     if (!node.fn && this.components.has(name)) {
-      const props = (node.mappedProps ?? {}) as Record<string, unknown>
-      this.parts.push({ name, props, loops })
-      return []
+      return this.component(name, (node.mappedProps ?? {}) as Record<string, unknown>, loops, path)
     }
-    if (name === 'Each') return this.shown(args[2], inLoop(args, loops), formatted)
     if (PASSES_NOTHING.has(name)) return []
-    if (COUNTS.has(name)) {
-      return args.some((arg) => this.reads(arg, loops)) ? [] : [{ value: 0, formatted }]
-    }
+    if (COUNTS.has(name)) return this.counted(args, loops, formatted)
     if (WORKS_OUT.has(name)) return this.workedOut(args, loops, formatted)
-    return this.shown(passedOn(name, args), loops, formatted || name === 'Format')
-  }
-
-  /** What `value.key` can show: that field of an object, or of each object in a list. */
-  private field(value: unknown, key: string, loops: Loops, formatted: boolean): Shown[] {
-    this.step()
-    if (typeof value !== 'object' || value === null || isElement(value)) return []
-    if (Array.isArray(value))
-      return value.flatMap((item) => this.field(item, key, loops, formatted))
-    if (!isExpr(value)) {
-      return this.shown((value as Record<string, unknown>)[key], loops, formatted)
-    }
-    switch (value.k) {
-      case 'Obj':
-        return (value.entries as [string, unknown][])
-          .filter(([name]) => name === key)
-          .flatMap(([, item]) => this.shown(item, loops, formatted))
-      case 'StateRef':
-        return this.field(this.state[String(value.n)], key, loops, formatted)
-      case 'Ref':
-        return this.field(
-          loops.get(String(value.n)),
-          key,
-          without(loops, String(value.n)),
-          formatted
-        )
-      case 'RuntimeRef':
-        return []
-      case 'Member':
-        return this.field(value.obj, key, loops, formatted)
-      case 'Comp':
-        return this.fieldOfCall(value, key, loops, formatted)
-      default:
-        return ['els', 'obj', 'left', 'right', 'then', 'else'].flatMap((part) =>
-          this.field(value[part], key, loops, formatted)
-        )
-    }
-  }
-
-  private fieldOfCall(node: ExprNode, key: string, loops: Loops, formatted: boolean): Shown[] {
-    const name = String(node.name)
-    const args = (node.args ?? []) as unknown[]
-    if (name === 'Each') return this.field(args[2], key, inLoop(args, loops), formatted)
-    if (NAMES_FIELDS.has(name)) return this.shown(passedOn(name, args), loops, formatted)
-    if (name === 'Update') {
-      return [
-        ...this.field(args[0], key, loops, formatted),
-        ...this.shown(args[4], loops, formatted),
-      ]
-    }
-    return this.field(passedOn(name, args), key, loops, formatted)
-  }
-
-  /** The text a prop joins from its pieces, with a mark where a piece is not written out. */
-  phrase(value: unknown): string {
-    if (typeof value === 'string' || typeof value === 'number') return String(value)
-    if (Array.isArray(value)) return value.map((piece) => this.phrase(piece)).join('')
-    if (!isExpr(value)) return NOT_WRITTEN
-    if (value.k === 'Str' || value.k === 'Num') return String(value.v)
-    if (value.k === 'StateRef') return this.phrase(this.state[String(value.n)])
-    if (value.k === 'Arr') return this.phrase(value.els)
-    if (value.k === 'BinOp' && value.op === '+') return this.phrase([value.left, value.right])
-    return NOT_WRITTEN
-  }
-
-  /** Whether a Query's answer reaches the value. */
-  private reads(value: unknown, loops: Loops): boolean {
-    this.step()
-    if (Array.isArray(value)) return value.some((item) => this.reads(item, loops))
-    if (!isExpr(value)) return false
-    if (value.k === 'RuntimeRef') return true
-    if (value.k === 'Ref') {
-      return this.reads(loops.get(String(value.n)), without(loops, String(value.n)))
-    }
-    if (value.k === 'BinOp' && COMPARISONS.has(String(value.op))) return false
-    return ['els', 'obj', 'operand', 'left', 'right', 'then', 'else', 'args'].some((part) =>
-      this.reads(value[part], loops)
+    return this.passedOn(name, args, loops, path).flatMap(([part, around, left]) =>
+      this.shown(part, around, formatted || name === 'Format', left)
     )
+  }
+
+  /** The arguments a call of `name` can show as they are, with the path left in each. */
+  private passedOn(name: string, args: readonly unknown[], loops: Loops, path: Path): Inside[] {
+    if (name === 'Each') return [[args[2], inLoop(args, loops), inItem(path)]]
+    return (PASSES_ON[name] ?? [0]).map((at) => {
+      if (NAMES_FIELDS.has(name) || (name === 'Update' && at > 0)) return [args[at], loops, []]
+      if (PICKS_ITEM.has(name)) return [args[at], loops, [ANY, ...path]]
+      return [args[at], loops, ADDS_ITEM.has(name) && at > 0 ? inItem(path) : path]
+    })
+  }
+
+  /**
+   * The texts a prop joins from its pieces, one for each row of its longest
+   * written piece, with a mark where a piece is only read or is a part, which
+   * is not counted again.
+   */
+  phrases(value: unknown, loops: Loops): string[] {
+    const found = this.parts.length
+    const pieces = this.pieces(value, loops)
+    this.parts.length = found
+    const rows = Math.max(0, ...pieces.map((piece) => piece.length))
+    return Array.from({ length: rows }, (_, row) =>
+      pieces.map((piece) => piece[row] ?? piece[0] ?? NOT_WRITTEN).join('')
+    )
+  }
+
+  private pieces(value: unknown, loops: Loops): string[][] {
+    const items = itemsOf(value)
+    if (items) return items.flatMap((item) => this.pieces(item, loops))
+    if (isExpr(value) && value.k === 'BinOp' && value.op === '+') {
+      return [...this.pieces(value.left, loops), ...this.pieces(value.right, loops)]
+    }
+    return [this.shown(value, loops).map((shown) => String(shown.value))]
+  }
+
+  /** Whether a Query's answer reaches the value at `path`. */
+  private reads(value: unknown, loops: Loops, path: Path = []): boolean {
+    this.step()
+    if (typeof value !== 'object' || value === null || isElement(value)) return false
+    const items = itemsOf(value)
+    if (items && countsItems(path)) return items.some((item) => this.reads(item, loops))
+    if (isExpr(value)) {
+      if (value.k === 'RuntimeRef') return true
+      if (value.k === 'BinOp') {
+        if (COMPARISONS.has(String(value.op))) return false
+        return [value.left, value.right].some((side) => this.reads(side, loops, path))
+      }
+      if (value.k === 'Comp') return this.callReads(value, loops, path)
+    }
+    return this.inside(value, loops, path).some((part) => this.reads(...part))
+  }
+
+  private callReads(node: ExprNode, loops: Loops, path: Path): boolean {
+    const args = (node.args ?? []) as unknown[]
+    if (path.length === 0) return args.some((arg) => this.reads(arg, loops))
+    return this.passedOn(String(node.name), args, loops, path).some((part) => this.reads(...part))
   }
 }
 
@@ -534,7 +594,9 @@ export function writesFigures(
         if (reader.shown(value, part.loops).some((shown) => isWritten(part, prop, shown))) {
           return true
         }
-        if (SHOWN_TEXT.has(prop) && isFigurePhrase(reader.phrase(value))) return true
+        if (SHOWN_TEXT.has(prop) && reader.phrases(value, part.loops).some(isFigurePhrase)) {
+          return true
+        }
       }
     }
   } catch (error) {

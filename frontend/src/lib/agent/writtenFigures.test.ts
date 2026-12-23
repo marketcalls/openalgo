@@ -138,4 +138,11 @@ describe('what a view writes', () => {
 
     expect(typed(markup)).toBe(true)
   })
+
+  it('reads texts nested in each other once', () => {
+    let part = 'Text(q.name)'
+    for (let depth = 0; depth < 14; depth += 1) part = `(q.name ? Text([${part}, "x"]) : "y")`
+
+    expect(typed(`root = Col([${part}])\n${Q}`)).toBe(false)
+  })
 })

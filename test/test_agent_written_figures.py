@@ -224,8 +224,11 @@ class TestTheChooserLimits:
     def test_a_stat_of_nothing_is_refused(self, value):
         assert "has no value" in _refusal(_card(f"Stat({value})", "Staff", "v = null"))
 
-    def test_a_link_column_named_elsewhere_is_refused(self):
-        said = _refusal(_card('Table([Column("Page", ["a"], k)])', "Pages", 'k = "link"'))
+    @pytest.mark.parametrize(
+        ("kind", "named"), [("k", 'k = "link"'), ("k.page.kind", 'k = {page: {kind: "link"}}')]
+    )
+    def test_a_link_column_named_elsewhere_is_refused(self, kind, named):
+        said = _refusal(_card(f'Table([Column("Page", ["a"], {kind})])', "Pages", named))
 
         assert "opens no page" in said
 
