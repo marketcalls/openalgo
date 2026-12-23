@@ -163,6 +163,38 @@ def test_the_reported_order_goes_through_the_api_and_is_announced(
     assert [event.quantity for event in placed] == [0.01]
 
 
+def test_a_smart_order_for_a_fraction_is_announced_with_it(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from restx_api.schemas import SmartOrderSchema
+    from services import place_smart_order_service, sandbox_service
+
+    seen: list[Any] = []
+    monkeypatch.setattr(place_smart_order_service.bus, "publish", seen.append)
+    monkeypatch.setattr(place_smart_order_service, "get_analyze_mode", lambda: True)
+    monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: USER)
+    sent = {
+        "apikey": "key",
+        "strategy": "test",
+        "symbol": HUNDREDTHS,
+        "exchange": "CRYPTO",
+        "action": "BUY",
+        "quantity": 0.25,
+        "position_size": 0.5,
+        "pricetype": "MARKET",
+        "product": "NRML",
+    }
+    ok, response, _ = run_in_thread(
+        lambda: place_smart_order_service.place_smart_order_with_auth(
+            SmartOrderSchema().load(sent), "", "", sent
+        )
+    )
+    assert ok, response
+    assert ledger.position(HUNDREDTHS)[0] == Decimal("0.5")
+    placed = [event for event in seen if getattr(event, "api_type", "") == "placesmartorder"]
+    assert [event.quantity for event in placed] == [0.25]
+
+
 def test_an_indian_order_is_read_as_before(ledger: Ledger) -> None:
     order = ledger.place("BUY", 10, 100, ltp=101)
     quantity = ledger.order(order)["quantity"]
@@ -607,6 +639,24 @@ def test_a_position_check_in_a_flow_sees_a_sandbox_fraction(
     for mode, expected in (("analyze", analyze), ("live", live)):
         flow, _ = _flow(monkeypatch, mode)
         assert flow.execute_position_check(node)["condition"] is expected
+
+
+def test_the_flow_client_says_which_positions_are_the_sandbox_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.flow_openalgo_client import FlowOpenAlgoClient
+
+    row = {"symbol": HUNDREDTHS, "exchange": "CRYPTO", "product": "NRML", "quantity": 0.5}
+    client = FlowOpenAlgoClient("key")
+    for mode, says in (("analyze", {"mode": "analyze"}), (None, {})):
+        book = {"status": "success", "data": [row], **({"mode": mode} if mode else {})}
+        monkeypatch.setattr(client, "positionbook", lambda book=book: book)
+        assert client.get_open_position(HUNDREDTHS, "CRYPTO", "NRML") == {
+            "status": "success",
+            "quantity": 0.5,
+            "pnl": 0,
+            **says,
+        }
 
 
 @pytest.mark.parametrize("target", [0.5, -0.5, 1.5])
