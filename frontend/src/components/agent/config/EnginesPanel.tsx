@@ -237,9 +237,8 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
 /** How often to read the listing while something runs whose pushed end a dropped socket could lose. */
 function pollMs(engines: EngineSnapshot[]): number | false {
   if (engines.some((engine) => engine.own_copy?.state === 'installing')) return INSTALL_POLL_MS
-  if (engines.some((engine) => engine.testing || engine.test_waiting || engine.signing_in)) {
-    return TEST_POLL_MS
-  }
+  if (engines.some((engine) => engine.testing || engine.test_waiting)) return TEST_POLL_MS
+  if (engines.some((engine) => engine.signing_in)) return TEST_POLL_MS
   return false
 }
 

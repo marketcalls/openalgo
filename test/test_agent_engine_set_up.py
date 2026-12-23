@@ -30,7 +30,7 @@ from agent_engines_harness import (
 )
 
 import blueprints.agent as agent_routes
-from database import agent_db, agent_engine_tests_db, agent_engines_db
+from database import agent_engine_tests_db, agent_engines_db
 from limiter import limiter
 from services.agent import settings as agent_settings
 from services.agent.engines import (
