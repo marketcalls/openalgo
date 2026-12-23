@@ -1193,6 +1193,8 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
     import socket
     import subprocess
 
+    from services.agent.engines.acp import grok_build_box_posix as posix
+
     allowed, outside = tmp_path / "allowed", tmp_path / "outside"
     allowed.mkdir()
     outside.mkdir()
@@ -1229,7 +1231,11 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
             rules = mac_box.Rules(connect={open_server.getsockname()[1]})
             rules.allow_read({sys.base_prefix, sys.prefix})
             rules.allow_run(
-                {os.path.realpath(sys.executable), *([os.path.realpath(node)] if node else [])}
+                {
+                    os.path.realpath(sys.executable),
+                    *posix.framework_python(),
+                    *([os.path.realpath(node)] if node else []),
+                }
             )
             rules.allow_modify({allowed})
             if node:
