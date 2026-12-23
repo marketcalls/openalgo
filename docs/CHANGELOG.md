@@ -25,9 +25,11 @@ your own data or on figures from a web page it opened.
   from the web, labelled.
 - Before-and-after, interval and distribution charts stay readable on a phone
   and in the /trading panel: each row's name and value stand above its plot.
-- A report sent to Telegram, WhatsApp, Slack or Discord carries the figures of
-  every dashboard chart, and says first where typed ones came from, so the line
-  is no longer lost when a long report is cut.
+- A report sent to Telegram, WhatsApp, Slack or Discord carries the figures the
+  assistant wrote into a dashboard as its cards show them: the same totals,
+  units, order and rows, with a count of the rows a card hides. It says first
+  where they came from, so the line is no longer lost when a long report is
+  cut, and names the cards and numbers that only the view in OpenAlgo shows.
 
 ### AI engines: install, sign in, ready
 
