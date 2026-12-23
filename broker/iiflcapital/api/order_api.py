@@ -166,7 +166,12 @@ def _request(
             f"IIFL Capital answered {method} {endpoint} with a rate-limit or retry reply "
             f"(HTTP {response.status_code}: {message!r}). Not resending an order write."
         )
-        return response, {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE}
+        # Not a 200, which the cancel and modify services read as done.
+        status = 400 if response.status_code == 200 else response.status_code
+        unconfirmed = SimpleNamespace(
+            status_code=status, status=status, headers=response.headers, text=response.text
+        )
+        return unconfirmed, {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE}
 
     if is_rate_limited(response.status_code, message) and _retry_count < MAX_RETRIES:
         # Under gthread a delay past the ceiling is not slept out.

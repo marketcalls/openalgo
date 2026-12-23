@@ -2,6 +2,8 @@
 
 import time
 
+import httpx
+
 from broker.coindcx.api.baseurl import (
     build_signed_request,
     get_api_secret,
@@ -17,7 +19,7 @@ from broker.coindcx.api.rate_limiter import (
     reset_strikes,
 )
 from utils.broker_backpressure import cap_server_delay
-from utils.httpx_client import get_httpx_client
+from utils.httpx_client import get_httpx_client, request_may_have_been_sent
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -131,7 +133,13 @@ def private_request(
         json_body, headers = build_signed_request(body or {}, auth, secret)
         return {"content": json_body, "headers": headers, "timeout": timeout}
 
-    response = _send(method.upper(), url, clock, build, is_order_write)
+    try:
+        response = _send(method.upper(), url, clock, build, is_order_write)
+    except httpx.TransportError as e:
+        if not (is_order_write and request_may_have_been_sent(e)):
+            raise
+        logger.error(f"CoinDCX {method.upper()} {endpoint} got no answer: {e}")
+        return 504, {"status": "error", "message": UNCONFIRMED_WRITE_MESSAGE}, ""
     data, text = _parse(response)
     if response.status_code != 200:
         logger.error(
