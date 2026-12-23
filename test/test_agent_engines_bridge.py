@@ -1418,17 +1418,28 @@ def test_hundreds_of_idle_connections_cannot_stop_the_host(bridge):
         assert bridge.running()
 
 
-def test_one_chat_cannot_take_every_bridge_connection_from_the_others(bridge):
-    with bridge.open_session(_context()) as greedy, bridge.open_session(_context()) as other:
+def test_a_chat_at_its_connection_limit_queues_a_further_one_until_a_place_frees(bridge):
+    with (
+        bridge.open_session(_context(), connection_limit=2) as greedy,
+        bridge.open_session(_context()) as other,
+    ):
         token = greedy.mcp_server["env"][bridge.TOKEN_ENV]
-        held = [_proved(greedy.port, token) for _ in range(bridge.MAX_SESSION_CONNECTIONS)]
+        held = [_proved(greedy.port, token) for _ in range(2)]
+        extra = socket.create_connection(("127.0.0.1", greedy.port), timeout=10)
         try:
-            extra = socket.create_connection(("127.0.0.1", greedy.port), timeout=10)
             body = json.dumps({"type": "hello", "token": token}).encode()
             extra.sendall(struct.pack(">I", len(body)) + body)
-            assert _closed_by_host(extra)
+            extra.settimeout(1)
+            with pytest.raises(TimeoutError):
+                extra.recv(4096)
             assert "get_quote" in _still_serves(other)
+
+            held.pop().close()
+
+            extra.settimeout(10)
+            assert b'"welcome"' in extra.recv(4096)
         finally:
+            extra.close()
             for sock in held:
                 sock.close()
         assert bridge.running()

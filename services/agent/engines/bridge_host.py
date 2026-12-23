@@ -111,9 +111,6 @@ MAX_HTTP_INBOX_BYTES = bridge_http.HEAD_MAX_BYTES + MAX_FRAME_BYTES
 HELLO_MAX_BYTES = 256
 MAX_UNPROVEN = 16
 MAX_CONNECTIONS = 64
-#: The most connections one chat's session may hold, so that one boxed engine
-#: cannot take the bridge from every other chat.
-MAX_SESSION_CONNECTIONS = 8
 MAX_CALLS_IN_FLIGHT = 2
 #: Failed waits in a row after which the loop gives up and the next session
 #: starts a fresh host.
@@ -315,6 +312,9 @@ class _Conn:
     request_id: Any = None
     answering: bool = False
     close_after: bool = False
+    #: The session whose token this connection proved, while it waits for a
+    #: place under the session's ``connection_limit``.
+    waiting_for: BridgeSession | None = None
 
 
 class BridgeSession:
@@ -340,8 +340,11 @@ class BridgeSession:
         needs_progress: bool = False,
         announced_only: bool = False,
         answer_bytes: int = 0,
+        connection_limit: int | None = None,
     ) -> None:
         self.id = uuid.uuid4().hex
+        self.connection_limit = connection_limit
+        self._queued: deque[_Conn] = deque()
         self.announced_only = announced_only
         self._parts = answer_parts.Parts(answer_bytes) if answer_bytes else None
         self._announcements: announced.Announcements[_Job] = announced.Announcements()
@@ -862,6 +865,7 @@ def open_session(
     http: bool = False,
     announced_only: bool = False,
     answer_bytes: int = 0,
+    connection_limit: int | None = None,
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -895,6 +899,9 @@ def open_session(
             (:mod:`announced`, ``Confinement.calls_announced``).
         answer_bytes: Send each answer in parts of at most this many UTF-8
             bytes, without local paths (:mod:`answer_parts`); 0 for whole.
+        connection_limit: The most connections that proved the session's token
+            it holds at once; a further one waits for a free place. None for
+            only the host's own limit (``Confinement.connections_per_chat``).
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -937,6 +944,7 @@ def open_session(
             needs_progress=needs_progress,
             announced_only=announced_only,
             answer_bytes=answer_bytes,
+            connection_limit=connection_limit,
         )
         if http:
             session._endpoint = _listen_for(host, session)
@@ -969,8 +977,9 @@ def _revoke(session: BridgeSession, source: Source = Source.TURN_END) -> None:
         untaken = Counter(call.tool for call in session._frames)
         session._frames.clear()
         session._declined.clear()
-        doomed = list(session._connections)
+        doomed = [*session._connections, *session._queued]
         session._connections.clear()
+        session._queued.clear()
         host = _host
         endpoint = session._endpoint
         if host is not None:
@@ -996,7 +1005,8 @@ def _untaken_warning(untaken: Counter[str]) -> None:
 
 
 def _bind(conn: _Conn, token: bytes) -> BridgeSession | None:
-    """Bind ``conn`` to the open session whose token is ``token``, under the lock."""
+    """Bind ``conn`` to the open session whose token is ``token``, or queue it
+    when the session has no free place (:func:`_take_place`), under the lock."""
     with _lock:
         found = None
         for session in _sessions.values():
@@ -1004,11 +1014,23 @@ def _bind(conn: _Conn, token: bytes) -> BridgeSession | None:
                 found = session
         if found is None or found._closed or conn.closed:
             return None
-        if len(found._connections) >= MAX_SESSION_CONNECTIONS:
-            return None
-        found._connections.add(conn)
-        conn.session = found
+        _take_place(conn, found)
         return found
+
+
+def _take_place(conn: _Conn, session: BridgeSession) -> bool:
+    """Bind ``conn`` to ``session``, or, at its ``connection_limit``, queue it as
+    proven until :func:`_close` frees a place. Under ``_lock``."""
+    limit = session.connection_limit
+    if limit is not None and len(session._connections) >= limit:
+        if conn.waiting_for is not session:
+            conn.waiting_for = session
+            session._queued.append(conn)
+        return False
+    session._connections.add(conn)
+    conn.session = session
+    conn.waiting_for = None
+    return True
 
 
 def _bind_listener() -> tuple[Any, int]:
@@ -1211,13 +1233,13 @@ def _accept(host: _Host, endpoint: _Endpoint | None = None) -> None:
         except OSError:
             logger.warning("The engine bridge could not accept a connection")
             return
-        if len(host.conns) >= MAX_CONNECTIONS or (
-            endpoint is not None and len(endpoint.conns) >= MAX_SESSION_CONNECTIONS
-        ):
+        if len(host.conns) >= MAX_CONNECTIONS:
             _warn_peer(host, "The engine bridge refused connections over its limit")
             sock.close()
             continue
-        unproven = [conn for conn in host.conns if conn.session is None]
+        unproven = [
+            conn for conn in host.conns if conn.session is None and conn.waiting_for is None
+        ]
         if len(unproven) >= MAX_UNPROVEN:
             _warn_peer(host, "The engine bridge dropped connections that had not proved a token")
             _close(host, min(unproven, key=lambda conn: conn.deadline))
@@ -1291,23 +1313,27 @@ def _read_requests(host: _Host, conn: _Conn, endpoint: _Endpoint) -> None:
             return
         if len(conn.inbox) < head.size + length:
             return
+        if conn.session is None:
+            bound = _bind_http(conn, session)
+            if bound is None:
+                _close(host, conn)
+                return
+            if not bound:
+                return
         body = bytes(conn.inbox[head.size : head.size + length])
         del conn.inbox[: head.size + length]
-        if conn.session is None and not _bind_http(conn, session):
-            _close(host, conn)
-            return
         _on_request(host, conn, session, body)
 
 
-def _bind_http(conn: _Conn, session: BridgeSession) -> bool:
+def _bind_http(conn: _Conn, session: BridgeSession) -> bool | None:
+    """True once bound, False while it waits for a place with its request kept,
+    None when the session or the connection has closed."""
     with _lock:
         if session._closed or conn.closed:
+            return None
+        if conn.waiting_for is session:
             return False
-        if len(session._connections) >= MAX_SESSION_CONNECTIONS:
-            return False
-        session._connections.add(conn)
-        conn.session = session
-        return True
+        return _take_place(conn, session)
 
 
 def _on_request(host: _Host, conn: _Conn, session: BridgeSession, body: bytes) -> None:
@@ -1365,7 +1391,8 @@ def _handshake(host: _Host, conn: _Conn, message: dict[str, Any]) -> None:
         _warn_peer(host, "The engine bridge refused a connection that did not prove a live token")
         _close(host, conn)
         return
-    _send(host, conn, {"type": "welcome"})
+    if conn.session is not None:
+        _send(host, conn, {"type": "welcome"})
 
 
 def _on_call(host: _Host, conn: _Conn, session: BridgeSession, message: dict[str, Any]) -> None:
@@ -1538,19 +1565,29 @@ def _unlisten(host: _Host, endpoint: _Endpoint) -> None:
 
 def _expire_handshakes(host: _Host) -> None:
     now = time.monotonic()
-    for conn in [c for c in host.conns if c.session is None and now >= c.deadline]:
+    for conn in [
+        c for c in host.conns if c.session is None and c.waiting_for is None and now >= c.deadline
+    ]:
         _warn_peer(host, "The engine bridge closed a connection that never proved a token")
         _close(host, conn)
 
 
 def _close(host: _Host, conn: _Conn) -> None:
+    freed: _Conn | None = None
     with _lock:
         if conn.closed:
             return
         conn.closed = True
         conn.outbox.clear()
-        if conn.session is not None:
-            conn.session._connections.discard(conn)
+        session = conn.session
+        if session is not None:
+            session._connections.discard(conn)
+            freed = _next_in_queue(session)
+        elif conn.waiting_for is not None:
+            try:
+                conn.waiting_for._queued.remove(conn)
+            except ValueError:
+                pass
     host.conns.discard(conn)
     if conn.endpoint is not None:
         conn.endpoint.conns.discard(conn)
@@ -1562,6 +1599,28 @@ def _close(host: _Host, conn: _Conn) -> None:
         conn.sock.close()
     except OSError:
         pass
+    if freed is not None:
+        _admit_waiting(host, freed)
+
+
+def _next_in_queue(session: BridgeSession) -> _Conn | None:
+    """The first queued connection of ``session``, bound in the place just
+    freed. Under ``_lock``."""
+    while session._queued and not session._closed:
+        waiting = session._queued.popleft()
+        if not waiting.closed:
+            _take_place(waiting, session)
+            return waiting
+    return None
+
+
+def _admit_waiting(host: _Host, conn: _Conn) -> None:
+    """Serve a connection that waited for a place: its kept HTTP request, or the
+    welcome its handshake is owed."""
+    if conn.endpoint is not None:
+        _read_requests(host, conn, conn.endpoint)
+    else:
+        _send(host, conn, {"type": "welcome"})
 
 
 def _work(host: _Host) -> None:

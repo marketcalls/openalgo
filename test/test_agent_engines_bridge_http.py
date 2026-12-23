@@ -478,3 +478,52 @@ def test_one_session_serves_only_its_own_tools(bridge):
             client.close()
         assert first.listed is True and second.listed is False
         assert [tool["name"] for tool in listed] == [tool["name"] for tool in first.listing]
+
+
+def _call_once(session, request_id: int, start: threading.Barrier) -> dict:
+    """One call on a connection of its own, closed after its answer, as the
+    Windows relay makes each request."""
+    client = Client(session)
+    try:
+        start.wait(10)
+        return client.call(
+            request_id,
+            "tools/call",
+            {"name": "get_quote", "arguments": {"symbol": "INFY", "exchange": "NSE"}},
+        )
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("limit", [None, 8])
+def test_ten_calls_at_once_all_get_their_answer(bridge, limit):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with open_http(connection_limit=limit) as session:
+        start = threading.Barrier(10)
+        with ThreadPoolExecutor(10) as pool:
+            answers = list(pool.map(lambda n: _call_once(session, n, start), range(10)))
+
+        assert sorted(answer["id"] for answer in answers) == list(range(10))
+        assert all("101.5" in json.dumps(answer["result"]) for answer in answers)
+
+
+def test_silent_connections_do_not_keep_a_chat_s_own_call_out(bridge):
+    with open_http(connection_limit=8) as session:
+        port, _path, _bearer = endpoint(session)
+        silent = [socket.create_connection(("127.0.0.1", port), timeout=10) for _ in range(12)]
+        try:
+            client = Client(session)
+            try:
+                called = client.call(
+                    1,
+                    "tools/call",
+                    {"name": "get_quote", "arguments": {"symbol": "INFY", "exchange": "NSE"}},
+                )
+            finally:
+                client.close()
+        finally:
+            for sock in silent:
+                sock.close()
+
+        assert "101.5" in json.dumps(called["result"])
