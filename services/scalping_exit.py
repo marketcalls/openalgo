@@ -10,10 +10,12 @@ sent and never raise it.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
+from utils.db_sessions import session_cleanup
 from utils.httpx_client import watch_for_answers
 from utils.logging import get_logger
 from utils.order_outcome import (
@@ -24,6 +26,13 @@ from utils.order_outcome import (
 )
 
 logger = get_logger(__name__)
+
+#: Longest a Close waits for the position book. A broker that hangs holds a read
+#: for minutes, and while a Close is under way no stop of its positions sends.
+CLOSE_READ_SEC = 5.0
+
+#: Outcomes that prove there is nothing at the broker.
+NOT_THERE = (Outcome.REFUSED, Outcome.NOT_SENT)
 
 #: (api_key, auth_token, broker), as the services take them.
 Auth = tuple[str, str | None, str | None]
@@ -46,8 +55,9 @@ ARM_AGAIN = (
 REMOVE_IT_FIRST = "If you close it in your broker's app, remove the stop here first."
 
 
-def _total(orders: Sequence[OrderOutcome]) -> int:
-    return sum(order.quantity for order in orders)
+def _total(orders: Sequence[OrderOutcome], *outcomes: Outcome) -> int:
+    """The quantity of the orders, or of those among them with one of ``outcomes``."""
+    return sum(order.quantity for order in orders if not outcomes or order.outcome in outcomes)
 
 
 @dataclass(frozen=True)
@@ -70,7 +80,7 @@ class ExitAnswer:
 
     @property
     def complete(self) -> bool:
-        return self.queued or not self.of(Outcome.REFUSED, Outcome.UNKNOWN)
+        return self.queued or len(self.of(Outcome.ACCEPTED)) == len(self.orders)
 
     @property
     def all_refused(self) -> bool:
@@ -96,7 +106,8 @@ class StopExit:
     Attributes:
         action: BUY or SELL, the side that closes the position.
         gone: Orders accepted, or whose outcome is unknown. Never sent again.
-        refused: Orders the broker does not have, which may be sent again.
+        refused: Orders the broker does not have, refused or held back, which may
+            be sent again.
         sending: Quantities on their way, with no answer yet.
         added: How much the position has grown beyond what this exit covers.
         problem: Why the last try could not send anything, or empty.
@@ -107,6 +118,7 @@ class StopExit:
             once for each exit, and not saved.
         close_message: What the trader's own Close ended with, when it did not
             finish. The stop then sends nothing more.
+        closed_by_hand: How much of the position the trader's own Close did close.
     """
 
     action: str
@@ -120,10 +132,15 @@ class StopExit:
     told: str = ""
     told_to_wait: bool = False
     close_message: str = ""
+    closed_by_hand: int = 0
 
     @property
     def unknown(self) -> tuple[OrderOutcome, ...]:
         return tuple(order for order in self.gone if order.outcome is Outcome.UNKNOWN)
+
+    @property
+    def accepted(self) -> int:
+        return _total(self.gone, Outcome.ACCEPTED)
 
     @property
     def stopped(self) -> bool:
@@ -158,25 +175,47 @@ class StopExit:
             return replace(self, refused=())
         return replace(self, added=max(0, open_quantity - self.covered))
 
-    def sendable(self, open_quantity: int) -> int:
-        """How much may go out now, with ``open_quantity`` open."""
-        return min(_total(self.refused), open_quantity) if self.gone else open_quantity
+    def sendable(self, open_quantity: int, by_hand: bool = False) -> int:
+        """How much may go out now, with ``open_quantity`` shown open.
+
+        The position book can be late, so once a part has gone out it only
+        lowers this. The stop never repeats an order without a clear answer.
+        The trader's own Close, ``by_hand``, may.
+        """
+        gone = self.accepted + self.closed_by_hand if by_hand else _total(self.gone)
+        return min(self.covered - gone, open_quantity) if gone else open_quantity
 
     def start(self, quantities: Sequence[int]) -> StopExit:
         return replace(self, refused=(), problem="", sending=tuple(quantities))
 
-    def settle(self, orders: Sequence[OrderOutcome], now: float) -> StopExit:
-        """This exit once the orders on their way have their outcomes."""
-        gone = tuple(order for order in orders if order.outcome is not Outcome.REFUSED)
-        progressed = any(order.outcome is Outcome.ACCEPTED for order in orders)
-        settled = replace(
+    def answered(self, orders: Sequence[OrderOutcome]) -> StopExit:
+        """This exit once the first of the orders on their way have their outcomes."""
+        return replace(
             self,
-            gone=self.gone + gone,
-            refused=tuple(order for order in orders if order.outcome is Outcome.REFUSED),
-            sending=(),
-            failures=0 if progressed else self.failures,
+            gone=self.gone + tuple(o for o in orders if o.outcome not in NOT_THERE),
+            refused=self.refused + tuple(o for o in orders if o.outcome in NOT_THERE),
+            sending=self.sending[len(orders) :],
         )
-        return settled.failed(now)
+
+    def settle(self, orders: Sequence[OrderOutcome], now: float) -> StopExit:
+        """This exit once an attempt that sent ``orders`` is over."""
+        settled = replace(self, refused=()).answered(orders)
+        progressed = any(order.outcome is Outcome.ACCEPTED for order in orders)
+        failures = 0 if progressed else self.failures
+        return replace(settled, sending=(), failures=failures).failed(now)
+
+    def held_back(self) -> StopExit:
+        """This exit when none of the orders it was about to send went out."""
+        orders = tuple(OrderOutcome(quantity, Outcome.NOT_SENT) for quantity in self.sending)
+        return replace(self, refused=self.refused + orders, sending=())
+
+    def close_failed(self, orders: Sequence[OrderOutcome]) -> StopExit:
+        """This exit once the trader's own Close beside it did not finish."""
+        return replace(
+            self,
+            close_message=f"Your Close did not finish. {describe(orders)}",
+            closed_by_hand=_total(orders, Outcome.ACCEPTED),
+        )
 
     def failed(self, now: float, problem: str = "") -> StopExit:
         """This exit after a try at ``now`` that left something open."""
@@ -199,7 +238,9 @@ class StopExit:
     def message(self) -> str:
         """Where this exit stands, for the row and the alert."""
         if self.close_message:
-            return f"{self.close_message} {ARM_AGAIN}"
+            left = self.covered - self.accepted - self.closed_by_hand
+            rest = f"{left} may still be open. " if left > 0 else ""
+            return f"{self.close_message} {rest}{ARM_AGAIN}"
         orders = self.gone + self.refused
         grown = (
             f"The position has grown by {self.added} since then, and that part has no stop."
@@ -226,6 +267,7 @@ class StopExit:
                 "added": self.added,
                 "told": self.told,
                 "close_message": self.close_message,
+                "closed_by_hand": self.closed_by_hand,
             }
         )
 
@@ -246,6 +288,7 @@ class StopExit:
                 added=int(data["added"]),
                 told=data["told"],
                 close_message=data["close_message"],
+                closed_by_hand=int(data["closed_by_hand"]),
             ).interrupted()
         except (ValueError, KeyError, TypeError):
             logger.exception("The record of an unfinished stop exit could not be read")
@@ -263,6 +306,7 @@ def describe(orders: Sequence[OrderOutcome]) -> str:
     accepted = [order for order in orders if order.outcome is Outcome.ACCEPTED]
     refused = [order for order in orders if order.outcome is Outcome.REFUSED]
     unknown = [order for order in orders if order.outcome is Outcome.UNKNOWN]
+    held_back = [order for order in orders if order.outcome is Outcome.NOT_SENT]
     total = _total(orders)
     reason = next((f": {order.reason}" for order in refused if order.reason), "").rstrip(". ")
     if len(orders) == 1:
@@ -286,6 +330,8 @@ def describe(orders: Sequence[OrderOutcome]) -> str:
         sentences.append(
             f"{len(unknown)} got no clear answer, for {_total(unknown)}, and may have been placed."
         )
+    if held_back:
+        sentences.append(f"{len(held_back)} not sent, for {_total(held_back)}.")
     return " ".join(sentences)
 
 
@@ -295,6 +341,7 @@ def send_exit(
     quantity: int,
     auth: Auth,
     before_sending: Callable[[Sequence[int], Sequence[OrderOutcome]], bool] | None = None,
+    may_go_on: Callable[[], bool] | None = None,
 ) -> ExitAnswer:
     """Send the orders that close ``quantity``, and find out what became of each.
 
@@ -306,20 +353,28 @@ def send_exit(
         before_sending: Called once, right before the first order goes out, with
             the size of each and a list that gets an entry as each is answered.
             Nothing is sent when it returns False.
+        may_go_on: Asked before each order after the first. The rest is held back
+            once it returns False.
     """
     from blueprints.scalping import _reducing_exit
 
     api_key, auth_token, broker = auth
     sizes: list[int] = []
+    is_held_back = False
 
     def starting(parts: Sequence[int]) -> bool:
         sizes.extend(parts)
         return before_sending is None or before_sending(parts, sent)
 
+    def going_on() -> bool:
+        nonlocal is_held_back
+        is_held_back = may_go_on is not None and not may_go_on()
+        return not is_held_back
+
     with watch_order_outcomes() as sent:
         try:
             _ok, response, status_code = _reducing_exit(
-                *leg, action, quantity, auth_token, broker, api_key, starting
+                *leg, action, quantity, auth_token, broker, api_key, starting, going_on
             )
         except Exception:
             logger.exception("Closing %s failed", leg.symbol)
@@ -327,17 +382,20 @@ def send_exit(
             status_code = 500
     if response.get("pending_order_id"):
         return ExitAnswer((), response, status_code, queued=True)
-    orders = tuple(_outcomes(sizes or [quantity], sent, response))
-    return ExitAnswer(orders, response, status_code)
+    orders = _outcomes(sizes or [quantity], sent, response)
+    rest = (sizes or [quantity])[len(orders) :]
+    outcome = Outcome.NOT_SENT if is_held_back else Outcome.REFUSED
+    reason = "" if is_held_back else str(response.get("message") or "")
+    orders += [OrderOutcome(size, outcome, reason) for size in rest]
+    return ExitAnswer(tuple(orders), response, status_code)
 
 
 def _outcomes(
     sizes: Sequence[int], sent: Sequence[OrderOutcome], response: dict
 ) -> list[OrderOutcome]:
-    reason = str(response.get("message") or "")
+    """What became of each order that was made."""
     if sent:
-        not_sent = [OrderOutcome(size, Outcome.REFUSED, reason) for size in sizes[len(sent) :]]
-        return [*sent, *not_sent]
+        return list(sent)
     # The sandbox, or a refusal before any order was made: no broker was asked.
     results = response.get("results")
     if not results:
@@ -378,6 +436,38 @@ def read_positions(auth: Auth) -> tuple[list[dict], str]:
     if answers and failed_position_read(answers, broker or _broker_of(api_key)):
         return rows, "the broker did not answer with a position book"
     return rows, ""
+
+
+def _in_time[T](read: Callable[[], T], otherwise: T) -> T:
+    """What ``read`` returns, or ``otherwise`` when that takes longer than a Close may wait.
+
+    It runs in a thread of its own, and an answer that comes later goes nowhere.
+    """
+    answers: list[T] = []
+
+    def run() -> None:
+        with session_cleanup():
+            answers.append(read())
+
+    thread = threading.Thread(target=run, name="scalping-close-read", daemon=True)
+    try:
+        thread.start()
+    except RuntimeError:
+        logger.exception("The positions could not be read for a Close")
+        return otherwise
+    thread.join(CLOSE_READ_SEC)
+    return answers[0] if answers else otherwise
+
+
+def read_positions_in_time(auth: Auth) -> tuple[list[dict], str]:
+    """:func:`read_positions` for the trader's Close, given up on after :data:`CLOSE_READ_SEC`."""
+    too_late = f"no answer from the broker within {CLOSE_READ_SEC:.0f} seconds"
+    return _in_time(lambda: read_positions(auth), ([], too_late))
+
+
+def read_open_quantity_in_time(leg: Leg, auth: Auth) -> int | None:
+    """:func:`read_open_quantity` for the trader's Close, None after :data:`CLOSE_READ_SEC`."""
+    return _in_time(lambda: read_open_quantity(leg, auth), None)
 
 
 def _broker_of(api_key: str) -> str:

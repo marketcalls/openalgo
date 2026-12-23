@@ -712,7 +712,16 @@ def order():
 
 
 def _reducing_exit(
-    symbol, exchange, product, action, quantity, auth_token, broker, api_key, before_sending
+    symbol,
+    exchange,
+    product,
+    action,
+    quantity,
+    auth_token,
+    broker,
+    api_key,
+    before_sending,
+    may_go_on=None,
 ):
     """Freeze-safe, whole-lot risk-reducing exit. Returns (success, response, code).
 
@@ -723,7 +732,8 @@ def _reducing_exit(
     success here does not mean that every one was accepted.
 
     before_sending is called with the size of every order right before the first
-    goes out. Nothing is sent when it returns False.
+    goes out. Nothing is sent when it returns False. may_go_on is asked before
+    each order after the first, and the rest is not sent once it returns False.
     """
     split_chunk = 0  # max whole-lot quantity per order (0 => no chunking)
     if _is_derivative(exchange):
@@ -776,7 +786,12 @@ def _reducing_exit(
             "product": product,
         }
         return split_order(
-            split_data=split_data, api_key=api_key, auth_token=auth_token, broker=broker
+            split_data=split_data,
+            api_key=api_key,
+            auth_token=auth_token,
+            broker=broker,
+            may_go_on=may_go_on,
+            caller_tells=True,
         )
 
     from services.place_order_service import place_order
@@ -828,24 +843,18 @@ def close_leg():
     if err:
         return jsonify(err), code
 
-    _ok, response, status_code = _close_by_hand(
-        symbol, exchange, product, action, quantity, (api_key, auth_token, broker)
-    )
-    return jsonify(response), status_code
-
-
-def _close_by_hand(
-    symbol: str, exchange: str, product: str, action: str, quantity: int, auth: tuple
-) -> tuple[bool, dict, int]:
-    """Close a leg for the trader. Success means the broker accepted every order."""
-    from services.scalping_exit import Leg, send_exit
+    from services.scalping_exit import Leg
     from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-    leg = Leg(symbol, exchange, product)
     answer = get_scalping_risk_monitor().close_by_hand(
-        leg, _current_mode(), lambda: send_exit(leg, action, quantity, auth)
+        Leg(symbol, exchange, product),
+        _current_mode(),
+        action,
+        quantity,
+        (api_key, auth_token, broker),
     )
-    return answer.for_trader(symbol)
+    _ok, response, status_code = answer.for_trader(symbol)
+    return jsonify(response), status_code
 
 
 @scalping_bp.route("/scalping/api/close_all", methods=["POST"])
@@ -864,41 +873,52 @@ def close_all():
 
     from database.scalping_db import get_tracked_symbols
 
-    tracked = get_tracked_symbols(mode=_current_mode())
+    mode = _current_mode()
+    tracked = get_tracked_symbols(mode=mode)
     if not tracked:
         return jsonify({"status": "success", "message": "No scalping positions to close", "results": []})
 
-    from services.scalping_exit import read_positions
+    from services.scalping_exit import Leg, read_positions_in_time
+    from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
     auth = (api_key, auth_token, broker)
-    positions, problem = read_positions(auth)
-    posmap = {}
-    for p in positions:
-        key = (p.get("symbol"), (p.get("exchange") or "").upper(), (p.get("product") or "").upper())
-        try:
-            posmap[key] = int(float(p.get("quantity") or 0))
-        except (TypeError, ValueError):
-            posmap[key] = 0
-
+    monitor = get_scalping_risk_monitor()
+    legs = [Leg(t["symbol"], t["exchange"], t["product"]) for t in tracked]
     results = []
     closed = 0
-    for t in tracked:
-        netqty = posmap.get((t["symbol"], t["exchange"].upper(), t["product"].upper()), 0)
-        if netqty == 0:
-            continue  # flat — nothing to close (kept in the list for realized P&L)
-        exit_action = "SELL" if netqty > 0 else "BUY"
-        ok2, resp2, _c = _close_by_hand(
-            t["symbol"], t["exchange"], t["product"], exit_action, abs(netqty), auth
-        )
-        results.append(
-            {
-                "symbol": t["symbol"],
-                "status": "success" if ok2 else "error",
-                "message": resp2.get("message") if isinstance(resp2, dict) else None,
-            }
-        )
-        if ok2:
-            closed += 1
+    with monitor.closing(legs, mode) as let_go_on:
+        positions, problem = read_positions_in_time(auth)
+        posmap = {}
+        for p in positions:
+            key = (p.get("symbol"), (p.get("exchange") or "").upper(), (p.get("product") or "").upper())
+            try:
+                posmap[key] = int(float(p.get("quantity") or 0))
+            except (TypeError, ValueError):
+                posmap[key] = 0
+
+        open_legs = []
+        for leg in legs:
+            netqty = posmap.get((leg.symbol, leg.exchange.upper(), leg.product.upper()), 0)
+            if netqty == 0:
+                let_go_on(leg)  # flat — nothing to close (kept in the list for realized P&L)
+            else:
+                open_legs.append((leg, netqty))
+
+        for leg, netqty in open_legs:
+            answer = monitor.close_by_hand(
+                leg, mode, "SELL" if netqty > 0 else "BUY", abs(netqty), auth, was_read=True
+            )
+            let_go_on(leg)
+            ok2, resp2, _c = answer.for_trader(leg.symbol)
+            results.append(
+                {
+                    "symbol": leg.symbol,
+                    "status": "success" if ok2 else "error",
+                    "message": resp2.get("message") if isinstance(resp2, dict) else None,
+                }
+            )
+            if ok2:
+                closed += 1
 
     failed = [r for r in results if r["status"] == "error"]
     if failed:
@@ -910,7 +930,7 @@ def close_all():
         # Do NOT report success when we can't read positions: they may still be open.
         message = f"Closed {closed} scalping position(s), but others may still be open: {problem}"
         if not closed:
-            message = f"Could not fetch positions to close: {problem}"
+            message = f"Could not fetch positions to close: {problem}. Nothing was closed."
         return jsonify({"status": "error", "message": message, "results": results}), 502
     return jsonify(
         {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results}

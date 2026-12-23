@@ -2,6 +2,7 @@ import copy
 import importlib
 import os
 import time
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Tuple
 
 from database.auth_db import get_auth_token_broker
@@ -165,8 +166,18 @@ def _marked(result: dict[str, Any]) -> dict[str, Any]:
     return {**result, "unclear": True} if last_order_is_unclear() else result
 
 
+def _is_called_off(may_go_on: Callable[[], bool] | None, results: list) -> bool:
+    """Whether the caller wants no further order, asked before each one after the first."""
+    return may_go_on is not None and bool(results) and not may_go_on()
+
+
 def split_order_with_auth(
-    split_data: dict[str, Any], auth_token: str, broker: str, original_data: dict[str, Any]
+    split_data: dict[str, Any],
+    auth_token: str,
+    broker: str,
+    original_data: dict[str, Any],
+    may_go_on: Callable[[], bool] | None = None,
+    caller_tells: bool = False,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Split a large order into multiple orders of specified size using provided auth token.
@@ -176,6 +187,8 @@ def split_order_with_auth(
         auth_token: Authentication token for the broker API
         broker: Name of the broker
         original_data: Original request data for logging
+        may_go_on: See :func:`split_order`
+        caller_tells: See :func:`split_order`
 
     Returns:
         Tuple containing:
@@ -277,6 +290,8 @@ def split_order_with_auth(
 
         # Place full-size orders in sandbox
         for i in range(num_full_orders):
+            if _is_called_off(may_go_on, analyze_results):
+                break
             order_data = copy.deepcopy(split_data)
             order_data["quantity"] = str(split_size)
             order_data["apikey"] = api_key
@@ -307,7 +322,12 @@ def split_order_with_auth(
                 )
 
         # Place remaining quantity order if any
-        if remaining_qty > 0:
+        was_cut_short = len(analyze_results) < num_full_orders
+        if (
+            remaining_qty > 0
+            and not was_cut_short
+            and not _is_called_off(may_go_on, analyze_results)
+        ):
             order_data = copy.deepcopy(split_data)
             order_data["quantity"] = str(remaining_qty)
             order_data["apikey"] = api_key
@@ -336,6 +356,7 @@ def split_order_with_auth(
                     }
                 )
 
+        total_quantity = sum(result["quantity"] for result in analyze_results)
         response_data = {
             "mode": "analyze",
             "status": "success",
@@ -362,7 +383,8 @@ def split_order_with_auth(
             split_size=split_size,
             results=analyze_results,
             successful=successful_orders,
-            total=len(analyze_results),
+            total=total_orders,
+            caller_tells=caller_tells,
             request_data=analyzer_request,
             response_data=response_data,
             api_key=split_data.get("apikey", ""),
@@ -392,23 +414,28 @@ def split_order_with_auth(
     for i in range(num_full_orders):
         if i > 0:
             time.sleep(order_delay)  # Rate limit delay between orders
+        if _is_called_off(may_go_on, results):
+            break
         order_data = copy.deepcopy(split_data)
         order_data["quantity"] = str(split_size)
         result = place_single_order(order_data, broker_module, auth_token, i + 1, total_orders)
         results.append(_marked(result))
 
     # Place remaining quantity order if any
-    if remaining_qty > 0:
+    was_cut_short = len(results) < num_full_orders
+    if remaining_qty > 0 and not was_cut_short:
         if num_full_orders > 0:
             time.sleep(order_delay)  # Rate limit delay
-        order_data = copy.deepcopy(split_data)
-        order_data["quantity"] = str(remaining_qty)
-        result = place_single_order(
-            order_data, broker_module, auth_token, total_orders, total_orders
-        )
-        results.append(_marked(result))
+        if not _is_called_off(may_go_on, results):
+            order_data = copy.deepcopy(split_data)
+            order_data["quantity"] = str(remaining_qty)
+            result = place_single_order(
+                order_data, broker_module, auth_token, total_orders, total_orders
+            )
+            results.append(_marked(result))
 
     # Log the split order results
+    total_quantity = sum(result["quantity"] for result in results)
     response_data = {
         "status": "success",
         "total_quantity": total_quantity,
@@ -430,7 +457,8 @@ def split_order_with_auth(
         split_size=split_size,
         results=results,
         successful=successful_orders,
-        total=len(results),
+        total=total_orders,
+        caller_tells=caller_tells,
         request_data=split_request_data,
         response_data=response_data,
         api_key=original_data.get("apikey", ""),
@@ -444,6 +472,8 @@ def split_order(
     api_key: str | None = None,
     auth_token: str | None = None,
     broker: str | None = None,
+    may_go_on: Callable[[], bool] | None = None,
+    caller_tells: bool = False,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Split a large order into multiple orders of specified size.
@@ -454,6 +484,10 @@ def split_order(
         api_key: OpenAlgo API key (for API-based calls)
         auth_token: Direct broker authentication token (for internal calls)
         broker: Direct broker name (for internal calls)
+        may_go_on: Asked before every order after the first. The rest is not sent
+            once it returns False, and has no entry in the results.
+        caller_tells: The caller tells the trader itself when fewer orders were
+            placed than wanted
 
     Returns:
         Tuple containing:
@@ -484,11 +518,15 @@ def split_order(
             # Skip logging for invalid API keys to prevent database flooding
             return False, error_response, 403
 
-        return split_order_with_auth(split_data, AUTH_TOKEN, broker_name, original_data)
+        return split_order_with_auth(
+            split_data, AUTH_TOKEN, broker_name, original_data, may_go_on, caller_tells
+        )
 
     # Case 2: Direct internal call with auth_token and broker
     elif auth_token and broker:
-        return split_order_with_auth(split_data, auth_token, broker, original_data)
+        return split_order_with_auth(
+            split_data, auth_token, broker, original_data, may_go_on, caller_tells
+        )
 
     # Case 3: Invalid parameters
     else:

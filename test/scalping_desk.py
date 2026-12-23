@@ -16,6 +16,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any
+from weakref import WeakKeyDictionary
 
 import greenlet
 import httpx
@@ -38,9 +39,14 @@ import extensions
 import services.scalping_risk_monitor_service as monitor_module
 from database import scalping_db
 from events.scalping_events import StopExitEvent
-from services import place_order_service, positionbook_service, split_order_service
+from services import (
+    place_order_service,
+    positionbook_service,
+    scalping_exit,
+    split_order_service,
+)
 from services.scalping_risk_monitor_service import ScalpingRiskMonitor
-from utils import httpx_client
+from utils import httpx_client, order_outcome
 from utils.lazy import LazyInit
 
 SYMBOL = "NIFTY30DEC2626000CE"
@@ -263,6 +269,7 @@ class Exchange:
         self.script = list(script)
         self.position_lag = 0.0
         self.position_answer: Callable[[], tuple] | None = None
+        self.reads_hang_until = 0.0
         self.reads = 0
         self.placed: list[dict[str, Any]] = []
         self.asked: list[tuple[int, float]] = []
@@ -317,13 +324,18 @@ class Exchange:
         }.get(outcome, lambda: httpx.Response(200, json=PLACED[self.broker](order_id)))()
 
     def positionbook(self) -> tuple[bool, dict, int]:
-        time.sleep(0.02)
+        time.sleep(max(0.02, self.reads_hang_until - self.clock.now))
         self.reads += 1
         if self.position_answer:
             return self.position_answer()
         shown = self.shown()
         rows = [{**LEG, "quantity": str(shown)}] if shown else []
         return True, {"status": "success", "data": rows}, 200
+
+    @property
+    def is_busy(self) -> bool:
+        """Whether an order is on its way."""
+        return bool(self._orders_under_way)
 
     # ------------------------------------------------------------- the account
     def may_close(self) -> int:
@@ -418,15 +430,15 @@ class Desk:
     def press(self, route: Callable, body: dict | None = None, seconds: float = 60) -> tuple:
         """Call a route as the terminal does. Returns the answer and its HTTP status."""
         answers = []
-
-        def click() -> None:
-            with self._app.test_request_context(json=body or {}):
-                response = self._app.make_response(inspect.unwrap(route)())
-                answers.append((response.get_json(), response.status_code))
-
-        self.clock.at(0, click)
+        self.clock.at(0, lambda: answers.append(self.request(route, body)))
         self.clock.run(seconds)
         return answers[0]
+
+    def request(self, route: Callable, body: dict | None = None) -> tuple:
+        """:meth:`press` for a caller of the clock: it waits for the answer in the clock's time."""
+        with self._app.test_request_context(json=body or {}):
+            response = self._app.make_response(inspect.unwrap(route)())
+            return response.get_json(), response.status_code
 
     def set_stop(self, distance: float = 5.0) -> None:
         """Save a stop ``distance`` away from 100."""
@@ -520,7 +532,10 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
     monkeypatch.setattr("database.settings_db.get_analyze_mode", lambda: False)
     monkeypatch.setattr(scalping, "_resolve_session_auth", lambda: (None, None, "key", None, None))
     monkeypatch.setattr(scalping, "_current_mode", lambda: "live")
-    monkeypatch.setattr(monitor_module, "threading", ThreadsInTheClock(clock))
+    for module in (monitor_module, scalping_exit):
+        monkeypatch.setattr(module, "threading", ThreadsInTheClock(clock))
+    for module in (httpx_client, order_outcome):
+        monkeypatch.setattr(module, "_watch", _LocalToCaller())
 
     desks: list[Desk] = []
 
@@ -571,6 +586,22 @@ def desk(make_desk: Callable[..., Desk]) -> Desk:
     return make_desk()
 
 
+class _LocalToCaller:
+    """``threading.local`` for the callers of a clock, who share one real thread."""
+
+    def __init__(self) -> None:
+        self.__dict__["_values"] = WeakKeyDictionary()
+
+    def __getattr__(self, name: str) -> Any:
+        try:
+            return self._values[greenlet.getcurrent()][name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def __setattr__(self, name: str, value: object) -> None:
+        self._values.setdefault(greenlet.getcurrent(), {})[name] = value
+
+
 class _ClockLock:
     """A lock that waits in the clock's time. Every caller is in one real thread."""
 
@@ -610,6 +641,19 @@ class ThreadsInTheClock:
     def Thread(  # noqa: N802 - it stands in for threading.Thread
         self, target: Callable, args: tuple = (), **_kwargs: object
     ) -> SimpleNamespace:
+        is_over = []
+
+        def run() -> None:
+            try:
+                target(*args)
+            finally:
+                is_over.append(True)
+
+        def join(timeout: float) -> None:
+            deadline = time.monotonic() + timeout
+            while not is_over and time.monotonic() < deadline:
+                time.sleep(0.01)
+
         return SimpleNamespace(
-            start=lambda: self._clock.at(0, lambda: target(*args)), is_alive=lambda: False
+            start=lambda: self._clock.at(0, run), join=join, is_alive=lambda: False
         )

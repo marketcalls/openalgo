@@ -30,6 +30,8 @@ class Outcome(StrEnum):
     ACCEPTED = "accepted"
     REFUSED = "refused"
     UNKNOWN = "unknown"
+    #: Held back by OpenAlgo itself, so no broker has seen it.
+    NOT_SENT = "not_sent"
 
 
 @dataclass(frozen=True)
