@@ -8,6 +8,7 @@ Nothing here changes a default, bot or routine model.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -61,16 +62,31 @@ def starts(signed_in, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def saved_engine(kind: str, *, enabled: bool, confinement: str) -> None:
-    """A row as an earlier release left it."""
+    """A row as an earlier release left it, its switch not used since its Test."""
+    passed = confinement == "confined"
     agent_db.db_session.add(
         agent_db.AgEngine(
             kind=kind,
             enabled=enabled,
             confinement=confinement,
-            confined_fingerprint=PROGRAM if confinement == "confined" else None,
+            confined_fingerprint=PROGRAM if passed else None,
+            confined_at=agent_db.utcnow() if passed else None,
         )
     )
     agent_db.db_session.commit()
+
+
+def passed_a_while_ago(kind: str, *, then_switched: bool) -> None:
+    """``kind`` passed its Test an hour ago, and its switch was used since or was not."""
+    then = agent_db.utcnow() - timedelta(hours=1)
+    agent_db.db_session.query(agent_db.AgEngine).filter_by(kind=kind).update(
+        {"confined_at": then, "updated_at": then + timedelta(milliseconds=40)},
+        synchronize_session=False,
+    )
+    agent_db.db_session.commit()
+    if then_switched:
+        assert agent_engines_db.set_enabled(kind, True) is agent_engines_db.SwitchSaved.SAVED
+        assert agent_engines_db.set_enabled(kind, False) is agent_engines_db.SwitchSaved.SAVED
 
 
 def saved_on(kind: str, enabled: bool) -> None:
@@ -233,6 +249,45 @@ def test_an_engine_switched_off_whose_models_the_trader_deleted_stays_off(starts
     assert in_the_picker() == set() and agent_db.list_models() == []
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_engine_switched_off_with_its_chats_and_models_deleted_stays_off(starts, kind):
+    assert agent_engines_db.record_confined(kind, PROGRAM, on=False)
+    passed_a_while_ago(kind, then_switched=True)
+    row = model_row("engine", f"{kind}/default")
+    chat, failure = agent_db.create_conversation(USER, title="Earlier", model_id=row)
+    assert chat is not None, failure
+    agent_engines_db.pin_conversation(int(chat["id"]), kind)
+    assert agent_db.delete_conversation(int(chat["id"]), USER)[0]
+    assert agent_db.delete_model(row)[0]
+    assert agent_engines_db.was_on(kind) is False
+
+    starts()
+
+    spec = get_spec(kind)
+    assert agent_engines_db.engine_switch(kind).enabled is False
+    assert engine_chat.turn_refusal(spec) == confinement.off_sentence(spec.title)
+    assert in_the_picker() == set() and agent_db.list_models() == []
+
+
+def test_an_engine_that_passed_long_ago_and_was_never_switched_is_on_after_the_upgrade(starts):
+    assert agent_engines_db.record_confined("codex", PROGRAM, on=False)
+    passed_a_while_ago("codex", then_switched=False)
+
+    starts()
+
+    assert in_the_picker() == {"codex"}
+
+
+def test_a_passed_engine_with_no_time_of_its_test_stays_off(starts):
+    saved_engine("codex", enabled=False, confinement="confined")
+    agent_db.db_session.query(agent_db.AgEngine).update({"confined_at": None})
+    agent_db.db_session.commit()
+
+    starts()
+
+    assert in_the_picker() == set() and agent_db.list_models() == []
+
+
 def test_the_upgrade_turns_on_no_engine_that_has_not_passed(signed_in):
     saved_engine("codex", enabled=False, confinement="untested")
     saved_engine("claude_code", enabled=False, confinement="cannot_confine")
@@ -267,10 +322,26 @@ def test_the_model_the_upgrade_adds_never_takes_the_place_of_a_deleted_pick(star
 
     starts()
 
-    (row,) = agent_db.list_models()
-    assert int(row["id"]) == picked, "SQLite gave the id out again"
+    assert len(agent_db.list_models()) == 1
     assert agent_db.get_setting(agent_db.SETTING_LAST_PICKED_MODEL) is None
     assert agent_routes._last_pick(USER, None) is None
+
+
+def test_the_models_the_upgrade_adds_have_no_id_a_deleted_model_had(starts):
+    """A browser remembers the id it picked last, and cannot know that model is gone."""
+    kept = model_row("openai", "gpt-5.4")
+    deleted = {model_row("openai", name) for name in ("gpt-5.4-mini", "gpt-5.5")}
+    for row in deleted:
+        assert agent_db.delete_model(row)[0]
+    for kind in ("codex", "claude_code"):
+        saved_engine(kind, enabled=False, confinement="confined")
+
+    starts()
+
+    ids = [int(row["id"]) for row in agent_db.list_models()]
+    assert len(set(ids)) == 3 and kept in ids
+    assert not deleted & set(ids)
+    assert in_the_picker() == {"codex", "claude_code"}
 
 
 def test_the_upgrade_keeps_a_pick_that_still_exists(starts):

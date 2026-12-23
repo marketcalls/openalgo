@@ -781,7 +781,8 @@ def passed_and_never_on_before_the_upgrade(monkeypatch, home: Path) -> None:
     signs_in_at_the_terminal(home)
     refresh()
     confine()
-    assert agent_engines_db.set_enabled(KIND, False) is agent_engines_db.SwitchSaved.SAVED
+    fingerprint = str(saved()["confined_fingerprint"])
+    assert agent_engines_db.record_confined(KIND, fingerprint, on=False)
     monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
     monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
     agent_db.init_db()
@@ -872,6 +873,32 @@ def test_nothing_tests_an_engine_the_trader_switched_off_until_the_trader_presse
     assert (row["enabled"], row["switched_off"]) == (True, False)
     assert engine_chat.turn_refusal(get_spec(KIND)) is None
     assert turns(engines.home) == 1
+
+
+def test_a_waiting_test_does_not_run_once_a_new_program_path_switches_the_engine_off(
+    client, engines
+):
+    signs_in_at_the_terminal(engines.home, status="out")
+    refresh()
+    confine()
+    engine_chat.record_engine_rows(get_spec(KIND), by_trader=True)
+    agent_db.create_model(
+        {"provider_kind": "engine", "model_name": f"{KIND}/default", "display_name": TITLE}
+    )
+    assert agent_engines_db.mark_untested(KIND)
+    connect(client, engines.home)
+    row = listed(client)
+    assert (row["test_waiting"], row["switched_off"]) == (True, False)
+
+    status, body = ask(client, "put", f"{ENGINES}/{KIND}", {"cli_path": row["path"]})
+    assert status == 200, body
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    row = listed(client)
+    assert (row["enabled"], row["switched_off"], row["signed_in"]) == (False, True, True)
+    assert row["test_waiting"] is False
+    assert retest.check() is None
+    assert turns(engines.home) == 0
 
 
 def switch_off(client) -> None:

@@ -2017,7 +2017,9 @@ engines is new work, proven per engine by its batch spike.
        to it runs again once it passes.
      - **Installs from before this** may hold an engine that passed while its
        switch was off. The first start turns on, once, only those that were
-       never on, which have neither (`engine_chat.turn_on_passed_engines`
+       never on, which have neither and whose switch was not used after their
+       Test: a pass writes `confined_at` and `updated_at` at once, the switch
+       only `updated_at` (`engine_chat.turn_on_passed_engines`
        from `agent_db.init_db`, marked by the `engines_on_once_passed`
        setting), and adds each one's default model's row in the same
        transaction. An engine the trader switched off stays off, one that was on
@@ -2025,10 +2027,11 @@ engines is new work, proven per engine by its batch spike.
        The start spends no request: the setting keeps which engines it turned
        on, and when one's program changed since its Test, the clock leaves it
        alone until the trader chats on it or tests it, and covers it like any
-       other from then on. A last model picked whose
-       row was deleted is forgotten in the same transaction, since SQLite can
-       give that id to the row just added and a routine with no default would
-       follow it.
+       other from then on. SQLite gives a deleted highest row's id out again,
+       so a last model picked whose row was deleted is forgotten in the same
+       transaction, and the rows added start 1000 above the highest id: a
+       browser remembers the id it picked last, and a new chat with no default
+       would follow it to the new row.
    - **A saved kind this release does not know**, from a newer release or
      another branch, is skipped wherever saved engine rows are read
      (`spec.known_engines`). Its rows stay as they are for the release that
