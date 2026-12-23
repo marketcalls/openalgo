@@ -178,6 +178,18 @@ def send_order(broker_module: Any, order_data: dict[str, Any], auth_token: str) 
     return answer
 
 
+def note_sandbox_order(quantity: int, is_placed: bool, response: dict[str, Any]) -> None:
+    """Note for a watch what the sandbox, which asks no broker, answered to an order."""
+    sent = getattr(_watch, "sent", None)
+    if sent is None:
+        return
+    outcome, reason = Outcome.REFUSED, str(response.get("message") or "")
+    if is_placed:
+        has_id = _is_order_id(response.get("orderid"))
+        outcome, reason = Outcome.ACCEPTED if has_id else Outcome.UNKNOWN, ""
+    sent.append(OrderOutcome(quantity, outcome, reason))
+
+
 def last_order_is_unclear() -> bool:
     """Whether the last order this thread sent under a watch may be at the broker or not."""
     sent: list[OrderOutcome] = getattr(_watch, "sent", None) or []

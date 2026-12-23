@@ -33,10 +33,11 @@ seconds when the broker has not answered yet, and then how it ended, whatever yo
 do meanwhile; at once when it gave no clear answer, again after 5 and 15 minutes
 while the position still shows as open, and after a restart; and after about a
 minute and a half when the broker keeps refusing the order. A second message
-follows when the position is closed after all, and one when the position book
-still shows something open after the exit, because that part has no stop. After a
-restart such a message waits up to two minutes for WhatsApp to connect. It is not
-an event group, so there is nothing to tick.
+follows when the position is closed after all. When something is left open
+without a stop after the exit, or after your own Close has taken the stop with it,
+you are told how much, also when the position could not be read. After a restart
+such a message waits up to two minutes for WhatsApp to connect. It is not an event
+group, so there is nothing to tick.
 
 In a basket, split or options alert, an order without a clear answer from the
 broker is listed as that, not as rejected: it may have been placed. A split alert

@@ -138,11 +138,14 @@ describe('a change of a stop that the server does not take', () => {
 
   it('shows a stop again that could not be removed', async () => {
     const result = await open([STORED])
-    api.deleteSL.mockRejectedValue(refusal)
+    const message = 'The database could not be written, so the stop is still on. Try it again.'
+    api.deleteSL.mockRejectedValue({ response: { data: { message } } })
     act(() => result.current.clearSL(LEG.symbol, LEG.exchange, LEG.product))
     expect(result.current.slMap).toEqual({})
     await waitFor(() => expect(result.current.slMap[KEY].currentSl).toBe(90))
-    expect(toasts.error.mock.lastCall?.[0]).toContain('could not be removed: Database is busy.')
+    expect(toasts.error.mock.lastCall?.[0]).toBe(
+      `${LEG.symbol}: The stop could not be removed: ${message} The row shows what OpenAlgo has.`
+    )
   })
 
   it('keeps a newer change, and takes the error away once a change is taken', async () => {

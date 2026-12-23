@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import atexit
 import enum
+import math
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
@@ -118,6 +119,9 @@ CLOSE_UNDER_WAY = "Your Close is already under way. Nothing was sent for this on
 ALL_WENT_OUT = "Every order to close the position has gone out."
 NOTHING_SENT = "Nothing was sent."
 PRESS_AGAIN = "Look in your order book, and press Close again if it is not there."
+HAS_NO_STOP = "What is open has no stop."
+LOST_ITS_STOP = "The stop was taken off while your order was on its way."
+ADDED_TO_IT = "If you added to the position after the stop fired, that part has no stop."
 STOP_WAITS = f"The stop stays on, and sends nothing for {UNCLEAR_CLOSE_SEC:.0f} seconds."
 
 
@@ -365,6 +369,14 @@ class _ExitRun:
         is_waiting: It is waiting for the answer to the last of them.
         by_hand: What each Close beside it has sent.
         is_concluded: What it did is on record, so a Close goes by that.
+        seen_at: ``time.monotonic()`` when what it closes was known. What the
+            trader opens after that is not part of it.
+        seen: How much that was. A Close beside it can cover more.
+        left_over: How much more was known to be open, which the trader did not ask for.
+        shown_beside: How much more a later read has shown.
+        took_off_at: ``time.monotonic()`` when it took the stop off, 0 while it has not.
+        said: What the trader heard then, beside how it ended.
+        told_open: How much a look at the position has told them is open since.
     """
 
     key: str
@@ -386,6 +398,13 @@ class _ExitRun:
     is_waiting: bool = False
     by_hand: tuple[_ByHand, ...] = ()
     is_concluded: bool = False
+    seen_at: float = 0.0
+    seen: int = 0
+    left_over: int = 0
+    shown_beside: int = 0
+    took_off_at: float = 0.0
+    said: str = ""
+    told_open: int = 0
 
     @property
     def exit_key(self) -> tuple[str, str]:
@@ -428,24 +447,48 @@ class _Ended:
         run: The attempt.
         sent: What it sent, and what was left.
         when: ``time.monotonic()`` when it was over.
-        opened: How much orders of the Scalping page have added since.
-        opened_at: ``time.monotonic()`` of the last of them.
     """
 
     run: _ExitRun
     sent: StopExit
     when: float
-    opened: int = 0
-    opened_at: float = 0.0
 
-    def for_stop(self, before: StopExit) -> StopExit:
-        """``before`` when the stop goes on where a Close has ended.
+    def for_stop(self, before: StopExit, opened: int) -> StopExit:
+        """``before`` when the stop goes on where a Close has ended, with ``opened`` since.
 
         It may send all that Close did not get accepted for certain.
         """
         accepted = tuple(o for o in self.sent.gone if o.outcome is Outcome.ACCEPTED)
-        rest = self.sent.covered + self.opened - self.sent.accepted
+        rest = self.sent.covered + opened - self.sent.accepted
         return replace(before, gone=accepted, refused=(OrderOutcome(rest, Outcome.NOT_SENT),))
+
+
+class _Entry(NamedTuple):
+    """An order of the Scalping page that the broker took.
+
+    Attributes:
+        quantity: How much it bought, below zero when it sold.
+        asked_at: ``time.monotonic()`` when the trader pressed.
+        answered_at: The same when the answer was there.
+    """
+
+    quantity: int
+    asked_at: float
+    answered_at: float
+
+
+class BookRead(NamedTuple):
+    """The read of the positions that a Close all goes by.
+
+    Attributes:
+        asked_at: ``time.monotonic()`` when it began.
+        answered_at: The same when it was over.
+        shown_later: How much another read shows open, None without one.
+    """
+
+    asked_at: float
+    answered_at: float
+    shown_later: int | None = None
 
 
 class _Left(NamedTuple):
@@ -529,10 +572,13 @@ class ScalpingRiskMonitor:
         self._revisions: dict[tuple[str, str], int] = {}
         self._reminding: dict[tuple[str, str], int] = {}
         # The same key: what the trader is closing, what closed the position last,
+        # what took a stop off last, the page's own orders of the last minutes,
         # until when an armed stop waits, when they heard of how much without a
         # clear answer, and removed stops the database may still have.
         self._closing: dict[tuple[str, str], _Closing] = {}
         self._last: dict[tuple[str, str], _Ended] = {}
+        self._taken_off: dict[tuple[str, str], _ExitRun] = {}
+        self._entries: dict[tuple[str, str], tuple[_Entry, ...]] = {}
         self._waits_until: dict[tuple[str, str], float] = {}
         self._named_unclear: dict[tuple[str, str], tuple[float, int]] = {}
         self._to_delete: set[tuple[str, str]] = set()
@@ -1171,6 +1217,7 @@ class ScalpingRiskMonitor:
                 )
                 return
             net_qty = self._live_net_qty(run, auth)
+            run.seen_at = time.monotonic()
             if not self._is_mode(run.mode):
                 logger.info("Scalping auto-exit for %s skipped, the mode changed", symbol)
             elif net_qty is None:
@@ -1181,7 +1228,7 @@ class ScalpingRiskMonitor:
                 )
                 self._note_failure(run, "The position could not be read, so nothing was sent.")
             elif net_qty == 0:
-                self._finish(run, "The position is closed.", spare_new_stop=True)
+                self._finish_flat(run, spare_new_stop=True)
                 logger.info("Scalping SL for %s already flat, cleared", symbol)
             else:
                 look_later = self._close(run, net_qty, auth, reason or "sl", ltp)
@@ -1208,15 +1255,10 @@ class ScalpingRiskMonitor:
         """
         symbol, exchange, product = run.leg
         action = "SELL" if net_qty > 0 else "BUY"
-        with self._lock:
-            before = self._exits.get(run.exit_key) or StopExit(action)
-            close = self._unfinished_close(run.exit_key, action)
-        if before.action not in ("", action):
+        before = self._so_far(run, action, abs(net_qty))
+        if before is None:
             self._end_reversed(run)
             return None
-        if close is not None and not before.gone:
-            before = close.for_stop(before)
-        before = replace(before, action=action).seeing(abs(net_qty))
         quantity = before.sendable(abs(net_qty))
         if quantity == 0:
             return None
@@ -1247,13 +1289,14 @@ class ScalpingRiskMonitor:
             return None
         after = self._conclude(run, answer.orders)
         if not after.state:
-            if not self._finish(run, ALL_WENT_OUT, twice=after.said_twice):
+            if not self._finish(run, ALL_WENT_OUT, has_sent=True):
                 self._tell_removed(run, after)
             logger.info(
                 "Scalping auto-exit (%s) %s %s %d @~%.2f", reason, action, symbol, quantity, ltp
             )
-            has_more = before.gone or run.by_hand
-            return partial(self._look_for_added, run, after) if has_more else None
+            has_more = before.gone or run.by_hand or self._has_new_entries(run.exit_key)
+            texts = f"The stop sent orders for the {after.covered} it covered.", ADDED_TO_IT
+            return partial(self._look_for_more, run, action, texts) if has_more else None
         logger.error("Scalping auto-exit for %s not finished: %s", symbol, after.message)
         if self._is_removed(run):
             self._tell_removed(run, after)
@@ -1262,6 +1305,25 @@ class ScalpingRiskMonitor:
         self._emit_update(run.key, None, symbol=symbol, exchange=exchange, product=product)
         is_unclear = len(after.unknown) > len(before.unknown)
         return partial(self._look_again, run) if is_unclear or run.is_called_off else None
+
+    def _so_far(self, run: _ExitRun, action: str, open_quantity: int) -> StopExit | None:
+        """What was sent before ``run`` for a position a read has shown with ``open_quantity``.
+
+        None when that is on the other side now.
+        """
+        with self._lock:
+            before = self._exits.get(run.exit_key) or StopExit(action)
+            last = self._last.get(run.exit_key)
+            close = self._unfinished_close(run.exit_key, action)
+            if before.action not in ("", action):
+                return None
+            if close is not None and not before.gone:
+                before = close.for_stop(before, self._opened_beside(close))
+            before = replace(before, action=action).seeing(open_quantity)
+            run.seen = before.covered if before.gone else open_quantity
+            if before.gone and last is not None:
+                run.seen_at, run.seen = last.run.seen_at, last.run.seen
+            return before
 
     def _may_send(
         self,
@@ -1415,7 +1477,7 @@ class ScalpingRiskMonitor:
             if is_open:
                 self._exits[run.exit_key] = unfinished.seeing(abs(net_qty))
         if net_qty == 0:
-            self._finish(run, "The position is closed.")
+            self._finish_flat(run)
         elif is_reversed:
             self._notify(
                 run,
@@ -1426,64 +1488,115 @@ class ScalpingRiskMonitor:
             )
         return is_open
 
-    def _look_for_added(self, run: _ExitRun, done: StopExit) -> None:
-        """Tell the trader when something is open after an exit that took several tries.
+    def _look_for_more(
+        self, run: _ExitRun, action: str, texts: tuple[str, str], is_urgent: bool = True
+    ) -> None:
+        """Tell the trader when something is open after their stop was taken off.
 
-        The exit closed what was open when it began, and its stop is gone.
+        They may have added to the position since the stop or the browser knew its
+        size, and the position book may have been late. What they have opened since
+        then, and what they were told before, is no news.
+
+        Args:
+            run: What took the stop off.
+            action: BUY or SELL, the side that closed the position.
+            texts: What has happened, and what it means that something is open.
+            is_urgent: A position that could not be read goes to the alert channels too.
         """
-        time.sleep(FILL_WAIT_SEC)
-        net_qty = self._read_position(run)
-        with self._lock:
-            has_new_stop = run.key in self._states
-        if not net_qty or has_new_stop or (net_qty > 0) != (done.action == "SELL"):
+        if not self._is_last_to_look(run) or not self._is_mode(run.mode):
             return
-        self._notify(
-            run,
-            "error",
-            f"The stop sent orders for the {done.covered} it covered. The position book still "
-            f"shows {abs(net_qty)} open; it may be late. If you added to the position after the "
-            "stop fired, that part has no stop.",
-            urgent=True,
-        )
-
-    def _look_after_close(self, run: _ExitRun, action: str, had_fired: bool) -> None:
-        """Tell the trader when something is open after a Close that took their stop with it.
-
-        They may have added to the position since the browser or the stop knew
-        its size.
-        """
-        time.sleep(FILL_WAIT_SEC)
-        net_qty = self._read_position(run) if self._is_mode(run.mode) else 0
+        net_qty = self._read_position(run, in_time=True)
+        shown = net_qty if net_qty is None or action == "SELL" else -net_qty
         with self._lock:
+            if run.key in self._states or self._taken_off[run.exit_key] is not run:
+                return
             last = self._last.get(run.exit_key)
-            is_of_old = (
-                last is None or last.run is not run or last.opened or run.key in self._states
-            )
-        if net_qty == 0 or is_of_old:
+            opened = self._opened_beside(last) if last is not None else 0
+            said, is_open = self._what_is_open(run, action, shown, opened)
+            run.told_open = max(run.told_open, opened, is_open)
+        if not said:
             return
-        if net_qty is None:
-            said = "but the position could not be read after it. Check that nothing is open."
-        elif (net_qty > 0) == (action == "SELL"):
-            said = (
-                f"and the position book still shows {abs(net_qty)} open; it may be late. What is "
-                "open has no stop."
-            )
-        else:
-            said = (
-                f"and the position book shows {abs(net_qty)} open on the other side, so more was "
-                "closed than was open. Check the order book and the position."
-            )
-        is_urgent = had_fired or net_qty is not None
-        self._notify(run, "error", f"Your Close has gone out, {said}", urgent=is_urgent)
+        meaning = texts[1] if shown is not None and shown == is_open else ""
+        text = " ".join(filter(None, (run.said, texts[0], said, meaning)))
+        self._notify(run, "error", text, urgent=is_urgent or shown is not None)
 
-    def _read_position(self, run: _ExitRun) -> int | None:
-        """The leg's signed open quantity some time after its exit, None if unknown."""
+    def _what_is_open(
+        self, run: _ExitRun, action: str, shown: int | None, opened: int
+    ) -> tuple[str, int]:
+        """What a read some time after ``run`` says to the trader. Takes the lock held.
+
+        Args:
+            run: What took the stop off.
+            action: BUY or SELL, the side that closed the position.
+            shown: How much is open by that read, None when it failed.
+            opened: How much they have opened since for certain.
+
+        Returns:
+            The text, empty when it is no news, and how much it says is open.
+        """
+        if shown is None:
+            return "The position could not be read after that. Check that nothing is open.", 0
+        if shown < 0:
+            return (
+                f"The position book shows {-shown} open on the other side, so more was "
+                "closed than was open. Check the order book and the position."
+            ), 0
+        if shown > max(run.told_open, opened):
+            return f"The position book still shows {shown} open; it may be late.", shown
+        # A book without their last orders cannot tell whether the ones before were closed.
+        before = self._opened_before(run, action) if shown < opened else 0
+        if before <= 0 or opened + before <= run.told_open:
+            return "", 0
+        return (
+            "The position book is late. If it did not show the "
+            f"{before} you opened shortly before that either, they have no stop."
+        ), opened + before
+
+    def _opened_before(self, run: _ExitRun, action: str) -> int:
+        """What the page opened lately that ``run`` may have gone out for. Takes the lock held."""
+        entries = self._entries.get(run.exit_key, ())
+        bought = sum(
+            entry.quantity
+            for entry in entries
+            if entry.asked_at < run.seen_at and self._is_recent(entry)
+        )
+        return bought if action == "SELL" else -bought
+
+    def _is_last_to_look(self, run: _ExitRun) -> bool:
+        """Wait until the last orders for a position had time to fill.
+
+        Returns:
+            False when a stop was taken off since ``run`` did that, which has its own look.
+        """
+        since = time.monotonic()
+        while True:
+            with self._lock:
+                if self._taken_off[run.exit_key] is not run:
+                    return False
+                is_closing = self._is_held(run.exit_key)
+                last = self._last.get(run.exit_key)
+            sent_at = max(since, last.when if last is not None else 0.0)
+            wait = sent_at + FILL_WAIT_SEC - time.monotonic()
+            if wait <= 0 and not is_closing:
+                return True
+            time.sleep(max(wait, CLOSE_POLL_SEC))
+
+    def _read_position(self, run: _ExitRun, in_time: bool = False) -> int | None:
+        """The leg's signed open quantity some time after its exit, None if unknown.
+
+        ``in_time`` gives the broker no longer than a Close does.
+        """
         try:
             mode = self._mode()
             if run.mode and mode is not None and mode != run.mode:
                 return None
             auth = self._resolve_auth()
-            net_qty = self._live_net_qty(run, auth) if auth else None
+            if auth is None:
+                return None
+            if in_time:
+                net_qty = read_open_quantity_in_time(run.leg, auth)
+            else:
+                net_qty = self._live_net_qty(run, auth)
             return net_qty if self._is_mode(run.mode) else None
         except Exception:
             logger.exception(
@@ -1599,7 +1712,7 @@ class ScalpingRiskMonitor:
         outcome: str,
         spare_new_stop: bool = False,
         later: bool = False,
-        twice: str = "",
+        has_sent: bool = False,
     ) -> bool:
         """Remove a stop that has done its work, unless it is another one now.
 
@@ -1613,7 +1726,7 @@ class ScalpingRiskMonitor:
             spare_new_stop: Keep a stop saved during ``run``, and let it start
                 afresh: the position it is for is not the one ``run`` was closing.
             later: Leave what can take long to another thread.
-            twice: What the trader hears when a part may have been closed twice.
+            has_sent: It has sent all there was to close, which is on record.
 
         Returns:
             Whether the stop was removed.
@@ -1625,21 +1738,50 @@ class ScalpingRiskMonitor:
             was_told = True
         if spare_new_stop and self._leave_new_stop(run):
             return False
-        if not self._take_off(run.key, run.mode or None, run):
-            return False
+        with self._lock:
+            if not self._take_off(run.key, run.mode or None, run):
+                return False
+            run.took_off_at = time.monotonic()
+            self._taken_off[run.exit_key] = run
+            if has_sent:
+                ended = self._last[run.exit_key]
+                more = self._opened_beside(ended)
+                has_no_stop = f"{more} more is open now, and it has no stop." if more else ""
+                run.said = " ".join(filter(None, (ended.sent.said_twice, has_no_stop)))
         self._emit_update(run.key, None, cleared=True, **run.leg._asdict())
 
         def clean_up() -> None:
             self._delete_removed(run.leg, run.mode or None)
-            self._tell_finished(run, outcome, was_told, twice)
+            self._tell_finished(run, outcome, was_told)
 
         if not later or not self._in_background(clean_up):
             clean_up()
         return True
 
-    def _tell_finished(self, run: _ExitRun, outcome: str, was_told: bool, twice: str) -> None:
-        if twice:
-            text = " ".join(filter(None, [outcome, twice, "Check the order book and the position."]))
+    def _finish_flat(self, run: _ExitRun, spare_new_stop: bool = False) -> None:
+        """Remove the stop of a position that a read shows closed.
+
+        The position book can be too late for what the trader has just opened.
+        """
+        if not self._finish(run, "The position is closed.", spare_new_stop=spare_new_stop):
+            return
+        with self._lock:
+            last = self._last.get(run.exit_key)
+            since = last.run.seen_at if last is not None else 0.0
+            entries = self._entries.get(run.exit_key, ())
+            opened = sum(entry.quantity for entry in entries if entry.asked_at >= since)
+        if opened:
+            self._notify(
+                run,
+                "error",
+                "The position book shows nothing open, so the stop was removed. You have opened "
+                f"{abs(opened)} here in the last minutes. If the book is late, that has no stop.",
+                urgent=True,
+            )
+
+    def _tell_finished(self, run: _ExitRun, outcome: str, was_told: bool) -> None:
+        if run.said:
+            text = f"{outcome} {run.said} Check the order book and the position.".lstrip()
             self._notify(run, "error", text, urgent=True)
         elif outcome and run.stop_now is not _StopNow.UNCHANGED:
             did = "Your Close was under way" if run.is_by_trader else "The stop had already fired"
@@ -1903,8 +2045,6 @@ class ScalpingRiskMonitor:
         key = _slkey(*leg)
         with self._lock:
             unfinished = self._exits.get((key, stop["mode"]))
-            # One that was saved a moment ago is not watched before the next sync.
-            now = self._states.get(key) or stop
             last_try = self._last_exit_attempt.get(key, self._exits_loaded_at)
             has_unfinished_close = self._unfinished_close((key, stop["mode"])) is not None
         if unfinished is not None and unfinished.gone:
@@ -1912,9 +2052,25 @@ class ScalpingRiskMonitor:
                 return False
         elif not has_unfinished_close:
             return False
-        return bool(stop.get("is_active", True)) and all(
-            stop.get(field, now.get(field)) == now.get(field) for field in ("side", "entry_price")
+        now = self._stop_until_now(leg, stop["mode"])
+        return (
+            now is not None
+            and bool(stop.get("is_active", True))
+            and all(
+                stop.get(name, now.get(name)) == now.get(name) for name in ("side", "entry_price")
+            )
         )
+
+    def _stop_until_now(self, leg: Leg, mode: str) -> dict | None:
+        """The stop of a leg. One saved a moment ago is not watched before the next sync."""
+        from database.scalping_db import get_active_sl_states
+
+        with self._lock:
+            watched = self._states.get(_slkey(*leg))
+        if watched is not None:
+            return watched
+        stored = get_active_sl_states(mode)
+        return next((s for s in stored if (s["symbol"], s["exchange"], s["product"]) == leg), None)
 
     def _replace_stop(
         self,
@@ -1967,11 +2123,19 @@ class ScalpingRiskMonitor:
                     own[exit_key] = leg
             yield Closes(tuple(own.values()), tuple(left_out))
         finally:
+            changed = []
             with self._lock:
                 closes = {exit_key: self._closing.pop(exit_key).run for exit_key in own}
-            for exit_key, run in closes.items():
-                if run is not None and (exit_key in self._exits or run.before is not None):
-                    self._in_background(self._after_close, run)
+                for exit_key, run in closes.items():
+                    if run is None:
+                        continue
+                    if exit_key in self._exits or run.before is not None:
+                        changed.append(run)
+                    # An exit that is still under way needs its record until it ends.
+                    if self._is_removed(run) and exit_key not in self._exit_inflight:
+                        self._void_runs(exit_key)
+            for run in changed:
+                self._in_background(self._after_close, run)
 
     def _is_held(self, exit_key: tuple[str, str]) -> bool:
         """Whether a stop may not send, because the trader is closing. Takes the lock held."""
@@ -2032,18 +2196,61 @@ class ScalpingRiskMonitor:
             if run is not None:
                 run.is_called_off = True
 
-    def opened(self, leg: Leg, mode: str, action: str, quantity: int) -> None:
-        """Hear of an order of the Scalping page that adds to a position.
+    def opened(
+        self, leg: Leg, mode: str, action: str, quantity: int, asked_at: float | None = None
+    ) -> None:
+        """Hear of an order of the Scalping page that the broker took.
 
-        A Close right after another one leaves out what that has closed. What
-        was opened in between is not part of it.
+        What it opens is not part of what an exit or a Close went out for before
+        the trader pressed. When a stop was taken off while it was on its way,
+        they hear that it has none.
+
+        Args:
+            leg: What was bought or sold.
+            mode: The trading mode.
+            action: BUY or SELL.
+            quantity: How much.
+            asked_at: ``time.monotonic()`` when the trader pressed, now unless given.
         """
+        exit_key = _slkey(*leg), mode
+        now = time.monotonic()
+        asked_at = now if asked_at is None else asked_at
+        entry = _Entry(quantity if action == "BUY" else -quantity, asked_at, now)
         with self._lock:
-            last = self._last.get((_slkey(*leg), mode))
-            if last is not None and last.sent.action != action:
-                self._last[last.run.exit_key] = replace(
-                    last, opened=last.opened + quantity, opened_at=time.monotonic()
-                )
+            recent = [e for e in self._entries.get(exit_key, ()) if self._is_recent(e)]
+            self._entries[exit_key] = (*recent, entry)
+            run = self._taken_off.get(exit_key)
+            if run is None or asked_at >= run.took_off_at or exit_key[0] in self._states:
+                return
+        if asked_at < run.seen_at:
+            # It may have been a part of what was closed.
+            closes = "SELL" if action == "BUY" else "BUY"
+            self._in_background(self._look_for_more, run, closes, (LOST_ITS_STOP, HAS_NO_STOP))
+            return
+        did = "bought" if action == "BUY" else "sold"
+        said = f"{LOST_ITS_STOP} The {quantity} you have {did} has no stop. Check the position."
+        self._notify(run, "error", said, urgent=True)
+
+    @staticmethod
+    def _is_recent(entry: _Entry) -> bool:
+        """Whether the position book may still be too late for an order of the page."""
+        return time.monotonic() - entry.answered_at <= EXIT_QUIET_SEC
+
+    def _has_new_entries(self, exit_key: tuple[str, str]) -> bool:
+        with self._lock:
+            return any(self._is_recent(entry) for entry in self._entries.get(exit_key, ()))
+
+    def _opened_beside(self, ended: _Ended, until: float = math.inf) -> int:
+        """How much is open for certain that ``ended`` did not go out for, by the orders of the
+        page answered before ``until``. Takes the lock held."""
+        run, sent = ended.run, ended.sent
+        bought = sum(
+            entry.quantity
+            for entry in self._entries.get(run.exit_key, ())
+            if entry.asked_at >= run.seen_at and entry.answered_at <= until
+        )
+        added = bought if sent.action == "SELL" else -bought
+        return max(0, run.shown_beside, run.left_over + added - (sent.covered - run.seen))
 
     def is_taken_off(self, leg: Leg, mode: str) -> bool:
         """Whether a stop is gone that the database may still have."""
@@ -2051,9 +2258,9 @@ class ScalpingRiskMonitor:
             return (_slkey(*leg), mode) in self._to_delete
 
     def close_after_read(
-        self, leg: Leg, mode: str, net_qty: int, read_at: float, auth: Auth
+        self, leg: Leg, mode: str, net_qty: int, read: BookRead, auth: Auth
     ) -> ExitAnswer | None:
-        """Close a leg for the trader that a read at ``read_at`` showed open.
+        """Close a leg for the trader that ``read`` showed open.
 
         When anything was sent for it since then, or that was long ago, it is
         read again first. It closes no more than was open at the first read:
@@ -2074,16 +2281,17 @@ class ScalpingRiskMonitor:
                     last.when if last is not None else 0.0,
                 )
             quantity = abs(net_qty)
-            if sent_at >= read_at or time.monotonic() - read_at > READ_GOOD_SEC:
+            if sent_at >= read.asked_at or time.monotonic() - read.asked_at > READ_GOOD_SEC:
                 shown = read_open_quantity_in_time(leg, auth)
                 if shown is not None and self._is_mode(mode):
                     if shown == 0:
                         self.call_off(leg, mode)
                     quantity = min(quantity, abs(shown)) if shown * net_qty > 0 else 0
+                    read = read._replace(shown_later=abs(shown))
             if not quantity:
                 return ExitAnswer((), {"status": "success", "message": NOTHING_SENT}, 200)
             action = "SELL" if net_qty > 0 else "BUY"
-            return self.close_by_hand(leg, mode, action, quantity, auth, read_at)
+            return self.close_by_hand(leg, mode, action, quantity, auth, read)
 
     def close_by_hand(
         self,
@@ -2092,7 +2300,7 @@ class ScalpingRiskMonitor:
         action: str,
         quantity: int,
         auth: Auth,
-        read_at: float | None = None,
+        read: BookRead | None = None,
     ) -> ExitAnswer:
         """Close a leg for the trader, in place of what its stop would still send.
 
@@ -2108,13 +2316,14 @@ class ScalpingRiskMonitor:
             action: BUY or SELL, the side that closes it.
             quantity: How much the trader wants to close.
             auth: How to reach the services.
-            read_at: ``time.monotonic()`` of the read the trader's press began
-                with. None when ``quantity`` is what the browser shows, which is
-                not refreshed while an exit is on its way.
+            read: The read the trader's press began with. None when ``quantity``
+                is what the browser shows, which is not refreshed while an exit
+                is on its way.
         """
         run = self._new_run(_slkey(*leg), {**leg._asdict(), "mode": mode})
         run.is_by_trader = True
-        left = self._left_to_close(run, action, quantity, auth, read_at)
+        run.seen_at = time.monotonic() if read is None else read.answered_at
+        left = self._left_to_close(run, action, quantity, auth, read.asked_at if read else None)
         if left.sends < quantity:
             self._say_less(run, left, quantity)
         if not left.sends:
@@ -2135,7 +2344,7 @@ class ScalpingRiskMonitor:
         try:
             answer = send_exit(leg, action, left.sends, auth, may_send, may_send)
         finally:
-            self._settle_close(run, action, left, answer, was_read=read_at is not None)
+            self._settle_close(run, action, left, answer, (read and read.shown_later) or 0)
         return self._with_advice(run, answer) if is_its_mode else _of_another_mode(answer)
 
     def _say_less(self, run: _ExitRun, left: _Left, wanted: int) -> None:
@@ -2173,7 +2382,11 @@ class ScalpingRiskMonitor:
             beside = self._sending_beside(exit_key)
             on_its_way, order, just_closed = 0, None, False
             if beside is not None and beside.started is not None:
-                known: StopExit | None = beside.so_far()
+                so_far = beside.so_far()
+                more = self._opened_beside(_Ended(beside, so_far, math.inf), pressed_at)
+                if shown is not None and not so_far.gone:
+                    more = max(more, min(quantity, shown) - so_far.covered)
+                known: StopExit | None = so_far.and_more(more)
                 order = beside.order_on_its_way
                 on_its_way = beside.started.sending[order] if order is not None else 0
             else:
@@ -2197,7 +2410,8 @@ class ScalpingRiskMonitor:
         Args:
             exit_key: The leg and its mode.
             action: BUY or SELL, the side that closes it.
-            shown: How much was shown open.
+            shown: How much was shown open. A browser can still show what was closed in
+                the broker's app, so beside an unfinished exit that does not count.
             seen_at: ``time.monotonic()`` when the trader pressed. What was sent
                 after that always counts.
 
@@ -2210,10 +2424,11 @@ class ScalpingRiskMonitor:
         if unfinished is not None and unfinished.sending and run is not None:
             unfinished = run.before
         last_try = self._last_exit_attempt.get(exit_key[0], self._exits_loaded_at)
-        if unfinished is not None and (unfinished.gone or unfinished.refused):
-            is_recent = now - last_try <= EXIT_QUIET_SEC or last_try >= seen_at
-            return (unfinished if is_recent else None), False
         last = self._last.get(exit_key)
+        opened = self._opened_beside(last, seen_at) if last is not None else 0
+        if unfinished is not None and unfinished.gone:
+            is_recent = now - last_try <= EXIT_QUIET_SEC or last_try >= seen_at
+            return (unfinished.and_more(opened) if is_recent else None), False
         if last is None or last.sent.action != action:
             return None, False
         sent = last.sent
@@ -2221,18 +2436,16 @@ class ScalpingRiskMonitor:
             if not sent.unknown or now - last.when > EXIT_QUIET_SEC:
                 return None, False
             sent = replace(sent, gone=sent.unknown)
-        opened = last.opened if last.opened_at <= seen_at else 0
-        rest = max(0, shown - sent.covered, opened)
-        added = (OrderOutcome(rest, Outcome.NOT_SENT),) if rest else ()
-        just_closed = last.run.is_by_trader and sent.accepted > 0
-        return replace(sent, refused=(*sent.refused, *added)), just_closed
+        more = max(opened, shown - sent.covered)
+        return sent.and_more(more), last.run.is_by_trader and sent.accepted > 0
 
     def _settle_close(
-        self, run: _ExitRun, action: str, left: _Left, answer: ExitAnswer, was_read: bool
+        self, run: _ExitRun, action: str, left: _Left, answer: ExitAnswer, shown: int
     ) -> None:
         """Bring the leg's stop up to date with what the trader's own Close has sent.
 
-        An exit that is under way takes it in when it ends.
+        An exit that is under way takes it in when it ends. ``shown`` is how much a read
+        after the one the Close goes by has shown open.
         """
         if answer.all_refused:
             self._show_waiting(run)
@@ -2257,6 +2470,8 @@ class ScalpingRiskMonitor:
             after = replace(left.known or StopExit(action), action=action)
             after = after.after_close(answer.orders, left.fresh, now)
             if not answer.queued:
+                run.seen, run.shown_beside = after.covered, shown - after.covered
+                run.left_over = max(0, left.fresh - sum(order.quantity for order in answer.orders))
                 self._last[run.exit_key] = _Ended(run, after, now)
                 self._last_exit_attempt[run.key] = now
             has_fired = had_sent or closing.has_fired
@@ -2265,16 +2480,19 @@ class ScalpingRiskMonitor:
                 self._leave_to_stop(run, after, answer, had_sent, has_fired)
             is_waiting = run.exit_key in self._waits_until
         if has_stop and is_over:
-            outcome = "Your Close waits for your approval." if answer.queued else ALL_WENT_OUT
-            self._finish(run, outcome, later=True, twice=after.said_twice)
-            if not answer.queued and (has_fired or not was_read):
-                self._in_background(self._look_after_close, run, action, has_fired)
+            if answer.queued:
+                self._finish(run, "Your Close waits for your approval.", later=True)
+                return
+            if self._finish(run, ALL_WENT_OUT, later=True, has_sent=True):
+                texts = ("Your Close has gone out.", HAS_NO_STOP)
+                self._in_background(self._look_for_more, run, action, texts, has_fired)
         elif has_stop:
             self._emit_update(run.key, None, **run.leg._asdict())
             if is_waiting and answer.of(Outcome.UNKNOWN):
                 self._tell_unclear(run, answer)
         elif after.repeated > (left.known.repeated if left.known else 0):
-            self._tell_finished(run, "", False, after.said_twice)
+            run.said = after.said_twice
+            self._tell_finished(run, "", False)
 
     def _has_stop(self, run: _ExitRun) -> bool:
         """Whether a stop is on for the leg and mode of ``run``. Takes the lock held."""
@@ -2416,6 +2634,7 @@ class ScalpingRiskMonitor:
         self._revisions[exit_key] = self._revisions.get(exit_key, 0) + 1
         self._exits.pop(exit_key, None)
         self._waits_until.pop(exit_key, None)
+        self._named_unclear.pop(exit_key, None)
 
     def _mark_cleared(self, key: str) -> None:
         """Tell a sync that is reading the database now that its row for ``key`` is

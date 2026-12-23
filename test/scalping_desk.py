@@ -256,7 +256,8 @@ class Exchange:
 
     After the script every order fills. ``faults`` holds what no exit may do. The
     desk's fixture fails the test for it: an error raised in here would end up in
-    the plugin that sent the order.
+    the plugin that sent the order. An order that opens more fills at once, and
+    ``entry_takes`` is how many seconds its answer takes.
     """
 
     FILLS = ("fill", "lost", "slow", "empty", "page", "no_id")
@@ -277,6 +278,7 @@ class Exchange:
         self.entry_price = 100.0
         self.script = list(script)
         self.position_lag = 0.0
+        self.entry_takes = 0.0
         self.position_answer: Callable[[], tuple] | None = None
         self.reads_hang_until = 0.0
         self.reads = 0
@@ -313,6 +315,7 @@ class Exchange:
     def place(self, action: str, quantity: int) -> httpx.Response:
         if action != ("SELL" if self.opened > 0 else "BUY"):
             self.add(quantity)
+            time.sleep(self.entry_takes)
             return httpx.Response(200, json=PLACED[self.broker]("entry"))
         self.asked.append((quantity, self.clock.now))
         outcome, _at, delay = (self.script.pop(0) if self.script else "fill").partition("@")

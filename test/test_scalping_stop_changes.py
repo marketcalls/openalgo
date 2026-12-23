@@ -13,7 +13,7 @@ import random
 import time
 
 import pytest
-from scalping_desk import FREEZE, LEG, SECOND_LEG
+from scalping_desk import FREEZE, LEG, SECOND_LEG, Presses
 from sqlalchemy import text
 
 import blueprints.scalping as scalping
@@ -157,8 +157,11 @@ def test_a_stop_removed_while_the_database_is_busy_is_not_armed_beside_its_exit(
     assert not desk.stop_is_on()
 
 
-def test_an_exit_that_ends_while_its_stop_is_removed_leaves_no_record(desk, monkeypatch) -> None:
-    """Else a stop for the next position, entered at the same price, would sell only a part."""
+@pytest.mark.parametrize("closed_by", ["a stop", "Close"])
+def test_an_exit_that_ends_while_its_stop_is_removed_leaves_no_record(
+    desk, monkeypatch, closed_by
+) -> None:
+    """Else the next position, entered at the same price, would be closed only in part."""
     exchange = desk.open(3600, ["fill", "refused@1"])
     price = exchange.entry_price
     save_slowly(monkeypatch, "delete_sl_state", 5.0)
@@ -168,7 +171,10 @@ def test_an_exit_that_ends_while_its_stop_is_removed_leaves_no_record(desk, monk
     assert not desk.stop_is_on()
     exchange.new_position(3600)
     exchange.entry_price = price
-    desk.set_stop()
+    if closed_by == "Close":
+        desk.clock.at(0, Presses(desk).close_row)
+    else:
+        desk.set_stop()
     fall_on(desk, 30)
     assert exchange.may_close() == 3600
 

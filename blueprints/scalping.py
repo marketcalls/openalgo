@@ -698,6 +698,7 @@ def order():
         except (TypeError, ValueError):
             prefetched_quote = None
 
+    asked_at = time.monotonic()
     success, response, status_code = place_order(
         order_data=order_data,
         api_key=api_key,
@@ -716,7 +717,7 @@ def order():
         track_symbol(symbol, exchange, product, mode=mode)
         if response.get("orderid"):
             leg = Leg(symbol, exchange, product)
-            get_scalping_risk_monitor().opened(leg, mode, action, quantity)
+            get_scalping_risk_monitor().opened(leg, mode, action, quantity, asked_at)
     return jsonify(response), status_code
 
 
@@ -888,7 +889,11 @@ def close_all():
         return jsonify({"status": "success", "message": "No scalping positions to close", "results": []})
 
     from services.scalping_exit import Leg, read_positions_in_time
-    from services.scalping_risk_monitor_service import CLOSE_UNDER_WAY, get_scalping_risk_monitor
+    from services.scalping_risk_monitor_service import (
+        CLOSE_UNDER_WAY,
+        BookRead,
+        get_scalping_risk_monitor,
+    )
 
     auth = (api_key, auth_token, broker)
     monitor = get_scalping_risk_monitor()
@@ -899,8 +904,9 @@ def close_all():
     with monitor.closing(legs, mode) as closes:
         if not closes.legs:
             return jsonify({"status": "error", "message": CLOSE_UNDER_WAY}), 409
-        read_at = time.monotonic()
+        asked_at = time.monotonic()
         positions, problem = read_positions_in_time(auth)
+        read = BookRead(asked_at, time.monotonic())
         posmap = {}
         for p in positions:
             key = (p.get("symbol"), (p.get("exchange") or "").upper(), (p.get("product") or "").upper())
@@ -920,7 +926,7 @@ def close_all():
 
     left_out = [leg.symbol for leg in closes.left_out]
     for leg, netqty in open_legs:
-        answer = monitor.close_after_read(leg, mode, netqty, read_at, auth)
+        answer = monitor.close_after_read(leg, mode, netqty, read, auth)
         if answer is None:
             left_out.append(leg.symbol)
             continue
@@ -1111,7 +1117,7 @@ def delete_sl():
         deleted = get_scalping_risk_monitor().remove_stop(leg, _current_mode())
     except Exception:
         logger.exception("The stop of %s could not be removed", symbol)
-        message = f"{symbol}: the stop could not be removed and is still on. Try it again."
+        message = "The database could not be written, so the stop is still on. Try it again."
         return jsonify({"status": "error", "message": message}), 500
     _notify_risk_monitor()
     return jsonify({"status": "success", "deleted": deleted})

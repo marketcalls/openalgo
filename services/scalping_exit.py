@@ -95,8 +95,11 @@ class ExitAnswer:
 
     @property
     def is_shown_in_analyze(self) -> bool:
-        """Whether Analyze mode shows this answer by itself: the sandbox refused the orders."""
-        return bool(self.orders) and self.all_refused and self.response.get("mode") == "analyze"
+        """Whether Analyze mode shows this answer by itself: the sandbox refused the order.
+
+        A split order is shown as placed there, whatever became of its parts.
+        """
+        return self.response.get("mode") == "analyze" and self.response.get("status") == "error"
 
     @property
     def all_refused(self) -> bool:
@@ -209,6 +212,12 @@ class StopExit:
 
     def start(self, quantities: Sequence[int]) -> StopExit:
         return replace(self, refused=(), problem="", sending=tuple(quantities))
+
+    def and_more(self, quantity: int) -> StopExit:
+        """This exit with ``quantity`` more to close, for which nothing was sent."""
+        if quantity <= 0:
+            return self
+        return replace(self, refused=(*self.refused, OrderOutcome(quantity, Outcome.NOT_SENT)))
 
     def answered(self, orders: Sequence[OrderOutcome]) -> StopExit:
         """This exit once the first of the orders on their way have their outcomes."""
@@ -450,7 +459,7 @@ def send_exit(
             status_code = 500
     if response.get("pending_order_id"):
         return ExitAnswer((), response, status_code, queued=True)
-    was_asked = bool(sent or response.get("results")) or not is_held_back
+    was_asked = bool(sent) or not is_held_back
     orders = _outcomes(sizes or [quantity], sent, response) if was_asked else []
     rest = (sizes or [quantity])[len(orders) :]
     outcome = Outcome.NOT_SENT if is_held_back else Outcome.REFUSED
@@ -462,20 +471,14 @@ def send_exit(
 def _outcomes(
     sizes: Sequence[int], sent: Sequence[OrderOutcome], response: dict
 ) -> list[OrderOutcome]:
-    """What became of each order that was made."""
+    """What became of each order that was made, or of all when none was."""
     if sent:
         return list(sent)
-    # The sandbox, or a refusal before any order was made: no broker was asked.
-    results = response.get("results")
-    if not results:
-        return [_unsent(size, response) for size in sizes]
-    return [_unsent(int(result["quantity"]), result) for result in results]
-
-
-def _unsent(quantity: int, answer: dict) -> OrderOutcome:
-    if answer.get("status") != "success":
-        return OrderOutcome(quantity, Outcome.REFUSED, str(answer.get("message") or ""))
-    return OrderOutcome(quantity, Outcome.ACCEPTED if answer.get("orderid") else Outcome.UNKNOWN)
+    if response.get("status") != "success":
+        reason = str(response.get("message") or "")
+        return [OrderOutcome(size, Outcome.REFUSED, reason) for size in sizes]
+    outcome = Outcome.ACCEPTED if response.get("orderid") else Outcome.UNKNOWN
+    return [OrderOutcome(size, outcome) for size in sizes]
 
 
 def read_positions(auth: Auth) -> tuple[list[dict], str]:

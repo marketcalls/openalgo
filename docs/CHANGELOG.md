@@ -60,6 +60,13 @@ For the stops you set on `/scalping`, with every broker.
   the stop has sold, what is still on its way and what got no clear answer, and it
   says so. If the broker refuses your Close, the stop goes on, also with a part
   that was refused.
+- **You hear of whatever is left open without a stop.** What you buy while the stop
+  or your Close is closing a position has no stop once that is done. You are told
+  how much it is, on your phone too: at once where OpenAlgo knows it, or after it
+  has looked at the position 3 seconds later. With some brokers the position book
+  is later than that and still shows what was closed. The message says so.
+- **The same holds in Analyze mode.** A Close next to a stop that is selling no
+  longer sells the same part twice there either.
 - **An order without a clear answer is only sent again when you say so.** Look in
   your order book first. A Close you press 3 seconds or more after you were told
   sends it again.
@@ -73,7 +80,8 @@ For the stops you set on `/scalping`, with every broker.
   between on the Scalping page can be closed at once. Close all leaves out a
   position you are closing already, and says so.
 - **Close all does not hold up your other positions.** When the broker hangs on one
-  of them, the stops and the Close buttons of the others go on working.
+  of them, the stops and the Close buttons of the others go on working, also while
+  Close all is still under way.
 - **Nothing is sent in the wrong mode.** When you switch between Live and Analyze
   while a stop or a Close waits, it sends nothing more, and a Close says so.
 - **Close all waits 5 seconds at most for the position book.** If that cannot be

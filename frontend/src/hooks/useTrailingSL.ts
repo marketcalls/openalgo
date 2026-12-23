@@ -217,10 +217,11 @@ export function useTrailingSL(reloadSignal?: unknown) {
       } catch (e) {
         setSlMap((prev) => (prev[key] === to ? withStop(prev, key, before) : prev))
         const what = to ? 'saved' : 'removed'
+        const why = (e as Error).message.replace(/\.$/, '')
         showUntilClosed(
           notice,
           'error',
-          `${leg.symbol}: The stop could not be ${what}: ${(e as Error).message}. The row shows what OpenAlgo has.`
+          `${leg.symbol}: The stop could not be ${what}: ${why}. The row shows what OpenAlgo has.`
         )
         loadStates()
       }

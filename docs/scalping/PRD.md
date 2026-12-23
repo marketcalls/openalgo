@@ -156,7 +156,8 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   - A Close beside an exit reads the position, for 5 s at most, and sends the smaller of what was
     asked and what is open, less what the exit had accepted, what is on its way and what has no
     clear answer. It says what it leaves out. After a read that failed it goes by what the exit
-    set out to close. A read that shows nothing open ends the exit.
+    set out to close. A read that shows nothing open ends the exit. In Analyze the sandbox's
+    answers count the same way.
   - The order that was on its way stays the stop's: refused, the stop goes on with it; unclear, it
     "needs you".
   - An order without a clear answer is repeated only by a Close pressed 3 s or more after the
@@ -181,8 +182,19 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
     tools, orders from a chart and the Sell key.
 - **Removing the stop** ends its exit before the next order. The trader is told what went out and
   how much is open without a stop. A removal the database refuses is an error, and the stop stays
-  on. After an exit or a Close the stop is out of memory first: its row is deleted in the
-  background, again when that fails, and it neither fires nor shows meanwhile.
+  on. After an exit or a Close the stop is out of memory first, and its row is deleted in the
+  background. It neither fires nor shows meanwhile. When that fails it is tried again after 5, 30,
+  120 and 600 s. If the last try fails too, about 13 minutes later, the row stays in the table, and
+  the next restart brings the stop back, also one that has never fired.
+- **Nothing is left open without a stop and without a word.** An exit or an accepted Close takes
+  the stop with it, so what the page opened meanwhile has none. That is told at once, with the
+  quantity. The position is also read 3 s after the last order, for 5 s at most: after every Close
+  that took a stop off, and after an exit when a Close or an earlier try had a part in it or the
+  page opened something in the 2 minutes before. What is open beyond what was told is told then, and
+  so is a read that failed. The book of some brokers is later than 3 s and still shows what was
+  closed, so the message says that it may be late. A book that does not show the last orders of the
+  page yet cannot tell whether the ones just before the exit were closed, and the message says that.
+  Not covered: what was added in the broker's own app when this read does not show it.
 - **3 s between exits.** After an exit has ended, whatever its result, no stop of the same contract
   and product fires for 3 s, the time a position book needs. A stop saved after that, while the book
   is later still, can sell again: nothing tells it from a stop for a new position.

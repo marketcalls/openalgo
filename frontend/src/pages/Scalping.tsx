@@ -1766,9 +1766,7 @@ export default function Scalping() {
           })
         }
         onClose={doCloseRow}
-        isClosing={(r) =>
-          closing.includes(CLOSE_ALL) || closing.includes(slKey(r.symbol, r.exchange, r.product))
-        }
+        isClosing={(r) => closing.includes(slKey(r.symbol, r.exchange, r.product))}
         onArmAgain={armStopAgain}
       />
 

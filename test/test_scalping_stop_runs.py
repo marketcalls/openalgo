@@ -1,9 +1,10 @@
 """Two contracts whose stops fire while a trader does whatever they like, at random.
 
 Each price reaches its stop before, during or after the trader closes. They press
-once or twice, enter again and close again, with slow, refused and unclear answers
-and a position book that is up to a minute late. Only an order without a clear
-answer may be closed twice, or be open without its stop. The harness is in
+once or twice, buy more at any moment, change the stop while something closes, and
+close again, with slow, refused and unclear answers and a position book that is up
+to a minute late. Only an order without a clear answer may be closed twice, or be
+open without its stop, and whatever is open without one is told. The harness is in
 ``scalping_desk``.
 """
 
@@ -24,6 +25,8 @@ pytest_plugins = ["scalping_desk"]
 ANSWERS = ["fill"] * 5 + ["refused", "refused_200", "no_route"]
 UNCLEAR = ["lost", "lost_resting", "gateway"]
 WAITS = ["", "", "", "@1", "@5", "@15"]
+#: How a message says that something is open and nothing protects it.
+NO_STOP = ("no stop", "without a stop", "could not be read after that", "on the other side")
 #: A trader whose stop is gone closes for this long whatever the book shows, and
 #: later only what it shows rightly. That is the limit of every release.
 CARELESS_SEC = 2.8
@@ -39,8 +42,8 @@ class Run(NamedTuple):
     bare: float
     #: How many orders got no clear answer.
     unclear: int
-    #: What is open at the end without the stop the trader has set for it.
-    unwatched: int
+    #: What is open at the end without the stop the trader has set for it, and unsaid.
+    silent: int
 
 
 @dataclass
@@ -51,6 +54,7 @@ class Contract:
     falls_at: float
     row: int
     has_stop: bool = True
+    heard: int = 0
     closed_at: float = 0.0
     was_closing: bool = False
     bare: float = 0.0
@@ -58,7 +62,7 @@ class Contract:
 
 
 class Trader:
-    """Presses, enters again and presses again."""
+    """Presses, buys more, changes stops and presses again."""
 
     def __init__(self, desk, chance: random.Random, contracts: list[Contract]) -> None:
         self.desk = desk
@@ -73,6 +77,15 @@ class Trader:
     def is_watched(self, contract: Contract) -> bool:
         symbol = contract.exchange.leg["symbol"]
         return any(symbol in key for key in self.desk.monitor._states)
+
+    def is_silent(self, contract: Contract) -> bool:
+        """Whether the stop has gone since it was last seen, and no message said so."""
+        said = self.desk.shown[contract.heard :]
+        texts = [
+            notice["message"] for notice in said if contract.exchange.leg["symbol"] in str(notice)
+        ]
+        is_told = any(words in text for text in texts for words in NO_STOP)
+        return contract.has_stop and not self.is_watched(contract) and not is_told
 
     def would_press(self, contract: Contract) -> bool:
         exchange = contract.exchange
@@ -112,27 +125,51 @@ class Trader:
             if what != "remove" and one.exchange.may_close() > before:
                 one.closed_at = self.desk.clock.now
         if chance.random() < 0.4:
-            self.desk.clock.at(0.2 + chance.random() * 1.8, lambda: self.enter_again(contract))
+            self.desk.clock.at(0.2 + chance.random() * 1.8, lambda: self.buy(contract))
 
-    def enter_again(self, contract: Contract) -> None:
-        """With the Buy key, once it is closed. The new stop comes when the book is up to date."""
+    def buy(self, contract: Contract) -> None:
+        """More of it with the Buy key, whatever is going on."""
         exchange = contract.exchange
-        if exchange.left() > 0 or self.is_watched(contract) or self.is_closing(contract):
-            return
+        had_stop = self.is_watched(contract)
         quantity = scalping.MAX_LOTS * LOT
         order = {**exchange.leg, "action": "BUY", "quantity": quantity}
+        knows = exchange.left() <= 0 or not self.is_silent(contract)
+        row = contract.row
         body, _code = self.desk.request(scalping.order, order)
         assert body["status"] == "success", body
-        contract.row += quantity
-        contract.has_stop = exchange.position_lag == 0 and self.chance.random() < 0.5
-        if contract.has_stop:
-            self.desk.save_stop(exchange=exchange)
+        if contract.row == row:
+            contract.row += quantity
+        if not had_stop and knows:
+            contract.has_stop = False
+            if self.chance.random() < 0.5:
+                self.save_stop(contract)
         self.desk.clock.at(self.chance.random() * 0.8, self.press)
+
+    def save_stop(self, contract: Contract) -> None:
+        """Set a stop, or a new level. With a late book only while something closes, because a
+        new stop goes by the book. That is the limit of every release."""
+        exchange = contract.exchange
+        is_pressed = exchange.leg["symbol"] in str(self.desk.monitor._closing)
+        is_going = is_pressed or self.is_closing(contract)
+        if exchange.left() > 0 and (exchange.position_lag == 0 or is_going):
+            self.desk.save_stop(self.chance.choice([4.0, 5.0, 6.0]), exchange)
+            contract.has_stop = True
+
+    def change_stop(self) -> None:
+        """Remove a stop or save one, mostly while something closes."""
+        contract = self.chance.choice(self.contracts)
+        if self.chance.random() < 0.5:
+            contract.has_stop = False
+            self.desk.request(scalping.delete_sl, dict(contract.exchange.leg))
+        else:
+            self.save_stop(contract)
 
     def look(self, now: float) -> None:
         """What the row shows, and how long nothing went out for what is open."""
         for contract in self.contracts:
             exchange = contract.exchange
+            if self.is_watched(contract):
+                contract.heard = len(self.desk.shown)
             is_closing = self.is_closing(contract)
             if contract.was_closing and not is_closing:
                 contract.closed_at = self.desk.clock.now
@@ -160,11 +197,17 @@ def one_run(desk, seed: int, horizon: int = 90) -> Run:
     trader = Trader(desk, chance, contracts)
     for contract in contracts:
         contract.exchange.position_lag = lag
+        contract.exchange.entry_takes = chance.choice([0, 0, 0, 0.5, 4])
+        for _ in range(chance.choice([0, 0, 1, 2])):
+            moment = chance.random() * chance.choice([2, contract.falls_at + 2, 25])
+            clock.at(moment, lambda c=contract: trader.buy(c))
     for _ in range(chance.choice([1, 1, 2, 3])):
         moment = chance.random() * chance.choice([1, 4, 20])
         clock.at(moment, trader.press)
         if chance.random() < 0.4:
             clock.at(moment + chance.choice([0.05, 0.2, 0.5, 1, 2, 2.9]), trader.press)
+        for _ in range(chance.choice([0, 0, 1, 2])):
+            clock.at(moment + chance.random() * 3, trader.change_stop)
     for tenth in range(horizon * 10):
         now = tenth / 10
         for contract in contracts:
@@ -172,24 +215,26 @@ def one_run(desk, seed: int, horizon: int = 90) -> Run:
             clock.at(now, lambda c=contract, p=price: desk.tick(p, c.exchange.leg))
         clock.at(now + 0.05, lambda: trader.look(clock.now - start))
     clock.run(horizon)
+    # What was sent last is looked at once more when it had time to fill.
+    clock.run(20)
     unclear = 0
     for contract, script in zip(contracts, scripts, strict=True):
         used = script[: len(script) - len(contract.exchange.script)]
         unclear += sum(answer.partition("@")[0] in UNCLEAR for answer in used)
         contract.exchange.faults.clear()
     over = max(max(0, c.exchange.may_close() - c.exchange.opened) for c in contracts)
-    unwatched = sum(
-        max(0, contract.exchange.left())
+    silent = sum(
+        max(0, contract.exchange.opened - contract.exchange.may_close())
         for contract in contracts
-        if contract.has_stop and not trader.is_watched(contract)
+        if trader.is_silent(contract)
     )
     bare = round(max(contract.longest for contract in contracts), 1)
-    return Run(over, bare, unclear, unwatched)
+    return Run(over, bare, unclear, silent)
 
 
 @pytest.mark.parametrize("seed", range(300))
 def test_whatever_the_trader_does_only_an_unclear_order_can_close_a_part_twice(desk, seed) -> None:
     run = one_run(desk, seed)
     assert run.over <= FREEZE * run.unclear
-    assert run.unwatched <= FREEZE * run.unclear
+    assert run.silent == 0
     assert desk.monitor._closing == {}
