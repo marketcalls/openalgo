@@ -270,7 +270,9 @@ jobs:
             test/test_agent_litellm_mcp_gateway.py \
             test/test_agent_litellm_tool_args.py \
             test/test_agent_openscript_tool.py \
+            test/test_agent_openui_lang.py \
             test/test_agent_openui_tool.py \
+            test/test_agent_written_figures.py \
             test/test_agent_view_reads.py \
             test/test_agent_views_after_orders.py \
             test/test_agent_data_shapes.py \
@@ -338,6 +340,7 @@ jobs:
             test/test_agent_chat_app_guards.py \
             test/test_migrate_agent_send_places.py \
             test/test_agent_start_from_release.py \
+            test/test_agent_no_dead_ends.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
             test/test_agent_commands_floor.py \
@@ -714,7 +717,9 @@ jobs:
           test/test_agent_litellm_mcp_gateway.py
           test/test_agent_litellm_tool_args.py
           test/test_agent_openscript_tool.py
+          test/test_agent_openui_lang.py
           test/test_agent_openui_tool.py
+          test/test_agent_written_figures.py
           test/test_agent_view_reads.py
           test/test_agent_views_after_orders.py
           test/test_agent_data_shapes.py
@@ -783,6 +788,7 @@ jobs:
           test/test_agent_chat_app_guards.py
           test/test_migrate_agent_send_places.py
           test/test_agent_start_from_release.py
+          test/test_agent_no_dead_ends.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
           test/test_agent_commands_floor.py
