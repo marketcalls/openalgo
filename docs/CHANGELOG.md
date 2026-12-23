@@ -130,8 +130,13 @@ shows the built-in bot's. The command levels are now this one setting.
   page says "Set before approval levels" until you choose a level.
 - **If you go back to 2.0.4.4 and change a level there**, that level holds for
   commands once you come forward, and everything else asks until you choose a
-  level again. Turning commands off and on there counts too: it sets Ask for
-  approval.
+  level again. Two cases are easy to miss:
+  - Turning commands off and on in 2.0.4.4 sets Ask for approval by itself. A bot
+    you had at Full access then asks again once you come forward, until you
+    choose Full access again on its Approval level page.
+  - A chat you set to "As the bot" in 2.0.4.4 follows its bot for commands only
+    once you come forward, and asks for the rest until you choose "As the bot"
+    again in that chat.
 
 ### Fyers long daily history for futures
 
