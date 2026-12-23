@@ -345,7 +345,8 @@ class AgSecret(Base):
     ``oauth:chatgpt_plan``, ``mcp:{connector_key}:header:{header_name}``, or a
     connector's OAuth sign-in: ``mcp:{connector_key}:oauth`` and its
     ``:access``, ``:refresh``, ``:client_secret`` and ``:spent`` rows, or an
-    engine's API key: ``engine:{kind}:{variable}``.
+    engine's API key: ``engine:{kind}:{variable}``, or a chat app's token:
+    ``chat_app:{kind}:{token}``.
     The value itself never leaves this module: everything that renders a secret
     renders the fingerprint and a boolean.
     """
@@ -1038,7 +1039,7 @@ class AgInbox(Base):
     )
 
 
-CHANNEL_KINDS = ("telegram", "whatsapp")
+CHANNEL_KINDS = ("telegram", "whatsapp", "slack", "discord")
 
 
 class AgChannel(Base):
@@ -1049,6 +1050,8 @@ class AgChannel(Base):
     Messages are taken only from ``chat_id``, the private chat it paired in.
     WhatsApp has no code: its ``external_id`` is the OpenAlgo user who linked
     the device, and its ``chat_id`` is ``self``, their chat with themselves.
+    Slack and Discord pair with a code too: ``external_id`` is the member's or
+    user's id there and ``chat_id`` their direct-message channel with the bot.
     ``bot_id`` (None for the built-in bot) and ``conversation_id`` are where
     its next message goes. ``trading`` lets its turns use the order tools;
     it is off until the trader turns it on. ``enabled`` off keeps the pairing
@@ -1532,6 +1535,11 @@ def init_db() -> None:
     A message steered into a turn the last run of the app never finished waits
     again, so a restart loses nothing.
 
+    A store from an earlier release gains its approval level columns and the
+    places of its Slack and Discord sends first (``agent_start_db``), the same
+    as ``upgrade/migrate_agent_approval_levels.py`` and
+    ``upgrade/migrate_agent_send_places.py`` give it.
+
     The connector rows are the ones ``upgrade/migrate_agent_mcp_connectors.py``
     adds too, through the same function, so either may run first; the built-in
     bot's row is made the same way with ``upgrade/migrate_agent_builtin_bot.py``.
@@ -1550,6 +1558,12 @@ def init_db() -> None:
         db_session.rollback()
         db_session.remove()
         return
+    try:
+        from database.agent_start_db import bring_forward
+
+        bring_forward(engine)
+    except Exception:
+        logger.exception("Agent DB: could not bring the store forward from its last release")
     try:
         settle_conversation_id_floor()
     except SQLAlchemyError:
@@ -4977,7 +4991,7 @@ def check_back_to_dict(row: AgCheckBack) -> dict:
         "outcome": row.outcome,
         "watch_id": row.watch_id,
         "bot_id": row.bot_id,
-        "send_to": send_to_of(row.options),
+        **sending(send_to_of(row.options), send_places_of(row.options)),
         "sent": dict(row.sent) if isinstance(row.sent, Mapping) else None,
         "created_at": _iso(row.created_at),
     }
@@ -4987,6 +5001,32 @@ def send_to_of(options: Any) -> list[str]:
     """The channels a check-back's or a watch's answer is also sent to."""
     chosen = options.get("send_to") if isinstance(options, Mapping) else None
     return [str(name) for name in chosen] if isinstance(chosen, list) else []
+
+
+def send_places_of(options: Any) -> dict[str, str]:
+    """Where each Slack or Discord of ``send_to`` was chosen to reach the trader:
+    ``direct``, their direct message with the bot, or ``webhook``, the alert channel."""
+    chosen = options.get("send_places") if isinstance(options, Mapping) else None
+    if not isinstance(chosen, Mapping):
+        return {}
+    return {str(name): place for name, place in chosen.items() if place in ("direct", "webhook")}
+
+
+def sending(send_to: Sequence[str], places: Mapping[str, str]) -> dict[str, Any]:
+    """``send_to`` and the places of its channels, as options keep them."""
+    kept = {name: places[name] for name in send_to if name in places}
+    return {"send_to": list(send_to), **({"send_places": kept} if kept else {})}
+
+
+def places_kept(options: Any, places: Mapping[str, str]) -> dict[str, str]:
+    """``places`` for channels chosen now; one ``options`` already sent to keeps its own.
+
+    One kept with no place on record stays without one, so it is never
+    taken for a choice of the webhook.
+    """
+    stored = send_places_of(options)
+    before = set(send_to_of(options))
+    return {**{name: place for name, place in places.items() if name not in before}, **stored}
 
 
 def add_check_back(
@@ -5075,10 +5115,13 @@ def change_send_to(
     conversation_id: int | None,
     user_id: str,
     send_to: Sequence[str],
+    places: Mapping[str, str],
 ) -> tuple[bool, str | None]:
     """Set where a waiting or paused check-back's or watch's answer is also sent.
 
     ``conversation_id`` None finds the trader's row in any of their chats.
+    ``places`` is where Slack and Discord reach the trader now, kept for a
+    channel the row did not send to before.
 
     Returns:
         ``(done, error)``: the not-found message when no such row of theirs waits.
@@ -5095,7 +5138,8 @@ def change_send_to(
         if row is None:
             db_session.rollback()
             return False, missing
-        row.options = {**(row.options or {}), "send_to": list(send_to)}
+        kept = {key: value for key, value in (row.options or {}).items() if key != "send_places"}
+        row.options = {**kept, **sending(send_to, places_kept(row.options, places))}
         db_session.commit()
         return True, None
     except Exception:
@@ -5360,7 +5404,7 @@ def watch_to_dict(row: AgWatch) -> dict:
         "expires_at": _iso(row.expires_at),
         "created_at": _iso(row.created_at),
         "ended_at": _iso(row.ended_at),
-        "send_to": send_to_of(row.options),
+        **sending(send_to_of(row.options), send_places_of(row.options)),
     }
 
 
@@ -9529,12 +9573,18 @@ def undo_skill_change(user_id: str, bot_id: int, change_id: int) -> tuple[bool, 
 
 @dataclass(frozen=True)
 class ChannelAccount:
-    """The account a chat app message came from, as the app names it."""
+    """The account a chat app message came from, as the app names it.
+
+    ``reply_to`` is where the answer goes when that is not the paired chat: a
+    Discord channel the trader picked, whose messages still belong to the
+    pairing of their direct messages. Empty answers in ``chat_id``.
+    """
 
     kind: str
     external_id: str
     chat_id: str
     label: str
+    reply_to: str = ""
 
 
 def channel_to_dict(row: AgChannel) -> dict:
@@ -9610,6 +9660,36 @@ def channel_link(kind: str, external_id: str, chat_id: str) -> dict | None:
         .first()
     )
     return None if row is None else {**channel_to_dict(row), "user_id": str(row.user_id)}
+
+
+def paired_chat(kind: str, external_id: str) -> str | None:
+    """The chat an account in a chat app paired in, or None when it is not paired.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    row = (
+        db_session.query(AgChannel.chat_id)
+        .filter(AgChannel.kind == kind, AgChannel.external_id == external_id)
+        .first()
+    )
+    return None if row is None else str(row.chat_id)
+
+
+def account_of_trader(user_id: str, kind: str) -> ChannelAccount | None:
+    """The trader's paired account in ``kind``, or None when they have none there.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    row = (
+        db_session.query(AgChannel.external_id, AgChannel.chat_id, AgChannel.label)
+        .filter(AgChannel.user_id == user_id, AgChannel.kind == kind)
+        .first()
+    )
+    if row is None:
+        return None
+    return ChannelAccount(kind, str(row.external_id), str(row.chat_id), str(row.label))
 
 
 def point_channel(user_id: str, kind: str, bot_id: int | None, conversation_id: int | None) -> bool:
