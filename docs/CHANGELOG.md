@@ -100,7 +100,7 @@ nothing watched its price, so it did not fire.
 - **After a switch between Analyze and Live**, the stops of the mode you switch
   to are watched at once, wherever you switch: page, API, Telegram or assistant.
   Before, that took until you saved or removed a stop.
-- **When OpenAlgo starts before the broker login**, the stops are watched within a
+- **When OpenAlgo starts before the broker login**, the stops are watched within about a
   minute after you log in. Before, that also took until the next save.
 - **When the feed refuses a contract, or another part of OpenAlgo unsubscribes
   it**, OpenAlgo asks for its prices again. A stop that has none is named once in

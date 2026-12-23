@@ -4,12 +4,14 @@ unsubscribes its symbol. The monitor, the settings and the stop table are real;
 the feed and the exit order are fakes.
 """
 
+import json
 import threading
 import time
 
 import pytest
 from flask import Flask
 from sqlalchemy.exc import OperationalError
+from websockets.sync.server import serve
 
 import extensions
 import services.analyzer_service as analyzer
@@ -567,3 +569,58 @@ def test_a_switch_leaves_the_other_modes_symbols_to_whoever_needs_them_now(desk)
     desk.remove(LIVE, "live")
     desk.settle()
     assert desk.feed.symbols == set()
+
+
+class FeedServer:
+    """A price feed on a real socket that answers as websocket_proxy/server.py does."""
+
+    def __init__(self):
+        self.symbols = set()
+        self._server = serve(self._answer, "127.0.0.1", 0)
+        self.port = self._server.socket.getsockname()[1]
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def _answer(self, connection):
+        for message in connection:
+            request = json.loads(message)
+            action = request["action"]
+            if action == "authenticate":
+                connection.send(json.dumps({"type": "auth", "status": "success"}))
+                continue
+            done = [
+                {**s, "mode": request["mode"], "status": "success"} for s in request["symbols"]
+            ]
+            names = {s["symbol"] for s in done}
+            is_new = action == "subscribe"
+            self.symbols = self.symbols | names if is_new else self.symbols - names
+            answer = {
+                "type": action,
+                "status": "success",
+                "subscriptions" if is_new else "successful": done,
+                "request_id": request.get("request_id"),
+            }
+            connection.send(json.dumps(answer))
+
+    def close(self):
+        self._server.shutdown()
+
+
+def test_the_real_client_reports_a_symbol_that_was_let_go_of(desk, monkeypatch):
+    server = FeedServer()
+    client = websocket_client.WebSocketClient("key", host="127.0.0.1", port=server.port)
+    monkeypatch.setattr(websocket_client, "get_websocket_client", lambda api_key: client)
+    try:
+        assert client.connect()
+        desk.save(LIVE, "live")
+        desk.start()
+        assert server.symbols == {LIVE}
+
+        client.unsubscribe([{"symbol": LIVE, "exchange": "NFO"}], mode="LTP")
+        wait_for(lambda: desk.monitor._taken_at)
+        desk.settle()
+
+        assert server.symbols == {LIVE}
+        assert desk.monitor._subscribed == {mod._symkey(LIVE, "NFO")}
+    finally:
+        client.disconnect()
+        server.close()
