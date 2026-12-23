@@ -48,6 +48,12 @@ A bot or chat whose ``approval_level`` is null was set before approval levels:
 everything but its commands asks as it did then (:data:`ASK`), and its commands
 keep the level they had (:func:`resolve`).
 
+SECURITY: a release from before approval levels, run on this store after this
+one, writes ``command_level`` alone. This one always writes both columns with
+one level, so where the two differ the trader last chose there, for commands
+only: ``approval_level`` then counts for nothing, and everything but commands
+asks until they choose a level here.
+
 Every decision reads the level when it is made (:func:`current`), so a level
 changed while the bot works applies to its next call: an API model's commands,
 every call an engine sends through OpenAlgo's bridge, and an engine's commands.
@@ -332,17 +338,25 @@ def resolve(
     approval levels: everything but commands asks, as it did, and commands keep
     the level stored for them.
     """
-    if chat_level is not None:
-        chosen = level_of(chat_level)
-        return Levels(chosen, chosen)
-    bot = (
-        Levels(level_of(bot_level), level_of(bot_level))
-        if bot_level is not None
-        else Levels(ASK, level_of(bot_commands))
-    )
-    if chat_commands is not None:
+    bot = _of_row(bot_level, bot_commands)
+    if chat_commands is None:
+        return bot if chat_level is None else Levels(ASK, bot.commands)
+    if chat_level is None:
         return Levels(bot.level, level_of(chat_commands))
-    return bot
+    return _of_row(chat_level, chat_commands)
+
+
+def _of_row(level: str | None, commands: str) -> Levels:
+    """The levels one row's two columns store: the level of both, else only its commands'."""
+    commands = level_of(commands)
+    return Levels(commands if level is not None and level_of(level) == commands else ASK, commands)
+
+
+def shown_level(chat_level: str | None, chat_commands: str | None) -> str | None:
+    """The level the page marks as a chat's own; None when it follows its bot."""
+    if chat_commands is not None:
+        return level_of(chat_commands)
+    return None if chat_level is None else ASK
 
 
 def current(user_id: str, bot_id: int | None, conversation_id: object) -> Levels:

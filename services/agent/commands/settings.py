@@ -393,7 +393,7 @@ def view(bot_id: int | None, user_id: str) -> dict[str, Any]:
         "level": stored.level,
         "approval_level": levels.level,
         "approval_label": levels.label,
-        "set_before_levels": stored.approval is None,
+        "set_before_levels": stored.approval != stored.level,
         "folder": folder_of(bot_id, stored),
         "own_folder": stored.folder is None,
         "default_folder": default_folder(bot_id),
@@ -445,12 +445,13 @@ def _checked(body: Mapping[str, Any], stored: StoredCommands) -> StoredCommands:
     unknown = sorted(set(body) - {"on", "level", "folder", CONFIRMED_FIELD})
     if unknown:
         raise ValueError(f"Unknown command settings: {', '.join(unknown)}")
-    on, level, folder, approval = stored.on, stored.level, stored.folder, stored.approval
+    on, level, folder = stored.on, stored.level, stored.folder
+    approval = stored.approval if stored.approval == level else None
     if "on" in body:
         if not isinstance(body["on"], bool):
             raise ValueError("on must be true or false")
         on = body["on"]
-        if on and not stored.on and stored.approval is None:
+        if on and not stored.on and approval is None:
             level = ASK
     if "level" in body:
         if body["level"] not in LEVELS:

@@ -292,6 +292,23 @@ class TestResolve:
         assert al.resolve(FULL, FULL, None, ASK) == al.Levels(FULL, ASK)
         assert al.resolve(None, ASK, None, FULL) == al.Levels(ASK, FULL)
 
+    @pytest.mark.parametrize("chosen_here", [ASK, AUTO, FULL])
+    @pytest.mark.parametrize("older", [ASK, AUTO, FULL])
+    def test_a_level_an_older_release_changed_holds_for_commands_and_the_rest_asks(
+        self, chosen_here: str, older: str
+    ) -> None:
+        rest = chosen_here if chosen_here == older else ASK
+
+        assert al.resolve(chosen_here, older) == al.Levels(rest, older)
+        assert al.resolve(FULL, FULL, chosen_here, older) == al.Levels(rest, older)
+
+    @pytest.mark.parametrize("bot", [ASK, AUTO, FULL])
+    @pytest.mark.parametrize("chosen_here", [ASK, AUTO, FULL])
+    def test_a_chat_an_older_release_made_follow_its_bot_does_so_for_commands_only(
+        self, bot: str, chosen_here: str
+    ) -> None:
+        assert al.resolve(bot, bot, chosen_here, None) == al.Levels(ASK, bot)
+
     def test_the_label_names_both_only_where_they_differ(self) -> None:
         assert al.Levels(FULL, FULL).label == "Full access"
         assert al.Levels(ASK, AUTO).label == "Approve for me"
@@ -391,6 +408,95 @@ class TestStored:
         assert al.current("someone-else", bot_id, None) == al.ASK_ALL
 
 
+def older_release_sets(model: Any, row_id: int, level: str | None, **others: Any) -> None:
+    """Change a level as 2.0.4.4 does, which knows ``command_level`` alone."""
+    session = agent_db.db_session
+    session.query(model).filter_by(id=row_id).update({"command_level": level, **others})
+    session.commit()
+    agent_db.init_db()
+
+
+def stored_pair(model: Any, row_id: int) -> tuple[str | None, str | None]:
+    session = agent_db.db_session
+    row = session.query(model.approval_level, model.command_level).filter_by(id=row_id).one()
+    return row.approval_level, row.command_level
+
+
+@pytest.mark.usefixtures("store")
+class TestBackFromAnOlderRelease:
+    @pytest.mark.parametrize("built_in", [False, True])
+    def test_a_bot_lowered_there_stays_lowered_until_a_level_is_chosen_here(
+        self, built_in: bool
+    ) -> None:
+        bot_id = None if built_in else new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": FULL})
+        chat = new_chat(bot_id)
+        if bot_id is None:
+            older_release_sets(agent_db.AgBuiltinBot, agent_db.BUILTIN_BOT_ROW, ASK)
+        else:
+            older_release_sets(agent_db.AgBot, bot_id, ASK)
+
+        lowered = al.current(USER, bot_id, chat)
+        shown = settings.view(bot_id, USER)
+        settings.update(bot_id, USER, {"level": FULL})
+
+        assert lowered == al.ASK_ALL
+        assert (shown["set_before_levels"], shown["approval_label"]) == (True, "Ask for approval")
+        assert al.current(USER, bot_id, chat) == al.Levels(FULL, FULL)
+        assert settings.view(bot_id, USER)["set_before_levels"] is False
+
+    def test_a_chat_lowered_there_stays_lowered_under_a_bot_at_full_access(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": FULL})
+        chat = new_chat(bot_id)
+        settings.set_chat_level(chat, USER, FULL, confirmed_full=True)
+
+        older_release_sets(agent_db.AgConversation, chat, ASK)
+
+        assert al.current(USER, bot_id, chat) == al.ASK_ALL
+
+    def test_commands_raised_there_run_and_saves_still_ask(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": ASK})
+
+        older_release_sets(agent_db.AgBot, bot_id, FULL)
+
+        assert al.current(USER, bot_id, new_chat(bot_id)) == al.Levels(ASK, FULL)
+
+    def test_commands_turned_on_here_never_start_at_a_level_raised_there(self) -> None:
+        bot_id = new_bot()
+        older_release_sets(agent_db.AgBot, bot_id, FULL)
+
+        shown = settings.update(bot_id, USER, {"on": True})
+
+        assert (shown["on"], shown["level"], shown["approval_level"]) == (True, ASK, ASK)
+
+    def test_the_next_change_here_drops_the_level_that_no_longer_counts(self) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"on": True, "level": FULL})
+        older_release_sets(agent_db.AgBot, bot_id, ASK)
+
+        settings.update(bot_id, USER, {"on": False})
+
+        assert stored_pair(agent_db.AgBot, bot_id) == (None, ASK)
+
+    def test_every_way_a_level_is_stored_here_writes_one_level_to_both_columns(self) -> None:
+        bot_id = new_bot()
+        chat = new_chat(bot_id)
+        seen = [stored_pair(agent_db.AgBot, bot_id), stored_pair(agent_db.AgConversation, chat)]
+        changes: list[dict[str, Any]] = [{"on": True}, *({"level": it} for it in levels.LEVELS)]
+        for change in [*changes, {"on": False}, {"on": True}, {"folder": None}]:
+            for owner in (bot_id, None):
+                settings.update(owner, USER, change)
+            seen.append(stored_pair(agent_db.AgBot, bot_id))
+            seen.append(stored_pair(agent_db.AgBuiltinBot, agent_db.BUILTIN_BOT_ROW))
+        for level in (*levels.LEVELS, None):
+            settings.set_chat_level(chat, USER, level, confirmed_full=True)
+            seen.append(stored_pair(agent_db.AgConversation, chat))
+
+        assert [pair for pair in seen if pair[0] != pair[1]] == []
+
+
 @pytest.fixture
 def client(store: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(limiter, "enabled", False)
@@ -416,6 +522,27 @@ class TestRoutes:
         )
         assert put.status_code == 200
         assert (after["level"], after["label"]) == (FULL, "Full access")
+
+    @pytest.mark.parametrize(
+        ("older", "marked", "label"),
+        [
+            (ASK, ASK, "Ask for approval"),
+            (FULL, FULL, "Ask for approval, commands at Full access"),
+            (None, ASK, "Ask for approval, commands at Full access"),
+        ],
+    )
+    def test_the_page_marks_the_level_an_older_release_left_a_chat_at(
+        self, client: Any, older: str | None, marked: str, label: str
+    ) -> None:
+        bot_id = new_bot()
+        settings.update(bot_id, USER, {"level": FULL})
+        chat = new_chat(bot_id)
+        settings.set_chat_level(chat, USER, AUTO, confirmed_full=True)
+        older_release_sets(agent_db.AgConversation, chat, older)
+
+        shown = client.get(f"/agent/api/commands/conversations/{chat}/level").get_json()["data"]
+
+        assert (shown["level"], shown["label"]) == (marked, label)
 
     @pytest.mark.parametrize("level", ["FULL", "yes", True, 2, "bypass"])
     def test_a_level_that_is_not_one_of_the_three_is_refused(self, client: Any, level: Any) -> None:

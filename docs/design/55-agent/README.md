@@ -4361,8 +4361,11 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   still paired, and sends nothing when it is not or that cannot be read
   (`channels.still_paired`). A report to the direct message is checked the same
   way before each try, and a file on Slack before its bytes are uploaded. A
-  command's own reply, such as the one to `unpair`,
-  is sent without that check.
+  command's own reply, such as the one to `unpair`, is sent without that check.
+- **A card belongs to the account it was sent to**, in every chat app
+  (`Waiting.asked`). Another account the trader paired in its place approves and
+  denies nothing on it, which the Discord channel they picked would let it press:
+  the call stays held, and the press is told to answer it in the Inbox.
 - Turns from either app book usage source `chat_app`, as Telegram's do.
 
 | method | path | purpose |
@@ -4854,7 +4857,15 @@ OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
   commands keep their level. Its Approval level page says so until a level is
   chosen. The app's start adds the three columns empty
   (`agent_start_db.add_approval_levels`), and so does
-  `upgrade/migrate_agent_approval_levels.py`, whichever runs first.
+  `upgrade/migrate_agent_approval_levels.py`, whichever runs first. A store
+  locked through the start is tried again in the background
+  (`agent_start_db.RETRY_SECONDS`), then at the next start.
+- **Back from an older release.** Every write here gives both columns one
+  level, or leaves `approval_level` null. A release from before approval levels
+  writes `command_level` alone, so where the two differ the trader last chose
+  there: that level holds for commands, and everything else asks until they
+  choose here again (`approval_levels.resolve`). A chat that release set to
+  follow its bot does so for commands, and asks for the rest.
 - **Unattended runs.** A routine's run follows its bot's level. Where its
   level asks, the card goes to the Inbox and expires as before; it never
   hangs.
@@ -5243,8 +5254,9 @@ A run's result is a report into a chat the trader reads, never an Inbox item
   (`channel_approvals.hold_question`), unless the trader switched that chat
   app's link off: then the report goes without that offer, the question is
   pinged as one the channel missed, and no message there answers it. The
-  question is held for the account the report went to: unpairing or Disconnect
-  forgets it, and a message from another account paired since never answers it.
+  question is held for the account the report went to and the chat it was asked
+  in: unpairing or Disconnect forgets it, and a message from another account
+  paired since, or from the Discord channel the trader picked, never answers it.
 
 ### Routines started from outside
 

@@ -13,6 +13,7 @@ import pytest
 import test_agent_bots as bot_tests
 import test_agent_chat_app_routes as route_tests
 import test_agent_chat_app_socket as socket_tests
+import test_agent_chat_apps as app_tests
 import test_agent_discord_chat as discord_tests
 import test_agent_slack_chat as slack_tests
 from agent_engines_harness import agent_app
@@ -641,6 +642,157 @@ class TestAQuestionIsForTheAccountItWasSentTo:
 
         ((_user, chat, _words, _trading),) = bridge.started
         assert chat != main
+
+    def test_one_written_somewhere_else_is_ordinary_and_the_question_waits(
+        self,
+        asked: tuple[int, int],
+        slack_platform: Platform,
+        discord_platform: Platform,
+        bridge: Any,
+        kind: str,
+    ) -> None:
+        main, item_id = asked
+        if kind == "slack":
+            elsewhere = slack_tests.dm(
+                "What is NIFTY at?", channel="C0TEAM", channel_type="channel"
+            )
+            slack_chat.on_event(elsewhere, "UBOT", "EvElsewhere")
+            assert bridge.started == []
+        else:
+            discord_chat.on_message(
+                discord_tests.message(
+                    "What is NIFTY at?", channel=discord_tests.PICKED, guild=discord_tests.GUILD
+                ),
+                discord_tests.CONFIG,
+            )
+            ((_user, chat, words, _trading),) = bridge.started
+            assert words == "What is NIFTY at?" and chat != main
+        still = agent_db.get_inbox_item(USER, item_id)
+        assert still is not None and still["state"] == agent_db.INBOX_OPEN
+
+        _trader_writes(kind, "Yes, close it")
+
+        assert bridge.started[-1][1:3] == (main, "Yes, close it")
+
+
+APPS = ["telegram", "whatsapp", "slack", "discord"]
+
+
+def _account(kind: str, who: str = "111") -> agent_db.ChannelAccount:
+    return agent_db.ChannelAccount(kind, who, f"{who}-chat", "@t")
+
+
+@pytest.mark.parametrize("kind", APPS)
+class TestACardIsForTheAccountItWasSentTo:
+    @pytest.fixture
+    def answered(self, store: None, bridge: Any, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+        found: list[Any] = []
+        monkeypatch.setattr(
+            chat_bridge.inbox,
+            "answer_engine",
+            lambda *args, allow, **_kw: found.append((*args, allow)),
+        )
+        channel_approvals._reset_for_tests()
+        return found
+
+    def card(self, account: agent_db.ChannelAccount) -> str:
+        turn = chat_bridge.Turn(USER, 7, True, channel_approvals.account_key(account))
+        chat_bridge.offer(app_tests.ENGINE_ORDER, turn, app_tests.Messages())
+        (token,) = channel_approvals._held
+        return token
+
+    def press(self, account: agent_db.ChannelAccount, token: str) -> str:
+        link = agent_db.channel_link(account.kind, account.external_id, account.chat_id)
+        assert link is not None
+        return chat_bridge.decide(link, token, True, app_tests.Messages())
+
+    @pytest.mark.parametrize("paired_again", [False, True])
+    def test_its_own_account_approves_it_also_once_paired_again(
+        self, answered: list[Any], kind: str, paired_again: bool
+    ) -> None:
+        assert agent_db.pair_channel(USER, _account(kind))
+        token = self.card(_account(kind))
+        if paired_again:
+            assert channels.unpair(USER, kind) and agent_db.pair_channel(USER, _account(kind))
+
+        assert self.press(_account(kind), token) == chat_bridge.APPROVED
+        assert answered == [(USER, "engine-run", "req-1", True)]
+
+    @pytest.mark.parametrize("unpaired_first", [False, True])
+    def test_an_account_paired_in_its_place_approves_nothing_and_is_sent_to_the_inbox(
+        self, answered: list[Any], kind: str, unpaired_first: bool
+    ) -> None:
+        assert agent_db.pair_channel(USER, _account(kind))
+        token = self.card(_account(kind))
+        if unpaired_first:
+            assert channels.unpair(USER, kind)
+        assert agent_db.pair_channel(USER, _account(kind, "999"))
+
+        said = self.press(_account(kind, "999"), token)
+
+        assert answered == [] and channel_approvals.is_held(token)
+        assert "another account" in said and "/agent/inbox" in said
+
+    @pytest.mark.parametrize("how", ["message", "queued", "question", "resumed"])
+    def test_every_turn_keeps_the_account_its_cards_go_to(
+        self, answered: list[Any], bridge: Any, monkeypatch: pytest.MonkeyPatch, kind: str, how: str
+    ) -> None:
+        account = _account(kind)
+        assert agent_db.pair_channel(USER, account)
+        turns: list[chat_bridge.Turn] = []
+        monkeypatch.setattr(chat_bridge, "run_in_app", lambda work, _name: work())
+        monkeypatch.setattr(chat_bridge, "follow", lambda _frames, _app, turn: turns.append(turn))
+        monkeypatch.setattr(
+            chat_bridge, "messenger_for", lambda _channel: types.SimpleNamespace(say=print)
+        )
+        followed: Any = types.SimpleNamespace(frames=iter(()), start=None)
+        if how == "queued":
+            waited = chat_bridge.channel_of(account, False)
+            assert chat_bridge.deliver(waited, USER, bot_tests.conversation(), followed)
+        elif how == "resumed":
+            chat = bot_tests.conversation()
+            mine = channel_approvals.account_key(account)
+            waiting = channel_approvals.Waiting(USER, chat, "r", "x", True, True, asked=mine)
+            assert self.press(account, channel_approvals.hold(waiting)) == chat_bridge.APPROVED
+        else:
+            if how == "question":
+                main = agent_db.special_chat(USER, None, "main", "Main")
+                assert main is not None
+                run = {"id": 7, "user_id": USER, "routine": {"name": "Desk", "options": {}}}
+                assert inbox.report_question(main, {**run, "report_text": "Close it?"}, "Close it?")
+                channel_approvals.hold_question(kind, USER, f"{inbox.REPORT_REQUEST}7")
+            chat_bridge.answer(account, "Yes", app_tests.Messages())
+
+        (turn,) = turns
+        assert turn.account == ("111", "111-chat")
+
+
+@pytest.mark.parametrize("where", [discord_tests.DM, discord_tests.PICKED])
+def test_a_press_in_discord_by_an_account_paired_since_keeps_the_buttons(
+    discord_platform: Platform, bridge: Any, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    discord_tests.pair()
+    channel_approvals._reset_for_tests()
+    monkeypatch.setattr(chat_bridge.inbox, "answer_engine", lambda *_a, **_k: pytest.fail("taken"))
+    mine = agent_db.ChannelAccount("discord", discord_tests.TRADER, discord_tests.DM, "@t")
+    turn = chat_bridge.Turn(USER, 7, True, channel_approvals.account_key(mine))
+    chat_bridge.offer(app_tests.ENGINE_ORDER, turn, discord_chat.messenger_of(mine))
+    (token,) = channel_approvals._held
+    assert channels.pair(THEIRS["discord"], channels.new_code(USER, "discord").text)
+    theirs = where if where == discord_tests.PICKED else discord_tests.THEIR_DM
+
+    discord_chat.on_interaction(
+        discord_tests.press(
+            f"{chat_app_commands.APPROVE_PREFIX}{token}",
+            user=discord_tests.STRANGER,
+            channel=theirs,
+            guild=discord_tests.GUILD if where == discord_tests.PICKED else "",
+        ),
+        discord_tests.CONFIG,
+    )
+
+    assert channel_approvals.is_held(token)
+    assert "another account" in json.dumps([call.body for call in discord_platform.calls])
 
 
 class TestThePickedChannel:

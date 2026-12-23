@@ -11,8 +11,9 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -64,6 +65,14 @@ def engine(path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     agent_db.clear_agent_cache()
     session.remove()
     made.dispose()
+
+
+@pytest.fixture(autouse=True)
+def later(monkeypatch: pytest.MonkeyPatch) -> list[Callable[[], None]]:
+    """What a start leaves for the background, run by the test instead."""
+    left: list[Callable[[], None]] = []
+    monkeypatch.setattr(agent_start_db, "spawn_background", lambda work, _name: left.append(work))
+    return left
 
 
 def pair_first(engine: Engine) -> None:
@@ -235,6 +244,84 @@ def test_a_start_that_could_not_record_them_tries_again_at_the_next(
     agent_db.init_db()
 
     assert agent_start_db.unplaced_sends(engine) == {}
+
+
+class Busy:
+    """A store that stays locked until ``frees_after`` further tries, and what the tries waited."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, frees_after: int | None) -> None:
+        self.waits: list[float] = []
+        self.frees_after = frees_after
+        for name in ("add_approval_levels", "settle_send_places"):
+            real = getattr(agent_start_db, name)
+            monkeypatch.setattr(agent_start_db, name, self.locked(real))
+        monkeypatch.setattr(agent_start_db, "time", SimpleNamespace(sleep=self.waits.append))
+
+    def locked(self, real: Callable[..., Any]) -> Callable[..., Any]:
+        def call(engine: Engine) -> Any:
+            if self.frees_after is None or len(self.waits) < self.frees_after:
+                raise OperationalError("ALTER", {}, Exception("database is locked"))
+            return real(engine)
+
+        return call
+
+
+@pytest.mark.parametrize("tables_too", [False, True])
+def test_a_store_locked_through_the_whole_start_is_brought_forward_once_it_is_free(
+    engine: Engine,
+    later: list[Callable[[], None]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tables_too: bool,
+) -> None:
+    busy = Busy(monkeypatch, frees_after=2)
+    if tables_too:
+
+        def locked(*_args: Any) -> None:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+
+        monkeypatch.setattr("database.db_init_helper.init_db_with_logging", locked)
+    agent_db.init_db()
+    assert len(agent_start_db.missing_approval_levels(engine)) == 3
+    said_at_start = [r for r in caplog.records if "brought forward" in r.getMessage()]
+    caplog.clear()
+
+    (work,) = later
+    work()
+
+    assert busy.waits == list(agent_start_db.RETRY_SECONDS[:2])
+    assert agent_start_db.missing_approval_levels(engine) == []
+    assert agent_start_db.unplaced_sends(engine) == {}
+    assert len(said_at_start) == (0 if tables_too else 1)
+    told = [r for r in caplog.records if "brought forward" in r.getMessage()]
+    assert [r.levelname for r in told] == ["INFO"]
+    assert agent_db.create_conversation(USER, title="t", bot_id=1)[0] is not None
+
+
+def test_a_store_that_never_frees_is_given_up_with_one_line_that_says_what_to_do(
+    engine: Engine,
+    later: list[Callable[[], None]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    busy = Busy(monkeypatch, frees_after=None)
+    agent_db.init_db()
+    caplog.clear()
+
+    (work,) = later
+    work()
+
+    assert busy.waits == list(agent_start_db.RETRY_SECONDS)
+    (line,) = [r for r in caplog.records if r.name.endswith("agent_start_db")]
+    assert line.levelname == "ERROR" and "restart OpenAlgo" in line.getMessage()
+
+
+def test_a_start_that_finds_nothing_locked_leaves_nothing_for_later(
+    engine: Engine, later: list[Callable[[], None]]
+) -> None:
+    agent_db.init_db()
+
+    assert later == []
 
 
 def test_two_workers_starting_at_once_each_finish(path: Path) -> None:

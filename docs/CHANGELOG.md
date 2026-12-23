@@ -27,10 +27,19 @@ one-time code. Neither needs a public address.
   still waiting to be sent, and a question a report asked there is no longer
   answered from it, also when you pair another account. The question rule holds
   for Telegram and WhatsApp too.
+- A question is answered only in the chat it was asked in: a message in your
+  Discord server channel never answers one asked in your direct message.
+- An approval card is answered only by the account it was sent to, in every chat
+  app. An account you pair in its place is told to answer it in the Inbox.
 - **Upgrade from 2.0.4.4:** nothing to do. The first start records that your
   routines, check-backs and watches that already send to Slack or Discord go to
   the alert channel they use now, and they stay there when you pair the app.
-  `upgrade/migrate_all.py` does the same if you run it.
+  `upgrade/migrate_all.py` does the same if you run it. If another program holds
+  the database then, OpenAlgo tries again by itself for a few minutes.
+- **If you go back to 2.0.4.4:** it knows only the alert channel, so a report you
+  chose for your direct message goes there meanwhile. A routine you edit there
+  sends nothing to Slack or Discord once you come forward, until you turn that
+  channel off in Also send to, save, then turn it on again.
 - If it is ever not on record where a routine's Slack or Discord goes, nothing
   is sent there, and the Automations list and the log say so and what to do.
 
@@ -119,6 +128,10 @@ shows the built-in bot's. The command levels are now this one setting.
   existing bot and chat works exactly as before: everything
   but commands asks, and commands keep their level. The bot's Approval level
   page says "Set before approval levels" until you choose a level.
+- **If you go back to 2.0.4.4 and change a level there**, that level holds for
+  commands once you come forward, and everything else asks until you choose a
+  level again. Turning commands off and on there counts too: it sets Ask for
+  approval.
 
 ### Fyers long daily history for futures
 

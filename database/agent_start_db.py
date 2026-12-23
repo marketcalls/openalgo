@@ -8,6 +8,7 @@ first.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -27,6 +28,7 @@ from database.agent_db import (
     send_to_of,
 )
 from utils.logging import get_logger
+from utils.runtime import spawn_background
 
 logger = get_logger(__name__)
 
@@ -38,6 +40,9 @@ ADD_APPROVAL_LEVEL = {
     "ag_builtin_bot": "ALTER TABLE ag_builtin_bot ADD COLUMN approval_level VARCHAR(8)",
     "ag_conversation": "ALTER TABLE ag_conversation ADD COLUMN approval_level VARCHAR(8)",
 }
+
+#: The waits before each further try at what a start could not do, in seconds.
+RETRY_SECONDS = (5.0, 15.0, 45.0, 120.0)
 
 #: The channels whose place ``options.send_places`` keeps.
 PLACED = ("slack", "discord")
@@ -219,18 +224,59 @@ def unplaced_line(found: dict[str, list[int]]) -> str:
 def bring_forward(engine: Engine) -> None:
     """Give a store from an earlier release what this one needs.
 
-    A failure is logged and leaves the rest to run; the next start tries again.
+    What a locked or unreadable store refuses is tried again in the background
+    (:func:`try_again`), and at the next start.
     """
+    failure = _forward(engine)
+    if failure is None:
+        _tell_unplaced(engine)
+        return
+    logger.warning(
+        "Agent DB: the store could not be brought forward from its last release, so chats may "
+        "not open yet. OpenAlgo tries again by itself.",
+        exc_info=failure,
+    )
+    try_again(engine)
+
+
+def try_again(engine: Engine) -> None:
+    """Try :func:`bring_forward`'s work a few more times, alongside the caller."""
+    spawn_background(lambda: _keep_trying(engine), "AgentStoreForward")
+
+
+def _keep_trying(engine: Engine) -> None:
+    failure: SQLAlchemyError | None = None
+    for wait in RETRY_SECONDS:
+        time.sleep(wait)
+        failure = _forward(engine)
+        if failure is None:
+            logger.info("Agent DB: the store is brought forward from its last release now")
+            _tell_unplaced(engine)
+            return
+    logger.error(
+        "Agent DB: the store still could not be brought forward from its last release. Close "
+        "whatever holds the database, then restart OpenAlgo.",
+        exc_info=failure,
+    )
+
+
+def _forward(engine: Engine) -> SQLAlchemyError | None:
+    """Do what is left to do, each part whatever became of the other; the last failure."""
+    failure: SQLAlchemyError | None = None
     try:
         for part in add_approval_levels(engine):
             logger.info("Agent DB: added the column %s", part)
-    except SQLAlchemyError:
-        logger.exception("Agent DB: could not add the approval level columns")
+    except SQLAlchemyError as exc:
+        failure = exc
     try:
         for table, count in settle_send_places(engine).items():
             logger.info("Agent DB: %s in %s keep sending to their alert channel", count, table)
-    except SQLAlchemyError:
-        logger.exception("Agent DB: could not record where Also send to Slack or Discord goes")
+    except SQLAlchemyError as exc:
+        failure = exc
+    return failure
+
+
+def _tell_unplaced(engine: Engine) -> None:
     try:
         found = unplaced_sends(engine)
     except SQLAlchemyError:

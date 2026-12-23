@@ -1557,6 +1557,9 @@ def init_db() -> None:
         logger.exception("Agent DB: failed to initialize")
         db_session.rollback()
         db_session.remove()
+        from database.agent_start_db import try_again
+
+        try_again(engine)
         return
     try:
         from database.agent_start_db import bring_forward
@@ -9645,7 +9648,8 @@ def channels_of(user_id: str) -> list[dict] | None:
 
 
 def channel_link(kind: str, external_id: str, chat_id: str) -> dict | None:
-    """The pairing of an account in a chat app, in the chat it paired in, with its trader.
+    """The pairing of an account in a chat app, in the chat it paired in, with its trader
+    and the account itself.
 
     Raises:
         SQLAlchemyError: The read failed.
@@ -9659,7 +9663,10 @@ def channel_link(kind: str, external_id: str, chat_id: str) -> dict | None:
         )
         .first()
     )
-    return None if row is None else {**channel_to_dict(row), "user_id": str(row.user_id)}
+    if row is None:
+        return None
+    account = {"external_id": str(row.external_id), "chat_id": str(row.chat_id)}
+    return {**channel_to_dict(row), "user_id": str(row.user_id), **account}
 
 
 def paired_chat(kind: str, external_id: str) -> str | None:

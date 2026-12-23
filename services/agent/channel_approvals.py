@@ -7,8 +7,11 @@ A routine's report that asks, sent to a chat app, is held for that app's next
 message from the trader, which answers it in the chat the report is in. A
 pairing switched off (:func:`answers`) is never asked and answers nothing.
 
-SECURITY: a question is held for the account it was sent to. Unpairing forgets
-it, and a message from any other account the trader pairs never answers it.
+SECURITY: a question is held for the chat it was asked in and the account it was
+sent to. Unpairing forgets it, and a message written anywhere else, such as a
+Discord server channel others read, or by any other account the trader pairs,
+never answers it. A call is held for the account its card was sent to, so
+another account paired in its place cannot approve it.
 """
 
 from __future__ import annotations
@@ -36,7 +39,8 @@ class Waiting:
     ``request_id`` names an engine turn's request. Without one the call is an
     API run paused on approval, resumed from ``session_id`` with ``calls``,
     its ``(tool call id, tool name)`` pairs. ``can_save`` offers Always allow,
-    for a command shown whole that holds no key.
+    for a command shown whole that holds no key. ``asked`` is the account its
+    card went to (:func:`account_key`); None holds it for the trader alone.
     """
 
     user_id: str
@@ -49,6 +53,7 @@ class Waiting:
     session_id: str = ""
     calls: tuple[tuple[str, str], ...] = ()
     can_save: bool = False
+    asked: tuple[str, str] | None = None
 
 
 _held: dict[str, tuple[Waiting, float]] = {}
@@ -98,7 +103,7 @@ def take(token: str, user_id: str, now: float | None = None) -> Waiting | None:
 class HeldQuestion:
     """A report's question a chat app's next message answers, and when it was first held.
 
-    ``asked`` is the account it was sent to (:func:`account_key`); None for a
+    ``asked`` is who it was sent to and where (:func:`written_in`); None for a
     Telegram or WhatsApp report sent while no account was paired there.
     """
 
@@ -112,6 +117,12 @@ def account_key(account: ChannelAccount) -> tuple[str, str]:
     return account.external_id, account.chat_id
 
 
+def written_in(account: ChannelAccount) -> tuple[str, str]:
+    """Who wrote a message and the chat it was written in, which for the Discord channel
+    the trader picked is not the private one they paired in."""
+    return account.external_id, account.reply_to or account.chat_id
+
+
 _questions: dict[tuple[str, str], HeldQuestion] = {}
 
 
@@ -123,8 +134,8 @@ def hold_question(
     *,
     asked: tuple[str, str] | None = None,
 ) -> None:
-    """Let the next message in chat app ``kind`` from the account ``asked`` answer the question
-    of ``request_id``.
+    """Let the next message in chat app ``kind`` written where it was ``asked`` answer the
+    question of ``request_id``.
 
     A newer question replaces the one held before it.
     """
@@ -139,16 +150,19 @@ def take_question(
     *,
     sender: tuple[str, str] | None = None,
 ) -> HeldQuestion | None:
-    """The question a message from the account ``sender`` answers, once.
+    """The question a message written by and in ``sender`` (:func:`written_in`) answers, once.
 
-    None when none is held, its life is over, or another account was asked,
-    whose pairing this one's replaced.
+    None when none is held or its life is over, and when it was asked somewhere
+    else, where it stays held.
     """
     held = _questions.pop((kind, user_id), None)
-    if held is None or (held.asked is not None and held.asked != sender):
-        return None
     now = time.monotonic() if now is None else now
-    return held if now - held.held_at < QUESTION_LIFE_SECONDS else None
+    if held is None or now - held.held_at >= QUESTION_LIFE_SECONDS:
+        return None
+    if held.asked is not None and held.asked != sender:
+        give_back_question(kind, user_id, held)
+        return None
+    return held
 
 
 def give_back_question(kind: str, user_id: str, held: HeldQuestion) -> None:
