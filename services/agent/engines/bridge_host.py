@@ -111,6 +111,9 @@ MAX_HTTP_INBOX_BYTES = bridge_http.HEAD_MAX_BYTES + MAX_FRAME_BYTES
 HELLO_MAX_BYTES = 256
 MAX_UNPROVEN = 16
 MAX_CONNECTIONS = 64
+#: The most connections one chat's session may hold, so that one boxed engine
+#: cannot take the bridge from every other chat.
+MAX_SESSION_CONNECTIONS = 8
 MAX_CALLS_IN_FLIGHT = 2
 #: Failed waits in a row after which the loop gives up and the next session
 #: starts a fresh host.
@@ -1001,6 +1004,8 @@ def _bind(conn: _Conn, token: bytes) -> BridgeSession | None:
                 found = session
         if found is None or found._closed or conn.closed:
             return None
+        if len(found._connections) >= MAX_SESSION_CONNECTIONS:
+            return None
         found._connections.add(conn)
         conn.session = found
         return found
@@ -1206,7 +1211,9 @@ def _accept(host: _Host, endpoint: _Endpoint | None = None) -> None:
         except OSError:
             logger.warning("The engine bridge could not accept a connection")
             return
-        if len(host.conns) >= MAX_CONNECTIONS:
+        if len(host.conns) >= MAX_CONNECTIONS or (
+            endpoint is not None and len(endpoint.conns) >= MAX_SESSION_CONNECTIONS
+        ):
             _warn_peer(host, "The engine bridge refused connections over its limit")
             sock.close()
             continue
@@ -1295,6 +1302,8 @@ def _read_requests(host: _Host, conn: _Conn, endpoint: _Endpoint) -> None:
 def _bind_http(conn: _Conn, session: BridgeSession) -> bool:
     with _lock:
         if session._closed or conn.closed:
+            return False
+        if len(session._connections) >= MAX_SESSION_CONNECTIONS:
             return False
         session._connections.add(conn)
         conn.session = session
