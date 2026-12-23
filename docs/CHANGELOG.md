@@ -53,11 +53,51 @@ For the stops you set on `/scalping`, with every broker.
 - **A position book that cannot be read is no longer taken for a closed
   position**, which removed the stop. This includes an expired session or a
   server error at Flattrade.
+- **Close and the stop no longer sell the same part.** A stop that is selling
+  sends no further order once you press Close, Close all or F6, and your Close
+  leaves out what the stop has sold already. If the broker refuses your Close, the
+  stop goes on, also with a part that was refused. One order of the stop can still
+  be on its way when you press; if it was sold twice, you are told how much.
+- **Removing a stop stops it**, also in the middle of an exit of several orders.
+  You are told what went out and how much is still open without a stop.
+- **A second press on Close sends nothing** until the first has its answer. Close
+  all leaves out a position you are closing already, and says so.
+- **Close all waits 5 seconds at most for the position book.** If that cannot be
+  read, nothing is sent, your stops go on, and the message says so.
 - **Close, Close all and F6 report a success only when every order was
   accepted.** Otherwise they say how much went out.
+- **Set in the Risk column no longer crashes the page** with Zerodha and the
+  other brokers that send the average price as text.
+- **A stop that could not be saved is no longer shown as set.** The row goes back
+  to what OpenAlgo has, and an error stays on the page until you close it.
+- **A split order says "2 of 2 SELL orders placed for ..."**, as an error when
+  fewer were placed. It used to look the same either way.
 - **Upgrade from 2.0.4.4:** nothing to run. OpenAlgo adds one small table when it
   starts. Your saved stops stay as they are, and they fire even where that table
   cannot be added.
+
+### Dashboard charts in the assistant's answers
+
+A view the assistant draws can now be a whole dashboard: headline numbers,
+donuts, rankings, time series, maps, heatmaps and before-and-after charts, on
+your own data or on figures from a web page it opened.
+
+- **A number nobody read is always labelled.** Only a figure read by OpenAlgo
+  or a connector counts as read. One the assistant wrote, also as text ("24k"),
+  as a fallback, through a picker's value or worked into a read one, says
+  "Numbers typed by the assistant" or names the page it came from, in new and in
+  saved chats.
+- **Market figures are never typed into a dashboard**: a price, a candle,
+  volume, open interest, a Greek or P&L must be read. Price-to-book, an issue
+  price, inflation, a volume in tonnes or a company's P&L statement may come
+  from the web, labelled.
+- Before-and-after, interval and distribution charts stay readable on a phone
+  and in the /trading panel: each row's name and value stand above its plot.
+- A report sent to Telegram, WhatsApp, Slack or Discord carries the figures the
+  assistant wrote into a dashboard as its cards show them: the same totals,
+  units, order and rows, with a count of the rows a card hides. It says first
+  where they came from, so the line is no longer lost when a long report is
+  cut, and names the cards and numbers that only the view in OpenAlgo shows.
 
 ### Slack and Discord chat apps
 

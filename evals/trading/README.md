@@ -50,7 +50,7 @@ Add a case when a real chat went wrong: the trader's words, what the right answe
 
 ## Views
 
-`views.json` holds 42 questions whose answer is a chart or card: every shape `show_data` draws (ranking, change, parts of a whole, parts over time, range, meter, series, comparison, headline, table), `auto`, the fallback to a table when a result fits no shape or the one asked, a shareholding donut drawn with `render_ui` from a web page and cited, on the chat page and beside the chart, and two that are never drawn (a connector's prose, and price moves typed off the web). Some read NSE's connector or a custom research server (`connectors: true`); `connectors.py` answers both in process, through the real MCP client and toolkit, with NSE's own recorded tool list.
+`views.json` holds 53 questions whose answer is a chart or card: every shape `show_data` draws (ranking, change, parts of a whole, parts over time, range, meter, series, comparison, headline, table), `auto`, the fallback to a table when a result fits no shape or the one asked, a shareholding donut drawn with `render_ui` from a web page and cited, on the chat page and beside the chart, the same donut as a `root = Dashboard(` view, and typed quarterly results and a typed ranking drawn on that root and labelled as typed (`"root": "Dashboard"`, `"typed": true`), and two that are never drawn (a connector's prose, and price moves typed off the web). Some read NSE's connector or a custom research server (`connectors: true`); `connectors.py` answers both in process, through the real MCP client and toolkit, with NSE's own recorded tool list.
 
     python -m evals.trading.run --scripted --cases views.json
     OPENALGO_EVAL_LIVE=1 python -m evals.trading.run --cases views.json --engine claude_code

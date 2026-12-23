@@ -267,7 +267,9 @@ jobs:
             test/test_agent_litellm_mcp_gateway.py \
             test/test_agent_litellm_tool_args.py \
             test/test_agent_openscript_tool.py \
+            test/test_agent_openui_lang.py \
             test/test_agent_openui_tool.py \
+            test/test_agent_written_figures.py \
             test/test_agent_view_reads.py \
             test/test_agent_views_after_orders.py \
             test/test_agent_data_shapes.py \
@@ -716,7 +718,9 @@ jobs:
           test/test_agent_litellm_mcp_gateway.py
           test/test_agent_litellm_tool_args.py
           test/test_agent_openscript_tool.py
+          test/test_agent_openui_lang.py
           test/test_agent_openui_tool.py
+          test/test_agent_written_figures.py
           test/test_agent_view_reads.py
           test/test_agent_views_after_orders.py
           test/test_agent_data_shapes.py
