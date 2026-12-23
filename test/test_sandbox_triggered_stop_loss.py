@@ -298,7 +298,7 @@ def test_an_open_stop_does_not_fill_early_when_the_first_start_found_the_databas
                 _start_up()
             began = time.monotonic()
             ledger.tick(90, stop)
-            assert time.monotonic() - began < 5, "every other order waited for this one"
+            waited = time.monotonic() - began
             assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == ("open", [])
 
         time.sleep(1.1)
@@ -310,6 +310,7 @@ def test_an_open_stop_does_not_fill_early_when_the_first_start_found_the_databas
         ledger.tick(102, stop)
         ledger.tick(99, stop)
         assert ledger.order(stop)["fills"] == [Decimal("101")]
+        assert waited < 5, "every other order waited for this one"
 
 
 def test_an_engine_that_read_the_stop_before_the_upgrade_finished_does_not_fill_it(
