@@ -13,7 +13,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 import pytz
-from sqlalchemy import DECIMAL, case, func, or_, type_coerce
+from sqlalchemy import case, func, or_
 
 from database.sandbox_db import SandboxTrades, db_session, get_configs, set_configs
 from sandbox.charges import (
@@ -489,8 +489,6 @@ def cost_report(user_id, from_date: date, to_date: date, limit: int = REPORT_TRA
         (or_(SandboxTrades.symbol.like("%CE"), SandboxTrades.symbol.like("%PE")), 1),
         else_=0,
     ).label("is_option")
-    # An amount of money, so it is summed at the money columns' two places.
-    price = type_coerce(SandboxTrades.price, DECIMAL(10, 2))
     sums = [
         func.coalesce(func.sum(getattr(SandboxTrades, name)), 0).label(name)
         for name in CHARGE_COLUMNS
@@ -502,7 +500,9 @@ def cost_report(user_id, from_date: date, to_date: date, limit: int = REPORT_TRA
             SandboxTrades.product,
             is_option,
             func.count(SandboxTrades.id).label("trades"),
-            func.coalesce(func.sum(price * SandboxTrades.quantity), 0).label("turnover"),
+            func.coalesce(func.sum(SandboxTrades.price * SandboxTrades.quantity), 0).label(
+                "turnover"
+            ),
             *sums,
         )
         .filter(*in_range)

@@ -12,7 +12,7 @@ from sandbox_ledger import COIN, FUTURE, Ledger, close_account, open_account
 from sqlalchemy import DECIMAL, Column, Integer, String, insert, select, type_coerce
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
-from test_gthread_sandbox_support import run_in_thread
+from test_gthread_sandbox_support import release_sessions, run_in_thread
 
 USER = "sandbox_crypto_prices"
 PRICES = ["0.0849", "0.00001234", "0.000000001", "95000.5", "101.666666666667", "0.10", "7.00"]
@@ -211,6 +211,14 @@ def test_a_small_change_to_a_crypto_trigger_is_a_change(ledger: Ledger) -> None:
     assert "already triggered" in response["message"]
 
 
+def test_a_trigger_that_moves_within_a_cent_is_a_change(ledger: Ledger) -> None:
+    fired = _coin(ledger, "BUY", "0.0855", "0.0750", price_type="SL", trigger=0.08)
+    ledger.tick(0.0870, fired)
+    ok, response, _ = ledger.modify(fired, trigger_price=0.0811)
+    assert not ok
+    assert "already triggered" in response["message"]
+
+
 def test_the_books_and_the_cost_report_show_the_price_in_full(ledger: Ledger) -> None:
     from sqlalchemy import func
 
@@ -285,6 +293,95 @@ def _gtt(trigger: str, price: str, **changes: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # A database that rounds as it saves
 # ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def rounded_on_save(database_that_rounds: Ledger) -> Iterator[Ledger]:
+    """SQLite made to keep two places of every price, as PostgreSQL does."""
+    from database.sandbox_db import engine
+
+    names: dict[str, list[str]] = {}
+    for column in _price_columns():
+        names.setdefault(column.table.name, []).append(column.name)
+    created = []
+    with engine.begin() as conn:
+        for table, columns in names.items():
+            rounded = ", ".join(f"{name} = round({name}, 2)" for name in columns)
+            for event in ("INSERT", f"UPDATE OF {', '.join(columns)}"):
+                created.append(f"two_places_{table}_{event[:6]}")
+                conn.exec_driver_sql(
+                    f"CREATE TRIGGER {created[-1]} AFTER {event} ON {table} "
+                    f"BEGIN UPDATE {table} SET {rounded} WHERE id = NEW.id; END"
+                )
+    yield database_that_rounds
+    release_sessions()
+    with engine.begin() as conn:
+        for trigger in created:
+            conn.exec_driver_sql(f"DROP TRIGGER {trigger}")
+
+
+@pytest.mark.parametrize("kind", ["SL", "SL-M"])
+@pytest.mark.parametrize(
+    ("action", "trigger", "limit", "untouched", "touched", "filled"),
+    [
+        ("BUY", "0.09", "0.10", "0.0899", "0.0903", "0.09"),
+        ("SELL", "0.09", "0.08", "0.0901", "0.0897", "0.09"),
+    ],
+)
+def test_a_stop_there_fires_at_the_trigger_its_order_shows(
+    rounded_on_save: Ledger,
+    kind: str,
+    action: str,
+    trigger: str,
+    limit: str,
+    untouched: str,
+    touched: str,
+    filled: str,
+) -> None:
+    ledger = rounded_on_save
+    more = {"price_type": kind, "trigger": float(trigger)}
+    stop = _coin(ledger, action, limit if kind == "SL" else "0", untouched, **more)
+    assert ledger.order(stop)["trigger"] == Decimal(trigger)
+
+    ledger.tick(float(untouched), stop)
+    assert ledger.order(stop)["fills"] == []
+    ledger.tick(float(touched), stop)
+    assert ledger.order(stop)["fills"] == [Decimal(filled)]
+
+
+def test_a_stop_there_that_ran_past_its_limit_waits_and_fills_at_the_limit_it_shows(
+    rounded_on_save: Ledger,
+) -> None:
+    ledger = rounded_on_save
+    stop = _coin(ledger, "BUY", "0.10", "0.0850", price_type="SL", trigger=0.09)
+    ledger.tick(0.1049, stop)
+    ledger.tick(0.1001, stop)
+    assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == ("open", [])
+    assert "already triggered" in ledger.modify(stop, trigger_price=0.12)[1]["message"]
+    ledger.tick(0.0999, stop)
+    assert ledger.order(stop)["fills"] == [Decimal("0.10")]
+
+
+def test_a_gtt_there_fires_at_the_trigger_it_shows_whatever_its_last_price_rounds_to(
+    rounded_on_save: Ledger,
+) -> None:
+    from database.sandbox_db import SandboxGTTLeg
+    from sandbox.gtt_manager import GTTManager, leg_is_triggered_by
+
+    def place_and_read() -> tuple[dict[str, Any], list[bool]]:
+        manager = GTTManager(rounded_on_save.user)
+        ok, response, _ = manager.place_gtt(_gtt("0.09", "0.10"), 0.0899)
+        assert ok, response
+        leg = SandboxGTTLeg.query.filter_by(gtt_id=response["trigger_id"]).populate_existing().one()
+        fires = [
+            leg_is_triggered_by(leg.trigger_direction, leg.trigger_price, ltp)
+            for ltp in (0.0899, 0.09, 0.0901)
+        ]
+        return manager.list_gtts()[1]["data"][0], fires
+
+    shown, fires = run_in_thread(place_and_read)
+    assert (shown["trigger_prices"], shown["last_price"]) == ([0.09], 0.09)
+    assert fires == [False, True, True]
 
 
 def test_such_a_database_refuses_a_crypto_price_it_would_round(
