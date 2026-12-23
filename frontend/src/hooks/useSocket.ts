@@ -241,17 +241,8 @@ export function useSocket() {
           }
         }
 
-        let message = ''
-        if (data.symbol) {
-          message += `${data.symbol}: `
-        }
-        if (data.status) {
-          message += data.status
-        }
-        if (data.message) {
-          message += data.message
-        }
-
+        const text = data.message || data.status
+        const message = [data.symbol, text].filter(Boolean).join(': ')
         showCategoryToast(type, message, 'orders')
       }
     )

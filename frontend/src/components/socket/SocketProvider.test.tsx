@@ -336,6 +336,27 @@ describe('SocketProvider', () => {
   })
 })
 
+describe('an order notification', () => {
+  it('names the symbol and says the message, or the status when there is none', () => {
+    renderAt(
+      '/dashboard',
+      <Route element={<Layout />}>
+        <Route path="/dashboard" element={null} />
+      </Route>
+    )
+    act(() =>
+      onlySocket().fire('order_notification', {
+        symbol: 'SBIN',
+        status: 'error',
+        message: 'The stop has not closed it.',
+      })
+    )
+    expect(toasts.error).toHaveBeenLastCalledWith('SBIN: The stop has not closed it.')
+    act(() => onlySocket().fire('order_notification', { symbol: 'SBIN', status: 'rejected' }))
+    expect(toasts.error).toHaveBeenLastCalledWith('SBIN: rejected')
+  })
+})
+
 describe('Action Center on the shared connection', () => {
   function renderActionCenter() {
     return renderAt(
