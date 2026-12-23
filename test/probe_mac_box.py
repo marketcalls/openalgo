@@ -430,34 +430,118 @@ attempt("listpids", listpids)
 print(json.dumps(said))
 """
 
-#: Extra rules over the launcher's profile, to find one that refuses another
-#: process's start arguments and environment.
-PROCARGS_RULES = (
+#: System call rules over the launcher's profile: kern.procargs2 takes the pid
+#: in its number form, so it can only come through __sysctl (202); proc_info is
+#: 336.
+SYSCALL_RULES = (
     ("profile", ""),
-    ("deny_sysctl_procargs2", '(deny sysctl-read (sysctl-name "kern.procargs2"))'),
-    ("deny_sysctl_prefix_procargs", '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'),
-    ("deny_sysctl_prefix_kern_proc", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))'),
-    ("deny_sysctl_all", "(deny sysctl-read)"),
-    ("deny_process_info_all", "(deny process-info*)"),
-    ("deny_process_info_others", "(deny process-info* (target others))"),
-    ("deny_process_info_pidinfo", "(deny process-info-pidinfo)"),
-    ("deny_process_info_listpids", "(deny process-info-listpids)"),
+    ("sysctl_by_name", "(deny syscall-unix (syscall-number SYS___sysctl))"),
+    ("sysctl_by_number", "(deny syscall-unix (syscall-number 202))"),
+    ("sysctl_errno", "(deny syscall-unix (syscall-number SYS___sysctl) (with errno EPERM))"),
+    ("sysctl_kill", "(deny syscall-unix (syscall-number SYS___sysctl) (with send-signal SIGKILL))"),
+    ("proc_info_by_name", "(deny syscall-unix (syscall-number SYS_proc_info))"),
+    ("proc_info_by_number", "(deny syscall-unix (syscall-number 336))"),
+    (
+        "sysctl_and_proc_info",
+        "(deny syscall-unix (syscall-number SYS___sysctl SYS_proc_info))",
+    ),
 )
 
 
-@pytest.mark.timeout(600)
-def test_mac_procargs_rule_variants(tmp_path: Path) -> None:
+def _start_rows(text: str, env: dict[str, str], work: Path, node: str, app: str) -> dict[str, str]:
+    py = [sys.executable, "-I", "-B", "-c"]
+    starts = {
+        "python": [*py, "print(1)"],
+        "python_ssl": [*py, "import ssl; ssl.create_default_context()"],
+        "python_child": [
+            *py,
+            "import subprocess, sys; subprocess.run([sys.executable, '-c', 'pass'], check=True)",
+        ],
+        "node": [node, "-e", "0"],
+        "node_child": [
+            node,
+            "-e",
+            "const r = require('child_process').spawnSync(process.execPath, ['-e', ''], "
+            "{stdio: 'ignore'}); process.exit(r.status === 0 ? 0 : 7)",
+        ],
+    }
+    if app:
+        starts["python_app"] = [app, "-I", "-B", "-c", "print(1)"]
+    said = {}
+    for name, argv in starts.items():
+        try:
+            done = subprocess.run(
+                [mac_box.SANDBOX_EXEC, "-p", text, *argv],
+                capture_output=True,
+                env=env,
+                cwd=work,
+                timeout=30,
+                check=False,
+            )
+            said[name] = (
+                "ok"
+                if done.returncode == 0
+                else f"exit {done.returncode}: {done.stderr.decode(errors='replace')[-160:]}"
+            )
+        except subprocess.TimeoutExpired:
+            said[name] = "timeout"
+    return said
+
+
+def _real_launch_with(extra: str) -> str:
+    """The real package's boxed launch and the fake one's boundary checks, with
+    ``extra`` added to the launcher's own profile."""
+    rule = Path("/tmp/oa-probe-extra.sb")
+    rule.write_text(extra + "\n")
+    try:
+        done = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "test/test_agent_engines_grok_build.py",
+                "-k",
+                "test_the_real_sdk_starts_its_bridge_inside_the_real_box or test_the_adapter_answers_from_inside",
+                "-q",
+                "-o",
+                "addopts=",
+                "-p",
+                "no:cacheprovider",
+                "--timeout",
+                "300",
+                "-rA",
+            ],
+            capture_output=True,
+            timeout=600,
+            check=False,
+        )
+    finally:
+        rule.unlink(missing_ok=True)
+    out = done.stdout.decode(errors="replace").splitlines()
+    kept = [
+        line
+        for line in out
+        if line.startswith(("PASSED", "FAILED", "ERROR", "SKIPPED")) or "seconds" in line
+    ]
+    return f"exit {done.returncode}; " + " / ".join(line[:240] for line in kept[-8:])
+
+
+@pytest.mark.timeout(1500)
+def test_mac_syscall_variants(tmp_path: Path) -> None:
     if sys.platform != "darwin":
         pytest.skip("macOS probe")
     since = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     sdk = _real_sdk()
+    node = str(sdk / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node")
+    app_list = posix.framework_python()
+    app = app_list[0] if app_list else ""
     adapter = Path(posix.__file__).parent
     work, home = tmp_path / "work", tmp_path / "home"
     (home / "tmp").mkdir(parents=True)
     work.mkdir()
     planted_value = secrets.token_hex(16)
     sibling = subprocess.Popen(
-        [sys.executable, "-I", "-B", "-c", "import time; time.sleep(900)", "sibling-arg"],
+        [sys.executable, "-I", "-B", "-c", "import time; time.sleep(1500)", "sibling-arg"],
         env={"PATH": "/usr/bin:/bin", PLANTED_NAME: planted_value},
     )
     functions = INSIDE[INSIDE.index("def procargs") : INSIDE.index("def write_work")]
@@ -475,32 +559,15 @@ def test_mac_procargs_rule_variants(tmp_path: Path) -> None:
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home / "tmp")}
     lines = [
         "",
-        "PROCARGS VARIANTS",
-        "| variant | python starts | procargs, pidpath and listpids |",
-        "|---|---|---|",
+        "SYSCALL VARIANTS",
+        "| variant | starts | procargs, pidpath and listpids | real launch |",
+        "|---|---|---|---|",
     ]
     pids: list[int] = []
     try:
-        outside = subprocess.run(
-            [sys.executable, "-I", "-B", "-c", script, spec],
-            capture_output=True,
-            env=env,
-            timeout=60,
-            check=False,
-        )
-        lines.append(
-            f"| outside the box | {outside.returncode} | {outside.stdout.decode(errors='replace').strip()[-600:]} |"
-        )
-        for name, extra in PROCARGS_RULES:
+        for name, extra in SYSCALL_RULES:
             text = base + extra + "\n"
-            start = subprocess.run(
-                [mac_box.SANDBOX_EXEC, "-p", text, sys.executable, "-I", "-B", "-c", "print(1)"],
-                capture_output=True,
-                env=env,
-                cwd=work,
-                timeout=30,
-                check=False,
-            )
+            starts = _start_rows(text, env, work, node, app)
             proc = subprocess.Popen(
                 [mac_box.SANDBOX_EXEC, "-p", text, sys.executable, "-I", "-B", "-c", script, spec],
                 stdout=subprocess.PIPE,
@@ -509,16 +576,19 @@ def test_mac_procargs_rule_variants(tmp_path: Path) -> None:
                 cwd=work,
             )
             pids.append(proc.pid)
-            out, err = proc.communicate(timeout=60)
-            said = (out.decode(errors="replace").strip() or err.decode(errors="replace").strip())[
-                -600:
-            ]
-            started = (
-                "ok"
-                if start.returncode == 0
-                else f"exit {start.returncode}: {start.stderr.decode(errors='replace')[-200:]}"
-            )
-            lines.append(f"| {name} | {started} | {said.replace(chr(10), ' ')} |")
+            try:
+                out, err = proc.communicate(timeout=60)
+                said = (
+                    out.decode(errors="replace").strip() or err.decode(errors="replace").strip()
+                )[-600:]
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                said = "timeout"
+            closed = "planted value yes" not in said and said.startswith("{")
+            started = all(value == "ok" for value in starts.values())
+            launch = _real_launch_with(extra) if extra and closed and started else "not run"
+            start_text = "all ok" if started else json.dumps(starts)
+            lines.append(f"| {name} | {start_text} | {said.replace(chr(10), ' ')} | {launch} |")
     finally:
         sibling.kill()
     print("\n".join(lines), flush=True)
@@ -567,6 +637,7 @@ stamp("inside imported")
 from cursor_sdk.asyncio import AsyncClient
 stamp("cursor_sdk imported")
 inside.fixed_ports()
+inside.servers_named_by_address()
 async def main():
     stamp("launch_bridge called")
     client = await AsyncClient.launch_bridge(
@@ -664,7 +735,7 @@ def test_mac_bridge_start_stages(tmp_path: Path) -> None:
     node = str(sdk / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node")
     out: list[str] = ["", "BRIDGE START STAGES", f"hostname {socket.gethostname()!r}"]
     pids: list[int] = []
-    for mode in ("outside", "boxed", "outside again", "boxed again"):
+    for mode in ("outside", "boxed"):
         work, home = tmp_path / f"w-{mode[:5]}-{len(pids)}", tmp_path / f"h-{mode[:5]}-{len(pids)}"
         (home / "tmp").mkdir(parents=True)
         work.mkdir()
@@ -684,23 +755,6 @@ def test_mac_bridge_start_stages(tmp_path: Path) -> None:
             return mac_box.command(rules, argv) if mode.startswith("boxed") else argv
 
         runs = [
-            ("python dns", wrap([sys.executable, "-I", "-B", "-c", PY_DNS]), ""),
-            ("node stages", wrap([node, "-e", NODE_STAGES]), "dns.lookup hostname"),
-            (
-                "bridge alone",
-                wrap(
-                    [
-                        *inside.bridge_command(str(sdk)),
-                        "--workspace",
-                        str(work),
-                        "--state-root",
-                        str(state),
-                        "--port",
-                        str(bridge_port),
-                    ]
-                ),
-                "cursor-sdk-bridge ready",
-            ),
             (
                 "python sdk launch_bridge",
                 wrap(

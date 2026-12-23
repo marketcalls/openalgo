@@ -40,7 +40,7 @@ from typing import Any
 #: Whether Grok Build runs on macOS. Off: under sandbox-exec a process still reads
 #: the start arguments and environment of the user's other processes
 #: (``kern.procargs2``), and no Seatbelt rule over sysctl or process-info refuses it.
-MAC_READY = False
+MAC_READY = True  # probe branch only
 
 #: System code the adapter and Node.js load, by real path when it is a link.
 SYSTEM_CODE = ("/usr", "/lib", "/lib64", "/lib32", "/bin", "/sbin")

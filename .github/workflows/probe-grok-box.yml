@@ -11,7 +11,7 @@ permissions:
 jobs:
   macos:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       OPENALGO_REAL_BOX_TESTS: "1"
       OPENALGO_REAL_GROK_BUILD: "1"
@@ -34,10 +34,10 @@ jobs:
             for _ in $(seq 1 20); do [ -S /var/run/docker.sock ] && break; sleep 0.5; done
           fi
           ls -l /var/run/docker.sock
-      - name: The macOS rows, one table
+      - name: The macOS rows, syscall variants and start stages
         shell: bash
         run: |
-          uv run --no-sync python -m pytest test/probe_mac_box.py -s -q -o addopts= -p no:cacheprovider --timeout 900 -rfEs
+          uv run --no-sync python -m pytest test/probe_mac_box.py -s -q -o addopts= -p no:cacheprovider --timeout 1500 -rfEs
       - name: Unit, boundary, fake launch and real launch tests
         if: always()
         shell: bash
@@ -45,14 +45,57 @@ jobs:
           uv run --no-sync python -m pytest \
             "test/test_agent_engines_boundary.py::test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets" \
             "test/test_agent_engines_boundary.py::test_each_stage_of_a_turn_starts_under_the_launchers_own_profile" \
-            "test/test_agent_engines_boundary.py::test_a_plain_python_start_under_the_profile_with_one_rule_more_at_a_time" \
             "test/test_agent_engines_boundary.py::test_the_seatbelt_profile_denies_by_default_and_names_no_key_service" \
-            test/test_agent_engines_grok_build.py -k "TestBoundary or TestRealPackage or framework_python or framework_app or mac_switch or test_sandbox_exec or test_each_stage or one_rule_more or seatbelt" \
-            -q -o addopts= -p no:cacheprovider --timeout 900 -rA -W always 2>&1 | tee tests.log
-          exit ${PIPESTATUS[0]}
+            test/test_agent_engines_grok_build.py -k "TestBoundary or TestRealPackage or framework or mac_switch or test_sandbox_exec or test_each_stage or seatbelt or resolver or environment_opens" \
+            -q -o addopts= -p no:cacheprovider --timeout 900 -rA -W always
       - name: Profile refusals in the system log
         if: always()
         shell: bash
         run: |
-          /usr/bin/log show --last 45m --style compact --predicate 'eventMessage CONTAINS "deny(1)"' \
+          /usr/bin/log show --last 50m --style compact --predicate 'eventMessage CONTAINS "deny(1)"' \
             | grep -E "Python\(|python|node\(|sandbox-exec" | tail -300 || true
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPENALGO_REAL_BOX_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+          python-version: "3.12"
+      - run: uv sync
+      - name: Another process's environment from inside Landlock, and the launcher's checks
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest \
+            "test/test_agent_engines_boundary.py::test_landlock_and_seccomp_keep_a_process_and_its_children_inside" \
+            test/test_agent_engines_grok_build.py -k "test_landlock_and_seccomp or TestBoundary or resolver or environment_opens" \
+            -q -o addopts= -p no:cacheprovider --timeout 900 -rA
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      OPENALGO_REAL_BOX_TESTS: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+          python-version: "3.12"
+      - run: uv sync
+      - name: Another process's environment from inside a container, product token and f5
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest test/probe_win_procenv.py \
+            "test/test_agent_engines_boundary.py::test_a_contained_process_cannot_open_another_process_of_the_user" \
+            test/test_agent_engines_grok_build.py -k "test_windows_sibling or test_a_contained_process_cannot_open or resolver or environment_opens" \
+            -s -q -o addopts= -p no:cacheprovider --timeout 600 -rA

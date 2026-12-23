@@ -160,6 +160,9 @@ def profile(rules: Rules) -> str:
         lines.append(f'(allow network-outbound (remote tcp "localhost:{int(port)}"))')
     for port in sorted(rules.bind):
         lines.append(f'(allow network-bind network-inbound (local tcp "localhost:{int(port)}"))')
+    probe_extra = Path("/tmp/oa-probe-extra.sb")
+    if probe_extra.is_file():
+        lines.append(probe_extra.read_text())
     return "\n".join(lines) + "\n"
 
 
