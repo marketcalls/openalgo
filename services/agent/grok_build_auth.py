@@ -39,6 +39,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from database import agent_db
 from database.agent_vault import SecretUnreadable, unreadable_sentence
 from services.agent import events
@@ -257,7 +259,7 @@ def holds(_kind: str = KIND) -> bool:
         return _stored() is not None
     except Unreadable:
         return True
-    except Exception as exc:
+    except (TimeoutError, SQLAlchemyError) as exc:
         logger.warning(
             f"The vault did not say whether it holds a Grok Build key: {type(exc).__name__}"
         )

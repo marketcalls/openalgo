@@ -28,6 +28,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from services.agent.engines import procs, standalone
 from services.agent.engines.acp.launch import AcpLaunch, Authentication
 from services.agent.engines.discovery import EngineState
@@ -542,7 +544,7 @@ def _vault_key() -> Any:
 def _signed_out_sentence(auth: Any) -> str:
     try:
         return auth.EXPIRED if auth.ended() else auth.SIGNED_OUT
-    except Exception:
+    except (auth.Unreadable, TimeoutError, SQLAlchemyError):
         return auth.SIGNED_OUT
 
 
