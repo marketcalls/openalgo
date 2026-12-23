@@ -22,14 +22,14 @@ Feature: Scalping terminal and current analytics tools
     Then the exit action is derived from the current position side
     And the requested exit cannot increase exposure
 
-  # Source: database/scalping_db.py:45, database/scalping_db.py:280, blueprints/scalping.py:975
+  # Source: database/scalping_db.py:45, database/scalping_db.py:290, blueprints/scalping.py:975
   Scenario: Stop and trailing-stop state persists by mode and leg
     Given a live or analyzer position has a stop configuration
     When the stop state is saved
     Then it is keyed by symbol, exchange, product, and mode
     And malformed or non-reducible stop state is rejected
 
-  # Source: services/scalping_risk_monitor_service.py:120, services/scalping_risk_monitor_service.py:211
+  # Source: services/scalping_risk_monitor_service.py:122, services/scalping_risk_monitor_service.py:221
   Scenario: Server risk monitor remains active after the browser leaves
     Given an active stop or target is stored
     When market-data ticks arrive after the scalping page closes
@@ -44,12 +44,14 @@ Feature: Scalping terminal and current analytics tools
     And an order without a clear answer keeps the stop on the row, marked "Needs you"
     And a stop the trader saves after that fires for the whole open position
     And a stop saved while the exit is still on its way arms nothing again
+    And a new level for the same position keeps what a refused part's exit has sold
 
-  # Source: services/scalping_risk_monitor_service.py:211, events/scalping_events.py:12, blueprints/scalping.py:1055
+  # Source: services/scalping_risk_monitor_service.py:221, events/scalping_events.py:12, blueprints/scalping.py:1055
   Scenario: A stop that needs the trader is heard and can be armed again
     Given an order of a stop's exit got no clear answer from the broker
     When the answer fails to come
-    Then a notice stays on every page until the trader closes it
+    Then the trader is told after 10 seconds that there is none yet
+    And a notice stays on every page until the trader closes it
     And every alert channel that hears of orders is told, again after 5 and 15 minutes while the position is open
     And Arm again lets the same stop fire once more
 

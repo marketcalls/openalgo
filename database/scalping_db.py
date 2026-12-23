@@ -245,6 +245,16 @@ def _migrate_add_columns():
                              "NOT NULL DEFAULT 'analyze'")
                     )
                 logger.info("Scalping DB: added mode column to scalping_tracked_symbol")
+
+        if "scalping_stop_exit" in inspector.get_table_names():
+            exit_cols = {c["name"] for c in inspector.get_columns("scalping_stop_exit")}
+            if "stop" not in exit_cols:
+                with engine.begin() as conn:
+                    conn.execute(
+                        text("ALTER TABLE scalping_stop_exit ADD COLUMN stop TEXT "
+                             "NOT NULL DEFAULT ''")
+                    )
+                logger.info("Scalping DB: added stop column to scalping_stop_exit")
     except Exception as e:
         logger.exception(f"Error migrating scalping columns: {e}")
 

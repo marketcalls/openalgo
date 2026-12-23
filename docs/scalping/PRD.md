@@ -130,13 +130,19 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
 - **"Needs you".** An exit with an unknown order keeps its stop and does not fire by itself
   again. The row says what went out and what did not, with **Close** and **Arm again**. Saving a
   stop for the leg clears this too, and the new stop fires for the whole open position.
+- **Told after 10 s without an answer.** When an order of an exit has had no answer for 10 s, the
+  trader is told once how many are still open, on the same channels. The exit goes on as if nobody
+  had looked, and how it ended is told as well.
 - **Told at once.** An order without a clear answer is told before the position is read again: in
   the browser, on every page, until the trader closes it, and to every alert channel that hears of
   orders ([alerts](../alerts.md)). Again after 5 and 15 minutes while a read shows the position
-  open, and after a restart.
+  open, and after a restart. WhatsApp connects some time after OpenAlgo has started, so a notice
+  about a stop waits up to 2 minutes for it.
 - **A stop saved while its exit is on its way** is for the position that exit is closing, and arms
   nothing again. It goes with an exit whose orders were all accepted, takes over for refused orders,
-  and needs the trader when an order is unknown. A stop saved after the exit has ended fires in full.
+  and needs the trader when an order is unknown. The same holds between two tries, once a part was
+  sold, for a stop with the same side and entry price: it is a new level for the same position. Any
+  other stop saved after the exit has ended fires in full.
 - **3 s between exits.** After an exit has ended, whatever its result, no stop of the same contract
   and product fires for 3 s, the time a position book needs. A stop saved after that, while the book
   is later still, can sell again: nothing tells it from a stop for a new position.

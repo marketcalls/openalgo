@@ -234,6 +234,8 @@ class Exchange:
         ``lost_before``, which timed out on its way, and ``no_route``, which
         never left this machine.
 
+    ``refused@5`` answers after five seconds, and so for each of them.
+
     After the script every order fills. ``faults`` holds what no exit may do. The
     desk's fixture fails the test for it: an error raised in here would end up in
     the plugin that sent the order.
@@ -246,6 +248,7 @@ class Exchange:
         self.clock = clock
         self.broker = broker
         self.opened = opened
+        self.entry_price = 100.0
         self.script = list(script)
         self.position_lag = 0.0
         self.position_answer: Callable[[], tuple] | None = None
@@ -278,7 +281,7 @@ class Exchange:
         if action != ("SELL" if self.opened > 0 else "BUY"):
             self.faults.append(f"{action} {quantity} with {self.opened} open")
         self.asked.append((quantity, self.clock.now))
-        outcome = self.script.pop(0) if self.script else "fill"
+        outcome, _at, delay = (self.script.pop(0) if self.script else "fill").partition("@")
         if outcome not in self.ABSENT:
             order: dict[str, Any] = {"quantity": quantity, "fills": [], "cancelled": False}
             if outcome in self.FILLS:
@@ -286,8 +289,8 @@ class Exchange:
             self.placed.append(order)
             if self.may_close() > abs(self.opened):
                 self.faults.append(f"{self.may_close()} sent with {abs(self.opened)} open")
-        if outcome == "slow":
-            time.sleep(30)
+        if outcome == "slow" or delay:
+            time.sleep(float(delay or 30))
         if outcome.startswith("lost") or outcome == "slow":
             raise httpx.ReadTimeout("no answer")
         if outcome == "no_route":
@@ -337,6 +340,7 @@ class Exchange:
     def new_position(self, opened: int, script: list[str] | None = None) -> None:
         """Everything before is settled, and the trader holds a new position."""
         self.opened = opened
+        self.entry_price += 0.5
         self.placed = []
         self.asked = []
         self.script = list(script or [])
@@ -414,7 +418,7 @@ class Desk:
         return answers[0]
 
     def set_stop(self, distance: float = 5.0) -> None:
-        """Save a stop ``distance`` away from the price the position was opened at."""
+        """Save a stop ``distance`` away from 100."""
         is_long = self.exchange.opened > 0
         price = 100.0 - distance if is_long else 100.0 + distance
         body, _code = self.press(
@@ -422,7 +426,7 @@ class Desk:
             {
                 **LEG,
                 "side": "BUY" if is_long else "SELL",
-                "entry_price": 100.0,
+                "entry_price": self.exchange.entry_price,
                 "initial_sl": price,
                 "current_sl": price,
                 "is_active": True,
@@ -556,8 +560,35 @@ def desk(make_desk: Callable[..., Desk]) -> Desk:
     return make_desk()
 
 
+class _ClockLock:
+    """A lock that waits in the clock's time. Every caller is in one real thread."""
+
+    def __init__(self) -> None:
+        self._is_taken = False
+
+    def acquire(self, timeout: float = 600.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while self._is_taken:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.01)
+        self._is_taken = True
+        return True
+
+    def release(self) -> None:
+        self._is_taken = False
+
+    def __enter__(self) -> None:
+        assert self.acquire(), "a lock was not given back"
+
+    def __exit__(self, *_error: object) -> None:
+        self.release()
+
+
 class _Threading:
-    """The threading module, whose threads run in the clock's time."""
+    """The threading module, whose threads and locks run in the clock's time."""
+
+    Lock = _ClockLock
 
     def __init__(self, clock: BrokerQueueClock) -> None:
         self._clock = clock

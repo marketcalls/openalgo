@@ -67,6 +67,7 @@ NOTICE_TYPES = frozenset({BOT_REPORT, RELEASE_NOTICE, WHATSAPP_LOGGED_OUT, STOP_
 RELEASE_TITLE = "OpenAlgo Update Available"
 WHATSAPP_LOGGED_OUT_TITLE = "WhatsApp Logged Out"
 STOP_NEEDS_YOU_TITLE = "Stop Needs You"
+SPLIT_NEEDS_YOU_TITLE = "Split Order Needs You"
 STOP_FINISHED_TITLE = "Stop Exit Finished"
 
 #: A needs-you ping's title for each kind of item.
@@ -152,6 +153,7 @@ def build_message(
         return stop_exit_message(request, now)
     title = TITLES.get(api_type, DEFAULT_TITLE)
     try:
+        title = order_title(api_type, response)
         return AlertMessage(
             title=title,
             lines=tuple(_detail_lines(api_type, request, response))
@@ -340,13 +342,24 @@ def _detail_lines(api_type: str, request: dict[str, Any], response: dict[str, An
     return []
 
 
-def split_outcome(results: list[dict[str, Any]]) -> list[str]:
-    """What became of the parts of a split order, when not every one went out."""
-    unclear = [
+def order_title(api_type: str, response: dict[str, Any]) -> str:
+    """The title for an order type, or what a split without a clear answer asks for."""
+    if api_type == "splitorder" and _unclear_parts(response.get("results") or []):
+        return SPLIT_NEEDS_YOU_TITLE
+    return TITLES.get(api_type, DEFAULT_TITLE)
+
+
+def _unclear_parts(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
         result
         for result in results
         if result.get("unclear") or result.get("message") == UNANSWERED_ORDER_MESSAGE
     ]
+
+
+def split_outcome(results: list[dict[str, Any]]) -> list[str]:
+    """What became of the parts of a split order, when not every one went out."""
+    unclear = _unclear_parts(results)
     if unclear:
         return [
             f"No clear answer from the broker: {len(unclear)}",

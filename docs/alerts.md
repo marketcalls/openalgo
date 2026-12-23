@@ -28,15 +28,17 @@ rejected, since that is part of what the batch did.
 
 The one exception is a stop set on `/scalping` that fired and did not close its
 position. Nobody chose that order at that moment, so OpenAlgo says so on every
-channel that is switched on and hears of anything but OpenAlgo updates: at once
-when the broker gave no clear answer, again after 5 and 15 minutes while the
+channel that is switched on and hears of anything but OpenAlgo updates: after 10
+seconds when the broker has not answered yet; at once when it gave no clear answer, again after 5 and 15 minutes while the
 position still shows as open, and after a restart; and after about a minute and a
 half when the broker keeps refusing the order. A second message follows when the
-position is closed after all. It is not an event group, so there is nothing to
+position is closed after all. After a restart such a message waits up to two
+minutes for WhatsApp to connect. It is not an event group, so there is nothing to
 tick.
 
 In a basket, split or options alert, an order without a clear answer from the
-broker is listed as that, not as rejected: it may have been placed.
+broker is listed as that, not as rejected: it may have been placed. A split alert
+with such an order is titled "Split Order Needs You".
 
 A GTT alert names the symbol, the trigger prices and the trigger id, and when
 a GTT fires, the order it placed. (Telegram's GTT alerts still show only the

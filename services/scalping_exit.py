@@ -291,7 +291,7 @@ def send_exit(
     action: str,
     quantity: int,
     auth: Auth,
-    before_sending: Callable[[Sequence[int]], bool] | None = None,
+    before_sending: Callable[[Sequence[int], Sequence[OrderOutcome]], bool] | None = None,
 ) -> ExitAnswer:
     """Send the orders that close ``quantity``, and find out what became of each.
 
@@ -300,8 +300,9 @@ def send_exit(
         action: BUY or SELL, the side that closes it.
         quantity: How much to close.
         auth: How to reach the services.
-        before_sending: Called once with the size of each order, right before
-            the first one goes out. Nothing is sent when it returns False.
+        before_sending: Called once, right before the first order goes out, with
+            the size of each and a list that gets an entry as each is answered.
+            Nothing is sent when it returns False.
     """
     from blueprints.scalping import _reducing_exit
 
@@ -310,7 +311,7 @@ def send_exit(
 
     def starting(parts: Sequence[int]) -> bool:
         sizes.extend(parts)
-        return before_sending is None or before_sending(parts)
+        return before_sending is None or before_sending(parts, sent)
 
     with watch_order_outcomes() as sent:
         try:

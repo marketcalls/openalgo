@@ -517,6 +517,35 @@ def test_starting_creates_the_missing_table_and_keeps_the_stops(
         engine.dispose()
 
 
+def test_starting_adds_the_column_an_earlier_table_lacks(desk, monkeypatch, tmp_path) -> None:
+    path = database_file(tmp_path, with_exits=True)
+    with sqlite3.connect(path) as connection:
+        connection.execute("ALTER TABLE scalping_stop_exit DROP COLUMN stop")
+        connection.execute(
+            "INSERT INTO scalping_stop_exit (symbol, exchange, product, mode, sent)"
+            " VALUES ('OTHER', 'NFO', 'NRML', 'live', '{}')"
+        )
+    connection.close()
+    engine = create_engine(f"sqlite:///{path}")
+    session = use_database(monkeypatch, engine)
+    try:
+        scalping_db.init_db()
+        scalping_db.init_db()
+        with engine.connect() as rows:
+            assert rows.execute(text("SELECT symbol, stop FROM scalping_stop_exit")).all() == [
+                ("OTHER", "")
+            ]
+        exchange = desk.open(3600, ["fill", "lost_resting"])
+        desk.breach(10)
+        desk.start_app()
+        desk.breach(10)
+        assert desk.stop_row()["exit_state"] == "needs_you"
+        assert sizes(exchange) == [1800] * 2
+    finally:
+        session.remove()
+        engine.dispose()
+
+
 @pytest.mark.parametrize("with_exits", [True, False], ids=["new", "old"])
 def test_a_read_only_database_does_not_stop_a_stop(desk, monkeypatch, tmp_path, with_exits) -> None:
     path = database_file(tmp_path, with_exits)

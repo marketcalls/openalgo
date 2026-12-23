@@ -1,11 +1,14 @@
 """A stop that did not close its position is heard: in the browser and on the phone.
 
-At once when an order got no clear answer, twice more while it still shows as
-open, and again after a restart, for a trader who is not looking at /scalping
+Ten seconds after an order went out without an answer, at once when it got no
+clear one, twice more while it still shows as open, and again after a restart, for a trader who is not looking at /scalping
 or at OpenAlgo at all. The harness is in ``scalping_desk``.
 """
 
 from __future__ import annotations
+
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from scalping_desk import LEG, SYMBOL
@@ -18,8 +21,8 @@ from services import split_order_service
 from services.alerts import router, settings
 from services.alerts.categories import CATEGORY_IDS, OPENALGO_UPDATES
 from services.alerts.channels.telegram import TelegramChannel
+from services.alerts.channels.whatsapp import WhatsAppChannel
 from services.alerts.formatting import build_message
-from services.telegram_alert_service import TelegramAlertService
 
 pytest_plugins = ["scalping_desk"]
 
@@ -43,6 +46,61 @@ class Heard(list):
 # ---------------------------------------------------------------- when
 
 
+NO_ANSWER = "No answer from the broker yet for {} of this exit. Check the order book."
+
+
+@pytest.mark.parametrize(
+    ("opened", "script", "when", "orders"),
+    [
+        (75, ["slow"], 10, "1 order"),
+        (3600, ["slow", "slow"], 10, "2 orders"),
+        (5400, ["fill", "fill", "slow"], 11, "1 order"),
+        (5400, ["fill@4", "fill@4", "fill@120"], 19, "1 order"),
+    ],
+)
+def test_the_trader_hears_after_ten_seconds_without_an_answer(
+    desk, opened, script, when, orders
+) -> None:
+    exchange = desk.open(opened, script)
+    desk.notices = heard = Heard(desk)
+    desk.breach(400)
+    said = [message for _status, message in heard if "No answer from the broker yet" in message]
+    assert len(said) == 1
+    assert said[0].startswith(NO_ANSWER.format(orders))
+    assert "what you close yourself now may be closed twice" in said[0]
+    assert heard[0] == ("error", said[0])
+    assert heard.at[0] == pytest.approx(when, abs=1)
+    assert desk.alerts[0].text == said[0]
+    assert desk.alerts[0].needs_trader
+    assert len(exchange.asked) == len(script)
+
+
+def test_who_heard_that_there_is_no_answer_hears_that_the_orders_went_out(desk) -> None:
+    desk.open(3600, ["fill@30", "fill@30"])
+    desk.notices = heard = Heard(desk)
+    desk.breach(120)
+    assert [status for status, _message in heard] == ["error", "success"]
+    assert heard.at == [10, 60]
+    assert heard[1][1] == "Every order to close the position has gone out."
+    assert [alert.needs_trader for alert in desk.alerts] == [True, False]
+    assert not desk.stop_is_on()
+
+
+def test_who_heard_that_there_is_no_answer_hears_when_a_later_try_closes_it(desk) -> None:
+    exchange = desk.open(75, ["refused@15"])
+    desk.breach(120)
+    assert [status for status, _message in desk.notices] == ["error", "success"]
+    assert len(exchange.asked) == 2
+
+
+def test_an_exit_that_takes_long_but_is_answered_says_nothing(desk) -> None:
+    exchange = desk.open(36_000, ["fill@4"] * 20)
+    started = desk.clock.now
+    desk.breach(120)
+    assert exchange.asked[-1][1] - started > 70
+    assert desk.notices == []
+
+
 @pytest.mark.parametrize("order", UNCLEAR)
 @pytest.mark.parametrize("timeout", [30, 120])
 def test_the_trader_hears_before_the_position_is_read_again(desk, order, timeout) -> None:
@@ -52,8 +110,8 @@ def test_the_trader_hears_before_the_position_is_read_again(desk, order, timeout
     """
     opened, _script = UNCLEAR[order]
     exchange = desk.open(opened, ["slow"] * 2)
+    desk.breach(20)
     desk.notices = heard = Heard(desk)
-    desk.breach(1)
     assert exchange.reads == 1
 
     def slow_read() -> tuple[bool, dict, int]:
@@ -62,8 +120,9 @@ def test_the_trader_hears_before_the_position_is_read_again(desk, order, timeout
 
     exchange.position_answer = slow_read
     desk.clock.run(600)
-    last_answer = 60 if order == "split" else 30
+    last_answer = 40 if order == "split" else 10
     assert last_answer <= heard.at[0] <= last_answer + 5
+    assert "may have been placed" in heard[0][1]
 
 
 def failed() -> tuple[bool, dict, int]:
@@ -186,7 +245,7 @@ def test_the_message_stays_until_it_is_closed_and_the_next_takes_its_place(desk)
 EVENT = StopExitEvent(username="trader", **LEG, text="The stop has not closed it. Check it.")
 
 
-def alert_for(event: StopExitEvent) -> AlertRaisedEvent:
+def alert_for(event: StopExitEvent | SplitCompletedEvent) -> AlertRaisedEvent:
     alert = router.alert_for(event)
     assert alert is not None
     return alert
@@ -210,10 +269,12 @@ def test_every_channel_that_hears_of_orders_hears_of_it(
     assert bool(router.recipients(alert, [TelegramChannel()])) is is_sent
 
 
-def test_what_telegram_is_sent(monkeypatch) -> None:
+@pytest.fixture
+def telegram_messages(monkeypatch) -> list[tuple]:
+    """What the Telegram channel sends: (Telegram id, message)."""
     import services.telegram_alert_service as telegram
 
-    sent = []
+    sent: list[tuple] = []
     monkeypatch.setattr(telegram.telegram_alert_service, "is_bot_active", lambda: True)
     monkeypatch.setattr(
         telegram,
@@ -221,11 +282,82 @@ def test_what_telegram_is_sent(monkeypatch) -> None:
         lambda name: {"telegram_id": 7, "notifications_enabled": name == "trader"},
     )
     monkeypatch.setattr(telegram.alert_executor, "submit", lambda *args: sent.append(args[1:]))
+    return sent
+
+
+def test_what_telegram_is_sent(telegram_messages) -> None:
     TelegramChannel().deliver(alert_for(EVENT))
-    ((telegram_id, message),) = sent
+    ((telegram_id, message),) = telegram_messages
     assert telegram_id == 7
     assert message.startswith("*Stop Needs You*")
     assert "The stop has not closed it" in message
+
+
+class WhatsApp:
+    """The paired device, which connects ``after`` seconds."""
+
+    def __init__(self, monkeypatch, clock, after: float) -> None:
+        import services.whatsapp_alert_service as alerts
+        import services.whatsapp_bot_service as bot
+
+        self.sent: list[tuple[str, int]] = []
+        self.asked = 0
+        self._clock = clock
+        self._started = clock.now
+        self._after = after
+        device = SimpleNamespace(
+            is_ready=self._is_ready, send_sync=self._send, unavailable_reason=lambda: None
+        )
+        monkeypatch.setattr(bot, "whatsapp_bot_service", device)
+        config = {"is_paired": True, "owner_username": "trader"}
+        monkeypatch.setattr(alerts, "get_bot_config", lambda: config)
+        monkeypatch.setattr(alerts, "get_whatsapp_user_by_username", lambda _name: None)
+        monkeypatch.setattr(
+            alerts.alert_executor, "submit", lambda send, *args: clock.at(0, lambda: send(*args))
+        )
+
+    def _is_ready(self) -> bool:
+        self.asked += 1
+        return self._clock.now - self._started >= self._after
+
+    def _send(self, text: str, **_kwargs: object) -> dict:
+        self.sent.append((text, round(self._clock.now - self._started)))
+        return {"sent": 1}
+
+
+@pytest.mark.parametrize("after", [0, 8, 100])
+def test_a_notice_about_a_stop_waits_until_whatsapp_has_connected(
+    monkeypatch, clock, after
+) -> None:
+    device = WhatsApp(monkeypatch, clock, after)
+    WhatsAppChannel().deliver(alert_for(EVENT))
+    clock.run(300)
+    ((message, when),) = device.sent
+    assert message.startswith("*Stop Needs You*")
+    assert when == after
+
+
+def test_a_notice_about_a_stop_is_dropped_when_whatsapp_stays_away(monkeypatch, clock) -> None:
+    device = WhatsApp(monkeypatch, clock, after=200)
+    WhatsAppChannel().deliver(alert_for(EVENT))
+    clock.run(150)
+    asked = device.asked
+    clock.run(300)
+    assert device.sent == []
+    assert device.asked == asked
+
+
+def test_an_order_alert_does_not_wait_for_whatsapp(monkeypatch, clock) -> None:
+    device = WhatsApp(monkeypatch, clock, after=8)
+    order = AlertRaisedEvent(
+        api_type="placeorder",
+        request_data=dict(LEG),
+        response_data={"status": "success", "orderid": "7"},
+        username="trader",
+    )
+    WhatsAppChannel().deliver(order)
+    clock.run(300)
+    assert device.sent == []
 
 
 @pytest.mark.parametrize(
@@ -254,7 +386,7 @@ def test_what_every_channel_says(needs_trader, title, mode) -> None:
     ],
 )
 def test_the_alert_about_a_split_exit_calls_no_unclear_order_rejected(
-    desk, monkeypatch, script, said, never
+    desk, monkeypatch, telegram_messages, script, said, never
 ) -> None:
     published: list[object] = []
     monkeypatch.setattr(split_order_service.bus, "publish", published.append)
@@ -262,10 +394,11 @@ def test_the_alert_about_a_split_exit_calls_no_unclear_order_rejected(
     desk.breach(1)
     desk.clock.run(10)
     (event, *_later) = [event for event in published if isinstance(event, SplitCompletedEvent)]
-    lines = "\n".join(build_message("splitorder", event.request_data, event.response_data).lines)
-    telegram = TelegramAlertService().format_order_details(
-        "splitorder", event.request_data, event.response_data
-    )
-    for text in (lines, telegram):
+    message = build_message("splitorder", event.request_data, event.response_data)
+    TelegramChannel().deliver(replace(alert_for(event), username="trader"))
+    title = "Split Order Needs You" if "No clear" in said else "Split Order Executed"
+    assert message.title == title
+    assert telegram_messages[0][1].startswith(f"*{title}*")
+    for text in ("\n".join(message.lines), telegram_messages[0][1]):
         assert said in text
         assert never not in text

@@ -2,13 +2,15 @@
 
 A stop saved while an exit is on its way is for the position that exit is
 closing, so it arms nothing again: it goes with the exit, takes over for what
-was refused, or needs the trader like the one before it. Only a stop saved
-after the exit has ended fires in full. The harness is in ``scalping_desk``.
+was refused, or needs the trader like the one before it. So does a new level
+saved between two tries. Any other stop saved after the exit has ended fires in
+full. The harness is in ``scalping_desk``.
 """
 
 from __future__ import annotations
 
 import random
+import time
 
 import pytest
 from scalping_desk import FREEZE, LEG
@@ -94,6 +96,126 @@ def test_an_unclear_order_needs_the_trader_for_the_new_level_too(desk, moment, r
     assert sizes(exchange) == [1800, 1800]
 
 
+def save_slowly(monkeypatch, write: str, seconds: float) -> None:
+    """The next ``write`` waits ``seconds`` for a busy database, and no later one."""
+    run = getattr(scalping_db, write)
+    waits = [seconds]
+
+    def wait_then_write(*args, **kwargs):
+        if waits:
+            time.sleep(waits.pop())
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(scalping_db, write, wait_then_write)
+
+
+@pytest.mark.parametrize("busy", [0.3, 0.6, 1.0, 5.0])
+@pytest.mark.parametrize("script", [[], ["fill", "lost_resting"], ["fill", "refused"]])
+def test_a_stop_that_fires_while_a_save_waits_for_the_database_sells_once(
+    desk, monkeypatch, busy, script
+) -> None:
+    exchange = desk.open(3600, script)
+    exchange.position_lag = 60.0
+    save_slowly(monkeypatch, "upsert_sl_state", busy)
+    desk.clock.at(0, lambda: desk.monitor.save_stop({**saved_by_hand(), "current_sl": 92.0}))
+    desk.clock.at(0.05, lambda: desk.tick(94.0))
+    desk.clock.run(busy + 1)
+    fall_on(desk, 50)
+    assert exchange.may_close() == 3600
+    if script == ["fill", "lost_resting"]:
+        assert desk.stop_row()["exit_state"] == "needs_you"
+    else:
+        assert not desk.stop_is_on()
+
+
+@pytest.mark.parametrize("busy", [0.3, 0.6, 1.0])
+def test_a_stop_removed_while_the_database_is_busy_is_not_armed_beside_its_exit(
+    desk, monkeypatch, busy
+) -> None:
+    exchange = desk.open(3600, ["fill@2", "fill@2"])
+    exchange.position_lag = 60.0
+    save_slowly(monkeypatch, "delete_sl_state", busy)
+    desk.clock.at(0, lambda: desk.monitor.remove_stop(scalping_leg(), "live"))
+    desk.clock.at(0.05, lambda: desk.tick(94.0))
+    desk.clock.run(busy + 0.1)
+    desk.set_stop(distance=8.0)
+    fall_on(desk, 50)
+    assert exchange.may_close() == 3600
+    assert not desk.stop_is_on()
+
+
+@pytest.mark.parametrize("lag", [0.5, 4, 60])
+@pytest.mark.parametrize("script", [["fill", "refused"], ["fill", "refused", "refused"]])
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_new_level_between_two_tries_keeps_what_was_sold(desk, lag, script, restart) -> None:
+    exchange = desk.open(3600, script)
+    exchange.position_lag = float(lag)
+    fire(desk, 1)
+    desk.set_stop(distance=8.0)
+    row = desk.stop_row()
+    assert row["current_sl"] == 92.0
+    assert row["exit_state"] == "retrying"
+    if restart:
+        desk.start_app()
+    fall_on(desk, 30)
+    assert exchange.may_close() == 3600
+    assert exchange.left() == 0
+    assert not desk.stop_is_on()
+
+
+def test_a_stop_removed_and_saved_twice_during_an_exit_keeps_what_was_sold(desk) -> None:
+    """The second save comes before the monitor watches the first."""
+    exchange = desk.open(3600, ["fill", "refused"])
+    exchange.position_lag = 60.0
+    fire(desk, 0.05)
+    stop = {**saved_by_hand(), "current_sl": 92.0}
+    desk.clock.at(0, lambda: desk.monitor.remove_stop(scalping_leg(), "live"))
+    desk.clock.at(0.01, lambda: desk.monitor.save_stop(stop))
+    desk.clock.at(1, lambda: desk.monitor.save_stop(stop))
+    desk.clock.run(1)
+    desk.clock.at(0, desk.monitor.request_sync)
+    fall_on(desk, 30)
+    assert sizes(exchange) == [1800, 1800, 1800]
+    assert exchange.may_close() == 3600
+
+
+def test_a_new_level_does_not_send_an_unclear_part_again(desk) -> None:
+    exchange = desk.open(3600, ["lost_resting", "refused"])
+    exchange.position_lag = 60.0
+    fire(desk, 3)
+    desk.set_stop(distance=8.0)
+    fall_on(desk, 30)
+    assert sizes(exchange) == [1800, 1800, 1800]
+    assert exchange.may_close() == 3600
+    assert desk.stop_row()["exit_state"] == "needs_you"
+
+
+def test_a_new_level_does_not_wait_out_the_refusals_of_the_old_one(desk) -> None:
+    exchange = desk.open(3600, ["fill"] + ["refused"] * 7)
+    exchange.position_lag = 600.0
+    desk.breach(100)
+    tries = len(exchange.asked)
+    exchange.script.clear()
+    desk.set_stop(distance=8.0)
+    fall_on(desk, 5)
+    assert len(exchange.asked) == tries + 1
+    assert exchange.may_close() == 3600
+
+
+@pytest.mark.parametrize("change", [{"entry_price": 101.0}, {"side": "SELL", "current_sl": 80.0}])
+def test_a_stop_for_another_position_between_two_tries_fires_in_full(desk, change) -> None:
+    exchange = desk.open(3600, ["fill", "refused"])
+    fire(desk, 1)
+    exchange.new_position(-3600 if "side" in change else 3600)
+    stop = {**saved_by_hand(), "current_sl": 92.0, **change}
+    desk.clock.at(0, lambda: desk.monitor.save_stop(stop))
+    desk.clock.run(0)
+    assert desk.stop_row()["exit_state"] is None
+    fall_on(desk)
+    assert sizes(exchange) == [1800, 1800]
+    assert exchange.left() == 0
+
+
 def test_a_stop_saved_while_the_trader_closes_does_not_fire_again(desk) -> None:
     exchange = desk.open(3600, ["refused"] * 4)
     exchange.position_lag = 60.0
@@ -123,6 +245,28 @@ def test_a_close_ends_a_try_that_then_gets_no_clear_answer(desk) -> None:
     (message,) = desk.errors
     assert "The stop was sending an order when you closed the position." in message
     assert "it may have been placed. Check the order book." in message
+
+
+@pytest.mark.parametrize("quantity", [1800, 3600])
+def test_a_close_beside_a_try_keeps_the_stop_from_sending_the_refused_part_again(
+    desk, quantity
+) -> None:
+    """The try is refused after the Close went out, and the Close got no clear answer."""
+    refused = quantity // 1800
+    exchange = desk.open(quantity * 2, ["fill"] * refused + ["refused"] * refused)
+    exchange.position_lag = 60.0
+    fire(desk, 1)
+    exchange.script = ["refused@4"]
+    desk.clock.run(3)
+    fire(desk, 1)
+    exchange.script = ["lost_resting"] * refused + ["refused"] * (refused - 1)
+    body, _code = desk.close_row(quantity)
+    assert body["status"] == "error"
+    fall_on(desk, 50)
+    assert exchange.may_close() == quantity * 2
+    row = desk.stop_row()
+    assert row["exit_state"] == "needs_you"
+    assert "Your Close did not finish" in row["exit_message"]
 
 
 def stored_exits() -> int:
@@ -291,6 +435,23 @@ def test_a_stop_that_is_tried_again_cannot_be_armed_again(desk, script) -> None:
     assert desk.stop_row()["exit_state"] == state
 
 
+def test_a_stop_cannot_be_armed_again_while_the_trader_closes(desk) -> None:
+    exchange = desk.open(75, ["lost_before"])
+    exchange.position_lag = 60.0
+    desk.breach(10)
+    assert desk.stop_row()["exit_state"] == "needs_you"
+    exchange.script = ["fill@5"]
+    armed = []
+    leg = scalping_leg()
+    desk.clock.at(2, lambda: armed.append(desk.monitor.arm_again(leg, "live")))
+    body, code = desk.close_row(75)
+    assert (body["status"], code) == ("success", 200)
+    assert armed == [False]
+    fall_on(desk, 30)
+    assert exchange.may_close() == 75
+    assert not desk.stop_is_on()
+
+
 def test_arm_again_after_a_close_without_a_clear_answer(desk) -> None:
     exchange = desk.open(3600, ["fill", "refused"])
     desk.breach(1)
@@ -313,8 +474,9 @@ def test_changing_the_stop_at_any_moment_of_an_exit_never_sells_twice(desk, seed
     """The exchange itself fails the test when more is sent than is open.
 
     The trader moves, removes and saves the stop at any moment while an exit is
-    on its way, with books up to two minutes late. Between exits they act only
-    once the book has caught up, which is the limit of every release.
+    on its way, and moves it between two tries, with books up to two minutes
+    late. After that they act only once the book has caught up, which is the
+    limit of every release.
     """
     chance = random.Random(seed)
     script = [chance.choice(OUTCOMES) for _ in range(chance.randint(0, 10))]
@@ -329,6 +491,12 @@ def test_changing_the_stop_at_any_moment_of_an_exit_never_sells_twice(desk, seed
     def meddle() -> None:
         if desk.monitor._exit_inflight:
             chance.choice(changes)()
+        elif any(not unfinished.stopped for unfinished in desk.monitor._exits.values()):
+            chance.choice(changes[:2])()
+        else:
+            return
+        if chance.random() < 0.7:
+            desk.monitor.request_sync()
 
     exits = 0
     for _ in range(6):

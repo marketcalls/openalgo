@@ -20,15 +20,19 @@ For the stops you set on `/scalping`, with every broker.
   stays on the row, stops firing by itself, and tells you how much went out and
   what to check. Look at the order book, then press **Close** or **Arm again**.
   If the price is beyond the stop, Arm again closes the position at once.
+- **When the broker does not answer, you hear of it after 10 seconds**, not only
+  when the wait is over, which can take minutes. How the orders ended follows.
 - **You hear of it wherever you are.** That message is sent at once, stays on
   every page of OpenAlgo until you close it, and goes to Telegram, WhatsApp,
   Slack and Discord where you have alerts for orders switched on. It is sent
   twice more, after 5 and 15 minutes, while the position is still open, and again
   when OpenAlgo restarts. An order without a clear answer is no longer called
-  rejected in an alert.
+  rejected in an alert, and a split order that has one is titled "Split Order
+  Needs You".
 - **Moving the stop while it is selling does not sell twice.** A stop you save
   while its exit is on its way goes with that exit. It takes over for whatever the
-  broker refused.
+  broker refused. So does a new level for the same position while the refused part
+  is tried again.
 - **After an exit has ended, a stop of the same contract and product waits
   3 seconds before it can fire**, whatever the result, so that the broker's
   position book can catch up. If you enter again within those 3 seconds and the

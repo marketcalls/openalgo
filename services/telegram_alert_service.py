@@ -27,6 +27,7 @@ from services.alerts.formatting import (
     NOTICE_TYPES,
     AlertMessage,
     build_message,
+    order_title,
     split_outcome,
 )
 from utils.logging import get_logger
@@ -449,6 +450,8 @@ class TelegramAlertService:
                 message = render_report(build_message(order_type, order_data, response))
             else:
                 template = self.alert_templates.get(order_type, "*Order Update*\n{details}")
+                if order_type == "splitorder":
+                    template = f"*{order_title(order_type, response)}*\n{{details}}"
                 details = self.format_order_details(order_type, order_data, response)
                 message = template.format(details=details)
 
