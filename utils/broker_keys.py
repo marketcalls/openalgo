@@ -440,6 +440,20 @@ def _never_expires(broker):
     return broker_type(broker) == "crypto"
 
 
+def _last_broker_login(username, broker):
+    """When the user last logged in to the broker, or None without a record of it."""
+    from database.auth_db import LoginAttempt
+
+    latest = (
+        LoginAttempt.query.filter_by(
+            username=username, status="success", login_type="oauth", broker=broker
+        )
+        .order_by(LoginAttempt.timestamp.desc())
+        .first()
+    )
+    return latest.timestamp if latest else None
+
+
 def token_issued_since_rollover(username: str, broker: str) -> bool:
     """Whether the broker issued the stored token during the current trading day.
 
@@ -454,17 +468,9 @@ def token_issued_since_rollover(username: str, broker: str) -> bool:
     """
     import pytz
 
-    from database.auth_db import LoginAttempt
     from utils.session import last_rollover_boundary
 
-    latest = (
-        LoginAttempt.query.filter_by(
-            username=username, status="success", login_type="oauth", broker=broker
-        )
-        .order_by(LoginAttempt.timestamp.desc())
-        .first()
-    )
-    issued = latest.timestamp if latest else None
+    issued = _last_broker_login(username, broker)
     if issued is None:
         return False
     if issued.tzinfo is None:
@@ -511,17 +517,26 @@ def forget_logged_in_broker():
     _logged_in_broker_cache.invalidate()
 
 
-def _read_live_session():
+def _may_be_current(username, broker):
+    """Like token_still_current, but True too when the age of the token is not known.
+
+    "Clear login history" deletes the record that dates a token, not the token.
+    """
+    return token_still_current(username, broker) or _last_broker_login(username, broker) is None
+
+
+def _read_session(is_live):
+    """The stored, unrevoked broker session for which ``is_live(username, broker)`` holds."""
     from database.auth_db import Auth
 
     for row in Auth.query.filter_by(is_revoked=False).all():
-        if row.auth and row.broker and token_still_current(row.name, row.broker):
+        if row.auth and row.broker and is_live(row.name, row.broker):
             return row
     return None
 
 
 def _read_live_broker():
-    session = _read_live_session()
+    session = _read_session(token_still_current)
     return session.broker if session else None
 
 
@@ -541,9 +556,9 @@ def live_broker():
 
 
 def is_logged_out():
-    """Whether no broker session can be live now. False when that cannot be read."""
+    """Whether no broker session can be live now. False when that is not known."""
     try:
-        return _read_live_broker() is None
+        return _read_session(_may_be_current) is None
     except Exception:
         return False
 
@@ -554,7 +569,7 @@ def read_login_mark():
     Every login changes it: a token is encrypted anew each time it is stored.
     Raises when it cannot be read.
     """
-    session = _read_live_session()
+    session = _read_session(_may_be_current)
     return hashlib.sha256(session.auth.encode()).hexdigest() if session else None
 
 

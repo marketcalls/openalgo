@@ -492,6 +492,38 @@ def test_a_token_from_before_the_rollover_has_no_mark(stores, environment):
     assert broker_keys.is_logged_out()
 
 
+@pytest.mark.parametrize("is_fresh", [True, False])
+def test_a_token_whose_login_record_was_cleared_does_not_count_as_logged_out(
+    stores, environment, is_fresh
+):
+    _logged_in("zerodha", fresh=is_fresh)
+    auth_db.clear_login_attempts()
+
+    assert not broker_keys.is_logged_out()
+    assert broker_keys.read_login_mark()
+    assert broker_keys.live_broker() is None
+
+    auth_db.upsert_auth(USER, "", "", revoke=True)
+    assert broker_keys.is_logged_out()
+
+
+def test_an_api_key_counts_as_replaced_only_when_another_one_can_be_read(stores, environment):
+    is_replaced_without_any = auth_db.is_api_key_replaced("old")
+    auth_db.upsert_api_key(USER, "new")
+
+    assert not is_replaced_without_any
+    assert auth_db.is_api_key_replaced("old")
+    assert not auth_db.is_api_key_replaced("new")
+
+    auth_db.ApiKeys.query.one().api_key_encrypted = "encrypted under another salt"
+    auth_db.db_session.commit()
+    assert not auth_db.is_api_key_replaced("old")
+
+    auth_db.ApiKeys.__table__.drop(stores.engine)
+    with pytest.raises(OperationalError):
+        auth_db.is_api_key_replaced("old")
+
+
 def test_a_login_that_cannot_be_read_does_not_count_as_logged_out(stores, environment):
     auth_db.Auth.__table__.drop(stores.engine)
 

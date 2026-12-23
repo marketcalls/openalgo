@@ -1415,6 +1415,15 @@ def get_api_key_for_tradingview(user_id):
         return None
 
 
+def is_api_key_replaced(api_key):
+    """Whether the stored API keys can be read and ``api_key`` is none of them.
+
+    Raises when the database cannot be read.
+    """
+    stored = [decrypt_token(row.api_key_encrypted) for row in ApiKeys.query.all()]
+    return bool(stored) and all(stored) and api_key not in stored
+
+
 def get_first_available_api_key():
     """
     Get the first available decrypted API key from the database.

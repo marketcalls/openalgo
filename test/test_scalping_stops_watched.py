@@ -18,7 +18,7 @@ import services.analyzer_service as analyzer
 import services.scalping_risk_monitor_service as mod
 import services.telegram_bot_service as telegram
 import services.websocket_client as websocket_client
-from database import scalping_db, settings_db, token_db
+from database import auth_db, scalping_db, settings_db, token_db
 from utils import broker_keys, stream_registry
 from utils.constants import INVALID_API_KEY
 
@@ -31,6 +31,7 @@ class Feed:
     """The one connection that every part of the app shares."""
 
     connected = alive = True
+    api_key = "key"
 
     def __init__(self):
         self.callbacks = {}
@@ -42,6 +43,9 @@ class Feed:
 
     def register_callback(self, kind, callback):
         self.callbacks.setdefault(kind, []).append(callback)
+
+    def unregister_callback(self, kind, callback):
+        self.callbacks[kind].remove(callback)
 
     def has_callback(self, kind, callback):
         return callback in self.callbacks.get(kind, ())
@@ -760,6 +764,7 @@ def test_a_reconnect_that_fails_at_the_broker_is_repeated_until_it_works(desk, s
 def test_the_stops_follow_a_new_api_key(desk, server, monkeypatch):
     client = desk.monitor._ws
     monkeypatch.setattr(desk.monitor, "_resolve_api_key", lambda: "new key")
+    monkeypatch.setattr(auth_db, "is_api_key_replaced", lambda key: key == "key", raising=False)
     server.key = "new key"
     server.drop()
     wait_for(lambda: server.symbols == {LIVE})
@@ -770,17 +775,138 @@ def test_the_stops_follow_a_new_api_key(desk, server, monkeypatch):
     assert server.sign_ins == ["key", "key", "new key"]
 
 
-def test_a_key_check_that_failed_once_does_not_cost_the_prices(desk, server):
+def test_a_key_check_that_failed_does_not_cost_the_prices(desk, server, monkeypatch):
     client = desk.monitor._ws
+    monkeypatch.setattr(auth_db, "is_api_key_replaced", lambda key: False, raising=False)
     server.key = "not read"
     server.drop()
-    wait_for(lambda: not client.alive)
+    wait_for(lambda: len(server.sign_ins) > 2)
     server.key = "key"
     wait_for(lambda: server.symbols == {LIVE})
     desk.settle()
 
-    assert desk.monitor._ws is not client
-    assert desk.monitor._ws.callbacks["market_data"] == [desk.monitor._on_tick]
+    assert desk.monitor._ws is client and client.alive
+
+
+def test_what_the_trader_does_has_a_refused_client_sign_in_again(desk, server, monkeypatch):
+    real_client = websocket_client.WebSocketClient
+    monkeypatch.setattr(real_client, "SIGN_IN_WAITS_SECONDS", (60,), raising=False)
+    monkeypatch.setattr(real_client, "SIGN_IN_GAP_SECONDS", 0.05, raising=False)
+    client = desk.monitor._ws
+    server.broker_error = "Failed to connect to broker"
+    server.drop()
+    wait_for(lambda: len(server.sign_ins) == 2)
+    server.broker_error = None
+    time.sleep(0.6)
+    assert len(server.sign_ins) == 2  # a look on the timer does not hurry it
+
+    desk.save(LIVE, "live", level=85.0)
+    desk.monitor.request_sync()
+    wait_for(lambda: server.symbols == {LIVE})
+    desk.settle()
+
+    assert len(server.sign_ins) == 3
+    assert desk.monitor._ws is client
+
+
+def test_a_symbol_let_go_of_is_not_taken_for_something_the_trader_did(desk):
+    asked = []
+    desk.feed.sign_in_soon = lambda: asked.append(1)
+    desk.save(LIVE, "live")
+    desk.start()
+    desk.feed.authenticated = False
+    desk.feed.unsubscribe([{"symbol": LIVE, "exchange": "NFO"}])
+    wait_for(lambda: len(desk.feed.asked) == 2)
+    time.sleep(0.3)
+    assert not asked
+
+    desk.monitor.request_sync()
+    wait_for(lambda: asked)
+    desk.feed.authenticated = True
+    desk.settle()
+    assert asked == [1]
+
+
+class Move:
+    """A desk with a live stop whose monitor is about to move to the client of a new API key."""
+
+    def __init__(self, desk, monkeypatch):
+        self.desk = desk
+        self.old = desk.feed
+        self.old.api_key = "key"
+        desk.save(LIVE, "live")
+        desk.start()
+        self.new = desk.feed = Feed()
+        self.new.api_key = "new key"
+        monkeypatch.setattr(desk.monitor, "_resolve_api_key", lambda: "new key")
+
+    def delivers(self, feed):
+        return feed.has_callback("market_data", self.desk.monitor._on_tick)
+
+    def tick(self, feed, price):
+        data = {"symbol": LIVE, "exchange": "NFO", "data": {"ltp": price}}
+        for callback in list(feed.callbacks.get("market_data", ())):
+            callback(data)
+
+
+@pytest.fixture
+def move(desk, monkeypatch):
+    return Move(desk, monkeypatch)
+
+
+def test_the_old_client_delivers_until_the_stops_are_subscribed_on_the_new_one(desk, move):
+    during = []
+    move.new.while_asked = lambda: during.append((move.delivers(move.old), move.delivers(move.new)))
+    move.new.error = "Not connected or authenticated"
+    desk.monitor.request_sync()
+    wait_for(lambda: len(move.new.asked) > 2)
+    assert move.delivers(move.old)
+
+    move.new.error = None
+    desk.settle()
+
+    assert during == [(True, True)]
+    assert not any(move.old.callbacks.values())
+    assert move.delivers(move.new)
+
+
+def test_a_price_that_both_clients_deliver_sends_one_exit(desk, move, monkeypatch):
+    monitor, exits = desk.monitor, []
+
+    def reducing_exit(symbol, *_rest):
+        exits.append(symbol)
+        time.sleep(0.2)
+        return True, {}, 200
+
+    monkeypatch.setattr(
+        monitor, "_exit_worker", mod.ScalpingRiskMonitor._exit_worker.__get__(monitor)
+    )
+    monkeypatch.setattr(monitor, "_resolve_auth", lambda: ("key", None, None))
+    monkeypatch.setattr(monitor, "_live_net_qty", lambda *a: 75)
+    monkeypatch.setattr(mod, "EXIT_RETRY_COOLDOWN_SEC", 0)
+    monkeypatch.setattr("blueprints.scalping._reducing_exit", reducing_exit)
+    is_ready = threading.Barrier(2)
+
+    def deliver(feed):
+        is_ready.wait(5)
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end:
+            move.tick(feed, 80.0)
+
+    def both_deliver():
+        assert move.delivers(move.old) and move.delivers(move.new)
+        threads = [threading.Thread(target=deliver, args=(f,)) for f in (move.old, move.new)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    move.new.while_asked = both_deliver
+    monitor.request_sync()
+    desk.settle()
+
+    assert exits == [LIVE]
+    assert monitor.protected_count() == 0
 
 
 def test_a_refused_client_without_stops_starts_no_retry(desk, server):

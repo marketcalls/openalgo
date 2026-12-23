@@ -55,30 +55,27 @@ def _canonical_mode(value: Any) -> str:
     raise ValueError("Mode must be LTP, Quote, or Depth")
 
 
-#: The dispatch thread reads the broker login when it is handed this event.
-_READ_LOGIN = "read_login"
+#: The dispatch thread calls what it is handed with this event.
+_CALL = "call"
 #: Stands for a broker login that could not be read.
 _UNREAD = ""
 
 
-def _read_login(answer: list) -> None:
-    """Append the mark of the broker login that can be live now, None without a login."""
-    try:
-        from utils.broker_keys import read_login_mark
+def _read_login() -> str | None:
+    """The mark of the broker login that can be live now, None without a login."""
+    from utils.broker_keys import read_login_mark
 
-        with session_cleanup():
-            answer.append(read_login_mark())
-    except Exception:
-        logger.debug("The broker login could not be read", exc_info=True)
-        answer.append(_UNREAD)
+    return read_login_mark()
+
+
+def _is_replaced(api_key: str) -> bool:
+    from database.auth_db import is_api_key_replaced
+
+    return is_api_key_replaced(api_key)
 
 
 class SignInFailed(Exception):
     """The proxy did not accept the sign-in of a connection. The message says why."""
-
-
-class ApiKeyNotValid(SignInFailed):
-    """The proxy does not know the API key, so trying it again is of no use."""
 
 
 class _Refusals:
@@ -123,8 +120,9 @@ class WebSocketClient:
     CONNECT_TIMEOUT_SECONDS = 10
 
     #: How long the proxy may take to answer the sign-in of a reconnect. It
-    #: connects to the broker meanwhile.
-    SIGN_IN_TIMEOUT_SECONDS = 20
+    #: connects to the broker meanwhile, which takes up to 15 seconds with some
+    #: brokers, and it may try that twice.
+    SIGN_IN_TIMEOUT_SECONDS = 40
 
     #: Waits after refused sign-ins, the last one repeats. Each sign-in costs up
     #: to four at the broker, which may block an address that keeps failing.
@@ -136,8 +134,11 @@ class WebSocketClient:
     #: Without a broker login, the looks after which the client signs in anyway.
     SIGN_IN_ANYWAY_LOOKS = 60
 
-    #: How long one look may take before the login counts as not read.
-    LOGIN_READ_TIMEOUT_SECONDS = 10
+    #: At least this long between a sign-in and one that sign_in_soon() asks for.
+    SIGN_IN_GAP_SECONDS = 30
+
+    #: How long a read on the dispatch thread may take.
+    READ_TIMEOUT_SECONDS = 10
 
     #: Reconnect backoff: 2, 4, 8, 16, then this ceiling, for as long as the
     #: client is running. The count resets once a reconnect authenticates.
@@ -200,6 +201,8 @@ class WebSocketClient:
         self._dispatch_thread = None
         self._dispatch_dropped = 0
         self._has_ended = False
+        self._is_sign_in_wanted = False
+        self._sign_in_sent_at = 0.0
 
         # Subscription tracking.
         #
@@ -307,6 +310,18 @@ class WebSocketClient:
         thread = self.thread
         return bool(self.running and thread is not None and thread.is_alive())
 
+    def sign_in_soon(self) -> None:
+        """Have a client whose sign-in was refused try again without its long waits.
+
+        For what a person asked for. The next try goes out at once, or
+        SIGN_IN_GAP_SECONDS after the last one. Any thread may call it.
+        """
+        self._is_sign_in_wanted = True
+
+    def _is_sign_in_due(self) -> bool:
+        since_last = time.monotonic() - self._sign_in_sent_at
+        return self._is_sign_in_wanted and since_last >= self.SIGN_IN_GAP_SECONDS
+
     def has_callback(self, event_type: str, callback: Callable) -> bool:
         """Whether ``callback`` is already registered for ``event_type``."""
         return callback in self.callbacks.get(event_type, ())
@@ -331,13 +346,14 @@ class WebSocketClient:
             # Scheduled, not awaited: the thread join below is what waits.
             # call_soon_threadsafe avoids building a concurrent Future whose
             # condition would belong to the wrong world.
-            coro = self._disconnect()
             try:
-                self.loop.call_soon_threadsafe(lambda: self.loop.create_task(coro))
+                self.loop.call_soon_threadsafe(
+                    lambda: self.loop.create_task(self._disconnect())
+                )
             except RuntimeError:
                 # The loop has already finished (a client that stopped
                 # reconnecting); its socket went with it.
-                coro.close()
+                pass
 
         # Wait for thread to finish
         if self.thread and self.thread.is_alive():
@@ -734,8 +750,8 @@ class WebSocketClient:
                 if green:
                     time.sleep(self.DISPATCH_POLL_SECONDS)
                 continue
-            if event_type == _READ_LOGIN:
-                _read_login(data)
+            if event_type == _CALL:
+                data()
                 continue
             for callback in list(self.callbacks.get(event_type, ())):
                 try:
@@ -779,34 +795,48 @@ class WebSocketClient:
         finally:
             self.loop.close()
 
-    async def _sleep_while_running(self, seconds: float) -> None:
-        """Back off before a reconnect, returning early once the client stops.
+    async def _sleep_while_running(
+        self, seconds: float, until: Callable[[], bool] = lambda: False
+    ) -> None:
+        """Back off before a reconnect, returning early once the client stops or ``until`` holds.
 
         A plain asyncio.sleep of up to thirty seconds held the loop thread past
         disconnect(), whose join gives up after five, so a stopped client's
         thread lingered for the rest of the backoff.
         """
         deadline = time.monotonic() + seconds
-        while self.running:
+        while self.running and not until():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return
             await asyncio.sleep(min(0.25, remaining))
 
-    async def _look_for_login(self) -> str | None:
-        """What ``_read_login`` finds, read on the dispatch thread.
+    async def _read_on_dispatcher(self, read: Callable[[], Any], unread: Any) -> Any:
+        """What ``read`` returns on the dispatch thread, or ``unread`` when it fails or takes too long.
 
         Under eventlet the loop's own OS thread must not touch the database.
         """
-        answer: list[str | None] = []
-        self._dispatch(_READ_LOGIN, answer)
-        deadline = time.monotonic() + self.LOGIN_READ_TIMEOUT_SECONDS
+        answer: list[Any] = []
+
+        def call() -> None:
+            try:
+                with session_cleanup():
+                    answer.append(read())
+            except Exception:
+                logger.debug("A read for the market data connection failed", exc_info=True)
+                answer.append(unread)
+
+        self._dispatch(_CALL, call)
+        deadline = time.monotonic() + self.READ_TIMEOUT_SECONDS
         while self.running and not answer and time.monotonic() < deadline:
             await asyncio.sleep(0.05)
-        return answer[0] if answer else _UNREAD
+        return answer[0] if answer else unread
+
+    async def _look_for_login(self) -> str | None:
+        return await self._read_on_dispatcher(_read_login, _UNREAD)
 
     async def _wait_to_sign_in_again(self, refusals: _Refusals, reason: SignInFailed) -> None:
-        """Wait until the next sign-in is worth its price, or a new broker login is there."""
+        """Wait until the next sign-in is worth its price, or somebody logs in or asks for one."""
         login = await self._look_for_login()
         count = refusals.add(login)
         if login is None:
@@ -820,7 +850,9 @@ class WebSocketClient:
             )
         while self.running and wait > 0:
             step = min(wait, self.LOGIN_LOOK_SECONDS)
-            await self._sleep_while_running(step)
+            await self._sleep_while_running(step, until=self._is_sign_in_due)
+            if self._is_sign_in_due():
+                return
             wait -= step
             if wait > 0:
                 now = await self._look_for_login()
@@ -836,7 +868,7 @@ class WebSocketClient:
         tick-driven stop in the process went quiet until the next restart. The
         count now covers one streak of failures only, is reset by a reconnect
         that authenticates, and never ends the loop while the client runs. Only
-        a reconnect whose API key is no longer valid does.
+        a reconnect whose API key was replaced by another one does.
         """
         failures = 0
         refusals = _Refusals()
@@ -895,23 +927,23 @@ class WebSocketClient:
                     logger.info(f"Reconnecting in {wait_time} seconds... (attempt {failures})")
                     await self._sleep_while_running(wait_time)
 
-            except ApiKeyNotValid as e:
-                self.connected = False
-                self.authenticated = False
-                logger.warning(
-                    "The API key of this market data connection is no longer valid, so the "
-                    "connection ends. The next one is made with the current key."
-                )
-                self._dispatch("error", {"status": "error", "message": str(e)})
-                self._has_ended = True
-                return
-
             except SignInFailed as e:
                 self.connected = False
                 self.authenticated = False
 
                 if self.running and not self._app_stopping():
+                    # The proxy gives this answer too when its key check failed on the database.
+                    has_ended = str(e) == INVALID_API_KEY and await self._read_on_dispatcher(
+                        lambda: _is_replaced(self.api_key), False
+                    )
                     self._dispatch("error", {"status": "error", "message": str(e)})
+                    if has_ended:
+                        logger.warning(
+                            "The API key of this market data connection was replaced, so the "
+                            "connection ends. The next one is made with the current key."
+                        )
+                        self._has_ended = True
+                        return
                     await self._wait_to_sign_in_again(refusals, e)
 
             except OSError as e:
@@ -975,6 +1007,9 @@ class WebSocketClient:
         """Send authentication message"""
         auth_msg = {"action": "authenticate", "api_key": self.api_key}
 
+        # Before it is sent: one that is asked for during this try is still to come.
+        self._is_sign_in_wanted = False
+        self._sign_in_sent_at = time.monotonic()
         await self.ws.send(json.dumps(auth_msg))
         logger.debug("Sent authentication request")
 
@@ -985,7 +1020,6 @@ class WebSocketClient:
         so a client that did not look would stay on it without prices for good.
 
         Raises:
-            ApiKeyNotValid: The proxy does not know the key.
             SignInFailed: It was refused, or no answer came in time.
         """
         try:
@@ -994,8 +1028,7 @@ class WebSocketClient:
                     message = await websocket.recv()
                     answer = json.loads(message)
                     if answer.get("status") == "error":
-                        reason = answer.get("message")
-                        raise (ApiKeyNotValid if reason == INVALID_API_KEY else SignInFailed)(reason)
+                        raise SignInFailed(answer.get("message"))
                     await self._handle_message(message)
         except TimeoutError:
             raise SignInFailed(f"no answer in {self.SIGN_IN_TIMEOUT_SECONDS} seconds") from None

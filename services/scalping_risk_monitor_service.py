@@ -254,12 +254,16 @@ class ScalpingRiskMonitor:
         # request_sync() schedules it on a single daemon worker and coalesces repeats.
         self._sync_lock = threading.Lock()
         self._sync_pending = False
+        self._trader_waits = False
         self._sync_thread: threading.Thread | None = None
         self._prices_lost = False
         self._stopped = False
         self._wake = threading.Event()
         self._waits = _Waits()
         self._needs_login = False
+        self._is_asked_for = False
+        #: Clients of an earlier API key that still deliver prices.
+        self._former: list = []
         self._refused: set[str] = set()
         #: When another part of the app last unsubscribed the symbol of a stop.
         self._taken_at: dict[str, float] = {}
@@ -281,13 +285,20 @@ class ScalpingRiskMonitor:
         """Schedule a reconcile on the background worker (NEVER blocks the caller).
 
         Coalesces bursts: if a sync is already running, just flag that another is
-        needed so it re-runs once. Safe to call from request threads.
+        needed so it re-runs once. Safe to call from request threads. For what
+        the trader did: it connects although the broker seems logged out, and
+        has a feed client that was refused try again.
         """
         with self._sync_lock:
-            self._sync_pending = True
+            self._trader_waits = True
             self._stopped = False
-            self._wake.set()
-            self._ensure_worker()
+            self._sync_soon()
+
+    def _sync_soon(self) -> None:
+        """Have the worker sync without a wait. Takes ``_sync_lock`` held."""
+        self._sync_pending = True
+        self._wake.set()
+        self._ensure_worker()
 
     def _look_later(self) -> None:
         """Have a stop that lost its prices looked after, once the next wait is over."""
@@ -313,6 +324,7 @@ class ScalpingRiskMonitor:
         while True:
             with self._sync_lock:
                 asked, self._sync_pending = self._sync_pending, False
+                self._is_asked_for, self._trader_waits = self._trader_waits, False
                 if self._prices_lost and left is None:
                     left = _Left.PRICES
                 self._wake.clear()
@@ -326,7 +338,7 @@ class ScalpingRiskMonitor:
             if self._is_stopping():
                 continue
             self._prices_lost = False
-            looks = 0 if asked else looks + 1
+            looks = 0 if self._is_asked_for else looks + 1
             self._needs_login = looks % CONNECT_EVERY != 0
             error: Exception | None = None
             try:
@@ -378,6 +390,7 @@ class ScalpingRiskMonitor:
                 ws.disconnect()
             except Exception:
                 pass
+        self._leave_former_clients()
         with self._lock:
             self._ws = None
             self._subscribed.clear()
@@ -510,6 +523,10 @@ class ScalpingRiskMonitor:
             to_remove = self._subscribed - wanted_syms - self._resting_syms
         if to_add:
             self._subscribe(to_add)
+        with self._lock:
+            has_all_prices = self._without_prices() <= self._refused
+        if has_all_prices:
+            self._leave_former_clients()
         if to_remove:
             self._unsubscribe(to_remove)
 
@@ -517,13 +534,16 @@ class ScalpingRiskMonitor:
     def _ensure_ws(self) -> bool:
         """Have the feed client of the current API key. Returns whether there is one to use.
 
-        The client of an earlier key stays until the new one is there. It is not
+        The client of an earlier key stays until the new one is there, and still
+        delivers prices until the stops are subscribed on that one. It is not
         closed: other parts of the app may hold it.
         """
         before = self._ws
         is_usable = _client_usable(before)
         api_key = self._resolve_api_key()
         if is_usable and getattr(before, "api_key", api_key) == api_key:
+            if self._is_asked_for and not _is_signed_in(before):
+                before.sign_in_soon()
             return True
         if not api_key or (self._needs_login and self._is_logged_out()):
             return is_usable
@@ -551,10 +571,17 @@ class ScalpingRiskMonitor:
         ):
             if not _has_callback(ws, kind, callback):
                 ws.register_callback(kind, callback)
-            if is_usable:
+            if is_usable and kind != "market_data":
                 before.unregister_callback(kind, callback)
+        if is_usable:
+            self._former.append(before)
         self._callbacks_registered = True
         return True
+
+    def _leave_former_clients(self) -> None:
+        former, self._former = self._former, []
+        for ws in former:
+            ws.unregister_callback("market_data", self._on_tick)
 
     def _subscribe(self, symkeys: set[str]) -> None:
         ws = self._ws
@@ -642,7 +669,8 @@ class ScalpingRiskMonitor:
             recently = {k: t for k, t in self._taken_at.items() if now - t <= QUIET_SEC}
             self._taken_at = recently | dict.fromkeys(lost, now)
         if lost.isdisjoint(recently):
-            self.request_sync()
+            with self._sync_lock:
+                self._sync_soon()
         else:
             self._look_later()
 

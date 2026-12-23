@@ -30,6 +30,7 @@ from pathlib import Path
 import pytest
 from websockets.asyncio.server import serve
 
+from database import auth_db
 from services import websocket_client as wc
 from utils import broker_keys
 from utils.constants import INVALID_API_KEY
@@ -52,6 +53,7 @@ class ProxyStub:
         self.answers_sign_in = True
         self.sign_in_error = None
         self.unknown_key = None
+        self.on_sign_in = lambda: None
         self.subscribed = []
         self.auths = 0
         self._open = set()
@@ -84,11 +86,13 @@ class ProxyStub:
                 answer = {
                     "type": "subscribe",
                     "status": "success",
-                    "request_id": data["request_id"],
+                    "subscriptions": [{**s, "status": "success"} for s in data["symbols"]],
+                    "request_id": data.get("request_id"),
                 }
                 await websocket.send(json.dumps(answer))
             if data.get("action") == "authenticate":
                 self.auths += 1
+                self.on_sign_in()
                 if not self.answers_sign_in:
                     continue
                 is_known = data["api_key"] != self.unknown_key
@@ -234,7 +238,7 @@ class Refused:
             raise self.login
         return self.login
 
-    async def _sleep(self, seconds):
+    async def _sleep(self, seconds, until=None):
         self.slept.append(seconds)
         self.sign_ins_at.append(self.stub.auths - 1)
         self.at_wait.get(len(self.slept), lambda: None)()
@@ -307,6 +311,43 @@ def test_the_waits_start_small_again_after_a_new_broker_login(refused):
     assert slept == [2] + [2, 4, 8, 16, 30] + [30, 30] + [30] + [2, 4, 8, 16]
 
 
+def test_a_sign_in_that_is_asked_for_ends_the_wait_and_keeps_the_count(refused, monkeypatch):
+    monkeypatch.setattr(wc.WebSocketClient, "SIGN_IN_GAP_SECONDS", 0, raising=False)
+    refused.at_wait[9] = lambda: refused.client.sign_in_soon()
+
+    slept = refused.refuse(waits=16)
+
+    assert slept == [2] + [2, 4, 8, 16, 30] + [30, 30] + [30] + [30] * 4 + [30] * 3
+    assert refused.sign_ins_at[7:] == [6] + [7] + [8] * 4 + [9] * 3
+
+
+def test_a_sign_in_asked_for_during_a_failing_try_comes_after_the_gap(fast_backoff, monkeypatch):
+    monkeypatch.setattr(wc.WebSocketClient, "SIGN_IN_WAITS_SECONDS", (60,), raising=False)
+    monkeypatch.setattr(wc.WebSocketClient, "SIGN_IN_GAP_SECONDS", 0.7, raising=False)
+    sent_at = []
+    stub = ProxyStub()
+    client = wc.WebSocketClient("gt-asked-key", host="127.0.0.1", port=stub.port)
+
+    def on_sign_in():
+        sent_at.append(time.monotonic())
+        if len(sent_at) == 1:
+            client.sign_in_soon()
+
+    try:
+        assert client.connect()
+        stub.on_sign_in = on_sign_in
+        stub.sign_in_error = "Failed to connect to broker"
+        stub.drop()
+        assert _wait_until(lambda: len(sent_at) == 2, 10)
+        time.sleep(1.2)
+    finally:
+        client.disconnect()
+        stub.close()
+
+    assert sent_at[1] - sent_at[0] >= 0.65
+    assert len(sent_at) == 2
+
+
 def test_a_client_stops_at_once_while_it_reads_the_broker_login(fast_backoff, monkeypatch):
     is_reading, is_let_go = threading.Event(), threading.Event()
     monkeypatch.setattr(
@@ -326,27 +367,54 @@ def test_a_client_stops_at_once_while_it_reads_the_broker_login(fast_backoff, mo
         stub.close()
 
 
-def test_a_client_ends_when_its_api_key_is_no_longer_valid(fast_backoff, forget_clients):
+@pytest.mark.parametrize("stored", [False, RuntimeError("database is locked")])
+def test_a_key_check_that_failed_does_not_end_the_client(fast_backoff, monkeypatch, stored):
+    def is_api_key_replaced(_api_key):
+        if isinstance(stored, Exception):
+            raise stored
+        return stored
+
+    monkeypatch.setattr(auth_db, "is_api_key_replaced", is_api_key_replaced, raising=False)
+    stub = ProxyStub()
+    client = wc.WebSocketClient("gt-checked-key", host="127.0.0.1", port=stub.port)
+    try:
+        assert client.connect()
+        client.subscribe([{"symbol": "SBIN", "exchange": "NSE"}], mode="LTP")
+        stub.unknown_key = "gt-checked-key"
+        stub.drop()
+        assert _wait_until(lambda: stub.auths >= 4, 10)
+        assert client.alive
+        stub.unknown_key = None
+        assert _wait_until(lambda: len(stub.subscribed) == 2, 10)
+        assert client.authenticated
+        assert stub.subscribed == [["SBIN"], ["SBIN"]]
+    finally:
+        client.disconnect()
+        stub.close()
+
+
+def test_a_client_ends_when_its_api_key_was_replaced(fast_backoff, forget_clients, monkeypatch):
+    read_on = []
+
+    def is_api_key_replaced(_api_key):
+        read_on.append(threading.current_thread().name)
+        return True
+
+    monkeypatch.setattr(auth_db, "is_api_key_replaced", is_api_key_replaced, raising=False)
     baseline = threading.active_count()
     stub = ProxyStub()
     forget_clients.append("gt-old-key")
-    errors, ticks = [], []
+    errors = []
     try:
         client = wc.get_websocket_client("gt-old-key", host="127.0.0.1", port=stub.port)
         client.register_callback("error", errors.append)
-        client.register_callback("market_data", ticks.append)
         stub.unknown_key = "gt-old-key"
         stub.drop()
         assert _wait_until(lambda: not client.alive, 10)
         assert _wait_until(lambda: not client._dispatch_thread.is_alive(), 5)
         assert stub.auths == 2
         assert [e["message"] for e in errors] == [INVALID_API_KEY]
-
-        # A key check that failed on the database looks the same, and is over by the next try.
-        stub.unknown_key = None
-        again = wc.get_websocket_client("gt-old-key", host="127.0.0.1", port=stub.port)
-        assert again is not client and again.alive
-        assert again.has_callback("market_data", ticks.append)
+        assert read_on == ["openalgo-ws-dispatch"]
     finally:
         wc.close_websocket_client("gt-old-key")
         stub.close()
@@ -582,6 +650,7 @@ def test_the_strategy_tick_feed_follows_a_new_api_key(
     monkeypatch.setattr(tf, "REPLACE_WS_SEC", 0.05, raising=False)
     stub = ProxyStub()
     keys = ["gt-old-key"]
+    monkeypatch.setattr(auth_db, "is_api_key_replaced", lambda key: key != keys[-1], raising=False)
     forget_clients.extend(["gt-old-key", "gt-new-key"])
     feed = tf.RiskTickFeed(
         ws_provider=lambda key: wc.get_websocket_client(key, host="127.0.0.1", port=stub.port),
