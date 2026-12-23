@@ -2041,6 +2041,9 @@ def _boxed_turn(
     )
     answers = [json.loads(line) for line in done.stdout.decode().splitlines() if line]
     said = done.stderr.decode(errors="replace")[-3000:]
+    if not answers and sys.platform == "win32" and argv is None:
+        BOXED_STDERR[:] = [f"exit {done.returncode}", said]
+        pytest.fail(json.dumps(_windows_diagnosis(grok, checks), default=str))
     assert answers, (f"exit {done.returncode}", said, _mac_denials())
     assert not any(_check_of(answer) == "start" for answer in answers), said
     BOXED_STDERR[:] = [f"exit {done.returncode}", said]
@@ -2134,42 +2137,59 @@ def _windows_diagnosis(grok: Grok, checks: list[dict[str, Any]]) -> dict[str, An
         "device nul": os.devnull,
         "device NUL dotted": r"\\.\NUL",
     }
+    from services.agent.engines.acp import grok_build_box
+    from services.agent.engines.win_access import this_account
+
     container = win_box.container_sid(win_box.container_name(grok_build.KIND, cwd))
     capability = win_box.capability_sid("openAlgoGrokBuildProgram")
-    out_path = home / "tmp" / "probe.txt"
-    with out_path.open("wb") as out:
-        handle = msvcrt.get_osfhandle(out.fileno())
-        os.set_handle_inheritable(handle, True)
-        job = win_box.new_job(4)
-        try:
-            started = win_box.start(
-                [
-                    str(runtime / "python.exe"),
-                    "-I",
-                    "-B",
-                    "-c",
-                    CONTAINER_PROBE,
-                    json.dumps(paths),
-                    shutil.which("node") or "",
-                ],
-                win_box.Box(container, (capability,), job),
-                env={"SystemRoot": os.environ["SystemRoot"], "TEMP": str(home / "tmp")},
-                cwd=cwd,
-                handles=(handle, handle, handle),
-            )
+    probe_argv = [
+        str(runtime / "python.exe"),
+        "-I",
+        "-B",
+        "-c",
+        CONTAINER_PROBE,
+        json.dumps(paths),
+        shutil.which("node") or "",
+    ]
+    plain_argv = [str(runtime / "python.exe"), "-I", "-B", "-c", "print('started')"]
+
+    def probe(name: str, argv: list[str], *, desktop: bool, limits: int) -> dict[str, Any]:
+        out_path = home / "tmp" / f"probe-{name}.txt"
+        with out_path.open("wb") as out:
+            handle = msvcrt.get_osfhandle(out.fileno())
+            os.set_handle_inheritable(handle, True)
+            job = win_box.new_job(limits)
+            own = win_box.own_desktop(this_account(), container, capability) if desktop else None
             try:
-                code = win_box.wait(started)
+                started = win_box.start(
+                    argv,
+                    win_box.Box(container, (capability,), job, own),
+                    env={"SystemRoot": os.environ["SystemRoot"], "TEMP": str(home / "tmp")},
+                    cwd=cwd,
+                    handles=(handle, handle, handle),
+                )
+                try:
+                    code: object = win_box.wait(started)
+                finally:
+                    win_box.close_handle(started.handle)
+            except OSError as exc:
+                code = f"{type(exc).__name__} winerror={getattr(exc, 'winerror', None)}"
             finally:
-                win_box.close_handle(started.handle)
-        finally:
-            win_box.close_handle(job)
+                if own is not None:
+                    win_box.close_desktop(own)
+                win_box.close_handle(job)
+        return {"exit": code, "said": out_path.read_text(errors="replace")[-3000:]}
+
     return {
         "boxed": boxed,
         "unboxed_answers": unboxed,
         "unboxed": list(BOXED_STDERR),
         "capabilities": [container, capability],
-        "probe_exit": code,
-        "probe": out_path.read_text(errors="replace")[-4000:],
+        "plain_start_no_desktop": probe("plain", plain_argv, desktop=False, limits=4),
+        "plain_start_own_desktop": probe(
+            "plain-desktop", plain_argv, desktop=True, limits=grok_build_box.PROCESSES
+        ),
+        "probe_no_desktop": probe("paths", probe_argv, desktop=False, limits=4),
     }
 
 
