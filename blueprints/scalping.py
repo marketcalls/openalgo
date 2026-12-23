@@ -907,7 +907,7 @@ def close_all():
         )
         return jsonify({"status": "error", "message": message, "results": results}), 502
     if problem:
-        # Do NOT report success when we can't read positions — they may still be open.
+        # Do NOT report success when we can't read positions: they may still be open.
         message = f"Closed {closed} scalping position(s), but others may still be open: {problem}"
         if not closed:
             message = f"Could not fetch positions to close: {problem}"
