@@ -190,6 +190,7 @@ class Ledger:
         state = {
             "status": row.order_status,
             "quantity": row.quantity,
+            "filled": row.filled_quantity,
             "price": row.price,
             "trigger": row.trigger_price,
             "reserved": row.margin_blocked or Decimal("0"),

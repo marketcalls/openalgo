@@ -217,7 +217,7 @@ class SandboxHoldings(Base):
     user_id = Column(String(50), nullable=False, index=True)
     symbol = Column(String(50), nullable=False, index=True)
     exchange = Column(String(20), nullable=False, index=True)
-    quantity = Column(SandboxQuantity, nullable=False)  # Total holdings quantity
+    quantity = Column(Integer, nullable=False)  # Total holdings quantity
     average_price = Column(DECIMAL(10, 2), nullable=False)  # Average buy price
 
     # MTM tracking

@@ -7,6 +7,7 @@ import io
 import json
 import random
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -98,7 +99,8 @@ def test_a_multiple_of_the_lot_is_ordered_as_given(
 ) -> None:
     ok, response, _ = _place(symbol=symbol, quantity=quantity)
     assert ok, response
-    assert ledger.order(response["orderid"])["quantity"] == Decimal(str(quantity))
+    order = ledger.order(response["orderid"])
+    assert order["quantity"] == order["filled"] == Decimal(str(quantity))
     assert ledger.position(symbol)[0] == Decimal(str(quantity))
 
 
@@ -259,9 +261,10 @@ def test_a_quantity_the_database_would_change_is_refused_rather_than_stored() ->
 
 def test_what_is_bought_and_sold_in_parts_ends_at_zero(ledger: Ledger) -> None:
     _trade(ledger, "BUY", 0.06)
-    assert ledger.position(HUNDREDTHS) == (Decimal("0.06"), ledger.funds()["used"])
+    assert ledger.position(HUNDREDTHS) == (Decimal("0.06"), Decimal("0.60"))
+    assert ledger.funds()["used"] == Decimal("0.60")
     _trade(ledger, "SELL", 0.05)
-    assert ledger.position(HUNDREDTHS)[0] == Decimal("0.01")
+    assert ledger.position(HUNDREDTHS) == (Decimal("0.01"), Decimal("0.10"))
     _trade(ledger, "SELL", 0.01, 110)
     quantity, margin = ledger.position(HUNDREDTHS)
     assert (type(quantity), quantity, margin, ledger.funds()["used"]) == (int, 0, 0, 0)
@@ -472,6 +475,7 @@ def test_every_book_and_export_shows_the_fraction_as_a_number(
     from sandbox.position_manager import PositionManager
 
     filled = _trade(ledger, "BUY", 0.5)
+    ledger.edit_order(filled, order_timestamp=datetime.now() + timedelta(days=1))
     resting = ledger.place(
         "BUY", 0.25, 90, ltp=100, symbol=HUNDREDTHS, exchange="CRYPTO", product="NRML"
     )
@@ -483,6 +487,7 @@ def test_every_book_and_export_shows_the_fraction_as_a_number(
         positions = SandboxPositions.query.filter_by(user_id=USER).all()
         return {
             "resting": orders[resting],
+            "filled": orders[filled],
             "status": OrderManager(USER).get_order_status(filled)[1]["data"],
             "trade": PositionManager(USER).get_tradebook()[1]["data"][0],
             "positions": PositionManager(USER).get_open_positions()[1]["data"],
@@ -494,6 +499,7 @@ def test_every_book_and_export_shows_the_fraction_as_a_number(
 
     seen = json.loads(json.dumps(run_in_thread(read)))
     assert (seen["resting"]["quantity"], seen["resting"]["pending_quantity"]) == (0.25, 0.25)
+    assert (seen["filled"]["quantity"], seen["filled"]["filled_quantity"]) == (0.5, 0.5)
     assert (seen["status"]["quantity"], seen["status"]["filled_quantity"]) == (0.5, 0.5)
     assert (seen["trade"]["quantity"], seen["trade"]["trade_value"]) == (0.5, 50.0)
     assert [row["quantity"] for row in seen["positions"]] == [0.5]
@@ -522,9 +528,11 @@ def test_a_fill_is_announced_with_its_fraction(
 
     seen: list[Any] = []
     monkeypatch.setattr(bus, "publish", seen.append)
-    _trade(ledger, "BUY", 0.5)
+    order = _trade(ledger, "BUY", 0.5)
+    ledger.edit_order(order, order_status="open")
+    ledger.tick(100, order)
     fills = [event for event in seen if getattr(event, "order_status", "") == "complete"]
-    assert [(event.quantity, event.filled_quantity) for event in fills] == [(0.5, 0.5)]
+    assert [(event.quantity, event.filled_quantity) for event in fills] == [(0.5, 0.5)] * 2
 
 
 # ---------------------------------------------------------------------------
