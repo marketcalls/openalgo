@@ -7,6 +7,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -23,6 +24,7 @@ from test_agent_engines_grok_build import (  # noqa: F401
     grok,
 )
 
+import probe_box_variant
 from services.agent.engines import discovery, procs, win_box
 from services.agent.engines.acp import grok_build, grok_build_box
 from services.agent.engines.spec import get_spec
@@ -34,20 +36,15 @@ WRAPPER = HERE / "probe_box_variant.py"
 RESTRICTED = "S-1-15-2-2"
 
 VARIANTS: list[tuple[str, dict[str, Any]]] = [
-    ("a0 ordinary, no desktop, no UI limits (base)", {"lpac": False, "desktop": False, "ui": False}),
-    ("a ordinary, no desktop", {"lpac": False, "desktop": False, "ui": True}),
     ("b ordinary, own desktop", {"lpac": False, "desktop": True, "ui": True}),
-    ("c LPAC, no desktop", {"lpac": True, "desktop": False, "ui": True}),
+    ("c LPAC, no desktop", {"lpac": True, "desktop": False, "ui": True, "loader": True}),
     ("d LPAC, own desktop (product)", {"lpac": True, "desktop": True, "ui": True}),
-    ("e1 d without UI limits", {"lpac": True, "desktop": True, "ui": False}),
-    ("e2 b without UI limits", {"lpac": False, "desktop": True, "ui": False}),
-    ("f1 c + registryRead", {"lpac": True, "desktop": False, "ui": True, "caps": ["registryRead"]}),
+    ("h1 c + lpacCryptoServices", {"lpac": True, "desktop": False, "ui": True, "caps": ["lpacCryptoServices"]}),
+    ("h2 c + lpacInstrumentation", {"lpac": True, "desktop": False, "ui": True, "caps": ["lpacInstrumentation"]}),
     ("f5 d + registryRead", {"lpac": True, "desktop": True, "ui": True, "caps": ["registryRead"]}),
-    ("f2 c + lpacCom", {"lpac": True, "desktop": False, "ui": True, "caps": ["lpacCom"]}),
-    ("f3 c + restricted packages read", {"lpac": True, "desktop": False, "ui": True, "restricted": True}),
     (
-        "f4 c + registryRead + lpacCom + restricted",
-        {"lpac": True, "desktop": False, "ui": True, "caps": ["registryRead", "lpacCom"], "restricted": True},
+        "g d + registryRead, restricted token (user and Administrators deny-only)",
+        {"lpac": True, "desktop": True, "ui": True, "caps": ["registryRead"], "token": True},
     ),
 ]
 
@@ -116,20 +113,21 @@ def _accounting(job: int) -> dict[str, int]:
     }
 
 
+PATCHED = ("_ALL_APPLICATION_PACKAGES_OPT_OUT", "_JOB_UILIMIT_ALL", "own_desktop", "close_desktop", "start", "allow", "pipe_instance", "_kernel32")
+
+
 def _variant_module(variant: dict[str, Any]) -> dict[str, Any]:
     """Patch this process's win_box as the wrapper patches the launcher's; return what to undo."""
-    saved = {
-        "opt": win_box._ALL_APPLICATION_PACKAGES_OPT_OUT,
-        "ui": win_box._JOB_UILIMIT_ALL,
-    }
-    win_box._ALL_APPLICATION_PACKAGES_OPT_OUT = 1 if variant.get("lpac", True) else 0
-    win_box._JOB_UILIMIT_ALL = 0xFF if variant.get("ui", True) else 0
+    from services.agent.engines import win_access
+
+    saved = {name: getattr(win_box, name) for name in PATCHED}
+    probe_box_variant.apply(win_box, variant, win_access.this_account)
     return saved
 
 
 def _undo(saved: dict[str, Any]) -> None:
-    win_box._ALL_APPLICATION_PACKAGES_OPT_OUT = saved["opt"]
-    win_box._JOB_UILIMIT_ALL = saved["ui"]
+    for name, value in saved.items():
+        setattr(win_box, name, value)
 
 
 def _icacls(path: Path) -> str:
@@ -155,12 +153,10 @@ def _direct(name: str, variant: dict[str, Any], argv: list[str], root: Path, run
         win_box.allow(runtime, capability, win_box.READ)
         for each in (folder, home):
             win_box.allow(each, container, win_box.MODIFY)
-        caps = tuple(win_box.capability_sid(cap) for cap in variant.get("caps") or [])
         job = win_box.new_job(grok_build_box.PROCESSES)
-        if variant.get("desktop", True):
-            from services.agent.engines.win_access import this_account
+        from services.agent.engines.win_access import this_account
 
-            desktop = win_box.own_desktop(this_account(), container, capability)
+        desktop = win_box.own_desktop(this_account(), container, capability)
         with out_path.open("wb") as out:
             import msvcrt
 
@@ -169,7 +165,7 @@ def _direct(name: str, variant: dict[str, Any], argv: list[str], root: Path, run
             began = time.monotonic()
             started = win_box.start(
                 argv,
-                win_box.Box(container, (capability, *caps), job, desktop),
+                win_box.Box(container, (capability,), job, desktop),
                 env={
                     "SystemRoot": os.environ["SystemRoot"],
                     "TEMP": str(home / "tmp"),
@@ -253,6 +249,45 @@ def _turn_lines(cwd: Path, real: bool) -> list[dict]:
     ]
 
 
+NODE_SOCKET = "require('net').connect(9, '127.0.0.1').on('connect', () => console.log('connected')).on('error', e => console.log(e.code))"
+
+
+def _loader_steps(name: str, variant: dict[str, Any], root: Path, fake_runtime: Path) -> list[tuple[str, Any]]:
+    """Rows that tell the loader's need apart: a Windows program from a box
+    folder, Node.js from the SDK and from Program Files, and the runtime under
+    Program Files."""
+    system32 = Path(os.environ["SystemRoot"]) / "System32"
+    cmd_copy = fake_runtime / "cmdcopy.exe"
+    if not cmd_copy.exists():
+        shutil.copy2(system32 / "cmd.exe", cmd_copy)
+    program_files = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "oa-probe-rt"
+    if not (program_files / "python.exe").exists():
+        shutil.copytree(fake_runtime, program_files, dirs_exist_ok=True)
+    rows: list[tuple[str, Any]] = [
+        ("icacls copied runtime", lambda: {"said": _icacls(fake_runtime)}),
+        ("icacls copied runtime python.exe", lambda: {"said": _icacls(fake_runtime / "python.exe")}),
+        ("icacls Program Files runtime", lambda: {"said": _icacls(program_files)}),
+        ("icacls Program Files runtime python.exe", lambda: {"said": _icacls(program_files / "python.exe")}),
+        ("cmd.exe copied into the runtime", lambda: _direct(name + "cc", variant, [str(cmd_copy), "/c", "exit 7"], root, fake_runtime)),
+        ("print(1) runtime under Program Files", lambda: _direct(name + "pf", variant, [str(program_files / "python.exe"), "-I", "-B", "-c", "print(1)"], root, program_files)),
+    ]
+    sdk_node = REAL_SDK / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node.exe" if REAL_SDK is not None else None
+    if sdk_node is not None and sdk_node.exists():
+        rows += [
+            ("icacls SDK node folder", lambda: {"said": _icacls(sdk_node.parent)}),
+            ("SDK node.exe console.log", lambda: _direct(name + "sn", variant, [str(sdk_node), "-e", "console.log(1)"], root, sdk_node.parent)),
+            ("SDK node.exe socket", lambda: _direct(name + "ss", variant, [str(sdk_node), "-e", NODE_SOCKET], root, sdk_node.parent)),
+        ]
+    runner_node = shutil.which("node")
+    if runner_node:
+        folder = Path(runner_node).parent
+        rows += [
+            ("icacls runner node folder", lambda: {"said": _icacls(folder)}),
+            ("runner node.exe console.log", lambda: _direct(name + "rn", variant, [runner_node, "-e", "console.log(1)"], root, folder)),
+        ]
+    return rows
+
+
 def test_every_box_variant(grok: Grok) -> None:
     fake_runtime = grok_build.runtime_folder(grok.folder)
     if not (fake_runtime / "Lib").is_dir():
@@ -263,7 +298,7 @@ def test_every_box_variant(grok: Grok) -> None:
         name: os.environ[name] for name in ("SystemRoot", "LOCALAPPDATA", "USERNAME") if name in os.environ
     }
     base_env[grok_build.BRIDGE_URL_ENV] = "http://127.0.0.1:9/mcp"
-    base_env[grok_build.CHECKS_ENV] = "[]"
+    base_env[grok_build.CHECKS_ENV] = json.dumps(grok_build.boundary_checks())
     ROWS.append({"variant": "-", "step": "real package", "exit": str(REAL_SDK), "said": str(real_runtime)})
     for index, (name, variant) in enumerate(VARIANTS):
         if variant.get("restricted"):
@@ -280,7 +315,9 @@ def test_every_box_variant(grok: Grok) -> None:
         steps.append(
             ("socket() copied runtime", lambda: _direct(name + "sk", variant, [str(fake_runtime / "python.exe"), "-I", "-B", "-c", SOCKET_PROBE], root, fake_runtime))
         )
-        if name[:2] in ("a ", "b ", "c ", "d ", "f1", "f5", "f4"):
+        if variant.get("loader"):
+            steps.extend(_loader_steps(name, variant, root, fake_runtime))
+        if name[:2] in ("b ", "c ", "d ", "f5", "g "):
             steps.append(
                 ("registry read", lambda: _direct(name + "rg", variant, [str(fake_runtime / "python.exe"), "-I", "-B", "-c", REGISTRY_PROBE, json.dumps(REGISTRY_KEYS)], root, fake_runtime))
             )
