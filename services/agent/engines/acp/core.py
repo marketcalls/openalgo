@@ -566,7 +566,7 @@ class AcpStream:
         env: MutableMapping[str, str],
         cancelled: Callable[[], bool] = never,
     ) -> list[str]:
-        folder = procs.conversation_dir(self._request.conversation_id)
+        folder = procs.engine_conversation_dir(self._spec, self._request.conversation_id)
         self._cwd = str(folder)
         if self._launch.settles_sessions and self._occupied is None:
             sessions.occupy(folder)

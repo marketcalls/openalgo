@@ -983,7 +983,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
             session.close()
         if canaries is not None:
             canaries.remove()
-        _remove_workdir(workdir)
+        _remove_workdir(plan.spec, workdir)
 
 
 def _book(frames: Sequence[Mapping[str, Any]], run_id: str) -> None:
@@ -1125,10 +1125,10 @@ def report_name(spec: EngineSpec, bridge_name: str) -> str:
     return prefix.format(server=bridge_name) + REPORT_TOOL
 
 
-def _remove_workdir(conversation: str) -> None:
+def _remove_workdir(spec: EngineSpec, conversation: str) -> None:
     """Delete the Test's working folder, which ``run`` left as a conversation's."""
     try:
-        folder = procs.conversation_dir(conversation)
+        folder = procs.engine_conversation_dir(spec, conversation)
     except (OSError, procs.ScratchRootError):
         return
     _remove_tree(folder)

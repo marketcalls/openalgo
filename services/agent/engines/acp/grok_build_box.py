@@ -52,7 +52,7 @@ KIND = "grok_build"
 CAPABILITY = "openAlgoGrokBuildProgram"
 BRIDGE_URL_ENV = "OPENALGO_BRIDGE_URL"
 SITE_ENV = "OPENALGO_BOX_SITE"
-LEDGER = "grok_build-containers.txt"
+LEDGER = "grok_build-containers"
 RUNTIME = "runtime"
 ADAPTER_FILES = ("grok_build_agent.py", "grok_build_inside.py")
 #: The adapter and its bridge; anything more the job refuses to start.
@@ -122,38 +122,55 @@ def adapter_copy(programs: Path) -> Path:
 
 
 def _ledger(root: Path) -> dict[str, str]:
-    """Each container this engine made in ``root``, by name, with its working folder's name."""
+    """Each container this engine made in ``root``, by name, with its working
+    folder's name: one small file each, so launchers starting together never
+    write the same file."""
+    entries = {}
     try:
-        lines = (root / LEDGER).read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
+        files = list((root / LEDGER).iterdir())
+    except OSError:
         return {}
-    pairs = (line.split("\t") for line in lines)
-    return {pair[0]: pair[1] for pair in pairs if len(pair) == 2}
-
-
-def _write_ledger(root: Path, entries: dict[str, str]) -> None:
-    staged = root / f"{LEDGER}.{secrets.token_hex(4)}"
-    staged.write_text("".join(f"{name}\t{folder}\n" for name, folder in entries.items()), "utf-8")
-    os.replace(staged, root / LEDGER)
+    for path in files:
+        if path.name.endswith(".partial"):
+            continue
+        try:
+            entries[path.name] = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+    return {name: folder for name, folder in entries.items() if folder}
 
 
 def _remember(root: Path, name: str, folder: str) -> None:
-    entries = _ledger(root)
-    if entries.get(name) != folder:
-        _write_ledger(root, {**entries, name: folder})
+    """Note a container; a failure only leaves it for the next uninstall to miss."""
+    entry = root / LEDGER / name
+    try:
+        if entry.is_file() and entry.read_text(encoding="utf-8").strip() == folder:
+            return
+        entry.parent.mkdir(exist_ok=True)
+        staged = entry.with_name(f"{name}.{secrets.token_hex(4)}.partial")
+        staged.write_text(folder, encoding="utf-8")
+        os.replace(staged, entry)
+    except OSError:
+        return
+
+
+def _drop(root: Path, name: str) -> None:
+    try:
+        (root / LEDGER / name).unlink(missing_ok=True)
+    except OSError:
+        return
 
 
 def sweep(root: Path) -> None:
     """Delete the containers whose working folder is gone."""
-    entries = _ledger(root)
-    kept = {name: folder for name, folder in entries.items() if (root / folder).is_dir()}
-    for name in entries.keys() - kept.keys():
+    for name, folder in _ledger(root).items():
+        if (root / folder).is_dir():
+            continue
         try:
             win_box.delete_container(name)
         except OSError:
-            kept[name] = entries[name]
-    if kept != entries:
-        _write_ledger(root, kept)
+            continue
+        _drop(root, name)
 
 
 def forget(root: Path, kind_folder: Path) -> list[str]:
@@ -169,6 +186,8 @@ def forget(root: Path, kind_folder: Path) -> list[str]:
             win_box.delete_container(name)
         except OSError:
             left.append(name)
+            continue
+        _drop(root, name)
     capability = win_box.capability_sid(CAPABILITY)
     for path in kind_folder.glob("*"):
         if path.is_dir() and _granted(path, capability):
@@ -176,10 +195,8 @@ def forget(root: Path, kind_folder: Path) -> list[str]:
     for path in kind_folder.glob("*/" + RUNTIME):
         if _granted(path, capability):
             win_box.revoke(path, capability)
-    if left:
-        _write_ledger(root, {name: _ledger(root)[name] for name in left})
-    else:
-        (root / LEDGER).unlink(missing_ok=True)
+    if not left:
+        shutil.rmtree(root / LEDGER, ignore_errors=True)
     return left
 
 
@@ -329,8 +346,6 @@ def run(sdk: Path, runtime: Path | None) -> int:
     name = win_box.container_name(KIND, cwd)
     try:
         container = win_box.create_container(name, "OpenAlgo Grok Build SDK")
-        _remember(root, name, cwd.name)
-        sweep(root)
         capability = win_box.capability_sid(CAPABILITY)
         adapter = adapter_copy(sdk.parent)
         for folder in (sdk, runtime, adapter):
@@ -341,6 +356,8 @@ def run(sdk: Path, runtime: Path | None) -> int:
             _let_in(folder, container, win_box.MODIFY)
     except OSError as exc:
         raise Refused("container") from exc
+    _remember(root, name, cwd.name)
+    sweep(root)
     canary, checks = _canaries(root, cwd)
     pipe = rf"\\.\pipe\openalgo-{secrets.token_hex(16)}"
     stack = ExitStack()

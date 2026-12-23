@@ -2216,3 +2216,39 @@ def test_the_boundary_checks_name_openalgo_s_secrets_and_the_user_s_folders(monk
     assert checks["database"]["path"] == str(grok_build.PROJECT_ROOT / "db" / "openalgo.db")
     assert Path(checks["vault"]["path"]).is_absolute()
     assert str(Path.home()) in paths and str(tmp_path / "OneDrive") in paths
+
+
+def test_two_installs_never_share_a_chats_folder_container_or_home(monkeypatch, tmp_path):
+    """Two installs under one account count their chats alike; each gets its
+    own working folder, and so its own container and home, while other engines
+    keep the folder they always had."""
+    from services.agent.engines import instance, win_box
+    from services.agent.engines.acp import grok_build_box
+
+    monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
+    folders = []
+    for install in ("aaaaaaaaaaaa", "bbbbbbbbbbbb"):
+        monkeypatch.setattr(instance, "instance_id", lambda install=install: install)
+        folders.append(procs.engine_conversation_dir(grok_build.SPEC, 5))
+    first, second = folders
+
+    assert first != second
+    assert first.parent == second.parent
+    assert win_box.container_name(KIND, first) != win_box.container_name(KIND, second)
+    assert f"h-{first.name}" != f"h-{second.name}"
+    assert procs.engine_conversation_dir(get_spec("codex"), 5) == procs.conversation_dir(5)
+    assert grok_build_box.LEDGER not in {first.name, second.name}
+
+
+def test_launchers_starting_together_keep_every_container_in_the_ledger(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from services.agent.engines.acp import grok_build_box
+
+    names = [f"OpenAlgo.grok-build.{n:032x}" for n in range(40)]
+    with ThreadPoolExecutor(8) as pool:
+        list(
+            pool.map(lambda name: grok_build_box._remember(tmp_path, name, f"c-{name[-6:]}"), names)
+        )
+
+    assert grok_build_box._ledger(tmp_path) == {name: f"c-{name[-6:]}" for name in names}

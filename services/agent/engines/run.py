@@ -1032,7 +1032,7 @@ class EngineRun:
 
     def _drive(self) -> None:
         try:
-            cwd = procs.conversation_dir(self.request.conversation_id)
+            cwd = procs.engine_conversation_dir(self.spec, self.request.conversation_id)
             folder = procs.run_dir(self.run_id)
             self._run_folder = folder
             procs.remove_left_behind(folder.parent, older_than_s=LEFT_BEHIND_AFTER_S)
