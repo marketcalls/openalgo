@@ -99,11 +99,7 @@ class ExitAnswer:
 
         A split order is shown as placed there, whatever became of its parts.
         """
-        is_refusal = (self.response.get("mode"), self.response.get("status")) == (
-            "analyze",
-            "error",
-        )
-        return bool(self.orders) and self.all_refused and is_refusal
+        return self.response.get("mode") == "analyze" and self.response.get("status") == "error"
 
     @property
     def all_refused(self) -> bool:

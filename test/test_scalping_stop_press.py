@@ -189,6 +189,78 @@ def test_an_order_answered_after_the_stop_went_is_told_when_it_is_open(
     assert not desk.stop_is_on()
 
 
+def test_what_is_open_is_told_once(desk, presses) -> None:
+    """The answer to an order that was under way brings a second look."""
+    exchange = desk.open(FREEZE, [])
+    exchange.position_lag = 1.0
+    exchange.entry_takes = 8.0
+    desk.clock.at(0.5, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(0.9, lambda: exchange.add(FREEZE))
+    desk.clock.at(1, lambda: presses.close_row(FREEZE))
+    desk.clock.run(20)
+    (told,) = told_of(desk, LEG)
+    assert f"still shows {FREEZE + MOST_LOTS} open" in told
+
+
+def test_what_was_bought_between_two_tries_is_told_at_once(desk, presses) -> None:
+    exchange = desk.open(FREEZE * 2, ["fill", "refused"])
+    exchange.position_lag = 60.0
+    desk.clock.at(1, lambda: presses.buy(MOST_LOTS))
+    fall_on(desk, 5)
+    assert exchange.may_close() == FREEZE * 2
+    assert f"{MOST_LOTS} more is open now, and it has no stop." in told_of(desk, LEG)[-1]
+
+
+def test_a_look_at_the_position_does_not_wait_for_the_broker_for_long(desk, presses) -> None:
+    exchange = desk.open(FREEZE, [])
+
+    def close() -> None:
+        presses.close_row()
+        exchange.reads_hang_until = desk.clock.now + 200
+
+    desk.clock.at(0, close)
+    desk.clock.run(10)
+    assert "The position could not be read after that." in desk.errors[-1]
+
+
+def test_a_position_that_has_a_stop_again_is_not_called_open_without_one(desk, presses) -> None:
+    exchange = desk.open(FREEZE, [])
+    exchange.position_lag = 60.0
+    desk.clock.at(0, presses.close_row)
+    desk.clock.at(1, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(2, desk.set_stop)
+    desk.clock.run(20)
+    assert desk.stop_is_on()
+    assert not any("no stop" in message for message in desk.errors)
+
+
+def test_what_is_open_is_told_when_the_last_close_is_over(desk, presses) -> None:
+    exchange = desk.open(FREEZE, ["fill", "fill@9"])
+    exchange.position_lag = 2.5
+    desk.clock.at(1, lambda: exchange.add(FREEZE))
+    desk.clock.at(1.5, lambda: presses.close_row(FREEZE))
+    desk.clock.at(2, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(2.5, lambda: presses.close_row(FREEZE + MOST_LOTS))
+    desk.clock.run(20)
+    assert sizes(exchange) == [FREEZE, MOST_LOTS]
+    (told,) = told_of(desk, LEG)
+    assert f"still shows {FREEZE} open" in told
+
+
+def test_a_stop_that_a_late_book_removes_is_told(desk, presses) -> None:
+    exchange = desk.open(FREEZE, [])
+    exchange.position_lag = 8.0
+    desk.clock.at(0, presses.close_row)
+    desk.clock.run(20)
+    desk.clock.at(0, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(1, desk.set_stop)
+    desk.clock.at(2, desk.tick)
+    desk.clock.run(5)
+    assert exchange.may_close() == FREEZE
+    assert not desk.stop_is_on()
+    assert f"You have opened {MOST_LOTS} here" in told_of(desk, LEG)[-1]
+
+
 @pytest.mark.parametrize("closed_by", [ROW, "tick"])
 @pytest.mark.parametrize("entry_takes", [0.0, 0.5])
 @pytest.mark.parametrize("lag", [0.0, 8.0])
@@ -231,16 +303,42 @@ def test_a_stop_after_one_removed_during_a_close_covers_the_whole_position(
 
 
 @pytest.mark.parametrize("press", [ROW, ALL])
-@pytest.mark.parametrize("sent", [["refused"], ["fill", "refused"], ["refused@4"]])
+def test_a_close_after_a_stop_removed_during_a_close_is_for_the_new_position(
+    desk, presses, press
+) -> None:
+    exchange = desk.open(FREEZE * 2, ["fill", "refused", "fill@5"])
+    desk.tick()
+    once_answered(desk, 2, presses.close_row)
+    desk.clock.at(3, presses.remove)
+    desk.clock.run(10)
+    exchange.new_position(FREEZE * 2)
+    desk.clock.at(0, getattr(presses, press))
+    desk.clock.run(5)
+    assert exchange.may_close() == FREEZE * 2
+
+
+@pytest.mark.parametrize("press", [ROW, ALL])
+@pytest.mark.parametrize(
+    ("sent", "is_here"),
+    [
+        (["refused"], True),
+        (["refused"], False),
+        (["fill", "refused"], True),
+        (["refused@4"], True),
+        (["refused@4"], False),
+    ],
+)
 def test_a_close_sends_what_was_added_to_a_stop_that_was_refused(
-    desk, presses, press, sent
+    desk, presses, press, sent, is_here
 ) -> None:
     """What is shown beyond what the stop set out to close was never sent."""
     exchange = desk.open(FREEZE * len(sent), list(sent))
     desk.tick()
-    desk.clock.at(2, lambda: presses.buy(MOST_LOTS))
+    add = presses.buy if is_here else exchange.add
+    desk.clock.at(2, lambda: add(MOST_LOTS))
     desk.clock.at(2.5, getattr(presses, press))
-    desk.clock.run(5)
+    desk.clock.run(3.5)
+    assert exchange.may_close() >= MOST_LOTS
     fall_on(desk, 20)
     assert exchange.may_close() == exchange.opened
     assert not desk.stop_is_on()
