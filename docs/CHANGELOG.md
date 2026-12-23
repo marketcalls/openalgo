@@ -31,6 +31,21 @@ your own data or on figures from a web page it opened.
   where they came from, so the line is no longer lost when a long report is
   cut, and names the cards and numbers that only the view in OpenAlgo shows.
 
+### Nubra quotes and depth on Market Data V2
+
+Nubra stops its first market data service on 31 December 2026. Quotes, depth
+and the prices behind the option tools now come from its replacement. Charts,
+history and live streaming still use the first service and move separately.
+
+- An index shows its open, high and low after the close, and a future its open
+  interest. Both read 0 before.
+- An index's depth answers its price, with an empty order book.
+- A symbol Nubra does not know is answered with an error that says what to do,
+  where it was answered with a price of 0 before.
+- Open interest can be up to 30 seconds old.
+- **After upgrading:** download the master contract, or log in to Nubra again.
+  Until then 35 less common indices have no quote.
+
 ### Slack and Discord chat apps
 
 Talk to your bots from a Slack or Discord direct message, as on Telegram and

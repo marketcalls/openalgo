@@ -350,6 +350,17 @@
    "crosses_processes": false
   },
   {
+   "id": "broker/nubra/api/market_data_v2.py:_open_interest",
+   "role": "cache",
+   "owner": "nubra quotes",
+   "holds": "market-data",
+   "ttl_s": 30,
+   "maxsize": 20000,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
    "id": "broker/nubra/streaming/nubra_adapter.py:NubraWebSocketAdapter.ohlcv_cache",
    "role": "cache",
    "owner": "nubra streaming",
