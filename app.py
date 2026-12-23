@@ -1037,6 +1037,11 @@ def setup_environment(app):
             try:
                 from database.agent_db import any_paper_bot
                 from database.settings_db import get_analyze_mode
+                from sandbox.contract_size import keep_contract_sizes
+
+                # With analyzer mode off as well: after the next contract download
+                # the broker may no longer list what the sandbox still holds.
+                keep_contract_sizes()
 
                 if get_analyze_mode() or any_paper_bot():
                     from sandbox.execution_thread import start_execution_engine

@@ -41,6 +41,7 @@ export interface DockPosition {
   pnlpercent?: number
   lot_size?: number
   today_realized_pnl?: number
+  message?: string
 }
 
 export interface DockTrade {
@@ -113,6 +114,7 @@ export function parsePosition(raw: Position): DockPosition {
   if (raw.today_realized_pnl !== undefined && raw.today_realized_pnl !== null) {
     position.today_realized_pnl = num(raw.today_realized_pnl)
   }
+  if (raw.message) position.message = text(raw.message)
   return position
 }
 

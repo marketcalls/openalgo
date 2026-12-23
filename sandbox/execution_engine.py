@@ -33,8 +33,8 @@ from database.sandbox_db import (
     db_session,
 )
 from database.sandbox_types import as_number
-from database.token_db import get_symbol_info
 from sandbox.charges import CHARGE_COLUMNS, NO_CHARGES
+from sandbox.contract_size import SIZE_UNKNOWN_MESSAGE, contract_size, listed_size
 from sandbox.fund_manager import (
     FUNDS_BUSY_MESSAGE,
     FundManager,
@@ -51,6 +51,7 @@ from sandbox.resting_orders import (
 )
 from sandbox.stop_triggers import forget_touch, record_touch
 from services.quotes_service import get_multiquotes, get_quotes
+from utils.constants import CRYPTO_EXCHANGES
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -967,7 +968,7 @@ class ExecutionEngine:
                 position.average_price,
                 closing,
                 execution_price,
-                contract_value=self._contract_value(order),
+                contract_value=self._size_to_close_at(position),
             )
 
         opened_margin = self._settle_fill_margin(order, old_quantity, released, realized_pnl)
@@ -1012,6 +1013,11 @@ class ExecutionEngine:
         elif opening > 0:
             position.average_price = execution_price
 
+        if order.exchange in CRYPTO_EXCHANGES:
+            starts_anew = opening > 0 and closing == abs(old_quantity)
+            if starts_anew or position.contract_value is None:
+                position.contract_value = listed_size(order.symbol, order.exchange)
+
         position.quantity = final_quantity
         position.margin_blocked = position_margin - released + opened_margin
         position.ltp = execution_price
@@ -1045,10 +1051,16 @@ class ExecutionEngine:
         return opened_margin
 
     @staticmethod
-    def _contract_value(order):
-        """The P&L multiplier of an order's instrument, 1 where it has none."""
-        info = get_symbol_info(order.symbol, order.exchange)
-        return float(info.contract_value) if info and info.contract_value else 1.0
+    def _size_to_close_at(position):
+        """The P&L multiplier of a position a fill closes.
+
+        Raises:
+            RuntimeError: It is not known, so the order is rejected and nothing is booked.
+        """
+        size = contract_size(position)
+        if size is None:
+            raise RuntimeError(SIZE_UNKNOWN_MESSAGE)
+        return size
 
     @staticmethod
     def _reconcile_after_fill(order):

@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from database.sandbox_db import db_session
-from database.token_db import get_symbol_info
+from sandbox.contract_size import contract_size
 from sandbox.fund_manager import FundManager
 from sandbox.position_manager import (
     claim_position_for_settlement,
@@ -17,7 +17,6 @@ from sandbox.position_manager import (
 )
 from sandbox.resting_orders import to_paisa
 from utils.logging import get_logger
-from utils.symbol_utils import normalize_contract_value
 
 logger = get_logger(__name__)
 
@@ -34,6 +33,7 @@ class HeldPosition(Protocol):
     pnl: Decimal | None
     accumulated_realized_pnl: Decimal | None
     margin_blocked: Decimal | None
+    contract_value: float | None
     updated_at: datetime
 
 
@@ -42,10 +42,14 @@ def settle_expired_position(position: HeldPosition) -> bool:
 
     Returns:
         True when it was closed. False when another settlement or a fill got
-        there first, or its margin could not be released: the position then
-        stays as it was and the next pass tries again.
+        there first, its margin could not be released, or its contract size is
+        not known: the position then stays as it was and the next pass tries again.
     """
     symbol, exchange, user_id = position.symbol, position.exchange, position.user_id
+    size = contract_size(position)
+    if size is None:
+        logger.debug(f"Expired {symbol} waits: the size of its contract is not known")
+        return False
     try:
         if not claim_position_for_settlement(position, position.quantity):
             db_session.rollback()
@@ -53,12 +57,7 @@ def settle_expired_position(position: HeldPosition) -> bool:
             return False
 
         price = get_expiry_settlement_price(position)
-        info = get_symbol_info(symbol, exchange)
-        close_pnl = to_paisa(
-            (price - position.average_price)
-            * position.quantity
-            * normalize_contract_value(info.contract_value if info else None)
-        )
+        close_pnl = to_paisa((price - position.average_price) * position.quantity * size)
         margin = position.margin_blocked or Decimal("0.00")
 
         released, reason = FundManager(user_id).stage_release_margin(

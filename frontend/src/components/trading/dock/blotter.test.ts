@@ -103,6 +103,13 @@ describe('parsing', () => {
     })
   })
 
+  it('keeps what the sandbox says about a position it cannot close', () => {
+    const raw = { symbol: 'BTCUSD', lot_size: null, message: 'not known' } as unknown as Position
+    expect(parsePosition(raw).message).toBe('not known')
+    expect(parsePosition(raw)).not.toHaveProperty('lot_size')
+    expect(parsePosition({ ...raw, message: '' })).not.toHaveProperty('message')
+  })
+
   it('normalises the status and fills a completed order', () => {
     const raw = {
       orderid: 'A1',

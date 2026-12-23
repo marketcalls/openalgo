@@ -218,10 +218,10 @@ def test_an_expired_contract_books_pnl_in_contract_value_units(monkeypatch, sett
     """A contract worth 0.001 of the underlying books a thousandth of the price move."""
     from types import SimpleNamespace
 
-    from sandbox import expiry_settlement
+    from sandbox import contract_size
 
     monkeypatch.setattr(
-        expiry_settlement,
+        contract_size,
         "get_symbol_info",
         lambda symbol, exchange: SimpleNamespace(contract_value=0.001),
     )

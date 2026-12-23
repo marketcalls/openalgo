@@ -26,7 +26,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.sandbox_db import SandboxPositions, SandboxTrades, db_session, get_config
 from database.sandbox_types import as_number
 from database.token_db import get_symbol_info
-from utils.symbol_utils import normalize_contract_value
+from sandbox.contract_size import SIZE_UNKNOWN_MESSAGE, contract_size
 from sandbox.fund_manager import FundManager
 from sandbox.holdings_manager import HoldingsManager
 from sandbox.position_locks import holds_position_lock, position_lock  # noqa: F401 (re-exported)
@@ -338,16 +338,6 @@ class PositionManager:
         self.user_id = user_id
         self.fund_manager = FundManager(user_id)
 
-    def _get_contract_value(self, symbol: str, exchange: str) -> Decimal:
-        """Look up the contract_value multiplier for a symbol (e.g. 0.01 for ETHUSD.P).
-        Returns 1.0 for normal equity instruments. Shares normalize_contract_value with the
-        sandbox margin path (fund_manager) so the P&L and margin ledgers cannot diverge."""
-        try:
-            sym_info = get_symbol_info(symbol, exchange)
-            return normalize_contract_value(sym_info.contract_value if sym_info else None)
-        except Exception:
-            return Decimal("1.0")
-
     def _check_and_close_expired_positions(self, positions):
         """
         Check for expired F&O contracts and auto-close them.
@@ -401,8 +391,7 @@ class PositionManager:
                 )
 
                 try:
-                    self._settle_expired_position(position)
-                    expired_count += 1
+                    expired_count += self._settle_expired_position(position)
                     # Add to valid_positions - it's now closed but still show it
                     valid_positions.append(position)
                 except Exception as e:
@@ -421,7 +410,7 @@ class PositionManager:
         """Settle one expired position; see settle_expired_position."""
         from sandbox.expiry_settlement import settle_expired_position
 
-        settle_expired_position(position)
+        return settle_expired_position(position)
 
     def get_open_positions(self, update_mtm=True):
         """
@@ -530,20 +519,10 @@ class PositionManager:
             total_today_realized_pnl = Decimal("0.00")  # Today's realized P&L
             total_pnl_today = Decimal("0.00")  # Today's total (realized + unrealized)
 
-            # Build contract_value lookup map for all positions using in-memory cache
-            waiting = set()
-            try:
-                _cv_map = {}
-                for p in positions:
-                    sym_info = get_symbol_info(p.symbol, p.exchange)
-                    if sym_info is None and p.quantity != 0:
-                        waiting.add(p.id)
-                    if sym_info and sym_info.contract_value:
-                        _cv_map[p.symbol] = float(sym_info.contract_value)
-            except Exception:
-                _cv_map = {}
-
             for position in positions:
+                size = contract_size(position)
+                is_open = position.quantity != 0
+                waiting = is_open and get_symbol_info(position.symbol, position.exchange) is None
                 unrealized_pnl = Decimal(str(position.pnl))  # Current unrealized P&L from MTM
                 today_realized = Decimal(str(position.today_realized_pnl or 0))
 
@@ -562,13 +541,11 @@ class PositionManager:
                 # Calculate P&L% based on total P&L (realized + unrealized) for the day
                 # For open positions: % based on total investment
                 # For closed positions (qty=0): 0% (like Zerodha - avg resets to 0, can't calculate)
-                pos_cv = _cv_map.get(position.symbol, 1.0)
-                pos_cv_dec = Decimal(str(pos_cv))
                 if position.quantity != 0:
                     investment = abs(
                         Decimal(str(position.average_price))
                         * Decimal(str(position.quantity))
-                        * pos_cv_dec
+                        * (size or 0)
                     )
                     if investment > 0:
                         calculated_pnl_percent = (position_total_pnl_today / investment) * Decimal(
@@ -599,9 +576,12 @@ class PositionManager:
                         "unrealized_pnl": float(unrealized_pnl),  # Unrealized only (for reference)
                         "today_realized_pnl": float(today_realized),
                         "total_pnl_today": float(position_total_pnl_today),
-                        "lot_size": pos_cv,  # contract_value multiplier (e.g. 0.01 for ETHUSD.P)
+                        # contract_value multiplier (e.g. 0.01 for ETHUSD.P), None when not known
+                        "lot_size": float(size) if size else None,
                         # Open, but not offered by the logged-in broker: no price until one is.
-                        "waiting": position.id in waiting,
+                        "waiting": waiting,
+                        # What keeps the position from being closed, else empty.
+                        "message": SIZE_UNKNOWN_MESSAGE if is_open and size is None else "",
                     }
                 )
 
@@ -725,10 +705,12 @@ class PositionManager:
                 if quote:
                     ltp = Decimal(str(quote.get("ltp", 0)))
                     if ltp > 0:
+                        cv = contract_size(position)
+                        if cv is None:
+                            continue
                         position.ltp = ltp
 
                         # Calculate current unrealized P&L for open position
-                        cv = self._get_contract_value(position.symbol, position.exchange)
                         current_unrealized_pnl = self._calculate_position_pnl(
                             position.quantity, position.average_price, ltp, contract_value=cv
                         )
@@ -768,11 +750,11 @@ class PositionManager:
 
             if quote:
                 ltp = Decimal(str(quote.get("ltp", 0)))
-                if ltp > 0:
+                cv = contract_size(position)
+                if ltp > 0 and cv is not None:
                     position.ltp = ltp
 
                     # Calculate current unrealized P&L for open position
-                    cv = self._get_contract_value(position.symbol, position.exchange)
                     current_unrealized_pnl = self._calculate_position_pnl(
                         position.quantity, position.average_price, ltp, contract_value=cv
                     )
