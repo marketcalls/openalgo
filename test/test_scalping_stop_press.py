@@ -14,6 +14,7 @@ import pytest
 from scalping_desk import (
     FREEZE,
     LEG,
+    LOT,
     SECOND_LEG,
     ThreadsInTheClock,
     fall_on,
@@ -40,6 +41,8 @@ pytest_plugins = ["scalping_desk"]
 
 ROW, ALL = "close_row", "close_all"
 KEY = f"NFO:{LEG['symbol']}:NRML"
+#: The most the terminal takes in one order.
+MOST_LOTS = scalping.MAX_LOTS * LOT
 JUST_CLOSED = "This position was just closed, so your Close sent nothing."
 
 
@@ -306,9 +309,17 @@ def test_an_order_without_a_clear_answer_is_repeated_only_by_who_has_heard_of_it
 def test_hearing_of_it_again_starts_the_time_again(desk, presses) -> None:
     exchange = desk.open(FREEZE, ["lost_before"])
     desk.clock.at(0, presses.close_row)
-    for number in range(1, 5):
-        desk.clock.at(3 + number * (HEARD_SEC - 0.5), presses.close_row)
-    desk.clock.run(20)
+
+    def keep_pressing() -> None:
+        for _ in range(4):
+            time.sleep(HEARD_SEC - 0.2)
+            presses.close_row()
+        assert sizes(exchange) == [FREEZE]
+        time.sleep(HEARD_SEC)
+        presses.close_row()
+
+    once(desk, lambda: bool(desk.alerts), keep_pressing)
+    desk.clock.run(30)
     assert sizes(exchange) == [FREEZE] * 2
 
 
@@ -385,14 +396,14 @@ def test_the_next_press_sends_what_goes_beyond_what_was_just_closed(desk, presse
 
 @pytest.mark.parametrize("lag", [0.0, 0.7, 60.0])
 @pytest.mark.parametrize("press", [ROW, ALL])
-@pytest.mark.parametrize("entry", [FREEZE, FREEZE * 2, FREEZE * 3])
+@pytest.mark.parametrize("entry", [MOST_LOTS, MOST_LOTS * 2, MOST_LOTS * 3])
 def test_who_enters_again_can_close_that_at_once(desk, presses, press, entry, lag) -> None:
     """The Scalping page has bought it, so what a late book shows is no more than that."""
     exchange = desk.open(FREEZE * 2, [])
     exchange.position_lag = lag
     desk.clock.at(0, presses.close_row)
-    for _ in range(entry // FREEZE):
-        desk.clock.at(0.5, lambda: presses.buy(FREEZE))
+    for _ in range(entry // MOST_LOTS):
+        desk.clock.at(0.5, lambda: presses.buy(MOST_LOTS))
     desk.clock.at(1.5, lambda: closes_again(presses, press))
     desk.clock.run(6)
     expected = FREEZE * 2 + (entry if lag < 1 else min(entry, FREEZE * 2))
@@ -415,11 +426,11 @@ def test_close_all_does_not_close_what_was_entered_after_the_press(desk, presses
         scalping_db.track_symbol(**leg, mode="live")
     desk.clock.at(0, presses.close_all)
     desk.clock.at(1, desk.tick)
-    desk.clock.at(6, lambda: presses.buy(FREEZE))
+    desk.clock.at(6, lambda: presses.buy(MOST_LOTS))
     desk.clock.run(30)
     assert second.may_close() == FREEZE
     assert first.may_close() == FREEZE
-    assert first.opened == FREEZE * 2
+    assert first.left() == MOST_LOTS
 
 
 # ---------------------------------------------------------------- Close all, one leg at a time
@@ -554,21 +565,25 @@ def test_a_stop_that_waited_for_a_close_sends_nothing_in_the_other_mode(
 @pytest.mark.parametrize("modes", [("live", "analyze"), ("analyze", "live")])
 @pytest.mark.parametrize("press", [ROW, ALL])
 @pytest.mark.parametrize("sent", [0, 1])
-def test_a_close_sends_nothing_in_the_other_mode(desk, presses, modes, press, sent) -> None:
+def test_a_close_sends_nothing_in_the_other_mode(
+    desk, presses, monkeypatch, modes, press, sent
+) -> None:
     desk.mode, other = modes
     scalping_db.track_symbol(**LEG, mode=desk.mode)
     exchange = desk.exchange
     exchange.opened = FREEZE * 2
     exchange.script = ["fill@2"]
 
-    def switch() -> None:
+    find_out = desk.monitor._left_to_close
+
+    def switched_meanwhile(*args: object) -> object:
         desk.mode = other
+        return find_out(*args)
 
     if sent:
-        desk.clock.at(1, switch)
+        desk.clock.at(1, lambda: setattr(desk, "mode", other))
     else:
-        exchange.reads_hang_until = desk.clock.now + 2
-        once(desk, lambda: bool(desk.monitor._closing), switch)
+        monkeypatch.setattr(desk.monitor, "_left_to_close", switched_meanwhile)
     desk.clock.at(0, getattr(presses, press))
     desk.clock.run(20)
     assert len(exchange.asked) == sent

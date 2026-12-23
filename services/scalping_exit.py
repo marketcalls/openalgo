@@ -241,6 +241,7 @@ class StopExit:
             gone=_without_unclear(self.gone, repeated) + there,
             refused=_first(refused, max(0, fresh - _total(there))),
             sending=(),
+            close_message="",
             repeated=self.repeated + repeated,
             failures=0 if _total(orders, Outcome.ACCEPTED) else self.failures,
         ).failed(now)
