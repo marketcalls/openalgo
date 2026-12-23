@@ -2742,7 +2742,7 @@ def test_a_framework_python_on_a_mac_may_run_its_app_program_and_nothing_else_be
 
     program = os.path.realpath(app / "Python")
     assert posix.framework_python() == [program]
-    assert f'(literal "{program}")' in line
+    assert f"(literal {mac_box._quoted(program)})" in line
     assert "Other" not in line
     assert "subpath" not in line
 
