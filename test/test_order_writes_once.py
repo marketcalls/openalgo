@@ -317,6 +317,14 @@ def test_the_trader_is_told_to_check_the_order_book(plugin_answer, name, answer,
     assert "<" not in body["message"]
 
 
+@pytest.mark.parametrize("name", ["paytm", "iiflcapital", "coindcx"])
+def test_a_408_in_the_brokers_words_is_no_refusal(plugin_answer, name):
+    said = httpx.Response(408, json={"status": "error", "message": "Request Timeout"})
+    _res, body, orderid = plugin_answer(name, "place", lambda: said)
+    assert orderid is None
+    assert _tells_to_check(body["message"])
+
+
 def test_an_order_that_iifl_took_without_naming_it_is_to_be_checked(plugin_answer):
     _res, body, orderid = plugin_answer(
         "iiflcapital", "place", UNCLEAR["a 200 without an order id"]

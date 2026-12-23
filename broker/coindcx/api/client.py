@@ -65,7 +65,7 @@ def _is_limited(response) -> bool:
 
 def _is_unclear(response, data) -> bool:
     """Whether an answer leaves open what became of an order write."""
-    return data is None or response.status_code >= 500
+    return data is None or response.status_code == 408 or response.status_code >= 500
 
 
 def _is_html(text: str) -> bool:
