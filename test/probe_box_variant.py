@@ -165,6 +165,8 @@ def main() -> int:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     apply(module.win_box, variant, module.win_access.this_account)
+    if variant.get("token"):
+        module._granted = lambda _path, _sid: False
     return int(module.main())
 
 
