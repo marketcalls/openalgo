@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import importlib
+import sys
+from collections import deque
 from collections.abc import Callable
 from types import ModuleType, SimpleNamespace
 
@@ -45,6 +49,26 @@ class _MasterContract:
         return 1
 
 
+def _keep_bookings_in_the_test(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Let a pacer book turns in a copy of its state, which ends with the test.
+
+    A test that skips the waits books turns ahead of the real clock. Under
+    gthread the pacer refuses a request whose turn is too far away.
+    """
+    for part in ("rate_limiter", "rate_limit"):
+        module = sys.modules.get(f"broker.{name}.api.{part}")
+        if module is None:
+            continue
+        limiters = [value for value in vars(module).values() if hasattr(value, "_reserved")]
+        for owner in (module, *limiters):
+            for key, value in list(vars(owner).items()):
+                is_state = key.startswith("_") and not key.startswith("__")
+                if is_state and isinstance(value, dict | deque | set | float):
+                    # A table of limiters holds locks, which cannot be copied.
+                    with contextlib.suppress(TypeError):
+                        monkeypatch.setattr(owner, key, copy.deepcopy(value))
+
+
 def load_plugin(monkeypatch: pytest.MonkeyPatch, name: str, part: str = "order_api") -> ModuleType:
     """One module of a plugin's ``api``, with its symbol and account lookups answered."""
     import database.auth_db as auth_db
@@ -54,6 +78,7 @@ def load_plugin(monkeypatch: pytest.MonkeyPatch, name: str, part: str = "order_a
     monkeypatch.setenv("BROKER_API_KEY", "ID:::KEY" if is_dhan else "USER01:::CLIENT01:::CODE01")
     monkeypatch.setenv("BROKER_API_SECRET", "SECRET01")
     module = importlib.import_module(f"broker.{name}.api.{part}")
+    _keep_bookings_in_the_test(monkeypatch, name)
     lookups = {
         "get_br_symbol": lambda *_args: "SBIN-EQ",
         "get_token": lambda *_args: TOKEN,

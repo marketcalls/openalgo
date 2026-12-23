@@ -386,25 +386,53 @@ def test_iifl_says_that_nothing_was_sent(plugin_answer, error, write):
     assert "nothing was sent" in body["message"]
 
 
-@pytest.mark.parametrize(("answer", "orders"), [("a timeout after sending", 1), ("a 502 page", 3)])
-def test_close_all_at_iifl_stops_when_an_order_is_not_answered(monkeypatch, answer, orders):
-    """The quantities were read before the first order. A trader may close the rest elsewhere."""
+def _page() -> httpx.Response:
+    return httpx.Response(502, text=PAGE)
+
+
+def _placed() -> httpx.Response:
+    return httpx.Response(
+        200, json={"status": "Ok", "result": [{"status": "Success", "brokerOrderId": "7"}]}
+    )
+
+
+def _no_answer() -> httpx.Response:
+    return _raise(httpx.ReadTimeout("no answer"))
+
+
+def _no_connection() -> httpx.Response:
+    return _raise(httpx.ConnectError("no connection"))
+
+
+@pytest.mark.parametrize(
+    ("answers", "failed", "is_unclear", "is_stopped"),
+    [
+        ([_no_answer], 1, True, True),
+        ([_page, _page, _page], 3, True, False),
+        ([_page, _no_connection], 2, True, True),
+        ([_placed, _no_connection], 1, False, True),
+    ],
+)
+def test_close_all_at_iifl_says_what_to_check(monkeypatch, answers, failed, is_unclear, is_stopped):
+    """It ends at an order without an answer: the quantities were read before the first one."""
     api = load_plugin(monkeypatch, "iiflcapital")
     held = [{"instrumentId": str(n), "exchange": "NSEEQ", "netQuantity": 5} for n in range(3)]
-    sent: list[str] = []
+    turns = iter(answers)
 
     def respond(request: httpx.Request) -> httpx.Response:
         if not _is_write(request):
             return httpx.Response(200, json={"status": "Ok", "result": held})
-        sent.append(request.url.path)
-        return UNCLEAR[answer]()
+        return next(turns)()
 
     use_network(monkeypatch, respond)
     body, status = api.close_all_positions("key", "token")
-    assert len(sent) == orders
+    message = body["message"]
+    assert next(turns, None) is None
     assert status == 207
-    assert body["message"].startswith(f"Closed positions attempted: {orders}, failed: {orders}.")
-    assert _tells_to_check(body["message"])
+    assert message.startswith(f"Closed positions attempted: {len(answers)}, failed: {failed}.")
+    assert _tells_to_check(message) == is_unclear
+    assert ("Check your open positions" in message) == is_stopped
+    assert "nothing was sent" not in message
 
 
 @pytest.mark.parametrize("name", ["paytm", "iiflcapital", "coindcx"])

@@ -150,7 +150,13 @@ shows the built-in bot's. The command levels are now this one setting.
   CoinDCX after a web page in place of an answer. This covers placing, changing
   and cancelling an order.
 - **You are told to check the order book.** The message says that the order may
-  have been placed, instead of "Request failed after retries" or "timed out".
+  have been placed, instead of "Request failed after retries", "timed out",
+  "internal error" or the text of a web page.
+- **An order that surely never left is still tried again at Paytm**, up to three
+  times in four seconds, when no connection could be made. After that the
+  message says that nothing was sent.
+- **Close all at IIFL Capital says what to check.** When an order gets no answer,
+  it stops there and tells you to look at the order book and your open positions.
 - **A cancel that Paytm refused shows Paytm's reason**, not an internal error.
 - Order books, positions and other reads are repeated as before. So is an order
   that IIFL Capital or CoinDCX refused because too many were sent at once.

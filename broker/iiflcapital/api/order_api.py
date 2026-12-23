@@ -518,7 +518,7 @@ def close_all_positions(current_api_key, auth):
 
     attempted = 0
     failures = 0
-    advice = ""
+    advice = []
 
     for row in rows:
         net_qty = int(float(row.get("netQuantity", 0) or 0))
@@ -543,22 +543,25 @@ def close_all_positions(current_api_key, auth):
         response, response_data, orderid = place_order_api(order_payload, auth)
         if response.status != 200 or not orderid:
             failures += 1
-            if response_data["message"] in (_UNCONFIRMED_WRITE_MESSAGE, _NOT_SENT_MESSAGE):
-                advice = f". {response_data['message']}"
+            is_unconfirmed = response_data.get("message") == _UNCONFIRMED_WRITE_MESSAGE
+            if is_unconfirmed and not advice:
+                advice.append(_UNCONFIRMED_WRITE_MESSAGE)
             if getattr(response, "is_unanswered", False):
                 # Each more would wait as long again, and go out with a quantity
                 # that was read before the trader could close it elsewhere.
-                advice += " OpenAlgo stopped there, so check your open positions."
+                advice.append(
+                    "OpenAlgo stopped there, because IIFL Capital did not answer. "
+                    "Check your open positions."
+                )
                 break
 
     if attempted == 0:
         return {"message": "No Open Positions Found"}, 200
 
     if failures:
-        return {
-            "status": "partial_success",
-            "message": f"Closed positions attempted: {attempted}, failed: {failures}{advice}",
-        }, 207
+        summary = f"Closed positions attempted: {attempted}, failed: {failures}"
+        message = " ".join([f"{summary}.", *advice]) if advice else summary
+        return {"status": "partial_success", "message": message}, 207
 
     return {"status": "success", "message": "All Open Positions Squared Off"}, 200
 
