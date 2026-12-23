@@ -135,6 +135,18 @@ const CHARTS: DataChart[] = [
     stacked: 'percent',
   },
   {
+    view: 'stacked_bars',
+    labels: ['Mon 14', 'Tue 15', 'Wed 16'],
+    series: [
+      { name: 'Billed per token', values: [0, 923, 1000] },
+      { name: 'On your plan', values: [557, 940, 0] },
+    ],
+    format: 'count',
+    type: 'area',
+    stacked: true,
+    curve: 'linear',
+  },
+  {
     view: 'small_multiples',
     labels: ['2026-12-01', '2026-12-02'],
     series: [

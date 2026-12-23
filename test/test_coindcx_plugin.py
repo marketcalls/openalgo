@@ -772,8 +772,14 @@ def test_funds_fail_when_the_spot_balances_cannot_be_read(monkeypatch):
 
 
 @pytest.fixture
-def limiter(monkeypatch):
-    """The limiter on a fake clock: sleeping advances time, nothing really waits."""
+def limiter(monkeypatch, module_sleep):
+    """The limiter and the client on a fake clock: sleeping advances time, nothing really waits.
+
+    Faked through each module's own `time` (`module_sleep`), never the shared
+    `time` module, or a thread an earlier test left polling sleeps on the fake
+    clock and lands in `slept`.
+    """
+    from broker.coindcx.api import client
     from broker.coindcx.api import rate_limiter as rl
 
     now = [1000.0]
@@ -783,12 +789,26 @@ def limiter(monkeypatch):
         slept.append(seconds)
         now[0] += seconds
 
+    module_sleep(rl, sleep)
+    module_sleep(client, sleep)
     monkeypatch.setattr(rl.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(rl.time, "sleep", sleep)
     rl.reset_for_tests()
     rl.now, rl.slept = now, slept
     yield rl
     rl.reset_for_tests()
+
+
+def test_the_fake_clock_is_the_limiters_alone(limiter):
+    """A sleep elsewhere in the process, such as a thread an earlier test left
+    polling, really waits on the real clock and is not counted as the limiter's."""
+    import threading
+    import time
+
+    elsewhere = threading.Thread(target=time.sleep, args=(0.01,))
+    elsewhere.start()
+    elsewhere.join()
+    assert limiter.slept == []
+    assert time.monotonic() != limiter.now[0]
 
 
 def test_public_calls_are_spaced_half_a_second(limiter):

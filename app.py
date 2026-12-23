@@ -51,10 +51,12 @@ from blueprints.admin import admin_bp  # Import the admin blueprint
 from blueprints.agent import CSRF_EXEMPT_VIEWS as AGENT_CSRF_EXEMPT_VIEWS
 from blueprints.agent import agent_bp  # Import the agent blueprint
 from blueprints.agent_backtests import agent_backtests_bp  # The agent's backtest files
+from blueprints.agent_chat_apps import agent_chat_apps_bp  # Slack and Discord as chat apps
 from blueprints.agent_commands import agent_commands_bp  # Bots run commands
 from blueprints.agent_apps import agent_apps_bp  # Connector views (MCP Apps) in the Agent chat
 from blueprints.agent_media import agent_media_bp  # Connector media in the Agent chat
 from blueprints.agent_transfer import agent_transfer_bp
+from blueprints.agent_usage import agent_usage_bp  # The agent's usage by week
 from blueprints.agent_views import agent_views_bp  # Data and values of Agent chat views
 from blueprints.alert_channels import alert_channels_bp  # Alert channels (/alerts page)
 from blueprints.alerts import alerts_bp  # Import the chart alert log blueprint
@@ -384,6 +386,8 @@ def create_app():
     app.register_blueprint(agent_transfer_bp)
     app.register_blueprint(agent_views_bp)  # Data and values of Agent chat views
     app.register_blueprint(agent_backtests_bp)  # The agent's backtest files
+    app.register_blueprint(agent_usage_bp)  # The agent's usage by week
+    app.register_blueprint(agent_chat_apps_bp)  # Slack and Discord as chat apps
     app.register_blueprint(broker_credentials_bp)  # Register Broker credentials blueprint
     app.register_blueprint(broker_config_bp)  # Broker Configuration and Select Broker
     app.register_blueprint(system_permissions_bp)  # Register System permissions blueprint
@@ -1023,6 +1027,21 @@ def setup_environment(app):
                 )
             except Exception:
                 logger.exception("Could not start the agent clock")
+
+            try:
+                from services.agent import chat_app_service
+                from utils.reloader import is_reloader_parent
+                from utils.shutdown import register_shutdown_hook
+
+                register_shutdown_hook(
+                    chat_app_service.stop_all,
+                    name="chat-apps",
+                    budget_s=chat_app_service.STOP_ALL_BUDGET_S,
+                )
+                if not is_reloader_parent(__name__ == "__main__"):
+                    chat_app_service.start_saved()
+            except Exception:
+                logger.exception("Could not connect Slack or Discord")
 
             try:
                 from services.agent.engines import procs as engine_procs

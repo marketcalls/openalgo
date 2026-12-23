@@ -101,15 +101,11 @@ def test_an_expired_session_is_not_hidden_by_the_prev_close_read(data, monkeypat
         data.get_quotes("NIFTY29DEC26FUT", "NFO")
 
 
-def test_an_index_never_reads_rest_for_its_prev_close(data, monkeypatch):
+def test_an_index_without_a_prev_close_gets_it_from_rest(data, monkeypatch):
     monkeypatch.setattr(data, "_get_quotes_via_websocket", lambda s, e: quote())
+    monkeypatch.setattr(data, "_get_quotes_via_rest", lambda s, e: quote(prev_close=25921.8))
 
-    def refuse(symbol, exchange):
-        raise AssertionError("an index has no REST quote")
-
-    monkeypatch.setattr(data, "_get_quotes_via_rest", refuse)
-
-    assert data.get_quotes("NIFTY", "NSE_INDEX")["prev_close"] == 0
+    assert data.get_quotes("NIFTY", "NSE_INDEX")["prev_close"] == 25921.8
 
 
 def test_an_index_request_also_holds_the_index_feed_for_its_prev_close(data, monkeypatch):

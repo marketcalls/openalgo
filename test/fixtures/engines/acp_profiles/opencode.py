@@ -24,8 +24,8 @@ offers, one per line, in order.
 Like opencode 1.19.4, ``models --refresh`` refetches it, after which
 ``models`` prints these; like opencode 2.5.1, which refuses that flag, an
 ``acp`` started without ``OPENCODE_DISABLE_MODELS_FETCH=1`` refetches it in the
-background. The test signals completion on the same marker as the 1.x
-refresh, so an ACP session opened afterwards sees the new catalog.
+background, done ``fetch_s`` seconds (default 0.3) after its first session was
+answered; a session it opens from then on offers these.
 
 Like opencode 1.19.4 and 2.5.1, a session also offers each model
 ``OPENCODE_CONFIG_CONTENT`` declares under a provider's ``models``.
@@ -250,10 +250,20 @@ def declared_models() -> list[str]:
 
 
 class _Refetching(acp_agent_server.Agent):
+    def __init__(self, shape: acp_agent_server.Shape, settings: dict) -> None:
+        super().__init__(shape, settings)
+        self.fetched_at: float | None = None
+
     def models(self) -> list[str]:
-        if os.path.exists(_refetched_marker()) and not self.settings.get("no_models"):
+        fetched = self.fetched_at is not None and time.monotonic() >= self.fetched_at
+        if fetched and not self.settings.get("no_models"):
             return [str(model) for model in self.settings["fetched_models"]]
         return super().models()
+
+    def open_session(self, request_id: object, method: str, params: dict) -> None:
+        super().open_session(request_id, method, params)
+        if method == "session/new" and self.fetched_at is None:
+            self.fetched_at = time.monotonic() + float(self.settings.get("fetch_s", 0.3))
 
 
 def _os_home() -> str:
@@ -334,7 +344,7 @@ def handle(argv: list[str], settings: dict) -> int | None:
             settings = {**settings, "turn": "shell-ran"}
         shape = SHAPE_2 if second(settings) else SHAPE
         refetches = os.environ.get("OPENCODE_DISABLE_MODELS_FETCH") != "1"
-        if second(settings) and "fetched_models" in settings and refetches:
+        if second(settings) and settings.get("fetched_models") and refetches:
             return acp_agent_server.serve(shape, settings, _Refetching(shape, settings))
         return acp_agent_server.serve(shape, settings)
     return None

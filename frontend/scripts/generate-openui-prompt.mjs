@@ -1,5 +1,5 @@
 /**
- * Write the view guide and the component names the backend reads.
+ * Write the view guide, and the component names and parameters the backend reads.
  *
  * Run from `frontend/`, after `python -m services.agent.views` has written the
  * view reads:

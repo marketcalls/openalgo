@@ -891,7 +891,7 @@ def test_a_safety_test_runs_while_the_hub_ticks(engines):
         from services.agent.safety import audit
 
         saved = []
-        agent_engines_db.record_confined = lambda kind, fingerprint: saved.append(kind) or True
+        agent_engines_db.record_confined = lambda kind, fingerprint, on: saved.append(kind) or True
         audit.append = lambda *args, **kwargs: None
         opened = []
         open_session = bridge_host.open_session

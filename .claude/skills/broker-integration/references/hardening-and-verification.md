@@ -190,7 +190,7 @@ Then run the **`fd-audit`** skill on the whole change.
 - [ ] `/websocket/test` page: LTP, Quote (real OHLC/volume — a wrong close
       like 0.02 means a binary-offset bug) and Depth including indices;
       reconnect after a forced drop
-- [ ] `/websocket/test/20`, `/30`, `/50` for every depth level your
+- [ ] `/websocket/test/20`, `/30`, `/50`, `/200` for every depth level your
       `get_supported_depth_levels()` claims: compare the `depth` field of the
       subscribe reply and the number of levels actually received against the
       claim. Nothing refuses an over-declared level; it shows as a reply whose

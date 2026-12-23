@@ -308,11 +308,58 @@ def test_the_broker_list_names_each_broker_once_env_first(stores, environment, m
     assert [(b["broker"], b["source"]) for b in listed] == [("zerodha", "env"), ("fyers", "saved")]
 
 
-def test_key_layouts_are_checked():
-    assert broker_keys.key_format_error("dhan", "only-one-part")
+def test_a_joined_key_is_checked_part_by_part():
     assert broker_keys.key_format_error("dhan", "client:::key") is None
-    assert broker_keys.key_format_error("fivepaisa", "a:::b") is not None
+    assert broker_keys.key_format_error("fivepaisa", "ukey:::uid:::code") is None
     assert broker_keys.key_format_error("zerodha", "anything") is None
+    assert (
+        broker_keys.key_format_error("dhan", "only-one-part")
+        == "Dhan needs the Client ID and API Key, each in its own box."
+    )
+    assert (
+        broker_keys.key_format_error("fivepaisa", "ukey::::::code")
+        == "Enter the User ID to save 5 Paisa."
+    )
+    # Shoonya, TradeSmart and Zebu read joined keys too, so theirs are checked as well.
+    for broker in ("flattrade", "shoonya", "tradesmart", "zebu"):
+        assert broker_keys.key_format_error(broker, "one-part") is not None
+
+
+def test_each_joined_key_is_asked_for_one_box_per_part():
+    """No trader types the ::: a broker reads between the values of one key."""
+    from utils.broker_setup_guide import GUIDES
+
+    parted = {
+        broker: [part["label"] for part in field["parts"]]
+        for broker, entry in GUIDES.items()
+        for field in entry["fields"]
+        if field.get("parts")
+    }
+    assert parted == {
+        "dhan": ["Client ID", "API Key"],
+        "fivepaisa": ["User Key", "User ID", "Client Code"],
+        "flattrade": ["Client ID", "API Key"],
+        "shoonya": ["User ID", "Client ID"],
+        "tradesmart": ["User ID", "App ID"],
+        "zebu": ["User ID", "Client ID"],
+    }
+    for entry in GUIDES.values():
+        for field in entry["fields"]:
+            parts = field.get("parts", ())
+            texts = [field["label"], field["hint"], *(p["label"] + p["hint"] for p in parts)]
+            assert not any(":::" in text for text in texts), entry["name"]
+            assert all(p["label"] and p["hint"] for p in parts)
+
+
+def test_each_broker_links_to_its_own_setup_guide():
+    from utils.broker_setup_guide import GUIDES, docs_url
+
+    assert docs_url("fivepaisa") == "https://docs.openalgo.in/connect-brokers/brokers/5paisa"
+    assert docs_url("kotak") == "https://docs.openalgo.in/connect-brokers/brokers/kotak-securities"
+    # The crypto brokers have no page on docs.openalgo.in yet.
+    assert {broker for broker in GUIDES if docs_url(broker) is None} == {"coindcx", "deltaexchange"}
+    pages = [docs_url(broker) for broker in GUIDES if docs_url(broker)]
+    assert len(set(pages)) == len(pages)
 
 
 # --------------------------------------------------------------------------
@@ -595,6 +642,30 @@ def test_every_broker_is_listed_before_any_broker_login(stores, environment):
     assert brokers["angel"]["redirect_url"] is None
 
 
+def test_the_list_gives_each_part_of_a_joined_key_and_the_brokers_guide(stores, environment):
+    _, brokers = _listed(_signed_in(_app()))
+
+    fivepaisa = brokers["fivepaisa"]
+    key = fivepaisa["fields"][0]
+    assert key["key"] == "api_key"
+    assert [p["label"] for p in key["parts"]] == ["User Key", "User ID", "Client Code"]
+    assert fivepaisa["docs_url"] == "https://docs.openalgo.in/connect-brokers/brokers/5paisa"
+    assert "parts" not in brokers["zerodha"]["fields"][0]
+
+
+def test_a_joined_key_with_an_empty_part_is_not_saved(stores, environment):
+    client = _signed_in(_app())
+
+    reply = _put(client, "fivepaisa", api_key="ukey::::::code", api_secret="enc-key")
+
+    assert reply.status_code == 400
+    assert reply.get_json()["message"] == "Enter the User ID to save 5 Paisa."
+    assert broker_keys.resolve("fivepaisa") is None
+    saved = _put(client, "fivepaisa", api_key="ukey:::uid:::code", api_secret="enc-key")
+    assert saved.status_code == 200
+    assert broker_keys.resolve("fivepaisa").api_key == "ukey:::uid:::code"
+
+
 def test_the_list_never_returns_a_secret(stores, environment):
     environment.write(ENV_ZERODHA)
     _save_fyers()
@@ -633,7 +704,12 @@ def test_the_list_names_the_logged_in_broker_and_why_it_cannot_switch(
     [
         ("fyers", {"api_key": "k\nREDIRECT_URL=x", "api_secret": "s"}, "line break", 400),
         ("fyers", {"api_key": "k" * 2000, "api_secret": "s"}, "longer than", 400),
-        ("dhan", {"api_key": "plain", "api_secret": "s"}, "client_id:::api_key", 400),
+        (
+            "dhan",
+            {"api_key": "plain", "api_secret": "s"},
+            "Dhan needs the Client ID and API Key, each in its own box.",
+            400,
+        ),
         (
             "fyers",
             {

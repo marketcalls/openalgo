@@ -79,6 +79,7 @@ def request_ask(call: CommandCall, *, tool: str = TOOL) -> approvals.Ask:
         args=card(call),
         summary=SUMMARY.format(folder=call.grant.folder),
         missing=(),
+        level=settings.LEVEL_LABELS.get(call.grant.level),
     )
 
 

@@ -632,6 +632,7 @@ class EventTranslator:
         resumed: bool = False,
         live: LiveFrames | None = None,
         steering: agent_steering.Steering | None = None,
+        approval_level: Callable[[], str] | None = None,
     ) -> None:
         """Build a translator for one run.
 
@@ -653,8 +654,11 @@ class EventTranslator:
                 them: each is reported as a ``steered`` frame where the run
                 took it in, and one still waiting when a run ends carries the
                 turn on into another run (:meth:`take_follow_on`).
+            approval_level: Reads the chat's approval level in words when the
+                run pauses, for the card.
         """
         self.conversation_id = conversation_id
+        self._approval_level = approval_level
         self._live = live
         self.user_message_id = user_message_id
         self.run_id: str = ""
@@ -1166,6 +1170,7 @@ class EventTranslator:
                 run_id=run_id,
                 session_id=self.session_id or str(getattr(event, "session_id", "") or ""),
                 requirements=requirements,
+                level=None if self._approval_level is None else self._approval_level(),
             )
         ]
 
@@ -1891,6 +1896,7 @@ def stream_run(
     user_message_id: int | str = "",
     live: LiveFrames | None = None,
     steering: agent_steering.Steering | None = None,
+    approval_level: Callable[[], str] | None = None,
     **run_kwargs: Any,
 ) -> Iterator[str]:
     """Stream one turn of a conversation as SSE text.
@@ -1913,6 +1919,7 @@ def stream_run(
         live: The turn's channel for frames a tool sends while it runs.
         steering: The turn's messages sent while it runs, which ``agent`` then
             takes in between its model rounds.
+        approval_level: Reads the chat's approval level in words for a card.
         **run_kwargs: Anything else `agent.run` accepts, such as `images`,
             `dependencies` or `session_state`.
 
@@ -1928,6 +1935,7 @@ def stream_run(
         user_message_id=user_message_id,
         steering=steering,
         live=live,
+        approval_level=approval_level,
     )
 
     def _start() -> Iterator[Any]:
@@ -1988,6 +1996,7 @@ def stream_continue(
     shown_cards: Sequence[tuple[str, Mapping[str, Any]]] = (),
     live: LiveFrames | None = None,
     steering: agent_steering.Steering | None = None,
+    approval_level: Callable[[], str] | None = None,
     **continue_kwargs: Any,
 ) -> Iterator[str]:
     """Resume a paused run once the operator has approved or rejected its tools.
@@ -2023,6 +2032,7 @@ def stream_continue(
             shown it; the resumed run runs under them.
         live: The turn's channel for frames a tool sends while it runs.
         steering: As for :func:`stream_run`.
+        approval_level: As for :func:`stream_run`.
         **continue_kwargs: Anything else `agent.continue_run` accepts.
 
     Yields:
@@ -2036,6 +2046,7 @@ def stream_continue(
         resumed=True,
         steering=steering,
         live=live,
+        approval_level=approval_level,
     )
 
     # The run has been decided, whichever way and by whichever surface, so it
