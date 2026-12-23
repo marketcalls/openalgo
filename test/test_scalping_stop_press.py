@@ -293,6 +293,18 @@ def test_a_stop_of_a_position_closed_with_the_keys_goes_without_an_alarm(desk, s
     assert told_of(desk, LEG) == []
 
 
+def test_what_a_close_has_closed_is_not_called_open_later(desk, presses) -> None:
+    exchange = desk.open(FREEZE, [])
+    desk.clock.at(1, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(2, presses.close_row)
+    desk.clock.at(8, desk.save_stop)
+    desk.clock.at(9, desk.tick)
+    desk.clock.run(20)
+    assert exchange.may_close() == FREEZE + MOST_LOTS
+    assert not desk.stop_is_on()
+    assert told_of(desk, LEG) == []
+
+
 @pytest.mark.parametrize("side", [1, -1])
 def test_what_was_opened_after_a_close_with_the_keys_is_told_in_full(desk, side) -> None:
     """The book shows the end of the old position, and the new one not yet."""
