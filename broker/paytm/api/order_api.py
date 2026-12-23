@@ -34,6 +34,8 @@ _NOT_SENT_MESSAGE = "Paytm could not be reached, so nothing was sent. Try again.
 _TOO_MANY_MESSAGE = (
     "Paytm refused this request because too many were sent. Wait a few seconds and try again."
 )
+#: Three tries to connect must not send a market order more than half a minute late.
+_WRITE_TIMEOUT = httpx.Timeout(30.0, connect=5.0, pool=5.0)
 
 
 def _write_answer(response):
@@ -81,7 +83,10 @@ def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, re
                 response = client.get(f"{base_url}{endpoint}", headers=headers, timeout=30.0)
             else:
                 response = client.post(
-                    f"{base_url}{endpoint}", headers=headers, content=payload, timeout=30.0
+                    f"{base_url}{endpoint}",
+                    headers=headers,
+                    content=payload,
+                    timeout=_WRITE_TIMEOUT,
                 )
             if is_write:
                 return _write_answer(response)
@@ -520,6 +525,7 @@ def close_all_positions(current_api_key, auth):
 
     successful_closes = 0
     failed_closes = 0
+    advice = ""
 
     if positions_response["status"] == "success":
         total_positions = len(positions_response["data"])
@@ -612,6 +618,8 @@ def close_all_positions(current_api_key, auth):
                     f"Failed to close position for {pos_security_id} ({pos_display_name}): {response.get('message', 'Unknown error')}"
                 )
                 failed_closes += 1
+                if response.get("message") == _UNCONFIRMED_WRITE_MESSAGE:
+                    advice = f". {_UNCONFIRMED_WRITE_MESSAGE}"
 
     # Report on success/failures
     if successful_closes > 0 and failed_closes == 0:
@@ -622,10 +630,16 @@ def close_all_positions(current_api_key, auth):
     elif successful_closes > 0 and failed_closes > 0:
         return {
             "status": "partial",
-            "message": f"Closed {successful_closes} positions, failed to close {failed_closes} positions",
-        }, 200
+            "message": (
+                f"Closed {successful_closes} positions, "
+                f"failed to close {failed_closes} positions{advice}"
+            ),
+        }, 207
     elif successful_closes == 0 and failed_closes > 0:
-        return {"status": "error", "message": f"Failed to close all {failed_closes} positions"}, 500
+        return {
+            "status": "error",
+            "message": f"Failed to close all {failed_closes} positions{advice}",
+        }, 500
     else:
         return {"status": "success", "message": "No positions to close"}, 200
 

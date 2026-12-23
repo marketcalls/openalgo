@@ -153,10 +153,13 @@ shows the built-in bot's. The command levels are now this one setting.
   have been placed, instead of "Request failed after retries", "timed out",
   "internal error" or the text of a web page.
 - **An order that surely never left is still tried again at Paytm**, up to three
-  times in four seconds, when no connection could be made. After that the
-  message says that nothing was sent.
+  times within about half a minute, when no connection could be made. After that
+  the message says that nothing was sent.
 - **Close all at IIFL Capital says what to check.** When an order gets no answer,
-  it stops there and tells you to look at the order book and your open positions.
+  it stops there, says how many positions it did not try, and tells you to look at
+  the order book and your open positions.
+- **Close all at Paytm no longer says that everything is closed** when one of the
+  orders failed. It says how many were closed and how many were not.
 - **A cancel that Paytm refused shows Paytm's reason**, not an internal error.
 - Order books, positions and other reads are repeated as before. So is an order
   that IIFL Capital or CoinDCX refused because too many were sent at once.

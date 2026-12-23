@@ -516,15 +516,13 @@ def close_all_positions(current_api_key, auth):
     if not rows:
         return {"message": "No Open Positions Found"}, 200
 
+    held = [row for row in rows if int(float(row.get("netQuantity", 0) or 0)) != 0]
     attempted = 0
     failures = 0
     advice = []
 
-    for row in rows:
-        net_qty = int(float(row.get("netQuantity", 0) or 0))
-        if net_qty == 0:
-            continue
-
+    for row in held:
+        net_qty = int(float(row["netQuantity"]))
         attempted += 1
 
         order_payload = {
@@ -549,10 +547,11 @@ def close_all_positions(current_api_key, auth):
             if getattr(response, "is_unanswered", False):
                 # Each more would wait as long again, and go out with a quantity
                 # that was read before the trader could close it elsewhere.
-                advice.append(
-                    "OpenAlgo stopped there, because IIFL Capital did not answer. "
-                    "Check your open positions."
-                )
+                left = len(held) - attempted
+                stopped = "OpenAlgo stopped there, because IIFL Capital did not answer"
+                if left:
+                    stopped += f", and did not try {left} more, so {left} may still be open"
+                advice.append(f"{stopped}. Check your open positions.")
                 break
 
     if attempted == 0:

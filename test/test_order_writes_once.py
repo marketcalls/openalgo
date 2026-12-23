@@ -370,6 +370,19 @@ def test_paytm_tries_again_while_there_is_no_connection(pauses, error, write):
     assert body["message"] == "Paytm could not be reached, so nothing was sent. Try again."
 
 
+def test_a_paytm_order_does_not_wait_long_for_a_connection(monkeypatch):
+    api = load_plugin(monkeypatch, "paytm")
+    waits: list[dict[str, float]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        waits.append(request.extensions["timeout"])
+        return httpx.Response(200, json={"status": "success"})
+
+    use_network(monkeypatch, respond)
+    api.get_api_response("/orders/v1/place/regular", "token", method="POST", payload="{}")
+    assert (waits[0]["connect"], waits[0]["pool"], waits[0]["read"]) == (5.0, 5.0, 30.0)
+
+
 def test_a_paytm_order_goes_out_once_the_connection_is_back(pauses):
     placed = httpx.Response(200, json={"status": "success", "data": [{"order_no": "7"}]})
     status, body, tries, _waited = pauses("place", httpx.ConnectError, placed)
@@ -439,7 +452,39 @@ def test_close_all_at_iifl_says_what_to_check(monkeypatch, answers, failed, is_u
     assert message.startswith(f"Closed positions attempted: {len(answers)}, failed: {failed}.")
     assert _tells_to_check(message) == is_unclear
     assert ("Check your open positions" in message) == is_stopped
+    left = len(held) - len(answers)
+    assert (f"did not try {left} more" in message) == (is_stopped and left > 0)
     assert "nothing was sent" not in message
+
+
+@pytest.mark.parametrize(
+    ("answers", "status", "said", "is_unclear"),
+    [
+        (["placed", "placed"], 200, "Successfully closed all 2", False),
+        (["placed", "no answer"], 207, "Closed 1 positions, failed to close 1", True),
+        (["placed", "refused"], 207, "Closed 1 positions, failed to close 1", False),
+        (["no answer", "no answer"], 500, "Failed to close all 2", True),
+    ],
+)
+def test_close_all_at_paytm_is_done_only_when_all_are_closed(
+    monkeypatch, answers, status, said, is_unclear
+):
+    """The close position service reads any 200 as every position closed."""
+    api = load_plugin(monkeypatch, "paytm")
+    held = [{"security_id": str(n), "exchange": "NSE", "net_qty": 5, "product": "I"} for n in "12"]
+    monkeypatch.setattr(api, "get_positions", lambda auth: {"status": "success", "data": held})
+    replies = {
+        "placed": lambda: httpx.Response(200, json={"status": "success", "data": [{}]}),
+        "refused": lambda: httpx.Response(400, json={"status": "error", "message": "No margin"}),
+        "no answer": _no_answer,
+    }
+    turns = iter(answers)
+    use_network(monkeypatch, lambda request: replies[next(turns)]())
+    body, code = api.close_all_positions("key", "token")
+    assert next(turns, None) is None
+    assert code == status
+    assert body["message"].startswith(said)
+    assert _tells_to_check(body["message"]) == is_unclear
 
 
 @pytest.mark.parametrize("name", ["paytm", "iiflcapital", "coindcx"])
