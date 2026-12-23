@@ -143,6 +143,27 @@ def key_of(symbol):
     return mod._slkey(symbol, "NFO", "NRML")
 
 
+def stop_at(level):
+    return {
+        "symbol": LIVE,
+        "exchange": "NFO",
+        "product": "NRML",
+        "side": "BUY",
+        "entry_price": 100.0,
+        "current_sl": level,
+        "is_active": True,
+    }
+
+
+def sold_one_of_two(desk, symbol, mode):
+    """An exit of 3600 that is tried again, with one of its two orders filled."""
+    answers = [OrderOutcome(1800, Outcome.ACCEPTED), OrderOutcome(1800, Outcome.REFUSED)]
+    unfinished = StopExit("SELL").settle(answers, time.monotonic())
+    desk.monitor._exits[key_of(symbol), mode] = unfinished
+    desk.monitor._last_exit_attempt[key_of(symbol)] = time.monotonic()
+    return unfinished
+
+
 def wait_for(is_met, seconds=5.0):
     end = time.monotonic() + seconds
     while not is_met():
@@ -678,6 +699,46 @@ def test_the_page_says_that_the_stops_could_not_be_read(desk, monkeypatch):
 
     assert answer.status_code == 500
     assert answer.get_json() == {"status": "error", "message": "Could not read the stop-losses"}
+
+
+def test_a_stop_that_cannot_be_compared_with_the_one_before_is_not_saved(desk, monkeypatch):
+    from blueprints import scalping
+
+    app = Flask(__name__)
+    app.register_blueprint(scalping.scalping_bp)
+    app.view_functions["scalping_bp.upsert_sl"] = scalping.upsert_sl.__wrapped__
+    desk.save(LIVE, "live")
+    sold_a_part = sold_one_of_two(desk, LIVE, "live")
+
+    def fail(mode=None):
+        raise OperationalError("select", {}, Exception("database is locked"))
+
+    with monkeypatch.context() as broken:
+        broken.setattr(scalping_db, "get_active_sl_states", fail)
+        answer = app.test_client().post("/scalping/api/sl", json=stop_at(85.0))
+
+    assert answer.status_code == 500
+    assert answer.get_json() == {"status": "error", "message": "Failed to save SL state"}
+    assert [row["current_sl"] for row in scalping_db.get_active_sl_states("live")] == [90.0]
+    assert desk.monitor._exits[key_of(LIVE), "live"] is sold_a_part
+
+
+def test_a_new_level_goes_with_its_exit_while_the_stop_of_the_other_mode_is_watched(
+    desk, monkeypatch
+):
+    desk.save(LIVE, "analyze", entry_price=120.0)
+    desk.save(LIVE, "live")
+    desk.switch(True)
+    desk.start()
+    monkeypatch.setattr(desk.monitor, "sync", lambda: None)
+    desk.switch(False)
+    desk.settle()
+    assert desk.stop_of(LIVE)["mode"] == "analyze"
+    sold_one_of_two(desk, LIVE, "live")
+
+    assert desk.monitor.save_stop({**stop_at(85.0), "mode": "live"})
+
+    assert desk.monitor._exits[key_of(LIVE), "live"].accepted == 1800
 
 
 # --- one connection for the whole app

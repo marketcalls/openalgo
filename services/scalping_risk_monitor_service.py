@@ -65,6 +65,8 @@ from enum import Enum, auto
 from functools import partial
 from typing import NamedTuple
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from events.scalping_events import StopExitEvent
 from services.scalping_exit import (
     ARM_AGAIN,
@@ -1964,7 +1966,11 @@ class ScalpingRiskMonitor:
         with self.exit_writes:
             since = time.monotonic()
             runs = self._under_way(leg, mode)
-            goes_on = bool(runs) or self._moves_a_stop_that_sold(leg, stop)
+            try:
+                goes_on = bool(runs) or self._moves_a_stop_that_sold(leg, stop)
+            except SQLAlchemyError:
+                logger.exception("A new stop was not saved: the one before could not be read")
+                return None
             with self._lock:
                 was_removed = exit_key in self._to_delete
                 self._to_delete.discard(exit_key)
@@ -2067,7 +2073,7 @@ class ScalpingRiskMonitor:
 
         with self._lock:
             watched = self._states.get(_slkey(*leg))
-        if watched is not None:
+        if watched is not None and watched.get("mode") == mode:
             return watched
         stored = get_active_sl_states(mode)
         return next((s for s in stored if (s["symbol"], s["exchange"], s["product"]) == leg), None)
