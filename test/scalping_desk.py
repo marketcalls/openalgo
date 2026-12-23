@@ -174,6 +174,34 @@ def load_plugin(monkeypatch: pytest.MonkeyPatch, name: str) -> Any:
     return module
 
 
+def load_whole_plugin(monkeypatch: pytest.MonkeyPatch, name: str) -> Any:
+    """:func:`load_plugin` with the plugin's own order payload, for which some read a price."""
+    mapping = importlib.import_module(f"broker.{name}.mapping.transform_data")
+    data = importlib.import_module(f"broker.{name}.api.data")
+    transform_data = getattr(mapping, "transform_data", None)
+    module = load_plugin(monkeypatch, name)
+    if hasattr(module, "transform_data"):
+        monkeypatch.setattr(module, "transform_data", transform_data)
+    contract = SimpleNamespace(
+        **{"symbol": "SBIN", "brsymbol": "SBIN-EQ", "name": "SBIN", "token": TOKEN},
+        **{"exchange": "NSE", "brexchange": "NSE", "instrumenttype": "EQ", "expiry": ""},
+        **{"tick_size": 0.05, "lotsize": 1, "strike": 0},
+    )
+    lookups = {
+        "get_br_symbol": lambda *_args: "SBIN-EQ",
+        "get_token": lambda *_args: TOKEN,
+        "get_symbol_info": lambda *_args: contract,
+        "get_brexchange": lambda *_args: "NSE",
+        "get_auth_token": lambda *_args: SPECS[name].auth,
+        "get_feed_token": lambda *_args: "feed",
+    }
+    for owner in (module, mapping, data):
+        for lookup, fake in lookups.items():
+            if hasattr(owner, lookup):
+                monkeypatch.setattr(owner, lookup, fake)
+    return module
+
+
 def use_network(
     monkeypatch: pytest.MonkeyPatch, answer: Callable[[httpx.Request], httpx.Response]
 ) -> None:

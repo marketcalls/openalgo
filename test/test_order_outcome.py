@@ -17,7 +17,7 @@ from typing import Any
 
 import httpx
 import pytest
-from scalping_desk import PLACED, load_plugin, use_network
+from scalping_desk import PLACED, load_plugin, load_whole_plugin, use_network
 
 import database.auth_db as auth_db
 import utils.httpx_client as httpx_client
@@ -149,7 +149,7 @@ UNCLEAR: dict[str, Callable[[str], httpx.Response]] = {
     "a 502 page": lambda _name: httpx.Response(502, text="<html>Bad Gateway</html>"),
     "a 503 page": lambda _name: httpx.Response(503, text="<html>Service Unavailable</html>"),
     "a 504": lambda _name: httpx.Response(504, content=b""),
-    "a 429 page": lambda _name: httpx.Response(429, text="<html>Slow down</html>"),
+    "a 429 for an order that may exist": lambda _name: httpx.Response(429, json=TRY_LATER),
     "a 403 page": lambda _name: httpx.Response(403, text="<html>Forbidden</html>"),
     "a 408": lambda _name: httpx.Response(408, json={"message": "Request timeout"}),
     "a timeout": lambda _name: _raise(httpx.ReadTimeout("timed out")),
@@ -168,8 +168,84 @@ def test_an_unclear_answer_is_unknown_and_sent_once(plugin, request, name, answe
     broker = plugin(name, lambda _request: UNCLEAR[answer](name))
 
     assert broker.place().outcome is Outcome.UNKNOWN
-    if not (answer == "a 429 page" and name in REPEATS_A_429):
+    if not (answer == "a 429 for an order that may exist" and name in REPEATS_A_429):
         assert len(broker.writes) == 1
+
+
+#: The ways brokers say that too much was asked of them. None of them took the order.
+RATE_LIMITS: dict[str, Callable[[], httpx.Response]] = {
+    "a page": lambda: httpx.Response(429, text="<html><h1>429 Too Many Requests</h1></html>"),
+    "plain text": lambda: httpx.Response(429, text="Please try again after some time"),
+    "nothing but the status": lambda: httpx.Response(429, content=b""),
+    "json": lambda: httpx.Response(429, json={"status": "error", "message": "Try again later"}),
+    "Angel's 403": lambda: httpx.Response(
+        403, text="Access denied because of exceeding access rate"
+    ),
+}
+
+
+@pytest.mark.parametrize("form", RATE_LIMITS)
+@pytest.mark.parametrize("name", BROKERS)
+def test_a_rate_limit_is_a_refusal_whatever_its_form(plugin, name, form):
+    order = plugin(name, lambda _request: RATE_LIMITS[form]()).place()
+
+    assert order.outcome is Outcome.REFUSED
+    assert order.reason and "<" not in order.reason
+
+
+#: These read a price with a POST before they place a market order.
+READS_A_PRICE_WITH_A_POST = {
+    "firstock",
+    "fivepaisa",
+    "flattrade",
+    "motilal",
+    "shoonya",
+    "tradesmart",
+    "zebu",
+}
+#: These place no market order without a price.
+NEEDS_A_PRICE = {"pocketful", "samco"}
+
+NO_PRICE: dict[str, Callable[[], httpx.Response]] = {
+    "a 502 page": lambda: httpx.Response(502, text="<html>Bad Gateway</html>"),
+    "a timeout": lambda: _raise(httpx.ReadTimeout("timed out")),
+    "an empty 200": lambda: httpx.Response(200, content=b""),
+    "an empty object": lambda: httpx.Response(200, json={}),
+}
+
+
+@pytest.mark.parametrize("failure", NO_PRICE)
+@pytest.mark.parametrize("is_refused", [True, False], ids=["order refused", "order unanswered"])
+@pytest.mark.parametrize("name", BROKERS)
+def test_a_price_that_cannot_be_read_says_nothing_about_the_order(
+    monkeypatch, name, is_refused, failure
+):
+    """Every request before the order fails. A plugin that starts to read a price fails here."""
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    before_the_order = 1 if name in READS_A_PRICE_WITH_A_POST else 0
+    writes: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return NO_PRICE[failure]()
+        writes.append(request.url.path)
+        if len(writes) <= before_the_order:
+            return NO_PRICE[failure]()
+        if is_refused:
+            return httpx.Response(400, json=SPECS[name].error)
+        return httpx.Response(502, text="<html>Bad Gateway</html>")
+
+    broker = Broker(name, load_whole_plugin(monkeypatch, name), answer)
+    use_network(monkeypatch, answer)
+    order = broker.place()
+
+    if name in NEEDS_A_PRICE:
+        assert order.outcome is Outcome.REFUSED
+        assert writes == []
+        return
+    assert order.outcome is (Outcome.REFUSED if is_refused else Outcome.UNKNOWN)
+    if is_refused:
+        assert len(writes) == before_the_order + 1
 
 
 @pytest.mark.parametrize("name", BROKERS)
@@ -310,6 +386,8 @@ REAL_REFUSALS = [
         },
     ),
     ("shoonya", 200, {"stat": "Not_Ok", "emsg": 'Error Occurred : 2 "invalid input"'}),
+    ("any", 400, {"status": "error", "message": "Invalid order type. Please try again."}),
+    ("any", 400, {"status": "error", "message": "Check the order quantity"}),
     ("iiflcapital", 200, {"status": "EC954", "message": "Invalid quantity for the lot size"}),
     ("iifl", 400, {"type": "error", "code": "e-orders-0005", "description": "Invalid quantity"}),
     ("aliceblue", 200, {"status": "Not_Ok", "message": "EC912"}),
@@ -394,6 +472,31 @@ REAL_UNCLEAR = [
             "message": "Gateway timed out",
         },
     ),
+    (
+        "angel",
+        200,
+        {"status": False, "message": "Error not specified", "errorcode": "AB2000", "data": None},
+    ),
+    (
+        "dhan",
+        400,
+        {"errorType": "Others", "errorCode": "DH-910", "errorMessage": "Unknown error"},
+    ),
+    *[
+        ("any", 400, {"status": "error", "message": message})
+        for message in (
+            "Unable to process your request. Please try again.",
+            "Order status not known, please check the order book",
+            "Please verify your orderbook before placing it again",
+            "Check order status",
+            "See the trade book",
+            "Your order is being processed",
+            "Connection reset by OMS",
+            "OMS is not reachable",
+            "Server error",
+            "Rate limit reached, check the order book",
+        )
+    ],
 ]
 
 
@@ -432,12 +535,8 @@ def test_an_order_held_back_after_an_unclear_one_is_unknown():
     assert judge([lost], busy=True)[0] is Outcome.UNKNOWN
 
 
-@pytest.mark.parametrize(
-    "target",
-    ["/PiConnectAPI/GetQuotes", "/instruments/quotes", "/rest/report/v3/getltpdata"],
-)
-def test_a_price_read_without_an_answer_says_nothing_about_the_order(target):
-    price = httpx_client.BrokerAnswer(True, target, None)
+def test_only_what_a_plugin_marks_is_a_price_read():
+    price = httpx_client.BrokerAnswer(True, "/orders", None, is_price_read=True)
     refused = _answers(400, {"status": "error", "message": "Insufficient funds"})
     lost = httpx_client.BrokerAnswer(True, "/orders", None)
     assert judge([price, *refused])[0] is Outcome.REFUSED
