@@ -381,6 +381,8 @@ class AsyncRun:
             "type": "mcp",
             "args": {"providerIdentifier": bridge, "toolName": tool, "args": arguments},
         }
+        if self.knobs.get("unnamed"):
+            del call["args"]["args"]
         await self._delta(_Update("tool-call-started", call_id=call_id, tool_call=call))
         if self.knobs.get("reach") is False:
             call["result"] = {"status": "error", "error": {"message": "rejected"}}

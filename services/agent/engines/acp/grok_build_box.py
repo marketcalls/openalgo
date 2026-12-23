@@ -41,6 +41,7 @@ import sys
 import threading
 import time
 import traceback
+from contextlib import ExitStack
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -342,6 +343,7 @@ def run(sdk: Path, runtime: Path | None) -> int:
         raise Refused("container") from exc
     canary, checks = _canaries(root, cwd)
     pipe = rf"\\.\pipe\openalgo-{secrets.token_hex(16)}"
+    stack = ExitStack()
     try:
         job = win_box.new_job(PROCESSES)
         threading.Thread(target=_serve_pipe, args=(pipe, container, job, port), daemon=True).start()
@@ -371,6 +373,11 @@ def run(sdk: Path, runtime: Path | None) -> int:
         handles = tuple(msvcrt.get_osfhandle(fd) for fd in (0, 1, 2))
         for handle in set(handles):
             os.set_handle_inheritable(handle, True)
+        null = os.open(os.devnull, os.O_RDWR)
+        stack.callback(os.close, null)
+        null_handle = msvcrt.get_osfhandle(null)
+        os.set_handle_inheritable(null_handle, True)
+        env[inside.NULL_HANDLE_ENV] = str(null_handle)
         started = win_box.start(
             [
                 str(runtime / "python.exe"),
@@ -384,14 +391,17 @@ def run(sdk: Path, runtime: Path | None) -> int:
             env=env,
             cwd=cwd,
             handles=(handles[0], handles[1], handles[2]),
+            extra=(null_handle,),
         )
     except OSError as exc:
+        stack.close()
         shutil.rmtree(canary, ignore_errors=True)
         raise Refused("start") from exc
     try:
         return win_box.wait(started)
     finally:
         win_box.close_handle(started.handle)
+        stack.close()
         shutil.rmtree(canary, ignore_errors=True)
 
 

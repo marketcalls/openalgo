@@ -528,16 +528,19 @@ if sys.platform == "win32":
         env: Mapping[str, str],
         cwd: Path,
         handles: tuple[int, int, int],
+        extra: tuple[int, ...] = (),
     ) -> Started:
         """Start ``argv`` in ``box``, with ``handles`` (stdin, stdout, stderr) as
-        its standard streams and no other handle of this process."""
+        its standard streams, ``extra`` inherited beside them, and no other
+        handle of this process."""
         app = _binary(box.container)
         held = [_binary(sid) for sid in (INTERNET_CLIENT, *box.capabilities)]
         caps = (_SidAndAttributes * len(held))(
             *(_SidAndAttributes(sid.value, _SE_GROUP_ENABLED) for sid in held)
         )
         security = _SecurityCapabilities(app.value, caps, len(held), 0)
-        inherited = (wintypes.HANDLE * len(set(handles)))(*sorted(set(handles)))
+        passed = sorted({*handles, *extra})
+        inherited = (wintypes.HANDLE * len(passed))(*passed)
         size = ctypes.c_size_t()
         _kernel32.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))
         attributes = ctypes.create_string_buffer(size.value)
@@ -739,6 +742,7 @@ else:
         env: Mapping[str, str],
         cwd: Path,
         handles: tuple[int, int, int],
+        extra: tuple[int, ...] = (),
     ) -> Started:
         raise _absent()
 

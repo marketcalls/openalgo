@@ -423,6 +423,27 @@ def _count(value: object) -> int:
     return value if type(value) is int and value > 0 else 0
 
 
+def unnamed_sentence(title: str, update: Mapping[str, Any]) -> str:
+    """Why a turn stopped at a call the stream did not name: the event's type and
+    the names of the fields the SDK sent, never their values."""
+    meta = update.get("_meta")
+    ours = meta.get("openalgo") if isinstance(meta, Mapping) else None
+    keys = ours.get("sdkKeys") if isinstance(ours, Mapping) else None
+    names = (
+        [str(key) for key in keys if isinstance(key, str) and key.isidentifier()]
+        if isinstance(keys, list)
+        else []
+    )
+    said = update.get("sessionUpdate")
+    event = said if isinstance(said, str) and said.replace("_", "").isalnum() else "an update"
+    fields = ", ".join(names[:10]) or "no fields"
+    return (
+        f"{title}'s stream does not name its tool calls: it sent {event} with {fields}, "
+        "but not the call's arguments. OpenAlgo cannot match such a call to what reaches "
+        "its tools, so it stopped the reply and ran none."
+    )
+
+
 def _incomplete() -> Done:
     return Done(reason=DoneReason.INCOMPLETE)
 
@@ -1423,6 +1444,8 @@ class AcpStream:
     def _bridge_call(self, call_id: str, call: _Call, update: Mapping[str, Any]) -> Step:
         if self._listed_only(call.name):
             return Step(violation=Violation("tool", (call.name,)))
+        if self._unnamed(call, update):
+            return self._refuse(unnamed_sentence(self._spec.title, update), ErrorKind.PROVIDER)
         if not self._announce(call, update):
             return Step(violation=Violation("file_reference", (call.name,)))
         frames: list[Frame] = []
@@ -1463,6 +1486,18 @@ class AcpStream:
         if ok and bridge is not None:
             frames.extend(for_call(bridge.take_frames(name, call.arguments), call_id))
         return Step(frames)
+
+    def _unnamed(self, call: _Call, update: Mapping[str, Any]) -> bool:
+        """True when an engine whose bridge runs only announced calls streams a
+        call of the bridge without its arguments: every such call would wait
+        for an announcement that never comes, and then be refused."""
+        return (
+            not call.announced
+            and self._bridge is not None
+            and call.cls is bridge_calls.CallClass.BRIDGE
+            and self._spec.confinement.calls_announced
+            and "rawInput" not in update
+        )
 
     def _announce(self, call: _Call, update: Mapping[str, Any]) -> bool:
         """Tell the bridge the stream announced ``call`` with its arguments, once,

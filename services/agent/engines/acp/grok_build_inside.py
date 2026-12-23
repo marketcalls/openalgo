@@ -28,6 +28,7 @@ does by default, so the adapter also:
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
@@ -43,6 +44,8 @@ from typing import Any
 BOX_ENV = "OPENALGO_BOX"
 PIPE_ENV = "OPENALGO_BOX_PIPE"
 CHECKS_ENV = "OPENALGO_BOX_CHECKS"
+#: The launcher's own handle to the null device, inherited by the container.
+NULL_HANDLE_ENV = "OPENALGO_BOX_NULL"
 BRIDGE_PORT_ENV = "OPENALGO_BOX_BRIDGE_PORT"
 CALLBACK_PORT_ENV = "OPENALGO_BOX_CALLBACK_PORT"
 #: The MCP request headers the relay carries; ``Host`` is the launcher's to set.
@@ -57,6 +60,55 @@ def boxed() -> bool:
 
 def in_container() -> bool:
     return bool(os.environ.get(PIPE_ENV))
+
+
+def null_device() -> int:
+    """A new descriptor on the null device. Inside an app container that Windows
+    does not let open ``nul`` (GitHub's windows-latest runner does not), it is a
+    copy of the handle the launcher opened outside and handed in, and every
+    child that Python starts with ``DEVNULL`` gets a copy of it too.
+
+    Raises:
+        OSError: no null device here, or this Python's ``subprocess`` is not
+            the one :func:`_hand_devnull` knows how to give one to.
+    """
+    try:
+        return os.open(os.devnull, os.O_RDWR)
+    except PermissionError:
+        handle = os.environ.get(NULL_HANDLE_ENV)
+        if sys.platform != "win32" or not in_container() or not handle:
+            raise
+    import msvcrt
+
+    kept = msvcrt.open_osfhandle(int(handle), os.O_RDWR)
+    _hand_devnull(kept)
+    return os.dup(kept)
+
+
+def devnull_patchable() -> bool:
+    """Whether this Python's ``subprocess`` opens the null device in
+    ``Popen._get_devnull`` alone, caching the descriptor in ``_devnull`` that
+    ``Popen.__init__`` closes, as CPython 3.4 to 3.14 do."""
+    popen = subprocess.Popen
+    get_handles = getattr(popen, "_get_handles", None)
+    return (
+        callable(getattr(popen, "_get_devnull", None))
+        and callable(get_handles)
+        and "_get_devnull" in get_handles.__code__.co_names
+        and "_devnull" in popen.__init__.__code__.co_consts
+    )
+
+
+def _hand_devnull(kept: int) -> None:
+    if not devnull_patchable():
+        raise OSError(errno.ENOSYS, "subprocess cannot be given a null device")
+
+    def _get_devnull(self: Any) -> int:
+        if not hasattr(self, "_devnull"):
+            self._devnull = os.dup(kept)
+        return int(self._devnull)
+
+    subprocess.Popen._get_devnull = _get_devnull  # type: ignore[attr-defined]
 
 
 #: The host cursor-sdk 1.6.1's bridge sends its requests to.

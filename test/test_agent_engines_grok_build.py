@@ -20,6 +20,7 @@ import logging
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -1304,6 +1305,21 @@ class TestTurns:
         assert end["result"] == announced.UNANNOUNCED_TEXT.format(name="get_quote")
         assert "planted file contents" not in caplog.text
 
+    def test_a_stream_that_does_not_name_its_calls_stops_the_turn_at_once(self, grok, monkeypatch):
+        frames, hooks, reached = self._bridge_turn(
+            grok, monkeypatch, args={"symbol": "NIFTY", "exchange": "NSE"}, unnamed=True
+        )
+
+        (error,) = [frame for frame in frames if frame["type"] == "error"]
+        assert error["message"] == (
+            "Grok Build SDK's stream does not name its tool calls: it sent tool_call with "
+            "providerIdentifier, toolName, but not the call's arguments. OpenAlgo cannot match "
+            "such a call to what reaches its tools, so it stopped the reply and ran none."
+        )
+        assert "NIFTY" not in error["message"]
+        assert hooks.breaches == []
+        assert [frame for frame in frames if frame["type"] == "tool_end"] == []
+
     def test_the_same_arguments_in_another_order_and_number_form_run(self, grok, monkeypatch):
         frames, hooks, reached = self._bridge_turn(
             grok,
@@ -1813,9 +1829,15 @@ for name, path in json.loads(sys.argv[1]).items():
             said[name] = "opened"
     except OSError as exc:
         said[name] = f"{type(exc).__name__} errno={exc.errno} winerror={getattr(exc, 'winerror', None)}"
-for name, extra in (("child", {}), ("child_devnull", {"stdout": subprocess.DEVNULL})):
+node = sys.argv[2]
+IGNORED = "const r = require('child_process').spawnSync(process.execPath, ['-e', ''], {stdio: 'ignore'}); console.log(JSON.stringify({status: r.status, error: r.error && r.error.code}))"
+runs = [("child", [sys.executable, "-c", "pass"], {}), ("child_devnull", [sys.executable, "-c", "pass"], {"stdout": subprocess.DEVNULL})]
+if node:
+    runs.append(("node_child_stdio_ignore", [node, "-e", IGNORED], {"capture_output": True}))
+for name, argv, extra in runs:
     try:
-        said[name] = f"exit {subprocess.run([sys.executable, '-c', 'pass'], timeout=30, **extra).returncode}"
+        done = subprocess.run(argv, timeout=30, **extra)
+        said[name] = f"exit {done.returncode}" + (f": {(done.stdout or b'') + (done.stderr or b'')!r}"[:300] if extra.get("capture_output") else "")
     except Exception as exc:
         said[name] = f"{type(exc).__name__}: {str(exc)[:200]}"
 print(json.dumps(said))
@@ -1858,10 +1880,18 @@ def _windows_diagnosis(grok: Grok, checks: list[dict[str, Any]]) -> dict[str, An
     with out_path.open("wb") as out:
         handle = msvcrt.get_osfhandle(out.fileno())
         os.set_handle_inheritable(handle, True)
-        job = win_box.new_job(3)
+        job = win_box.new_job(4)
         try:
             started = win_box.start(
-                [str(runtime / "python.exe"), "-I", "-B", "-c", CONTAINER_PROBE, json.dumps(paths)],
+                [
+                    str(runtime / "python.exe"),
+                    "-I",
+                    "-B",
+                    "-c",
+                    CONTAINER_PROBE,
+                    json.dumps(paths),
+                    shutil.which("node") or "",
+                ],
                 win_box.Box(container, (capability,), job),
                 env={"SystemRoot": os.environ["SystemRoot"], "TEMP": str(home / "tmp")},
                 cwd=cwd,
@@ -1925,6 +1955,41 @@ def test_without_landlock_abi_4_a_turn_is_refused_in_plain_words(grok):
 )
 def test_github_s_linux_runners_confine_rather_than_refuse():
     assert linux_box.landlock_abi() >= linux_box.MIN_ABI
+
+
+def test_every_supported_python_can_hand_a_null_device_to_its_children(monkeypatch):
+    """The container's Python gives ``DEVNULL`` the launcher's null device; this
+    pins that ``subprocess`` works as that needs on the Python running here (CI
+    runs 3.12, 3.13 and 3.14; the Windows runtime is 3.14)."""
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    assert inside.devnull_patchable()
+    kept = os.open(os.devnull, os.O_RDWR)
+    monkeypatch.setattr(subprocess.Popen, "_get_devnull", subprocess.Popen._get_devnull)
+    try:
+        inside._hand_devnull(kept)
+        done = subprocess.run(
+            [sys.executable, "-c", "print('x' * 200000)"],
+            stdout=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            timeout=60,
+            check=False,
+        )
+        os.fstat(kept)
+    finally:
+        os.close(kept)
+
+    assert done.returncode == 0
+
+
+def test_a_python_that_cannot_be_handed_a_null_device_is_refused_in_plain_words(monkeypatch):
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    monkeypatch.setattr(inside, "devnull_patchable", lambda: False)
+    with pytest.raises(OSError):
+        inside._hand_devnull(0)
+    sentence = grok_build.boundary_sentence("devnull")
+    assert "null device" in sentence and sentence.endswith("The other engines still work.")
 
 
 def test_a_name_lookup_that_fails_inside_the_linux_boundary_is_named(monkeypatch):

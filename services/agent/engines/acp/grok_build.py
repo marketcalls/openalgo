@@ -138,6 +138,11 @@ UNCONFINABLE = {
         "missing on this Mac."
     ),
     "platform": f"{TITLE} has no boundary on this system yet, so OpenAlgo does not run it here.",
+    "devnull": (
+        f"{TITLE} was not started: Windows does not let its app container open the null "
+        "device here, and the Python it runs on cannot be handed one. Install Grok Build SDK "
+        "again from the Engines page, which puts back the Python OpenAlgo pins for it."
+    ),
 }
 #: What a check inside the boundary could read or reach, as the trader is told.
 READABLE = {

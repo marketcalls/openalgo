@@ -128,29 +128,13 @@ def take_wire() -> None:
     source = os.fdopen(os.dup(0), "rb")
     sink = os.fdopen(os.dup(1), "wb")
     sys.stdout.flush()
-    try:
-        null = os.open(os.devnull, os.O_RDWR)
-    except PermissionError:
-        _without_null_device()
-    else:
-        try:
-            os.dup2(null, 0)
-            os.dup2(null, 1)
-        finally:
-            os.close(null)
     Wire.source, Wire.sink = source, sink
-
-
-def _without_null_device() -> None:
-    """GitHub's windows-latest runner refuses ``nul`` to an AppContainer: an
-    input already at its end on 0, and a copy of stderr on 1, instead."""
-    ended, writer = os.pipe()
-    os.close(writer)
+    null = inside.null_device()
     try:
-        os.dup2(ended, 0)
+        os.dup2(null, 0)
+        os.dup2(null, 1)
     finally:
-        os.close(ended)
-    os.dup2(2, 1)
+        os.close(null)
 
 
 def send(message: Mapping[str, Any]) -> None:
@@ -380,7 +364,7 @@ def tool_update(call_id: str, call: Mapping[str, Any], done: bool) -> dict[str, 
         tool = _text(args.get("toolName")) or "unknown"
         title = f"mcp__{server}__{tool}" if server else f"mcp__unknown__{tool}"
         acp_kind = "other"
-        raw_input: object = args.get("args", {})
+        raw_input: object = args.get("args")
     else:
         title = kind
         acp_kind = KINDS.get(kind, "other")
@@ -390,8 +374,11 @@ def tool_update(call_id: str, call: Mapping[str, Any], done: bool) -> dict[str, 
         "toolCallId": call_id,
         "title": title,
         "kind": acp_kind,
-        "rawInput": raw_input,
     }
+    if raw_input is None:
+        update["_meta"] = {"openalgo": {"sdkKeys": sorted(str(key)[:40] for key in args)[:10]}}
+    else:
+        update["rawInput"] = raw_input
     if not done:
         update["status"] = "in_progress"
         return update
@@ -828,7 +815,11 @@ def refuse_boundary(label: str) -> None:
 
 
 def main() -> int:
-    take_wire()
+    try:
+        take_wire()
+    except OSError:
+        refuse_boundary("devnull")
+        return 0
     if inside.boxed():
         breached = inside.breached_check(inside.checks_from_env())
         if breached is not None:
