@@ -393,7 +393,7 @@ allowed, planted, open_port, shut_port, sock, node = sys.argv[2:8]
 rules = box.Rules(connect={int(open_port), 53, 443})
 for path in ("/usr", "/lib", "/lib64", "/bin", sys.base_prefix, sys.prefix):
     rules.allow(path, box.READ)
-for path in ("/etc/ld.so.cache", "/etc/nsswitch.conf", "/etc/hosts", "/etc/resolv.conf", "/etc/gai.conf", "/etc/host.conf"):
+for path in ("/etc/ld.so.cache", "/etc/nsswitch.conf", "/etc/hosts", "/etc/resolv.conf", "/etc/gai.conf", "/etc/host.conf", "/etc/ssl"):
     rules.allow(path, box.READ)
 programs = [os.path.realpath(sys.executable), *([node] if node else [])]
 for program in list(programs):
@@ -683,7 +683,7 @@ def test_the_seccomp_filter_answers_each_socket_as_meant(name: str) -> None:
 
 
 LANDLOCK_ONLY = r"""
-import importlib.util, json, socket, sys
+import ctypes, importlib.util, json, socket, sys
 spec = importlib.util.spec_from_file_location("linux_box", sys.argv[1])
 box = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = box
@@ -692,6 +692,7 @@ rules = box.Rules()
 for path in ("/usr", "/lib", "/lib64", "/bin", sys.base_prefix, sys.prefix):
     rules.allow(path, box.READ)
 abi = box.landlock_abi()
+assert ctypes.CDLL(None).prctl(38, 1, 0, 0, 0) == 0
 box._landlock(rules, abi)
 try:
     with socket.socket(socket.AF_UNIX) as probe:
