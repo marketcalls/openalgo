@@ -684,6 +684,21 @@ def test_a_close_in_full_ends_an_unfinished_exit(desk, press) -> None:
     assert exchange.may_close() == 3600
 
 
+def test_the_stop_sends_nothing_while_the_trader_closes(desk) -> None:
+    """The next try is due, and the price falls on while the orders of the Close go out."""
+    exchange = desk.open(3600, ["refused", "refused"])
+    desk.breach(1)
+    desk.clock.run(10)
+    exchange.position_lag = 60.0
+    for hundredth in range(1, 30):
+        desk.clock.at(hundredth / 100, lambda: desk.tick(91.0))
+    body, code = desk.close_row(3600)
+    desk.clock.run(10)
+    assert (body["status"], code) == ("success", 200)
+    assert [quantity for quantity, _when in exchange.asked] == [1800] * 4
+    assert exchange.may_close() == 3600
+
+
 @pytest.mark.parametrize("outcome", ["lost_resting", "gateway"])
 def test_a_close_without_a_clear_answer_ends_the_tries(desk, outcome) -> None:
     exchange = desk.open(3600, ["fill", "refused", outcome])
@@ -696,6 +711,18 @@ def test_a_close_without_a_clear_answer_ends_the_tries(desk, outcome) -> None:
     row = desk.stop_row()
     assert row["exit_state"] == "needs_you"
     assert "may have been placed" in row["exit_message"]
+
+
+@pytest.mark.parametrize("script", [["refused"] * 40, ["lost_before"] + ["refused"] * 40])
+def test_while_it_is_tried_again_the_trader_is_told_to_remove_the_stop_first(desk, script) -> None:
+    """On the row and on every alert channel: a late book does not show a close made elsewhere."""
+    desk.open(3600, script)
+    desk.breach(200)
+    said = "If you close it in your broker's app, remove the stop here first."
+    assert said in desk.stop_row()["exit_message"]
+    assert desk.alerts
+    assert all(said in alert.text for alert in desk.alerts)
+    assert all(said in message for message in desk.errors)
 
 
 def test_a_close_refused_in_part_leaves_the_stop_on_for_the_rest(desk) -> None:

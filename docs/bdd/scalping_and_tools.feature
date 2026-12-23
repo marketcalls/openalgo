@@ -36,7 +36,7 @@ Feature: Scalping terminal and current analytics tools
     Then the singleton monitor evaluates stop target and trailing behavior
     And a breach submits a freeze-safe risk-reducing exit
 
-  # Source: services/scalping_exit.py:287, services/scalping_exit.py:91, utils/order_outcome.py:185
+  # Source: services/scalping_exit.py:289, services/scalping_exit.py:93, utils/order_outcome.py:185
   Scenario: No order of a stop exit is sent twice
     Given a stop has fired and its exit goes out as several orders
     When the broker refuses some orders and gives no clear answer to others

@@ -36,6 +36,8 @@ For the stops you set on `/scalping`, with every broker.
 - **"Trying again".** An order the broker refused is tried again while the price
   is beyond the stop, after 3 seconds and then less often, up to once a minute.
   You are told after about a minute and a half, and again when it goes through.
+  If you close the position in your broker's app meanwhile, remove the stop in
+  OpenAlgo first: the position book can be late, and the stop would sell again.
 - **A large exit that went out in part is finished, not repeated.** Above the
   exchange's freeze limit an exit is several orders. When some were accepted and
   some refused, the stop was removed with part of the position open. The refused

@@ -42,6 +42,8 @@ ARM_AGAIN = (
     "The stop sends nothing more by itself. Check the order book, then press Close or Arm "
     "again. If the price is beyond the stop, Arm again closes the position at once."
 )
+#: A try that reads a late position book would sell what was closed elsewhere.
+REMOVE_IT_FIRST = "If you close it in your broker's app, remove the stop here first."
 
 
 def _total(orders: Sequence[OrderOutcome]) -> int:
@@ -207,9 +209,9 @@ class StopExit:
         if self.unknown:
             return (
                 f"{text} Check the order book for it. What was refused is tried again while "
-                "the price is beyond the stop."
+                f"the price is beyond the stop. {REMOVE_IT_FIRST}"
             )
-        return f"{text} It is tried again while the price is beyond the stop."
+        return f"{text} It is tried again while the price is beyond the stop. {REMOVE_IT_FIRST}"
 
     def to_json(self) -> str:
         return json.dumps(

@@ -113,8 +113,11 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   ends as accepted, refused or unknown, read from the broker's own answer
   (`utils/order_outcome.py`):
   - *Refused* means nothing is at the broker: OpenAlgo held the order back, the broker
-    rejected it in its own words, or it asked for fewer requests (any HTTP 429). It is tried again while the price is beyond the stop, with
-    waits of 3 s that double up to 60 s, and the position is read before each try.
+    rejected it in its own words, or it asked for fewer requests (any HTTP 429). It is tried
+    again while the price is beyond the stop, with waits of 3 s that double up to 60 s, and the
+    position is read before each try. A position closed in the broker's own app meanwhile can be
+    sold once more when the position book is late, so the row and the alert say to remove the
+    stop first.
   - *Unknown* is everything else: a timeout, a dropped connection, HTTP 5xx, an answer that is
     empty, unreadable or has no order id, and any text that says to check the order book first.
     It is never sent again. Only a connection that was never made proves that nothing went out.
