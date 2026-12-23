@@ -215,6 +215,8 @@ nothing watched its price, so it did not fire.
   never acts in the other mode.
 - If the stops cannot be read, `/scalping` says so instead of showing none, and
   those watched so far stay on.
+- **A stop that was stored is called saved**, also when the database fails right
+  after it. Before, the page said that it had failed, and nothing watched it.
 - **A second install on one server** (`install-multi.sh`) now takes the prices for
   these stops and for strategies from its own feed, not from the first install's.
 
