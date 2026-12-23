@@ -53,7 +53,7 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 FEED_WAITS_SEC = (5.0, 10.0, 30.0, 60.0)  # between looks for missing prices, the last one repeats
-CONNECT_EVERY = 10  # of the looks nobody asked for, the ones that connect though logged out
+CONNECT_EVERY = 30  # of the looks nobody asked for, the ones that connect though logged out
 QUIET_SEC = 120.0  # after this long without trouble, the waits start small again
 EXIT_LOOK_SEC = 1.0  # between looks while the exit of a leg is under way
 LEVEL_FIELDS = ("current_sl", "highest_price", "lowest_price")

@@ -344,12 +344,12 @@ def test_a_failed_connect_is_not_repeated_before_the_broker_login(desk, monkeypa
     assert desk.feed.symbols == {LIVE}
 
 
-def test_every_tenth_look_connects_although_the_broker_seems_logged_out(desk, monkeypatch):
+def test_every_30th_look_connects_although_the_broker_seems_logged_out(desk, monkeypatch):
     connects = []
 
     def before_wait(count):
         connects.append(desk.connects)
-        desk.is_feed_there = count == 20
+        desk.is_feed_there = count == 60
 
     monkeypatch.setattr(broker_keys, "is_logged_out", lambda: True)
     desk.monitor._wake = NoWait(before_wait)
@@ -357,7 +357,7 @@ def test_every_tenth_look_connects_although_the_broker_seems_logged_out(desk, mo
     desk.save(LIVE, "live")
     desk.start()
 
-    assert connects == [1] * 10 + [2] * 10
+    assert connects == [1] * 30 + [2] * 30
     assert desk.exits_at(LIVE, 80.0)
 
 

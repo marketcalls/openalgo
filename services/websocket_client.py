@@ -134,7 +134,7 @@ class WebSocketClient:
     LOGIN_LOOK_SECONDS = 30
 
     #: Without a broker login, the looks after which the client signs in anyway.
-    SIGN_IN_ANYWAY_LOOKS = 10
+    SIGN_IN_ANYWAY_LOOKS = 60
 
     #: How long one look may take before the login counts as not read.
     LOGIN_READ_TIMEOUT_SECONDS = 10

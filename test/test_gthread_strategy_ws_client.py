@@ -279,13 +279,13 @@ def test_refused_sign_ins_come_after_longer_and_longer_waits(refused, login):
     assert sign_ins == [1, 2, 3, 4, 5] + [6] * 2 + [7] * 4 + [8] * 4 + [9] * 3
 
 
-def test_without_a_broker_login_only_every_tenth_look_signs_in(refused):
+def test_without_a_broker_login_only_every_60th_look_signs_in(refused):
     refused.login = None
 
-    slept = refused.refuse(waits=31)
+    slept = refused.refuse(waits=91)
 
-    assert slept == [2] + [30] * 30
-    assert refused.sign_ins_at[1:] == [1] * 10 + [2] * 10 + [3] * 10
+    assert slept == [2] + [30] * 90
+    assert refused.sign_ins_at[1:] == [1] * 60 + [2] * 30
     assert refused.read_on == {"openalgo-ws-dispatch"}
 
 

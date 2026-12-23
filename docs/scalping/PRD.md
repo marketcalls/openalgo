@@ -107,7 +107,7 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
 - **Looks again while a stop has no prices** (feed not there yet, subscription refused or
   taken away by another part of the app): after 5, 10, 30 and then every 60 seconds, in one
   thread that ends with the last such stop. While the broker seems logged out, only every
-  tenth look connects; a save, a removal, a switch and a start always do.
+  30th look connects; a save, a removal, a switch and a start always do.
 - **Browser-independent.** Works after the user leaves `/scalping` or closes the browser.
   The React `useTrailingSL` hook is now **config + display only** (no executor) — exactly
   one engine, no double-exit.
