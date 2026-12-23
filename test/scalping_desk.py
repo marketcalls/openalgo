@@ -752,6 +752,9 @@ class _ClockEvent:
     def set(self) -> None:
         self._is_set = True
 
+    def clear(self) -> None:
+        self._is_set = False
+
     def wait(self, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
         while not self._is_set and time.monotonic() < deadline:

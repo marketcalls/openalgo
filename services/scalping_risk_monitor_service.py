@@ -125,6 +125,11 @@ def _slkey(symbol: str, exchange: str, product: str) -> str:
     return f"{exchange}:{symbol}:{product}"
 
 
+def _leg_of(slkey: str) -> Leg:
+    exchange, symbol, product = slkey.split(":")
+    return Leg(symbol, exchange, product)
+
+
 def _symkey(symbol: str, exchange: str) -> str:
     return f"{exchange}:{symbol}"
 
@@ -1790,12 +1795,16 @@ class ScalpingRiskMonitor:
             self._in_background(self._remind, run)
 
     def unfinished_exits(self, mode: str) -> dict[tuple[str, str, str], StopExit]:
-        """The exits of a trading mode that need the trader or are tried again, by leg."""
+        """The exits of a trading mode that need the trader or are tried again, by leg.
+
+        Whether or not that mode's stops are watched yet, because the page asks
+        as soon as OpenAlgo was switched to it.
+        """
         with self._lock:
             return {
-                (state["symbol"], state["exchange"], state["product"]): unfinished
-                for key, state in self._states.items()
-                if (unfinished := self._exits.get((key, mode))) is not None and unfinished.state
+                _leg_of(key): unfinished
+                for (key, exit_mode), unfinished in self._exits.items()
+                if exit_mode == mode and unfinished.state
             }
 
     def save_stop(self, stop: dict) -> dict | None:

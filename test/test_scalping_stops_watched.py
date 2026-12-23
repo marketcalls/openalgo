@@ -19,8 +19,10 @@ import services.scalping_risk_monitor_service as mod
 import services.telegram_bot_service as telegram
 import services.websocket_client as websocket_client
 from database import auth_db, scalping_db, settings_db, token_db
+from services.scalping_exit import StopExit
 from utils import broker_keys, stream_registry
 from utils.constants import INVALID_API_KEY
+from utils.order_outcome import OrderOutcome, Outcome
 
 LIVE = "NIFTY29DEC2626000CE"
 SANDBOX = "NIFTY29DEC2626000PE"
@@ -616,6 +618,30 @@ def test_unfinished_exits_that_could_not_be_read_are_read_again(desk, monkeypatc
     wait_for(lambda: not desk.monitor._modes_loading_again)
 
     assert reads == ["live"] * 3
+
+
+def test_the_page_shows_what_needs_the_trader_before_the_stops_of_the_new_mode_are_watched(
+    desk, monkeypatch
+):
+    from blueprints import scalping
+
+    app = Flask(__name__)
+    app.register_blueprint(scalping.scalping_bp)
+    app.view_functions["scalping_bp.get_sl_states"] = scalping.get_sl_states.__wrapped__
+    desk.save(LIVE, "live")
+    desk.start()
+    unclear = StopExit("SELL").settle([OrderOutcome(75, Outcome.UNKNOWN)], time.monotonic())
+    desk.monitor._exits[key_of(LIVE), "live"] = unclear
+    desk.switch(True)
+    desk.settle()
+    monkeypatch.setattr(desk.monitor, "sync", lambda: None)
+    desk.switch(False)
+    desk.settle()
+
+    [row] = app.test_client().get("/scalping/api/sl").get_json()["data"]
+
+    assert row["exit_state"] == unclear.state == "needs_you"
+    assert row["exit_message"] == unclear.message
 
 
 def test_a_failed_read_keeps_the_stops_and_is_repeated(desk, monkeypatch):
