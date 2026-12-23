@@ -344,8 +344,12 @@ def upsert_sl_state(
             _give_stop_exit_to(row)
         else:
             _forget_stop_exit(symbol, exchange, product, mode)
+        # Read back before the commit: a read that fails after it would call a saved stop unsaved.
+        db_session.flush()
+        db_session.refresh(row)
+        saved = _to_dict(row)
         db_session.commit()
-        return _to_dict(row)
+        return saved
     except Exception as e:
         logger.exception(f"Error upserting scalping SL state: {e}")
         db_session.rollback()

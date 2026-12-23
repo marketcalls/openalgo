@@ -7,9 +7,11 @@ the feed and the exit order are fakes.
 import json
 import threading
 import time
+from contextlib import contextmanager
 
 import pytest
 from flask import Flask
+from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 from websockets.sync.server import serve
 
@@ -162,6 +164,40 @@ def sold_one_of_two(desk, symbol, mode):
     desk.monitor._exits[key_of(symbol), mode] = unfinished
     desk.monitor._last_exit_attempt[key_of(symbol)] = time.monotonic()
     return unfinished
+
+
+def client_of(name):
+    """A browser on one route of the Scalping page, signed in."""
+    from blueprints import scalping
+
+    app = Flask(__name__)
+    app.register_blueprint(scalping.scalping_bp)
+    app.view_functions[f"scalping_bp.{name}"] = getattr(scalping, name).__wrapped__
+    return app.test_client()
+
+
+@contextmanager
+def no_database_after_a_commit():
+    """What this thread asks the stop table once it has committed fails. Yields what it asked."""
+    asked, commits, here = [], [], threading.get_ident()
+
+    def committed(_connection):
+        if threading.get_ident() == here:
+            commits.append(True)
+
+    def ask(_connection, _cursor, statement, *_):
+        if commits and threading.get_ident() == here:
+            asked.append(statement)
+            raise OperationalError(statement, {}, Exception("database is locked"))
+
+    event.listen(scalping_db.engine, "commit", committed)
+    event.listen(scalping_db.engine, "before_cursor_execute", ask)
+    try:
+        yield asked
+    finally:
+        event.remove(scalping_db.engine, "commit", committed)
+        event.remove(scalping_db.engine, "before_cursor_execute", ask)
+    assert commits
 
 
 def wait_for(is_met, seconds=5.0):
@@ -702,11 +738,6 @@ def test_the_page_says_that_the_stops_could_not_be_read(desk, monkeypatch):
 
 
 def test_a_stop_that_cannot_be_compared_with_the_one_before_is_not_saved(desk, monkeypatch):
-    from blueprints import scalping
-
-    app = Flask(__name__)
-    app.register_blueprint(scalping.scalping_bp)
-    app.view_functions["scalping_bp.upsert_sl"] = scalping.upsert_sl.__wrapped__
     desk.save(LIVE, "live")
     sold_a_part = sold_one_of_two(desk, LIVE, "live")
 
@@ -715,13 +746,47 @@ def test_a_stop_that_cannot_be_compared_with_the_one_before_is_not_saved(desk, m
 
     with monkeypatch.context() as broken:
         broken.setattr(scalping_db, "get_active_sl_states", fail)
-        answer = app.test_client().post("/scalping/api/sl", json=stop_at(85.0))
+        answer = client_of("upsert_sl").post("/scalping/api/sl", json=stop_at(85.0))
 
     assert answer.status_code == 500
     message = "The database could not be read, so nothing was changed. Try it again."
     assert answer.get_json() == {"status": "error", "message": message}
     assert [row["current_sl"] for row in scalping_db.get_active_sl_states("live")] == [90.0]
     assert desk.monitor._exits[key_of(LIVE), "live"] is sold_a_part
+
+
+@pytest.mark.parametrize("is_closing", [False, True], ids=["no exit", "an exit under way"])
+def test_a_stop_counts_as_saved_when_the_database_fails_right_after_it(desk, is_closing):
+    desk.start()
+    if is_closing:
+        exit_key = key_of(LIVE), "live"
+        sold_one_of_two(desk, LIVE, "live")
+        desk.monitor._exit_inflight[exit_key] = desk.monitor._new_run(
+            key_of(LIVE), {**stop_at(90.0), "mode": "live"}
+        )
+
+    with no_database_after_a_commit() as asked:
+        answer = client_of("upsert_sl").post("/scalping/api/sl", json=stop_at(85.0))
+    desk.settle()
+
+    assert bool(asked) is is_closing
+    assert answer.status_code == 200
+    assert answer.get_json()["data"] == scalping_db.get_active_sl_states("live")[0]
+    assert desk.stop_of(LIVE)["current_sl"] == 85.0
+
+
+def test_a_stop_counts_as_removed_when_the_database_fails_right_after_it(desk):
+    desk.save(LIVE, "live")
+    desk.start()
+
+    with no_database_after_a_commit():
+        leg = {name: stop_at(85.0)[name] for name in ("symbol", "exchange", "product")}
+        answer = client_of("delete_sl").delete("/scalping/api/sl", json=leg)
+    desk.settle()
+
+    assert answer.get_json() == {"status": "success", "deleted": True}
+    assert not scalping_db.get_active_sl_states("live")
+    assert not desk.monitor._states
 
 
 def test_a_new_level_goes_with_its_exit_while_the_stop_of_the_other_mode_is_watched(
