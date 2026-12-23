@@ -179,7 +179,7 @@ def place_order_with_auth(
         success, response, status_code = sandbox_place_order(
             order_data, api_key, original_data, prefetched_quote=prefetched_quote
         )
-        note_sandbox_order(int(order_data.get("quantity") or 0), success, response)
+        note_sandbox_order(order_data.get("quantity"), success, response)
 
         if emit_event:
             bus.publish(

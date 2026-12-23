@@ -261,6 +261,64 @@ def test_a_stop_that_a_late_book_removes_is_told(desk, presses) -> None:
     assert f"You have opened {MOST_LOTS} here" in told_of(desk, LEG)[-1]
 
 
+def press_key(desk, action: str, quantity: int) -> None:
+    """The Buy or the Sell key of the terminal."""
+    body, _code = desk.request(scalping.order, {**LEG, "action": action, "quantity": quantity})
+    assert body["status"] == "success", body
+
+
+def test_a_stop_of_a_position_closed_elsewhere_long_after_the_last_purchase(desk, presses) -> None:
+    """The book has long shown what was bought, so nothing is open without a stop."""
+    exchange = desk.open(FREEZE, [])
+    desk.clock.at(0, lambda: presses.buy(MOST_LOTS))
+    desk.clock.run(3600)
+    exchange.new_position(0)
+    fall_on(desk, 5)
+    assert not desk.stop_is_on()
+    assert told_of(desk, LEG) == []
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("more", [0, 5 * LOT])
+def test_a_stop_of_a_position_closed_with_the_keys_goes_without_an_alarm(desk, side, more) -> None:
+    exchange = desk.open(10 * LOT * side, [])
+    into, out = ("BUY", "SELL") if side > 0 else ("SELL", "BUY")
+    if more:
+        desk.clock.at(1, lambda: press_key(desk, into, more))
+    desk.clock.at(2, lambda: press_key(desk, out, 10 * LOT + more))
+    desk.clock.at(3, lambda: desk.tick(100 - 10 * side))
+    desk.clock.run(20)
+    assert exchange.may_close() == 10 * LOT + more
+    assert not desk.stop_is_on()
+    assert told_of(desk, LEG) == []
+
+
+def test_what_a_close_has_closed_is_not_called_open_later(desk, presses) -> None:
+    exchange = desk.open(FREEZE, [])
+    desk.clock.at(1, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(2, presses.close_row)
+    desk.clock.at(8, desk.save_stop)
+    desk.clock.at(9, desk.tick)
+    desk.clock.run(20)
+    assert exchange.may_close() == FREEZE + MOST_LOTS
+    assert not desk.stop_is_on()
+    assert told_of(desk, LEG) == []
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_what_was_opened_after_a_close_with_the_keys_is_told_in_full(desk, side) -> None:
+    """The book shows the end of the old position, and the new one not yet."""
+    exchange = desk.open(10 * LOT * side, [])
+    exchange.position_lag = 8.0
+    into, out = ("BUY", "SELL") if side > 0 else ("SELL", "BUY")
+    desk.clock.at(1, lambda: press_key(desk, out, 10 * LOT))
+    desk.clock.at(3, lambda: press_key(desk, into, MOST_LOTS))
+    desk.clock.at(10, lambda: desk.tick(100 - 10 * side))
+    desk.clock.run(20)
+    assert not desk.stop_is_on()
+    assert f"You have opened {MOST_LOTS} here" in told_of(desk, LEG)[-1]
+
+
 @pytest.mark.parametrize("closed_by", [ROW, "tick"])
 @pytest.mark.parametrize("entry_takes", [0.0, 0.5])
 @pytest.mark.parametrize("lag", [0.0, 8.0])
