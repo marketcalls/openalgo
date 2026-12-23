@@ -324,6 +324,7 @@ def mounted_bridge(monkeypatch) -> Any:
         ToolContext(api_key="k", conversation_id=1, web_search_enabled=False),
         http=True,
         announced_only=grok_build.SPEC.confinement.calls_announced,
+        answer_bytes=grok_build.SPEC.confinement.answer_bytes,
     )
 
 
