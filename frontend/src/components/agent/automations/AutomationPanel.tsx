@@ -36,6 +36,7 @@ import {
   stateOf,
   tradesOnItsOwn,
   undoneFields,
+  unplacedLine,
   WAITING_LINE,
   waitsFor,
 } from '@/lib/agent/automations'
@@ -78,6 +79,7 @@ export function AutomationPanel(props: AutomationPanelProps) {
   const { routine, address, onAddressDone, onClose } = props
   const state = stateOf(routine)
   const problem = problemOf(routine)
+  const unplaced = unplacedLine(routine)
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-start gap-3 border-b border-line px-4 py-3 [--tw-border-style:var(--rule-style)]">
@@ -100,6 +102,7 @@ export function AutomationPanel(props: AutomationPanelProps) {
           {placesOrders(routine) ? <Badge variant="outline">Places orders</Badge> : null}
         </div>
         <QueuedLine routine={routine} className="text-sm" />
+        {unplaced ? <p className="text-sm text-loss">{unplaced}</p> : null}
         {routine.delivery_error ? (
           <p className="text-sm text-loss">
             A result could not be sent on ({routine.delivery_error}). Its run still counts as done;

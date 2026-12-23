@@ -17,6 +17,7 @@ from blueprints import agent as agent_routes
 from database import agent_db
 from services.agent import (
     compaction,
+    data_text,
     events,
     inbox,
     live_turns,
@@ -179,6 +180,23 @@ class TestARun:
         assert message.endswith(reports.RULES)
         assert reports.QUIET_LINE in message
         assert reports.ASKS_LINE in message
+        assert "written out" not in message
+
+    def test_a_run_whose_report_is_also_sent_is_started_as_one_sent_as_text(
+        self, store: list[str]
+    ) -> None:
+        routine_id = routine_tests.made()
+        agent_db.db_session.query(agent_db.AgRoutine).filter_by(id=routine_id).update(
+            {"options": {"send_to": ["telegram"]}}
+        )
+        agent_db.db_session.commit()
+        starter = routine_tests.Starter()
+
+        routines.run_due(starter, routine_tests.NOW)
+
+        ((_user, _chat, message, options, _origin),) = starter.asked
+        assert options[report_delivery.SENT_AS_TEXT] is True
+        assert message.endswith(reports.RULES)
 
     def test_a_report_is_written_into_the_bots_main_chat_once(
         self, store: list[str], sent: list[tuple[Any, ...]]
@@ -626,6 +644,277 @@ class TestViewsInAReport:
         assert [row["content"] for row in written(chat)] == [
             f"SBIN led the movers.\n\n{VIEW_TABLE}"
         ]
+
+    def test_a_routine_turn_sends_its_typed_table_and_positions_card_as_text(
+        self, turns: Any, sent: list[tuple[Any, ...]]
+    ) -> None:
+        turns.frames[0] = frame({"type": "token", "delta": "Banks led; one position is open."})
+        turns.frames.insert(1, frame(TYPED_VIEW))
+        turns.frames.insert(2, frame(POSITIONS_CARD))
+        routine_tests.made()
+
+        routines.run_due(agent_routes.start_unattended_turn, routine_tests.NOW)
+
+        chat = main_chat()
+        assert wait_until(lambda: bool(written(chat)))
+        expected = f"Banks led; one position is open.\n\n{TYPED_TABLE}\n\n{POSITIONS_TABLE}"
+        ((_run_id, _routine, _user, _heading, text),) = sent
+        assert text == expected
+        (message,) = written(chat)
+        assert message["content"] == expected
+        (notice,) = message["notices"]
+        run = agent_db.run_of_chat(notice["run_chat"])
+        assert run is not None and run["id"] == notice["run_id"]
+
+    def test_a_view_whose_title_is_not_written_out_still_reports_and_sends_what_waits(
+        self, turns: Any, sent: list[tuple[Any, ...]], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        turns.frames[0] = frame({"type": "token", "delta": "INFY is open."})
+        turns.frames.insert(1, frame(STATE_TITLE_VIEW))
+        ended: list[int] = []
+        send_next = agent_routes._send_next_queued
+
+        def sends_next(turn: live_turns.LiveTurn) -> None:
+            ended.append(turn.conversation_id)
+            send_next(turn)
+
+        monkeypatch.setattr(agent_routes, "_send_next_queued", sends_next)
+        routine_tests.made()
+
+        routines.run_due(agent_routes.start_unattended_turn, routine_tests.NOW)
+
+        chat = main_chat()
+        assert wait_until(lambda: bool(written(chat)))
+        (message,) = written(chat)
+        assert message["content"] == f"INFY is open.\n\n{STATE_TITLE_TABLE}"
+        assert wait_until(lambda: len(ended) == 1)
+
+    def test_a_view_that_reads_its_figures_adds_no_table(
+        self, turns: Any, sent: list[tuple[Any, ...]]
+    ) -> None:
+        turns.frames[0] = frame({"type": "token", "delta": "See the chart."})
+        turns.frames.insert(1, frame(READ_VIEW))
+        routine_tests.made()
+
+        routines.run_due(agent_routes.start_unattended_turn, routine_tests.NOW)
+
+        chat = main_chat()
+        assert wait_until(lambda: bool(written(chat)))
+        assert [row["content"] for row in written(chat)] == ["See the chart."]
+
+    @pytest.mark.parametrize(
+        ("markup", "table"),
+        [
+            (
+                'root = Col([p])\np = false ? Table(["P&L"], [[100]]) : Table(["P&L"], [[-100]])',
+                "| P&L |\n|---|\n| -100 |",
+            ),
+            (
+                'root = Col([p])\np = true && Table(["P&L"], [[100]])',
+                "| P&L |\n|---|\n| 100 |",
+            ),
+            (
+                'root = Col([c])\nc = Chart("pie", [{name: "Bank", value: 20}, {name: "IT", value: 80}])',
+                "| Name | Value |\n|---|---|\n| Bank | 20 |\n| IT | 80 |",
+            ),
+            (
+                'root = Col([t])\nt = Table(headers, rows)\nheaders = ["P&L"]\nrows = [[100], one]\n'
+                "one = [5]",
+                "| P&L |\n|---|\n| 100 |\n| 5 |",
+            ),
+            (
+                'root = Col([c])\nc = Chart("bar", moves, "s")\nmoves = [{s: "Bank", v: 1}]',
+                "| S | V |\n|---|---|\n| Bank | 1 |",
+            ),
+        ],
+    )
+    def test_a_typed_view_sends_what_it_shows(self, markup: str, table: str) -> None:
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert sent_text == f"{table}\n\nNumbers typed by the assistant."
+
+    @pytest.mark.parametrize(
+        "markup",
+        [
+            '$show = true\nroot = Col([p])\np = $show ? Table(["P&L"], [[1]]) : Table(["P&L"], [[2]])',
+            'root = Col([t])\nt = Table(["P&L"], [[1], q.rows])\nq = Query("positions", {}, {})',
+            'root = Col([t])\nt = Table(["P&L"], rows)\nrows = [[a]]\na = b\nb = a',
+        ],
+    )
+    def test_a_figure_the_view_may_not_show_or_did_not_write_is_not_sent(self, markup: str) -> None:
+        assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
+
+    @pytest.mark.parametrize(
+        "title",
+        ["Title($sym)", 'Title("Open: " + @Count(q.positions))', f"Title(1{'0' * 400} / 3)"],
+        ids=["state", "query", "too-large"],
+    )
+    def test_a_title_not_written_out_leaves_the_table_untitled(self, title: str) -> None:
+        markup = (
+            f'$sym = "INFY"\nroot = Col([h, t])\nh = {title}\nq = Query("positions", {{}}, {{}})\n'
+            't = Table(["Symbol", "Qty"], [["INFY", 5]])'
+        )
+
+        assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == [STATE_TITLE_TABLE]
+
+    def test_a_frame_it_cannot_read_is_skipped_and_the_rest_are_sent(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def broken(_spec: Any, _title: str) -> str:
+            raise RuntimeError("unreadable card")
+
+        monkeypatch.setattr(data_text, "_card", broken)
+
+        assert data_text.tables_drawn([POSITIONS_CARD, VIEW]) == [VIEW_TABLE]
+
+    def test_a_figure_too_large_to_work_out_is_not_sent(self) -> None:
+        markup = f'root = Col([t])\nt = Table(["Qty"], [[1{"0" * 400} / 3]])'
+
+        assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
+
+    @pytest.mark.timeout(10)
+    def test_a_row_list_named_in_a_cycle_is_not_sent(self) -> None:
+        markup = 'root = Col([t])\nt = Table(["Qty"], a)\na = b\nb = a'
+
+        assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
+
+    def test_a_depth_card_sends_its_price_totals_and_both_sides(self) -> None:
+        (text,) = data_text.tables_drawn([DEPTH_CARD])
+
+        assert text == DEPTH_TABLE
+
+    def test_a_card_read_in_the_analyzer_says_so_and_when(self) -> None:
+        card = {**POSITIONS_CARD, "spec": {**POSITIONS_CARD["spec"], "mode": "analyze"}}
+
+        (text,) = data_text.tables_drawn([card])
+
+        assert text.startswith("**Positions, Analyzer, snapshot 13 Dec 2025 09:56 IST**\n")
+
+
+TYPED_VIEW = {
+    "type": "ui",
+    "view": "a1b2c3d4e5f6",
+    "delta": "\n".join(
+        [
+            "root = Col([Card([title, t, c])])",
+            'title = Title("Sector moves", "md")',
+            't = Table(["Sector", "Change %"], [["Bank", 1.25], ["IT", Badge("-0.5", "danger")]])',
+            'c = Chart("bar", [{s: "Bank", v: 125000}, {s: "IT", v: -50}], "s", ["v"], '
+            'null, false, 200, ["Turnover"])',
+        ]
+    ),
+}
+TYPED_TABLE = "\n".join(
+    [
+        "**Sector moves**",
+        "",
+        "| Sector | Change % |",
+        "|---|---|",
+        "| Bank | 1.25 |",
+        "| IT | -0.5 |",
+        "",
+        "| S | Turnover |",
+        "|---|---|",
+        "| Bank | 1,25,000 |",
+        "| IT | -50 |",
+        "",
+        "Numbers typed by the assistant.",
+    ]
+)
+POSITIONS_CARD = {
+    "type": "viz",
+    "kind": "snapshot",
+    "title": "Positions",
+    "source": "Positions",
+    "spec": {
+        "read": "positions",
+        "args": {},
+        "data": {
+            "positions": [
+                {
+                    "symbol": "SBIN",
+                    "exchange": "NSE",
+                    "product": "MIS",
+                    "quantity": 10,
+                    "average_price": 800,
+                    "ltp": 812.5,
+                    "pnl": 125,
+                }
+            ]
+        },
+        "as_of": 1765600000.0,
+        "mode": "live",
+        "resolved": [],
+    },
+}
+POSITIONS_TABLE = "\n".join(
+    [
+        "**Positions, snapshot 13 Dec 2025 09:56 IST**",
+        "",
+        "| Symbol | Exchange | Product | Quantity | Average price | LTP | P&L |",
+        "|---|---|---|---|---|---|---|",
+        "| SBIN | NSE | MIS | 10 | 800 | 812.5 | 125 |",
+    ]
+)
+STATE_TITLE_VIEW = {
+    "type": "ui",
+    "view": "0a1b2c3d4e5f",
+    "delta": '$sym = "INFY"\nroot = Col([h, t])\nh = Title($sym)\n'
+    't = Table(["Symbol", "Qty"], [["INFY", 5]])',
+}
+STATE_TITLE_TABLE = "\n".join(
+    ["| Symbol | Qty |", "|---|---|", "| INFY | 5 |", "", "Numbers typed by the assistant."]
+)
+DEPTH_CARD = {
+    "type": "viz",
+    "kind": "snapshot",
+    "title": "Depth NATURALGAS19DEC26FUT",
+    "source": "Depth NATURALGAS19DEC26FUT",
+    "spec": {
+        "read": "depth",
+        "args": {"symbol": "NATURALGAS19DEC26FUT", "exchange": "MCX"},
+        "data": {
+            "symbol": "NATURALGAS19DEC26FUT",
+            "exchange": "MCX",
+            "depth": {
+                "bids": [{"price": 1520, "quantity": 5}, {"price": 1519.5, "quantity": 12}],
+                "asks": [{"price": 1521, "quantity": 7}],
+                "ltp": 1520.5,
+                "totalbuyqty": 17,
+                "totalsellqty": 7,
+            },
+        },
+        "as_of": 1765600000.0,
+        "mode": "live",
+        "resolved": [],
+    },
+}
+DEPTH_TABLE = "\n".join(
+    [
+        "**Depth NATURALGAS19DEC26FUT, snapshot 13 Dec 2025 09:56 IST**",
+        "",
+        "LTP 1,520.5; total buy quantity 17; total sell quantity 7",
+        "",
+        "**Bids**",
+        "",
+        "| Price | Quantity |",
+        "|---|---|",
+        "| 1,520 | 5 |",
+        "| 1,519.5 | 12 |",
+        "",
+        "**Asks**",
+        "",
+        "| Price | Quantity |",
+        "|---|---|",
+        "| 1,521 | 7 |",
+    ]
+)
+READ_VIEW = {
+    "type": "ui",
+    "view": "f6e5d4c3b2a1",
+    "delta": 'root = Col([c])\nq = Query("positions", {}, {})\n'
+    'c = Chart("bar", q.positions, "symbol", ["pnl"])',
+}
 
 
 @pytest.mark.usefixtures("every_day")

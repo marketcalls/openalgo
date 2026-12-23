@@ -475,6 +475,29 @@ def own_earlier_rows(engine):
     return True
 
 
+def source_earlier_rows(engine):
+    """Give each usage row written before rows kept their source the source it certainly
+    had. A row already given one is never rewritten.
+
+    Args:
+        engine: An engine bound to the target database.
+
+    Returns:
+        True when every row that could be given its source has it.
+    """
+    from database.agent_usage_db import EARLIER_SAFETY_TESTS
+
+    try:
+        with engine.begin() as connection:
+            stamped = connection.exec_driver_sql(EARLIER_SAFETY_TESTS).rowcount
+    except Exception as exc:
+        print(f"  [FAIL] Could not give the earlier ag_usage rows their source: {exc}")
+        return False
+    if stamped:
+        print(f"  [OK] Gave {stamped} earlier ag_usage rows their source")
+    return True
+
+
 def status(engine, db_url):
     """Report what would change, without changing anything.
 
@@ -610,7 +633,7 @@ def apply(engine):
     elif not apply_drift(engine, columns, indexes):
         return False
 
-    return own_earlier_rows(engine)
+    return own_earlier_rows(engine) and source_earlier_rows(engine)
 
 
 def main():

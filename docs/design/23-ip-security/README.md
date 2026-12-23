@@ -11,6 +11,17 @@ Client-IP resolution is deliberately gated by `TRUST_PROXY_HEADERS`:
 
 Enable forwarded headers only when a controlled reverse proxy is the sole route to Gunicorn/Flask. Otherwise a direct client can spoof those headers and evade per-IP controls.
 
+## Device Sign-in Has Its Own Resolver
+
+Device sign-in never uses `get_real_ip()`, because with `TRUST_PROXY_HEADERS=TRUE` it prefers `CF-Connecting-IP` and `True-Client-IP`, which the official nginx blocks pass through from the client, and a request from the internet could then claim to come from the trader's own network. `utils/device_auth/client_ip.py` reads two settings from **Admin, Device sign-in, Advanced** instead (stored in the database, applied without a restart):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Trusted proxies | `local` | Peers allowed to name the client: `local` (loopback or a Unix socket), `docker_gateway` (the container's default gateway), further IP addresses or CIDR ranges, or `none` |
+| Client IP header | `X-Real-IP` | The one header such a proxy sets; for `X-Forwarded-For`, the right-most entry that is not itself a trusted proxy |
+
+A trusted proxy that did not name the client in a way the feature can rely on yields `unknown`, with one WARNING naming the setting; any other peer is taken as is and every forwarded header is ignored. `X-Forwarded-Host` is never read. A junk device token (bad signature or unparseable) counts toward the invalid-key ban against this resolver's address, except an `unknown` one such as an untrusted Docker gateway, which would ban every client at once; an expired genuine token is not counted. See [62 Device Sign-in and Chart Sync](../62-device-sign-in-and-chart-sync/README.md).
+
 ## Stored Security State
 
 `database/traffic_db.py` stores three IP-related domains in `logs.db`:
@@ -19,7 +30,7 @@ Enable forwarded headers only when a controlled reverse proxy is the sole route 
 |---|---|
 | `ip_bans` | Active temporary or permanent bans, reason, count, creator |
 | `error_404_tracker` | Per-IP 404 count and up to 50 distinct attempted paths in a 24-hour window |
-| `invalid_api_key_tracker` | Per-IP invalid-key count and up to 20 key hashes in a 24-hour window |
+| `invalid_api_key_tracker` | Per-IP invalid-key count and up to 20 key hashes in a 24-hour window; junk device tokens are counted here too |
 
 Raw API keys are not stored by the invalid-key tracker.
 
@@ -67,6 +78,7 @@ There is no CIDR whitelist feature in the current middleware. Rate limiting and 
 |---|---|
 | `utils/security_middleware.py` | Pre-Flask ban enforcement |
 | `utils/ip_helper.py` | Trusted client-IP resolution |
+| `utils/device_auth/client_ip.py` | Client address and network class for device sign-in |
 | `database/traffic_db.py` | Ban and attempt persistence |
 | `database/settings_db.py` | Persisted thresholds and defaults |
 | `blueprints/security.py` | Authenticated controls and data routes |

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import { EngineRetestRow } from './EngineRetestRow'
 
-const TITLE = 'Re-test engines automatically after they update'
+const TITLE = 'Test engines automatically'
 
 const settingsApi = vi.hoisted(() => ({
   getSettings: vi.fn(),
@@ -24,7 +24,7 @@ function renderRow() {
   )
 }
 
-describe('the engine re-test switch', () => {
+describe('the automatic safety test switch', () => {
   beforeEach(() => {
     settingsApi.getSettings.mockReset()
     settingsApi.updateSettings.mockReset()

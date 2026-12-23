@@ -464,7 +464,7 @@ def react_agent_config():
 # Each section of the agent configuration, so a link to one or a reload opens
 # it. Registered for the same Error404Tracker reason as /agent above.
 @react_bp.route(
-    "/agent/config/<any(models, engines, behaviour, trading, 'chat-apps', connectors, 'web-search', voice, move):section>",
+    "/agent/config/<any(models, engines, behaviour, usage, trading, 'chat-apps', connectors, 'web-search', voice, move):section>",
     strict_slashes=False,
 )
 def react_agent_config_section(section: str):
@@ -551,6 +551,11 @@ def react_websocket_test_30():
 
 @react_bp.route("/websocket/test/50")
 def react_websocket_test_50():
+    return serve_react_app()
+
+
+@react_bp.route("/websocket/test/200")
+def react_websocket_test_200():
     return serve_react_app()
 
 

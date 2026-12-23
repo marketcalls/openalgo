@@ -6,7 +6,7 @@
  * sortable Table, beside the chart. Under the card a line names the source.
  */
 
-import { Component, lazy, type ReactNode, Suspense, useState } from 'react'
+import { lazy, type ReactNode, Suspense, useState } from 'react'
 import {
   type ChosenView,
   columnFormatter,
@@ -15,6 +15,7 @@ import {
 } from '@/lib/agent/dataView'
 import { cardHead, chartMarkup, invalidMarkup, tableMarkup } from '@/lib/agent/dataViewParts'
 import { cn } from '@/lib/utils'
+import { CardSkeleton, RowsBoundary, Toggle } from './chartFrame'
 import { Unreadable } from './live'
 import { Td, Th } from './snapshot/parts'
 
@@ -107,32 +108,6 @@ function DataViewFrame({
   )
 }
 
-interface RowsBoundaryProps {
-  rows: ReactNode
-  children: ReactNode
-}
-
-/**
- * Shows the stored rows in place of a view the library threw on, or whose
- * chunk failed to load (a tab left open across an upgrade asks for a chunk
- * the server no longer has), so a data view never takes the page down.
- */
-class RowsBoundary extends Component<RowsBoundaryProps, { failed: boolean }> {
-  state = { failed: false }
-
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-
-  componentDidCatch(error: unknown) {
-    console.error('[agent viz] data view', error)
-  }
-
-  render() {
-    return this.state.failed ? this.props.rows : this.props.children
-  }
-}
-
 /** The stored rows as a plain table, a table per result, for when the library cannot draw them. */
 function PlainRows({ table }: { table: DataTable }) {
   const tables = table.parts.length > 0 ? table.parts : [table]
@@ -201,23 +176,6 @@ function StoredRows({ table }: { table: DataTable }) {
   )
 }
 
-/**
- * The library's loading card, drawn before its chunk arrives: a short line and
- * a block under a slow shimmer that stops for reduced motion.
- */
-function CardSkeleton() {
-  return (
-    <output
-      className="flex min-h-[200px] flex-col gap-3 rounded-2xl border border-border bg-card px-6 py-5"
-      aria-label="Loading the chart"
-      data-view-skeleton=""
-    >
-      <span className="data-view-skel block h-3 w-[38%] rounded-lg" />
-      <span className="data-view-skel block min-h-6 flex-1 rounded-lg" />
-    </output>
-  )
-}
-
 /** A line under the library's Card. */
 function Under({ children }: { children: ReactNode }) {
   return <p className="mt-1.5 px-1 text-[11px] text-muted-foreground">{children}</p>
@@ -256,30 +214,6 @@ function leftOut(table: DataTable, reason: string | null): string[] {
     notes.push(`${table.dropped} more ${rows} read than this view holds.`)
   }
   return notes
-}
-
-function Toggle({
-  pressed,
-  onClick,
-  children,
-}: {
-  pressed: boolean
-  onClick: () => void
-  children: string
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      onClick={onClick}
-      className={cn(
-        'rounded-md border border-border px-2 py-0.5 text-[11px]',
-        pressed ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground'
-      )}
-    >
-      {children}
-    </button>
-  )
 }
 
 /** A phrase from the server as a sentence: capital first, full stop last. */

@@ -49,7 +49,7 @@ def limit(dollars: str) -> None:
 def spent(dollars: float, *, billing: str = "metered") -> None:
     frame = {"type": "usage", "input_tokens": 1000, "output_tokens": 200, "billing": billing}
     frame["cost_usd"] = dollars
-    assert usage_ledger.book(frame, kind=usage_ledger.TURN, conversation_id=None)
+    assert usage_ledger.book(frame, kind=usage_ledger.TURN, conversation_id=None, source="you")
 
 
 class TestTheSetting:
