@@ -117,6 +117,26 @@ shows the built-in bot's. The command levels are now this one setting.
 Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
 (#2802) and @vivek-darsanapu (#2412).
 
+### Sandbox: contract size, expiry, reset and modify
+
+- **Margin and expiry profit use the contract size.** Twenty contracts of 0.001
+  BTC blocked margin for twenty whole BTC, and an expired contract booked its
+  profit the same way. Indian contracts are unchanged.
+- **An expired contract whose margin cannot be released stays open** and is
+  tried again, instead of closing with its margin still blocked.
+- **Crypto contracts settle at 17:30 IST** and the intraday square-off leaves
+  them alone. A crypto broker sees only the sandbox settings it uses.
+- **A position your current broker does not offer waits.** The square-off tried
+  to close it every minute after a switch to another market.
+- **Reset clears GTT orders too.** One left active could fire into the new
+  account.
+- **A modify is checked like a new order.** A quantity that is not a whole number
+  above zero is refused; 0.5 was stored as 0 and reported as a success. A
+  delivery sale cannot be raised past the shares held.
+- An old migration of the orders table keeps every column and index it finds.
+
+Contributed by @punksterlabs (#1628, #1703, #1659).
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest

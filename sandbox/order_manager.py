@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 import pytz
 from sqlalchemy import null, or_, update
@@ -71,6 +71,16 @@ def api_order_status(status):
 _order_id_lock = threading.Lock()
 _last_order_day = None
 _last_order_seq = -1
+
+
+def _whole_quantity(value: object) -> int | None:
+    """``value`` as a quantity that can be ordered, or None when it is not one."""
+    try:
+        quantity = Decimal(str(value))
+        whole = quantity.is_finite() and quantity > 0 and quantity % 1 == 0
+    except InvalidOperation:
+        return None
+    return int(quantity) if whole else None
 
 
 def _order_position(manager, order_data, *args, **kwargs):
@@ -813,7 +823,17 @@ class OrderManager:
             # are valid, and then only while the order is still pending.
             changes = {}
             if "quantity" in new_data:
-                new_quantity = int(new_data["quantity"])
+                new_quantity = _whole_quantity(new_data["quantity"])
+                if new_quantity is None:
+                    return (
+                        False,
+                        {
+                            "status": "error",
+                            "message": "Quantity must be a whole number above zero",
+                            "mode": "analyze",
+                        },
+                        400,
+                    )
                 # Validate lot size (from cache)
                 symbol_obj = get_symbol_info(order.symbol, order.exchange)
                 if symbol_obj and order.exchange in [
