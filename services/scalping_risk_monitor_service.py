@@ -71,8 +71,8 @@ logger = get_logger(__name__)
 MIN_TRAIL_PROFIT = 1.0  # don't trail until >= 1 in profit (matches the UI engine)
 PERSIST_THROTTLE_SEC = 1.5  # rate-limit trailing-SL writes (latest value, bounds restart staleness)
 EMIT_THROTTLE_SEC = 1.0  # debounce browser SL-update pushes
-EXIT_RETRY_COOLDOWN_SEC = 3.0  # wait before a leg whose exit sent nothing is tried again
-EXIT_RETRY_WAITS_SEC = (3.0, 6.0, 12.0, 24.0, 48.0, 60.0)  # waits of an exit that was refused
+EXIT_RETRY_COOLDOWN_SEC = 3.0  # wait before an exit is tried again, doubled per refusal
+EXIT_RETRY_LONGEST_SEC = 60.0  # up to this
 EXIT_QUIET_SEC = 120.0  # after this long without a try, the waits start small again
 TELL_AFTER_SEC = 90.0  # how long an exit may keep failing before the trader is told
 FILL_WAIT_SEC = 3.0  # time an order gets to show in the position
@@ -597,7 +597,7 @@ class ScalpingRiskMonitor:
                     "Scalping auto-exit for %s: no auth (not logged in) — will retry", symbol
                 )
                 return
-            net_qty = read_open_quantity(symbol, exchange, product, auth)
+            net_qty = self._live_net_qty(run, auth)
             if net_qty is None:
                 logger.error(
                     "Scalping auto-exit for %s: the position could not be read, "
@@ -706,12 +706,11 @@ class ScalpingRiskMonitor:
     def _read_after_exit(self, run: _ExitRun) -> int | None:
         """The leg's signed open quantity once its orders had time to fill, None if unknown."""
         time.sleep(FILL_WAIT_SEC)
-        symbol, exchange, product, _mode = run.leg
         try:
             auth = self._resolve_auth()
-            return auth and read_open_quantity(symbol, exchange, product, auth)
+            return self._live_net_qty(run, auth) if auth else None
         except Exception:
-            logger.exception("The position of %s could not be checked after its exit", symbol)
+            logger.exception("The position of %s could not be checked after its exit", run.leg[0])
             return None
         finally:
             self._remove_sessions()
@@ -773,8 +772,8 @@ class ScalpingRiskMonitor:
         """Seconds between two tries of an exit."""
         if unfinished is None or not (unfinished.gone or unfinished.refused):
             return EXIT_RETRY_COOLDOWN_SEC
-        waits = EXIT_RETRY_WAITS_SEC
-        return waits[min(max(unfinished.failures, 1), len(waits)) - 1]
+        doublings = min(max(unfinished.failures - 1, 0), 10)
+        return min(EXIT_RETRY_COOLDOWN_SEC * 2**doublings, EXIT_RETRY_LONGEST_SEC)
 
     def _finish(self, run: _ExitRun, outcome: str | None) -> bool:
         """Remove a stop that has done its work, unless the trader changed it meanwhile.
@@ -1011,6 +1010,11 @@ class ScalpingRiskMonitor:
             logger.debug("scalping_sl_update emit failed: %s", e)
 
     # ------------------------------------------------------------------ helpers
+    def _live_net_qty(self, run: _ExitRun, auth: Auth) -> int | None:
+        """The leg's signed open quantity, or None when it could not be read. None is not flat."""
+        symbol, exchange, product, _mode = run.leg
+        return read_open_quantity(symbol, exchange, product, auth)
+
     def _mode(self) -> str | None:
         """Current trading mode ('analyze'/'live') for segregating SLs.
 

@@ -196,6 +196,7 @@ class Exchange:
         ``fill`` closes its quantity at once, ``rest`` waits in the book.
         ``lost`` fills and ``lost_resting`` waits, but the answer times out.
         ``gateway`` waits, and a gateway answers HTTP 502.
+        ``slow`` fills, and the answer takes 30 seconds to time out.
         ``empty``, ``page`` and ``no_id`` fill, and the answer is an HTTP 200
         with nothing in it, a web page, or a success without an order number.
     These are not:
@@ -206,7 +207,7 @@ class Exchange:
     After the script every order fills.
     """
 
-    FILLS = ("fill", "lost", "empty", "page", "no_id")
+    FILLS = ("fill", "lost", "slow", "empty", "page", "no_id")
     ABSENT = ("refused", "refused_200", "lost_before", "no_route")
 
     def __init__(self, clock: BrokerQueueClock, broker: str, opened: int, script: list[str]):
@@ -250,7 +251,9 @@ class Exchange:
                 order["fills"].append((quantity, self.clock.now))
             self.placed.append(order)
             assert self.may_close() <= abs(self.opened), "more was sent than is open"
-        if outcome.startswith("lost"):
+        if outcome == "slow":
+            time.sleep(30)
+        if outcome.startswith("lost") or outcome == "slow":
             raise httpx.ReadTimeout("no answer")
         if outcome == "no_route":
             raise httpx.ConnectError("no route to host")
@@ -443,9 +446,7 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
         "services.order_router_service.hold_for_approval", lambda *_args, **_kwargs: None
     )
     monkeypatch.setattr("database.settings_db.get_analyze_mode", lambda: False)
-    monkeypatch.setattr(
-        scalping, "_resolve_session_auth", lambda: (None, None, "key", None, None)
-    )
+    monkeypatch.setattr(scalping, "_resolve_session_auth", lambda: (None, None, "key", None, None))
     monkeypatch.setattr(scalping, "_current_mode", lambda: "live")
     monkeypatch.setattr(monitor_module, "threading", _Threading(clock))
 

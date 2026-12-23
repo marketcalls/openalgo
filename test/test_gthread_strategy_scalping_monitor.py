@@ -175,7 +175,7 @@ def test_a_breach_starts_one_exit_however_many_ticks_arrive(monitor, monkeypatch
     started = []
     release = threading.Event()
 
-    def exit_worker(key, state, reason, ltp):
+    def exit_worker(key, *_args):
         started.append(key)
         release.wait(2)
         with monitor._lock:

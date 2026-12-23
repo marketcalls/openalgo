@@ -45,6 +45,7 @@ REPEATS_AN_UNCLEAR_ORDER = {
     ("paytm", "a timeout"),
     ("paytm", "a dropped connection"),
     ("iiflcapital", "an error that says to try later"),
+    ("coindcx", "a 403 page"),
     ("coindcx", "a 503 page"),
 }
 
@@ -148,6 +149,7 @@ UNCLEAR: dict[str, Callable[[str], httpx.Response]] = {
     "a 503 page": lambda _name: httpx.Response(503, text="<html>Service Unavailable</html>"),
     "a 504": lambda _name: httpx.Response(504, content=b""),
     "a 429 page": lambda _name: httpx.Response(429, text="<html>Slow down</html>"),
+    "a 403 page": lambda _name: httpx.Response(403, text="<html>Forbidden</html>"),
     "a 408": lambda _name: httpx.Response(408, json={"message": "Request timeout"}),
     "a timeout": lambda _name: _raise(httpx.ReadTimeout("timed out")),
     "a dropped connection": lambda _name: _raise(httpx.RemoteProtocolError("disconnected")),
@@ -458,6 +460,8 @@ class TestFailedPositionRead:
         module = importlib.import_module(f"broker.{name}.api.order_api")
         for attribute, fake in SPECS[name].patches.items():
             monkeypatch.setattr(module, attribute, fake)
+        if hasattr(module, "fetch_ltps"):
+            monkeypatch.setattr(module, "fetch_ltps", lambda *_args: {})
         monkeypatch.setenv("BROKER_API_KEY", "USER01:::CLIENT01:::CODE01")
         monkeypatch.setenv("BROKER_API_SECRET", "SECRET01")
         monkeypatch.setattr(time, "sleep", lambda _seconds: None)
