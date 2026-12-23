@@ -79,19 +79,21 @@ def watch_for_unanswered_writes():
 
 @dataclass(frozen=True)
 class BrokerAnswer:
-    """What came back for one request a broker may have received.
+    """What came back for one request to a broker.
 
     Attributes:
         is_write: Whether the request could change something at the broker.
         target: The path and query it was sent to.
         status: The HTTP status, or None when no whole answer arrived.
         body: The decoded body. It and the query can hold a token: never log them.
+        was_sent: False when the broker cannot have received the request.
     """
 
     is_write: bool
     target: str
     status: int | None
     body: bytes = b""
+    was_sent: bool = True
 
 
 @contextmanager
@@ -100,11 +102,10 @@ def watch_for_answers() -> Iterator[list[BrokerAnswer]]:
 
     A plugin may turn an answer it cannot read into an ordinary error, so its
     result does not say whether an order was refused or may have been placed.
-    The answer does. A write that never left OpenAlgo is not listed: nothing is
-    at the broker. Outside a watch no answer is read here.
+    The answer does. Outside a watch no answer is read here.
 
     Yields:
-        list[BrokerAnswer]: One entry per answered or unanswered request.
+        list[BrokerAnswer]: One entry per request, answered or not.
     """
     previous = getattr(_watch, "answers", None)
     answers: list[BrokerAnswer] = []
@@ -135,9 +136,8 @@ def _note_no_answer(request: httpx.Request, error: httpx.TransportError) -> None
     if answers is None:
         return
     is_write = request.method not in _READ_METHODS
-    if is_write and not request_may_have_been_sent(error):
-        return
-    answers.append(BrokerAnswer(is_write, _target(request), None))
+    was_sent = request_may_have_been_sent(error)
+    answers.append(BrokerAnswer(is_write, _target(request), None, was_sent=was_sent))
 
 
 def _target(request: httpx.Request) -> str:

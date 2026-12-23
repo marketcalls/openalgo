@@ -181,7 +181,7 @@ def judge(
     Returns:
         The outcome, and the broker's words when it is a refusal.
     """
-    readings = [_read(answer) for answer in answers if answer.is_write]
+    readings = [_read(answer) for answer in answers if answer.is_write and answer.was_sent]
     last, reason = readings[-1] if readings else (None, "")
     if last is _Reading.REFUSAL and not any(
         reading in (_Reading.NOTHING, _Reading.ERROR) for reading, _reason in readings

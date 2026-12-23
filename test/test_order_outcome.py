@@ -8,7 +8,6 @@ order at the broker. No broker account and no network are involved.
 """
 
 import ast
-import importlib
 import json
 import time
 from collections.abc import Callable
@@ -19,13 +18,15 @@ from typing import Any
 import httpx
 import pytest
 
+import database.auth_db as auth_db
 import utils.httpx_client as httpx_client
+from services import positionbook_service
+from services.scalping_exit import Leg, read_open_quantity
 from test.scalping_desk import PLACED, load_plugin, use_network
 from test.test_position_read_failure import BROKERS, REQUEST_AWARE, SPECS
 from utils.broker_backpressure import BrokerBusyError
 from utils.order_outcome import (
     Outcome,
-    failed_position_read,
     judge,
     send_order,
     watch_order_outcomes,
@@ -449,51 +450,50 @@ def test_outside_a_watch_nothing_is_judged():
     assert send_order(module, dict(ORDER), "token") is answer
 
 
-def _book(name: str, quantity: int | None, request: httpx.Request) -> Any:
-    spec = SPECS[name]
-    return spec.book(request, quantity) if name in REQUEST_AWARE else spec.book(quantity)
+@pytest.fixture
+def position(monkeypatch):
+    """Reads a leg through the position service and a broker's real plugin."""
 
-
-class TestFailedPositionRead:
-    """A plugin may show a book it could not read as an empty one."""
-
-    @staticmethod
-    def _read(monkeypatch, name, answer):
-        module = importlib.import_module(f"broker.{name}.api.order_api")
-        for attribute, fake in SPECS[name].patches.items():
+    def read(name, answer):
+        spec = SPECS[name]
+        module = load_plugin(monkeypatch, name)
+        for attribute, fake in spec.patches.items():
             monkeypatch.setattr(module, attribute, fake)
-        if hasattr(module, "fetch_ltps"):
-            monkeypatch.setattr(module, "fetch_ltps", lambda *_args: {})
-        monkeypatch.setenv("BROKER_API_KEY", "USER01:::CLIENT01:::CODE01")
-        monkeypatch.setenv("BROKER_API_SECRET", "SECRET01")
         monkeypatch.setattr(time, "sleep", lambda _seconds: None)
-
+        monkeypatch.setattr("database.settings_db.get_analyze_mode", lambda: False)
+        for owner in (positionbook_service, auth_db):
+            monkeypatch.setattr(owner, "get_auth_token_broker", lambda _key: (spec.auth, name))
         use_network(monkeypatch, answer)
-        with httpx_client.watch_for_answers() as answers:
-            try:
-                book = module.get_positions(SPECS[name].auth)
-            except Exception:  # noqa: BLE001 - the service answers it as an error
-                return True
-        reported = isinstance(book, dict) and book.get("status") == "error"
-        return reported or failed_position_read(answers, name)
+        return read_open_quantity(Leg("SBIN", "NSE", "MIS"), ("key", None, None))
 
-    @pytest.mark.parametrize("quantity", [None, 10])
-    @pytest.mark.parametrize("name", BROKERS)
-    def test_a_book_that_was_read_is_not_a_failure(self, monkeypatch, name, quantity):
-        assert not self._read(
-            monkeypatch,
-            name,
-            lambda request: httpx.Response(200, json=_book(name, quantity, request)),
-        )
+    return read
 
-    @pytest.mark.parametrize("failure", ["error", "empty", "page", "500", "timeout"])
-    @pytest.mark.parametrize("name", BROKERS)
-    def test_a_failed_read_is_seen(self, monkeypatch, name, failure):
-        failures = {
-            "error": lambda: httpx.Response(200, json=SPECS[name].error),
-            "empty": lambda: httpx.Response(200, content=b""),
-            "page": lambda: httpx.Response(200, text="<html>Bad Gateway</html>"),
-            "500": lambda: httpx.Response(500, json={"message": "Internal Server Error"}),
-            "timeout": lambda: _raise(httpx.ReadTimeout("timed out")),
-        }
-        assert self._read(monkeypatch, name, lambda _request: failures[failure]())
+
+@pytest.mark.parametrize("name", BROKERS)
+def test_an_empty_position_book_is_flat(position, name):
+    book = SPECS[name].book
+
+    def answer(request):
+        empty = book(request, None) if name in REQUEST_AWARE else book(None)
+        return httpx.Response(200, json=empty)
+
+    assert position(name, answer) == 0
+
+
+FAILED_READS: dict[str, Callable[[str], httpx.Response]] = {
+    "the error envelope": lambda name: httpx.Response(200, json=SPECS[name].error),
+    "the error envelope with a 401": lambda name: httpx.Response(401, json=SPECS[name].error),
+    "an empty 200": lambda _name: httpx.Response(200, content=b""),
+    "a web page": lambda _name: httpx.Response(200, text="<html>Bad Gateway</html>"),
+    "a 500": lambda _name: httpx.Response(500, json={"message": "Internal Server Error"}),
+    "a 502 page": lambda _name: httpx.Response(502, text="<html>Bad Gateway</html>"),
+    "a timeout": lambda _name: _raise(httpx.ReadTimeout("timed out")),
+    "no connection": lambda _name: _raise(httpx.ConnectError("connection refused")),
+}
+
+
+@pytest.mark.parametrize("failure", FAILED_READS)
+@pytest.mark.parametrize("name", BROKERS)
+def test_a_position_book_that_was_not_read_is_not_flat(position, name, failure):
+    """Several plugins show a book they could not read as an empty one."""
+    assert position(name, lambda _request: FAILED_READS[failure](name)) is None
