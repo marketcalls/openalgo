@@ -264,7 +264,7 @@ def test_a_container_goes_with_its_folder_and_forgetting_takes_back_every_grant(
         import shutil
 
         shutil.rmtree(gone)
-        grok_build_box.sweep(root)
+        grok_build_box.sweep(root, {gone.name, kept.name})
 
         assert not _profile(names["c-gone"]).exists()
         assert _profile(names["c-kept"]).exists()
@@ -1394,7 +1394,7 @@ def test_a_plain_python_start_under_the_profile_with_one_rule_more_at_a_time(
     for name in ("dyld-support.sb", "system.sb"):
         sb = Path("/System/Library/Sandbox/Profiles") / name
         lines.append(f"--- {sb}: " + (sb.read_text(errors="replace") if sb.is_file() else "absent"))
-    codes = {}
+    codes: dict[str, int | None] = {}
     for name, extra in MAC_ADDITIONS:
         argv = [
             mac_box.SANDBOX_EXEC,
