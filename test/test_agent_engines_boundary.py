@@ -653,16 +653,50 @@ def _contained_process_said(
     return json.loads(shown.strip().splitlines()[-1])
 
 
+def _uncontained_process_said(tmp_path: Path, pid: int, value: str) -> dict:
+    """What :data:`PROCESS_PROBE` says about process ``pid`` from outside any box."""
+    import json
+    import shutil
+    import subprocess
+
+    from services.agent.engines.acp import grok_build_inside
+
+    out = tmp_path / f"free-{uuid.uuid4().hex[:8]}"
+    out.mkdir()
+    (out / "probe.py").write_text(PROCESS_PROBE)
+    shutil.copy2(grok_build_inside.__file__, out / "grok_build_inside.py")
+    done = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            str(out / "probe.py"),
+            str(pid),
+            PLANTED_VARIABLE,
+            value,
+            str(out),
+        ],
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr.decode(errors="replace")[-2000:]
+    return json.loads(done.stdout.decode().strip().splitlines()[-1])
+
+
 @windows
 def test_a_contained_process_cannot_open_another_process_of_the_user(
     tmp_path: Path, container: str, runtime: Path, session: win_box.Session
 ) -> None:
     """Another process of the same user, outside the box, with a value planted in
-    its environment: its memory does not open from inside, and the launcher's
-    own check sees it refused."""
+    its environment: read from outside, the value is there; from inside, its
+    memory does not open, and the launcher's own check sees it refused."""
     with _sibling() as (pid, value):
+        free = _uncontained_process_said(tmp_path, pid, value)
         said = _contained_process_said(tmp_path, container, runtime, session, pid, value)
 
+    assert free["environment"] == "planted value yes", free
+    assert free["launcher_check"] == "process", free
     assert said["query_and_read"].startswith("refused"), said
     assert said["read"].startswith("refused"), said
     assert "environment" not in said, said
