@@ -31,13 +31,11 @@ your own data or on figures from a web page it opened.
   where they came from, so the line is no longer lost when a long report is
   cut, and names the cards and numbers that only the view in OpenAlgo shows.
 
-### Nubra quotes and depth on Market Data V2
-
-### Nubra quotes, depth and history on Market Data V2
+### Nubra market data on Market Data V2
 
 Nubra stops its first market data service on 31 December 2026. Quotes, depth,
-charts, history and the prices behind the option tools now come from its
-replacement. Live streaming still uses the first service and moves separately.
+charts, history, live prices and the prices behind the option tools now come
+from its replacement.
 
 - An index shows its open, high and low after the close, and a future its open
   interest. Both read 0 before.
@@ -49,6 +47,12 @@ replacement. Live streaming still uses the first service and moves separately.
 - 1 second candles go back about a week and carry no open interest.
 - A history that cannot be read in full is an error, where the missing part was
   left out silently before.
+- Live prices carry the open interest of futures and options.
+- The MCX indices stream live prices.
+- When Nubra ends the session, live prices wait for your next login instead of
+  reconnecting over and over.
+- Order updates use Nubra's current order feed. They connect to no other address
+  when Nubra cannot be asked for it.
 - **After upgrading:** download the master contract, or log in to Nubra again.
   Until then 35 less common indices have no quote or chart.
 

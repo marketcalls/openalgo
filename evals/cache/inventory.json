@@ -361,19 +361,6 @@
    "crosses_processes": false
   },
   {
-   "id": "broker/nubra/streaming/nubra_adapter.py:NubraWebSocketAdapter.ohlcv_cache",
-   "role": "cache",
-   "owner": "nubra streaming",
-   "holds": "market-data",
-   "ttl_s": null,
-   "maxsize": null,
-   "lock": "self.lock",
-   "invalidated_by": [
-    ":module"
-   ],
-   "crosses_processes": false
-  },
-  {
    "id": "broker/samco/streaming/samco_adapter.py:SamcoWebSocketAdapter._index_listing_cache",
    "role": "cache",
    "owner": "samco streaming",
