@@ -75,7 +75,12 @@ DRAWN = "This answer also has a chart or view, which shows in OpenAlgo's chat."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
 PAUSED_HERE = "{bot} is paused here. Turn it back on in OpenAlgo, Agent settings, Chat apps."
 OFF_HERE = "{app} is off for {bot}, so this request waits in OpenAlgo: {url}"
-APP_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
+APP_NAMES = {
+    "telegram": "Telegram",
+    "whatsapp": "WhatsApp",
+    "slack": "Slack",
+    "discord": "Discord",
+}
 ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
 LACKS = (
     "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
@@ -561,7 +566,8 @@ def chat_for(link: dict[str, Any], words: str) -> int:
 def _keep_working(messenger: Messenger, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
-            messenger.working()
+            with session_cleanup():
+                messenger.working()
         except Exception:
             logger.exception("Could not show the bot working")
         stop.wait(WORKING_EVERY_SECONDS)
@@ -666,7 +672,8 @@ def _answering(account: ChannelAccount) -> _Answering | None:
     if link is None or not channel_approvals.answers(link):
         return None
     user_id = str(link["user_id"])
-    held = channel_approvals.take_question(account.kind, user_id)
+    sender = channel_approvals.account_key(account)
+    held = channel_approvals.take_question(account.kind, user_id, sender=sender)
     if held is None:
         return None
     try:
@@ -749,12 +756,15 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
 
 def channel_of(account: ChannelAccount, trading: bool) -> dict[str, Any]:
     """Where a queued message came from, kept with it so its answer goes back there."""
-    return {
+    channel: dict[str, Any] = {
         "kind": account.kind,
         "external_id": account.external_id,
         "chat_id": account.chat_id,
         "trading": trading,
     }
+    if account.reply_to:
+        channel["reply_to"] = account.reply_to
+    return channel
 
 
 def _queued(account: ChannelAccount, turn: Turn, words: str) -> bool:
@@ -775,7 +785,27 @@ def messenger_for(channel: Mapping[str, Any]) -> Messenger | None:
         from services.agent.whatsapp_chat import WhatsAppMessenger
 
         return WhatsAppMessenger(str(channel.get("external_id") or ""))
+    if kind == "slack":
+        from services.agent.slack_chat import SlackMessenger
+
+        account = _account_of(channel)
+        return SlackMessenger(account.chat_id, account=account)
+    if kind == "discord":
+        from services.agent.discord_chat import messenger_of
+
+        return messenger_of(_account_of(channel))
     return None
+
+
+def _account_of(channel: Mapping[str, Any]) -> ChannelAccount:
+    """The account a queued message came from, as :func:`channel_of` kept it."""
+    return ChannelAccount(
+        kind=str(channel.get("kind") or ""),
+        external_id=str(channel.get("external_id") or ""),
+        chat_id=str(channel.get("chat_id") or ""),
+        label="",
+        reply_to=str(channel.get("reply_to") or ""),
+    )
 
 
 def _answers_in(channel: Mapping[str, Any], user_id: str) -> bool:

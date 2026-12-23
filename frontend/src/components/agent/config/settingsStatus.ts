@@ -1,6 +1,7 @@
 import type {
   AgentModel,
   ChannelListing,
+  ChatAppKind,
   ChatGptStatus,
   VoiceConfig,
   WebSearchConfig,
@@ -162,6 +163,28 @@ export function whatsappStatus(listing: ChannelListing | undefined, failed: bool
   if (!linked) return { tone: null, text: 'Off · Link WhatsApp first' }
   if (!yours) return { tone: null, text: 'Off · Linked by another user' }
   return { tone: null, text: 'Off' }
+}
+
+/** A Slack or Discord chat app's line: connected and paired, or what it needs next. */
+export function chatAppStatus(
+  kind: ChatAppKind,
+  listing: ChannelListing | undefined,
+  failed: boolean
+): RowStatus {
+  if (failed) return { tone: 'attention', text: 'Could not read the chat apps' }
+  if (!listing) return { tone: null, text: 'Checking' }
+  const app = listing[kind]
+  if (app.tokens === 'unreadable') return { tone: 'attention', text: 'Connect again' }
+  if (app.tokens === 'partial' || (app.tokens === 'missing' && app.running)) {
+    return { tone: 'attention', text: 'Not fully disconnected' }
+  }
+  if (app.tokens !== 'set') return { tone: null, text: 'Not connected' }
+  if (app.problem) return { tone: 'attention', text: `Not connected · ${app.problem}` }
+  if (!app.running) return { tone: 'attention', text: 'Not connected' }
+  const paired = listing.channels.find((channel) => channel.kind === kind)
+  if (paired && !paired.enabled) return { tone: 'attention', text: `Paused · ${paired.label}` }
+  if (paired) return { tone: 'ready', text: `Paired · ${paired.label}` }
+  return { tone: null, text: 'Connected · Not paired' }
 }
 
 /** `analyzeMode` is null while the platform's mode is unknown. */
