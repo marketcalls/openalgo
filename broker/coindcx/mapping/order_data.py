@@ -5,6 +5,7 @@
 # (B-BTC_USDT, the symtoken token).
 
 from datetime import datetime
+from decimal import Decimal
 
 import pytz
 
@@ -89,7 +90,6 @@ def map_order_data(order_data):
         order["orderType"] = _PRICETYPE.get(str(order.get("order_type", "")).lower(), "")
         status = str(order.get("status", "")).lower()
         order["orderStatus"] = _STATUS.get(status, status)
-        order["quantity"] = to_number(order.get("total_quantity"))
         order["price"] = to_number(order.get("price_per_unit" if spot else "price"))
         order["triggerPrice"] = to_number(order.get("stop_price"))
         order["averagePrice"] = to_number(order.get("avg_price"))
@@ -97,8 +97,12 @@ def map_order_data(order_data):
             to_number(order.get("total_quantity")),
             to_number(order.get("remaining_quantity")),
         )
+        order["quantity"] = total
+        order["pendingQuantity"] = remaining
         order["filledQuantity"] = (
-            (total - remaining) if total is not None and remaining is not None else None
+            float(Decimal(str(total)) - Decimal(str(remaining)))
+            if total is not None and remaining is not None
+            else None
         )
         order["updateTime"] = _to_ist(order.get("created_at"))
     return order_data
@@ -156,6 +160,8 @@ def transform_order_data(orders):
         }
         if order.get("filledQuantity") is not None:
             row["filled_quantity"] = order["filledQuantity"]
+        if order.get("pendingQuantity") is not None:
+            row["pending_quantity"] = order["pendingQuantity"]
         out.append(row)
     return out
 

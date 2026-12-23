@@ -1,11 +1,12 @@
 import copy
 import importlib
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, OrderFailedEvent, OrderPlacedEvent
 from restx_api.schemas import OrderSchema
+from services.order_placement_event import publish_live_placement
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
     REQUIRED_ORDER_FIELDS,
@@ -267,22 +268,12 @@ def place_order_with_auth(
         order_response_data = {"status": "success", "orderid": order_id}
 
         if emit_event:
-            bus.publish(
-                OrderPlacedEvent(
-                    mode="live",
-                    api_type="placeorder",
-                    strategy=order_data.get("strategy", ""),
-                    symbol=order_data.get("symbol", ""),
-                    exchange=order_data.get("exchange", ""),
-                    action=order_data.get("action", ""),
-                    quantity=int(order_data.get("quantity", 0)),
-                    pricetype=order_data.get("pricetype", ""),
-                    product=order_data.get("product", ""),
-                    orderid=str(order_id),
-                    request_data=order_request_data,
-                    response_data=order_response_data,
-                    api_key=api_key,
-                )
+            publish_live_placement(
+                order_data,
+                api_type="placeorder",
+                request_data=order_request_data,
+                response_data=order_response_data,
+                api_key=api_key,
             )
 
         return True, order_response_data, 200

@@ -23,6 +23,7 @@ from typing import Any
 
 import websocket
 
+from events.order_events import event_quantity
 from utils.event_bus import bus
 from utils.logging import get_logger
 
@@ -462,7 +463,9 @@ class PollingOrderUpdateAdapter:
                                 continue
                             snapshot[orderid] = (
                                 order.get("order_status", ""),
-                                int(order.get("filled_quantity") or 0),
+                                event_quantity(
+                                    order.get("exchange", ""), order.get("filled_quantity")
+                                ),
                             )
                             by_id[orderid] = order
 
@@ -502,14 +505,18 @@ class PollingOrderUpdateAdapter:
                     symbol=order.get("symbol", ""),
                     exchange=order.get("exchange", ""),
                     action=str(order.get("action", "")).upper(),
-                    quantity=int(order.get("quantity") or 0),
+                    quantity=event_quantity(order.get("exchange", ""), order.get("quantity")),
                     price=float(order.get("price") or 0),
                     trigger_price=float(order.get("trigger_price") or 0),
                     pricetype=order.get("pricetype", ""),
                     product=order.get("product", ""),
                     order_status=raw_status,
-                    filled_quantity=int(order.get("filled_quantity") or 0),
-                    pending_quantity=int(order.get("pending_quantity") or 0),
+                    filled_quantity=event_quantity(
+                        order.get("exchange", ""), order.get("filled_quantity")
+                    ),
+                    pending_quantity=event_quantity(
+                        order.get("exchange", ""), order.get("pending_quantity")
+                    ),
                     average_price=float(order.get("average_price") or 0),
                     rejection_reason=order.get("rejection_reason", "")
                     if raw_status == "rejected"
