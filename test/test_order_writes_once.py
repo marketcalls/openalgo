@@ -3,13 +3,20 @@
 Every plugin under ``broker/`` is picked up by itself. Each one's real module
 runs over the real shared client and a fake network that gives an answer from
 which nobody can tell whether the broker took the request. Sent again, a second
-order can fill, so the broker must get exactly one. No broker account and no
-network are involved.
+order can fill, so the broker must get exactly one, under the default worker and
+under gthread. No broker account and no network are involved.
+
+Two ways to send twice stay unseen: a second request through ``requests`` or
+another client of a plugin's own, and one from a thread that starts after the
+plugin has answered. Delta Exchange's cancel all, which is not run here, cancels
+order by order when the bulk cancel gets no clear answer. That repeat is
+harmless: an order can be cancelled only once.
 """
 
 from __future__ import annotations
 
 import contextlib
+import os
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -20,6 +27,8 @@ import httpx
 import pytest
 from broker_plugins import TOKEN, _Payload, load_plugin, use_network
 from test_position_read_failure import SPECS
+
+from utils import runtime
 
 BROKER_DIR = Path(__file__).resolve().parent.parent / "broker"
 BROKERS = sorted(plugin.parent.name for plugin in BROKER_DIR.glob("*/plugin.json"))
@@ -159,9 +168,13 @@ TRY_LATER = "Something went wrong, please try after some time"
 PAGE = "<html><body>Unavailable</body></html>"
 
 UNCLEAR: dict[str, Callable[[], httpx.Response]] = {
-    "no connection": lambda: _raise(httpx.ConnectTimeout("no connection")),
     "a timeout after sending": lambda: _raise(httpx.ReadTimeout("no answer")),
     "a dropped connection": lambda: _raise(httpx.RemoteProtocolError("server disconnected")),
+    "an HTTP/2 answer that cannot be read": lambda: _raise(
+        httpx.LocalProtocolError("Invalid input ConnectionInputs.RECV_HEADERS")
+    ),
+    "a 307": lambda: httpx.Response(307, headers={"location": "https://broker.example/elsewhere"}),
+    "a 408 page": lambda: httpx.Response(408, text=PAGE),
     "a 500": lambda: httpx.Response(500, json={"message": "Internal Server Error"}),
     "a 502 page": lambda: httpx.Response(502, text=PAGE),
     "a 503 page": lambda: httpx.Response(503, text=PAGE),
@@ -176,6 +189,9 @@ UNCLEAR: dict[str, Callable[[], httpx.Response]] = {
         500, json={"status": "error", "message": TRY_LATER}
     ),
 }
+
+#: Raised while no connection was made, so the broker never saw the request.
+NEVER_LEFT = [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout]
 
 CASES = [
     (name, write)
@@ -215,6 +231,16 @@ class Broker:
         return call(api, SPECS[name].auth if name in SPECS else "token")
 
 
+@pytest.fixture(params=["default", "gthread"])
+def worker(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Run the test as under each kind of worker."""
+    started = {"worker_class": "gthread", "threads": 64, "pid": os.getpid()}
+    is_gthread = request.param == "gthread"
+    monkeypatch.setattr(runtime, "_registered", started if is_gthread else None)
+    assert runtime.gthread_active() == is_gthread
+    return request.param
+
+
 @pytest.fixture
 def plugin_answer(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
     """Send one write of a plugin; what the plugin hands to the order service."""
@@ -235,6 +261,7 @@ def send(monkeypatch: pytest.MonkeyPatch) -> Callable[..., list[str]]:
     return run
 
 
+@pytest.mark.usefixtures("worker")
 @pytest.mark.parametrize("answer", UNCLEAR)
 @pytest.mark.parametrize(("name", "write"), CASES)
 def test_a_write_with_an_unclear_answer_goes_out_once(send, name, write, answer):
@@ -249,10 +276,14 @@ def test_a_write_with_an_unclear_answer_goes_out_once(send, name, write, answer)
 TOLD_TO_CHECK = [
     *[
         (name, answer)
-        for name in ("paytm", "coindcx")
+        for name in ("paytm", "coindcx", "iiflcapital")
         for answer in (
             "a timeout after sending",
             "a dropped connection",
+            "an HTTP/2 answer that cannot be read",
+            "a 307",
+            "a 403 page",
+            "a 408 page",
             "a 500",
             "a 502 page",
             "a 503 page",
@@ -261,22 +292,119 @@ TOLD_TO_CHECK = [
             "an unreadable 200",
         )
     ],
-    ("coindcx", "a 403 page"),
     ("iiflcapital", "EC003 with a 200"),
     ("iiflcapital", "EC003 with a 400"),
     ("iiflcapital", "try later with a 500"),
 ]
 
 
+def _status_and_body(write: str, reply: Any) -> tuple[int, dict]:
+    return (reply[0].status, reply[1]) if write == "place" else (reply[1], reply[0])
+
+
+def _tells_to_check(message: str) -> bool:
+    return ("may have been" in message or "may already" in message) and "order book" in message
+
+
+@pytest.mark.usefixtures("worker")
 @pytest.mark.parametrize("write", ["place", "modify", "cancel"])
 @pytest.mark.parametrize(("name", "answer"), TOLD_TO_CHECK)
 def test_the_trader_is_told_to_check_the_order_book(plugin_answer, name, answer, write):
-    reply = plugin_answer(name, write, UNCLEAR[answer])
-    body, status = (reply[1], reply[0].status) if write == "place" else reply
-    assert status != 200
+    status, body = _status_and_body(write, plugin_answer(name, write, UNCLEAR[answer]))
+    assert status >= 400
     assert body["status"] == "error"
-    assert "may have been" in body["message"] or "may already" in body["message"]
-    assert "order book" in body["message"]
+    assert _tells_to_check(body["message"])
+    assert "<" not in body["message"]
+
+
+def test_an_order_that_iifl_took_without_naming_it_is_to_be_checked(plugin_answer):
+    _res, body, orderid = plugin_answer(
+        "iiflcapital", "place", UNCLEAR["a 200 without an order id"]
+    )
+    assert orderid is None
+    assert _tells_to_check(body["message"])
+
+
+@pytest.mark.parametrize("write", ["place", "modify", "cancel"])
+@pytest.mark.parametrize("name", ["paytm", "iiflcapital"])
+def test_a_429_page_is_a_refusal_in_plain_words(plugin_answer, name, write):
+    page = httpx.Response(429, text=PAGE)
+    status, body = _status_and_body(write, plugin_answer(name, write, lambda: page))
+    assert status >= 400
+    assert "refused this request because too many were sent" in body["message"]
+
+
+@pytest.fixture
+def pauses(monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
+    """Send one Paytm write over answers given in turn; the answer, the writes and the waits."""
+    broker = Broker(monkeypatch)
+
+    def run(write: str, *answers: Any) -> tuple[int, dict, int, list[float]]:
+        waited: list[float] = []
+        turns = iter(answers)
+
+        def answer() -> httpx.Response:
+            monkeypatch.setattr(time, "sleep", waited.append)
+            turn = next(turns)
+            return _raise(turn("")) if isinstance(turn, type) else turn
+
+        status, body = _status_and_body(write, broker.run("paytm", write, answer))
+        return status, body, len(broker.writes), waited
+
+    return run
+
+
+@pytest.mark.parametrize("write", ["place", "modify", "cancel"])
+@pytest.mark.parametrize("error", NEVER_LEFT)
+def test_paytm_tries_again_while_there_is_no_connection(pauses, error, write):
+    status, body, tries, waited = pauses(write, error, error, error)
+    assert (tries, waited) == (3, [2, 2])
+    assert status >= 400
+    assert body["message"] == "Paytm could not be reached, so nothing was sent. Try again."
+
+
+def test_a_paytm_order_goes_out_once_the_connection_is_back(pauses):
+    placed = httpx.Response(200, json={"status": "success", "data": [{"order_no": "7"}]})
+    status, body, tries, _waited = pauses("place", httpx.ConnectError, placed)
+    assert (status, tries) == (200, 2)
+    assert body["data"][0]["order_no"] == "7"
+
+
+@pytest.mark.parametrize("lost", [httpx.ReadTimeout, httpx.LocalProtocolError])
+def test_a_paytm_order_that_left_ends_the_tries(pauses, lost):
+    _status, body, tries, _waited = pauses("place", httpx.ConnectError, lost)
+    assert tries == 2
+    assert _tells_to_check(body["message"])
+
+
+@pytest.mark.parametrize("write", ["place", "modify", "cancel"])
+@pytest.mark.parametrize("error", NEVER_LEFT)
+def test_iifl_says_that_nothing_was_sent(plugin_answer, error, write):
+    reply = plugin_answer("iiflcapital", write, lambda: _raise(error("")))
+    status, body = _status_and_body(write, reply)
+    assert status >= 400
+    assert "nothing was sent" in body["message"]
+
+
+@pytest.mark.parametrize(("answer", "orders"), [("a timeout after sending", 1), ("a 502 page", 3)])
+def test_close_all_at_iifl_stops_when_an_order_is_not_answered(monkeypatch, answer, orders):
+    """The quantities were read before the first order. A trader may close the rest elsewhere."""
+    api = load_plugin(monkeypatch, "iiflcapital")
+    held = [{"instrumentId": str(n), "exchange": "NSEEQ", "netQuantity": 5} for n in range(3)]
+    sent: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if not _is_write(request):
+            return httpx.Response(200, json={"status": "Ok", "result": held})
+        sent.append(request.url.path)
+        return UNCLEAR[answer]()
+
+    use_network(monkeypatch, respond)
+    body, status = api.close_all_positions("key", "token")
+    assert len(sent) == orders
+    assert status == 207
+    assert body["message"].startswith(f"Closed positions attempted: {orders}, failed: {orders}.")
+    assert _tells_to_check(body["message"])
 
 
 @pytest.mark.parametrize("name", ["paytm", "iiflcapital", "coindcx"])

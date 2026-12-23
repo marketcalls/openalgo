@@ -147,7 +147,8 @@ def private_request(
             f"{error_message(data, response.status_code, text)}"
         )
     if is_order_write and response.status_code != 429 and _is_unclear(response, data):
-        data, text = {"status": "error", "message": UNCONFIRMED_WRITE_MESSAGE}, ""
+        status = response.status_code if response.status_code >= 400 else 502
+        return status, {"status": "error", "message": UNCONFIRMED_WRITE_MESSAGE}, ""
     return response.status_code, data, text
 
 

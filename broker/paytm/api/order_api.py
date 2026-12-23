@@ -31,13 +31,39 @@ _UNCONFIRMED_WRITE_MESSAGE = (
     "cancelled already. Check the order book before sending it again."
 )
 _NOT_SENT_MESSAGE = "Paytm could not be reached, so nothing was sent. Try again."
+_TOO_MANY_MESSAGE = (
+    "Paytm refused this request because too many were sent. Wait a few seconds and try again."
+)
+
+
+def _write_answer(response):
+    """What Paytm answered to an order write. Only its own words are a refusal.
+
+    A web page, an empty answer, a 408 and a 5xx leave open whether the order
+    reached Paytm.
+    """
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    data = data if isinstance(data, dict) else {}
+    status = response.status_code
+    if response.is_success and data:
+        return data
+    if status == 429 or (data and 400 <= status < 500 and status != 408):
+        said = data.get("message") or (response.text if data else _TOO_MANY_MESSAGE)
+        logger.error(f"API Error: Status {status} - {said}")
+        return {"status": "error", "message": said, "error_code": status, "response": data}
+    logger.error(f"Paytm write not confirmed, not sent again: HTTP {status} {response.text}")
+    return {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE, "error_code": status}
 
 
 def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, retry_delay=2):
     """Call Paytm. A read is tried up to ``max_retries`` times.
 
-    A write is sent once: after a timeout, a dropped connection or a 5xx the
-    order may be at the broker, and a second request could place it twice.
+    A write is tried again only while no connection to Paytm was made. After a
+    timeout, a dropped connection or a 5xx the order may be at the broker, and a
+    second request could place it twice.
     """
     is_write = method != "GET"
     base_url = "https://developer.paytmmoney.com"
@@ -57,6 +83,8 @@ def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, re
                 response = client.post(
                     f"{base_url}{endpoint}", headers=headers, content=payload, timeout=30.0
                 )
+            if is_write:
+                return _write_answer(response)
 
             # Try to parse response JSON even if status code is error
             try:
@@ -78,27 +106,23 @@ def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, re
                     }
                 raise httpx.HTTPError(f"HTTP {response.status_code}")
 
-            if is_write and not response_json:
-                return {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE}
             return response_json
 
         except (httpx.RequestError, httpx.HTTPError) as e:
-            if is_write:
+            if is_write and request_may_have_been_sent(e):
                 logger.error(f"Paytm write not confirmed, not sent again: {e}")
-                never_left = isinstance(
-                    e, httpx.TransportError
-                ) and not request_may_have_been_sent(e)
-                message = _NOT_SENT_MESSAGE if never_left else _UNCONFIRMED_WRITE_MESSAGE
-                return {"status": "error", "message": message, "error": str(e)}
+                return {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE, "error": str(e)}
             logger.error(f"Request error (attempt {attempt + 1}/{max_retries}): {e}")
             if attempt < max_retries - 1:
                 time.sleep(retry_delay)
                 continue
-            return {"status": "error", "message": "Request failed after retries", "error": str(e)}
+            message = _NOT_SENT_MESSAGE if is_write else "Request failed after retries"
+            return {"status": "error", "message": message, "error": str(e)}
 
         except Exception as e:
             logger.exception(f"Unexpected error: {e}")
-            return {"status": "error", "message": "Unexpected error", "error": str(e)}
+            message = _UNCONFIRMED_WRITE_MESSAGE if is_write else "Unexpected error"
+            return {"status": "error", "message": message, "error": str(e)}
 
 
 def get_order_book(auth):
