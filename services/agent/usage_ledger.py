@@ -17,7 +17,7 @@ the trader (the Agent page and the trading panel), a routine, a chat app, or
 another bot. Work that continues other work names :data:`FOLLOW` instead: a
 summary takes the chat's latest answer's source and a resumed run its first
 part's. A row whose source is None is not recorded. An engine's safety Test is
-the trader's: it runs because they turned the engine on.
+the trader's: it runs because they set the engine up.
 """
 
 from __future__ import annotations

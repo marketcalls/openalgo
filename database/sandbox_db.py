@@ -1,6 +1,8 @@
 # database/sandbox_db.py
 
 import os
+import sqlite3
+import time
 from datetime import datetime
 from decimal import Decimal
 
@@ -611,8 +613,30 @@ def _migrate_add_gtt_trigger_direction():
 #: The setting whose presence says _requeue_open_stop_orders has run here.
 STOPS_REQUEUED_KEY = "open_stop_orders_requeued"
 
+#: Seconds between attempts once the one at start-up has failed.
+STOPS_REQUEUE_RETRY_SECONDS = 1.0
 
-def _requeue_open_stop_orders():
+_stops_requeued = False
+_next_stops_requeue = 0.0
+
+
+def open_stops_requeued() -> bool:
+    """Whether "open" on an SL order says that its trigger has been touched.
+
+    It does once _requeue_open_stop_orders has run on this database, and no
+    open SL order may be filled before that. When the attempt at start-up
+    failed, this makes the next one, without waiting for a busy database: the
+    engine asks from the threads that serve every other order.
+    """
+    global _next_stops_requeue
+
+    if not _stops_requeued and time.monotonic() >= _next_stops_requeue:
+        _next_stops_requeue = time.monotonic() + STOPS_REQUEUE_RETRY_SECONDS
+        _requeue_open_stop_orders(wait=False)
+    return _stops_requeued
+
+
+def _requeue_open_stop_orders(wait: bool = True) -> None:
     """Once per database, have every open SL order wait for its trigger again.
 
     Up to 2.0.4.4 "open" did not say that an SL order's trigger had fired: it
@@ -620,15 +644,24 @@ def _requeue_open_stop_orders():
     trigger was moved after firing. The marker and the orders are written in
     one transaction, so a crash leaves neither, and an SL order opened later
     keeps its status.
+
+    Args:
+        wait: Whether to wait for the write lock as long as any other write does.
     """
     from sqlalchemy import insert, select, update
+
+    global _stops_requeued
 
     try:
         with engine.begin() as conn:
             if conn.execute(
                 select(SandboxConfig.id).where(SandboxConfig.config_key == STOPS_REQUEUED_KEY)
             ).first():
+                _stops_requeued = True
                 return
+            if not wait and conn.dialect.name == "sqlite":
+                # The app's own cursors retry a locked statement for 15 s; a plain one does not.
+                conn.connection.driver_connection.cursor(sqlite3.Cursor).execute("BEGIN IMMEDIATE")
             conn.execute(
                 insert(SandboxConfig).values(
                     config_key=STOPS_REQUEUED_KEY,
@@ -644,10 +677,19 @@ def _requeue_open_stop_orders():
                     update_timestamp=SandboxOrders.update_timestamp,
                 )
             ).rowcount
+        _stops_requeued = True
         if requeued:
             logger.info(f"{requeued} open sandbox SL order(s) now wait for their trigger again")
     except Exception as e:
-        logger.exception(f"Could not return open sandbox SL orders to their trigger: {e}")
+        _stops_requeued = False
+        if wait:
+            logger.exception(
+                "Open sandbox stop-limit (SL) orders are on hold: they could not be set to wait "
+                f"for their trigger again ({e}). This is tried again while the sandbox runs. If "
+                "they stay on hold, stop OpenAlgo and run: cd upgrade && uv run migrate_all.py"
+            )
+        else:
+            logger.debug(f"Open sandbox SL orders are still on hold: {e}")
 
 
 def init_default_config():

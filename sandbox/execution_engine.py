@@ -31,6 +31,7 @@ from database.sandbox_db import (
     SandboxPositions,
     SandboxTrades,
     db_session,
+    open_stops_requeued,
 )
 from database.token_db import get_symbol_info
 from sandbox.charges import CHARGE_COLUMNS, NO_CHARGES
@@ -513,6 +514,13 @@ class ExecutionEngine:
                 )
                 return
 
+            if order.price_type == "SL" and order.order_status == "open":
+                if not open_stops_requeued():
+                    logger.debug(f"SL order {order.orderid} is on hold until its trigger is reset")
+                    return
+                # The reset may have come after this copy was read.
+                db_session.refresh(order)
+
             # SL/SL-M orders resting in "trigger pending" (the Stop-Loss book,
             # not the regular book) only ever get a trigger check here - never
             # the full open-order price-type logic below, which assumes an
@@ -618,6 +626,9 @@ class ExecutionEngine:
                 )
                 self._execute_order(order, ltp)
                 return
+
+            if not open_stops_requeued():
+                return  # The reset would take back an "open" written before it.
 
             logger.info(
                 f"SL order {order.orderid} triggered at LTP {ltp} "

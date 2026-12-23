@@ -696,7 +696,7 @@ class Your_brokerWebSocketAdapter(BaseBrokerWebSocketAdapter):
             symbol: Trading symbol (e.g., 'RELIANCE')
             exchange: Exchange code (e.g., 'NSE')
             mode: 1=LTP, 2=Quote, 3=Depth
-            depth_level: Market depth levels (5, 20, or 30)
+            depth_level: Market depth levels (5, 20, 30, 50 or 200)
 
         Returns:
             dict: {"status": "success", "actual_depth": 5} or {"status": "error", "message": "..."}
@@ -740,7 +740,7 @@ Start from a maintained adapter with the same broker protocol rather than copyin
 
 Publisher payloads contain the normalized market fields themselves. The proxy wraps them under `data` and adds `symbol`, `exchange`, numeric `mode`, and `broker` in the public [wire format](prompt/websockets-format.md). Topics do not contain a broker prefix; preserve multi-part exchange names and symbols with underscores. The listener may fan a higher-mode publication out to lower-mode owners, tagging the recipient's subscribed mode. Timestamps and optional quote/depth fields must match the adapter's actual feed, not a static list of every possible field.
 
-Rupeezy and Sahi are now part of the 38-plugin inventory. Both adapters expose LTP/Quote/Depth modes with five-level depth; the exchange and instrument rules still apply. Sahi's stream omits OHLC and previous close. Groww's quote payload comes from its merged cache and is commonly LTP-only. Fyers, Upstox, Kotak and other adapters include available quote fields in Depth frames. Read their capability registries and mapping functions when adding support, rather than assuming that all brokers supply identical fields.
+Rupeezy and Sahi are part of the 40-plugin inventory. Both adapters expose LTP/Quote/Depth modes with five-level depth; the exchange and instrument rules still apply. Sahi's stream omits OHLC and previous close. Groww's quote payload comes from its merged cache and is commonly LTP-only. Fyers, Upstox, Kotak and other adapters include available quote fields in Depth frames. Read their capability registries and mapping functions when adding support, rather than assuming that all brokers supply identical fields.
 
 ### Connection Pooling Support
 
@@ -784,7 +784,7 @@ A new broker must be registered in **all** of the following locations:
 Add your broker to the "Supported Brokers" section (alphabetical order):
 
 ```markdown
-## Supported Brokers (39 plugins)
+## Supported Brokers (40 plugins)
 
 <details>
 <summary>View All Supported Brokers</summary>
@@ -1244,7 +1244,7 @@ Study these implementations for the pattern closest to your broker:
 
 ---
 
-## Appendix: Complete Plugin Inventory (38)
+## Appendix: Complete Plugin Inventory (40)
 
 This inventory is derived from `broker/*/plugin.json`. Authentication requirements must be read from the adapter and the broker's current developer instructions rather than copied from a static cross-broker table.
 
@@ -1257,7 +1257,7 @@ This inventory is derived from `broker/*/plugin.json`. Authentication requiremen
 > grep VALID_BROKERS .sample.env | tr ',' '\n' | wc -l
 >
 > # Check for hard-coded counts across docs, skills, and shipped UI copy
-> rg -n "\b3[0-9]\+?\s*(plugins?|brokers?|Indian brokers?)\b|Inventory \(3[0-9]\)" \
+> rg -n "\b[34][0-9]\+?\s*(plugins?|brokers?|Indian brokers?)\b|Inventory \([34][0-9]\)" \
 >    README.md CONTRIBUTING.md DOCKER_README.md DISCOVERY_MAP.md \
 >    docs/ .claude/skills/ frontend/src/ \
 >    --glob '!docs/audit/**' --glob '!docs/releases/**' --glob '!docs/superpowers/**'
@@ -1268,38 +1268,40 @@ This inventory is derived from `broker/*/plugin.json`. Authentication requiremen
 | 1 | `aliceblue` | Securities |
 | 2 | `angel` | Securities |
 | 3 | `arrow` | Securities |
-| 4 | `compositedge` | Securities |
-| 5 | `definedge` | Securities |
-| 6 | `deltaexchange` | Crypto derivatives |
-| 7 | `dhan` | Securities |
-| 8 | `dhan_sandbox` | Securities sandbox |
-| 9 | `firstock` | Securities |
-| 10 | `fivepaisa` | Securities |
-| 11 | `fivepaisaxts` | Securities |
-| 12 | `flattrade` | Securities |
-| 13 | `fyers` | Securities |
-| 14 | `groww` | Securities |
-| 15 | `hdfcsecurities` | Securities |
-| 16 | `hdfcsky` | Securities |
-| 17 | `ibulls` | Securities |
-| 18 | `iifl` | Securities |
-| 19 | `iiflcapital` | Securities |
-| 20 | `indmoney` | Securities |
-| 21 | `jainamxts` | Securities |
-| 22 | `kotak` | Securities |
-| 23 | `motilal` | Securities |
-| 24 | `mstock` | Securities |
-| 25 | `nubra` | Securities |
-| 26 | `paytm` | Securities |
-| 27 | `pocketful` | Securities |
-| 28 | `rmoney` | Securities |
-| 29 | `rupeezy` | Securities |
-| 30 | `sahi` | Securities |
-| 31 | `samco` | Securities |
-| 32 | `shoonya` | Securities |
-| 33 | `tradejini` | Securities |
-| 34 | `tradesmart` | Securities |
-| 35 | `upstox` | Securities |
-| 36 | `wisdom` | Securities |
-| 37 | `zebu` | Securities |
-| 38 | `zerodha` | Securities |
+| 4 | `coindcx` | Crypto spot and perpetuals |
+| 5 | `compositedge` | Securities |
+| 6 | `definedge` | Securities |
+| 7 | `deltaexchange` | Crypto derivatives |
+| 8 | `dhan` | Securities |
+| 9 | `dhan_sandbox` | Securities sandbox |
+| 10 | `firstock` | Securities |
+| 11 | `fivepaisa` | Securities |
+| 12 | `fivepaisaxts` | Securities |
+| 13 | `flattrade` | Securities |
+| 14 | `fyers` | Securities |
+| 15 | `groww` | Securities |
+| 16 | `hdfcsecurities` | Securities |
+| 17 | `hdfcsky` | Securities |
+| 18 | `ibulls` | Securities |
+| 19 | `iifl` | Securities |
+| 20 | `iiflcapital` | Securities |
+| 21 | `indmoney` | Securities |
+| 22 | `jainamxts` | Securities |
+| 23 | `kotak` | Securities |
+| 24 | `motilal` | Securities |
+| 25 | `mstock` | Securities |
+| 26 | `nubra` | Securities |
+| 27 | `nuvama` | Securities |
+| 28 | `paytm` | Securities |
+| 29 | `pocketful` | Securities |
+| 30 | `rmoney` | Securities |
+| 31 | `rupeezy` | Securities |
+| 32 | `sahi` | Securities |
+| 33 | `samco` | Securities |
+| 34 | `shoonya` | Securities |
+| 35 | `tradejini` | Securities |
+| 36 | `tradesmart` | Securities |
+| 37 | `upstox` | Securities |
+| 38 | `wisdom` | Securities |
+| 39 | `zebu` | Securities |
+| 40 | `zerodha` | Securities |

@@ -70,13 +70,14 @@ from flask.typing import ResponseReturnValue
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from database import agent_db, agent_engines_db
+from database import agent_db, agent_engine_tests_db, agent_engines_db
 from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
 from services.agent import attachments as agent_attachments
 from services.agent import (
+    approval_levels,
     automation_switches,
     backup_model,
     bot_history,
@@ -144,7 +145,13 @@ from services.agent.engines import run as engine_run
 from services.agent.engines import standalone as engine_standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
-from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
+from services.agent.engines.spec import (
+    EngineSpec,
+    UnknownEngine,
+    current_platform,
+    get_spec,
+    known_engines,
+)
 from services.agent.frames import (
     SSE_HEADERS,
     BackupModel,
@@ -2534,8 +2541,13 @@ def _engine_snapshot(
         "sign_in_method": _sign_in_method(row),
         "confinement": confinement,
         "changed_since_test": changed,
-        "retesting": engine_retest.running(spec.kind),
-        "last_retest": engine_retest.last_outcome(spec.kind),
+        "retesting": changed and engine_retest.running(spec.kind),
+        "testing": engine_confinement.testing(spec.kind) or engine_retest.running(spec.kind),
+        "test_waiting": engine_retest.waiting(spec.kind),
+        "last_test": engine_retest.last_test(spec.kind),
+        "test_refusal": engine_chat.test_unready(spec) or engine_retest.no_api_key(),
+        "tests_after_sign_in": engine_retest.tests_after_sign_in(spec, confinement),
+        "tests_on_set_up": not changed and engine_retest.tests_on_set_up(spec, confinement),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2543,6 +2555,7 @@ def _engine_snapshot(
         "tripped_by": list(spec.confinement.tripped_by),
         "sandbox_blocked": bool(row["sandbox_blocked"]),
         "enabled": bool(saved.get("enabled")),
+        "switched_off": engine_chat.switched_off(spec),
         "reason": row["reason"],
         "install_command": install,
         "sign_in_kind": sign_in.kind,
@@ -2729,20 +2742,66 @@ def refresh_engines():
     """Look for every engine again, the search path and login shell included.
 
     Returns at once. While a refresh runs, one more is queued behind it
-    however many times this is called.
+    however many times this is called. The body may name the engine
+    (``{signed_in: kind}``) whose terminal sign-in the trader just did: found
+    signed out before, it then has its first safety Test once the check finds
+    it signed in.
 
     Returns:
-        202 ``{data: {refreshing: true}}``.
+        202 ``{data: {refreshing: true}}``; 404 for an unknown engine.
     """
+    body, refusal = _json_body(optional=True)
+    if refusal:
+        return refusal
+    signed_in = body.get("signed_in")
+    spec = None
+    if signed_in is not None:
+        if not isinstance(signed_in, str):
+            return _error("Name the engine you signed in to.", 400)
+        spec, refusal = _engine_spec_or_404(signed_in)
+        if refusal:
+            return refusal
     settings, refusal = _saved_engines()
     if refusal:
         return refusal
     try:
+        if spec is not None and _reads_signed_out(spec):
+            engine_retest.ask_for_test(spec)
         engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings))
     except Exception:
         logger.exception("Could not start an engine refresh")
         return _error("OpenAlgo could not start a new check. Try again.", 500)
     return _ok({"data": {"refreshing": True}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>/set-up", methods=["POST"])
+@check_session_validity
+@_api_limit
+def set_up_engine(kind: str):
+    """The trader pressed Set up on the engine's row. One found signed in and never tested
+    then has its first safety Test, which spends one short request on its account;
+    anything else is left as it is.
+
+    Returns:
+        202 ``{data: EngineSnapshot}``; 404 for an unknown engine.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    try:
+        engine_retest.ask_on_set_up(spec)
+        settings, refusal = _saved_engines()
+        if refusal:
+            return refusal
+        return _ok({"data": _one_engine(settings, spec.kind)}, 202)
+    except Exception:
+        logger.exception("Could not set up engine %s", spec.kind)
+        return _error(f"OpenAlgo could not start the safety test for {spec.title}. Try again.", 500)
+
+
+def _reads_signed_out(spec: EngineSpec) -> bool:
+    state = engine_discovery.current_state(spec.kind)
+    return state is not None and state.sign_in is not None and state.sign_in.signed_in is False
 
 
 @agent_bp.route("/api/engines/<kind>/install", methods=["POST"])
@@ -2801,6 +2860,10 @@ def save_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s saved", kind, env)
+    try:
+        engine_retest.ask_for_test(spec)
+    except SQLAlchemyError:
+        logger.exception("Could not ask for the safety test of engine %s", kind)
     _check_engines_keeping_model_lists_their_keys_match(settings)
     return _ok(
         {
@@ -2838,6 +2901,7 @@ def remove_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s removed", kind, env)
+    agent_engine_tests_db.withdraw_request(kind)
     _check_engines_keeping_model_lists_their_keys_match(settings)
     return _ok(
         {
@@ -2851,13 +2915,15 @@ def remove_engine_key(kind: str, env: str):
 @check_session_validity
 @_test_limit
 def update_engine(kind: str):
-    """Switch an engine on or off for chats, or save or clear its program path.
+    """Save or clear an engine's program path, or switch the engine on or off for chats.
 
-    The body is ``{enabled}`` alone or ``{cli_path}`` alone. Turning an engine
-    on needs an engine that answers chats in this release, whose program
-    passed the safety Test and has not changed since, and is installed,
-    current and not signed out. Turning it off leaves its model rows; a chat
-    on one is refused.
+    The body is ``{enabled}`` alone or ``{cli_path}`` alone. An engine is on
+    once it passes the safety Test, so no page sends ``enabled``; it is kept
+    for clients that do. Turning an engine on needs an engine that answers
+    chats in this release, whose program passed the safety Test and has not
+    changed since, and is installed, current and not signed out. Turning it
+    off leaves its model rows; a chat on one is refused until it is turned on
+    or passes the Test again.
 
     A path is saved only when the program there answers ``--version`` as this
     engine, which refuses another program and a pasted install line. ``null``
@@ -2929,6 +2995,8 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     if refusal:
         return _error(refusal, 400)
     saved = agent_engines_db.set_enabled(spec.kind, enabled)
+    if not enabled:
+        agent_engine_tests_db.withdraw_request(spec.kind)
     if saved is agent_engines_db.SwitchSaved.KEPT_OFF:
         return _error(engine_run.kept_off_sentence(spec.title), 400)
     if saved is agent_engines_db.SwitchSaved.UNTESTED:
@@ -2965,7 +3033,7 @@ def test_engine(kind: str):
     ``model`` to test on, one the engine lists or null for its own default,
     which later Tests keep once this one starts; an empty body or one without
     ``model`` tests on the model kept. A pass saves the
-    engine as confined for the program installed now; a fail switches it off
+    engine as confined for the program installed now and turns it on for chats; a fail switches it off
     with the reason; an inconclusive Test changes nothing.
 
     Returns:
@@ -3248,6 +3316,7 @@ def sign_out_engine(kind: str):
     if refusal:
         return refusal
 
+    agent_engine_tests_db.withdraw_request(kind)
     try:
         result = _device_login().sign_out(
             kind, cli_paths=engine_discovery.saved_cli_paths(settings)
@@ -7114,7 +7183,7 @@ def _engine_chat_ready() -> bool:
         and (
             not engine_confinement.program_changed(kind, fingerprint) or engine_retest.running(kind)
         )
-        for kind, fingerprint in agent_db.ready_engine_fingerprints().items()
+        for kind, fingerprint in known_engines(agent_db.ready_engine_fingerprints()).items()
     )
 
 
@@ -8124,6 +8193,7 @@ def _open_chat_turn(
         tool_frames=viz_sink_module.frame_hook(viz_sink),
         user_message_id=user_message_id,
         live=live_frames.live_of(context),
+        approval_level=approval_levels.label_now(context),
         steering=_steering_for(conversation_id, background=origin is not None),
     )
 
@@ -8765,6 +8835,7 @@ def _backup_run(
             tool_frames=viz_sink_module.frame_hook(viz_sink),
             user_message_id=user_message_id,
             live=live_frames.live_of(context),
+            approval_level=approval_levels.label_now(context),
             steering=_steering_for(conversation_id, background=ask.origin is not None),
         )
 
@@ -9256,6 +9327,7 @@ def _resume_paused_run(
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
                 shown_cards=_shown_cards(conversation_id, run_id, decisions),
                 live=live_frames.live_of(context),
+                approval_level=approval_levels.label_now(context),
                 steering=_steering_for(conversation_id, background=unattended is not None),
             ),
         )

@@ -131,6 +131,7 @@ jobs:
             test/test_flattrade_data_silence_watchdog.py \
             test/test_requirements_parity.py \
             test/test_fyers_index_hsm_mapping.py \
+            test/test_fyers_option_chain_expiry.py \
             test/test_qty_freeze_unknown_default.py \
             test/test_migrate_qty_freeze_nov_2026.py \
             test/test_migrate_muhurat_2026.py \
@@ -145,6 +146,7 @@ jobs:
             test/test_install_remote_mcp_orders.py \
             test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
+            test/test_dhan_depth200.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_coindcx_plugin.py \
             test/test_flow_scheduler_resilience.py \
@@ -167,6 +169,8 @@ jobs:
             test/test_agent_engines_bridge.py \
             test/test_agent_engines_confinement.py \
             test/test_agent_engine_retest.py \
+            test/test_agent_engine_first_test.py \
+            test/test_agent_engine_on_once_passed.py \
             test/test_agent_engine_keys.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
@@ -321,6 +325,8 @@ jobs:
             test/test_agent_run_queue.py \
             test/test_agent_run_queue_resources.py \
             test/test_migrate_agent_commands.py \
+            test/test_migrate_agent_approval_levels.py \
+            test/test_agent_approval_levels.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
             test/test_agent_commands_floor.py \
@@ -341,7 +347,8 @@ jobs:
         if: matrix.part == '1/2'
         run: |
           uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
-            test/test_nubra_quotes_prev_close.py test/test_nubra_websocket_subscriptions.py \
+            test/test_nubra_quotes_prev_close.py test/test_nubra_after_close_quotes.py \
+            test/test_nubra_websocket_subscriptions.py \
             test/test_nubra_margin.py \
             -v --timeout=60
       - name: Run the RMoney broker tests in their own process
@@ -614,6 +621,8 @@ jobs:
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
           test/test_agent_engine_retest.py
+          test/test_agent_engine_first_test.py
+          test/test_agent_engine_on_once_passed.py
           test/test_agent_engine_keys.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
@@ -751,6 +760,8 @@ jobs:
           test/test_agent_run_queue_resources.py
           test/test_gthread_agent_run_queue.py
           test/test_migrate_agent_commands.py
+          test/test_migrate_agent_approval_levels.py
+          test/test_agent_approval_levels.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
           test/test_agent_commands_floor.py

@@ -652,10 +652,8 @@ class OrderManager:
                 filled_quantity=0,
                 pending_quantity=quantity,
                 rejection_reason=None,
-                # NULL is an explicit zero reservation; migrated legacy rows
-                # have 0.00 and still use the recalculation fallback.
-                # Use SQL NULL explicitly so the mapped Python default does not
-                # replace the zero-reservation sentinel with 0.00.
+                # An order that reserves nothing stores NULL. SQLAlchemy would
+                # store the column's default of 0.00 for a Python None.
                 margin_blocked=(
                     actual_margin_to_block if actual_margin_to_block > 0 else null()
                 ),

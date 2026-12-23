@@ -76,7 +76,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from services.agent import events
+from services.agent import clock_bell, events
 from services.agent.engines import discovery, procs
 from services.agent.engines.spec import (
     ENGINE_KINDS,
@@ -141,7 +141,8 @@ class SignInRefused(Exception):
 @dataclass(frozen=True)
 class LoginStatus:
     """One engine's newest device sign-in. The code and page are only set while
-    ``state`` is ``pending``; ``repr`` never shows either."""
+    ``state`` is ``pending``; ``repr`` never shows either. ``ended_at`` is when it
+    reached a final state, in Unix seconds."""
 
     kind: str
     state: str = "idle"
@@ -150,6 +151,7 @@ class LoginStatus:
     user_code: str | None = None
     expires_at: float | None = None
     message: str = ""
+    ended_at: float | None = None
 
     @property
     def live(self) -> bool:
@@ -643,10 +645,11 @@ def _end(op: _Op, state: str, message: str) -> bool:
         current = op.status
         if current is not None and current.state not in LIVE_STATES:
             return False
-        op.status = LoginStatus(op.kind, state, op.flow_id, message=message)
+        op.status = LoginStatus(op.kind, state, op.flow_id, message=message, ended_at=time.time())
     op.shown.set()
     logger.info(f"{op.spec.title}'s sign-in ended: {state}")
     events.sign_in_moved(op.kind)
+    clock_bell.ring_from_any_thread()
     return True
 
 

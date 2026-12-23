@@ -60,6 +60,17 @@ def test_a_fill_elsewhere_leaves_a_resting_order_its_margin(
     ledger.assert_books(used="200.00")
 
 
+def test_reservations_of_the_same_amount_are_each_counted(ledger: Ledger) -> None:
+    first = ledger.place("BUY", 50, 100, ltp=110)
+    ledger.place("BUY", 50, 100, ltp=110)
+    ledger.trade("BUY", 50, 100, symbol="ZEEL")
+    ledger.assert_books(used="3000.00")
+
+    ok, response, _ = ledger.cancel(first)
+    assert ok, response
+    ledger.assert_books(used="2000.00")
+
+
 def test_orders_gtts_and_positions_are_counted_together(ledger: Ledger) -> None:
     from sandbox.gtt_manager import GTTManager
 
@@ -385,6 +396,49 @@ def test_an_order_placed_and_cancelled_inside_a_reconciliation_leaves_nothing_bl
     ledger.assert_books(used="0.00")
 
 
+def test_a_margin_that_ends_in_half_a_paisa_is_counted_alike_everywhere(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2.505 reads back as 2.50 alone, and as 2.51 once added to 10.00."""
+    from sandbox.fund_manager import FundManager
+
+    monkeypatch.setattr(FundManager, "_get_leverage", lambda *_a, **_k: 4)
+    ledger.place("BUY", 1, 40, ltp=50)
+    half = ledger.place("BUY", 1, 10.02, ltp=50)
+
+    assert ledger.order(half)["reserved"] == Decimal("2.51")
+    ledger.assert_books(used="12.51")
+
+
+def test_a_fill_keeps_the_margin_of_a_price_finer_than_a_paisa(ledger: Ledger) -> None:
+    resting = ledger.place("BUY", 1000, 100.124, ltp=110)
+    ledger.assert_books(used="20024.80")
+
+    ledger.tick(100, resting)
+    assert ledger.order(resting)["status"] == "complete"
+    ledger.assert_books(used="20024.80")
+
+
+def test_an_order_placed_just_before_the_write_lock_is_counted(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandbox import fund_manager
+
+    real_lock = fund_manager._lock_funds
+    placed: list[str] = []
+
+    def lock_after_an_order(user_id: str) -> bool:
+        placed.append(run_in_thread(lambda: ledger.place("BUY", 50, 100, ltp=110)))
+        return real_lock(user_id)
+
+    monkeypatch.setattr(fund_manager, "_lock_funds", lock_after_an_order)
+    found, amount, _ = run_in_thread(lambda: fund_manager.reconcile_margin(USER))
+
+    assert placed
+    assert (found, amount) == (False, 0)
+    ledger.assert_books(used="1000.00")
+
+
 def test_a_fill_is_never_visible_with_its_margin_on_neither_side(
     ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -465,6 +519,7 @@ def test_a_zero_reservation_from_an_earlier_release_holds_nothing(
 def test_a_firing_gtt_still_holds_its_margin(ledger: Ledger) -> None:
     from database.sandbox_db import SandboxGTT, SandboxGTTLeg, db_session
     from sandbox.gtt_manager import GTTManager
+    from sandbox.resting_orders import total_reserved_margin
 
     order = {
         "trigger_type": "SINGLE",
@@ -482,11 +537,17 @@ def test_a_firing_gtt_still_holds_its_margin(ledger: Ledger) -> None:
 
     db_session.remove()
     gtt = SandboxGTT.query.filter_by(user_id=USER).one()
-    SandboxGTTLeg.query.filter_by(gtt_id=gtt.gtt_id).update({"leg_status": "triggering"})
+    gtt_id = gtt.gtt_id
+    SandboxGTTLeg.query.filter_by(gtt_id=gtt_id).update({"leg_status": "triggering"})
     gtt.gtt_status = "triggered"
     db_session.commit()
     db_session.remove()
     ledger.assert_books(used="900.00")
+
+    SandboxGTTLeg.query.filter_by(gtt_id=gtt_id).update({"leg_status": "triggered"})
+    db_session.commit()
+    db_session.remove()
+    assert run_in_thread(lambda: total_reserved_margin(USER)) == 0
 
 
 def test_a_fill_frees_no_more_than_the_account_holds(ledger: Ledger) -> None:
@@ -506,15 +567,15 @@ def test_a_fill_frees_no_more_than_the_account_holds(ledger: Ledger) -> None:
 
 
 def test_a_fill_reads_the_position_as_it_is_now(ledger: Ledger) -> None:
-    from database.sandbox_db import SandboxPositions
+    from database.sandbox_db import SandboxPositions, db_session
 
     ledger.trade("BUY", 10, 100, product="CNC")
     resting = rest_order(USER, "BUY", 5, Decimal(100))
 
     def fill_after_another() -> None:
         held = SandboxPositions.query.filter_by(user_id=USER).one()
-        ledger.trade("BUY", 20, 100, product="CNC")
-        assert held.quantity == 10
+        run_in_thread(lambda: ledger.trade("BUY", 20, 100, product="CNC"))
+        assert held in db_session and held.quantity == 10
         fill_order(resting, Decimal(100))
 
     run_in_thread(fill_after_another)

@@ -25,6 +25,8 @@ from test_gthread_sandbox_support import (
 
 FUTURE = "LEDGERCO28DEC27FUT"
 OPTION = "LEDGERCO28DEC27100CE"
+#: Order ids carry the clock, so every run issues the same ones.
+NOW = RealDatetime(2026, 10, 12, 14, 0)
 COIN = "LEDGERCOINUSDFUT"
 
 DERIVATIVES: list[dict[str, Any]] = [
@@ -51,16 +53,18 @@ DERIVATIVES: list[dict[str, Any]] = [
 
 def open_account(monkeypatch: pytest.MonkeyPatch, user: str) -> None:
     """A fresh account at two in the afternoon, when intraday orders are taken."""
+    from database.sandbox_db import SandboxTrades, db_session
     from sandbox import order_manager
 
     class MarketHoursDatetime(RealDatetime):
         @classmethod
         def now(cls, tz: Any = None) -> RealDatetime:  # type: ignore[override]  # fixed clock
-            fixed = RealDatetime(2026, 10, 12, 14, 0)
-            return tz.localize(fixed) if tz else fixed
+            return tz.localize(NOW) if tz else NOW
 
     prepare_databases()
     seed_symbols(DERIVATIVES)
+    SandboxTrades.query.filter(SandboxTrades.orderid.startswith(f"{NOW:%y%m%d}")).delete()
+    db_session.commit()
     reset_user(user)
     release_sessions()
     monkeypatch.setattr(order_manager, "datetime", MarketHoursDatetime)

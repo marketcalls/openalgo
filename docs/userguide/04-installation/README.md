@@ -10,9 +10,40 @@ The public `/download` page on an OpenAlgo instance lists current downloads and 
 
 Use that page for current platform builds, checksums where offered, and app-specific installation steps. An Excel order formula can send an order when recalculated, so follow the add-in's calculation instructions before enabling live orders.
 
-## Quick Install (All Platforms)
+## Quick Install (One Command)
 
-If you're comfortable with command line, here's the fastest way:
+Create a folder for OpenAlgo, open a terminal in it, and run the command for your system. The same command installs OpenAlgo the first time and updates it when you run it again.
+
+| Your system | Where to run it | Command |
+|---|---|---|
+| Windows 10 or newer | PowerShell | `irm https://openalgo.in/install.ps1 \| iex` |
+| macOS | Terminal | `curl -fsSL https://openalgo.in/install.sh \| bash` |
+| Linux desktop or laptop | Terminal | `curl -fsSL https://openalgo.in/install.sh \| bash` |
+| Linux server with your own domain | SSH session on the server | `curl -fsSL https://openalgo.in/server.sh \| sudo bash` |
+
+The Windows, macOS and Linux installers:
+
+1. Install Git and [uv](https://docs.astral.sh/uv/) if they are missing. uv sets up Python.
+2. Download OpenAlgo into an `openalgo` folder inside the folder you ran the command from.
+3. Install the Python packages with `uv sync`.
+4. Start OpenAlgo and open `http://127.0.0.1:5000` in your browser.
+
+OpenAlgo creates `.env` on its first start, with new security keys. Node.js is not needed: the built web pages come with OpenAlgo.
+
+Keep the terminal open while you use OpenAlgo, and press `Ctrl+C` in it to stop. To start it again, run `uv run app.py` in the `openalgo` folder.
+
+**To update**, stop OpenAlgo and run the same command again, in the folder that holds your `openalgo` folder or inside it. It backs up your databases to `db/backup_<date>_<time>`, sets aside any changes you made to OpenAlgo's own files with `git stash`, downloads the latest code, updates the packages and upgrades the databases. Your `.env` and databases are never replaced.
+
+| Setting (before you run the command) | What it does |
+|---|---|
+| `OPENALGO_DIR` | Installs into that folder instead of `openalgo` inside the current one |
+| `OPENALGO_NO_START=1` | Installs or updates without starting OpenAlgo |
+
+The server installer sets up nginx, an HTTPS certificate and a service that starts on boot. See [Ubuntu Server Installation](../../installation-guidelines/getting-started/ubuntu-server-installation.md). Messages the installers can show, and what to do about each, are listed at [docs.openalgo.in](https://docs.openalgo.in/installation-guidelines/getting-started).
+
+## Manual Install (All Platforms)
+
+To clone the repository and start OpenAlgo yourself:
 
 ```bash
 # 1. Clone the repository
@@ -54,7 +85,7 @@ Open `http://127.0.0.1:5000` in your browser. That's it!
 #### Step 1: Install Python
 
 1. Go to [python.org/downloads](https://www.python.org/downloads/)
-2. Download Python 3.12 (or 3.11/3.13)
+2. Download Python 3.12 or newer
 3. **Important**: Check "Add Python to PATH" during installation
 4. Click "Install Now"
 

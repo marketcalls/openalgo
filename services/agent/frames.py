@@ -481,6 +481,7 @@ class Confirm(Frame):
         run_id: The paused run, needed to resume it.
         session_id: The session the paused run belongs to.
         requirements: One entry per tool call awaiting a decision.
+        level: The chat's approval level in words when the run paused.
     """
 
     FRAME_TYPE: ClassVar[str] = "confirm"
@@ -488,6 +489,7 @@ class Confirm(Frame):
     run_id: str
     session_id: str
     requirements: list[dict[str, Any]] = field(default_factory=list)
+    level: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,8 +520,10 @@ class EngineRequest(Frame):
             paper, whatever the platform's mode.
         answered_by: ``routine`` when the run is a routine's that trades on its
             own and the routine allowed the order before this frame was sent,
-            so it waits on nobody and its resolved frame follows; None while it
-            waits for the trader.
+            ``level`` when the chat's Full access level allowed a strategy,
+            OpenScript or flow save, so it waits on nobody and its resolved
+            frame follows; None while it waits for the trader.
+        level: The chat's approval level in words when the request was made.
     """
 
     FRAME_TYPE: ClassVar[str] = "engine_request"
@@ -535,6 +539,7 @@ class EngineRequest(Frame):
     expires_at: float
     paper: bool = False
     answered_by: str | None = None
+    level: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,8 +550,9 @@ class EngineRequestResolved(Frame):
         run_id: The engine turn.
         request_id: The request answered.
         decision: ``allow`` or ``deny``.
-        source: ``user``, ``routine``, ``timeout``, ``disconnect`` or
-            ``turn_end``. Every source but ``user`` and ``routine`` is a deny.
+        source: ``user``, ``routine``, ``level``, ``timeout``, ``disconnect`` or
+            ``turn_end``. Every source but ``user``, ``routine`` and ``level`` is
+            a deny.
     """
 
     FRAME_TYPE: ClassVar[str] = "engine_request_resolved"
