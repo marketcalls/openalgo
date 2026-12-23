@@ -19,7 +19,8 @@ knobs in ``$HOME/.oa-fake/grok_build.json`` ask:
 - ``cancel_fails``: ``AsyncRun.cancel`` raises an untyped error naming an account.
 - ``launch``: ``oserror`` makes ``AsyncClient.launch_bridge`` raise the
   ``OSError`` the sync bridge raises on Windows (WinError 10038), with a
-  message naming an account.
+  message naming an account; ``orphan`` also starts a process that leaves its
+  parent, tries a session of its own and writes its pid to ``orphan.pid``.
 
 Only the async API is offered, as the adapter must use it on every platform:
 cursor-sdk 1.6.1's sync bridge cannot start on Windows. ``launch_bridge``
@@ -280,6 +281,18 @@ def _options_shape(options: AgentOptions) -> dict[str, Any]:
 
 
 LEAKED_ACCOUNT = "trader@example.com"
+ORPHAN = """
+import os, sys, time
+if os.fork():
+    os._exit(0)
+try:
+    os.setsid()
+except OSError:
+    pass
+with open(sys.argv[1], "w") as out:
+    out.write(str(os.getpid()))
+time.sleep(300)
+"""
 
 #: The bridge's stand-in. Started, as cursor-sdk starts its bridge, with stdin
 #: unset, and here stdout too, so it reports whether it was handed a pipe of
@@ -477,6 +490,20 @@ class AsyncClient:
         if knobs().get("launch") == "oserror":
             raise OSError(10038, f"not a socket for {LEAKED_ACCOUNT}", None, 10038)
         os.makedirs(os.path.join(_home(), ".oa-fake"), exist_ok=True)
+        if knobs().get("launch") == "orphan":
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    ORPHAN,
+                    os.path.join(_home(), ".oa-fake", "orphan.pid"),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
         report = os.path.join(_home(), ".oa-fake", f"bridge-{uuid.uuid4().hex}.json")
         process = await aio.create_subprocess_exec(
             sys.executable, "-I", "-c", BRIDGE_CHILD, report, stderr=subprocess.DEVNULL

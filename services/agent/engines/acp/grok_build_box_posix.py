@@ -217,17 +217,31 @@ def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
         if child == 0:
             _run_confined(argv, env, rules, box, linux_box)
         for ending in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            signal.signal(ending, _ending_everything_below(linux_box))
+            signal.signal(ending, _ending_everything_below(child, linux_box))
         try:
             _pid, status = os.waitpid(child, 0)
         finally:
-            linux_box.end_descendants()
+            end_turn(child, linux_box)
         return os.waitstatus_to_exitcode(status)
 
 
-def _ending_everything_below(linux_box: Any) -> Any:
+def end_turn(child: int, linux_box: Any) -> None:
+    """Kill the confined child's process group, which nothing in it may leave,
+    then every process still below this one; say so when some outlive both."""
+    if sys.platform != "linux":
+        return
+    try:
+        os.killpg(child, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    if not linux_box.end_descendants():
+        sys.stderr.write("grok-build-sdk: processes of the turn still ran after it ended\n")
+        sys.stderr.flush()
+
+
+def _ending_everything_below(child: int, linux_box: Any) -> Any:
     def end(signum: int, _frame: Any) -> None:
-        linux_box.end_descendants()
+        end_turn(child, linux_box)
         os._exit(128 + signum)
 
     return end

@@ -944,7 +944,7 @@ class TestTurns:
         assert create["setting_sources"] == []
         assert create["approval"] is True and create["name"] == "OpenAlgo"
         assert create["key_sha256"] == sha(KEY.encode())
-        assert create["cwd"] == str(procs.conversation_dir(1))
+        assert create["cwd"] == str(procs.engine_conversation_dir(grok_build.SPEC, 1))
         for call in calls(grok.home):
             assert not set(call["env"]) & {*KEY_VARS, "CURSOR_WEBSITE_URL", "CURSOR_BACKEND_URL"}
         (report,) = hooks.sessions
@@ -1042,7 +1042,7 @@ class TestTurns:
 
         assert text(frames) == ANSWER
         (launch,) = [call for call in calls(grok.home) if call["op"] == "launch"]
-        assert launch["workspace"] == str(procs.conversation_dir(1))
+        assert launch["workspace"] == str(procs.engine_conversation_dir(grok_build.SPEC, 1))
         assert launch["allow_env"] is False
         assert (launch["stdin_pipe"], launch["stdout_pipe"]) == (False, False)
         home = Path(launch["env_home"])
@@ -2133,6 +2133,55 @@ def _confined_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, A
     assert len(answers) == 1, answers
     assert answers[0]["error"]["data"]["check"] in ("kernel", "landlock"), answers
     return None
+
+
+@real_box
+@pytest.mark.skipif(
+    sys.platform != "linux" or LINUX_UNCONFINABLE, reason="the Linux launcher, where it confines"
+)
+def test_stopping_the_real_launcher_ends_a_process_that_left_its_parent(grok):
+    """The launcher a turn runs, stopped as Stop stops a turn (``procs.kill_tree``),
+    ends a process below it that left its parent and tried a session of its own."""
+    cwd = procs.conversation_dir("orphan")
+    knobs = cwd.parent / f"h-{cwd.name}" / ".oa-fake"
+    knobs.mkdir(parents=True)
+    (knobs / "grok_build.json").write_text(json.dumps({"launch": "orphan"}), encoding="utf-8")
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(grok.home),
+        grok_build.BRIDGE_URL_ENV: "http://127.0.0.1:9/mcp",
+        grok_build.CHECKS_ENV: json.dumps(grok_build.boundary_checks()),
+    }
+    proc = REAL_SPAWN(
+        list(LAUNCHER_ARGV(grok.folder)),
+        env=env,
+        cwd=cwd,
+        purpose="turn",
+        stdio=procs.Stdio(stdin=procs.PIPE, stdout=procs.PIPE, stderr=procs.PIPE),
+    )
+    lines = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": 1}},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "authenticate",
+            "params": {"methodId": grok_build.AUTH_METHOD, "_meta": {"apiKey": KEY}},
+        },
+        {"jsonrpc": "2.0", "id": 3, "method": "_openalgo/launch", "params": {"cwd": str(cwd)}},
+    ]
+    proc.stdin.write(b"".join(json.dumps(line).encode() + b"\n" for line in lines))
+    proc.stdin.flush()
+    written = knobs / "orphan.pid"
+    try:
+        found = wait_until(lambda: written.is_file() and written.read_text().strip(), 60)
+    finally:
+        stopped = procs.kill_tree(proc)
+    said = proc.stderr.read().decode(errors="replace")[-2000:]
+
+    assert found, said
+    orphan = int(written.read_text())
+    assert stopped, said
+    assert wait_until(lambda: gone(orphan), 15), (orphan, said)
 
 
 @pytest.mark.skipif(not LINUX_UNCONFINABLE, reason="TestBoundary proves this kernel confines")

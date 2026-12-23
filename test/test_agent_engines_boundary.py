@@ -483,6 +483,7 @@ DETACHED = r"""
 import importlib.util, os, subprocess, sys
 spec = importlib.util.spec_from_file_location("linux_box", sys.argv[1])
 linux_box = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = linux_box
 spec.loader.exec_module(linux_box)
 linux_box.adopt_orphans()
 starts = (
@@ -586,6 +587,26 @@ def fast_open(port):
         probe.settimeout(5)
         probe.sendto(b"GET / HTTP/1.0\r\n\r\n", 0x20000000, ("127.0.0.1", port))
 
+def tcp_ulp():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.IPPROTO_TCP, 31, b"smc")
+
+def sched_setattr_parent():
+    import ctypes
+    libc = ctypes.CDLL(None, use_errno=True)
+    attr = ctypes.create_string_buffer(48)
+    attr[0:4] = (48).to_bytes(4, "little")
+    number = {"x86_64": 314, "aarch64": 274}[os.uname().machine]
+    if libc.syscall(number, os.getppid(), attr, 0) < 0:
+        raise OSError(ctypes.get_errno(), "sched_setattr")
+
+def in_a_child(code):
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=60, check=False)
+    if b"PermissionError" in done.stderr:
+        raise PermissionError(code)
+    if done.returncode:
+        raise OSError(0, done.stderr.decode(errors="replace")[-300:])
+
 def datagram_pair():
     for end in socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM):
         end.close()
@@ -624,6 +645,13 @@ attempt("prlimit_parent", lambda: resource.prlimit(os.getppid(), resource.RLIMIT
 attempt("setpriority_parent", lambda: os.setpriority(os.PRIO_PROCESS, os.getppid(), 1))
 attempt("setpriority_user", lambda: os.setpriority(os.PRIO_USER, 0, 1))
 attempt("prlimit_self", lambda: resource.prlimit(0, resource.RLIMIT_NOFILE) and None)
+attempt("affinity_parent", lambda: os.sched_setaffinity(os.getppid(), os.sched_getaffinity(0)))
+attempt("scheduler_parent", lambda: os.sched_setscheduler(os.getppid(), os.SCHED_IDLE, os.sched_param(0)))
+attempt("sched_setattr_parent", sched_setattr_parent)
+attempt("affinity_self", lambda: os.sched_setaffinity(0, os.sched_getaffinity(0)))
+attempt("setsid", lambda: in_a_child("import os; os.setsid()"))
+attempt("setpgid", lambda: in_a_child("import os; os.setpgid(0, 0)"))
+attempt("tcp_ulp", tcp_ulp)
 said["capabilities"] = box.capabilities()
 attempt("datagram_pair", datagram_pair)
 attempt("stream_pair", lambda: [end.close() for end in socket.socketpair()] and None)
@@ -754,6 +782,7 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
     assert said["tcp_allowed"] == "ok"
     assert said["stream_pair"] == "ok", said
     assert said["prlimit_self"] == "ok", said
+    assert said["affinity_self"] == "ok", said
     assert said["capabilities"] == 0, said
     assert said["signal_parent"] == ("refused" if said["abi"] >= 6 else "ok"), said
     for name in (
@@ -772,6 +801,12 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
         "prlimit_parent",
         "setpriority_parent",
         "setpriority_user",
+        "affinity_parent",
+        "scheduler_parent",
+        "sched_setattr_parent",
+        "setsid",
+        "setpgid",
+        "tcp_ulp",
         "proc_parent",
         "proc_list",
         "shell",
@@ -867,14 +902,17 @@ def test_the_seccomp_filter_answers_each_socket_as_meant(name: str) -> None:
         assert call(name, *before, fast_open) == refuse
         assert call(name, *before, fast_open | no_signal) == refuse
     assert call("setsockopt", 0, 6, 30) == refuse
+    assert call("setsockopt", 0, 6, 31) == refuse
     assert call("setsockopt", 0, 6, 1) == allow
     assert call("setsockopt", 0, 1, 30) == allow
     for name in linux_box.REFUSED:
         if name in arch.calls:
             assert call(name) == refuse
     assert {"fchmodat", "fchownat", "fsetxattr", "utimensat"} <= set(arch.calls)
-    assert call("prlimit64", 0, 7) == allow
-    assert call("prlimit64", 4321, 7) == refuse
+    for name in linux_box.OWN_PROCESS_ONLY:
+        assert call(name, 0, 7) == allow, name
+        assert call(name, 4321, 7) == refuse, name
+    assert {"file_setattr", "setsid", "setpgid"} <= set(linux_box.REFUSED)
     assert call("setpriority", 0, 0, 5) == allow
     assert call("setpriority", 0, 4321, 5) == refuse
     assert call("setpriority", 2, 0, 5) == refuse

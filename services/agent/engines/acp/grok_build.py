@@ -157,6 +157,11 @@ UNCONFINABLE = {
         f"{TITLE} could not give up the administrator rights OpenAlgo runs with here, so "
         "OpenAlgo does not run it. Run OpenAlgo as an ordinary user."
     ),
+    "unreadable": (
+        f"{TITLE} was not started: without the administrator rights OpenAlgo runs with, it "
+        "cannot open a folder it needs, such as OpenAlgo's own folder in another user's home. "
+        "Run OpenAlgo as the user who owns its folder."
+    ),
     "sandbox": (
         f"{TITLE} needs macOS's sandbox-exec to keep it out of your other files, and it is "
         "missing on this Mac."

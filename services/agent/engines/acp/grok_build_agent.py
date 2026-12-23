@@ -822,6 +822,7 @@ def main() -> int:
         return 0
     if inside.boxed():
         breached = inside.breached_check(inside.checks_from_env())
+        os.environ.pop(inside.CHECKS_ENV, None)
         if breached is not None:
             refuse_boundary(breached)
             return 0
