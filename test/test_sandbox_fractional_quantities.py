@@ -521,13 +521,27 @@ def test_profit_on_a_fraction_is_marked_and_booked_on_the_fraction(ledger: Ledge
     assert ledger.funds()["realized"] == Decimal("5.00")
 
 
-def test_a_fill_is_announced_with_its_fraction(
+def test_a_touched_stop_and_a_fill_are_announced_with_their_fraction(
     ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from utils.event_bus import bus
 
     seen: list[Any] = []
     monkeypatch.setattr(bus, "publish", seen.append)
+    stop = ledger.place(
+        "BUY",
+        0.25,
+        110,
+        ltp=100,
+        symbol=HUNDREDTHS,
+        exchange="CRYPTO",
+        product="NRML",
+        price_type="SL",
+        trigger=110,
+    )
+    ledger.tick(112, stop)
+    waiting = [(e.order_status, e.quantity) for e in seen if getattr(e, "orderid", "") == stop]
+    assert waiting == [("trigger pending", 0.25), ("open", 0.25)]
     order = _trade(ledger, "BUY", 0.5)
     ledger.edit_order(order, order_status="open")
     ledger.tick(100, order)
