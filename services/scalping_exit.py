@@ -463,8 +463,11 @@ def _in_time[T](read: Callable[[], T], otherwise: T) -> T:
 
 def read_positions_in_time(auth: Auth) -> tuple[list[dict], str]:
     """:func:`read_positions` for the trader's Close, given up on after :data:`CLOSE_READ_SEC`."""
-    too_late = f"no answer from the broker within {CLOSE_READ_SEC:.0f} seconds"
-    return _in_time(lambda: read_positions(auth), ([], too_late))
+    too_late: tuple[list[dict], str] = (
+        [],
+        f"no answer from the broker within {CLOSE_READ_SEC:.0f} seconds",
+    )
+    return _in_time(lambda: read_positions(auth), too_late)
 
 
 def read_open_quantity_in_time(leg: Leg, auth: Auth) -> int | None:

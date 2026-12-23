@@ -396,7 +396,7 @@ def test_a_second_close_before_the_first_has_an_answer_sends_nothing(
 
     if has_fired:
         once_answered(desk, 1, close)
-        once_answered(desk, 1, lambda: (time.sleep(wait), getattr(presses, second)()))
+        once_answered(desk, 1, lambda: desk.clock.at(wait, getattr(presses, second)))
         fall_on(desk, 30)
     else:
         desk.clock.at(0, close)
