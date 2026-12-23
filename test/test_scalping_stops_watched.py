@@ -809,6 +809,30 @@ def test_what_the_trader_does_has_a_refused_client_sign_in_again(desk, server, m
     assert desk.monitor._ws is client
 
 
+def test_a_save_that_could_not_be_read_at_first_still_has_the_client_sign_in(desk, monkeypatch):
+    asked: list[int] = []
+    reads: list[str | None] = []
+    desk.feed.sign_in_soon = lambda: asked.append(len(reads))
+    desk.save(LIVE, "live")
+    desk.start()
+    desk.feed.authenticated = False
+    read = scalping_db.get_active_sl_states
+
+    def fail_twice(mode=None):
+        reads.append(mode)
+        if len(reads) <= 2:
+            raise OperationalError("SELECT", {}, Exception("database is locked"))
+        return read(mode)
+
+    monkeypatch.setattr(scalping_db, "get_active_sl_states", fail_twice)
+    desk.monitor.request_sync()
+    wait_for(lambda: len(reads) > 4)
+    desk.feed.authenticated = True
+    desk.settle()
+
+    assert asked == [3]
+
+
 def test_a_symbol_let_go_of_is_not_taken_for_something_the_trader_did(desk):
     asked = []
     desk.feed.sign_in_soon = lambda: asked.append(1)

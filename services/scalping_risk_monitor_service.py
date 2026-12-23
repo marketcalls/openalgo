@@ -324,7 +324,6 @@ class ScalpingRiskMonitor:
         while True:
             with self._sync_lock:
                 asked, self._sync_pending = self._sync_pending, False
-                self._is_asked_for, self._trader_waits = self._trader_waits, False
                 if self._prices_lost and left is None:
                     left = _Left.PRICES
                 self._wake.clear()
@@ -338,6 +337,8 @@ class ScalpingRiskMonitor:
             if self._is_stopping():
                 continue
             self._prices_lost = False
+            with self._sync_lock:
+                self._is_asked_for, self._trader_waits = self._trader_waits, False
             looks = 0 if self._is_asked_for else looks + 1
             self._needs_login = looks % CONNECT_EVERY != 0
             error: Exception | None = None
@@ -345,6 +346,8 @@ class ScalpingRiskMonitor:
                 left = self.sync()
             except Exception as e:
                 left, error = _Left.READ, e
+                with self._sync_lock:
+                    self._trader_waits = self._trader_waits or self._is_asked_for
             if left is _Left.EXIT:
                 continue
             with self._lock:
