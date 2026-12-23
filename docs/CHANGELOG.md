@@ -20,6 +20,67 @@ fix, live in [docs/releases](releases/).
   that. A strategy of your own that imports orjson stops working once it is
   removed: use Python's `json` instead.
 
+### Slack and Discord chat apps
+
+Talk to your bots from a Slack or Discord direct message, as on Telegram and
+WhatsApp: connect your own app in Agent settings, Chat apps, then pair with a
+one-time code. Neither needs a public address.
+
+- Approve or deny a call from its buttons, start and stop chats, pick a bot,
+  and on Discord also use one server channel, where only you are answered but
+  everyone who can open the channel reads the answers, positions included.
+- An approval card shows every character of the call, hidden ones included,
+  and no message makes Slack or Discord open a link a bot wrote.
+- **Also send to** Slack or Discord says where it goes: your direct message
+  when you had paired one, otherwise the alert channel. A report for your
+  direct message is never sent to the alert channel instead.
+- Disconnect or unpair while a bot is still answering, and nothing more of that
+  answer is sent. It stays in the chat in OpenAlgo. The same goes for a report
+  still waiting to be sent, and a question a report asked there is no longer
+  answered from it, also when you pair another account. The question rule holds
+  for Telegram and WhatsApp too.
+- **Upgrade from 2.0.4.4:** nothing to do. The first start records that your
+  routines, check-backs and watches that already send to Slack or Discord go to
+  the alert channel they use now, and they stay there when you pair the app.
+  `upgrade/migrate_all.py` does the same if you run it.
+- If it is ever not on record where a routine's Slack or Discord goes, nothing
+  is sent there, and the Automations list and the log say so and what to do.
+
+### AI engines: install, sign in, ready
+
+- **An AI engine tests itself after you sign in.** Setting up an engine is now
+  install, sign in, ready: its safety check starts by itself once, on one
+  short request, and the card shows "Checking safety" and then "Ready". An
+  engine you signed in to somewhere else waits until you press Set up on its
+  row, which says so and then starts the same check. A check
+  that does not pass is not repeated by itself. One that could not start says
+  why on the engine's row, and Set up or Test tries it again. Without an
+  OpenAlgo API key, which the check needs, the row says so. Turn all of this off with
+  "Test engines automatically", which was "Re-test engines automatically
+  after they update"; if you had that off, it stays off for sign-ins too.
+- **An engine that passed its safety check is ready for chats.** The "Use for
+  chats" switch is gone for every engine: its models are in the model menu as
+  soon as it passes. An engine that fails answers no chat until it passes. To
+  stop using one, sign it out.
+- **Every engine's card has a Test button**, with how the last test ended,
+  when, and whether you or OpenAlgo started it. When it cannot run yet, the
+  card says why. Version, program, models, sign out and the program path are
+  under Details.
+- **An engine another OpenAlgo version saved no longer stops the Agent.** Going
+  back a version skips an engine that version does not know and keeps its row.
+- **Upgrade from 2.0.4.4:** nothing to run, and updating OpenAlgo tests no
+  engine that never passed.
+  - An engine you had turned on stays on, with its models.
+  - An engine you had turned off stays off. No chat, bot or routine set to it
+    runs, and OpenAlgo never tests it by itself, even after its program updates.
+    Its row says "Off". Press Test on its card to use it again: once it passes,
+    everything set to it runs on it again.
+  - An engine that passed its safety test and was never turned on is in the
+    model menu after the update, and nothing is set to it until you choose it.
+    If its program changed since that test, it is tested again only once you
+    chat on it or press Test.
+  - Your default model and the models your bots and routines use do not change.
+
 ### 200-level market depth on Dhan
 
 - With Dhan's **Data APIs Pro** plan, a WebSocket depth subscription with
@@ -65,8 +126,9 @@ shows the built-in bot's. The command levels are now this one setting.
 - Every approval card, and the Telegram and WhatsApp approval texts, show the
   chat's level. Text from another bot, a webhook or a web page that claims an
   approval or a level change approves nothing.
-- **Upgrade from 2.0.4.4:** run `upgrade/migrate_all.py` (it adds three empty
-  columns). Every existing bot and chat works exactly as before: everything
+- **Upgrade from 2.0.4.4:** nothing to do. The first start adds three empty
+  columns, and `upgrade/migrate_all.py` does the same if you run it. Every
+  existing bot and chat works exactly as before: everything
   but commands asks, and commands keep their level. The bot's Approval level
   page says "Set before approval levels" until you choose a level.
 

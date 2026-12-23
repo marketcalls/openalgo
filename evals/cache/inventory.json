@@ -424,6 +424,11 @@
    ]
   },
   {
+   "id": "database/agent_engines_db.py:_switch_offs",
+   "role": "state",
+   "why": "How often each engine was switched off since start, so a safety Test sees one that landed while it ran."
+  },
+  {
    "id": "database/auth_db.py:_decrypt_failure_fingerprints",
    "role": "throttle",
    "why": "Logs each undecryptable token once an hour."
@@ -1278,14 +1283,14 @@
    "why": "When each engine's Test came due, its place in line."
   },
   {
-   "id": "services/agent/engines/retest.py:_outcomes",
-   "role": "state",
-   "why": "Each engine's last automatic Test outcome."
-  },
-  {
    "id": "services/agent/engines/retest.py:_refused",
    "role": "throttle",
    "why": "How long each engine's refused automatic Test waits before it is tried again."
+  },
+  {
+   "id": "services/agent/engines/retest.py:_sign_ins_noted",
+   "role": "state",
+   "why": "The last sign-in of each engine already followed by its Test request."
   },
   {
    "id": "services/agent/engines/run.py:_conversations",
@@ -1600,6 +1605,21 @@
    "id": "services/agent/stream.py:_RESUMING",
    "role": "state",
    "why": "Claims on paused runs being resumed."
+  },
+  {
+   "id": "services/agent/chat_app_service.py:_disconnects",
+   "role": "state",
+   "why": "A mark for each chat app's latest Disconnect, one entry per app, so a Connect that began before it saves nothing."
+  },
+  {
+   "id": "services/agent/discord_chat.py:_shared_client",
+   "role": "registry",
+   "why": "One shared HTTP client."
+  },
+  {
+   "id": "services/agent/slack_chat.py:_shared_client",
+   "role": "registry",
+   "why": "One shared HTTP client."
   },
   {
    "id": "services/agent/telegram_chat.py:_shared_client",

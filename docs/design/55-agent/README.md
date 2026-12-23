@@ -1017,7 +1017,7 @@ noticing pass, as `memory`. Each row keeps its chat's `user_id` and `bot_id`,
 as `ag_audit` does, for the journal. A month is the IST
 calendar month, and only `metered` usage is money spent: a plan turn and an
 engine turn are booked with their tokens and no cost. An engine's safety Test,
-whether the trader pressed Test or OpenAlgo ran it after an update, books its
+whether the trader pressed Test or OpenAlgo ran it after a sign-in or an update, books its
 turn as `safety_test`, with no conversation and so no bot: it counts in the
 month, not in a bot's journal. `GET /agent/api/usage` returns the month. Not
 booked yet: the browser's realtime voice session, which talks to the provider
@@ -4136,11 +4136,13 @@ is refused by its declared size before it is read.
 
 ## Chat apps
 
-The trader talks to their bots from a chat app: Telegram and WhatsApp so far
-(`services/agent/channels.py`, `services/agent/chat_bridge.py`,
+The trader talks to their bots from a chat app: Telegram, WhatsApp, Slack and
+Discord (`services/agent/channels.py`, `services/agent/chat_bridge.py`,
 `services/agent/telegram_chat.py`, which `services/telegram_bot_service.py`
-hands each message and command to, and `services/agent/whatsapp_chat.py`,
-which `services/whatsapp_bot_service.py` does).
+hands each message and command to, `services/agent/whatsapp_chat.py`, which
+`services/whatsapp_bot_service.py` does, and `services/agent/slack_chat.py`
+and `services/agent/discord_chat.py`, which their own connections do; see
+**Slack and Discord**).
 
 - **Pairing**: Agent settings, Chat apps makes a one-time code of twelve
   symbols, shown in groups of four, from an alphabet with no 0, 1, I, L or O.
@@ -4249,13 +4251,130 @@ yourself") reaches the agent.
   `/bot N` picks one; `/new`, `/stop` and `/usage` work as on Telegram. Any other slash
   command stays with OpenAlgo's WhatsApp bot.
 
+### Slack and Discord
+
+The trader connects their own Slack app or Discord bot in Agent settings, Chat
+apps, then pairs with a one-time code as on Telegram. Neither needs a public
+address: Slack talks over Socket Mode and Discord over its Gateway, each a
+websocket OpenAlgo opens (`services/agent/slack_socket.py`,
+`services/agent/discord_gateway.py`). Each runs on a real thread with an
+asyncio loop of its own (`services/agent/chat_app_socket.py`), as the
+broker websocket does, and hands each event to the web app's own code: to the
+hub under eventlet, to a shared executor otherwise. Nothing new is installed:
+`websockets` and `httpx` were already dependencies.
+
+- **Connecting** (`PUT /chat-apps/<kind>`): Slack takes an app-level token
+  (`xapp-`, scope `connections:write`) and a bot token (`xoxb-`); Discord a
+  bot token. Each is checked for its shape, then with the platform
+  (`auth.test` and `apps.connections.open`; `users/@me` and
+  `applications/@me`), sealed in the agent vault under
+  `chat_app:<kind>:<field>` and never returned; the bot's name and ids are an
+  agent setting, `chat_app_<kind>`. The server opens every saved connection
+  when it starts and closes them at shutdown. A connection that drops is
+  opened again after a wait that doubles up to two minutes; one the platform
+  refuses for good (a revoked token, an intent not turned on) stops with the
+  reason, shown on the row.
+- **Setup**: the page shows a Slack manifest (Socket Mode, the App Home
+  messages tab, `/openalgo`, the `message.im` event and the bot scopes
+  `chat:write`, `commands`, `files:write`, `im:history`,
+  `users:read`) and the Discord steps (a bot added to a server the trader is
+  in, with the `bot` and `applications.commands` scopes and the Send Messages,
+  Read Message History and Attach Files permissions). Direct messages
+  need no privileged intent.
+- **Pairing**: `pair CODE` in a direct message with the bot (Discord also
+  takes `/pair`). The pairing's `external_id` is the member's or user's id and
+  its `chat_id` the direct message channel. A code sent anywhere else is
+  refused, and Slack's `/openalgo pair` says to send it in the direct message.
+  A code typed in the picked Discord channel, where others can read it, also
+  stops working (`channels.burn`), so the trader makes a new one.
+- **Where it answers**: Slack only in that direct message. Discord there,
+  and in one server channel the trader may pick (`PATCH /chat-apps/discord`
+  `{"channel_id": "..."}`), where only the paired user is answered: their
+  message there belongs to the direct message's pairing and is answered in
+  the channel. Picking a channel connects again with the Guild Messages and
+  Message Content intents, which the trader turns on in the Developer Portal.
+  Every other channel, every other user, other bots (this one included),
+  webhooks, system messages and Slack edits are ignored; a stranger in the
+  picked channel gets silence. Everyone who can open that channel reads the
+  answers there, positions included, and the settings page says so.
+- **Commands**: `pair`, `unpair`, `new`, `stop`, `bots`, `bot N`, `usage` and
+  `help`, typed alone (Discord also as slash commands, registered once per
+  process; Slack as `/openalgo <command>`, answered to the member alone).
+  A sentence that starts with one of the words goes to the bot.
+- **Approvals** come as Block Kit or Discord buttons carrying the same tokens
+  as Telegram's (`services/agent/chat_app_commands.py`): Approve and Deny, or
+  Deny alone for a call that cannot be approved there. A press is taken only
+  from the account paired in that chat, once; a press from anyone else
+  changes nothing and is answered to the presser alone. Discord's
+  interactions are acknowledged on the Gateway's loop within its three
+  seconds, then answered by editing the pressed message.
+- **What a card shows** (`services/agent/card_text.py`): every character of
+  the call. Discord's card is one code block per message, where `||`, `*`,
+  `_` and backslashes are plain characters, and a run of three backticks,
+  which would close it, is written `[U+0060]` each; Slack's is plain text that
+  is never folded. A control, bidirectional, zero-width or blank character is
+  written as its code point on both, with a line that says so. A long call is
+  cut into parts that together hold all of it; a call longer than the bridge
+  shows (`chat_bridge.ARGS_CHARS`) offers Deny alone.
+- **A message runs once**: Slack sends an event again when its acknowledgement
+  was late or lost with its socket. The ids seen are kept with the connection,
+  across its sockets, and the last 100 acted on are kept in the
+  `chat_app_slack_seen` agent setting, across a restart. When that cannot be
+  written the message is not run and the trader is asked to send it again.
+- **No link previews**: every Slack message sets `unfurl_links` and
+  `unfurl_media` false and every Discord message and edit suppresses embeds,
+  so neither platform fetches an address a bot writes, whose link could carry
+  the trader's figures out. A file's description on Slack is a message of its
+  own, because a file's comment takes no such setting.
+- **Limits**: Slack messages are cut at 39,000 characters and an approval card
+  into sections of 3,000, 49 to a message, its buttons under the last part;
+  a part that did not arrive leaves Deny alone. Discord's are cut at 2,000.
+  Slack text has `&`, `<` and `>` escaped, and every Discord message is sent
+  with mentions switched off. Tables use each app's monospace block.
+- **Reports**: a routine, check-back or watch that also sends to Slack or
+  Discord goes to the trader's direct message with the bot when they paired
+  one, laid out in that app's formatting, and asks there as Telegram does;
+  otherwise to the saved webhook. Which one is recorded when the app is chosen
+  (`options.send_places`, `direct` or `webhook`) and shown beside its name. A
+  webhook posts where others may read, so a report for the direct message is
+  never sent to it: when the pairing is gone or cannot be read the report is
+  refused with the reason, and so is one with no place recorded. Turning the
+  app off in "Also send to", saving, then turning it on again chooses afresh.
+  What an earlier release saved only had webhooks, so the first start records
+  `webhook` for it (`agent_start_db.settle_send_places`, which
+  `upgrade/migrate_agent_send_places.py` also calls), once in a store's life and
+  whether or not the app is paired by then. A place missing after that is never
+  filled in: the start's log names each such row, and the Automations list and
+  the routine's panel say nothing is sent there. A paired app is a place its own
+  trader may choose in "Also send to" without any webhook
+  (`report_delivery.ready_for`).
+- **Disconnect** (`DELETE /chat-apps/<kind>`) closes the socket and waits for
+  its thread, removes the tokens and the setting, and ends the trader's
+  pairing there. It succeeds only once the thread has ended and the database
+  confirms no token or setting is left; otherwise the page keeps Disconnect.
+  One app's Connect, channel change and Disconnect run one at a time, and a
+  Connect still checking its tokens when Disconnect is pressed saves nothing.
+  Every send checks that the connection is still on, so a turn still running
+  says nothing more.
+- **Unpairing** leaves the connection on, so each send of a bot's words, its
+  approval cards and its media also checks that the account the turn answers is
+  still paired, and sends nothing when it is not or that cannot be read
+  (`channels.still_paired`). A report to the direct message is checked the same
+  way before each try, and a file on Slack before its bytes are uploaded. A
+  command's own reply, such as the one to `unpair`,
+  is sent without that check.
+- Turns from either app book usage source `chat_app`, as Telegram's do.
+
 | method | path | purpose |
 | --- | --- | --- |
-| GET | `/channels` | the trader's pairings, whether the Telegram bot runs and its username, and whether WhatsApp is linked, by this trader, and its bot runs |
+| GET | `/channels` | the trader's pairings, whether the Telegram bot runs and its username, whether WhatsApp is linked, by this trader, and its bot runs, and how Slack and Discord stand (never a token) |
 | POST | `/channels/whatsapp` | turn WhatsApp on for the trader who linked it; 409 when it is not linked or someone else linked it, 404 for an app that pairs with a code |
-| POST | `/channels/<kind>/code` | a new code, when it expires, and the bot's username; 409 when the bot is not running, 404 for an unknown app |
+| POST | `/channels/<kind>/code` | a new code, when it expires, and the bot's username; 409 when the bot is not running or the app not connected, 404 for an unknown app |
 | PATCH | `/channels/<kind>` | `{trading: bool}`: let the pairing trade, or not; 404 when there is none |
 | DELETE | `/channels/<kind>` | end the pairing; 404 when there is none |
+| PUT | `/chat-apps/<kind>` | `{tokens: {...}}`: check Slack's or Discord's tokens, seal them and connect; 400 for a wrong shape, 409 when the platform refuses |
+| PATCH | `/chat-apps/discord` | `{channel_id: str \| null}`: the one server channel also answered in |
+| DELETE | `/chat-apps/<kind>` | disconnect: close the socket, remove the tokens, end the pairing |
 
 ## Check-backs
 
@@ -4733,8 +4852,9 @@ OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
 - **Bots from before.** A bot or chat whose `approval_level` is null was
   saved before approval levels: everything but its commands asks, and its
   commands keep their level. Its Approval level page says so until a level is
-  chosen. `upgrade/migrate_agent_approval_levels.py` adds the three columns
-  empty.
+  chosen. The app's start adds the three columns empty
+  (`agent_start_db.add_approval_levels`), and so does
+  `upgrade/migrate_agent_approval_levels.py`, whichever runs first.
 - **Unattended runs.** A routine's run follows its bot's level. Where its
   level asks, the card goes to the Inbox and expires as before; it never
   hangs.
@@ -5122,7 +5242,9 @@ A run's result is a report into a chat the trader reads, never an Inbox item
   the next message there answers it in the report's chat
   (`channel_approvals.hold_question`), unless the trader switched that chat
   app's link off: then the report goes without that offer, the question is
-  pinged as one the channel missed, and no message there answers it.
+  pinged as one the channel missed, and no message there answers it. The
+  question is held for the account the report went to: unpairing or Disconnect
+  forgets it, and a message from another account paired since never answers it.
 
 ### Routines started from outside
 

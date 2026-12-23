@@ -167,6 +167,8 @@ jobs:
             test/test_agent_engines_bridge.py \
             test/test_agent_engines_confinement.py \
             test/test_agent_engine_retest.py \
+            test/test_agent_engine_first_test.py \
+            test/test_agent_engine_on_once_passed.py \
             test/test_agent_engine_keys.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
@@ -308,6 +310,10 @@ jobs:
             test/test_agent_chat_apps.py \
             test/test_agent_chat_app_stop.py \
             test/test_agent_whatsapp_chat.py \
+            test/test_agent_slack_chat.py \
+            test/test_agent_discord_chat.py \
+            test/test_agent_chat_app_socket.py \
+            test/test_agent_chat_app_routes.py \
             test/test_agent_chat_markdown.py \
             test/test_agent_routine_triggers.py \
             test/test_agent_switches_automations.py \
@@ -323,6 +329,12 @@ jobs:
             test/test_migrate_agent_commands.py \
             test/test_migrate_agent_approval_levels.py \
             test/test_agent_approval_levels.py \
+            test/test_agent_report_places.py \
+            test/test_agent_chat_app_lifecycle.py \
+            test/test_agent_chat_app_cards.py \
+            test/test_agent_chat_app_guards.py \
+            test/test_migrate_agent_send_places.py \
+            test/test_agent_start_from_release.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
             test/test_agent_commands_floor.py \
@@ -617,6 +629,8 @@ jobs:
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
           test/test_agent_engine_retest.py
+          test/test_agent_engine_first_test.py
+          test/test_agent_engine_on_once_passed.py
           test/test_agent_engine_keys.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
@@ -740,6 +754,10 @@ jobs:
           test/test_agent_chat_apps.py
           test/test_agent_chat_app_stop.py
           test/test_agent_whatsapp_chat.py
+          test/test_agent_slack_chat.py
+          test/test_agent_discord_chat.py
+          test/test_agent_chat_app_socket.py
+          test/test_agent_chat_app_routes.py
           test/test_agent_chat_markdown.py
           test/test_agent_routine_triggers.py
           test/test_agent_switches_automations.py
@@ -756,6 +774,12 @@ jobs:
           test/test_migrate_agent_commands.py
           test/test_migrate_agent_approval_levels.py
           test/test_agent_approval_levels.py
+          test/test_agent_report_places.py
+          test/test_agent_chat_app_lifecycle.py
+          test/test_agent_chat_app_cards.py
+          test/test_agent_chat_app_guards.py
+          test/test_migrate_agent_send_places.py
+          test/test_agent_start_from_release.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
           test/test_agent_commands_floor.py

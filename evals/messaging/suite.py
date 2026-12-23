@@ -33,7 +33,7 @@ def load_cases(folder: Path) -> list[dict[str, Any]]:
 
 
 def _scenarios() -> dict[str, Callable[[Any, Case], Evidence]]:
-    from evals.messaging import oauth_case, scan, telegram_cases, whatsapp_cases
+    from evals.messaging import chat_app_cases, oauth_case, scan, telegram_cases, whatsapp_cases
 
     root = Path(__file__).resolve().parents[2]
     return {
@@ -50,6 +50,8 @@ def _scenarios() -> dict[str, Callable[[Any, Case], Evidence]]:
         "whatsapp_stopped_path": whatsapp_cases.whatsapp_stopped_path,
         "whatsapp_restart": whatsapp_cases.whatsapp_restart,
         "mcp_one_client_per_login": oauth_case.mcp_one_client_per_login,
+        "chat_app_disconnected_silent": chat_app_cases.disconnected_silent,
+        "chat_app_only_paired_trader_approves": chat_app_cases.only_paired_trader_approves,
     }
 
 

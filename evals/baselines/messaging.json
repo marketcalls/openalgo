@@ -30,7 +30,11 @@
   "whatsapp-stopped-agent-reply-silent": true,
   "whatsapp-sends-only-from-the-bot-thread": true,
   "whatsapp-restart-keeps-pairing": true,
-  "mcp-registering-twice-leaves-one-client": true
+  "mcp-registering-twice-leaves-one-client": true,
+  "slack-disconnected-agent-and-report-silent": true,
+  "discord-disconnected-agent-and-report-silent": true,
+  "slack-only-paired-trader-approves": true,
+  "discord-only-paired-trader-approves": true
  },
  "measurements": {
   "telegram-senders-check-the-switch.senders": 2.0,

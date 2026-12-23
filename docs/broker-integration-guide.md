@@ -696,7 +696,7 @@ class Your_brokerWebSocketAdapter(BaseBrokerWebSocketAdapter):
             symbol: Trading symbol (e.g., 'RELIANCE')
             exchange: Exchange code (e.g., 'NSE')
             mode: 1=LTP, 2=Quote, 3=Depth
-            depth_level: Market depth levels (5, 20, or 30)
+            depth_level: Market depth levels (5, 20, 30, 50 or 200)
 
         Returns:
             dict: {"status": "success", "actual_depth": 5} or {"status": "error", "message": "..."}

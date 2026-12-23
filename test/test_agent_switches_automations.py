@@ -518,7 +518,10 @@ class TestPausedCheckBacks:
         agent_db.set_watch_paused(watch, USER, True)
 
         for model, row_id in ((agent_db.AgCheckBack, check_back), (agent_db.AgWatch, watch)):
-            assert agent_db.change_send_to(model, row_id, chat, USER, ["telegram"]) == (True, None)
+            assert agent_db.change_send_to(model, row_id, chat, USER, ["telegram"], {}) == (
+                True,
+                None,
+            )
             assert agent_db.send_to_stored(model, row_id, USER) == ["telegram"]
         assert check_back_tests.status_of(check_back)[0] == "paused"
         assert watch_tests.status_of(watch) == "paused"
