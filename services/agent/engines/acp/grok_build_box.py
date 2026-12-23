@@ -388,7 +388,7 @@ def run(sdk: Path, runtime: Path | None) -> int:
     stack = ExitStack()
     try:
         job = win_box.new_job(PROCESSES)
-        desktop = win_box.own_desktop(win_access.this_account(), container)
+        desktop = win_box.own_desktop(win_access.this_account(), container, capability)
         stack.callback(win_box.close_desktop, desktop)
         if port is not None:
             threading.Thread(

@@ -429,7 +429,7 @@ def test_a_contained_process_sees_no_screen_desktop_or_registry_of_the_trader(
     win_box.allow(out, container, win_box.MODIFY)
     (out / "probe.py").write_text(UI_PROBE)
     job = win_box.new_job(1)
-    desktop = win_box.own_desktop(win_access.this_account(), container)
+    desktop = win_box.own_desktop(win_access.this_account(), container, capability)
     try:
         with (out / "said.txt").open("wb") as said:
             handle = msvcrt.get_osfhandle(said.fileno())
@@ -452,8 +452,8 @@ def test_a_contained_process_sees_no_screen_desktop_or_registry_of_the_trader(
     shown = (out / "said.txt").read_text(errors="replace")
     assert code == 0, (code, shown)
     probe = json.loads(shown.strip().splitlines()[-1])
-    assert probe["station"] == desktop.name.split("\\")[0], probe
-    assert probe["station"] != "WinSta0" and probe["desktop"] == "Default", probe
+    assert [probe["station"], probe["desktop"]] == desktop.name.split("\\"), probe
+    assert probe["station"] != "WinSta0", probe
     assert probe["input_desktop"] is False and probe["winsta0"] is False, probe
     assert probe["registry"] == "refused", probe
 
