@@ -96,6 +96,11 @@ def _has_callback(ws, event_type: str, callback) -> bool:
     return callback in (getattr(ws, "callbacks", None) or {}).get(event_type, ())
 
 
+def _is_signed_in(ws) -> bool:
+    """Whether a usable client is signed in. One without ``authenticated`` counts as signed in."""
+    return _client_usable(ws) and bool(getattr(ws, "authenticated", True))
+
+
 def _symkeys(stops) -> set[str]:
     return {_symkey(s["symbol"], s["exchange"]) for s in stops}
 
@@ -267,10 +272,10 @@ class ScalpingRiskMonitor:
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
         """Initial reconcile at boot (non-blocking). Idles when nothing is set."""
-        self.request_sync()
         from database.settings_db import on_analyze_mode_set
 
         on_analyze_mode_set(notify_sl_changed)
+        self.request_sync()
 
     def request_sync(self) -> None:
         """Schedule a reconcile on the background worker (NEVER blocks the caller).
@@ -303,6 +308,7 @@ class ScalpingRiskMonitor:
         """Sync when asked, and again until every active stop is watched."""
         left: _Left | None = None
         told: _Left | None = None
+        named: set[str] = set()
         looks = 0
         while True:
             with self._sync_lock:
@@ -327,17 +333,23 @@ class ScalpingRiskMonitor:
                 left = self.sync()
             except Exception as e:
                 left, error = _Left.READ, e
-            if left is not _Left.EXIT and left is not told:
-                self._log_watching(left, error)
-                told = left
+            if left is _Left.EXIT:
+                continue
+            with self._lock:
+                missing = self._without_prices() if left is _Left.PRICES else set()
+            if left is not told or not missing <= named:
+                self._log_watching(left, missing, error)
+            told, named = left, named | missing if left else set()
 
     def _is_stopping(self) -> bool:
         from utils import stream_registry
 
         return self._stopped or stream_registry.should_stop()
 
-    def _log_watching(self, left: _Left | None, error: Exception | None) -> None:
-        """Log that the stops are watched, or why not. Once per change, not per try."""
+    def _log_watching(
+        self, left: _Left | None, missing: set[str], error: Exception | None
+    ) -> None:
+        """Log that the stops are watched, or why not."""
         if left is None:
             logger.info("No scalping stop is without live prices any more")
         elif left is _Left.READ:
@@ -346,12 +358,10 @@ class ScalpingRiskMonitor:
                 exc_info=error,
             )
         else:
-            with self._lock:
-                missing = ", ".join(sorted(self._without_prices()))
             logger.warning(
                 "No live prices for the scalping stops on %s, so they cannot fire. "
                 "Trying again until the prices come.",
-                missing,
+                ", ".join(sorted(missing)),
             )
 
     def stop(self) -> None:
@@ -438,7 +448,7 @@ class ScalpingRiskMonitor:
     def _without_prices(self) -> set[str]:
         """The symbols of active stops that get no prices. Takes the lock held."""
         wanted = _symkeys(self._states.values())
-        return wanted - self._subscribed if _client_usable(self._ws) else wanted
+        return wanted - self._subscribed if _is_signed_in(self._ws) else wanted
 
     def _what_is_left(self, token: int) -> _Left | None:
         with self._lock:
@@ -505,20 +515,25 @@ class ScalpingRiskMonitor:
 
     # ------------------------------------------------------------------ ws plumbing
     def _ensure_ws(self) -> bool:
-        if _client_usable(self._ws):
-            return True
-        if self._needs_login and self._is_logged_out():
-            return False
+        """Have the feed client of the current API key. Returns whether there is one to use.
+
+        The client of an earlier key stays until the new one is there. It is not
+        closed: other parts of the app may hold it.
+        """
+        before = self._ws
+        is_usable = _client_usable(before)
         api_key = self._resolve_api_key()
-        if not api_key:
-            return False
+        if is_usable and getattr(before, "api_key", api_key) == api_key:
+            return True
+        if not api_key or (self._needs_login and self._is_logged_out()):
+            return is_usable
         try:
             from services.websocket_client import get_websocket_client
 
             ws = get_websocket_client(api_key)
         except Exception as e:
             logger.debug("Scalping risk monitor: feed not available yet: %s", e)
-            return False
+            return is_usable
         with self._lock:
             if ws is not self._ws:
                 # A replacement client holds none of our subscriptions, so none
@@ -528,14 +543,16 @@ class ScalpingRiskMonitor:
         # Checked on the client itself, not remembered here: the shared client
         # is replaced when it stops for good, and the replacement may or may
         # not already carry these (it adopts the old client's callbacks).
-        if not _has_callback(ws, "market_data", self._on_tick):
-            ws.register_callback("market_data", self._on_tick)
-        if not _has_callback(ws, "auth", self._on_auth):
-            # Re-subscribe after a (re)connect — the client re-auths but does not
-            # restore subscriptions itself.
-            ws.register_callback("auth", self._on_auth)
-        if not _has_callback(ws, "unsubscribe", self._on_unsubscribe):
-            ws.register_callback("unsubscribe", self._on_unsubscribe)
+        for kind, callback in (
+            ("market_data", self._on_tick),
+            ("auth", self._on_auth),
+            ("unsubscribe", self._on_unsubscribe),
+            ("error", self._on_error),
+        ):
+            if not _has_callback(ws, kind, callback):
+                ws.register_callback(kind, callback)
+            if is_usable:
+                before.unregister_callback(kind, callback)
         self._callbacks_registered = True
         return True
 
@@ -597,6 +614,13 @@ class ScalpingRiskMonitor:
             self._subscribed.clear()
         if syms:
             self._subscribe(syms)
+
+    def _on_error(self, _data: dict) -> None:
+        """Look after the stops when the client was refused, such as for an old API key."""
+        with self._lock:
+            is_missing = bool(self._without_prices())
+        if is_missing:
+            self._look_later()
 
     def _on_unsubscribe(self, data: dict) -> None:
         """Get back the prices of a stop that another part of the app unsubscribed.

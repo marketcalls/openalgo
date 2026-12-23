@@ -53,6 +53,10 @@ def _canonical_mode(value: Any) -> str:
     raise ValueError("Mode must be LTP, Quote, or Depth")
 
 
+class SignInFailed(Exception):
+    """The proxy did not accept the sign-in of a connection. The message says why."""
+
+
 class WebSocketClient:
     """
     Internal WebSocket client for connecting to OpenAlgo WebSocket server.
@@ -78,6 +82,10 @@ class WebSocketClient:
     #: How long connect() waits for the socket, and then again for the proxy to
     #: accept the API key.
     CONNECT_TIMEOUT_SECONDS = 10
+
+    #: How long the proxy may take to answer the sign-in of a reconnect. It
+    #: connects to the broker meanwhile.
+    SIGN_IN_TIMEOUT_SECONDS = 20
 
     #: Reconnect backoff: 2, 4, 8, 16, then this ceiling, for as long as the
     #: client is running. The count resets once a reconnect authenticates.
@@ -739,6 +747,7 @@ class WebSocketClient:
         """
         failures = 0
         stopping_noted = False
+        has_signed_in = False
 
         while self.running:
             if self._app_stopping():
@@ -750,23 +759,27 @@ class WebSocketClient:
                 await self._sleep_while_running(0.5)
                 continue
 
-            authenticated_here = False
             try:
                 async with websockets.connect(self.ws_url) as websocket:
                     self.ws = websocket
                     self.connected = True
-                    logger.info(f"Connected to WebSocket server at {self.ws_url}")
+                    if failures <= self.RECONNECT_VERBOSE_FAILURES:
+                        logger.info(f"Connected to WebSocket server at {self.ws_url}")
 
                     # Authenticate immediately after connection
                     await self._authenticate()
+                    if has_signed_in:
+                        # connect() waits for the first one, and gives up on it.
+                        await self._wait_for_sign_in(websocket)
+                        failures = 0
 
                     # Handle messages
                     async for message in websocket:
                         if not self.running:
                             break
                         await self._handle_message(message)
-                        if self.authenticated and not authenticated_here:
-                            authenticated_here = True
+                        if self.authenticated and not has_signed_in:
+                            has_signed_in = True
                             failures = 0
 
                 # A clean close ends the iteration without raising; the socket
@@ -785,6 +798,21 @@ class WebSocketClient:
                     failures += 1
                     wait_time = min(2**failures, self.RECONNECT_MAX_BACKOFF_SECONDS)
                     logger.info(f"Reconnecting in {wait_time} seconds... (attempt {failures})")
+                    await self._sleep_while_running(wait_time)
+
+            except SignInFailed as e:
+                self.connected = False
+                self.authenticated = False
+
+                if self.running and not self._app_stopping():
+                    failures += 1
+                    wait_time = min(2**failures, self.RECONNECT_MAX_BACKOFF_SECONDS)
+                    if failures <= self.RECONNECT_VERBOSE_FAILURES or failures % 10 == 0:
+                        logger.warning(
+                            f"The market data server did not accept the sign-in ({e}); "
+                            f"next try in {wait_time} seconds (attempt {failures})"
+                        )
+                    self._dispatch("error", {"status": "error", "message": str(e)})
                     await self._sleep_while_running(wait_time)
 
             except OSError as e:
@@ -849,7 +877,27 @@ class WebSocketClient:
         auth_msg = {"action": "authenticate", "api_key": self.api_key}
 
         await self.ws.send(json.dumps(auth_msg))
-        logger.info("Sent authentication request")
+        logger.debug("Sent authentication request")
+
+    async def _wait_for_sign_in(self, websocket) -> None:
+        """Handle messages until the proxy has accepted the API key.
+
+        The proxy leaves a connection open whose sign-in failed at the broker,
+        so a client that did not look would stay on it without prices for good.
+
+        Raises:
+            SignInFailed: It was refused, or no answer came in time.
+        """
+        try:
+            async with asyncio.timeout(self.SIGN_IN_TIMEOUT_SECONDS):
+                while not self.authenticated:
+                    message = await websocket.recv()
+                    answer = json.loads(message)
+                    if answer.get("status") == "error":
+                        raise SignInFailed(answer.get("message"))
+                    await self._handle_message(message)
+        except TimeoutError:
+            raise SignInFailed(f"no answer in {self.SIGN_IN_TIMEOUT_SECONDS} seconds") from None
 
     async def _restore_subscriptions(self):
         """Restore accepted symbols after the proxy creates a fresh adapter."""

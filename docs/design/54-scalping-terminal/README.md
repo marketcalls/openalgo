@@ -60,7 +60,8 @@ This design keeps protection active when the browser navigates away or closes. T
 ## Failure Boundaries
 
 - Saving/deleting stop state notifies the monitor but a notification hiccup does not fail the persistence request.
-- Feed unavailability is logged once and retried after 5, 10, 30 and then every 60 seconds while an active stop has no prices.
+- While an active stop has no prices, the monitor looks again after 5, 10, 30 and then every 60 seconds. It logs the contracts without prices once, once more when another one joins them, and once when all have prices again. While the feed refuses the connection or a contract, the shared client and the feed server write lines of their own.
+- After a new API key the monitor moves to the client of that key at its next look.
 - A switch between Analyze and Live loads the stops of the new mode. A stop whose row says nothing new keeps its trailed level.
 - Invalid/string broker numerics are normalized before position calculations.
 - Broker history gaps do not stop live chart tick formation.

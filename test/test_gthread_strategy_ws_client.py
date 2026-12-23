@@ -47,7 +47,10 @@ class ProxyStub:
 
     def __init__(self, drop_after_auth=False):
         self.drop_after_auth = drop_after_auth
+        self.answers_sign_in = True
+        self.sign_in_error = None
         self.auths = 0
+        self._open = set()
         self.port = None
         self._ready = threading.Event()
         self._loop = asyncio.new_event_loop()
@@ -56,11 +59,30 @@ class ProxyStub:
         self._thread.start()
         assert self._ready.wait(10), "the stub proxy did not start"
 
+    def drop(self):
+        """Close every connection, as the proxy does after a broker login."""
+        for websocket in list(self._open):
+            closing = websocket.close(code=1012, reason="Broker credentials changed")
+            asyncio.run_coroutine_threadsafe(closing, self._loop).result(10)
+
     async def _handler(self, websocket):
+        self._open.add(websocket)
+        try:
+            await self._answer(websocket)
+        finally:
+            self._open.discard(websocket)
+
+    async def _answer(self, websocket):
         async for message in websocket:
             data = json.loads(message)
             if data.get("action") == "authenticate":
                 self.auths += 1
+                if not self.answers_sign_in:
+                    continue
+                if self.sign_in_error:
+                    error = {"status": "error", "message": self.sign_in_error}
+                    await websocket.send(json.dumps(error))
+                    continue
                 await websocket.send(json.dumps({"type": "auth", "status": "success"}))
                 if self.drop_after_auth:
                     await asyncio.sleep(self.DROP_AFTER_SECONDS)
@@ -150,6 +172,41 @@ def test_a_failed_connect_leaves_no_thread_behind(fast, forget_clients):
     assert _wait_until(lambda: threading.active_count() <= baseline, 5), (
         f"{threading.active_count() - baseline} thread(s) left running by failed connects"
     )
+
+
+@pytest.mark.parametrize("how", ["an error", "no answer"])
+def test_a_reconnect_that_is_not_signed_in_is_repeated(fast_backoff, monkeypatch, caplog, how):
+    monkeypatch.setattr(wc.WebSocketClient, "SIGN_IN_TIMEOUT_SECONDS", 0.1, raising=False)
+    stub = ProxyStub()
+    client = wc.WebSocketClient("gt-sign-in-key", host="127.0.0.1", port=stub.port)
+    try:
+        assert client.connect()
+        stub.sign_in_error = "Failed to connect to broker" if how == "an error" else None
+        stub.answers_sign_in = how == "an error"
+        with caplog.at_level("WARNING", logger=wc.logger.name):
+            stub.drop()
+            assert _wait_until(lambda: stub.auths > 13, 20), f"{stub.auths} sign-ins, then none"
+        stub.sign_in_error, stub.answers_sign_in = None, True
+        assert _wait_until(lambda: client.authenticated, 5)
+    finally:
+        client.disconnect()
+        stub.close()
+
+    refused = [r for r in caplog.records if "did not accept the sign-in" in r.getMessage()]
+    assert len(refused) == 5  # attempts 2 to 5 and 10; the drop was the first
+    assert not [r for r in caplog.records if r.name == wc.logger.name and r.levelname == "ERROR"]
+
+
+def test_a_first_connect_that_is_refused_signs_in_once(fast, forget_clients):
+    stub = ProxyStub()
+    stub.sign_in_error = "Failed to connect to broker"
+    forget_clients.append("gt-first-key")
+    try:
+        with pytest.raises(ConnectionError):
+            wc.get_websocket_client("gt-first-key", host="127.0.0.1", port=stub.port)
+        assert stub.auths == 1
+    finally:
+        stub.close()
 
 
 def test_the_port_is_the_one_this_openalgo_listens_on(fast_backoff, forget_clients, monkeypatch):

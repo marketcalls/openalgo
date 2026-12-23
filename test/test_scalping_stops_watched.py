@@ -23,6 +23,7 @@ from utils import broker_keys, stream_registry
 
 LIVE = "NIFTY29DEC2626000CE"
 SANDBOX = "NIFTY29DEC2626000PE"
+real_get_websocket_client = websocket_client.get_websocket_client
 
 
 class Feed:
@@ -140,6 +141,10 @@ def wait_for(is_met, seconds=5.0):
     while not is_met():
         assert time.monotonic() < end, "it did not happen in time"
         time.sleep(0.01)
+
+
+def told(caplog):
+    return [r.getMessage() for r in caplog.records if r.name == mod.logger.name]
 
 
 class NoWait:
@@ -288,8 +293,38 @@ def test_the_feed_is_asked_for_after_5_10_30_and_then_every_60_seconds(desk, mon
 
     assert desk.monitor._wake.waits == [5.0, 10.0, 30.0, 60.0, 60.0, 60.0]
     assert desk.exits_at(LIVE, 80.0)
-    told = [r.getMessage() for r in caplog.records if r.name == mod.logger.name]
-    assert len(told) == 2 and LIVE in told[0]
+    assert len(told(caplog)) == 2 and LIVE in told(caplog)[0]
+
+
+def test_a_second_stop_without_prices_is_named_in_the_log_too(desk, monkeypatch, caplog):
+    monkeypatch.setattr(token_db, "get_token", lambda symbol, exchange: "1")
+    desk.feed.refuses = {LIVE, SANDBOX}
+    desk.save(LIVE, "live")
+    with caplog.at_level("INFO", logger=mod.logger.name):
+        desk.monitor.start()
+        wait_for(lambda: len(desk.feed.asked) > 3)
+        assert len(told(caplog)) == 1
+        desk.save(SANDBOX, "live")
+        desk.monitor.request_sync()
+        wait_for(lambda: len(told(caplog)) == 2)
+        desk.remove(LIVE, "live")
+        asked = len(desk.feed.asked)
+        wait_for(lambda: len(desk.feed.asked) > asked + 3)
+        desk.feed.refuses = set()
+        desk.settle()
+
+    assert SANDBOX in told(caplog)[1]
+    assert len(told(caplog)) == 3
+
+
+def test_a_switch_during_the_first_reload_is_not_missed(desk, monkeypatch):
+    listeners = []
+    monkeypatch.setattr(
+        desk.monitor, "request_sync", lambda: listeners.extend(settings_db._mode_listeners)
+    )
+    desk.monitor.start()
+
+    assert listeners
 
 
 def test_a_failed_connect_is_not_repeated_before_the_broker_login(desk, monkeypatch):
@@ -622,23 +657,47 @@ class FeedServer:
 
     def __init__(self):
         self.symbols = set()
+        self.sign_ins = []
+        self.key = "key"
+        self.broker_error = None
+        self._connections = []
         self._server = serve(self._answer, "127.0.0.1", 0)
         self.port = self._server.socket.getsockname()[1]
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
+    def _sign_in(self, api_key):
+        self.sign_ins.append(api_key)
+        if api_key != self.key:
+            return {"status": "error", "code": "AUTHENTICATION_ERROR", "message": "Invalid API key"}
+        if self.broker_error:
+            return {"status": "error", "code": "BROKER_ERROR", "message": self.broker_error}
+        return {"type": "auth", "status": "success"}
+
+    def drop(self):
+        """Close every connection, as after a broker login or a new API key."""
+        connections, self._connections = self._connections, []
+        self.symbols = set()
+        for connection in connections:
+            connection.close(code=1012, reason="Broker credentials changed")
+
     def _answer(self, connection):
+        self._connections.append(connection)
         for message in connection:
             request = json.loads(message)
             action = request["action"]
             if action == "authenticate":
-                connection.send(json.dumps({"type": "auth", "status": "success"}))
+                connection.send(json.dumps(self._sign_in(request["api_key"])))
                 continue
-            done = [{**s, "mode": request["mode"], "status": "success"} for s in request["symbols"]]
-            names = {s["symbol"] for s in done}
             is_new = action == "subscribe"
+            everything = [{"symbol": name, "exchange": "NFO"} for name in self.symbols]
+            done = [
+                {**s, "mode": "LTP", "status": "success"}
+                for s in request.get("symbols", everything)
+            ]
+            names = {s["symbol"] for s in done}
             self.symbols = self.symbols | names if is_new else self.symbols - names
             answer = {
-                "type": action,
+                "type": "subscribe" if is_new else "unsubscribe",
                 "status": "success",
                 "subscriptions" if is_new else "successful": done,
                 "request_id": request.get("request_id"),
@@ -649,22 +708,84 @@ class FeedServer:
         self._server.shutdown()
 
 
-def test_the_real_client_reports_a_symbol_that_was_let_go_of(desk, monkeypatch):
+@pytest.fixture
+def server(desk, monkeypatch):
+    """The desk with a live stop, on a real client and a real socket."""
     server = FeedServer()
-    client = websocket_client.WebSocketClient("key", host="127.0.0.1", port=server.port)
-    monkeypatch.setattr(websocket_client, "get_websocket_client", lambda api_key: client)
-    try:
-        assert client.connect()
-        desk.save(LIVE, "live")
-        desk.start()
-        assert server.symbols == {LIVE}
+    monkeypatch.setattr(
+        websocket_client,
+        "get_websocket_client",
+        lambda key: real_get_websocket_client(key, host="127.0.0.1", port=server.port),
+    )
+    monkeypatch.setattr(websocket_client.WebSocketClient, "RECONNECT_MAX_BACKOFF_SECONDS", 0.05)
+    desk.save(LIVE, "live")
+    desk.start()
+    assert server.symbols == {LIVE}
+    yield server
+    desk.monitor.stop()
+    desk.settle()
+    for key in set(server.sign_ins):
+        websocket_client.close_websocket_client(key)
+    server.close()
 
-        client.unsubscribe([{"symbol": LIVE, "exchange": "NFO"}], mode="LTP")
-        wait_for(lambda: desk.monitor._taken_at)
+
+def test_the_real_client_reports_a_symbol_that_was_let_go_of(desk, server):
+    desk.monitor._ws.unsubscribe([{"symbol": LIVE, "exchange": "NFO"}], mode="LTP")
+    wait_for(lambda: desk.monitor._taken_at)
+    desk.settle()
+
+    assert server.symbols == {LIVE}
+    assert desk.monitor._subscribed == {mod._symkey(LIVE, "NFO")}
+
+
+def test_a_reconnect_that_fails_at_the_broker_is_repeated_until_it_works(desk, server, caplog):
+    with caplog.at_level("INFO", logger=mod.logger.name):
+        server.broker_error = "Failed to connect to broker"
+        server.drop()
+        wait_for(lambda: len(server.sign_ins) > 3)
+        wait_for(lambda: [r for r in caplog.records if r.name == mod.logger.name])
+        assert LIVE in told(caplog)[0]
+
+        server.broker_error = None
+        wait_for(lambda: server.symbols == {LIVE})
         desk.settle()
+    assert len(told(caplog)) == 2
 
-        assert server.symbols == {LIVE}
-        assert desk.monitor._subscribed == {mod._symkey(LIVE, "NFO")}
-    finally:
-        client.disconnect()
-        server.close()
+
+def test_the_stops_follow_a_new_api_key(desk, server, monkeypatch):
+    client = desk.monitor._ws
+    monkeypatch.setattr(desk.monitor, "_resolve_api_key", lambda: "new key")
+    server.key = "new key"
+    server.drop()
+    wait_for(lambda: server.symbols == {LIVE})
+    desk.settle()
+
+    assert desk.monitor._ws.api_key == "new key"
+    assert client.alive
+    assert not client.has_callback("market_data", desk.monitor._on_tick)
+
+
+def test_a_refused_client_without_stops_starts_no_retry(desk, server):
+    desk.remove(LIVE, "live")
+    desk.settle()
+    server.broker_error = "Failed to connect to broker"
+    server.drop()
+    wait_for(lambda: len(server.sign_ins) > 3)
+
+    assert desk.monitor._sync_thread is None
+
+
+def test_the_client_of_the_old_key_is_used_until_the_new_one_is_there(desk, monkeypatch):
+    desk.feed.api_key = "key"
+    desk.start()
+    desk.save(LIVE, "live")
+    desk.monitor.request_sync()
+    desk.settle()
+    monkeypatch.setattr(desk.monitor, "_resolve_api_key", lambda: "new key")
+    desk.is_feed_there = False
+    desk.save(SANDBOX, "live")
+    desk.monitor.request_sync()
+    desk.settle()
+
+    assert desk.feed.symbols == {LIVE, SANDBOX}
+    assert desk.exits_at(SANDBOX, 80.0)
