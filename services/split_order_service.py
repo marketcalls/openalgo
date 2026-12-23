@@ -18,6 +18,7 @@ from utils.constants import (
 from utils.event_bus import bus
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
+from utils.order_outcome import send_order
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -111,7 +112,7 @@ def place_single_order(
     try:
         # Place the order using place_order_api
         with watch_for_unanswered_writes() as unanswered:
-            res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
+            res, response_data, order_id = send_order(broker_module, order_data, auth_token)
 
         if res.status == 200:
             # No per-order event emission - a summary event is emitted at the end of all orders

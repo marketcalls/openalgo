@@ -1,0 +1,493 @@
+"""What became of an order, judged from the broker's own answer, for every plugin.
+
+A plugin reports an answer it could not read as an ordinary error. These tests
+drive each plugin's real ``place_order_api`` through the real shared client,
+over a fake network, and check three things: a clear refusal is REFUSED, an
+accepted order is ACCEPTED, and everything else is UNKNOWN with exactly one
+order at the broker. No broker account and no network are involved.
+"""
+
+import ast
+import importlib
+import json
+import time
+from collections.abc import Callable
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx
+import pytest
+
+import utils.httpx_client as httpx_client
+from test.scalping_desk import PLACED, load_plugin, use_network
+from test.test_position_read_failure import BROKERS, REQUEST_AWARE, SPECS
+from utils.broker_backpressure import BrokerBusyError
+from utils.order_outcome import (
+    Outcome,
+    failed_position_read,
+    judge,
+    send_order,
+    watch_order_outcomes,
+)
+
+REPO = Path(__file__).resolve().parent.parent
+
+TRY_LATER = {"status": "EC003", "message": "Something went wrong, please try after some time"}
+
+#: These plugins send an order again by themselves after an unclear answer.
+REPEATS_AN_UNCLEAR_ORDER = {
+    ("paytm", "a 500"),
+    ("paytm", "a 500 with the error envelope"),
+    ("paytm", "a 502 page"),
+    ("paytm", "a 503 page"),
+    ("paytm", "a 504"),
+    ("paytm", "a timeout"),
+    ("paytm", "a dropped connection"),
+    ("iiflcapital", "an error that says to try later"),
+    ("coindcx", "a 503 page"),
+}
+
+#: These repeat an order after HTTP 429, which says that it was not taken.
+REPEATS_A_429 = {"coindcx", "definedge", "deltaexchange", "groww", "iiflcapital", "nubra", "sahi"}
+
+QUANTITY = 1800
+ORDER = {
+    "apikey": "test-key",
+    "strategy": "test",
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "product": "MIS",
+    "action": "SELL",
+    "quantity": str(QUANTITY),
+    "pricetype": "MARKET",
+    "price": "0",
+    "trigger_price": "0",
+    "disclosed_quantity": "0",
+}
+
+
+class Broker:
+    """One plugin over a fake network that answers every write the same way."""
+
+    def __init__(self, name: str, module: Any, answer: Callable[[httpx.Request], httpx.Response]):
+        self.name = name
+        self.module = module
+        self.answer = answer
+        self.writes: list[str] = []
+
+    def respond(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(404, json={"message": "not mocked"})
+        self.writes.append(request.url.path)
+        return self.answer(request)
+
+    def place(self):
+        with watch_order_outcomes() as sent:
+            try:
+                send_order(self.module, dict(ORDER), SPECS[self.name].auth)
+            except Exception:  # noqa: BLE001 - the services turn any of them into an error
+                pass
+        (order,) = sent
+        assert order.quantity == QUANTITY
+        return order
+
+
+@pytest.fixture
+def plugin(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+
+    def build(name, answer):
+        broker = Broker(name, load_plugin(monkeypatch, name), answer)
+        use_network(monkeypatch, broker.respond)
+        return broker
+
+    return build
+
+
+def _raise(error: httpx.TransportError) -> httpx.Response:
+    raise error
+
+
+def test_every_plugin_is_covered():
+    assert set(PLACED) == set(BROKERS)
+
+
+@pytest.mark.parametrize("name", BROKERS)
+def test_an_accepted_order_is_accepted(plugin, name):
+    broker = plugin(name, lambda _request: httpx.Response(200, json=PLACED[name]("1001")))
+
+    assert broker.place().outcome is Outcome.ACCEPTED
+    assert len(broker.writes) == 1
+
+
+@pytest.mark.parametrize(
+    ("name", "status"),
+    # Sahi says that something failed with the HTTP status alone.
+    [(name, 400) for name in BROKERS] + [(name, 200) for name in BROKERS if name != "sahi"],
+)
+def test_a_brokers_error_envelope_is_a_refusal(plugin, name, status):
+    broker = plugin(name, lambda _request: httpx.Response(status, json=SPECS[name].error))
+
+    order = broker.place()
+
+    assert order.outcome is Outcome.REFUSED
+    assert order.reason
+    assert len(broker.writes) == 1
+
+
+#: Answers after which the order may be at the broker.
+UNCLEAR: dict[str, Callable[[str], httpx.Response]] = {
+    "an empty 200": lambda _name: httpx.Response(200, content=b""),
+    "a web page": lambda _name: httpx.Response(200, text="<html>Bad Gateway</html>"),
+    "a success without an order id": lambda name: httpx.Response(200, json=PLACED[name](None)),
+    "an empty object": lambda _name: httpx.Response(200, json={}),
+    "a 500": lambda _name: httpx.Response(500, json={"message": "Internal Server Error"}),
+    "a 500 with the error envelope": lambda name: httpx.Response(500, json=SPECS[name].error),
+    "a 502 page": lambda _name: httpx.Response(502, text="<html>Bad Gateway</html>"),
+    "a 503 page": lambda _name: httpx.Response(503, text="<html>Service Unavailable</html>"),
+    "a 504": lambda _name: httpx.Response(504, content=b""),
+    "a 429 page": lambda _name: httpx.Response(429, text="<html>Slow down</html>"),
+    "a 408": lambda _name: httpx.Response(408, json={"message": "Request timeout"}),
+    "a timeout": lambda _name: _raise(httpx.ReadTimeout("timed out")),
+    "a dropped connection": lambda _name: _raise(httpx.RemoteProtocolError("disconnected")),
+    "an error that says to try later": lambda _name: httpx.Response(200, json=TRY_LATER),
+}
+
+
+@pytest.mark.parametrize("answer", UNCLEAR)
+@pytest.mark.parametrize("name", BROKERS)
+def test_an_unclear_answer_is_unknown_and_sent_once(plugin, request, name, answer):
+    if (name, answer) in REPEATS_AN_UNCLEAR_ORDER:
+        request.applymarker(
+            pytest.mark.xfail(strict=False, reason="The plugin repeats the order by itself")
+        )
+    broker = plugin(name, lambda _request: UNCLEAR[answer](name))
+
+    assert broker.place().outcome is Outcome.UNKNOWN
+    if not (answer == "a 429 page" and name in REPEATS_A_429):
+        assert len(broker.writes) == 1
+
+
+@pytest.mark.parametrize("name", BROKERS)
+def test_an_order_that_never_left_is_refused(plugin, name):
+    broker = plugin(name, lambda _request: _raise(httpx.ConnectError("connection refused")))
+
+    assert broker.place().outcome is Outcome.REFUSED
+
+
+def test_no_order_plugin_opens_its_own_client():
+    """The answers are read in the shared client, so an order must go through it."""
+    own = []
+    for name in BROKERS:
+        for path in (REPO / "broker" / name / "api").glob("order_api.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                called = ast.unparse(node.func) if isinstance(node, ast.Call) else ""
+                if called.startswith("requests.") or called in (
+                    "httpx.Client",
+                    "httpx.post",
+                    "httpx.request",
+                    "http.client.HTTPSConnection",
+                ):
+                    own.append(f"{path}:{node.lineno}")
+    assert own == []
+
+
+def _answers(status: int, payload: Any) -> list[httpx_client.BrokerAnswer]:
+    return [httpx_client.BrokerAnswer(True, "/orders", status, json.dumps(payload).encode())]
+
+
+#: Refusals as the ten most used brokers send them.
+REAL_REFUSALS = [
+    (
+        "zerodha",
+        400,
+        {
+            "status": "error",
+            "error_type": "MarginException",
+            "message": "Insufficient funds. Required margin is 228365.92 but available margin "
+            "is 228358.50.",
+        },
+    ),
+    ("angel", 200, {"message": "Invalid Product Type", "errorcode": "AB1012", "status": False}),
+    (
+        "angel",
+        200,
+        {
+            "message": "The order cannot be processed as the token is categorized under "
+            "cautionary listings by the exchange.",
+            "errorcode": "AB4036",
+            "status": False,
+            "data": None,
+        },
+    ),
+    (
+        "upstox",
+        400,
+        {
+            "status": "error",
+            "errors": [
+                {
+                    "errorCode": "UDAPI100500",
+                    "message": "Market orders are not allowed on stock options. "
+                    "Place a limit order instead.",
+                    "propertyPath": None,
+                    "invalidValue": None,
+                }
+            ],
+        },
+    ),
+    (
+        "upstox",
+        400,
+        {
+            "status": "error",
+            "errors": [
+                {
+                    "errorCode": "UDAPI100074",
+                    "message": "The Place order API is accessible from 5:30 AM to 12:00 AM IST "
+                    "daily",
+                }
+            ],
+        },
+    ),
+    (
+        "fyers",
+        200,
+        {
+            "s": "error",
+            "code": -99,
+            "message": "RED:Margin Shortfall:INR 19867.68 Available:INR 109596.67",
+            "id": "25012000002697",
+        },
+    ),
+    (
+        "dhan",
+        400,
+        {
+            "errorType": "Order_Error",
+            "errorCode": "DH-906",
+            "errorMessage": "Basic Order Validation has Failed",
+        },
+    ),
+    (
+        "kotak",
+        400,
+        {"stat": "Not_Ok", "emsg": "RMS:Margin Exceeds, Insufficient Funds", "stCode": 1005},
+    ),
+    (
+        "groww",
+        400,
+        {
+            "status": "FAILURE",
+            "error": {"code": "GA001", "message": "Invalid trading symbol.", "metadata": None},
+        },
+    ),
+    (
+        "groww",
+        200,
+        {
+            "status": "SUCCESS",
+            "payload": {
+                "groww_order_id": "GMK1",
+                "order_status": "REJECTED",
+                "remark": "Insufficient margin",
+            },
+        },
+    ),
+    (
+        "flattrade",
+        200,
+        {
+            "stat": "Not_Ok",
+            "emsg": "Invalid Input : Order Recieved 11 in a current second exceeds Limit 10 "
+            "for user",
+        },
+    ),
+    ("shoonya", 200, {"stat": "Not_Ok", "emsg": 'Error Occurred : 2 "invalid input"'}),
+    ("iiflcapital", 200, {"status": "EC954", "message": "Invalid quantity for the lot size"}),
+    ("iifl", 400, {"type": "error", "code": "e-orders-0005", "description": "Invalid quantity"}),
+    ("aliceblue", 200, {"status": "Not_Ok", "message": "EC912"}),
+    (
+        "fivepaisa",
+        200,
+        {
+            "head": {"status": "0", "statusDescription": "Success"},
+            "body": {"BrokerOrderID": 0, "Status": 1, "Message": "Insufficient margin"},
+        },
+    ),
+]
+
+#: Errors brokers have sent for an order that was, or may have been, placed.
+REAL_UNCLEAR = [
+    (
+        "upstox",
+        400,
+        {
+            "status": "error",
+            "errors": [
+                {
+                    "errorCode": "UDAPI100500",
+                    "message": "Something went wrong... please contact us",
+                }
+            ],
+        },
+    ),
+    ("fyers", 200, {"s": "error", "code": -99, "message": " ", "id": "25012000002697"}),
+    (
+        "angel",
+        200,
+        {
+            "status": False,
+            "message": "Something Went Wrong, Please Try After Sometime",
+            "errorcode": "AB1004",
+        },
+    ),
+    (
+        "iiflcapital",
+        200,
+        {"status": "EC003", "message": "Something went wrong, please try after some time"},
+    ),
+    ("aliceblue", 200, {"status": "Not_Ok", "message": "EC003"}),
+    (
+        "kotak",
+        400,
+        {
+            "stCode": 32,
+            "errMsg": "error from core",
+            "stat": "Put Order Response : PlaceOrderResponse Failed :Client Order Id Error "
+            "Client OrderID already exists Data: 0",
+        },
+    ),
+    (
+        "groww",
+        400,
+        {
+            "status": "FAILURE",
+            "error": {"code": "GA007", "message": "Duplicate order reference id"},
+        },
+    ),
+    (
+        "groww",
+        400,
+        {
+            "status": "FAILURE",
+            "error": {"code": "GA003", "message": "Unable to serve request currently"},
+        },
+    ),
+    (
+        "indmoney",
+        200,
+        {"status": "failure", "error": {"msg": "no order number in RS response"}},
+    ),
+    (
+        "zerodha",
+        400,
+        {
+            "status": "error",
+            "error_type": "NetworkException",
+            "message": "Gateway timed out",
+        },
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "status", "payload"), REAL_REFUSALS)
+def test_a_real_refusal_is_definite(name, status, payload):
+    outcome, reason = judge(_answers(status, payload), accepted=status == 200)
+    assert outcome is Outcome.REFUSED
+    assert reason
+
+
+@pytest.mark.parametrize(("name", "status", "payload"), REAL_UNCLEAR)
+def test_a_real_unclear_error_is_unknown(name, status, payload):
+    order_id = bool(payload.get("id"))
+    outcome, _reason = judge(_answers(status, payload), accepted=True, has_order_id=order_id)
+    assert outcome is Outcome.UNKNOWN
+
+
+def test_a_refusal_after_an_unclear_answer_is_unknown():
+    """The refusal may be about a repeat, with the first order at the broker."""
+    lost = httpx_client.BrokerAnswer(True, "/orders", None)
+    refused = _answers(400, {"status": "error", "message": "Insufficient funds"})
+    assert judge([lost, *refused])[0] is Outcome.UNKNOWN
+
+
+def test_an_order_found_again_after_a_lost_answer_is_accepted():
+    lost = httpx_client.BrokerAnswer(True, "/orders", None)
+    assert judge([lost], accepted=True, has_order_id=True)[0] is Outcome.ACCEPTED
+
+
+def test_an_order_openalgo_held_back_is_refused():
+    assert judge([], busy=True)[0] is Outcome.REFUSED
+
+
+def test_an_order_held_back_after_an_unclear_one_is_unknown():
+    lost = httpx_client.BrokerAnswer(True, "/orders", None)
+    assert judge([lost], busy=True)[0] is Outcome.UNKNOWN
+
+
+def test_a_plugin_that_refuses_to_send_is_refused_with_its_reason():
+    def busy(_data, _auth):
+        raise BrokerBusyError("Too many requests are waiting.")
+
+    module = SimpleNamespace(place_order_api=busy)
+    with watch_order_outcomes() as sent, pytest.raises(BrokerBusyError):
+        send_order(module, dict(ORDER), "token")
+    assert [(order.outcome, order.reason) for order in sent] == [
+        (Outcome.REFUSED, "Too many requests are waiting.")
+    ]
+
+
+def test_outside_a_watch_nothing_is_judged():
+    answer = (SimpleNamespace(status=200), {"status": "success"}, "1")
+    module = SimpleNamespace(place_order_api=lambda _data, _auth: answer)
+    assert send_order(module, dict(ORDER), "token") is answer
+
+
+def _book(name: str, quantity: int | None, request: httpx.Request) -> Any:
+    spec = SPECS[name]
+    return spec.book(request, quantity) if name in REQUEST_AWARE else spec.book(quantity)
+
+
+class TestFailedPositionRead:
+    """A plugin may show a book it could not read as an empty one."""
+
+    @staticmethod
+    def _read(monkeypatch, name, answer):
+        module = importlib.import_module(f"broker.{name}.api.order_api")
+        for attribute, fake in SPECS[name].patches.items():
+            monkeypatch.setattr(module, attribute, fake)
+        monkeypatch.setenv("BROKER_API_KEY", "USER01:::CLIENT01:::CODE01")
+        monkeypatch.setenv("BROKER_API_SECRET", "SECRET01")
+        monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+
+        use_network(monkeypatch, answer)
+        with httpx_client.watch_for_answers() as answers:
+            try:
+                book = module.get_positions(SPECS[name].auth)
+            except Exception:  # noqa: BLE001 - the service answers it as an error
+                return True
+        reported = isinstance(book, dict) and book.get("status") == "error"
+        return reported or failed_position_read(answers, name)
+
+    @pytest.mark.parametrize("quantity", [None, 10])
+    @pytest.mark.parametrize("name", BROKERS)
+    def test_a_book_that_was_read_is_not_a_failure(self, monkeypatch, name, quantity):
+        assert not self._read(
+            monkeypatch,
+            name,
+            lambda request: httpx.Response(200, json=_book(name, quantity, request)),
+        )
+
+    @pytest.mark.parametrize("failure", ["error", "empty", "page", "500", "timeout"])
+    @pytest.mark.parametrize("name", BROKERS)
+    def test_a_failed_read_is_seen(self, monkeypatch, name, failure):
+        failures = {
+            "error": lambda: httpx.Response(200, json=SPECS[name].error),
+            "empty": lambda: httpx.Response(200, content=b""),
+            "page": lambda: httpx.Response(200, text="<html>Bad Gateway</html>"),
+            "500": lambda: httpx.Response(500, json={"message": "Internal Server Error"}),
+            "timeout": lambda: _raise(httpx.ReadTimeout("timed out")),
+        }
+        assert self._read(monkeypatch, name, lambda _request: failures[failure]())

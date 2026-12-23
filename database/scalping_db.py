@@ -18,12 +18,15 @@ from sqlalchemy import (
     Float,
     Integer,
     String,
+    Text,
     UniqueConstraint,
+    inspect,
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.sql import func
 
+from database import lock_wait
 from database.engine_factory import create_db_engine
 
 logger = logging.getLogger(__name__)
@@ -96,6 +99,31 @@ class ScalpingTrackedSymbol(Base):
     mode = Column(String(10), nullable=False, default="analyze")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class ScalpingStopExit(Base):
+    """What an unfinished exit of a stop has sent, one row per stop.
+
+    Written before the exit's first order goes out and gone with the stop, so a
+    restart in the middle knows which orders may be at the broker.
+    """
+
+    __tablename__ = "scalping_stop_exit"
+    __table_args__ = (
+        UniqueConstraint("symbol", "exchange", "product", "mode", name="uq_scalping_stop_exit"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    symbol = Column(String(60), nullable=False)
+    exchange = Column(String(10), nullable=False)
+    product = Column(String(10), nullable=False)
+    mode = Column(String(10), nullable=False)
+    sent = Column(Text, nullable=False)  # JSON, see services.scalping_exit.StopExit
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+#: Longest an exit waits for the database before its orders go out anyway.
+EXIT_SAVE_WAIT_SECONDS = 0.5
 
 
 def init_db():
@@ -235,8 +263,12 @@ def _to_dict(row: "ScalpingSLState") -> dict:
     }
 
 
-def upsert_sl_state(data: dict) -> dict | None:
-    """Create or update the SL state for a (symbol, exchange, product, mode) leg."""
+def upsert_sl_state(data: dict, set_by_trader: bool = False) -> dict | None:
+    """Create or update the SL state for a (symbol, exchange, product, mode) leg.
+
+    A stop the trader sets forgets what an earlier exit of the leg sent, in the
+    same transaction, so nothing old can hold it back.
+    """
     try:
         symbol = data["symbol"]
         exchange = data["exchange"]
@@ -273,6 +305,8 @@ def upsert_sl_state(data: dict) -> dict | None:
             if field in data and data[field] is not None:
                 setattr(row, field, data[field])
 
+        if set_by_trader:
+            _forget_stop_exit(symbol, exchange, product, mode)
         db_session.commit()
         return _to_dict(row)
     except Exception as e:
@@ -307,12 +341,73 @@ def delete_sl_state(symbol: str, exchange: str, product: str, mode: str | None =
         if mode is not None:
             q = q.filter_by(mode=mode)
         deleted = q.delete()
+        _forget_stop_exit(symbol, exchange, product, mode)
         db_session.commit()
         return deleted > 0
     except Exception as e:
         logger.exception(f"Error deleting scalping SL state: {e}")
         db_session.rollback()
         return False
+
+
+def _forget_stop_exit(symbol: str, exchange: str, product: str, mode: str | None) -> None:
+    """Delete the leg's exit record in the caller's transaction.
+
+    A database without the table has no record, and must still take the stop.
+    """
+    if not inspect(db_session.connection()).has_table(ScalpingStopExit.__tablename__):
+        return
+    leg = {"symbol": symbol, "exchange": exchange, "product": product}
+    if mode is not None:
+        leg["mode"] = mode
+    db_session.query(ScalpingStopExit).filter_by(**leg).delete()
+
+
+def save_stop_exit(symbol: str, exchange: str, product: str, mode: str, sent: str) -> bool:
+    """Record what a stop's exit has sent. Returns False when it could not be saved.
+
+    Its orders wait for this, so a busy database is given up on quickly.
+    """
+    leg = {"symbol": symbol, "exchange": exchange, "product": product, "mode": mode}
+    try:
+        with lock_wait(EXIT_SAVE_WAIT_SECONDS):
+            row = db_session.query(ScalpingStopExit).filter_by(**leg).first()
+            if row is None:
+                row = ScalpingStopExit(**leg)
+                db_session.add(row)
+            row.sent = sent
+            db_session.commit()
+        return True
+    except Exception as e:
+        logger.exception(f"Error saving a scalping stop exit: {e}")
+        db_session.rollback()
+        return False
+
+
+def get_stop_exits(mode: str) -> list[dict]:
+    """Return every recorded exit of a trading mode, as leg columns plus ``sent``.
+
+    Raises:
+        sqlalchemy.exc.SQLAlchemyError: They could not be read, which is not
+            the same as none.
+    """
+    try:
+        if not inspect(db_session.connection()).has_table(ScalpingStopExit.__tablename__):
+            return []
+        rows = db_session.query(ScalpingStopExit).filter_by(mode=mode).all()
+        return [
+            {
+                "symbol": row.symbol,
+                "exchange": row.exchange,
+                "product": row.product,
+                "mode": row.mode,
+                "sent": row.sent,
+            }
+            for row in rows
+        ]
+    except Exception:
+        db_session.rollback()
+        raise
 
 
 def track_symbol(symbol: str, exchange: str, product: str, mode: str = "analyze") -> bool:
