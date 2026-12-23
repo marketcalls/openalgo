@@ -19,11 +19,13 @@ import pytest
 from scalping_desk import FREEZE, LEG
 
 import blueprints.scalping as scalping
+import extensions
 import services.scalping_risk_monitor_service as monitor_module
 from database import scalping_db
 from services import scalping_exit, split_order_service
 from services.scalping_exit import CLOSE_READ_SEC, ExitAnswer, Leg
 from services.scalping_risk_monitor_service import CLOSE_UNDER_WAY
+from subscribers.socketio_subscriber import on_split_completed
 from utils.order_outcome import OrderOutcome, Outcome
 
 pytest_plugins = ["scalping_desk"]
@@ -649,6 +651,27 @@ def test_a_split_order_in_the_sandbox_asks_before_each_further_order(
     _ok, body, _code = _split(**more)
     assert placed == [FREEZE, FREEZE, 75][:goes_on_for]
     assert body["total_quantity"] == sum(placed)
+
+
+@pytest.mark.parametrize("caller_tells", [True, False])
+@pytest.mark.parametrize("second", ["fill", "refused"])
+def test_the_page_hears_how_many_of_a_split_order_were_placed(
+    desk, monkeypatch, second, caller_tells
+) -> None:
+    """And whether an exit was cut, because its stop says that itself."""
+    said: list[dict] = []
+    monkeypatch.setattr(
+        split_order_service.bus,
+        "publish",
+        lambda event: event.topic == "split.completed" and on_split_completed(event),
+    )
+    monkeypatch.setattr(extensions.socketio, "emit", lambda _event, data: said.append(data))
+    desk.exchange.opened = FREEZE * 2 + 75
+    desk.exchange.script = ["fill", second]
+    desk.clock.at(0, lambda: _split(caller_tells=caller_tells))
+    desk.clock.run(5)
+    counts = [(data["successful"], data["total"], data["caller_tells"]) for data in said]
+    assert counts == [(3 if second == "fill" else 2, 3, caller_tells)]
 
 
 # ---------------------------------------------------------------- whatever the trader does
