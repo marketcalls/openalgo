@@ -29,7 +29,7 @@ jobs:
       - name: Every box variant, one table
         shell: bash
         run: |
-          uv run --no-sync python -m pytest test/probe_grok_box.py -s -q -o addopts= -p no:cacheprovider --timeout 840 -rfEs
+          uv run --no-sync python -m pytest test/probe_grok_box.py -s -q -o addopts= -p no:cacheprovider --timeout 780 -rfEs
 
   macos:
     runs-on: macos-latest

@@ -42,6 +42,7 @@ VARIANTS: list[tuple[str, dict[str, Any]]] = [
     ("e1 d without UI limits", {"lpac": True, "desktop": True, "ui": False}),
     ("e2 b without UI limits", {"lpac": False, "desktop": True, "ui": False}),
     ("f1 c + registryRead", {"lpac": True, "desktop": False, "ui": True, "caps": ["registryRead"]}),
+    ("f5 d + registryRead", {"lpac": True, "desktop": True, "ui": True, "caps": ["registryRead"]}),
     ("f2 c + lpacCom", {"lpac": True, "desktop": False, "ui": True, "caps": ["lpacCom"]}),
     ("f3 c + restricted packages read", {"lpac": True, "desktop": False, "ui": True, "restricted": True}),
     (
@@ -51,6 +52,40 @@ VARIANTS: list[tuple[str, dict[str, Any]]] = [
 ]
 
 ROWS: list[dict[str, Any]] = []
+
+REGISTRY_KEYS = [
+    "HKCU\\Environment",
+    "HKCU\\Volatile Environment",
+    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+    "HKCU\\Software\\Microsoft\\IdentityCRL",
+    "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RunMRU",
+    "HKCU\\Software",
+    "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+    "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+    "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+    "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WinSock2\\Parameters",
+]
+
+REGISTRY_PROBE = r"""
+import json, sys, winreg
+roots = {"HKCU": winreg.HKEY_CURRENT_USER, "HKLM": winreg.HKEY_LOCAL_MACHINE}
+said = {}
+for name in json.loads(sys.argv[1]):
+    root, _, path = name.partition("\\")
+    try:
+        key = winreg.OpenKey(roots[root], path)
+    except OSError as exc:
+        said[name] = f"refused winerror={exc.winerror}"
+        continue
+    try:
+        subkeys, values, _ = winreg.QueryInfoKey(key)
+        said[name] = f"OPEN: {subkeys} subkeys, {values} values"
+    finally:
+        winreg.CloseKey(key)
+print(json.dumps(said))
+"""
+
+SOCKET_PROBE = "import socket; s = socket.socket(); s.close(); print('socket ok')"
 
 
 class _Accounting(ctypes.Structure):
@@ -177,13 +212,13 @@ def _launch(variant: dict[str, Any], sdk: Path, runtime: Path, cwd: Path, lines:
     )
     try:
         out, err = proc.communicate(
-            "".join(json.dumps(line) + "\n" for line in lines).encode(), timeout=45
+            "".join(json.dumps(line) + "\n" for line in lines).encode(), timeout=30
         )
         code: object = proc.returncode
     except subprocess.TimeoutExpired:
         procs.kill_tree(proc, grace=2)
         out, err = proc.communicate()
-        code = "timeout 45 s"
+        code = "timeout 30 s"
     answers = []
     for line in out.decode(errors="replace").splitlines():
         try:
@@ -242,7 +277,17 @@ def test_every_box_variant(grok: Grok) -> None:
             ("cmd /c exit 7", lambda: _direct(name + "cmd", variant, [str(system32 / "cmd.exe"), "/c", "exit 7"], root, fake_runtime)),
             ("print(1) copied runtime", lambda: _direct(name + "pc", variant, [str(fake_runtime / "python.exe"), "-I", "-B", "-c", "print(1)"], root, fake_runtime)),
         ]
+        steps.append(
+            ("socket() copied runtime", lambda: _direct(name + "sk", variant, [str(fake_runtime / "python.exe"), "-I", "-B", "-c", SOCKET_PROBE], root, fake_runtime))
+        )
+        if name[:2] in ("a ", "b ", "c ", "d ", "f1", "f5", "f4"):
+            steps.append(
+                ("registry read", lambda: _direct(name + "rg", variant, [str(fake_runtime / "python.exe"), "-I", "-B", "-c", REGISTRY_PROBE, json.dumps(REGISTRY_KEYS)], root, fake_runtime))
+            )
         if real_runtime is not None:
+            steps.append(
+                ("socket() pinned runtime", lambda: _direct(name + "sr", variant, [str(real_runtime / "python.exe"), "-I", "-B", "-c", SOCKET_PROBE], root, real_runtime))
+            )
             steps.append(
                 ("print(1) pinned runtime", lambda: _direct(name + "pr", variant, [str(real_runtime / "python.exe"), "-I", "-B", "-c", "print(1)"], root, real_runtime))
             )
