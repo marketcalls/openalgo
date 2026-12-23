@@ -9,12 +9,12 @@ permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 15
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 25
     env:
       OPENALGO_REAL_BOX_TESTS: "1"
-      PYTHONUTF8: "1"
+      OPENALGO_REAL_GROK_BUILD: "1"
     steps:
       - uses: actions/checkout@v6
         with:
@@ -26,8 +26,33 @@ jobs:
       - run: uv sync
       - name: Install the pinned Grok Build SDK package
         run: uv run --no-sync python -c "from services.agent.engines import standalone; from services.agent.engines.spec import get_spec; print(standalone.install(get_spec('grok_build')))"
-      - name: Every box variant, one table
+      - name: A listening socket where Docker's would be
         shell: bash
         run: |
-          uv run --no-sync python -m pytest test/probe_grok_box.py -s -q -o addopts= -p no:cacheprovider --timeout 780 -rfEs
-
+          if [ ! -e /var/run/docker.sock ]; then
+            sudo /usr/bin/python3 -c "import os, socket, time; s = socket.socket(socket.AF_UNIX); s.bind('/var/run/docker.sock'); os.chmod('/var/run/docker.sock', 0o666); s.listen(8); time.sleep(3000)" > /dev/null 2>&1 &
+            for _ in $(seq 1 20); do [ -S /var/run/docker.sock ] && break; sleep 0.5; done
+          fi
+          ls -l /var/run/docker.sock
+      - name: The macOS rows, one table
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest test/probe_mac_box.py -s -q -o addopts= -p no:cacheprovider --timeout 900 -rfEs
+      - name: Unit, boundary, fake launch and real launch tests
+        if: always()
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest \
+            "test/test_agent_engines_boundary.py::test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets" \
+            "test/test_agent_engines_boundary.py::test_each_stage_of_a_turn_starts_under_the_launchers_own_profile" \
+            "test/test_agent_engines_boundary.py::test_a_plain_python_start_under_the_profile_with_one_rule_more_at_a_time" \
+            "test/test_agent_engines_boundary.py::test_the_seatbelt_profile_denies_by_default_and_names_no_key_service" \
+            test/test_agent_engines_grok_build.py -k "TestBoundary or TestRealPackage or framework_python or framework_app or mac_switch or test_sandbox_exec or test_each_stage or one_rule_more or seatbelt" \
+            -q -o addopts= -p no:cacheprovider --timeout 900 -rA -W always 2>&1 | tee tests.log
+          exit ${PIPESTATUS[0]}
+      - name: Profile refusals in the system log
+        if: always()
+        shell: bash
+        run: |
+          /usr/bin/log show --last 25m --style compact --predicate 'eventMessage CONTAINS "deny(1)"' \
+            | grep -E "Python\(|python|node\(|sandbox-exec" | tail -300 || true
