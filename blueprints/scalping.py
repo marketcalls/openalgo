@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 
 import pytz
 from flask import Blueprint, jsonify, request, session
+from sqlalchemy.exc import SQLAlchemyError
 
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
@@ -36,6 +37,14 @@ from utils.session import check_session_validity
 logger = get_logger(__name__)
 
 scalping_bp = Blueprint("scalping_bp", __name__, url_prefix="/")
+
+
+@scalping_bp.errorhandler(SQLAlchemyError)
+def database_failed(error):
+    """Answer the page with an error, where the app-wide handler sends it to an error page."""
+    logger.error("The Scalping page could not use the database", exc_info=error)
+    message = "OpenAlgo could not read its database. Try again."
+    return jsonify({"status": "error", "message": message}), 500
 
 # Strategy tag stamped on every scalping order (shown in order/trade books).
 SCALPING_STRATEGY = "Scalping"
@@ -929,12 +938,7 @@ def get_sl_states():
     """Return active stop-loss states to rehydrate the terminal on load."""
     from database.scalping_db import get_active_sl_states
 
-    try:
-        stops = get_active_sl_states(mode=_current_mode())
-    except Exception:
-        logger.exception("The scalping stops could not be read")
-        return jsonify({"status": "error", "message": "Could not read the stop-losses"}), 500
-    return jsonify({"status": "success", "data": stops})
+    return jsonify({"status": "success", "data": get_active_sl_states(mode=_current_mode())})
 
 
 @scalping_bp.route("/scalping/api/sl", methods=["POST"])

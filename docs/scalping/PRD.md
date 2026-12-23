@@ -101,7 +101,7 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
 
 - **Event-driven, zero polling.** Consumes live ticks from the WebSocket proxy
   (`services/websocket_client.py`, LTP mode); each tick drives one evaluation. The watched
-  symbol set changes only when an SL is saved/deleted (`/sl` endpoints call `sync()`);
+  symbol set changes only when an SL is saved/deleted or the mode is switched;
   trailing updates and auto-clears are pushed to the browser via a SocketIO
   `scalping_sl_update` event.
 - **Browser-independent.** Works after the user leaves `/scalping` or closes the browser.
@@ -109,6 +109,9 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   one engine, no double-exit.
 - **Freeze-safe exits** sized to the *current* live position via
   `blueprints.scalping._reducing_exit`; SL cleared only on a confirmed exit.
+- **Looks again while a stop has no prices** (feed not there yet, subscription refused or
+  taken away by another part of the app): after 5, 10, 30 and then every 60 seconds, in one
+  thread that ends with the last such stop. Until the broker login it does not connect.
 - **Reconnect-safe** (re-subscribes on auth), **FD-safe** (one shared WS connection, per-
   iteration scoped-session cleanup, `atexit` teardown).
 
@@ -124,7 +127,9 @@ position is ≥1 in profit.
   (`analyze`|`live`). The scalping list, SL states, Close-All, and books are filtered to the
   **current mode**, so sandbox state never appears in live (and vice-versa).
 - The risk monitor only watches/acts on SLs matching the current mode; a mode mismatch is
-  skipped, and the exit worker's live-position check is the backstop.
+  skipped, and the exit worker's live-position check is the backstop. A switch of the mode,
+  from wherever it comes, makes it load the stops of the new mode
+  (`database.settings_db.on_analyze_mode_set`).
 - The React books re-fetch when the Analyze/Live toggle changes (query keys include
   `appMode`), so each mode shows its corresponding positions.
 

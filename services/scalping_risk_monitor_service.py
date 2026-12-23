@@ -43,27 +43,27 @@ Threading:
 from __future__ import annotations
 
 import atexit
+import enum
 import threading
 import time
-from enum import Enum, auto
 
 from utils import real_threading as _real_threading
-from utils import stream_registry
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-MIN_TRAIL_PROFIT = 1.0  # don't trail until >= 1 in profit (matches the UI engine)
-PERSIST_THROTTLE_SEC = 1.5  # rate-limit trailing-SL writes (latest value, bounds restart staleness)
-EMIT_THROTTLE_SEC = 1.0  # debounce browser SL-update pushes
-EXIT_RETRY_COOLDOWN_SEC = 3.0  # throttle retries for a leg whose exit keeps failing
-SUBSCRIBE_MODE = "LTP"
 FEED_WAITS_SEC = (5.0, 10.0, 30.0, 60.0)  # between looks for missing prices, the last one repeats
 QUIET_SEC = 120.0  # after this long without trouble, the waits start small again
 EXIT_LOOK_SEC = 1.0  # between looks while the exit of a leg is under way
 LEVEL_FIELDS = ("current_sl", "highest_price", "lowest_price")
 #: In a watched stop: the levels its row can hold that no trader set.
 OWN_LEVELS = "_own_levels"
+
+MIN_TRAIL_PROFIT = 1.0  # don't trail until >= 1 in profit (matches the UI engine)
+PERSIST_THROTTLE_SEC = 1.5  # rate-limit trailing-SL writes (latest value, bounds restart staleness)
+EMIT_THROTTLE_SEC = 1.0  # debounce browser SL-update pushes
+EXIT_RETRY_COOLDOWN_SEC = 3.0  # throttle retries for a leg whose exit keeps failing
+SUBSCRIBE_MODE = "LTP"
 
 
 def _slkey(symbol: str, exchange: str, product: str) -> str:
@@ -125,12 +125,12 @@ def _read_answer(answer: dict, asked: set[str]) -> tuple[set[str], set[str]]:
     return {k for k in asked if named.get(k)}, {k for k in asked if named.get(k) is False}
 
 
-class _Left(Enum):
+class _Left(enum.Enum):
     """Why a sync has to be followed by another one."""
 
-    READ = auto()  # the mode or the stops could not be read
-    PRICES = auto()  # an active stop gets no prices
-    EXIT = auto()  # an exit under way takes its leg's stop with it, whichever mode that is
+    READ = enum.auto()  # the mode or the stops could not be read
+    PRICES = enum.auto()  # an active stop gets no prices
+    EXIT = enum.auto()  # an exit under way takes its leg's stop with it, whichever mode that is
 
 
 class _Waits:
@@ -328,6 +328,8 @@ class ScalpingRiskMonitor:
                 told = left
 
     def _is_stopping(self) -> bool:
+        from utils import stream_registry
+
         return self._stopped or stream_registry.should_stop()
 
     def _log_watching(self, left: _Left | None, error: Exception | None) -> None:

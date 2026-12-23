@@ -60,7 +60,8 @@ This design keeps protection active when the browser navigates away or closes. T
 ## Failure Boundaries
 
 - Saving/deleting stop state notifies the monitor but a notification hiccup does not fail the persistence request.
-- Feed unavailability is logged and retried through synchronization rather than corrupting stop state.
+- Feed unavailability is logged once and retried after 5, 10, 30 and then every 60 seconds while an active stop has no prices.
+- A switch between Analyze and Live loads the stops of the new mode. A stop whose row says nothing new keeps its trailed level.
 - Invalid/string broker numerics are normalized before position calculations.
 - Broker history gaps do not stop live chart tick formation.
 - The monitor only reduces exposure; it is not a general strategy entry engine.

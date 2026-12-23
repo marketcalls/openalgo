@@ -506,12 +506,15 @@ def test_the_page_says_that_the_stops_could_not_be_read(desk, monkeypatch):
     def fail(*args):
         raise OperationalError("select", {}, Exception("database is locked"))
 
-    with monkeypatch.context() as broken, Flask(__name__).test_request_context():
+    app = Flask(__name__)
+    app.register_blueprint(scalping.scalping_bp)
+    app.view_functions["scalping_bp.get_sl_states"] = scalping.get_sl_states.__wrapped__
+    with monkeypatch.context() as broken:
         broken.setattr(scalping_db.db_session(), "query", fail)
-        answer, status = scalping.get_sl_states.__wrapped__()
+        answer = app.test_client().get("/scalping/api/sl")
 
-    assert status == 500
-    assert answer.get_json() == {"status": "error", "message": "Could not read the stop-losses"}
+    assert answer.status_code == 500
+    assert answer.get_json()["status"] == "error"
 
 
 # --- one connection for the whole app

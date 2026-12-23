@@ -349,6 +349,7 @@ jobs:
             test/test_agent_backtest_models.py \
             test/test_agent_backtest_routes.py \
             test/test_agent_backtest_wiring.py \
+            test/test_scalping_stops_watched.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
@@ -484,6 +485,7 @@ jobs:
             test/test_agent_stream_eventlet.py \
             test/test_agent_engines_eventlet.py \
             test/test_agent_run_queue_eventlet.py \
+            test/test_scalping_stops_watched_eventlet.py \
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
