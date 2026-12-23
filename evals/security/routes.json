@@ -181,6 +181,7 @@
     "agent_bp.put_websearch /agent/api/websearch": {"methods": ["PUT"], "auth": "session", "csrf": "protected", "limits": {"PUT": ["240 per 1 minute"]}},
     "agent_bp.put_websearch_key /agent/api/websearch/providers/<provider>/key": {"methods": ["PUT"], "auth": "session", "csrf": "protected", "limits": {"PUT": ["240 per 1 minute"]}},
     "agent_bp.refresh_engines /agent/api/engines/refresh": {"methods": ["POST"], "auth": "session", "csrf": "protected", "limits": {"POST": ["240 per 1 minute"]}},
+    "agent_bp.remove_engine /agent/api/engines/<kind>/install": {"methods": ["DELETE"], "auth": "session", "csrf": "protected", "limits": {"DELETE": ["12 per 1 minute"]}},
     "agent_bp.remove_engine_key /agent/api/engines/<kind>/keys/<env>": {"methods": ["DELETE"], "auth": "session", "csrf": "protected", "limits": {"DELETE": ["240 per 1 minute"]}},
     "agent_bp.remove_routine /agent/api/routines/<int:routine_id>": {"methods": ["DELETE"], "auth": "session", "csrf": "protected", "limits": {"DELETE": ["240 per 1 minute"]}},
     "agent_bp.replace_routine_address /agent/api/routines/<int:routine_id>/address": {"methods": ["POST"], "auth": "session", "csrf": "protected", "limits": {"POST": ["240 per 1 minute"]}},
