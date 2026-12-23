@@ -11,7 +11,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from scalping_desk import LEG, SYMBOL
+from scalping_desk import LEG, SYMBOL, ThreadsInTheClock
 
 from database import scalping_db
 from events import SplitCompletedEvent
@@ -312,6 +312,7 @@ class WhatsApp:
         config = {"is_paired": True, "owner_username": "trader"}
         monkeypatch.setattr(alerts, "get_bot_config", lambda: config)
         monkeypatch.setattr(alerts, "get_whatsapp_user_by_username", lambda _name: None)
+        monkeypatch.setattr(alerts, "threading", ThreadsInTheClock(clock))
         monkeypatch.setattr(
             alerts.alert_executor, "submit", lambda send, *args: clock.at(0, lambda: send(*args))
         )

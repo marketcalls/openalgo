@@ -509,7 +509,7 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
     monkeypatch.setattr("database.settings_db.get_analyze_mode", lambda: False)
     monkeypatch.setattr(scalping, "_resolve_session_auth", lambda: (None, None, "key", None, None))
     monkeypatch.setattr(scalping, "_current_mode", lambda: "live")
-    monkeypatch.setattr(monitor_module, "threading", _Threading(clock))
+    monkeypatch.setattr(monitor_module, "threading", ThreadsInTheClock(clock))
 
     desks: list[Desk] = []
 
@@ -585,7 +585,7 @@ class _ClockLock:
         self.release()
 
 
-class _Threading:
+class ThreadsInTheClock:
     """The threading module, whose threads and locks run in the clock's time."""
 
     Lock = _ClockLock
