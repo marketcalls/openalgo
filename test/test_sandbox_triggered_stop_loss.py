@@ -444,6 +444,8 @@ def test_the_stops_an_earlier_build_left_open_stay_fired(ledger: Ledger) -> None
 
     stop, waiting = _resting_past_trigger(ledger), _resting_past_trigger(ledger)
     ledger.edit_order(waiting, order_status="trigger pending")
+    market_stop = ledger.place("BUY", 10, 0, ltp=95, price_type="SL-M", trigger=100)
+    ledger.edit_order(market_stop, order_status="open")
     with _database_that_sent_untouched_stops_back():
         _start_up()
         assert (_touched(), get_config(STOPS_REQUEUED_KEY)) == ({stop: Decimal("100")}, None)
@@ -522,6 +524,21 @@ def _write_lock_held_elsewhere() -> Iterator[None]:
         other.execute("ROLLBACK")
 
 
+@contextmanager
+def _sqlite_waits_for_a_lock(milliseconds: int) -> Iterator[None]:
+    """The app sets 100. A process that has also loaded an upgrade script has 15000."""
+    from database.sandbox_db import engine
+
+    def set_wait(connection: Any, _record: Any) -> None:
+        connection.execute(f"PRAGMA busy_timeout={milliseconds}")
+
+    event.listen(engine, "connect", set_wait)
+    try:
+        yield
+    finally:
+        event.remove(engine, "connect", set_wait)
+
+
 def test_a_first_start_that_found_the_database_busy_neither_fills_early_nor_misses_a_touch(
     ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -530,17 +547,72 @@ def test_a_first_start_that_found_the_database_busy_neither_fills_early_nor_miss
     stop = _resting_past_trigger(ledger)
     with _database_from_2_0_4_4():
         with _write_lock_held_elsewhere():
-            with monkeypatch.context() as patch:
+            with monkeypatch.context() as patch, _sqlite_waits_for_a_lock(100):
                 patch.setattr(database, "LOCK_RETRY_BUDGET_S", 0.2)
                 _start_up()
             began = time.monotonic()
-            ledger.tick(90, stop)
+            with _sqlite_waits_for_a_lock(15000):
+                ledger.tick(90, stop)
             assert time.monotonic() - began < 5, "every other order waited for this one"
             assert ledger.order(stop)["fills"] == []
 
         ledger.tick(105, stop)
         ledger.tick(99, stop)
         assert ledger.order(stop)["fills"] == [Decimal("101")]
+
+
+def test_a_price_that_moves_no_stop_does_not_wait_for_a_busy_database(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from database.sandbox_db import SandboxStopTrigger, engine
+    from sandbox import stop_triggers
+
+    fired = _resting_past_trigger(ledger)
+    waiting = ledger.place("BUY", 10, 111, ltp=95, price_type="SL", trigger=110)
+    opened_untouched = ledger.place("BUY", 10, 111, ltp=95, price_type="SL", trigger=110)
+    ledger.edit_order(opened_untouched, order_status="open")
+
+    def seconds_to_look_at(*stops: str) -> float:
+        began = time.monotonic()
+        with _write_lock_held_elsewhere(), _sqlite_waits_for_a_lock(15000):
+            ledger.tick(105, *stops)
+        return time.monotonic() - began
+
+    assert seconds_to_look_at(fired, waiting, opened_untouched) < 5
+    monkeypatch.setattr(stop_triggers, "_table_seen", False)
+    SandboxStopTrigger.__table__.drop(engine)
+    try:
+        assert seconds_to_look_at(waiting, opened_untouched) < 5
+    finally:
+        SandboxStopTrigger.__table__.create(engine)
+
+
+@pytest.mark.parametrize("table_there", [True, False])
+def test_a_touch_and_a_fill_take_the_write_lock_with_the_order_itself(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch, table_there: bool
+) -> None:
+    """So a stop's record is written under a lock already held, and never waits for one."""
+    from database.sandbox_db import SandboxStopTrigger, engine
+    from sandbox import stop_triggers
+
+    stop = ledger.place("BUY", 10, 101, ltp=95, price_type="SL", trigger=100)
+    if not table_there:
+        monkeypatch.setattr(stop_triggers, "_table_seen", False)
+        SandboxStopTrigger.__table__.drop(engine)
+
+    for ltp, status in ((102, "open"), (99, "complete")):
+        writes: list[str] = []
+
+        def note(_conn: Any, _cursor: Any, statement: str, *_: Any, to: list[str] = writes) -> None:
+            if not statement.startswith(("SELECT", "PRAGMA")):
+                to.append(statement)
+
+        event.listen(engine, "before_cursor_execute", note)
+        ledger.tick(ltp, stop)
+        event.remove(engine, "before_cursor_execute", note)
+        assert ledger.order(stop)["status"] == status
+        assert writes[0].startswith("UPDATE sandbox_orders")
+        assert any("sandbox_stop_triggers" in statement for statement in writes)
 
 
 def test_a_start_that_could_not_create_the_table_still_records_a_touch(
