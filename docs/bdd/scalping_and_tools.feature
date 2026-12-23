@@ -36,7 +36,7 @@ Feature: Scalping terminal and current analytics tools
     Then the singleton monitor evaluates stop target and trailing behavior
     And a breach submits a freeze-safe risk-reducing exit
 
-  # Source: services/scalping_exit.py:413, services/scalping_exit.py:122, utils/order_outcome.py:199
+  # Source: services/scalping_exit.py:413, services/scalping_exit.py:122, utils/order_outcome.py:204
   Scenario: No order of a stop exit is sent twice
     Given a stop has fired and its exit goes out as several orders
     When the broker refuses some orders and gives no clear answer to others
@@ -56,7 +56,7 @@ Feature: Scalping terminal and current analytics tools
     And every alert channel that hears of orders is told, again after 5 and 15 minutes while the position is open
     And Arm again lets the same stop fire once more
 
-  # Source: services/scalping_risk_monitor_service.py:1789, services/scalping_risk_monitor_service.py:1982, blueprints/scalping.py:824, blueprints/scalping.py:871
+  # Source: services/scalping_risk_monitor_service.py:1801, services/scalping_risk_monitor_service.py:1994, blueprints/scalping.py:824, blueprints/scalping.py:871
   Scenario: The trader closes a position while its stop is selling it
     Given a stop has fired and its exit goes out as several orders
     When the trader presses Close or Close all, or removes the stop
