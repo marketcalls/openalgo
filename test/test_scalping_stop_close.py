@@ -19,11 +19,15 @@ import pytest
 from scalping_desk import FREEZE, LEG
 
 import blueprints.scalping as scalping
+import services.scalping_risk_monitor_service as monitor_module
 from database import scalping_db
 from services import scalping_exit, split_order_service
-from services.scalping_exit import CLOSE_READ_SEC, Leg
+from services.scalping_exit import CLOSE_READ_SEC, ExitAnswer, Leg
+from services.scalping_risk_monitor_service import CLOSE_UNDER_WAY
+from utils.order_outcome import OrderOutcome, Outcome
 
 pytest_plugins = ["scalping_desk"]
+LEG_OF_STOP = Leg(**LEG)
 
 ROW, ALL = "close_row", "close_all"
 
@@ -263,9 +267,70 @@ def test_a_refused_close_leaves_the_rest_to_the_stop(desk, presses, press, answe
     fall_on(desk, 20)
     ((body, _code),) = presses.answers
     assert body["status"] == "error"
-    assert "is still open, and the stop stays on for it." in body["message"]
+    assert "is still open, and the stop goes on trying to close it." in body["message"]
     assert exchange.left() == 0
     assert exchange.may_close() == FREEZE * 2
+    assert not desk.stop_is_on()
+
+
+@pytest.mark.parametrize("press", [ROW, ALL])
+@pytest.mark.parametrize("lag", [0.0, 60.0])
+@pytest.mark.parametrize(
+    ("answered", "script"),
+    [
+        (answered, script)
+        for answered in (0, 1, 2)
+        for script in (["fill", "refused"], ["refused", "fill"], ["fill", "no_route", "refused"])
+    ],
+)
+def test_the_stop_goes_on_with_the_refused_part_of_a_close(
+    desk, presses, press, lag, answered, script
+) -> None:
+    exchange = desk.open(FREEZE * 5, [])
+    exchange.position_lag = lag
+
+    def close() -> None:
+        exchange.script = list(script)
+        getattr(presses, press)()
+
+    once_answered(desk, answered, close)
+    fall_on(desk, 20)
+    ((body, code),) = presses.answers
+    refused = FREEZE * (len(script) - script.count("fill"))
+    assert (body["status"], code) == ("error", 502)
+    assert f"{refused} is still open, and the stop goes on trying to close it." in body["message"]
+    assert len(exchange.asked) == 5 + refused // FREEZE
+    assert exchange.may_close() == FREEZE * 5
+    assert not desk.stop_is_on()
+
+
+@pytest.mark.parametrize("sender", ["stop", "trader"])
+def test_what_a_close_leaves_to_the_stop_waits_like_its_own_refused_parts(
+    desk, presses, sender
+) -> None:
+    exchange = desk.open(FREEZE * 2, ["fill", "refused", "refused", "refused"])
+    if sender == "trader":
+        once_answered(desk, 0, presses.close_row)
+    fall_on(desk, 40)
+    asked = [when for _quantity, when in exchange.asked]
+    waits = [round(later - when) for when, later in zip(asked[1:], asked[2:], strict=False)]
+    assert waits == [3, 6, 12]
+
+
+def test_the_stop_reads_the_position_before_it_sends_what_a_close_left(desk, presses) -> None:
+    """They close the rest in their broker's app."""
+    exchange = desk.open(FREEZE * 3, [])
+
+    def close() -> None:
+        exchange.script = ["fill", "refused"]
+        presses.close_row()
+        exchange.placed.append(
+            {"quantity": FREEZE, "fills": [(FREEZE, desk.clock.now)], "cancelled": False}
+        )
+
+    once_answered(desk, 1, close)
+    fall_on(desk, 20)
+    assert sizes(exchange) == [FREEZE] * 3
     assert not desk.stop_is_on()
 
 
@@ -309,6 +374,131 @@ def test_who_heard_that_there_is_no_answer_hears_that_their_close_finished(desk,
     assert len(desk.alerts) > 1
 
 
+# ---------------------------------------------------------------- pressed twice
+
+
+@pytest.mark.parametrize("has_fired", [True, False])
+@pytest.mark.parametrize("second", [ROW, ALL])
+@pytest.mark.parametrize("first", [ROW, ALL])
+@pytest.mark.parametrize("wait", [0.0, 0.01, 0.1, 0.3, 1.0, 5.0])
+def test_a_second_close_before_the_first_has_an_answer_sends_nothing(
+    desk, presses, first, second, wait, has_fired
+) -> None:
+    """A double click, F6 beside the row, the row beside F6, and F6 twice."""
+    exchange = desk.open(FREEZE * 3, [])
+    exchange.position_lag = 60.0
+
+    def close() -> None:
+        exchange.script = ["fill@6"]
+        getattr(presses, first)()
+
+    if has_fired:
+        once_answered(desk, 1, close)
+        once_answered(desk, 1, lambda: (time.sleep(wait), getattr(presses, second)()))
+        fall_on(desk, 30)
+    else:
+        desk.clock.at(0, close)
+        desk.clock.at(wait, getattr(presses, second))
+        desk.clock.run(30)
+    refused, answered = presses.answers
+    assert refused == ({"status": "error", "message": CLOSE_UNDER_WAY}, 409)
+    assert answered[0]["status"] == "success"
+    assert exchange.may_close() == FREEZE * 3
+    assert desk.monitor._closing == {}
+
+
+@pytest.mark.parametrize("answer", ["fill", "refused", "lost_resting@5", "gateway"])
+@pytest.mark.parametrize("press", [ROW, ALL])
+def test_the_next_close_is_let_through_once_the_first_has_any_answer(
+    desk, presses, press, answer
+) -> None:
+    exchange = desk.exchange
+    exchange.opened = FREEZE
+    exchange.script = [answer]
+    desk.clock.at(0, lambda: (getattr(presses, press)(), getattr(presses, press)()))
+    desk.clock.run(30)
+    _first, (body, _code) = presses.answers
+    assert body["status"] == "success"
+    exchange.faults.clear()
+
+
+OTHERS = [
+    LEG_OF_STOP._replace(symbol="NIFTY30DEC2626000PE"),
+    LEG_OF_STOP._replace(exchange="BFO"),
+    LEG_OF_STOP._replace(product="MIS"),
+]
+
+
+@pytest.fixture
+def broker_with_many(desk, monkeypatch) -> list[Leg]:
+    """Every leg has a position, and each order takes two seconds."""
+    sent: list[Leg] = []
+
+    def send(leg: Leg, _action: str, quantity: int, _auth: tuple) -> ExitAnswer:
+        sent.append(leg)
+        time.sleep(2)
+        answer = {"status": "success"}
+        return ExitAnswer((OrderOutcome(quantity, Outcome.ACCEPTED),), answer, 200)
+
+    rows = [{**leg._asdict(), "quantity": "75"} for leg in [LEG_OF_STOP, *OTHERS]]
+    monkeypatch.setattr(monitor_module, "send_exit", send)
+    monkeypatch.setattr(scalping_exit, "read_positions", lambda _auth: (rows, ""))
+    for leg in [LEG_OF_STOP, *OTHERS]:
+        scalping_db.track_symbol(**leg._asdict(), mode="live")
+    return sent
+
+
+def close_leg(desk, leg: Leg) -> tuple[dict, int]:
+    return desk.request(scalping.close_leg, {**leg._asdict(), "action": "SELL", "quantity": 75})
+
+
+@pytest.mark.parametrize("other", OTHERS)
+def test_closes_of_different_positions_do_not_wait_for_each_other(
+    desk, broker_with_many, other
+) -> None:
+    codes: list[int] = []
+    for leg in (LEG_OF_STOP, other):
+        desk.clock.at(0, lambda leg=leg: codes.append(close_leg(desk, leg)[1]))
+    desk.clock.run(2.5)
+    assert codes == [200, 200]
+
+
+def test_a_close_in_the_other_mode_is_another_one(desk) -> None:
+    with (
+        desk.monitor.closing([LEG_OF_STOP], "live"),
+        desk.monitor.closing([LEG_OF_STOP], "analyze") as closes,
+    ):
+        assert closes.legs == (LEG_OF_STOP,)
+        assert closes.left_out == ()
+
+
+def test_close_all_leaves_out_what_the_row_is_closing_and_says_so(desk, broker_with_many) -> None:
+    answers: list[tuple] = []
+    desk.clock.at(0, lambda: close_leg(desk, LEG_OF_STOP))
+    desk.clock.at(1, lambda: answers.append(desk.request(scalping.close_all)))
+    desk.clock.run(20)
+    ((body, code),) = answers
+    assert (body["status"], code) == ("success", 200)
+    assert broker_with_many == [LEG_OF_STOP, *OTHERS]
+    assert body["left_out"] == [LEG_OF_STOP.symbol]
+    assert body["message"] == (
+        "Closed 3 scalping position(s). Left out, because your Close of it is already under way: "
+        f"{LEG_OF_STOP.symbol}."
+    )
+
+
+def test_a_row_closed_by_close_all_is_refused_until_that_has_its_answer(
+    desk, broker_with_many
+) -> None:
+    """Also after its own orders went out, while others are still closed."""
+    codes: list[int] = []
+    desk.clock.at(0, lambda: desk.request(scalping.close_all))
+    for second in (1, 3, 7, 9):
+        desk.clock.at(second, lambda: codes.append(close_leg(desk, LEG_OF_STOP)[1]))
+    desk.clock.run(20)
+    assert codes == [409, 409, 409, 200]
+
+
 # ---------------------------------------------------------------- no mark stays behind
 
 
@@ -337,8 +527,6 @@ def test_a_close_that_breaks_off_leaves_no_mark(
     desk, presses, monkeypatch, press, place, error
 ) -> None:
     """Also in a request the server ends. Once orders may have gone out, the trader has to look."""
-    import services.scalping_risk_monitor_service as monitor_module
-
     owner = scalping_exit if place == "read_positions_in_time" else monitor_module
     whole = getattr(owner, place)
     exchange = desk.open(FREEZE * 2, [])
@@ -383,13 +571,12 @@ def test_close_all_holds_every_stop_and_lets_each_go_when_it_is_done(desk) -> No
     legs = [Leg(symbol, "NFO", "NRML") for symbol in ("A", "B")]
     monitor = desk.monitor
     keys = [(f"NFO:{leg.symbol}:NRML", "live") for leg in legs]
-    with monitor.closing(legs, "live") as let_go_on:
+    with monitor.closing(legs, "live") as closes:
+        assert [monitor._is_held(key) for key in keys] == [True, True]
+        closes.let_go_on(legs[0])
+        closes.let_go_on(legs[0])
+        assert [monitor._is_held(key) for key in keys] == [False, True]
         assert list(monitor._closing) == keys
-        with monitor.closing(legs[:1], "live"):
-            let_go_on(legs[0])
-            assert list(monitor._closing) == keys
-        assert list(monitor._closing) == keys[1:]
-        let_go_on(legs[0])
     assert monitor._closing == {}
 
 
@@ -487,12 +674,13 @@ WAITS = ["", "", "", "@1", "@5", "@15"]
 def one_run(desk, seed: int, horizon: int = 90) -> Run:
     """A stop fires, and the trader closes or removes it at any moment, once or twice.
 
-    The row is not refreshed while an exit is on its way, only after an answer
-    to them. Reads may hang or fail from the moment they press, books are up to
-    a minute late, and any answer may be slow, a refusal, or in half of the runs
-    unclear. Once the stop is gone they close only what the book shows rightly,
-    which is the limit of every release, and they press again only after an
-    answer.
+    One press in four is a double click or two buttons in a row, before the first
+    has its answer. The row is not refreshed while an exit is on its way, only
+    after an answer to them. Reads may hang or fail from the moment they press,
+    books are up to a minute late, and any answer may be slow, a refusal, or in
+    half of the runs unclear. Once the stop is gone and nothing of theirs is
+    under way, they close only what the book shows rightly, which is the limit of
+    every release.
     """
     chance = random.Random(seed)
     answers = ANSWERS + (UNCLEAR if seed % 2 else [])
@@ -503,14 +691,15 @@ def one_run(desk, seed: int, horizon: int = 90) -> Run:
     scalping_db.track_symbol(**LEG, mode="live")
     presses = Presses(desk)
     row = exchange.opened
-    is_pressing = is_removed = False
+    pressed = 0
+    is_removed = False
 
     def press() -> None:
-        nonlocal is_pressing, is_removed, row
+        nonlocal pressed, is_removed, row
         is_late = exchange.shown() != exchange.left()
-        if is_pressing or (is_late and not desk.monitor._states):
+        if is_late and not pressed and not desk.monitor._states:
             return
-        is_pressing = True
+        pressed += 1
         trouble = chance.choice(["", "", "hangs", "fails"])
         if trouble == "hangs":
             exchange.reads_hang_until = desk.clock.now + chance.choice([3, 30, 240])
@@ -521,11 +710,14 @@ def one_run(desk, seed: int, horizon: int = 90) -> Run:
         choice = chance.choice([close_row, presses.close_all, presses.remove])
         is_removed = is_removed or choice == presses.remove
         choice()
-        is_pressing = False
+        pressed -= 1
         row = exchange.shown()
 
     for _ in range(chance.choice([1, 1, 2])):
-        desk.clock.at(chance.random() * chance.choice([1, 4, 20]), press)
+        moment = chance.random() * chance.choice([1, 4, 20])
+        desk.clock.at(moment, press)
+        if chance.random() < 0.25:
+            desk.clock.at(moment + chance.choice([0.05, 0.2, 1]), press)
 
     bare = longest = 0.0
 

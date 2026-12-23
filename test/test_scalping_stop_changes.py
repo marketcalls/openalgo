@@ -416,29 +416,40 @@ def test_a_stop_removed_and_saved_before_the_first_order_still_closes_once(desk)
 
 
 @pytest.mark.parametrize(
-    ("script", "status", "said"),
+    ("answer", "said"),
     [
-        (["fill", "fill"], "warning", "Every order to close the position has gone out."),
-        (
-            ["fill", "refused"],
-            "error",
-            "The broker confirmed 1 of 2 orders to close 3600, for 1800.",
-        ),
-        (["fill", "lost"], "error", "1 got no clear answer, for 1800"),
+        ("fill", "The broker confirmed 1 of 2 orders to close 3600, for 1800. 1 not sent"),
+        ("lost", "1 got no clear answer, for 1800, and may have been placed. 1 not sent"),
     ],
 )
-def test_a_stop_removed_during_its_exit_says_what_went_out(desk, script, status, said) -> None:
-    exchange = desk.open(3600, script)
+def test_a_stop_removed_during_its_exit_says_what_went_out(desk, answer, said) -> None:
+    exchange = desk.open(3600, [answer])
     fire(desk, 0.05)
     desk.remove_stop()
     fall_on(desk)
-    assert sizes(exchange) == [1800, 1800]
+    assert sizes(exchange) == [1800]
     assert not desk.stop_is_on()
     assert scalping_db.get_stop_exits("live") == []
-    ((shown, message),) = desk.notices
-    assert shown == status
+    ((status, message),) = desk.notices
+    assert status == "error"
     assert "The stop had already fired when you removed it." in message
     assert said in message
+    assert "1800 is still open and has no stop." in message
+
+
+def test_a_stop_removed_during_its_last_order_says_that_it_closed_the_position(desk) -> None:
+    exchange = desk.open(3600, [])
+    fire(desk, 0.17)
+    desk.remove_stop()
+    fall_on(desk)
+    assert sizes(exchange) == [1800, 1800]
+    assert desk.notices == [
+        (
+            "warning",
+            "The stop had already fired when you removed it. Every order to close the position "
+            "has gone out.",
+        )
+    ]
 
 
 # ---------------------------------------------------------------- after the exit has ended

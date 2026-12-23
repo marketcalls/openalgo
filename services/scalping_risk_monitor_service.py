@@ -94,10 +94,12 @@ REMIND_AFTER_SEC = (300.0, 600.0)  # waits before an exit that needs the trader 
 FILL_WAIT_SEC = 3.0  # time an order gets to show in the position
 EXIT_WRITES_WAIT_SEC = 0.5  # longest an exit waits for exit_writes before it goes out anyway
 CLOSE_POLL_SEC = 0.05  # how often an exit looks whether the trader's Close is over
+CLOSE_WAITS_SEC = 0.5  # longest a Close waits for the answer to an order of the stop
 SUBSCRIBE_MODE = "LTP"
 #: What a restart finds on record while the trader's Close is under way.
 CLOSE_CUT_OFF = "OpenAlgo stopped while your Close was under way."
 CLOSED_BY_HAND = "Only your Close went out."
+CLOSE_UNDER_WAY = "Your Close is already under way. Nothing was sent for this one."
 
 
 def _slkey(symbol: str, exchange: str, product: str) -> str:
@@ -228,7 +230,8 @@ class _ExitRun:
         started: Its exit when the orders went out, None before that.
         answers: What became of those orders, growing as each is answered.
         ended: Its exit once every order is answered or held back, None before that.
-        by_hand: What became of the orders of the trader's Close beside it.
+        by_hand: What became of the orders of each Close of the trader beside it
+            that was not refused completely.
         said_twice: The trader has heard that both may have closed a part.
     """
 
@@ -244,7 +247,7 @@ class _ExitRun:
     started: StopExit | None = None
     answers: Sequence[OrderOutcome] = ()
     ended: StopExit | None = None
-    by_hand: tuple[OrderOutcome, ...] = ()
+    by_hand: tuple[tuple[OrderOutcome, ...], ...] = ()
     said_twice: bool = False
 
     @property
@@ -256,9 +259,8 @@ class _ExitRun:
         """Its exit with the answers that have come in, None before the orders went out."""
         if self.started is None:
             return None
-        by_hand = (order.quantity for order in self.by_hand if order.outcome is Outcome.ACCEPTED)
         answered = self.started.answered(tuple(self.answers))
-        return replace(answered, closed_by_hand=sum(by_hand))
+        return replace(answered, closed_by_hand=self._by_hand(Outcome.ACCEPTED))
 
     @property
     def closed_twice(self) -> int:
@@ -274,23 +276,45 @@ class _ExitRun:
     @property
     def sent_by_hand(self) -> int:
         """How much the trader's Close beside this exit has or may have at the broker."""
-        return sum(order.quantity for order in self.by_hand if order.outcome not in NOT_THERE)
+        return self._by_hand(Outcome.ACCEPTED, Outcome.UNKNOWN)
+
+    def _by_hand(self, *outcomes: Outcome) -> int:
+        orders = (order for close in self.by_hand for order in close)
+        return sum(order.quantity for order in orders if order.outcome in outcomes)
 
 
 @dataclass
 class _Closing:
-    """The trader's own Closes of one position that are under way.
+    """The trader's own Close of one position, until it has an answer.
 
     Attributes:
-        count: How many there are.
-        beside: The attempt of the stop that was under way when the first began,
-            or had ended so shortly before that the position may not show it.
+        beside: The attempt of the stop that was under way when it began, or had
+            ended so shortly before that the position may not show it.
         stop_fired: The stop was sending then, or would have since.
+        overlaps: An order of the stop was on its way when its own went out.
+        is_done: It sends nothing more here, so the stop may go on. The request
+            can still be closing other positions.
     """
 
     beside: _ExitRun | None
     stop_fired: bool
-    count: int = 0
+    overlaps: bool = False
+    is_done: bool = False
+
+
+@dataclass(frozen=True)
+class Closes:
+    """What one request of the trader closes.
+
+    Attributes:
+        legs: The positions it may close.
+        left_out: Those that another Close is closing.
+        let_go_on: Lets the stop of a position go on before the others.
+    """
+
+    legs: tuple[Leg, ...]
+    left_out: tuple[Leg, ...]
+    let_go_on: Callable[[Leg], None]
 
 
 class ScalpingRiskMonitor:
@@ -665,7 +689,7 @@ class ScalpingRiskMonitor:
             unfinished = self._exits.get(run.exit_key)
             if unfinished is not None and unfinished.stopped:
                 return
-            if run.exit_key in self._closing:
+            if self._is_held(run.exit_key):
                 self._closing[run.exit_key].stop_fired = True
                 return
             last = self._last_exit_attempt.get(key)
@@ -793,6 +817,10 @@ class ScalpingRiskMonitor:
         after = started.settle(answer.orders, time.monotonic())
         with self._lock:
             run.ended = after
+            now = self._exits.get(run.exit_key)
+            if now is not None and not now.close_message:
+                for orders in run.by_hand:
+                    after = after.settle(orders, time.monotonic())
         if not after.state:
             with self._lock:
                 now = self._exits.get(run.exit_key)
@@ -832,7 +860,7 @@ class ScalpingRiskMonitor:
                 with self._lock:
                     if self._is_void(run):
                         return False
-                    if run.exit_key not in self._closing:
+                    if not self._is_held(run.exit_key):
                         if run.stop_now is _StopNow.REMOVED or run.sent_by_hand:
                             return False
                         run.started = started or run.started
@@ -1063,7 +1091,7 @@ class ScalpingRiskMonitor:
 
         with self._lock:
             unfinished = self._exits.get(exit_key)
-            is_closing = exit_key in self._closing
+            is_closing = self._is_held(exit_key)
         if unfinished is None:
             return
         if is_closing and not unfinished.close_message:
@@ -1143,7 +1171,7 @@ class ScalpingRiskMonitor:
         """Tell the trader once where an unfinished exit stands, and again when that changes."""
         with self._lock:
             unfinished = self._exits.get(run.exit_key)
-            if unfinished is None or self._is_void(run) or run.exit_key in self._closing:
+            if unfinished is None or self._is_void(run) or self._is_held(run.exit_key):
                 return
             failing_for = time.monotonic() - unfinished.failing_since
             can_wait = unfinished.state == "retrying" and not unfinished.added
@@ -1309,7 +1337,7 @@ class ScalpingRiskMonitor:
                     or not unfinished.stopped
                     or key not in self._states
                     or key in self._exit_inflight
-                    or (key, mode) in self._closing
+                    or self._is_held((key, mode))
                 ):
                     return False
                 self._void_runs((key, mode))
@@ -1380,49 +1408,72 @@ class ScalpingRiskMonitor:
             self._mark_cleared(key)
 
     @contextmanager
-    def closing(self, legs: Sequence[Leg], mode: str) -> Iterator[Callable[[Leg], None]]:
-        """Keep the stops of ``legs`` from sending while the trader closes them.
+    def closing(self, legs: Sequence[Leg], mode: str) -> Iterator[Closes]:
+        """Have ``legs`` closed by this request of the trader alone.
 
-        An exit under way waits with its next order, and none starts. Enter this
-        before the positions are read, so that no order goes out between the
-        read and the Close.
-
-        Yields:
-            A function that lets the stop of one leg go on before the others.
+        Their stops send nothing meanwhile: an exit under way waits with its next
+        order, and none starts. Another Close of the same legs is left out until
+        this one has its answer. Enter this before the positions are read, so
+        that no order goes out between the read and the Close.
         """
-        held: dict[tuple[str, str], Leg] = {}
+        own: dict[tuple[str, str], Leg] = {}
+        left_out: list[Leg] = []
 
         def let_go_on(*those: Leg) -> None:
-            over = []
+            done = []
             with self._lock:
                 for leg in those:
                     exit_key = (_slkey(*leg), mode)
-                    if held.pop(exit_key, None) is None:
-                        continue
-                    closing = self._closing[exit_key]
-                    closing.count -= 1
-                    if not closing.count:
-                        del self._closing[exit_key]
-                        over.append((exit_key, leg, closing.beside))
-            for exit_key, leg, beside in over:
+                    if not self._closing[exit_key].is_done:
+                        self._closing[exit_key].is_done = True
+                        done.append((exit_key, leg, self._closing[exit_key].beside))
+            for exit_key, leg, beside in done:
                 self._after_close(exit_key, leg, beside)
 
         try:
             with self._lock:
                 for leg in legs:
                     exit_key = (_slkey(*leg), mode)
-                    if exit_key in held:
+                    if exit_key in self._closing:
+                        if exit_key not in own:
+                            left_out.append(leg)
                         continue
-                    if exit_key not in self._closing:
-                        run = self._under_way(leg, mode)
-                        self._closing[exit_key] = _Closing(
-                            run or self._just_ended(leg, mode), stop_fired=run is not None
-                        )
-                    self._closing[exit_key].count += 1
-                    held[exit_key] = leg
-            yield let_go_on
+                    run = self._under_way(leg, mode)
+                    self._closing[exit_key] = _Closing(
+                        run or self._just_ended(leg, mode), stop_fired=run is not None
+                    )
+                    own[exit_key] = leg
+            self._wait_for_answers(tuple(own))
+            yield Closes(tuple(own.values()), tuple(left_out), let_go_on)
         finally:
-            let_go_on(*held.values())
+            try:
+                let_go_on(*own.values())
+            finally:
+                with self._lock:
+                    for exit_key in own:
+                        del self._closing[exit_key]
+
+    def _is_held(self, exit_key: tuple[str, str]) -> bool:
+        """Whether a stop may not send, because the trader is closing. Takes the lock held."""
+        closing = self._closing.get(exit_key)
+        return closing is not None and not closing.is_done
+
+    def _is_sending(self, run: _ExitRun | None) -> bool:
+        """Whether an order of an exit may be on its way."""
+        with self._lock:
+            return (
+                run is not None
+                and self._exit_inflight.get(run.key) is run
+                and run.started is not None
+                and not run.is_held
+            )
+
+    def _wait_for_answers(self, exit_keys: Sequence[tuple[str, str]]) -> None:
+        """Give the orders of the stops a moment, so that a Close knows what became of them."""
+        deadline = time.monotonic() + CLOSE_WAITS_SEC
+        runs = [self._closing[exit_key].beside for exit_key in exit_keys]
+        while time.monotonic() < deadline and any(self._is_sending(run) for run in runs):
+            time.sleep(CLOSE_POLL_SEC / 2)
 
     def _after_close(self, exit_key: tuple[str, str], leg: Leg, beside: _ExitRun | None) -> None:
         """Write down and tell what a Close that is over has left of the stop's exit."""
@@ -1451,11 +1502,11 @@ class ScalpingRiskMonitor:
     ) -> ExitAnswer:
         """Close a leg for the trader, in place of what its stop would still send.
 
-        The stop sends nothing meanwhile, and what it has closed already is left
+        Call it within :meth:`closing`. What the stop has closed already is left
         out. When every order was accepted the stop goes with it. When all was
-        refused it goes on. When only a part was closed beside an exit, or
-        something may be at the broker, it sends nothing more, because that
-        could close a part twice.
+        refused it goes on, and after a part was refused it goes on with that.
+        When an order of either may be at the broker without an answer, it sends
+        nothing more, because that could close a part twice.
 
         Args:
             leg: What to close.
@@ -1469,30 +1520,29 @@ class ScalpingRiskMonitor:
         """
         key = _slkey(*leg)
         run = self._new_run(key, {**leg._asdict(), "mode": mode})
-        with self.closing([leg], mode):
-            left, shown = self._left_to_close(run, action, quantity, auth, was_read)
-            if left < quantity:
-                self._notify(run, "warning", _says_less(left, quantity, shown))
-            if not left:
-                return ExitAnswer((), {"status": "success", "message": "Nothing was sent."}, 200)
-            with self._lock:
-                under_way = self._exit_inflight.get(key)
-                takes_over = under_way is None and run.exit_key in self._exits
-                if takes_over:
-                    self._exit_inflight[key] = run
-            is_beside = under_way is not None and under_way.started is not None
-            answer = ExitAnswer((OrderOutcome(left, Outcome.UNKNOWN),), {}, 500)
+        left, shown = self._left_to_close(run, action, quantity, auth, was_read)
+        if left < quantity:
+            self._notify(run, "warning", _says_less(left, quantity, shown))
+        if not left:
+            return ExitAnswer((), {"status": "success", "message": "Nothing was sent."}, 200)
+        with self._lock:
+            under_way = self._exit_inflight.get(key)
+            takes_over = under_way is None and run.exit_key in self._exits
+            if takes_over:
+                self._exit_inflight[key] = run
+        has_started = under_way is not None and under_way.started is not None
+        answer = ExitAnswer((OrderOutcome(left, Outcome.UNKNOWN),), {}, 500)
+        try:
+            self._save_for_close(run.exit_key, leg)
             try:
-                self._save_for_close(run.exit_key, leg)
-                try:
-                    answer = send_exit(leg, action, left, auth)
-                finally:
-                    self._settle_close(run, action, answer, is_beside)
-                return self._with_advice(run, answer)
+                answer = send_exit(leg, action, left, auth)
             finally:
-                if takes_over:
-                    with self.exit_writes, self._lock:
-                        self._end_run(run)
+                self._settle_close(run, action, answer, has_started)
+            return self._with_advice(run, answer)
+        finally:
+            if takes_over:
+                with self.exit_writes, self._lock:
+                    self._end_run(run)
 
     def _left_to_close(
         self, run: _ExitRun, action: str, quantity: int, auth: Auth, was_read: bool
@@ -1503,14 +1553,16 @@ class ScalpingRiskMonitor:
         what its exit knows counts as well.
         """
         with self._lock:
-            beside = self._closing[run.exit_key].beside
+            closing = self._closing[run.exit_key]
             sent = self._exits.get(run.exit_key)
             last_try = self._last_exit_attempt.get(run.key, self._exits_loaded_at)
+        beside = closing.beside
         shown: int | None = quantity
         if beside is not None and beside.started is not None:
             if not was_read:
                 net_qty = read_open_quantity_in_time(run.leg, auth)
                 shown = net_qty if net_qty is None or action == "SELL" else -net_qty
+            closing.overlaps = self._is_sending(beside)
             sent = beside.so_far or sent
         elif sent is None or sent.stopped or time.monotonic() - last_try > EXIT_QUIET_SEC:
             return quantity, quantity
@@ -1520,7 +1572,7 @@ class ScalpingRiskMonitor:
         return min(quantity, sent.sendable(shown, by_hand=True)), shown
 
     def _settle_close(
-        self, run: _ExitRun, action: str, answer: ExitAnswer, is_beside: bool
+        self, run: _ExitRun, action: str, answer: ExitAnswer, has_started: bool
     ) -> None:
         """Bring the leg's unfinished exit up to date with the trader's own Close.
 
@@ -1530,52 +1582,60 @@ class ScalpingRiskMonitor:
             run: The Close, as an attempt of the stop.
             action: BUY or SELL, the side that closes the position.
             answer: What became of its orders.
-            is_beside: An order of the exit was on its way when they went out.
+            has_started: An exit of the stop has sent orders and waits. It takes in
+                what the Close did when it ends.
         """
+        if answer.all_refused:
+            return
         with self._lock:
             closing = self._closing[run.exit_key]
             beside = closing.beside
+            is_twice = False
             if beside is not None:
-                beside.by_hand += answer.orders
-            is_twice = beside is not None and bool(beside.closed_twice)
-        self._settle_exit(run, action, answer, closing, is_beside, is_twice)
+                beside.by_hand += (answer.orders,)
+                is_twice = bool(beside.closed_twice)
+            needs_trader = self._record_close(run, action, answer, closing, has_started)
+        if needs_trader is not None and answer.complete:
+            outcome = None if is_twice else "Every order to close the position has gone out."
+            self._finish(run, outcome)
+            self._in_background(self._look_after_close, run, beside)
+        elif needs_trader is not None:
+            if needs_trader:
+                self._start_reminding(run)
+            self._emit_update(run.key, None, **run.leg._asdict())
         if beside is not None and beside.ended is not None and is_twice:
             self._tell_without_stop(beside, beside.ended)
 
-    def _settle_exit(
-        self,
-        run: _ExitRun,
-        action: str,
-        answer: ExitAnswer,
-        closing: _Closing,
-        is_beside: bool,
-        is_twice: bool,
-    ) -> None:
-        with self._lock:
-            unfinished = self._exits.get(run.exit_key)
-            if self._is_void(run) or answer.all_refused:
-                return
-            if closing.stop_fired:
-                self._last_exit_attempt[run.key] = time.monotonic()
-            elif unfinished is None:
-                return
-            unfinished = unfinished or StopExit(action)
-            if not is_beside:
-                unfinished = unfinished.held_back()
-            needs_trader = bool(is_beside or unfinished.unknown or answer.of(Outcome.UNKNOWN))
-            if not answer.complete and needs_trader:
-                failed = unfinished.close_failed(answer.orders)
-                self._exits[run.exit_key] = replace(failed, told=failed.news)
-            elif not answer.complete:
-                self._exits[run.exit_key] = unfinished.settle(answer.orders, time.monotonic())
+    def _record_close(
+        self, run: _ExitRun, action: str, answer: ExitAnswer, closing: _Closing, has_started: bool
+    ) -> bool | None:
+        """Put the trader's Close into the exit on record. Takes the lock held.
+
+        Returns:
+            Whether the stop now waits for the trader, or None when it had not
+            fired and has nothing on record.
+        """
+        unfinished = self._exits.get(run.exit_key)
+        if self._is_void(run) or not (closing.stop_fired or unfinished):
+            return None
+        if closing.stop_fired:
+            self._last_exit_attempt[run.key] = time.monotonic()
+        unfinished = unfinished or StopExit(action)
+        if not has_started:
+            unfinished = unfinished.held_back()
+        so_far = closing.beside.so_far if has_started and closing.beside else unfinished
+        is_unclear = bool(answer.of(Outcome.UNKNOWN) or (so_far or unfinished).unknown)
         if answer.complete:
-            outcome = None if is_twice else "Every order to close the position has gone out."
-            self._finish(run, outcome)
-            self._in_background(self._look_after_close, run, closing.beside)
-            return
-        if needs_trader:
-            self._start_reminding(run)
-        self._emit_update(run.key, None, **run.leg._asdict())
+            return False
+        if closing.overlaps or is_unclear:
+            failed = unfinished.close_failed(answer.orders)
+            self._exits[run.exit_key] = replace(failed, told=failed.news)
+            return True
+        if has_started:
+            self._exits[run.exit_key] = unfinished.closed(answer.orders)
+        else:
+            self._exits[run.exit_key] = unfinished.settle(answer.orders, time.monotonic())
+        return False
 
     def _with_advice(self, run: _ExitRun, answer: ExitAnswer) -> ExitAnswer:
         """The answer to a Close that was refused, all or in part, with how much is still open."""
@@ -1591,6 +1651,8 @@ class ScalpingRiskMonitor:
             advice = "The stop has sent orders for all of the position meanwhile."
         elif has_stop and unfinished is not None and unfinished.stopped:
             advice = f"{refused} is still open. {ARM_AGAIN}"
+        elif has_stop and closing.stop_fired:
+            advice = f"{refused} is still open, and the stop goes on trying to close it."
         elif has_stop:
             advice = f"{refused} is still open, and the stop stays on for it."
         else:

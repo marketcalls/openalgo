@@ -844,15 +844,15 @@ def close_leg():
         return jsonify(err), code
 
     from services.scalping_exit import Leg
-    from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+    from services.scalping_risk_monitor_service import CLOSE_UNDER_WAY, get_scalping_risk_monitor
 
-    answer = get_scalping_risk_monitor().close_by_hand(
-        Leg(symbol, exchange, product),
-        _current_mode(),
-        action,
-        quantity,
-        (api_key, auth_token, broker),
-    )
+    leg, mode = Leg(symbol, exchange, product), _current_mode()
+    monitor = get_scalping_risk_monitor()
+    with monitor.closing([leg], mode) as closes:
+        if closes.left_out:
+            return jsonify({"status": "error", "message": CLOSE_UNDER_WAY}), 409
+        auth = (api_key, auth_token, broker)
+        answer = monitor.close_by_hand(leg, mode, action, quantity, auth)
     _ok, response, status_code = answer.for_trader(symbol)
     return jsonify(response), status_code
 
@@ -879,14 +879,16 @@ def close_all():
         return jsonify({"status": "success", "message": "No scalping positions to close", "results": []})
 
     from services.scalping_exit import Leg, read_positions_in_time
-    from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+    from services.scalping_risk_monitor_service import CLOSE_UNDER_WAY, get_scalping_risk_monitor
 
     auth = (api_key, auth_token, broker)
     monitor = get_scalping_risk_monitor()
     legs = [Leg(t["symbol"], t["exchange"], t["product"]) for t in tracked]
     results = []
     closed = 0
-    with monitor.closing(legs, mode) as let_go_on:
+    with monitor.closing(legs, mode) as closes:
+        if not closes.legs:
+            return jsonify({"status": "error", "message": CLOSE_UNDER_WAY}), 409
         positions, problem = read_positions_in_time(auth)
         posmap = {}
         for p in positions:
@@ -897,10 +899,10 @@ def close_all():
                 posmap[key] = 0
 
         open_legs = []
-        for leg in legs:
+        for leg in closes.legs:
             netqty = posmap.get((leg.symbol, leg.exchange.upper(), leg.product.upper()), 0)
             if netqty == 0:
-                let_go_on(leg)  # flat — nothing to close (kept in the list for realized P&L)
+                closes.let_go_on(leg)  # flat — nothing to close (kept in the list for realized P&L)
             else:
                 open_legs.append((leg, netqty))
 
@@ -908,7 +910,7 @@ def close_all():
             answer = monitor.close_by_hand(
                 leg, mode, "SELL" if netqty > 0 else "BUY", abs(netqty), auth, was_read=True
             )
-            let_go_on(leg)
+            closes.let_go_on(leg)
             ok2, resp2, _c = answer.for_trader(leg.symbol)
             results.append(
                 {
@@ -921,20 +923,27 @@ def close_all():
                 closed += 1
 
     failed = [r for r in results if r["status"] == "error"]
+    status, code = "error", 502
     if failed:
         message = f"{closed} of {len(results)} scalping positions were closed. " + " ".join(
             str(r["message"]) for r in failed
         )
-        return jsonify({"status": "error", "message": message, "results": results}), 502
-    if problem:
+    elif problem:
         # Do NOT report success when we can't read positions: they may still be open.
         message = f"Closed {closed} scalping position(s), but others may still be open: {problem}"
         if not closed:
             message = f"Could not fetch positions to close: {problem}. Nothing was closed."
-        return jsonify({"status": "error", "message": message, "results": results}), 502
-    return jsonify(
-        {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results}
-    )
+    else:
+        status, code = "success", 200
+        message = f"Closed {closed} scalping position(s)"
+    left_out = [leg.symbol for leg in closes.left_out]
+    if left_out:
+        message = (
+            f"{message.rstrip('.')}. Left out, because your Close of it is already under way: "
+            f"{', '.join(left_out)}."
+        )
+    body = {"status": status, "message": message, "results": results, "left_out": left_out}
+    return jsonify(body), code
 
 
 @scalping_bp.route("/scalping/api/cancel_all", methods=["POST"])
@@ -977,7 +986,6 @@ def reset_tracked():
 def get_sl_states():
     """Return active stop-loss states to rehydrate the terminal on load."""
     from database.scalping_db import get_active_sl_states
-
     from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
     mode = _current_mode()

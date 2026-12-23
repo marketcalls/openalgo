@@ -122,7 +122,7 @@ CHANGES = {
 def test_who_heard_that_there_is_no_answer_always_hears_the_end(
     desk, opened, answer, change
 ) -> None:
-    """A Close beside the exit can sell twice, as in every release. The trader is told."""
+    """What a Close sends less than asked is said on the page alone, where they pressed it."""
     exchange = desk.open(opened, [answer])
     desk.tick()
     desk.clock.run(12)
@@ -132,7 +132,9 @@ def test_who_heard_that_there_is_no_answer_always_hears_the_end(
     exchange.faults.clear()
     assert len(desk.notices) > 1
     assert ("error", NO_ANSWER) not in desk.notices[1:]
-    assert [alert.text for alert in desk.alerts] == [message for _status, message in desk.notices]
+    on_the_page = [message for _status, message in desk.notices if "your Close sen" not in message]
+    assert [alert.text for alert in desk.alerts] == on_the_page
+    assert len(on_the_page) > 1
 
 
 @pytest.mark.parametrize(
@@ -144,8 +146,8 @@ def test_who_heard_that_there_is_no_answer_always_hears_the_end(
             (
                 "error",
                 "The stop was sending an order when you closed the position. The broker confirmed "
-                "the order to close 75. The position may have been closed twice. Check the order "
-                "book and the position.",
+                "the order to close 75. Your Close went out too, so 75 may have been closed twice. "
+                "Check the order book and the position.",
             ),
         ),
         (
@@ -163,8 +165,8 @@ def test_who_heard_that_there_is_no_answer_always_hears_the_end(
             (
                 "error",
                 "The stop had already fired when you removed it. The order to close 75 was "
-                "refused. It sends nothing more. What is still open has no stop. Check the order "
-                "book and the position.",
+                "refused. It sends nothing more. 75 is still open and has no stop. Check the "
+                "order book and the position.",
             ),
         ),
         (
@@ -180,6 +182,7 @@ def test_who_heard_that_there_is_no_answer_always_hears_the_end(
 )
 def test_the_last_message_says_what_happened_and_what_to_check(desk, change, answer, end) -> None:
     exchange = desk.open(75, [answer])
+    exchange.position_lag = 14.0 if answer == "fill@25" else 0.0
     desk.tick()
     desk.clock.run(12)
     CHANGES[change](desk)
@@ -193,6 +196,7 @@ def test_the_last_message_says_what_happened_and_what_to_check(desk, change, ans
 
 def test_a_close_that_did_not_finish_beside_an_exit_that_did_is_no_success(desk) -> None:
     exchange = desk.open(3600, ["fill", "refused"])
+    exchange.position_lag = 3.0
     desk.tick()
     desk.clock.run(4)
     exchange.script = ["fill@5", "lost_resting"]
@@ -203,7 +207,7 @@ def test_a_close_that_did_not_finish_beside_an_exit_that_did_is_no_success(desk)
     exchange.faults.clear()
     status, message = desk.notices[-1]
     assert status == "error"
-    assert "The position may have been closed twice." in message
+    assert "Your Close went out too, so 1800 may have been closed twice." in message
 
 
 def test_the_end_never_comes_before_the_message_that_there_is_no_answer(desk, monkeypatch) -> None:

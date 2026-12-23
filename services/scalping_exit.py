@@ -209,13 +209,15 @@ class StopExit:
         orders = tuple(OrderOutcome(quantity, Outcome.NOT_SENT) for quantity in self.sending)
         return replace(self, refused=self.refused + orders, sending=())
 
+    def closed(self, orders: Sequence[OrderOutcome]) -> StopExit:
+        """This exit with what the trader's own Close beside it did close."""
+        by_hand = _total(orders, Outcome.ACCEPTED)
+        return replace(self, closed_by_hand=self.closed_by_hand + by_hand)
+
     def close_failed(self, orders: Sequence[OrderOutcome]) -> StopExit:
-        """This exit once the trader's own Close beside it did not finish."""
-        return replace(
-            self,
-            close_message=f"Your Close did not finish. {describe(orders)}",
-            closed_by_hand=_total(orders, Outcome.ACCEPTED),
-        )
+        """This exit once the trader's own Close did not finish, so that they have to look."""
+        message = f"Your Close did not finish. {describe(orders)}"
+        return replace(self.closed(orders), close_message=message)
 
     def failed(self, now: float, problem: str = "") -> StopExit:
         """This exit after a try at ``now`` that left something open."""
