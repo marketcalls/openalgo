@@ -2663,6 +2663,39 @@ def test_launchers_starting_together_keep_every_container_in_the_ledger(tmp_path
     assert grok_build_box._ledger(tmp_path) == {name: f"c-{name[-6:]}" for name in names}
 
 
+def test_a_framework_python_on_a_mac_may_run_its_app_program_and_nothing_else_beside_it(
+    monkeypatch, tmp_path
+):
+    from services.agent.engines import mac_box
+    from services.agent.engines.acp import grok_build_box_posix as posix
+
+    app = tmp_path / "Resources" / "Python.app" / "Contents" / "MacOS"
+    app.mkdir(parents=True)
+    (app / "Python").write_bytes(b"")
+    (app / "Other").write_bytes(b"")
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path))
+
+    rules = posix.mac_rules(mac_box, tmp_path / "sdk", tmp_path / "adapter", (), set())
+    line = next(x for x in mac_box.profile(rules).splitlines() if "process-exec" in x)
+
+    program = os.path.realpath(app / "Python")
+    assert posix.framework_python() == [program]
+    assert f'(literal "{program}")' in line
+    assert "Other" not in line
+    assert "subpath" not in line
+
+
+def test_a_python_without_a_framework_app_runs_only_itself_and_node(monkeypatch, tmp_path):
+    from services.agent.engines import mac_box
+    from services.agent.engines.acp import grok_build_box_posix as posix
+
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path))
+    rules = posix.mac_rules(mac_box, tmp_path / "sdk", tmp_path / "adapter", (), set())
+
+    assert posix.framework_python() == []
+    assert not any("Python.app" in path for path in rules.run)
+
+
 def test_with_the_mac_switch_off_a_mac_says_so_and_the_launcher_refuses(monkeypatch):
     from services.agent.engines import mac_box
     from services.agent.engines.acp import grok_build_box, grok_build_box_posix

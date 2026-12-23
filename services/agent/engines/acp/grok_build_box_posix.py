@@ -268,6 +268,13 @@ def _run_confined(
     os._exit(0)
 
 
+def framework_python() -> list[str]:
+    """The program a framework build of Python (python.org, Homebrew) starts from
+    its ``bin/python`` stub, by real path; uv's own Python has none."""
+    app = Path(sys.base_prefix) / "Resources" / "Python.app" / "Contents" / "MacOS" / "Python"
+    return [os.path.realpath(app)] if app.is_file() else []
+
+
 def mac_rules(
     mac_box: Any, sdk: Path, adapter: Path, writable: tuple[Path, ...], ports: set[int]
 ) -> Any:
@@ -280,6 +287,7 @@ def mac_rules(
     rules.allow_run(
         (
             os.path.realpath(sys.executable),
+            *framework_python(),
             sdk / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node",
         )
     )
