@@ -3,9 +3,13 @@
 An engine whose program must not read outside its own folders runs in an
 AppContainer of its own. Windows then lets it open a file only where the
 file's access list names the container's SID, or a capability SID the
-container holds, or ``ALL APPLICATION PACKAGES`` (the system's own files). It
-cannot reach loopback addresses outside its container, nor the local network
-without ``privateNetworkClientServer``, which it is never given.
+container holds, or ``ALL RESTRICTED APPLICATION PACKAGES`` (the system's own
+files): it is a less privileged container, which entries for ``ALL
+APPLICATION PACKAGES``, the user's registry among them, do not let in. It
+cannot reach loopback addresses outside its container. Windows refuses it the
+local network without ``privateNetworkClientServer``, which it is never given,
+only on networks marked Private: on a Public one it reaches the local network
+as the internet.
 
 OpenAlgo makes one container per working folder (:func:`container_name`), so
 one conversation's process cannot open another's folder, and one capability
@@ -98,12 +102,13 @@ if sys.platform == "win32":
     _JOB_UILIMIT_ALL = 0xFF
     _GENERIC_ALL = 0x10000000
     _SE_WINDOW_OBJECT = 7
-    _LABEL_SECURITY_INFORMATION = 0x00000010
     _UOI_NAME = 2
     _LOW_LABEL = "S:(ML;;NW;;;LW)"
-    #: Every window station right but reading its screen and exiting Windows.
-    _STATION_RIGHTS = 0x37F & ~0x200 & ~0x40
-    _STATION_OPEN = 0x37F | 0x00020000 | 0x00040000 | 0x00080000
+    #: Enumerate desktops, read attributes, enumerate and global atoms: none
+    #: is a write right, so a low integrity process holds them under the
+    #: station's own label, and none reads the screen.
+    _STATION_RIGHTS = 0x0001 | 0x0002 | 0x0100 | 0x0020
+    _STATION_OPEN = 0x37F | 0x00020000 | 0x00040000
     _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
     _CREATE_UNICODE_ENVIRONMENT = 0x00000400
     _CREATE_SUSPENDED = 0x00000004
@@ -394,13 +399,6 @@ if sys.platform == "win32":
         ctypes.c_void_p,
         ctypes.c_void_p,
     )
-    _advapi32.GetSecurityDescriptorSacl.restype = wintypes.BOOL
-    _advapi32.GetSecurityDescriptorSacl.argtypes = (
-        ctypes.c_void_p,
-        ctypes.POINTER(wintypes.BOOL),
-        ctypes.POINTER(ctypes.c_void_p),
-        ctypes.POINTER(wintypes.BOOL),
-    )
     _user32.GetProcessWindowStation.restype = wintypes.HANDLE
     _user32.GetProcessWindowStation.argtypes = ()
     _user32.SetProcessWindowStation.restype = wintypes.BOOL
@@ -636,8 +634,8 @@ if sys.platform == "win32":
         return buffer.value
 
     def _open_station_to(station: int, capability: str) -> None:
-        """Let holders of ``capability`` connect to ``station``, at low integrity,
-        without reading its screen or exiting Windows."""
+        """Let holders of ``capability`` connect to ``station`` with read type
+        rights only. Its integrity label stays as it was: the station is shared."""
         dacl = ctypes.c_void_p()
         descriptor = ctypes.c_void_p()
         code = _advapi32.GetSecurityInfo(
@@ -654,7 +652,6 @@ if sys.platform == "win32":
             raise _failed("GetSecurityInfo", code)
         binary = _binary(capability)
         changed = ctypes.c_void_p()
-        label = _descriptor(_LOW_LABEL)
         try:
             entry = _ExplicitAccess(
                 _STATION_RIGHTS,
@@ -665,26 +662,15 @@ if sys.platform == "win32":
             code = _advapi32.SetEntriesInAclW(1, ctypes.byref(entry), dacl, ctypes.byref(changed))
             if code:
                 raise _failed("SetEntriesInAclW", code)
-            sacl = ctypes.c_void_p()
-            present, defaulted = wintypes.BOOL(), wintypes.BOOL()
-            if not _advapi32.GetSecurityDescriptorSacl(
-                label, ctypes.byref(present), ctypes.byref(sacl), ctypes.byref(defaulted)
-            ):
-                raise _failed("GetSecurityDescriptorSacl")
-            for information, dacl_or_none, sacl_or_none in (
-                (_DACL_SECURITY_INFORMATION, changed, None),
-                (_LABEL_SECURITY_INFORMATION, None, sacl),
-            ):
-                code = _advapi32.SetSecurityInfo(
-                    station, _SE_WINDOW_OBJECT, information, None, None, dacl_or_none, sacl_or_none
-                )
-                if code:
-                    raise _failed("SetSecurityInfo", code)
+            code = _advapi32.SetSecurityInfo(
+                station, _SE_WINDOW_OBJECT, _DACL_SECURITY_INFORMATION, None, None, changed, None
+            )
+            if code:
+                raise _failed("SetSecurityInfo", code)
         finally:
             _kernel32.LocalFree(changed)
             _kernel32.LocalFree(binary)
             _kernel32.LocalFree(descriptor)
-            _kernel32.LocalFree(label)
 
     def own_desktop(user: str, container: str, capability: str) -> Desktop:
         """A desktop of its own, which only ``user`` and ``container`` may open,
@@ -693,7 +679,8 @@ if sys.platform == "win32":
 
         Windows refuses this user a named window station, so it is the logon
         session's own unnamed one, which other sandboxes of the session share;
-        holders of ``capability`` are let in to it."""
+        holders of ``capability`` are let in to it, and that entry stays for
+        the session."""
         station = _user32.CreateWindowStationW(None, 0, _STATION_OPEN, None)
         if not station:
             raise _failed("CreateWindowStationW")
