@@ -171,6 +171,17 @@ sentence. There is no setting to skip the boundary or the check.
   is refused, because the engine would send that repository's file names and
   branch to Grok Build.
 
+Systems the boundary was checked on. A row says "checked" only where OpenAlgo's
+own tests ran there; the others follow from the kernel version alone.
+
+| System | Grok Build SDK | How we know |
+| --- | --- | --- |
+| Ubuntu 24.04, x64 and arm64 (Landlock ABI 8) | Runs inside the boundary; signals stay inside | Checked on GitHub's runners |
+| OpenAlgo's Docker image on that host, arm64 | Runs inside the boundary | Checked in the image |
+| Windows 11 | Runs inside its app container | Checked with the real engine |
+| Linux kernel 6.7 to 6.11 (Landlock ABI 4 or 5) | Runs inside the boundary; it could still signal your other programs | Kernel version |
+| Linux kernel before 6.7, for example Ubuntu 22.04 (5.15), Debian 12 (6.1), RHEL 9 (5.14) | Refused in a plain sentence; the other engines still work | Kernel version |
+
 Known limits of the boundary, written down rather than hidden:
 
 - The engine can reach the internet, so whatever is in the conversation and
