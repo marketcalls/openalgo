@@ -2725,3 +2725,24 @@ def test_no_sign_in_session_and_no_loopback_each_say_why_in_one_sentence():
         assert sentence != grok_build.BOUNDARY_FAILED
         assert sentence.startswith(f"{grok_build.TITLE} was not started: ")
         assert sentence.endswith(grok_build.OTHERS_WORK)
+
+
+def test_a_saved_sign_in_password_or_a_machine_wide_key_refuses_with_its_fix():
+    for label, fix in (
+        ("autologon_password", "automatic sign-in off"),
+        ("machine_variable", "your own user variables"),
+    ):
+        sentence = grok_build.boundary_sentence(label)
+
+        assert sentence.startswith(f"{grok_build.TITLE} was not started: inside its boundary")
+        assert fix in sentence
+
+
+def test_only_names_that_read_like_a_secret_count_as_one():
+    from services.agent.engines import win_box
+
+    for name in ("OPENAI_API_KEY", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "DB_PASSWORD", "KEY"):
+        assert win_box.secret_named([name]), name
+    plain = ["Path", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_IDENTIFIER", "ComSpec"]
+    plain += ["DriverData", "PSModulePath", "OS", "windir", "KEYBOARD_LAYOUT", "TEMP"]
+    assert not win_box.secret_named(plain)

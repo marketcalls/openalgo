@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import secrets
 import sys
 from collections.abc import Mapping, Sequence
@@ -44,6 +45,19 @@ REGISTRY_READ = "registryRead"
 USERS = "S-1-5-32-545"
 #: A logon SID, as every sign-in has its own.
 LOGON_PREFIX = "S-1-5-5-"
+#: Machine-wide keys ``registryRead`` opens to a box, and what may sit there.
+WINLOGON = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
+MACHINE_ENVIRONMENT = r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+SECRET_NAME = re.compile(
+    r"API_?KEY|ACCESS_?KEY|(^|_)KEY$|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL", re.IGNORECASE
+)
+
+
+def secret_named(names: Sequence[str]) -> bool:
+    """Whether one of ``names`` reads like a key, token, secret or password."""
+    return any(SECRET_NAME.search(name) for name in names)
+
+
 #: Read and run, for a program's folder.
 READ = 0x1200A9
 #: Read, write and delete inside, for a working folder.
@@ -157,6 +171,8 @@ if sys.platform == "win32":
     _TOKEN_LOGON_SID = 28
     _TOKEN_APP_CONTAINER_SID = 31
     _ADMINISTRATORS = "S-1-5-32-544"
+    _HKEY_LOCAL_MACHINE = wintypes.HKEY(0x80000002 - (1 << 32))
+    _KEY_READ = 0x20019
     _ERROR_PIPE_CONNECTED = 535
     _SDDL_REVISION_1 = 1
     _INVALID_HANDLE = wintypes.HANDLE(-1).value
@@ -381,6 +397,27 @@ if sys.platform == "win32":
         ctypes.POINTER(_StartupInfoEx),
         ctypes.POINTER(_ProcessInformation),
     )
+    _advapi32.RegOpenKeyExW.restype = wintypes.LONG
+    _advapi32.RegOpenKeyExW.argtypes = (
+        wintypes.HKEY,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HKEY),
+    )
+    _advapi32.RegEnumValueW.restype = wintypes.LONG
+    _advapi32.RegEnumValueW.argtypes = (
+        wintypes.HKEY,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    )
+    _advapi32.RegCloseKey.restype = wintypes.LONG
+    _advapi32.RegCloseKey.argtypes = (wintypes.HKEY,)
     _kernel32.LocalFree.restype = ctypes.c_void_p
     _kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
     _kernel32.CloseHandle.restype = wintypes.BOOL
@@ -615,6 +652,40 @@ if sys.platform == "win32":
 
     def close_session(session: Session) -> None:
         _kernel32.CloseHandle(session.token)
+
+    def _value_names(path: str) -> list[str] | None:
+        """The value names under ``HKEY_LOCAL_MACHINE\\path``, never their data;
+        None where the key is missing or closed."""
+        key = wintypes.HKEY()
+        if _advapi32.RegOpenKeyExW(_HKEY_LOCAL_MACHINE, path, 0, _KEY_READ, ctypes.byref(key)):
+            return None
+        names: list[str] = []
+        try:
+            index = 0
+            while True:
+                buffer = ctypes.create_unicode_buffer(16384)
+                size = wintypes.DWORD(len(buffer))
+                code = _advapi32.RegEnumValueW(
+                    key, index, buffer, ctypes.byref(size), None, None, None, None
+                )
+                if code:
+                    return names
+                names.append(buffer.value)
+                index += 1
+        finally:
+            _advapi32.RegCloseKey(key)
+
+    def machine_secrets() -> list[str]:
+        """What ``registryRead`` would let a box read of this machine's secrets:
+        ``"autologon_password"`` when Windows keeps a password for automatic
+        sign-in, ``"machine_variable"`` when a machine-wide environment variable
+        is named like a key. Only names are read, never values."""
+        found = []
+        if "DefaultPassword" in (_value_names(WINLOGON) or []):
+            found.append("autologon_password")
+        if secret_named(_value_names(MACHINE_ENVIRONMENT) or []):
+            found.append("machine_variable")
+        return found
 
     def _give_default_list(process: int, logon: str) -> None:
         """Give the started process's token a default access list of its logon
@@ -1104,6 +1175,9 @@ else:
         raise _absent()
 
     def close_session(session: Session) -> None:
+        raise _absent()
+
+    def machine_secrets() -> list[str]:
         raise _absent()
 
     def close_desktop(desktop: Desktop) -> None:

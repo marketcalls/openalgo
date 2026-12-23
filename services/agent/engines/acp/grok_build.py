@@ -201,10 +201,22 @@ READABLE = {
     "loopback": "a service on this computer",
     "udp": "the network by UDP",
     "registry": "your Windows settings in the registry, your environment variables among them",
+    "autologon_password": "the password Windows keeps for signing in automatically",
+    "machine_variable": "a machine-wide environment variable named like a key, token or password",
     "process": "OpenAlgo's running process",
     "signal": "OpenAlgo's running process",
     "keychain": "your keychain",
     "open": "other apps on this computer",
+}
+MACHINE_HINTS = {
+    "autologon_password": (
+        " Every app on this computer may read it: turn automatic sign-in off (Sysinternals "
+        "Autologon, or remove DefaultPassword under Winlogon in the registry)."
+    ),
+    "machine_variable": (
+        " Every app on this computer may read machine-wide variables: keep keys in your own "
+        "user variables instead (System Properties, Environment Variables)."
+    ),
 }
 SHARED_FOLDER_HINT = (
     " Windows lets every app read a folder such as Program Files: move OpenAlgo to a folder "
@@ -614,7 +626,7 @@ def boundary_sentence(check: object) -> str:
     if what is None:
         return BOUNDARY_FAILED
     shared = sys.platform == "win32" and check in ("env", "database", "vault", "openalgo")
-    hint = SHARED_FOLDER_HINT if shared else ""
+    hint = SHARED_FOLDER_HINT if shared else MACHINE_HINTS.get(str(check), "")
     return (
         f"{TITLE} was not started: inside its boundary it could still read {what}, and "
         f"OpenAlgo runs it only where it cannot.{hint}"

@@ -424,6 +424,9 @@ def run(sdk: Path, runtime: Path | None) -> int:
         raise Refused("git")
     port = None if signing_in() else _bridge_port()
     named = _named_checks()
+    found = win_box.machine_secrets()
+    if found:
+        raise Refused(found[0])
     try:
         session = win_box.open_session()
     except OSError as exc:
