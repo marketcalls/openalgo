@@ -146,6 +146,24 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   sold, for a stop with the same side and entry price that is saved within two minutes of the last
   try: it is a new level for the same position. What it does not cover is told. Any other stop saved
   after the exit has ended fires in full.
+- **One of the two closes a part, the stop or the trader.** Close from the row, Close all and F6
+  mark their legs before they read or send anything. A marked leg's stop starts no exit, and an
+  exit under way waits before its next order (`split_order` asks an optional `may_go_on`):
+  - A Close beside an exit reads the position, for 5 s at most, and sends the smaller of what was
+    asked and what is open, less what the exit had accepted. After a read that failed it goes by
+    what the exit set out to close.
+  - Every order of the Close accepted: the stop goes with it. All refused: the exit goes on. A
+    part refused, with every answer clear and no order of the stop on its way: the stop goes on
+    with exactly that part, as with its own refused orders. Anything else: "Needs you".
+  - Close all reads once for all legs. When that fails or takes over 5 s nothing is sent, and the
+    stops go on. A late answer is dropped.
+  - A second Close of a leg gets a 409 until the first has its answer, and nothing is sent. Close
+    all leaves such a leg out and names it. Other legs, products and modes are not affected.
+  - The limit: an order of the stop that is still on its way half a second after the press. If it
+    is accepted and the book is late, that one part is closed twice, and the trader is told how
+    much.
+- **Removing the stop** ends its exit before the next order. The trader is told what went out and
+  how much is open without a stop.
 - **3 s between exits.** After an exit has ended, whatever its result, no stop of the same contract
   and product fires for 3 s, the time a position book needs. A stop saved after that, while the book
   is later still, can sell again: nothing tells it from a stop for a new position.
@@ -198,8 +216,8 @@ position is ≥1 in profit.
 | `GET /scalping/api/futures` | Futures contracts (nearest-first) |
 | `GET /scalping/api/search` | Equity/instrument search |
 | `POST /scalping/api/order` | Place MARKET order (validated, tracked w/ mode) |
-| `POST /scalping/api/close_leg` | Freeze-safe single-leg exit; a success only when every order was accepted |
-| `POST /scalping/api/close_all` | Close scalping-scoped positions (current mode); a success only when every order was accepted |
+| `POST /scalping/api/close_leg` | Freeze-safe single-leg exit; a success only when every order was accepted; 409 while another Close of the leg has no answer |
+| `POST /scalping/api/close_all` | Close scalping-scoped positions (current mode); a success only when every order was accepted; `left_out` names legs that another Close is closing |
 | `POST /scalping/api/cancel_all` | Cancel all open orders |
 | `GET/POST/DELETE /scalping/api/sl` | SL/TP/TSL state (mode-scoped; notifies monitor); GET adds `exit_state` and `exit_message` of an unfinished exit |
 | `POST /scalping/api/sl/arm_again` | Let a stop that "needs you" fire again; 409 for any other stop |
@@ -226,7 +244,8 @@ Both migrate idempotently (added `lowest_price`, `target`, `mode` columns).
 - **Stop exits:** `test/test_scalping_stop_exit.py` drives the shipped routes, monitor and
   Zerodha plugin against a fake exchange that fails a test when more was sent than was open.
   `test/test_scalping_stop_changes.py` does the same while the trader moves, removes and saves the
-  stop, and `test/test_scalping_stop_alerts.py` checks when and where the trader is told.
+  stop, `test/test_scalping_stop_close.py` while they close it, and
+  `test/test_scalping_stop_alerts.py` checks when and where the trader is told.
   `test/test_order_outcome.py` checks what each broker plugin's answers are taken for, and
   `test/test_broker_http2_answers.py` what a connection that closes too early is taken for.
 - **Sandbox lifecycle:** `docs/scalping/ORDER_LIFECYCLE_TESTS.md` (20/20) — entry/scale/

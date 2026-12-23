@@ -129,7 +129,6 @@ const SELL_OFF =
 // Close All and Cancel All are always on screen. On a phone, and side by side
 // from 1280 up (where an open rail can leave each one about 150 wide), a label
 // that does not fit wraps rather than clips; two 16-high lines still fit in 36.
-const CLOSE_ALL = 'all'
 const FLATTEN =
   'h-11 min-w-0 flex-1 text-center text-sm max-md:h-auto max-md:min-h-11 max-md:px-2 max-md:leading-4 max-md:whitespace-normal md:w-full md:flex-none xl:h-auto xl:min-h-9 xl:w-auto xl:flex-1 xl:leading-4 xl:whitespace-normal'
 const SL_BUTTON = {
@@ -190,6 +189,9 @@ function apiErrorMessage(e: unknown): string {
   const err = e as { response?: { data?: { message?: string } }; message?: string }
   return err.response?.data?.message || err.message || 'Order failed'
 }
+
+/** What Close all is called among the Closes under way, beside the rows' keys. */
+const CLOSE_ALL = 'all'
 
 /** Whether the server shows a refused Close itself: in Analyze mode, unless it sent nothing (409). */
 function isShownByServer(appMode: string, e: unknown): boolean {
