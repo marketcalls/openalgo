@@ -50,6 +50,15 @@ SYSTEM_READ = (
     "/dev/random",
     "/dev/urandom",
 )
+#: Where dyld maps system code from, besides the shared cache: macOS 13 and later
+#: keep libraries in Cryptexes (Apple's own dyld-support.sb names these).
+SYSTEM_CODE = (
+    "/System",
+    "/usr/lib",
+    "/Library/Apple",
+    "/System/Volumes/Preboot/Cryptexes",
+    "/private/preboot/Cryptexes",
+)
 DNS_SOCKET = "/private/var/run/mDNSResponder"
 SYSCTL_PREFIXES = ("hw.", "machdep.cpu.", "machdep.ptrauth")
 SYSCTLS = (
@@ -131,7 +140,8 @@ def profile(rules: Rules) -> str:
         + ")",
         "(allow signal (target same-sandbox))",
         "(allow file-read-metadata)",
-        f"(allow file-read* {_subpaths((*SYSTEM_READ, *rules.read, *rules.modify, *rules.run))})",
+        f"(allow file-read* {_subpaths((*SYSTEM_READ, *SYSTEM_CODE, *rules.read, *rules.modify, *rules.run))})",
+        f"(allow file-map-executable {_subpaths((*SYSTEM_CODE, *rules.read, *rules.run))})",
         '(allow file-write-data (literal "/dev/null"))',
         f"(allow mach-lookup {' '.join(f'(global-name {_quoted(name)})' for name in MACH_SERVICES)})",
         f"(allow network-outbound (remote unix-socket (path-literal {_quoted(DNS_SOCKET)})))",

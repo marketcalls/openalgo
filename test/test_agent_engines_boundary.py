@@ -1045,5 +1045,8 @@ def test_the_seatbelt_profile_denies_by_default_and_names_no_key_service() -> No
         assert forbidden not in text
     assert '(remote tcp "localhost:41001")' in text
     assert '(local tcp "localhost:41000")' in text
+    (mapped,) = [line for line in text.splitlines() if "file-map-executable" in line]
+    assert '"/System/Volumes/Preboot/Cryptexes"' in mapped
+    assert "/tmp/conversation" not in mapped
     with pytest.raises(ValueError, match="control character"):
         mac_box.profile(mac_box.Rules(read={"/tmp/a\nb"}))
