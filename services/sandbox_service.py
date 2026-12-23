@@ -10,7 +10,7 @@ sandbox trading environment instead of the live broker.
 from typing import Any
 
 from database.auth_db import verify_api_key
-from database.sandbox_types import as_quantity, quantity_asked
+from database.sandbox_types import QUANTITY_DIGITS, as_quantity, quantity_asked
 from database.settings_db import get_analyze_mode
 from sandbox.fund_manager import FundManager, get_user_funds
 from sandbox.holdings_manager import HoldingsManager
@@ -429,8 +429,12 @@ def sandbox_place_smart_order(
         symbol = order_data.get("symbol")
         exchange = order_data.get("exchange")
         product = order_data.get("product") or order_data.get("product_type", "MIS")
-        target_quantity = quantity_asked(order_data.get("position_size", 0), exchange)
-        original_quantity = quantity_asked(order_data.get("quantity", 0), exchange)
+        try:
+            target_quantity = quantity_asked(order_data.get("position_size", 0), exchange)
+            original_quantity = quantity_asked(order_data.get("quantity", 0), exchange)
+        except ValueError:
+            message = f"Quantity and position size are numbers of at most {QUANTITY_DIGITS} digits"
+            return False, {"status": "error", "message": message, "mode": "analyze"}, 400
 
         # The position is read and the order placed under the position's lock:
         # two smart orders deciding from the same read (two exit alerts for

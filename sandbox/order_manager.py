@@ -37,6 +37,7 @@ from database.sandbox_types import (
     as_read_back,
     is_whole_lots,
     quantity_asked,
+    quantity_rule,
     refuse_what_is_not_kept,
 )
 from database.symbol import SymToken
@@ -57,6 +58,7 @@ from utils.constants import CRYPTO_EXCHANGES, VALID_EXCHANGES
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
 
 def api_order_status(status):
     """The order_status the order book and order status endpoints report.
@@ -676,9 +678,7 @@ class OrderManager:
                 rejection_reason=None,
                 # An order that reserves nothing stores NULL. SQLAlchemy would
                 # store the column's default of 0.00 for a Python None.
-                margin_blocked=(
-                    actual_margin_to_block if actual_margin_to_block > 0 else null()
-                ),
+                margin_blocked=(actual_margin_to_block if actual_margin_to_block > 0 else null()),
                 gtt_leg_id=order_data.get("gtt_leg_id"),
                 order_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
             )
@@ -844,11 +844,7 @@ class OrderManager:
                         False,
                         {
                             "status": "error",
-                            "message": (
-                                "Quantity must be a number above zero"
-                                if order.exchange in CRYPTO_EXCHANGES
-                                else "Quantity must be a whole number above zero"
-                            ),
+                            "message": quantity_rule(order.exchange),
                             "mode": "analyze",
                         },
                         400,
@@ -1428,8 +1424,8 @@ class OrderManager:
             quantity = quantity_asked(order_data["quantity"], exchange)
             if quantity <= 0:
                 return False, "Quantity must be positive"
-        except (ValueError, TypeError):
-            return False, "Invalid quantity"
+        except ValueError:
+            return False, quantity_rule(exchange)
 
         # Validate price for LIMIT and SL orders
         if order_data["price_type"].upper() in ["LIMIT", "SL"]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import inspect
 import io
 import json
 import random
@@ -112,9 +113,8 @@ def test_a_multiple_of_the_lot_is_ordered_as_given(
         (COIN, 0.5, "Quantity must be in multiples of lot size 1"),
         (HUNDREDTHS, 0, "Missing required field: quantity"),
         (HUNDREDTHS, -0.01, "Quantity must be positive"),
-        (HUNDREDTHS, "nan", "Invalid quantity"),
-        (HUNDREDTHS, "inf", "Invalid quantity"),
-        (HUNDREDTHS, "some", "Invalid quantity"),
+        (HUNDREDTHS, "nan", "Quantity must be a number above zero with at most 15 digits"),
+        (HUNDREDTHS, "some", "Quantity must be a number above zero with at most 15 digits"),
         (HUNDREDTHS, None, "Missing required field: quantity"),
     ],
 )
@@ -125,6 +125,54 @@ def test_any_other_quantity_is_refused(
     assert (ok, status) == (False, 400)
     assert reason in response["message"]
     assert ledger.funds()["used"] == 0
+
+
+NO_QUANTITY = [
+    "nan",
+    float("nan"),
+    "inf",
+    float("inf"),
+    "-inf",
+    "1e30",
+    1e30,
+    10**15,
+    "1e999999999",
+    "0.1234567890123456",
+]
+
+
+@pytest.mark.parametrize("quantity", NO_QUANTITY)
+@pytest.mark.parametrize(("symbol", "exchange"), [(HUNDREDTHS, "CRYPTO"), (FUTURE, "NFO")])
+def test_what_is_no_quantity_is_refused_in_plain_words_by_every_order(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch, symbol: str, exchange: str, quantity: Any
+) -> None:
+    import restx_api  # noqa: F401  # first, because the services and it import each other
+    from services import place_order_service, place_smart_order_service, sandbox_service
+
+    announced: list[Any] = []
+    for service in (place_order_service, place_smart_order_service):
+        monkeypatch.setattr(service, "get_analyze_mode", lambda: True)
+        monkeypatch.setattr(service.bus, "publish", announced.append)
+    monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: USER)
+    where = {"symbol": symbol, "exchange": exchange}
+    resting = ledger.place("BUY", 2, 90, ltp=100, product="NRML", **where)
+    before = (ledger.order(resting), ledger.funds())
+    order = {**_order(quantity, **where), "apikey": "key", "strategy": "test"}
+    smart = {**order, "position_size": 1}
+    target = {**smart, "quantity": 1, "position_size": quantity}
+
+    refusals = run_in_thread(
+        lambda: [
+            place_order_service.place_order_with_auth(order, "", "", order),
+            place_smart_order_service.place_smart_order_with_auth(smart, "", "", smart),
+            place_smart_order_service.place_smart_order_with_auth(target, "", "", target),
+            _gtt_manager().place_gtt(_gtt(quantity, **where), 100),
+        ]
+    )
+    for ok, response, status in [*refusals, ledger.modify(resting, quantity=quantity)]:
+        assert (ok, status) == (False, 400), response
+        assert "at most 15 digits" in response["message"]
+    assert (ledger.order(resting), ledger.funds()) == before
 
 
 @pytest.mark.parametrize("lots", [3, 35, 57, 1131])
@@ -250,7 +298,7 @@ def test_a_quantity_the_database_would_change_is_refused_rather_than_stored() ->
     kept = Decimal("123456.123456789")
     stored = column.process_bind_param(kept, None)  # type: ignore[arg-type]
     assert column.process_result_value(stored, None) == kept  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="exactly"):
+    with pytest.raises(ValueError, match="Not a quantity"):
         column.process_bind_param(Decimal("1234567890.1234567891"), None)  # type: ignore[arg-type]
 
 
@@ -507,6 +555,30 @@ def test_every_book_and_export_shows_the_fraction_as_a_number(
     assert (seen["costs"]["quantity"], seen["costs"]["turnover"]) == (0.5, 50.0)
     assert [row["Quantity"] for row in seen["positions_csv"]] == ["0.5"]
     assert [row["Quantity"] for row in seen["trades_csv"]] == ["0.5"]
+
+
+@pytest.mark.parametrize("view", ["api_my_pnl_data", "my_pnl"])
+def test_the_pnl_page_gets_the_fraction_as_a_number(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch, view: str
+) -> None:
+    from flask import Flask, jsonify, session
+
+    from blueprints import sandbox
+
+    _trade(ledger, "BUY", 0.5)
+    app = Flask(__name__)
+    app.secret_key = "test"
+    monkeypatch.setattr(sandbox, "render_template", lambda _page, **shown: jsonify(data=shown))
+
+    def read() -> dict[str, Any]:
+        with app.test_request_context():
+            session["user"] = USER
+            shown: dict[str, Any] = inspect.unwrap(getattr(sandbox, view))().get_json()["data"]
+            return shown
+
+    shown = run_in_thread(read)
+    assert [row["quantity"] for row in shown["positions"]] == [0.5]
+    assert [row["quantity"] for row in shown["trades"]] == [0.5]
 
 
 def test_profit_on_a_fraction_is_marked_and_booked_on_the_fraction(ledger: Ledger) -> None:

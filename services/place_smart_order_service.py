@@ -3,7 +3,7 @@ import importlib
 from typing import Any
 
 from database.auth_db import get_auth_token_broker
-from database.sandbox_types import quantity_read
+from database.sandbox_types import quantity_announced
 from database.settings_db import get_analyze_mode
 from events import (
     AnalyzerErrorEvent,
@@ -189,7 +189,7 @@ def place_smart_order_with_auth(
                 symbol=order_data.get("symbol", ""),
                 exchange=order_data.get("exchange", ""),
                 action=order_data.get("action", ""),
-                quantity=quantity_read(order_data.get("quantity", 0), "analyze"),
+                quantity=quantity_announced(order_data.get("quantity", 0)),
                 pricetype=order_data.get("pricetype", ""),
                 product=order_data.get("product", ""),
                 orderid=response_data.get("orderid", ""),

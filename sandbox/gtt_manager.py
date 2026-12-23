@@ -44,6 +44,7 @@ from database.sandbox_types import (
     as_number,
     is_whole_lots,
     quantity_asked,
+    quantity_rule,
     refuse_what_is_not_kept,
 )
 from database.token_db import get_symbol_info
@@ -140,7 +141,10 @@ def _refuse_legs(symbol: str, exchange: str, legs: list[dict]) -> str | None:
     """Why a GTT cannot rest with these legs, or None. Reads each leg's quantity exactly."""
     prices = [Decimal(str(leg[name] or 0)) for leg in legs for name in ("trigger_price", "price")]
     for leg in legs:
-        leg["quantity"] = quantity_asked(leg["quantity"], exchange)
+        try:
+            leg["quantity"] = quantity_asked(leg["quantity"], exchange)
+        except ValueError:
+            return quantity_rule(exchange)
         refusal = refuse_what_is_not_kept(exchange, *prices, quantity=leg["quantity"])
         if refusal:
             return refusal

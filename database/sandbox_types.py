@@ -37,6 +37,9 @@ from utils.constants import CRYPTO_EXCHANGES
 
 _TWO_PLACES = Decimal("0.01")
 
+#: SQLite holds a fraction as a double, which is exact to this many digits.
+QUANTITY_DIGITS = 15
+
 
 def keeps_full_numbers() -> bool:
     """Whether the sandbox database stores a number as given, whatever its column declares."""
@@ -59,26 +62,39 @@ def as_quantity(value: object) -> int | Decimal:
     """A number as an exact quantity: an int when it is whole, else a Decimal.
 
     Raises:
-        ValueError: It is not a finite number.
+        ValueError: It is not a finite number, or has more than QUANTITY_DIGITS digits.
     """
     try:
         # A float is good to 15 digits: 57 lots of 0.01 arrive as 0.5700000000000001.
         number = Decimal(f"{value:.15g}" if isinstance(value, float) else str(value))
     except InvalidOperation as error:
         raise ValueError(f"Not a quantity: {value}") from error
-    if not number.is_finite():
+    # The size comes before int(), which would write out every digit of 1e999999999.
+    if not number.is_finite() or number.adjusted() >= QUANTITY_DIGITS:
         raise ValueError(f"Not a quantity: {value}")
-    return int(number) if number == number.to_integral_value() else number
+    if number == number.to_integral_value():
+        return int(number)
+    if len(number.normalize().as_tuple().digits) > QUANTITY_DIGITS:
+        raise ValueError(f"Not a quantity: {value}")
+    return number
 
 
 def quantity_asked(value: Any, exchange: str) -> int | Decimal:
     """The quantity an order asks for, which only a crypto exchange takes in fractions.
 
     Raises:
-        ValueError: It is not a number.
-        TypeError: It is not a number.
+        ValueError: It is not a quantity; :func:`quantity_rule` says what one is.
     """
-    return as_quantity(value) if exchange in CRYPTO_EXCHANGES else int(value)
+    try:
+        return as_quantity(value if exchange in CRYPTO_EXCHANGES else int(value))
+    except (TypeError, OverflowError) as error:
+        raise ValueError(f"Not a quantity: {value}") from error
+
+
+def quantity_rule(exchange: str) -> str:
+    """What a quantity on this exchange has to be, for the one whose order was refused."""
+    kind = "number" if exchange in CRYPTO_EXCHANGES else "whole number"
+    return f"Quantity must be a {kind} above zero with at most {QUANTITY_DIGITS} digits"
 
 
 def is_whole_lots(quantity: int | Decimal, lot_size: float) -> bool:
@@ -100,6 +116,14 @@ def quantity_read(value: Any, mode: object) -> int | float:
             a live one is cut to a whole number.
     """
     return as_number(as_quantity(value)) if mode == "analyze" else int(value)
+
+
+def quantity_announced(value: object) -> int | float:
+    """The quantity a sandbox order asked for, or 0 when it was refused for asking none."""
+    try:
+        return as_number(as_quantity(value))
+    except ValueError:
+        return 0
 
 
 def refuse_what_is_not_kept(
@@ -174,7 +198,7 @@ class SandboxQuantity(TypeDecorator[Any]):
     """A quantity column: an int when whole, an exact Decimal when not.
 
     The DDL is INTEGER, as it was. SQLite keeps a fraction in such a column as
-    the double it is given, which holds 15 digits exactly.
+    the double it is given, which is exact for every quantity (QUANTITY_DIGITS).
     """
 
     impl = Integer
@@ -191,10 +215,9 @@ class SandboxQuantity(TypeDecorator[Any]):
         quantity = as_quantity(value)
         if isinstance(quantity, int):
             return quantity
-        stored = float(quantity)
-        if not keeps_full_numbers() or Decimal(str(stored)) != quantity:
+        if not keeps_full_numbers():
             raise ValueError(f"The sandbox database cannot hold the quantity {quantity} exactly")
-        return stored
+        return float(quantity)
 
     def process_result_value(self, value: Any, dialect: Dialect) -> int | Decimal | None:
         """The stored number, with its type telling a fraction from a whole quantity."""
