@@ -248,8 +248,8 @@ for (const mode of ['light', 'dark'] as const) {
 interface RowChart {
   /** The narrowest track its points sit on. */
   track: number
-  /** Axis numbers drawn over each other. */
-  overlaps: number
+  /** The least room between two axis numbers, less than nothing when they overlap. */
+  axisGap: number
   /** Whether a part of the chart has to be scrolled to. */
   scrolls: boolean
   /** Each value, marker label, mark or axis number that is not wholly on screen, with the pixels lost. */
@@ -315,9 +315,9 @@ async function rowChartOf(view: Locator): Promise<RowChart> {
         .filter(({ px }) => px > 0)
         .map(({ what, px }) => `${what}: ${px}px`),
       track: Math.min(...rows.map((row) => row.children[1].getBoundingClientRect().width)),
-      overlaps: ticks.filter(
-        (tick, at) => at > 0 && tick.getBoundingClientRect().left < right(ticks[at - 1])
-      ).length,
+      axisGap: Math.min(
+        ...ticks.slice(1).map((tick, at) => tick.getBoundingClientRect().left - right(ticks[at]))
+      ),
     }
   })
 }
@@ -339,7 +339,7 @@ for (const width of [720, 480, 400, 336, 300]) {
         expect.soft(drawn.hidden, `${name} hides nothing`).toEqual([])
         expect.soft(drawn.scrolls, `${name} scrolls`).toBe(false)
         expect.soft(drawn.track, `${name} track`).toBeGreaterThanOrEqual(200)
-        expect.soft(drawn.overlaps, `${name} axis numbers`).toBe(0)
+        expect.soft(drawn.axisGap, `${name} axis numbers`).toBeGreaterThanOrEqual(8)
         expect.soft(drawn.tooltip, `${name} tooltip`).toBeLessThanOrEqual(0)
       }
     })
