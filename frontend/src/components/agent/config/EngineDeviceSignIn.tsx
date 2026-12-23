@@ -174,6 +174,25 @@ interface SignInActionsProps {
   onSignOut: () => void
 }
 
+function SignOutButton({
+  shown,
+  busy,
+  signingOut,
+  onSignOut,
+}: {
+  shown: boolean
+  busy: boolean
+  signingOut: boolean
+  onSignOut: () => void
+}) {
+  if (!shown) return null
+  return (
+    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignOut}>
+      {signingOut ? 'Signing out' : 'Sign out'}
+    </Button>
+  )
+}
+
 function SignInActions({
   engine,
   busy,
@@ -194,11 +213,12 @@ function SignInActions({
           <Button type="button" size="sm" disabled={busy} onClick={() => onStart(false)}>
             {starting ? 'Starting' : pastedCode ? `Sign in with ${account}` : `Sign in to ${title}`}
           </Button>
-          {engine.can_sign_out && engine.account ? (
-            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignOut}>
-              {signingOut ? 'Signing out' : 'Sign out'}
-            </Button>
-          ) : null}
+          <SignOutButton
+            shown={Boolean(engine.can_sign_out && engine.account)}
+            busy={busy}
+            signingOut={signingOut}
+            onSignOut={onSignOut}
+          />
         </div>
       </div>
     )
@@ -216,11 +236,12 @@ function SignInActions({
         >
           {starting ? 'Starting' : 'Sign in again'}
         </Button>
-        {engine.can_sign_out ? (
-          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignOut}>
-            {signingOut ? 'Signing out' : 'Sign out'}
-          </Button>
-        ) : null}
+        <SignOutButton
+          shown={Boolean(engine.can_sign_out)}
+          busy={busy}
+          signingOut={signingOut}
+          onSignOut={onSignOut}
+        />
       </div>
     </div>
   )
