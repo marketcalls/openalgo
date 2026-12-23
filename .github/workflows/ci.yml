@@ -156,6 +156,20 @@ jobs:
             test/test_migrate_sandbox_charges.py \
             test/test_migrate_sandbox_stop_triggers.py \
             test/test_sandbox_charges_api.py \
+            test/sandbox/test_catch_up_session_boundary.py \
+            test/sandbox/test_cnc_sell_validation.py \
+            test/sandbox/test_concurrent_orders.py \
+            test/sandbox/test_fund_manager.py \
+            test/sandbox/test_gtt_manager.py \
+            test/sandbox/test_holdings_sell.py \
+            test/sandbox/test_margin_scenarios.py \
+            test/sandbox/test_position_session_boundary.py \
+            test/test_agent_failed_actions.py \
+            test/test_flow_default_product.py \
+            test/test_flow_lifecycle_guards.py \
+            test/test_flow_mcx_options.py \
+            test/test_sandbox_stop_loss_cancel_modify.py \
+            test/test_unanswered_order_writes.py \
             test/test_sandbox_crypto_prices.py \
             test/test_sandbox_fractional_quantities.py \
             test/test_sandbox_margin_ledger.py \
