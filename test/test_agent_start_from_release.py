@@ -33,6 +33,7 @@ from database.agent_vault import Vault
 from database.engine_factory import create_db_engine
 from services.agent import approval_levels as al
 from services.agent import report_delivery, usage_ledger
+from utils.logging import get_logger
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASED = Path(__file__).parent / "fixtures" / "agent_store" / "release_2_0_4_4.sql"
@@ -288,6 +289,27 @@ def new_process(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[],
     return lambda: monkeypatch.setattr(agent_vault, "_held", agent_vault._Held())
 
 
+class Keychain:
+    """A system key store that may stop answering."""
+
+    where = "keychain"
+    label = "a test keychain"
+
+    def __init__(self) -> None:
+        self.entries: dict[str, str] = {}
+        self.answers = True
+        self.reads = 0
+
+    def get(self, account: str) -> str | None:
+        self.reads += 1
+        if not self.answers:
+            raise OSError("locked")
+        return self.entries.get(account)
+
+    def set(self, account: str, value: str) -> None:
+        self.entries[account] = value
+
+
 def said_by_the_start(caplog: pytest.LogCaptureFixture) -> list[Any]:
     return [r for r in caplog.records if r.name.endswith("agent_start_db") and r.levelno > 20]
 
@@ -369,6 +391,64 @@ def test_chats_stay_shut_until_the_saved_keys_can_be_hidden(
 
     assert turn_refused() is None
     assert agent_vault.mask(KEY) == "[redacted]"
+
+
+def test_a_turn_before_the_start_has_read_the_saved_keys_reads_them_itself(
+    engine: Engine, new_process: Callable[[], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _user: "k")
+    assert agent_db.set_secret("provider:openai", KEY) == (True, None)
+    new_process()
+    assert agent_vault.mask(KEY) == KEY
+
+    assert turn_refused() is None
+
+    assert agent_vault.mask(f"Bearer {KEY}") == "Bearer [redacted]"
+
+
+def test_a_process_that_starts_no_turn_is_told_nothing_about_saved_keys(
+    engine: Engine,
+    new_process: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(agent_db, "db_session", None)
+    new_process()
+
+    get_logger("a_tool_without_the_agent").warning("order %s placed", 7)
+
+    assert [record.getMessage() for record in caplog.records] == ["order 7 placed"]
+
+
+def test_keys_left_closed_by_a_silent_key_store_are_hidden_once_it_answers(
+    engine: Engine,
+    later: list[Callable[[], None]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def new_process() -> None:
+        monkeypatch.setattr(agent_db._VaultHolder, "vault", Vault(tmp_path / "vault", keychain))
+        monkeypatch.setattr(agent_vault, "_held", agent_vault._Held())
+
+    keychain = Keychain()
+    monkeypatch.setattr(agent_vault, "RETRY_AFTER_S", 0.0)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _user: "k")
+    new_process()
+    assert agent_db.set_secret("provider:openai", KEY) == (True, None)
+    new_process()
+    keychain.answers = False
+    agent_db.init_db()
+
+    assert later == []
+    assert [turn_refused(), turn_refused()] == [None, None]
+    assert agent_vault.mask(KEY) == KEY
+
+    keychain.answers = True
+    assert turn_refused() is None
+    assert agent_vault.mask(KEY) == "[redacted]"
+    reads = keychain.reads
+    assert turn_refused() is None
+    assert keychain.reads == reads
 
 
 def test_a_new_install_held_at_its_first_start_gets_its_tables_and_no_word_of_an_older_release(

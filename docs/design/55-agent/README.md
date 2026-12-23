@@ -4867,8 +4867,10 @@ OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
   (`agent_start_db.STEPS`), the tables, the columns, the usage ledger's source
   and the saved keys to hide among them, is tried again in the background after
   `RETRY_SECONDS` until it is done, then at the next start. The log says so once
-  at the start and once at the end. While the saved keys to hide could not be
-  read, no turn starts (`agent_db.saved_keys_hidden`, 503).
+  at the start and once at the end. A turn that comes before the saved keys to
+  hide were read reads them itself, and does not start when it cannot
+  (`agent_db.saved_keys_hidden`, 503). Keys a silent key store left closed stop
+  no turn: each turn tries them again until the store answers.
 - **Back from an older release.** Every write here gives both columns one
   level, or leaves `approval_level` null. A release from before approval levels
   writes `command_level` alone, so where the two differ the trader last chose

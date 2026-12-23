@@ -2795,24 +2795,27 @@ def hold_secrets_for_masking() -> int:
         logger.error("Could not list agent secrets to mask: %s", type(exc).__name__)
         return 0
     values: list[str] = []
+    closed = False
     for name, stored in rows:
         if not stored:
             continue
         try:
             values.append(open_secret(name, stored))
-        except SecretUnreadable:
-            continue
-    agent_vault.hold_for_masking(values)
+        except SecretUnreadable as exc:
+            closed |= exc.reason == "unavailable"
+    agent_vault.hold_for_masking(values, closed=closed)
     return len(values)
 
 
 def saved_keys_hidden() -> bool:
-    """Whether the mask holds the saved keys, read again when the last read failed.
+    """Whether the saved keys were read for the mask, read here when they were not.
 
     SECURITY: a turn that starts while they are unknown could show the model,
-    the chat and the log a key as it is.
+    the chat and the log a key as it is. Keys the key store left closed are read
+    again too, but do not make this False: a store that never answers would
+    then stop every chat.
     """
-    if agent_vault.masking_unread():
+    if agent_vault.masking_unread() or agent_vault.masking_closed():
         hold_secrets_for_masking()
     return not agent_vault.masking_unread()
 

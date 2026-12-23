@@ -901,13 +901,17 @@ def decide(
     pass, such as a store that could not be read or a stream slot still taken,
     keeps the buttons for another press. A pairing switched off answers no call:
     it says where the request waits in OpenAlgo, with a link, and keeps the buttons.
-    So does the pairing of an account other than the one the card was sent to.
+    So does the pairing of an account other than the one the card was sent to, until
+    the call has ended.
     """
     if not channel_approvals.answers(link):
         return off_here(link, token)
     held = channel_approvals.peek(token, str(link["user_id"]))
     presser = channel_approvals.account_key(_account_of(link))
     if held is not None and held.asked not in (None, presser):
+        if inbox.has_ended(held.user_id, held.run_id, held.request_id):
+            channel_approvals.take(token, held.user_id)
+            return ENDED
         said = ASKED_BEFORE_LINKING if link["kind"] == "whatsapp" else ASKED_ANOTHER
         return said.format(url=build_external_url("/agent/inbox"))
     waiting = channel_approvals.take(token, str(link["user_id"]))

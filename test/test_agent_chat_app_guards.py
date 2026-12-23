@@ -816,6 +816,40 @@ class TestAPhoneLinkedAgain:
         assert channel_approvals.is_held(token) is again
         assert ("linked again" in said[0] and "/agent/inbox" in said[0]) is again
 
+    @pytest.mark.parametrize("frame", [app_tests.ENGINE_ORDER, app_tests.PAUSED_ORDER])
+    def test_a_card_answered_in_the_inbox_meanwhile_is_dropped(
+        self, linked: dict[str, Any], bridge: Any, frame: dict[str, Any]
+    ) -> None:
+        item = agent_db.open_inbox_item(
+            USER,
+            None,
+            None,
+            agent_db.NewInboxItem(
+                kind="approval",
+                origin="chat",
+                subject="Asked",
+                text="Buy",
+                run_id=frame["run_id"],
+                request_id=frame.get("request_id"),
+            ),
+        )
+        assert item is not None
+        mine = channel_approvals.account_key(whatsapp_chat.account_of(USER))
+        chat_bridge.offer(frame, chat_bridge.Turn(USER, 7, True, mine), self.phone([]))
+        (token,) = channel_approvals._held
+        linked["paired_at"] = "10:00"
+        assert channels.turn_on(USER, whatsapp_chat.account_of(USER))
+        said: list[str] = []
+
+        whatsapp_chat.on_self_chat(USER, "approve", self.phone(said))
+        assert "/agent/inbox" in said[0] and channel_approvals.is_held(token)
+        assert agent_db.settle_inbox_item(item, "trader", "Approved.")
+        whatsapp_chat.on_self_chat(USER, "approve", self.phone(said))
+
+        assert said[1:] == [chat_bridge.ENDED]
+        assert not channel_approvals.is_held(token)
+        assert whatsapp_chat._take_offer(USER) is None
+
     @pytest.mark.parametrize("again", [False, True])
     def test_a_question_is_answered_only_from_the_phone_it_went_to(
         self, linked: dict[str, Any], again: bool

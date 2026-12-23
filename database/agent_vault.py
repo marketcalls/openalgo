@@ -587,28 +587,31 @@ class Vault:
 
 
 class _Held:
-    """The saved values to hide, as one pattern swapped whole, and whether the last
-    read of them failed."""
+    """The saved values to hide, as one pattern swapped whole; whether this process has
+    not read them, or its last read failed; and whether the key store left some closed."""
 
     pattern: re.Pattern[str] | None = None
-    unread: bool = False
+    unread: bool = True
+    closed: bool = False
 
 
 _held = _Held()
 
 
-def hold_for_masking(values: Iterable[str]) -> None:
+def hold_for_masking(values: Iterable[str], *, closed: bool = False) -> None:
     """Replace the set of saved values that :func:`mask` hides.
 
     Longest first, so a value that contains another is hidden whole.
 
     Args:
         values: Every saved secret this process can open.
+        closed: Whether others stay closed because the key store did not answer.
     """
     wanted = sorted(
         {value for value in values if len(value) >= MIN_MASKED_CHARS}, key=len, reverse=True
     )
     _held.pattern = re.compile("|".join(re.escape(value) for value in wanted)) if wanted else None
+    _held.closed = closed
     _held.unread = False
 
 
@@ -618,8 +621,13 @@ def note_unread() -> None:
 
 
 def masking_unread() -> bool:
-    """Whether the saved values could not be read when last asked for."""
+    """Whether the saved values were never read here, or could not be when last asked for."""
     return _held.unread
+
+
+def masking_closed() -> bool:
+    """Whether some saved values are not hidden because the key store did not answer."""
+    return _held.closed
 
 
 def mask(text: str) -> str:
