@@ -15,10 +15,14 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from agent_engines_harness import real_box_tests_run
 
 from services.agent.engines import linux_box, mac_box, win_box
 
-windows = pytest.mark.skipif(sys.platform != "win32", reason="AppContainers are Windows only")
+windows = pytest.mark.skipif(
+    sys.platform != "win32" or not real_box_tests_run(),
+    reason="AppContainers start on Windows, and there in CI only",
+)
 
 
 def test_a_folder_has_one_container_and_another_folder_another(tmp_path: Path) -> None:

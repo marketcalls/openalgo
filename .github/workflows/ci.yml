@@ -18,6 +18,9 @@ concurrency:
 # unless this is set.
 env:
   OPENUI_TELEMETRY_DISABLED: "1"
+  # The tests that start real boxes, containers or the real Grok Build package
+  # run only where this is 1; on GitHub without it they fail rather than skip.
+  OPENALGO_REAL_BOX_TESTS: "1"
 
 jobs:
   # Backend linting with Ruff
@@ -1152,7 +1155,8 @@ jobs:
           # The image holds no Grok Build SDK package (cursor-sdk is proprietary):
           # this container fetches it into its own home, as Install does, so the
           # real-package tests run here too; the container is removed after.
-          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap --entrypoint bash "$IMAGE" -c '
+          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap -e OPENALGO_REAL_BOX_TESTS \
+            -e GITHUB_ACTIONS --entrypoint bash "$IMAGE" -c '
           set -e
           /app/.venv/bin/python -c "
           from services.agent.engines import standalone
