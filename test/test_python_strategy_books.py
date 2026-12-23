@@ -1,6 +1,7 @@
 """A hosted Python strategy's page shows its own profit, legs and orders, and no other's."""
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from flask import Flask
@@ -55,7 +56,7 @@ def account(monkeypatch):
         book.db_session.query(model).delete()
     book.db_session.commit()
 
-    sent = {"positions": [], "orders": [], "trades": []}
+    sent: dict[str, Any] = {"positions": [], "orders": [], "trades": []}
 
     def answer(what, wrap=lambda rows: rows):
         def get(api_key):

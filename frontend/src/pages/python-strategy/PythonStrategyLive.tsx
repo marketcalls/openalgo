@@ -396,6 +396,16 @@ function OrdersTable({ orders }: { orders: StrategyBook['orders'] }) {
   )
 }
 
+/** Each trade with a key of its own: one order can fill twice at one price and time. */
+function keyedTrades(trades: StrategyBook['trades']) {
+  const fills = new Map<string, number>()
+  return trades.map((trade) => {
+    const fill = (fills.get(trade.orderid) ?? 0) + 1
+    fills.set(trade.orderid, fill)
+    return { trade, key: `${trade.orderid}-${fill}` }
+  })
+}
+
 function TradesTable({ trades }: { trades: StrategyBook['trades'] }) {
   if (trades.length === 0) return <Empty>This strategy has no trades today.</Empty>
   return (
@@ -411,9 +421,8 @@ function TradesTable({ trades }: { trades: StrategyBook['trades'] }) {
         </TableRow>
       </TableHeader>
       <TableBody>
-        {trades.map((trade, index) => (
-          // The index is part of the key because one order can fill twice at one price and time.
-          <TableRow key={`${trade.orderid}-${index}`}>
+        {keyedTrades(trades).map(({ trade, key }) => (
+          <TableRow key={key}>
             <TableCell className="font-mono text-xs">{trade.timestamp}</TableCell>
             <Contract row={trade} />
             <TableCell>

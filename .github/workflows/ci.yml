@@ -351,6 +351,7 @@ jobs:
             test/test_agent_backtest_wiring.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
+            test/test_python_strategy_books.py \
             test/test_order_mode_fails_closed.py \
             -v --timeout=60
       - name: Run the Nubra broker tests in their own process
