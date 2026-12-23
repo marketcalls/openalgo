@@ -308,6 +308,47 @@ def test_a_failed_connect_is_not_repeated_before_the_broker_login(desk, monkeypa
     assert desk.feed.symbols == {LIVE}
 
 
+def test_every_tenth_look_connects_although_the_broker_seems_logged_out(desk, monkeypatch):
+    connects = []
+
+    def before_wait(count):
+        connects.append(desk.connects)
+        desk.is_feed_there = count == 20
+
+    monkeypatch.setattr(broker_keys, "is_logged_out", lambda: True)
+    desk.monitor._wake = NoWait(before_wait)
+    desk.is_feed_there = False
+    desk.save(LIVE, "live")
+    desk.start()
+
+    assert connects == [1] * 10 + [2] * 10
+    assert desk.exits_at(LIVE, 80.0)
+
+
+@pytest.mark.parametrize("asks", ["a save", "a switch"])
+def test_what_the_trader_does_connects_although_the_broker_seems_logged_out(
+    desk, monkeypatch, asks
+):
+    looks = []
+    monkeypatch.setattr(broker_keys, "is_logged_out", lambda: looks.append(1) or True)
+    monkeypatch.setattr(mod, "FEED_WAITS_SEC", (0.05, 60.0))
+    desk.is_feed_there = False
+    desk.save(LIVE, "live")
+    desk.monitor.start()
+    wait_for(lambda: looks)
+    assert desk.connects == 1
+
+    desk.is_feed_there = True
+    if asks == "a save":
+        desk.save(LIVE, "live", level=85.0)
+        desk.monitor.request_sync()
+    else:
+        desk.switch(False)
+    desk.settle()
+
+    assert desk.exits_at(LIVE, 80.0)
+
+
 def test_the_retry_ends_with_the_last_stop(desk):
     desk.is_feed_there = False
     desk.save(LIVE, "live")
@@ -517,7 +558,7 @@ def test_the_page_says_that_the_stops_could_not_be_read(desk, monkeypatch):
         answer = app.test_client().get("/scalping/api/sl")
 
     assert answer.status_code == 500
-    assert answer.get_json()["status"] == "error"
+    assert answer.get_json() == {"status": "error", "message": "Could not read the stop-losses"}
 
 
 # --- one connection for the whole app
