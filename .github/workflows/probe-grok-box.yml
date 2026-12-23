@@ -1,0 +1,52 @@
+name: probe-grok-box
+
+# Probe branch only (probe/grok-box): never merged, deleted after its answers.
+on:
+  push:
+    branches: [probe/grok-box]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      OPENALGO_REAL_BOX_TESTS: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+          python-version: "3.12"
+      - run: uv sync
+      - name: Install the pinned Grok Build SDK package
+        run: uv run --no-sync python -c "from services.agent.engines import standalone; from services.agent.engines.spec import get_spec; print(standalone.install(get_spec('grok_build')))"
+      - name: Every box variant, one table
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest test/probe_grok_box.py -s -q -o addopts= -p no:cacheprovider --timeout 840 -rfEs
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      OPENALGO_REAL_BOX_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+          python-version: "3.12"
+      - run: uv sync
+      - name: The plain Python start under the profile, one rule more at a time
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest test/test_agent_engines_boundary.py -k one_rule_more_at_a_time \
+            -s -q -o addopts= -p no:cacheprovider --timeout 600 -rfEs -W always
