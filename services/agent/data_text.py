@@ -319,8 +319,11 @@ _LISTED: dict[str, tuple[int, tuple[tuple[int, str], ...]]] = {
 }
 #: Where a component of :data:`_LISTED` names its own lists, in the same order.
 _LISTED_NAMES = {"Scatter": (3, 4), "Dumbbell": (4, 5), "PointMap": (9,)}
-#: Dashboard components drawn from row labels, column labels and a list per row.
+#: Dashboard components drawn from three lists with one entry per cell: its row's
+#: label, its column's label and its value.
 _GRIDS = frozenset({"Heatmap", "Cohorts", "StatusTimeline"})
+#: The most cells, blank ones included, a grid is printed whole with.
+_GRID_CELLS = 5_000
 #: Dashboard components drawn from labels and a list of Series.
 _LABELLED_SERIES = frozenset({"TimeSeries", "Bars", "SmallMultiples"})
 #: Dashboard components drawn from a list of label and value parts.
@@ -438,21 +441,18 @@ class _Typed:
         return _zipped([self._scalars(call.args[labels_at]), *columns]), [first, *headers]
 
     def _grid(self, call: openui_lang.Call) -> tuple[list[list[Any]], list[str]]:
-        """A grid as rows; a row shorter than the columns, as a cohort's is, ends in blanks."""
-        labels, headers = self._scalars(call.args[0]), self._scalars(call.args[1])
-        cells = self.literal(call.args[2])
-        if (
-            not isinstance(cells, list)
-            or len(cells) != len(labels)
-            or not all(isinstance(row, list) and len(row) <= len(headers) for row in cells)
-            or not all(_scalar(cell) for row in cells for cell in row)
-        ):
-            raise openui_lang.NotConstant("grid")
-        rows = [
-            [label, *row, *[None] * (len(headers) - len(row))]
-            for label, row in zip(labels, cells, strict=True)
-        ]
-        return rows, ["Label", *(str(header) for header in headers)]
+        """A grid as rows, in order of first appearance; a cell left out is blank.
+
+        One too sparse to print whole is a row for each cell instead.
+        """
+        cells = _zipped([self._scalars(arg) for arg in call.args[:3]])
+        placed = {(_name(row), _name(column)): value for row, column, value in cells}
+        labels = list(dict.fromkeys(row for row, _column in placed))
+        headers = list(dict.fromkeys(column for _row, column in placed))
+        if len(labels) * len(headers) > _GRID_CELLS:
+            return [[*names, value] for names, value in placed.items()], ["Row", "Column", "Value"]
+        rows = [[row, *(placed.get((row, column)) for column in headers)] for row in labels]
+        return rows, ["Label", *headers]
 
     def _scalars(self, node: openui_lang.Node) -> list[Any]:
         values = self.literal(node)
@@ -640,6 +640,10 @@ def _chart_series(first: Mapping[str, Any], category: str, series: Any) -> list[
     if isinstance(series, list) and series:
         return [key for key in series if isinstance(key, str) and key]
     return [key for key, value in first.items() if key != category and is_number(value)]
+
+
+def _name(label: Any) -> str:
+    return "" if label is None else str(label)
 
 
 def _scalar(value: Any) -> bool:

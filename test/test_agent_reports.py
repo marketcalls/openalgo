@@ -802,9 +802,22 @@ class TestViewsInAReport:
                 "**Employees**\n\n| Label | Value |\n|---|---|\n| FY26 | 6,01,546 |",
             ),
             (
-                'Card("Margin", [Heatmap(["TCS", "INFY"], ["Q1", "Q2"], [[24, 25], [21]])])',
+                'Card("Margin", [Heatmap(["TCS", "TCS", "INFY"], ["Q1", "Q2", "Q1"], '
+                "[24, 25, 21])])",
                 "**Margin**\n\n| Label | Q1 | Q2 |\n|---|---|---|\n| TCS | 24 | 25 |\n"
                 "| INFY | 21 | - |",
+            ),
+            (
+                'Card("Retention", [Cohorts(["2024", "2024", "2025"], ["Month 0", "Month 1", '
+                '"Month 0"], [100, 62, 100], [500, 500, 640])])',
+                "**Retention**\n\n| Label | Month 0 | Month 1 |\n|---|---|---|\n"
+                "| 2024 | 100 | 62 |\n| 2025 | 100 | - |",
+            ),
+            (
+                'Card("Feeds", [StatusTimeline(["NSE", "BSE", "NSE"], ["Mon", "Mon", "Tue"], '
+                '["good", "bad", "good"])])',
+                "**Feeds**\n\n| Label | Mon | Tue |\n|---|---|---|\n| NSE | good | good |\n"
+                "| BSE | bad | - |",
             ),
             (
                 'Card("Banks", [Scatter(["SBI"], [17], [1.4], "ROE", "Price-to-book")])',
@@ -829,6 +842,7 @@ class TestViewsInAReport:
         ],
         ids=[
             *("leaderboard", "table", "time-series", "key-values", "goal", "stat", "heatmap"),
+            *("cohorts", "status-timeline"),
             *("scatter", "geo-map", "point-map", "dumbbell", "flow"),
         ],
     )
@@ -859,7 +873,9 @@ class TestViewsInAReport:
             'lead = Section("", [Row([c])])\nc = Card("P&L", [Leaderboard('
             "q.positions.symbol, q.positions.pnl)])",
             'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
-            'c = Card("Odd", [Heatmap(["A"], ["Q1"], [[1, 2]])])',
+            'c = Card("Odd", [Heatmap(["A"], ["Q1"], [1, 2])])',
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            'c = Card("Odd", [Heatmap(["A"], ["Q1"], [[1]])])',
             'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
             'c = Card("Odd", [Dumbbell(["A", "B"], [1, 2], [3])])',
             'root = Dashboard([lead])\nlead = Section("", [Row([c])])\nc = Card("x", rows)\n'
@@ -869,7 +885,15 @@ class TestViewsInAReport:
             'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
             'c = Card("x", [Table(rows)])\nrows = more\nmore = rows',
         ],
-        ids=["query", "ragged-grid", "ragged-lists", "cycle", "ragged-table", "column-cycle"],
+        ids=[
+            "query",
+            "ragged-grid",
+            "grid-of-lists",
+            "ragged-lists",
+            "cycle",
+            "ragged-table",
+            "column-cycle",
+        ],
     )
     def test_a_dashboard_figure_it_cannot_read_is_skipped_safely(self, markup: str) -> None:
         assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
@@ -884,6 +908,18 @@ class TestViewsInAReport:
         (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
 
         assert "**Good**" in sent_text and "Odd" not in sent_text
+
+    def test_a_grid_too_sparse_to_print_whole_is_a_row_for_each_cell(self) -> None:
+        names = ", ".join(f'"N{at}"' for at in range(100))
+        values = ", ".join(str(at) for at in range(100))
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            f'c = Card("Links", [Heatmap([{names}], [{names}], [{values}])])'
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert "| Row | Column | Value |" in sent_text and "| N7 | N7 | 7 |" in sent_text
 
     @pytest.mark.parametrize("channel", ["telegram", "whatsapp", "slack", "discord"])
     def test_a_report_cut_short_for_a_channel_still_says_its_figures_were_typed(
