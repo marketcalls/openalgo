@@ -583,54 +583,15 @@ class TestInstall:
             standalone.install(spec, client=serving(archive))
         assert standalone.verified_program(spec) is None
 
-    def test_the_image_build_installs_it_outside_the_home_volume(self, monkeypatch, tmp_path):
-        image = tmp_path / "opt" / "programs"
-        monkeypatch.setattr(standalone, "IMAGE_PROGRAMS_ROOT", image)
-        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
-        monkeypatch.setenv("HOME", str(tmp_path / "home"))
-        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
-        archive = wheel()
-        spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive))
 
-        node = standalone.install(spec, client=serving(archive), root=image)
+def test_the_image_holds_no_proprietary_package():
+    """cursor-sdk's licence does not let OpenAlgo publish it: the image installs
+    no engine package, and Install puts it in the home volume."""
+    dockerfile = (Path(__file__).parents[1] / "Dockerfile").read_text(encoding="utf-8")
 
-        assert node == image / KIND / "1.6.1" / Path(*node_member().split("/"))
-        monkeypatch.setattr(standalone, "image_root_trusted", lambda: True)
-        assert standalone.verified_program(spec) == node
-
-    @pytest.mark.parametrize(
-        ("windows", "docker"),
-        [(True, True), (False, False), (False, True)],
-        ids=["windows", "outside_docker", "not_root_owned"],
-    )
-    def test_a_planted_image_folder_is_never_used(self, monkeypatch, tmp_path, windows, docker):
-        if not windows and docker and procs.IS_WINDOWS:
-            pytest.skip("POSIX owners and modes")
-        image = tmp_path / "opt" / "programs"
-        monkeypatch.setattr(standalone, "IMAGE_PROGRAMS_ROOT", image)
-        monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "scratch")
-        monkeypatch.setenv("HOME", str(tmp_path / "home"))
-        monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
-        archive = wheel()
-        spec = dataclasses.replace(grok_build.SPEC, release=pinned(archive))
-        standalone.install(spec, client=serving(archive), root=image)
-        monkeypatch.setattr(procs, "IS_WINDOWS", windows)
-        monkeypatch.setattr(standalone, "in_docker", lambda: docker)
-        if windows or not docker:
-            monkeypatch.setattr(standalone, "root_owned_chain", lambda _folder: True)
-        else:
-            assert standalone.root_owned_chain(image) is False
-
-        assert standalone.image_root_trusted() is False
-        assert standalone.verified_program(spec) is None
-
-
-@pytest.mark.skipif(not in_docker(), reason="the image installs it when it is built")
-def test_the_image_holds_the_pinned_package():
-    node = standalone.verified_program(get_spec(KIND))
-    assert node is not None
-    assert standalone.IMAGE_PROGRAMS_ROOT in node.parents
-    assert grok_build.sdk_version(grok_build.sdk_folder(node)) == grok_build.VERSION
+    assert "engines.standalone" not in dockerfile
+    assert "cursor" not in dockerfile.lower()
+    assert "grok_build" not in dockerfile
 
 
 class TestDiscovery:
@@ -1603,7 +1564,7 @@ def _real_sdk_folder() -> Path | None:
     found = [Path(named)] if named else []
     if sys.platform == "win32" and os.environ.get("LOCALAPPDATA"):
         found.append(Path(os.environ["LOCALAPPDATA"], "OpenAlgo", tail))
-    found += [Path.home() / ".local" / "state" / "openalgo" / tail, Path("/opt/openalgo") / tail]
+    found.append(Path.home() / ".local" / "state" / "openalgo" / tail)
     return next((each for each in found if (each / "cursor_sdk" / "asyncio.py").is_file()), None)
 
 

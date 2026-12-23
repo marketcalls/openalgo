@@ -63,12 +63,6 @@ COPY --from=python-builder --chown=appuser:appuser /app/.venv /app/.venv
 COPY --chown=appuser:appuser . .
 # 3 - copy built frontend from frontend-builder
 COPY --from=frontend-builder --chown=appuser:appuser /app/frontend/dist /app/frontend/dist
-# Grok Build SDK's cursor-sdk package is proprietary, so it is never in this
-# repository: its pinned wheel is downloaded, checked against its sha256 and
-# unpacked here, outside the home volume, so each image brings its own copy.
-# It runs as root before step 4, whose chown hands appuser the log file that
-# OpenAlgo's logging opens on import.
-RUN PYTHONDONTWRITEBYTECODE=1 /app/.venv/bin/python -m services.agent.engines.standalone image grok_build
 # 4 – create required directories with proper ownership and permissions
 #     Also create empty .env file with write permissions for Railway deployment
 #

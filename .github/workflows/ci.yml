@@ -1149,7 +1149,19 @@ jobs:
           assert in_docker(), "OpenAlgo does not see itself inside Docker"
           print("in_docker() is true")
           '
-          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap --entrypoint /app/.venv/bin/python "$IMAGE" -m pytest \
+          # The image holds no Grok Build SDK package (cursor-sdk is proprietary):
+          # this container fetches it into its own home, as Install does, so the
+          # real-package tests run here too; the container is removed after.
+          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap --entrypoint bash "$IMAGE" -c '
+          set -e
+          /app/.venv/bin/python -c "
+          from services.agent.engines import standalone
+          from services.agent.engines.spec import get_spec
+          spec = get_spec(\"grok_build\")
+          assert standalone.verified_program(spec) is None, \"the image holds the Grok Build SDK package\"
+          print(\"installed\", standalone.install(spec))
+          "
+          exec /app/.venv/bin/python -m pytest \
             test/test_agent_engines_confinement.py \
             test/test_agent_engines_egress.py \
             test/test_agent_engines_procs.py \
@@ -1166,6 +1178,7 @@ jobs:
             test/test_agent_engines_announced.py \
             test/test_agent_engines_answer_parts.py \
             -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
+          '
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
       # OpenAlgo's command box is bubblewrap, which the image does not ship.

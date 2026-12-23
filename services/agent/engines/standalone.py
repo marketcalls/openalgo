@@ -15,13 +15,8 @@ A release that is a package (``ReleaseAsset.unpack``, a Python wheel) is put in
 place whole, inside its version's folder, and is never put on the search path:
 its spec finds it itself. Every file of it is checked against the wheel's
 pinned RECORD whenever it is looked for, not its program alone. The Docker
-image installs such a package when it is built, under
-:data:`IMAGE_PROGRAMS_ROOT`, outside the home volume, so a new image brings its
-own pinned copy (``python -m services.agent.engines.standalone image <kind>``).
-
-Security invariant: that folder is used only inside Docker, off Windows, while
-it and every folder above it are root's and writable by no one else; anywhere
-else anyone could make it first.
+image holds none of them: inside Docker too, Install puts them in the home
+volume.
 """
 
 from __future__ import annotations
@@ -59,7 +54,6 @@ from services.agent.engines.spec import (
     get_spec,
 )
 from utils import real_threading
-from utils.install_kind import in_docker
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -73,8 +67,6 @@ CODESIGN_TIMEOUT_S = 120.0
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 #: The most an unpacked package may hold, against an archive that would fill the disk.
 MAX_UNPACKED_BYTES = 1 << 30
-#: Where the Docker image keeps the packages it installs when it is built.
-IMAGE_PROGRAMS_ROOT = Path("/opt/openalgo/engines/programs")
 
 
 class InstallRefused(Exception):
@@ -124,35 +116,9 @@ def program_path(spec: EngineSpec, version: str, source: Mapping[str, str] | Non
     return folder / program_name(spec, release_platform())
 
 
-def image_root_trusted() -> bool:
-    """Whether :data:`IMAGE_PROGRAMS_ROOT` is the image's own: inside Docker, off
-    Windows, and it and each folder above it a real folder of root's that no
-    group or other user may write."""
-    if procs.IS_WINDOWS or not in_docker():
-        return False
-    return root_owned_chain(IMAGE_PROGRAMS_ROOT)
-
-
-def root_owned_chain(folder: Path) -> bool:
-    """Whether ``folder`` and each folder above it is a real folder of root's that
-    no group or other user may write."""
-    for each in (folder, *folder.parents):
-        try:
-            info = os.lstat(each)
-        except OSError:
-            return False
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
-            return False
-    return True
-
-
 def _roots(spec: EngineSpec, source: Mapping[str, str] | None) -> list[Path]:
-    """Where ``spec``'s own copies may be: the image's first for an unpacked package."""
-    asset = offered(spec)
-    roots = [programs_root(source)]
-    if asset is not None and asset.unpack and image_root_trusted():
-        roots.insert(0, IMAGE_PROGRAMS_ROOT)
-    return roots
+    """Where ``spec``'s own copies may be."""
+    return [programs_root(source)]
 
 
 def offered(spec: EngineSpec) -> ReleaseAsset | None:
@@ -795,35 +761,3 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
 
     real_threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
     return True
-
-
-def install_into_image(kind: str) -> Path:
-    """Install ``kind``'s pinned package under :data:`IMAGE_PROGRAMS_ROOT`, as the
-    Docker image does when it is built.
-
-    Raises:
-        InstallRefused: when there is none for this system or it did not install.
-    """
-    spec = get_spec(kind)
-    asset = offered(spec)
-    if asset is None or not asset.unpack:
-        raise InstallRefused(f"OpenAlgo has no {spec.title} package for this system.")
-    return install(spec, root=IMAGE_PROGRAMS_ROOT)
-
-
-def main(argv: list[str]) -> int:
-    """``image <kind>``: install ``kind``'s package into the image being built."""
-    if len(argv) != 2 or argv[0] != "image":
-        logger.error("Usage: python -m services.agent.engines.standalone image <kind>")
-        return 2
-    try:
-        path = install_into_image(argv[1])
-    except InstallRefused as exc:
-        logger.error(exc.sentence)
-        return 1
-    logger.info(f"Installed {argv[1]} for the image at {path.parent}")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))

@@ -18,8 +18,9 @@ models; using one changes nothing in the other.
    "Grok Build SDK needs a paid Grok Build plan" when the account cannot run
    it; see [grok.com/pricing](https://grok.com/pricing).
 2. **Windows (x64), macOS (Apple silicon or Intel) or Linux (x64 or arm64,
-   glibc).** OpenAlgo's Docker image is Linux and has it already. Alpine and
-   Windows on Arm are not offered.
+   glibc).** OpenAlgo's Docker image is Linux (glibc), so it can run there too.
+   Alpine and Windows on Arm are not offered: the Engines page says Grok Build
+   SDK is not available on this system.
 3. **Internet access from the machine running OpenAlgo** to
    `files.pythonhosted.org` and, on Windows, `www.python.org` (the install),
    `cursor.com` and `api.cursor.com` (the sign-in, the account and every turn).
@@ -40,8 +41,10 @@ engine's turns run on that Python, inside the boundary described under
 
 - Windows: `%LOCALAPPDATA%\OpenAlgo\engines\programs\grok_build\1.6.1`
 - macOS and Linux: `~/.local/state/openalgo/engines/programs/grok_build/1.6.1`
-- Docker: the image has it at `/opt/openalgo/engines/programs/grok_build/1.6.1`,
-  put there when the image was built.
+- Docker: `~/.local/state/openalgo/engines/programs/grok_build/1.6.1` in the
+  home volume, so it stays when you pull a new image. The published image does
+  not contain the package, because cursor-sdk is Cursor's proprietary
+  software: Install downloads it there as on any other system.
 
 Before every sign-in and every turn OpenAlgo checks each file of the package
 against the list the package was published with, and the list against the one
@@ -216,10 +219,8 @@ Cursor removes that version from PyPI:
 
 - a new install fails, saying the download failed (usually with HTTP 404);
   nothing is half installed, and nothing else in OpenAlgo changes;
-- an install that is already on your machine keeps working, as does a
-  Docker image already built, which has the package already;
-- a new `docker build` of this release fails at the step that installs the
-  package, because the image downloads it from PyPI as it is built;
+- an install that is already on your machine keeps working, in Docker too,
+  where it is in the home volume;
 - a later OpenAlgo release that pins a new version installs that one instead.
 
 OpenAlgo never falls back to another version or another source.
