@@ -58,6 +58,7 @@ from functools import partial
 from services.scalping_exit import (
     Auth,
     ExitAnswer,
+    Leg,
     StopExit,
     read_open_quantity,
     send_exit,
@@ -168,18 +169,20 @@ class _ExitRun:
 
     Attributes:
         key: The stop's in-memory key.
-        leg: Symbol, exchange, product and trading mode.
+        leg: The position it protects.
+        mode: The trading mode, ``live`` or ``analyze``.
         revision: The stop's revision when this attempt started. A newer one
             means the trader changed the stop, and this attempt is void.
     """
 
     key: str
-    leg: tuple[str, str, str, str]
+    leg: Leg
+    mode: str
     revision: int
 
     @property
     def exit_key(self) -> tuple[str, str]:
-        return self.key, self.leg[3]
+        return self.key, self.mode
 
 
 class ScalpingRiskMonitor:
@@ -632,7 +635,7 @@ class ScalpingRiskMonitor:
         Returns:
             A look at the position to take once the orders had time to fill, or None.
         """
-        symbol, exchange, product, _mode = run.leg
+        symbol, exchange, product = run.leg
         action = "SELL" if net_qty > 0 else "BUY"
         with self._lock:
             before = self._exits.get(run.exit_key) or StopExit(action)
@@ -651,7 +654,7 @@ class ScalpingRiskMonitor:
             started = before.start(sizes)
             return self._keep(run, started)
 
-        answer = send_exit(symbol, exchange, product, action, quantity, auth, starting)
+        answer = send_exit(run.leg, action, quantity, auth, starting)
         if answer.queued:
             self._finish(run, "The exit waits for your approval.")
             logger.info("Scalping auto-exit for %s waits for approval", symbol)
@@ -696,7 +699,7 @@ class ScalpingRiskMonitor:
         if not net_qty or has_new_stop or (net_qty > 0) != (done.action == "SELL"):
             return
         self._notify(
-            run.leg[0],
+            run.leg.symbol,
             "error",
             f"The stop sent orders for the {done.covered} it covered, and {abs(net_qty)} still "
             "shows as open. If you added to the position after the stop fired, that part has "
@@ -710,7 +713,9 @@ class ScalpingRiskMonitor:
             auth = self._resolve_auth()
             return self._live_net_qty(run, auth) if auth else None
         except Exception:
-            logger.exception("The position of %s could not be checked after its exit", run.leg[0])
+            logger.exception(
+                "The position of %s could not be checked after its exit", run.leg.symbol
+            )
             return None
         finally:
             self._remove_sessions()
@@ -719,7 +724,7 @@ class ScalpingRiskMonitor:
         """End an exit whose position the trader has turned to the other side."""
         if self._finish(run, None):
             self._notify(
-                run.leg[0],
+                run.leg.symbol,
                 "error",
                 "The position is now on the other side, so the stop sent nothing more and was "
                 "removed. What is open now has no stop. Check the order book for orders that "
@@ -728,9 +733,10 @@ class ScalpingRiskMonitor:
 
     # ---------------------------------------------------------- unfinished exits
     def _new_run(self, key: str, state: dict) -> _ExitRun:
-        leg = (state["symbol"], state["exchange"], state["product"], state.get("mode") or "")
+        leg = Leg(state["symbol"], state["exchange"], state["product"])
+        mode = state.get("mode") or ""
         with self._lock:
-            return _ExitRun(key, leg, self._revisions.get((key, leg[3]), 0))
+            return _ExitRun(key, leg, mode, self._revisions.get((key, mode), 0))
 
     def _is_void(self, run: _ExitRun) -> bool:
         """Whether the trader changed the stop since ``run`` started. Takes the lock held."""
@@ -752,7 +758,7 @@ class ScalpingRiskMonitor:
                 self._exits[run.exit_key] = unfinished
             if can_save:
                 try:
-                    save_stop_exit(*run.leg, unfinished.to_json())
+                    save_stop_exit(*run.leg, run.mode, unfinished.to_json())
                 finally:
                     self._remove_session("database.scalping_db")
             return True
@@ -785,12 +791,11 @@ class ScalpingRiskMonitor:
         Returns:
             Whether the stop was removed.
         """
-        symbol, exchange, product, mode = run.leg
         with self._lock:
             unfinished = self._exits.get(run.exit_key)
-        removed = self._clear_state(run.key, symbol, exchange, product, mode or None, run=run)
+        removed = self._clear_state(run.key, *run.leg, run.mode or None, run=run)
         if removed and outcome and unfinished is not None and unfinished.told:
-            self._notify(symbol, "success", outcome)
+            self._notify(run.leg.symbol, "success", outcome)
         return removed
 
     def _tell(self, run: _ExitRun) -> None:
@@ -804,7 +809,7 @@ class ScalpingRiskMonitor:
             if news == unfinished.told or (news == "retrying" and failing_for < TELL_AFTER_SEC):
                 return
             self._exits[run.exit_key] = replace(unfinished, told=news)
-        self._notify(run.leg[0], "error", f"The stop has not closed it. {unfinished.message}")
+        self._notify(run.leg.symbol, "error", f"The stop has not closed it. {unfinished.message}")
 
     def _load_exits(self, mode: str | None) -> None:
         """Read the exits an earlier run of OpenAlgo did not finish, once per trading mode.
@@ -830,7 +835,7 @@ class ScalpingRiskMonitor:
                 loaded.append((run, self._exits[run.exit_key]))
             self._modes_with_exits_loaded.add(mode)
         for run, unfinished in loaded:
-            logger.warning("Unfinished stop exit for %s: %s", run.leg[0], unfinished.message)
+            logger.warning("Unfinished stop exit for %s: %s", run.leg.symbol, unfinished.message)
             self._tell(run)
 
     def unfinished_exits(self, mode: str) -> dict[tuple[str, str, str], StopExit]:
@@ -868,9 +873,7 @@ class ScalpingRiskMonitor:
 
     def close_by_hand(
         self,
-        symbol: str,
-        exchange: str,
-        product: str,
+        leg: Leg,
         mode: str,
         send: Callable[[], ExitAnswer],
     ) -> ExitAnswer:
@@ -880,10 +883,8 @@ class ScalpingRiskMonitor:
         accepted the stop goes with it. When something may be at the broker
         the stop sends nothing more, because that could close it twice.
         """
-        key = _slkey(symbol, exchange, product)
-        run = self._new_run(
-            key, {"symbol": symbol, "exchange": exchange, "product": product, "mode": mode}
-        )
+        key = _slkey(*leg)
+        run = self._new_run(key, {**leg._asdict(), "mode": mode})
         with self._lock:
             unfinished = self._exits.get(run.exit_key)
             takes_over = unfinished is not None and key not in self._exit_inflight
@@ -896,9 +897,9 @@ class ScalpingRiskMonitor:
             if answer.complete:
                 self._finish(run, "Every order to close the position has gone out.")
             elif not answer.all_refused:
-                _ok, body, _code = answer.for_trader(symbol)
+                _ok, body, _code = answer.for_trader(leg.symbol)
                 self._keep(run, replace(unfinished, refused=(), close_message=body["message"]))
-                self._emit_update(key, None, symbol=symbol, exchange=exchange, product=product)
+                self._emit_update(key, None, **leg._asdict())
             return answer
         finally:
             if takes_over:
@@ -1012,8 +1013,7 @@ class ScalpingRiskMonitor:
     # ------------------------------------------------------------------ helpers
     def _live_net_qty(self, run: _ExitRun, auth: Auth) -> int | None:
         """The leg's signed open quantity, or None when it could not be read. None is not flat."""
-        symbol, exchange, product, _mode = run.leg
-        return read_open_quantity(symbol, exchange, product, auth)
+        return read_open_quantity(run.leg, auth)
 
     def _mode(self) -> str | None:
         """Current trading mode ('analyze'/'live') for segregating SLs.

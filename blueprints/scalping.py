@@ -838,15 +838,12 @@ def _close_by_hand(
     symbol: str, exchange: str, product: str, action: str, quantity: int, auth: tuple
 ) -> tuple[bool, dict, int]:
     """Close a leg for the trader. Success means the broker accepted every order."""
-    from services.scalping_exit import send_exit
+    from services.scalping_exit import Leg, send_exit
     from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
+    leg = Leg(symbol, exchange, product)
     answer = get_scalping_risk_monitor().close_by_hand(
-        symbol,
-        exchange,
-        product,
-        _current_mode(),
-        lambda: send_exit(symbol, exchange, product, action, quantity, auth),
+        leg, _current_mode(), lambda: send_exit(leg, action, quantity, auth)
     )
     return answer.for_trader(symbol)
 

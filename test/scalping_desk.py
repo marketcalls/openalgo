@@ -218,7 +218,7 @@ class Exchange:
         self.position_lag = 0.0
         self.position_answer: Callable[[], tuple] | None = None
         self.reads = 0
-        self.placed: list[dict] = []
+        self.placed: list[dict[str, Any]] = []
         self.asked: list[tuple[int, float]] = []
         self._orders_under_way: dict[object, dict] = {}
 
@@ -246,7 +246,7 @@ class Exchange:
         self.asked.append((quantity, self.clock.now))
         outcome = self.script.pop(0) if self.script else "fill"
         if outcome not in self.ABSENT:
-            order = {"quantity": quantity, "fills": [], "cancelled": False}
+            order: dict[str, Any] = {"quantity": quantity, "fills": [], "cancelled": False}
             if outcome in self.FILLS:
                 order["fills"].append((quantity, self.clock.now))
             self.placed.append(order)

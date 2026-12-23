@@ -17,7 +17,10 @@ from scalping_desk import FREEZE, LEG, use_database
 from sqlalchemy import create_engine
 
 import blueprints.scalping as scalping
+from broker.flattrade.api import order_api as flattrade
+from broker.flattrade.mapping import order_data as flattrade_mapping
 from database import scalping_db
+from services import positionbook_service
 
 pytest_plugins = ["scalping_desk"]
 
@@ -539,6 +542,28 @@ def test_a_position_that_cannot_be_read_is_not_flat(desk, answer) -> None:
     desk.breach(5)
     assert exchange.left() == 0
     assert not desk.stop_is_on()
+
+
+REAL_POSITIONBOOK = positionbook_service.get_positionbook
+
+
+@pytest.mark.parametrize(
+    ("answer", "is_flat"),
+    [
+        ({"stat": "Not_Ok", "emsg": "no data"}, True),
+        ({"stat": "Not_Ok", "emsg": "Session Expired :  Invalid Session Key"}, False),
+        ({"stat": "Not_Ok", "emsg": "Server Timeout :  "}, False),
+    ],
+)
+def test_flattrades_failed_read_is_not_flat(make_desk, monkeypatch, answer, is_flat) -> None:
+    desk = make_desk("flattrade")
+    exchange = desk.open(75, [])
+    monkeypatch.setattr(positionbook_service, "get_positionbook", REAL_POSITIONBOOK)
+    monkeypatch.setattr(flattrade, "get_positions", lambda _auth: answer)
+    monkeypatch.setattr(flattrade_mapping, "get_symbol", lambda *_args: LEG["symbol"])
+    desk.breach(5)
+    assert exchange.asked == []
+    assert desk.stop_is_on() is not is_flat
 
 
 def test_a_position_that_stays_unreadable_is_told_once(desk) -> None:

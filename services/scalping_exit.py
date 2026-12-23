@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 from utils.httpx_client import watch_for_answers
 from utils.logging import get_logger
@@ -26,6 +27,15 @@ logger = get_logger(__name__)
 
 #: (api_key, auth_token, broker), as the services take them.
 Auth = tuple[str, str | None, str | None]
+
+
+class Leg(NamedTuple):
+    """One position of the account."""
+
+    symbol: str
+    exchange: str
+    product: str
+
 
 CLOSE_THE_REST = "Check the order book, and close what is left yourself."
 
@@ -269,9 +279,7 @@ def describe(orders: Sequence[OrderOutcome]) -> str:
 
 
 def send_exit(
-    symbol: str,
-    exchange: str,
-    product: str,
+    leg: Leg,
     action: str,
     quantity: int,
     auth: Auth,
@@ -280,7 +288,7 @@ def send_exit(
     """Send the orders that close ``quantity``, and find out what became of each.
 
     Args:
-        symbol, exchange, product: The leg.
+        leg: What to close.
         action: BUY or SELL, the side that closes it.
         quantity: How much to close.
         auth: How to reach the services.
@@ -299,10 +307,10 @@ def send_exit(
     with watch_order_outcomes() as sent:
         try:
             _ok, response, status_code = _reducing_exit(
-                symbol, exchange, product, action, quantity, auth_token, broker, api_key, starting
+                *leg, action, quantity, auth_token, broker, api_key, starting
             )
         except Exception:
-            logger.exception("Closing %s failed", symbol)
+            logger.exception("Closing %s failed", leg.symbol)
             response = {"status": "error", "message": "The order could not be sent."}
             status_code = 500
     if response.get("pending_order_id"):
@@ -367,15 +375,15 @@ def _broker_of(api_key: str) -> str:
     return broker or ""
 
 
-def read_open_quantity(symbol: str, exchange: str, product: str, auth: Auth) -> int | None:
+def read_open_quantity(leg: Leg, auth: Auth) -> int | None:
     """The leg's signed open quantity, or None when it could not be read.
 
     None is not flat.
     """
     rows, problem = read_positions(auth)
-    leg = (symbol, exchange.upper(), product.upper())
+    wanted = (leg.symbol, leg.exchange.upper(), leg.product.upper())
     for row in rows:
-        if leg == (
+        if wanted == (
             row.get("symbol"),
             str(row.get("exchange") or "").upper(),
             str(row.get("product") or "").upper(),

@@ -184,7 +184,9 @@ def test_no_order_plugin_opens_its_own_client():
     for name in BROKERS:
         for path in (REPO / "broker" / name / "api").glob("order_api.py"):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                called = ast.unparse(node.func) if isinstance(node, ast.Call) else ""
+                if not isinstance(node, ast.Call):
+                    continue
+                called = ast.unparse(node.func)
                 if called.startswith("requests.") or called in (
                     "httpx.Client",
                     "httpx.post",
