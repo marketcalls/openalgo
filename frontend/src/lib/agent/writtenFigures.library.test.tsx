@@ -123,23 +123,33 @@ function startingState(markup: string): Record<string, unknown> {
 const libraryOf = (markup: string) =>
   isDashboardProgram(markup) ? dashboardViewLibrary : agentViewLibrary
 
-/** The library with a root that keeps the parts the Renderer evaluated instead of drawing them. */
-function recorder(library: Library, keep: (props: unknown) => void): Library {
+/** The parts of the program drawn last, as the Renderer evaluated them. */
+let evaluated: unknown
+
+/**
+ * The library with a root that keeps its parts instead of drawing them. Every
+ * Renderer asks for the schema, which is worked out once here.
+ */
+function recorder(library: Library): Library {
   const root = String(library.root)
   const component = ({ props }: { props: unknown }) => {
-    keep(props)
+    evaluated = props
     return null
   }
   const components = { ...library.components, [root]: { ...library.components[root], component } }
-  return { ...library, components } as Library
+  const schema = library.toJSONSchema()
+  return { ...library, components, toJSONSchema: () => schema } as Library
 }
+
+const recorders = new Map(
+  [agentViewLibrary, dashboardViewLibrary].map((library) => [library, recorder(library)])
+)
 
 /** What the Renderer draws of a program with these answers. */
 async function drawnValues(markup: string, read: Answers): Promise<(number | string)[]> {
-  let props: unknown
-  const library = recorder(libraryOf(markup), (evaluated) => {
-    props = evaluated
-  })
+  const library = recorders.get(libraryOf(markup))
+  if (!library) throw new Error('no library')
+  evaluated = undefined
   const tools = Object.fromEntries(
     Object.entries(read).map(([name, answer]) => [name, async () => answer])
   )
@@ -154,7 +164,7 @@ async function drawnValues(markup: string, read: Answers): Promise<(number | str
   )
   await act(async () => {})
   view.unmount()
-  return [...drawnIn(props, startingState(markup))]
+  return [...drawnIn(evaluated, startingState(markup))]
 }
 
 const TIMES = [answers(0), answers(1)]
@@ -376,7 +386,13 @@ class Program {
 }
 
 const ROOTS = ['Col', 'Dashboard'] as const
-const SEEDS = Array.from({ length: 400 }, (_, seed) => seed)
+const BATCH = 50
+/** The seeds below `count` for each root, one test for each batch of them. */
+const batches = (count: number) =>
+  ROOTS.flatMap((root) =>
+    Array.from({ length: count / BATCH }, (_, at) => ({ root, first: at * BATCH }))
+  )
+const seedsFrom = (first: number) => Array.from({ length: BATCH }, (_, at) => first + at)
 /** From programs that type one number among many reads to programs that type half of them. */
 const SHARES = [0.08, 0.25, 0.5]
 
@@ -402,10 +418,15 @@ describe("the guide's own views", () => {
 })
 
 describe('what the Renderer draws', () => {
-  it.each(ROOTS)('is labelled wherever a random %s draws a typed number', async (root) => {
+  it.each(
+    batches(400)
+  )('is labelled wherever a random $root draws a typed number, seeds from $first', async ({
+    root,
+    first,
+  }) => {
     const missed: string[] = []
     let drawing = 0
-    for (const seed of SEEDS) {
+    for (const seed of seedsFrom(first)) {
       const markup = new Program(seed, SHARES[seed % SHARES.length]).write(root)
       const typed = await typedNumbers(markup)
       if (typed.length === 0) continue
@@ -413,11 +434,16 @@ describe('what the Renderer draws', () => {
       if (!labelled(markup)) missed.push(`seed ${seed} draws ${typed}\n${markup}`)
     }
     expect(missed).toEqual([])
-    expect(drawing).toBeGreaterThan(SEEDS.length / 4)
+    expect(drawing).toBeGreaterThan(BATCH / 4)
   })
 
-  it.each(ROOTS)('is not labelled when a random %s only reads its numbers', async (root) => {
-    for (const seed of SEEDS.slice(0, 100)) {
+  it.each(
+    batches(100)
+  )('is not labelled when a random $root only reads its numbers, seeds from $first', async ({
+    root,
+    first,
+  }) => {
+    for (const seed of seedsFrom(first)) {
       const markup = new Program(seed, 0).write(root)
       expect(await typedNumbers(markup), markup).toEqual([])
       expect(labelled(markup), markup).toBe(false)
