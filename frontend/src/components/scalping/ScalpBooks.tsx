@@ -153,81 +153,83 @@ function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
           const dec = priceDecimals(r.exchange)
           return (
             <Fragment key={`${r.exchange}:${r.symbol}:${r.product}`}>
-            <TableRow className={cn('group', r.stopExit && 'border-b-0')}>
-              <TableCell className={cn(PIN, 'py-1 font-mono text-xs font-medium')}>
-                {r.symbol}
-              </TableCell>
-              <TableCell className="py-1 font-mono text-xs text-text-2">{r.product}</TableCell>
-              <TableCell className="py-1">
-                <PositionSide side={r.side} />
-              </TableCell>
-              <TableCell
-                className={cn(
-                  NUM,
-                  'py-1',
-                  r.netQty > 0 ? 'text-buy' : r.netQty < 0 ? 'text-sell' : 'text-foreground'
-                )}
-              >
-                {r.netQty}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1', !r.ltp && 'text-text-3')}>
-                {r.ltp ? r.ltp.toFixed(dec) : MISSING}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1', r.sl == null && 'text-text-3')}>
-                {r.sl != null ? r.sl.toFixed(dec) : MISSING}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1', r.target == null && 'text-text-3')}>
-                {r.target != null ? r.target.toFixed(dec) : MISSING}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1', r.trailingStep == null && 'text-text-3')}>
-                {r.trailingStep != null ? `±${r.trailingStep}` : MISSING}
-              </TableCell>
-              <TableCell className="py-1">
-                {open ? (
-                  <Button variant="outline" size="xs" onClick={() => onRisk(r)}>
-                    {r.sl != null || r.target != null ? 'Edit' : 'Set'}
-                  </Button>
-                ) : (
-                  <span className="font-mono text-text-3">{MISSING}</span>
-                )}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1', signTone(r.realizedPnl))}>
-                {r.realizedPnl.toFixed(2)}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1', signTone(r.unrealizedPnl))}>
-                {r.unrealizedPnl.toFixed(2)}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1 font-semibold', signTone(r.totalPnl))}>
-                {r.totalPnl.toFixed(2)}
-              </TableCell>
-              <TableCell className="py-1">
-                {open ? (
-                  <Button variant="danger-outline" size="xs" onClick={() => onClose(r)}>
-                    Close
-                  </Button>
-                ) : (
-                  <span className="font-mono text-text-3">{MISSING}</span>
-                )}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1', !r.avgPrice && 'text-text-3')}>
-                {r.avgPrice ? r.avgPrice.toFixed(dec) : MISSING}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1')}>{r.buyQty}</TableCell>
-              <TableCell className={cn(NUM, 'py-1', !r.buyAvg && 'text-text-3')}>
-                {r.buyAvg ? r.buyAvg.toFixed(dec) : MISSING}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1', !r.sellAvg && 'text-text-3')}>
-                {r.sellAvg ? r.sellAvg.toFixed(dec) : MISSING}
-              </TableCell>
-              <TableCell className={cn(NUM, 'py-1')}>{r.sellQty}</TableCell>
-            </TableRow>
-            {r.stopExit && (
-              <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={18} className="pt-0 pb-2">
-                  <StopExitNote exit={r.stopExit} />
+              <TableRow className={cn('group', r.stopExit && 'border-b-0')}>
+                <TableCell className={cn(PIN, 'py-1 font-mono text-xs font-medium')}>
+                  {r.symbol}
                 </TableCell>
+                <TableCell className="py-1 font-mono text-xs text-text-2">{r.product}</TableCell>
+                <TableCell className="py-1">
+                  <PositionSide side={r.side} />
+                </TableCell>
+                <TableCell
+                  className={cn(
+                    NUM,
+                    'py-1',
+                    r.netQty > 0 ? 'text-buy' : r.netQty < 0 ? 'text-sell' : 'text-foreground'
+                  )}
+                >
+                  {r.netQty}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1', !r.ltp && 'text-text-3')}>
+                  {r.ltp ? r.ltp.toFixed(dec) : MISSING}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1', r.sl == null && 'text-text-3')}>
+                  {r.sl != null ? r.sl.toFixed(dec) : MISSING}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1', r.target == null && 'text-text-3')}>
+                  {r.target != null ? r.target.toFixed(dec) : MISSING}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1', r.trailingStep == null && 'text-text-3')}>
+                  {r.trailingStep != null ? `±${r.trailingStep}` : MISSING}
+                </TableCell>
+                <TableCell className="py-1">
+                  {open ? (
+                    <Button variant="outline" size="xs" onClick={() => onRisk(r)}>
+                      {r.sl != null || r.target != null ? 'Edit' : 'Set'}
+                    </Button>
+                  ) : (
+                    <span className="font-mono text-text-3">{MISSING}</span>
+                  )}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1', signTone(r.realizedPnl))}>
+                  {r.realizedPnl.toFixed(2)}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1', signTone(r.unrealizedPnl))}>
+                  {r.unrealizedPnl.toFixed(2)}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1 font-semibold', signTone(r.totalPnl))}>
+                  {r.totalPnl.toFixed(2)}
+                </TableCell>
+                <TableCell className="py-1">
+                  {open ? (
+                    <Button variant="danger-outline" size="xs" onClick={() => onClose(r)}>
+                      Close
+                    </Button>
+                  ) : (
+                    <span className="font-mono text-text-3">{MISSING}</span>
+                  )}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1', !r.avgPrice && 'text-text-3')}>
+                  {r.avgPrice ? r.avgPrice.toFixed(dec) : MISSING}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1')}>{r.buyQty}</TableCell>
+                <TableCell className={cn(NUM, 'py-1', !r.buyAvg && 'text-text-3')}>
+                  {r.buyAvg ? r.buyAvg.toFixed(dec) : MISSING}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1', !r.sellAvg && 'text-text-3')}>
+                  {r.sellAvg ? r.sellAvg.toFixed(dec) : MISSING}
+                </TableCell>
+                <TableCell className={cn(NUM, 'py-1')}>{r.sellQty}</TableCell>
               </TableRow>
-            )}
+              {r.stopExit && (
+                <TableRow className="hover:bg-transparent">
+                  <TableCell colSpan={18} className="pt-0 pb-2">
+                    <div className="sticky left-3 w-fit max-w-2xl">
+                      <StopExitNote exit={r.stopExit} />
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )}
             </Fragment>
           )
         })}
