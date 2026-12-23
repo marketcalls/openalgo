@@ -369,15 +369,25 @@ def test_node_in_a_container_cannot_read_a_planted_file_any_way(
         assert codes[name] in REFUSED_CODES, (name, codes)
 
 
-linux = pytest.mark.skipif(
-    sys.platform != "linux" or linux_box.landlock_abi() < linux_box.MIN_ABI,
-    reason="Landlock ABI 4 is Linux 6.7 and newer",
-)
+linux = pytest.mark.skipif(sys.platform != "linux", reason="Landlock is Linux")
+
+
+def _refused_below_abi_4() -> bool:
+    """True once a kernel without Landlock ABI 4 refused to confine, naming why."""
+    abi = linux_box.landlock_abi()
+    if abi >= linux_box.MIN_ABI:
+        return False
+    with pytest.raises(linux_box.Unconfinable) as refused:
+        linux_box.confine(linux_box.Rules())
+    assert refused.value.what == ("kernel" if abi else "landlock")
+    return True
+
 
 CONFINED = r"""
 import importlib.util, json, os, shutil, socket, subprocess, sys
 spec = importlib.util.spec_from_file_location("linux_box", sys.argv[1])
 box = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = box
 spec.loader.exec_module(box)
 allowed, planted, open_port, shut_port, sock, node = sys.argv[2:8]
 rules = box.Rules(connect={int(open_port)})
@@ -483,6 +493,8 @@ def _assert_node_refused(node: str, said: dict) -> None:
 def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: Path) -> None:
     if sys.platform != "linux":
         pytest.skip("Landlock is Linux")
+    if _refused_below_abi_4():
+        return
     import json
     import socket
     import subprocess
@@ -542,13 +554,13 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
         assert said["node_socket"].startswith("exit 3") and "EPERM" in said["node_socket"], said
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Landlock is Linux")
-def test_below_abi_4_confining_refuses_and_names_the_kernel() -> None:
-    if linux_box.landlock_abi() >= linux_box.MIN_ABI:
-        pytest.skip("this kernel can confine")
-    with pytest.raises(linux_box.Unconfinable) as refused:
-        linux_box.confine(linux_box.Rules())
-    assert refused.value.what == "kernel"
+@linux
+def test_below_abi_4_confining_refuses_and_names_the_kernel(monkeypatch) -> None:
+    for abi, what in ((0, "landlock"), (3, "kernel")):
+        monkeypatch.setattr(linux_box, "landlock_abi", lambda abi=abi: abi)
+        with pytest.raises(linux_box.Unconfinable) as refused:
+            linux_box.confine(linux_box.Rules())
+        assert refused.value.what == what
 
 
 def test_the_seccomp_filter_refuses_unix_sockets_and_kills_other_architectures() -> None:
@@ -569,6 +581,7 @@ LANDLOCK_ONLY = r"""
 import importlib.util, json, socket, sys
 spec = importlib.util.spec_from_file_location("linux_box", sys.argv[1])
 box = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = box
 spec.loader.exec_module(box)
 rules = box.Rules()
 for path in ("/usr", "/lib", "/lib64", "/bin", sys.base_prefix, sys.prefix):
@@ -591,6 +604,8 @@ def test_landlock_alone_lets_a_unix_socket_connect_through(tmp_path: Path) -> No
     cover connecting to a socket file outside the allowed folders."""
     if sys.platform != "linux":
         pytest.skip("Landlock is Linux")
+    if _refused_below_abi_4():
+        return
     import json
     import socket
     import subprocess
@@ -610,7 +625,7 @@ def test_landlock_alone_lets_a_unix_socket_connect_through(tmp_path: Path) -> No
     assert said["said"] == "connected", said
 
 
-mac = pytest.mark.skipif(mac_box.sandbox_exec() is None, reason="sandbox-exec is macOS")
+mac = pytest.mark.skipif(sys.platform != "darwin", reason="sandbox-exec is macOS")
 
 #: Mach services that hold the user's keys or clipboard, or start other apps.
 FORBIDDEN_SERVICES = (

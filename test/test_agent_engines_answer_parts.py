@@ -54,7 +54,7 @@ def test_every_guide_fits_in_numbered_parts_that_join_back_whole(guide: Path) ->
             assert part.startswith(f"[Part {index} of {total} of the answer of read_ui_guide.]")
         assert "for part 2 of" in sent[0] and sent[-1].endswith(f"last part, {total} of {total}.]")
     bodies = [_FRAME.sub("", part) for part in sent] if total > 1 else sent
-    assert re.sub(r"\s+", "", "".join(bodies)) == re.sub(r"\s+", "", text)
+    assert "".join(bodies) == text
 
 
 def test_parts_split_where_a_heading_starts_when_the_sections_fit() -> None:

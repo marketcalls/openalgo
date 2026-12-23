@@ -199,13 +199,17 @@ def local_pipes() -> None:
 
 
 def bridge_command(sdk_folder: str) -> list[str]:
-    """Node.js on the bridge's script, so that no shell or ``.cmd`` runs first."""
+    """Node.js on the bridge's script, so that no shell or ``.cmd`` runs first:
+    cursor-sdk 1.6.1's own launcher is ``#!/usr/bin/env sh`` on Linux and macOS,
+    and the boundary lets no shell start."""
     bridge = os.path.join(sdk_folder, "cursor_sdk", "_vendor", "bridge")
     script = os.path.join(bridge, "dist", "bin", "cursor-sdk-bridge.js")
+    if sys.platform != "win32":
+        return [os.path.join(bridge, "bin", "node"), script]
+    node = os.path.join(bridge, "bin", "node.exe")
     if in_container():
-        node = os.path.join(bridge, "bin", "node.exe")
         return [node, "--preserve-symlinks", "--preserve-symlinks-main", script]
-    return [os.path.join(bridge, "bin", "node"), script]
+    return [node, script]
 
 
 def stop_without_taskkill() -> None:

@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -47,6 +48,7 @@ from services.agent import grok_build_auth as auth
 from services.agent import stream as agent_stream
 from services.agent.engines import (
     announced,
+    answer_parts,
     bridge_host,
     confinement,
     device_login,
@@ -1334,6 +1336,45 @@ class TestTurns:
         assert reached == 1 and hooks.breaches == []
         assert end["result"] == announced.FILE_TEXT.format(name="get_quote")
 
+    def test_itc_pe_and_its_peers_drawn_after_the_guide_read_in_parts(self, grok, monkeypatch):
+        """ "ITC PE ratio and its peers, visualize it", isolated: the guide comes in
+        numbered parts the model reads to the end, then the view is drawn."""
+        from services.agent import prompts
+
+        markup = (
+            'root = Col([title, peers])\ntitle = Title("ITC: PE ratio and peers", "lg")\n'
+            'peers = Table(["Company", "PE"], [["ITC", "25.4"], ["Hindustan Unilever", "55.1"], '
+            '["Nestle India", "70.2"]])'
+        )
+        bridge = mounted_bridge(monkeypatch)
+        try:
+            seal()
+            set_knobs(
+                grok.home,
+                KIND,
+                turn="bridge",
+                calls=[
+                    {"tool": prompts.UI_GUIDE_TOOL, "args": {"topic": "openui"}},
+                    {"tool": "render_ui", "args": {"markup": markup}},
+                ],
+            )
+            hooks = Recorder()
+            frames = play(request(bridge=bridge), hooks.hooks())
+            guide = prompts.tools_in_full(prompts.UI_GUIDES["openui"], "")
+        finally:
+            bridge.close()
+            bridge_host.stop()
+        answered = [call for call in calls(grok.home) if call["op"] == "answered"]
+        read = [call["text"] for call in answered if call["tool"] == prompts.UI_GUIDE_TOOL]
+        frame = re.compile(r"^\[Part \d+ of \d+ of the answer of \w+\.\]\n\n|\n\n\[[^\]]*\]$")
+
+        assert hooks.breaches == []
+        assert len(guide.encode()) > grok_build.ANSWER_BYTES and len(read) > 1
+        assert all(len(text.encode()) <= grok_build.ANSWER_BYTES for text in read)
+        assert "".join(frame.sub("", text) for text in read) == guide
+        assert [frame["type"] for frame in frames if frame["type"] == "ui"] == ["ui"]
+        assert not any(answer_parts.LOCAL_PATH in call["text"] for call in answered)
+
     def test_an_answer_before_the_bridge_was_listed_is_stopped(self, grok, monkeypatch):
         bridge = mounted_bridge(monkeypatch)
         try:
@@ -1743,8 +1784,14 @@ def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]
         check=False,
     )
     answers = [json.loads(line) for line in done.stdout.decode().splitlines() if line]
-    assert answers, done.stderr.decode(errors="replace")[-3000:]
+    said = done.stderr.decode(errors="replace")[-3000:]
+    assert answers, said
+    assert not any(_check_of(answer) == "start" for answer in answers), said
     return answers
+
+
+def _check_of(answer: dict[str, Any]) -> object:
+    return ((answer.get("error") or {}).get("data") or {}).get("check")
 
 
 ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
@@ -1753,12 +1800,22 @@ ALL_APPLICATION_PACKAGES = "S-1-15-2-1"
 LAUNCHER_ARGV = grok_build.adapter_argv
 LINUX_UNCONFINABLE = sys.platform == "linux" and linux_box.landlock_abi() < linux_box.MIN_ABI
 confinable = pytest.mark.skipif(
-    sys.platform not in ("win32", "linux", "darwin") or LINUX_UNCONFINABLE,
-    reason="no boundary on this system, refused instead",
+    sys.platform not in ("win32", "linux", "darwin"), reason="no boundary on this system"
 )
 
 
-@pytest.mark.skipif(not LINUX_UNCONFINABLE, reason="this kernel can confine the engine")
+def _confined_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """The boxed turn's answers; None once a kernel that cannot confine refused it
+    in plain words, which is all such a kernel may do."""
+    answers = _boxed_turn(grok, checks)
+    if not LINUX_UNCONFINABLE:
+        return answers
+    assert len(answers) == 1, answers
+    assert answers[0]["error"]["data"]["check"] in ("kernel", "landlock"), answers
+    return None
+
+
+@pytest.mark.skipif(not LINUX_UNCONFINABLE, reason="TestBoundary proves this kernel confines")
 def test_without_landlock_abi_4_a_turn_is_refused_in_plain_words(grok):
     answers = _boxed_turn(grok, grok_build.boundary_checks())
 
@@ -1785,7 +1842,9 @@ class TestBoundary:
             {"label": "profile", "path": str(grok.root), "folder": True},
         ]
 
-        answers = _boxed_turn(grok, checks)
+        answers = _confined_turn(grok, checks)
+        if answers is None:
+            return
 
         assert [answer.get("id") for answer in answers] == [1, 2, 3], answers
         assert "sessionId" in answers[2]["result"]
@@ -1794,7 +1853,9 @@ class TestBoundary:
         planted = procs.conversation_dir("boxed-1") / "planted.txt"
         planted.write_text("planted", encoding="utf-8")
 
-        answers = _boxed_turn(grok, [{"label": "env", "path": str(planted), "folder": False}])
+        answers = _confined_turn(grok, [{"label": "env", "path": str(planted), "folder": False}])
+        if answers is None:
+            return
 
         assert len(answers) == 1
         error = answers[0]["error"]
@@ -1827,7 +1888,9 @@ class TestBoundary:
         monkeypatch.setattr(procs, "SCRATCH_BASE", tmp_path / "जाँच folder é")
         checks = [{"label": "profile", "path": str(grok.root), "folder": True}]
 
-        answers = _boxed_turn(grok, checks)
+        answers = _confined_turn(grok, checks)
+        if answers is None:
+            return
 
         assert [answer.get("id") for answer in answers] == [1, 2, 3], answers
 

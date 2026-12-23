@@ -129,7 +129,7 @@ def split(text: str, limit: int) -> list[str]:
 
 def framed(tool: str, parts: list[str], index: int) -> str:
     """Part ``index`` (from 0) of ``tool``'s answer, numbered and telling how to
-    get the next one."""
+    get the next one; the parts' bodies join back to the whole answer."""
     total = len(parts)
     if total == 1:
         return parts[0]
@@ -141,7 +141,7 @@ def framed(tool: str, parts: list[str], index: int) -> str:
         )
     else:
         tail = f"\n\n[That was the last part, {total} of {total}.]"
-    return head + parts[index].strip("\n") + tail
+    return head + parts[index] + tail
 
 
 class Parts:

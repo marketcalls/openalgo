@@ -288,7 +288,7 @@ def confine(rules: Rules) -> int:
         raise Unconfinable("platform")
     abi = landlock_abi()
     if abi < MIN_ABI:
-        raise Unconfinable("kernel", str(abi))
+        raise Unconfinable("kernel" if abi else "landlock", str(abi))
     libc = _libc()
     if (
         libc.prctl(_PR_SET_PDEATHSIG, 9, 0, 0, 0) != 0

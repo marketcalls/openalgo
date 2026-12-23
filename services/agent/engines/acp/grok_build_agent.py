@@ -563,7 +563,7 @@ class Server:
         if client is None:
             confine_children()
             client = await AsyncClient.launch_bridge(
-                inside.bridge_command(SDK_FOLDER) if inside.boxed() else None,
+                inside.bridge_command(SDK_FOLDER),
                 port=inside.bridge_port(),
                 workspace=cwd,
                 state_root=state_root(),

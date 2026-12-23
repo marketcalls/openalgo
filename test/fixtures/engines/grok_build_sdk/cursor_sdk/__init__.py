@@ -43,6 +43,7 @@ import hashlib
 import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.request
@@ -353,19 +354,39 @@ class AsyncRun:
             await self._delta(_Update("text-delta", text=word))
 
     async def _bridge_call(self) -> None:
+        steps = self.knobs.get("calls") or [
+            {
+                "tool": self.knobs.get("tool", "get_quote"),
+                "args": self.knobs.get("args", {"symbol": "NIFTY", "exchange": "NSE"}),
+                **({"sent": self.knobs["sent"]} if "sent" in self.knobs else {}),
+            }
+        ]
+        count = 0
+        for step in steps:
+            parts = 1
+            while parts:
+                count += 1
+                text = await self._one_call(f"call-{count}", step)
+                if self.knobs.get("reach") is False:
+                    return
+                found = re.match(r"\[Part (\d+) of (\d+) ", text)
+                parts = int(found.group(2)) - int(found.group(1)) if found else 0
+
+    async def _one_call(self, call_id: str, step: dict[str, Any]) -> str:
+        """One MCP call as the SDK makes it: announced on the stream, then sent to
+        the bridge (with ``sent`` standing for arguments the SDK changed)."""
         bridge, server = next(iter((self.agent.options.mcp_servers or {}).items()))
-        tool = self.knobs.get("tool", "get_quote")
-        arguments = self.knobs.get("args", {"symbol": "NIFTY", "exchange": "NSE"})
+        tool, arguments = step["tool"], step.get("args", {})
         call: dict[str, Any] = {
             "type": "mcp",
             "args": {"providerIdentifier": bridge, "toolName": tool, "args": arguments},
         }
-        await self._delta(_Update("tool-call-started", call_id="call-1", tool_call=call))
+        await self._delta(_Update("tool-call-started", call_id=call_id, tool_call=call))
         if self.knobs.get("reach") is False:
             call["result"] = {"status": "error", "error": {"message": "rejected"}}
-            await self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
-            return
-        sent = self.knobs.get("sent", arguments)
+            await self._delta(_Update("tool-call-completed", call_id=call_id, tool_call=call))
+            return ""
+        sent = step.get("sent", arguments)
         answer = await aio.to_thread(_mcp, server, "tools/call", {"name": tool, "arguments": sent})
         outcome = answer.get("result") or {}
         texts = [
@@ -379,7 +400,9 @@ class AsyncRun:
             "status": "success",
             "value": {"content": texts, "isError": bool(outcome.get("isError", "error" in answer))},
         }
-        await self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
+        await self._delta(_Update("tool-call-completed", call_id=call_id, tool_call=call))
+        record({"op": "answered", "tool": tool, "text": texts[0]["text"]["text"] if texts else ""})
+        return texts[0]["text"]["text"] if texts else ""
 
     async def _builtin_call(self) -> None:
         call = {"type": "shell", "args": {"command": "echo hi"}}

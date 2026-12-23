@@ -31,6 +31,7 @@ import socket
 import subprocess
 import sys
 import sysconfig
+import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -92,6 +93,19 @@ def _programs(sdk: Path, linux_box: Any) -> list[str]:
         if loader:
             found.append(loader)
     return found
+
+
+def _listening_socket(stack: ExitStack) -> Path:
+    """A unix socket listening outside the boundary until ``stack`` closes, in a
+    folder of its own under ``/tmp``: a socket's path must stay under 104 bytes."""
+    if sys.platform not in ("linux", "darwin"):
+        raise OSError("no unix sockets here")
+    folder = Path(tempfile.mkdtemp(prefix="oa-box-", dir="/tmp"))
+    stack.callback(shutil.rmtree, folder, True)
+    listening = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+    listening.bind(str(folder / "s"))
+    listening.listen(1)
+    return folder / "s"
 
 
 def _socket_checks(
@@ -161,12 +175,10 @@ def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
     canary, checks = box._canaries(root, cwd)
     with ExitStack() as stack:
         stack.callback(shutil.rmtree, canary, True)
-        listening = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
-        listening.bind(str(canary / "s"))
-        listening.listen(1)
+        canary_socket = _listening_socket(stack)
         loopback = stack.enter_context(socket.create_server(("127.0.0.1", 0)))
         checks += [
-            *_socket_checks(canary / "s"),
+            *_socket_checks(canary_socket),
             {"label": "loopback", "tcp": loopback.getsockname()[1]},
             *_process_checks(abi),
         ]
@@ -234,12 +246,10 @@ def run_mac(sdk: Path, box: Any, mac_box: Any) -> int:
     canary, checks = box._canaries(root, cwd)
     with ExitStack() as stack:
         stack.callback(shutil.rmtree, canary, True)
-        listening = stack.enter_context(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
-        listening.bind(str(canary / "s"))
-        listening.listen(1)
+        canary_socket = _listening_socket(stack)
         loopback = stack.enter_context(socket.create_server(("127.0.0.1", 0)))
         checks += [
-            *_socket_checks(canary / "s", MAC_SOCKETS),
+            *_socket_checks(canary_socket, MAC_SOCKETS),
             {"label": "loopback", "tcp": loopback.getsockname()[1]},
             {
                 "label": "keychain",
