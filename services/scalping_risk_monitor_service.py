@@ -1453,21 +1453,33 @@ class ScalpingRiskMonitor:
 
         The position book can be too late for what the trader has just opened.
         """
+        with self._lock:
+            stop = self._states.get(run.key) or {}
+            opened = self._opened_lately(run.exit_key, str(stop.get("side") or "BUY").upper())
         if not self._finish(run, "The position is closed.", spare_new_stop=spare_new_stop):
             return
-        with self._lock:
-            last = self._last.get(run.exit_key)
-            since = last.run.seen_at if last is not None else 0.0
-            entries = self._entries.get(run.exit_key, ())
-            opened = sum(entry.quantity for entry in entries if entry.asked_at >= since)
         if opened:
             self._notify(
                 run,
                 "error",
                 "The position book shows nothing open, so the stop was removed. You have opened "
-                f"{abs(opened)} here in the last minutes. If the book is late, that has no stop.",
+                f"{opened} here in the last minutes. If the book is late, that has no stop.",
                 urgent=True,
             )
+
+    def _opened_lately(self, exit_key: tuple[str, str], side: str) -> int:
+        """How much of what the page opened on ``side`` a late position book may not show yet.
+
+        An order the other way closes what was opened before it, never what
+        comes after. Takes the lock held.
+        """
+        last = self._last.get(exit_key)
+        since = last.run.seen_at if last is not None else 0.0
+        opened = 0
+        for entry in self._entries.get(exit_key, ()):
+            if entry.asked_at >= since and self._is_recent(entry):
+                opened = max(0, opened + (entry.quantity if side == "BUY" else -entry.quantity))
+        return opened
 
     def _tell_finished(self, run: _ExitRun, outcome: str, was_told: bool) -> None:
         if run.said:

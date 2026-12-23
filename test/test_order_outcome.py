@@ -27,10 +27,11 @@ from test_position_read_failure import BROKERS, REQUEST_AWARE, SPECS
 
 import database.auth_db as auth_db
 import utils.httpx_client as httpx_client
-from services import positionbook_service
+from services import place_order_service, positionbook_service
 from services.scalping_exit import Leg, read_open_quantity
 from utils.broker_backpressure import BrokerBusyError
 from utils.order_outcome import (
+    OrderOutcome,
     Outcome,
     judge,
     send_order,
@@ -538,6 +539,26 @@ def test_an_order_openalgo_held_back_is_refused():
 def test_an_order_held_back_after_an_unclear_one_is_unknown():
     lost = httpx_client.BrokerAnswer(True, "/orders", None)
     assert judge([lost], busy=True)[0] is Outcome.UNKNOWN
+
+
+def test_a_quantity_is_read_only_for_a_watch(monkeypatch):
+    """An options leg can send a text, and hears what the sandbox makes of it."""
+    refusal = {"status": "error", "message": "Quantity must be a whole number"}
+    monkeypatch.setattr(place_order_service, "get_analyze_mode", lambda: True)
+    monkeypatch.setattr(
+        "services.sandbox_service.sandbox_place_order", lambda *_a, **_kw: (False, refusal, 400)
+    )
+
+    def place(quantity):
+        order = {**ORDER, "quantity": quantity}
+        return place_order_service.place_order_with_auth(
+            order, "token", "zerodha", {**order, "apikey": "key"}, emit_event=False
+        )
+
+    assert place("75.0") == (False, refusal, 400)
+    with watch_order_outcomes() as sent:
+        place("75")
+    assert sent == [OrderOutcome(75, Outcome.REFUSED, "Quantity must be a whole number")]
 
 
 def test_only_what_a_plugin_marks_is_a_price_read():

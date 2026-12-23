@@ -314,7 +314,7 @@ class Exchange:
 
     def place(self, action: str, quantity: int) -> httpx.Response:
         if action != ("SELL" if self.opened > 0 else "BUY"):
-            self.add(quantity)
+            self.add(quantity if action == "BUY" else -quantity)
             time.sleep(self.entry_takes)
             return httpx.Response(200, json=PLACED[self.broker]("entry"))
         self.asked.append((quantity, self.clock.now))
@@ -373,7 +373,7 @@ class Exchange:
             for quantity, when in order["fills"]
             if when + self.position_lag <= self.clock.now
         )
-        unseen = sum(q for q, when in self.added if when + self.position_lag > self.clock.now)
+        unseen = sum(abs(q) for q, when in self.added if when + self.position_lag > self.clock.now)
         return (abs(self.opened) - unseen - seen) * (1 if self.opened > 0 else -1)
 
     def fill(self, order: dict, quantity: int | None = None) -> None:
