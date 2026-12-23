@@ -48,6 +48,7 @@ import type {
   OptionChainRow,
   OptionType,
   ScalpingAction,
+  ScalpingOrderResponse,
   ScalpingPositionRow,
   ScalpingProduct,
   SearchInstrument,
@@ -193,10 +194,10 @@ function apiErrorMessage(e: unknown): string {
 /** What Close all is called among the Closes under way, beside the rows' keys. */
 const CLOSE_ALL = 'all'
 
-/** Whether the server shows a refused Close itself: in Analyze mode, unless it sent nothing (409). */
-function isShownByServer(appMode: string, e: unknown): boolean {
-  const status = (e as { response?: { status?: number } }).response?.status
-  return appMode === 'analyzer' && status !== undefined && status !== 409
+/** Says why a Close failed, unless the server has shown it already. */
+function showFailedClose(e: unknown): void {
+  const answer = (e as { response?: { data?: Partial<ScalpingOrderResponse> } }).response?.data
+  if (!answer?.is_shown) showToast.error(apiErrorMessage(e), 'orders')
 }
 
 function buildLeg(
@@ -843,17 +844,17 @@ export default function Scalping() {
     try {
       await trackClose(CLOSE_ALL, async () => {
         const res = await scalpingApi.closeAll()
-        if (res.status !== 'success' && appMode === 'live') {
+        if (res.status !== 'success' && !res.is_shown) {
           showToast.error(res.message ?? 'Close all failed', 'orders')
         } else if (res.message && res.left_out?.length) {
           showToast.warning(res.message, 'orders')
         }
       })
     } catch (e) {
-      if (!isShownByServer(appMode, e)) showToast.error(apiErrorMessage(e), 'orders')
+      showFailedClose(e)
     }
     refreshBooks()
-  }, [refreshBooks, appMode, trackClose])
+  }, [refreshBooks, trackClose])
 
   const doCancelAll = useCallback(async () => {
     try {
@@ -882,16 +883,16 @@ export default function Scalping() {
             quantity: Math.abs(row.netQty),
             product: row.product,
           })
-          if (res.status !== 'success' && appMode === 'live') {
+          if (res.status !== 'success' && !res.is_shown) {
             showToast.error(res.message ?? 'Close failed', 'orders')
           }
         })
       } catch (e) {
-        if (!isShownByServer(appMode, e)) showToast.error(apiErrorMessage(e), 'orders')
+        showFailedClose(e)
       }
       refreshBooks()
     },
-    [refreshBooks, appMode, trackClose]
+    [refreshBooks, trackClose]
   )
 
   const armStopAgain = useCallback(

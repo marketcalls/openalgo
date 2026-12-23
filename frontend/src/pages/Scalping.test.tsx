@@ -167,6 +167,24 @@ describe('a Close without an answer yet', () => {
     await waitFor(() => expect(isOff(/Close All/)).toBe(false))
   })
 
+  it.each([
+    [true, 0],
+    [false, 1],
+    [undefined, 1],
+  ])('says why nothing was closed unless the server has (%s)', async (is_shown, times) => {
+    const message = 'The position book could not be read, so nothing was closed.'
+    const refusal = { response: { status: 502, data: { status: 'error', message, is_shown } } }
+    mocks.closeAll.mockReset().mockRejectedValue(refusal)
+    mocks.closeLeg.mockReset().mockRejectedValue(refusal)
+    toasts.error.mockClear()
+    await userEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    expect(toasts.error).toHaveBeenCalledTimes(times)
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'F6' })
+    })
+    expect(toasts.error).toHaveBeenCalledTimes(times * 2)
+  })
+
   it('says which positions Close all has left out', async () => {
     const message = `Closed 1 scalping position(s). Left out: ${SYMBOL}.`
     mocks.closeAll.mockReset().mockResolvedValue({ status: 'success', message, left_out: [SYMBOL] })

@@ -90,6 +90,8 @@ export interface ScalpingOrderResponse {
   message?: string
   /** Positions that Close all did not touch, because another Close of them is under way. */
   left_out?: string[]
+  /** Whether the server has already shown this answer itself, as Analyze mode does. */
+  is_shown?: boolean
 }
 
 // Stop-loss / trailing-SL state persisted per (symbol, exchange, product) leg.
