@@ -68,6 +68,11 @@ class Instrument:
         return self.exchange.removesuffix("_INDEX")
 
     @property
+    def index_type(self) -> str:
+        """The asset type Nubra files an index under."""
+        return "COM_INDEX" if self.nubra_exchange == "MCX" else "INDEX"
+
+    @property
     def entries(self) -> int:
         """How many of a request's entries this symbol takes."""
         return len(self.tickers) or 1
@@ -88,7 +93,7 @@ def resolve(symbol: str, exchange: str) -> Instrument | None:
     return Instrument(symbol, exchange, int(token))
 
 
-def _checked(response: dict[str, Any]) -> dict[str, Any]:
+def checked(response: dict[str, Any]) -> dict[str, Any]:
     """Return the answer, or raise when Nubra refused the whole request."""
     if response.get("error"):
         raise NubraMarketDataError(f"Nubra did not answer the request: {response['error']}")
@@ -120,14 +125,14 @@ def read_items(
                 {
                     "ticker": ticker,
                     "exchange": i.nubra_exchange,
-                    "assetType": "COM_INDEX" if i.nubra_exchange == "MCX" else "INDEX",
+                    "assetType": i.index_type,
                 }
                 for i in batch
                 for ticker in i.tickers
             ],
         }
         try:
-            response = _checked(post(f"{QUOTES_ENDPOINT}?levels={levels}&dayCandle=true", body))
+            response = checked(post(f"{QUOTES_ENDPOINT}?levels={levels}&dayCandle=true", body))
         except NubraRequestRefused as refusal:
             # Nubra refuses a well-formed quotes request only when it knows none
             # of the entries, so each of them is reported as unknown.
@@ -211,7 +216,7 @@ def _chain_endpoint(name: str, expiry: str, item: dict[str, Any]) -> str:
 
 def _chain_open_interest(post: Post, endpoint: str) -> dict[int, int]:
     """Open interest of every option of one expiry, by refId."""
-    chain = _checked(post(endpoint, {"strikeFields": ["openInterest"]}))
+    chain = checked(post(endpoint, {"strikeFields": ["openInterest"]}))
     legs = (row.get(side) for row in chain.get("strikes") or [] for side in ("CE", "PE"))
     return {int(leg["refId"]): int(leg.get("openInterest") or 0) for leg in legs if leg}
 
@@ -229,7 +234,7 @@ def _candle_open_interest(post: Post, ref_ids: list[int]) -> dict[int, int]:
         "endTime": (now + timedelta(days=1)).isoformat(timespec="seconds"),
     }
     latest: dict[int, int] = {}
-    for series in _checked(post(TIMESERIES_ENDPOINT, body)).get("series") or []:
+    for series in checked(post(TIMESERIES_ENDPOINT, body)).get("series") or []:
         values = [row[1] for row in series.get("values") or [] if row[1] is not None]
         if series.get("refId") and values:
             latest[int(series["refId"])] = int(values[-1])

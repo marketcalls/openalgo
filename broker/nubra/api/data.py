@@ -1,9 +1,11 @@
 import json
 import time
-from datetime import date, timedelta
+from datetime import date
 
+import httpx
 import pandas as pd
 
+from broker.nubra.api import history_v2
 from broker.nubra.api import market_data_v2 as v2
 from broker.nubra.api.baseurl import (
     SESSION_EXPIRED_STATUS,
@@ -12,7 +14,6 @@ from broker.nubra.api.baseurl import (
     get_url,
 )
 from database.market_calendar_db import get_market_timings_for_date
-from database.token_db import get_br_symbol
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -24,8 +25,6 @@ _CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}
 #: Length of one candle, in seconds, for each intraday interval Nubra serves.
 _IST_OFFSET_SECONDS = 19800
 
-#: What Nubra's timeseries rejection says when the window holds no candles.
-_NO_CANDLES_REJECTION = "not found in data"
 _INTRADAY_SECONDS = {"1s": 1, "1m": 60, "2m": 120, "3m": 180, "5m": 300, "15m": 900, "30m": 1800, "1h": 3600}
 
 
@@ -106,6 +105,20 @@ def _not_known_to_nubra(symbol: str, exchange: str) -> str:
     )
 
 
+def _post_read(client: httpx.Client, url: str, headers: dict, payload: str) -> httpx.Response:
+    """POST a market data read, sending it once more when its answer is lost.
+
+    On Windows the shared HTTP/2 connection can lose an answer (WinError 10035).
+    The shared client repeats a lost GET but never a POST, which could be an
+    order. Nubra's market data is read by POST, and nothing here sends an order.
+    """
+    try:
+        return client.post(url, headers=headers, content=payload)
+    except (httpx.ReadError, httpx.RemoteProtocolError) as lost:
+        logger.warning(f"Nubra's answer was lost ({lost}); asking again")
+        return client.post(url, headers=headers, content=payload)
+
+
 def get_api_response(endpoint, auth, method="GET", payload=""):
     """Helper function to make API calls to Nubra with 429 rate limit handling."""
     AUTH_TOKEN = auth
@@ -128,7 +141,7 @@ def get_api_response(endpoint, auth, method="GET", payload=""):
             if method == "GET":
                 response = client.get(url, headers=headers)
             elif method == "POST":
-                response = client.post(url, headers=headers, content=payload)
+                response = _post_read(client, url, headers, payload)
             else:
                 response = client.request(method, url, headers=headers, content=payload)
 
@@ -265,359 +278,39 @@ class BrokerData:
         self, symbol: str, exchange: str, interval: str, start_date: str, end_date: str
     ) -> pd.DataFrame:
         """
-        Get historical data for given symbol using Nubra's timeseries API.
-        
-        Data is fetched in chunks based on interval:
-        - Intraday (1s to 1h): 30-day chunks (API limit: 3 months)
-        - Daily: 365-day chunks (API limit: 10 years)
-        - Weekly/Monthly: 1000-day chunks (API limit: 10 years)
-        
+        Get historical candles for a symbol.
+
         Args:
             symbol: Trading symbol
-            exchange: Exchange (e.g., NSE, BSE, NFO, BFO, CDS, MCX, NSE_INDEX, BSE_INDEX)
+            exchange: Exchange (e.g., NSE, BSE, NFO, BFO, MCX, NSE_INDEX, BSE_INDEX)
             interval: Candle interval (1s, 1m, 2m, 3m, 5m, 15m, 30m, 1h, D, W, M)
             start_date: Start date (YYYY-MM-DD)
             end_date: End date (YYYY-MM-DD)
         Returns:
             pd.DataFrame: Historical data with columns [close, high, low, open, timestamp, volume, oi]
         """
-        try:
-            # Convert symbol to broker format
-            br_symbol = get_br_symbol(symbol, exchange)
-            logger.debug(f"Debug - Broker Symbol: {br_symbol}")
-
-            # Check for unsupported timeframes
-            if interval not in self.timeframe_map:
-                supported = list(self.timeframe_map.keys())
-                raise Exception(
-                    f"Timeframe '{interval}' is not supported by Nubra. Supported timeframes are: {', '.join(supported)}"
-                )
-
-            # Determine instrument type based on exchange
-            # Nubra supports: NSE, BSE, NFO, BFO, MCX, NSE_INDEX, BSE_INDEX
-            # For NFO/BFO, Nubra expects exchange=NSE/BSE with type=FUT/OPT
-            if exchange == "NSE_INDEX":
-                instrument_type = "INDEX"
-                api_exchange = "NSE"
-            elif exchange == "BSE_INDEX":
-                instrument_type = "INDEX"
-                api_exchange = "BSE"
-            elif exchange == "NFO":
-                # NFO maps to NSE with FUT/OPT type
-                if "CE" in symbol or "PE" in symbol:
-                    instrument_type = "OPT"
-                else:
-                    instrument_type = "FUT"
-                api_exchange = "NSE"  # Nubra expects NSE for F&O
-            elif exchange == "BFO":
-                # BFO maps to BSE with FUT/OPT type
-                if "CE" in symbol or "PE" in symbol:
-                    instrument_type = "OPT"
-                else:
-                    instrument_type = "FUT"
-                api_exchange = "BSE"  # Nubra expects BSE for F&O
-            elif exchange == "MCX":
-                # MCX commodities are all derivatives (FUT/OPT); exchange stays MCX
-                if "CE" in symbol or "PE" in symbol:
-                    instrument_type = "OPT"
-                else:
-                    instrument_type = "FUT"
-                api_exchange = "MCX"
-            elif exchange in ["NSE", "BSE"]:
-                instrument_type = "STOCK"
-                api_exchange = exchange
-            else:
-                raise Exception(f"Exchange '{exchange}' is not supported by Nubra. Supported exchanges: NSE, BSE, NFO, BFO, MCX, NSE_INDEX, BSE_INDEX")
-
-            # Indices carry no traded volume, and Nubra rejects the whole query
-            # with {"error": "invalid field tick_volume"} if it is requested for
-            # type=INDEX. The only volume field an INDEX accepts is
-            # cumulative_volume, which is a running day total rather than a
-            # per-candle figure, so asking for it would poison the volume
-            # column - leave index candles at volume 0 instead.
-            fields = ["open", "high", "low", "close"]
-            if instrument_type != "INDEX":
-                fields.append("tick_volume")
-            # Open interest is a plain count (not paise) and exists for futures
-            # and options on NSE, BSE and MCX (verified live 14-12-2026).
-            if instrument_type in ("FUT", "OPT"):
-                fields.append("cumulative_oi")
-
-            # Convert dates to datetime objects
-            from_date = pd.to_datetime(start_date)
-            to_date = pd.to_datetime(end_date)
-
-            # Set chunk size based on interval
-            # Nubra limits: intraday = 3 months, daily+ = 10 years
-            chunk_limits = {
-                # Nubra refuses a query below 1m whose start and end fall on
-                # different dates, so second data is fetched one day at a time.
-                "1s": 1,
-                "1m": 30,     # 30 days for minute data
-                "2m": 30,
-                "3m": 60,
-                "5m": 60,
-                "15m": 60,
-                "30m": 90,
-                "1h": 90,     # 90 days for hourly
-                "D": 3650,    # Nubra serves daily candles up to 10 years in one query
-                "W": 1000,    # ~3 years for weekly
-                "M": 1500,    # ~4 years for monthly
-            }
-            chunk_days = chunk_limits.get(interval, 30)
-
-            # Initialize list to store all candle data
-            all_candles = {}
-
-            # Most recent failure seen while chunking, as (kind, message). A
-            # chunk that fails is not fatal on its own -- a long range can
-            # legitimately span dates the contract did not trade -- but a run
-            # that collects no candles at all and saw a failure must not
-            # masquerade as an empty range.
-            #
-            # One ordered slot rather than one per kind: a rejection is Nubra
-            # refusing the query while an exception is a local or transport
-            # failure on our side, and reporting the wrong one sends
-            # troubleshooting to the wrong system. Keeping them in separate
-            # variables meant an early rejected chunk permanently outranked a
-            # later connection failure, so the newest failure wins here.
-            last_failure = None
-
-            # Process data in chunks
-            current_start = from_date
-            while current_start <= to_date:
-                # Calculate chunk end date
-                current_end = min(current_start + timedelta(days=chunk_days - 1), to_date)
-
-                # Ask for the whole UTC day rather than clipping to a session
-                # window. The window this code used to send -- 03:45 to 10:00
-                # UTC, i.e. 09:15 to 15:30 IST -- is the NSE cash session, so it
-                # silently truncated every exchange that trades outside it: MCX
-                # runs 09:00 to 23:30 IST, losing its first 15 minutes and its
-                # entire evening session. Nubra only returns candles that
-                # actually exist, so a wider window costs nothing and there is
-                # no session table to keep in sync with exchange circulars.
-                chunk_start = current_start.normalize()
-                chunk_end = current_end.normalize() + timedelta(days=1) - timedelta(seconds=1)
-
-                # Never ask beyond the present. pd.Timestamp.utcnow() is the
-                # real UTC clock; the previous "local time minus 5:30" only
-                # produced UTC on a server whose own timezone was IST.
-                now_utc = pd.Timestamp.utcnow().tz_localize(None)
-                if chunk_end > now_utc:
-                    chunk_end = now_utc
-
-                # A wholly future chunk would invert the range; stop instead of
-                # asking Nubra for a window that ends before it starts.
-                if chunk_end <= chunk_start:
-                    logger.debug(
-                        f"Debug - Skipping future chunk {current_start.date()} to {current_end.date()}"
-                    )
-                    break
-
-                # Format dates as ISO strings
-                start_iso = chunk_start.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-                end_iso = chunk_end.strftime("%Y-%m-%dT%H:%M:%S.000Z")
-
-                logger.debug(f"Debug - Fetching chunk from {start_iso} to {end_iso}")
-
-                # Build Nubra timeseries request payload
-                payload = {
-                    "query": [
-                        {
-                            "exchange": api_exchange,
-                            "type": instrument_type,
-                            "values": [br_symbol],
-                            "fields": fields,
-                            "startDate": start_iso,
-                            "endDate": end_iso,
-                            "interval": self.timeframe_map[interval],
-                            "intraDay": False,
-                            "realTime": False
-                        }
-                    ]
-                }
-
-                try:
-                    # Make API call to Nubra's timeseries endpoint
-                    response = get_api_response(
-                        "/charts/timeseries",
-                        self.auth_token,
-                        "POST",
-                        payload,
-                    )
-
-                    logger.debug(f"Nubra timeseries raw response: {json.dumps(response, indent=2) if isinstance(response, dict) else response}")
-
-                    # Parse response. Anything that is not a "charts" envelope is
-                    # a rejection - surface it, otherwise a malformed query looks
-                    # identical to a genuinely empty range and the caller only
-                    # ever sees "no data".
-                    if (
-                        isinstance(response, dict)
-                        and response.get("error")
-                        and _NO_CANDLES_REJECTION in str(response.get("error")).lower()
-                    ):
-                        # A window before the contract's first trading day comes
-                        # back as an error naming a field "not found in data"
-                        # (NIFTY29DEC26FUT before 30-09-2026), not as an empty
-                        # series. It is a range with no candles, so it is
-                        # skipped like one: raising it made the chart's request
-                        # for older history fail with "History".
-                        logger.debug(
-                            f"Nubra has no candles for {br_symbol} from {start_iso} to {end_iso}"
-                        )
-                    elif isinstance(response, dict) and response.get("error"):
-                        last_failure = ("rejection", str(response.get("error")))
-                        logger.error(
-                            f"Nubra timeseries rejected {br_symbol} "
-                            f"({api_exchange}/{instrument_type}, {start_iso} to {end_iso}): "
-                            f"{last_failure[1]}"
-                        )
-                    if response and response.get("message") == "charts":
-                        result = response.get("result", [])
-                        if result:
-                            values_array = result[0].get("values", [])
-                            symbol_data = None
-                            for val in values_array:
-                                if br_symbol in val:
-                                    symbol_data = val[br_symbol]
-                                    break
-
-                            if symbol_data:
-                                # Extract OHLCV arrays
-                                open_data = symbol_data.get("open", [])
-                                high_data = symbol_data.get("high", [])
-                                low_data = symbol_data.get("low", [])
-                                close_data = symbol_data.get("close", [])
-                                volume_data = symbol_data.get("tick_volume", []) or symbol_data.get("cumulative_volume", [])
-                                oi_data = symbol_data.get("cumulative_oi", [])
-
-                                # Process each field and merge into all_candles
-                                for item in open_data:
-                                    ts = item.get("ts", 0)
-                                    if ts not in all_candles:
-                                        all_candles[ts] = {"timestamp": ts, "open": 0, "high": 0, "low": 0, "close": 0, "volume": 0}
-                                    all_candles[ts]["open"] = float(item.get("v", 0)) / 100
-
-                                for item in high_data:
-                                    ts = item.get("ts", 0)
-                                    if ts not in all_candles:
-                                        all_candles[ts] = {"timestamp": ts, "open": 0, "high": 0, "low": 0, "close": 0, "volume": 0}
-                                    all_candles[ts]["high"] = float(item.get("v", 0)) / 100
-
-                                for item in low_data:
-                                    ts = item.get("ts", 0)
-                                    if ts not in all_candles:
-                                        all_candles[ts] = {"timestamp": ts, "open": 0, "high": 0, "low": 0, "close": 0, "volume": 0}
-                                    all_candles[ts]["low"] = float(item.get("v", 0)) / 100
-
-                                for item in close_data:
-                                    ts = item.get("ts", 0)
-                                    if ts not in all_candles:
-                                        all_candles[ts] = {"timestamp": ts, "open": 0, "high": 0, "low": 0, "close": 0, "volume": 0}
-                                    all_candles[ts]["close"] = float(item.get("v", 0)) / 100
-
-                                for item in volume_data:
-                                    ts = item.get("ts", 0)
-                                    if ts in all_candles:
-                                        all_candles[ts]["volume"] = int(item.get("v", 0))
-
-                                for item in oi_data:
-                                    ts = item.get("ts", 0)
-                                    if ts in all_candles:
-                                        all_candles[ts]["oi"] = int(item.get("v", 0))
-
-                                logger.debug(f"Debug - Chunk received {len(close_data)} candles")
-
-                except NubraSessionExpired:
-                    # Not a per-chunk failure -- every remaining chunk would
-                    # fail the same way, and swallowing it would hand back an
-                    # empty DataFrame that reads as "no data for this range".
-                    raise
-
-                except Exception as chunk_error:
-                    last_failure = ("exception", str(chunk_error))
-                    logger.error(f"Debug - Error fetching chunk {current_start} to {current_end}: {chunk_error}")
-
-                # Move to next chunk
-                current_start = current_end + timedelta(days=1)
-
-                # Rate limit: 60 req/min = 1 req/sec (Nubra historical data limit)
-                if current_start <= to_date:
-                    time.sleep(1.0)
-
-            # If no data was found, return empty DataFrame -- unless the run
-            # only came up empty because Nubra rejected the query, in which case
-            # the caller needs the reason rather than a silent empty result.
-            if not all_candles:
-                if last_failure:
-                    kind, detail = last_failure
-                    lead = (
-                        "Nubra rejected the historical data request for"
-                        if kind == "rejection"
-                        else "Failed to fetch historical data for"
-                    )
-                    raise Exception(f"{lead} {symbol} ({exchange}, {interval}): {detail}")
-                logger.debug("Debug - No data received from API")
-                return pd.DataFrame(columns=["close", "high", "low", "open", "timestamp", "volume", "oi"])
-
-            # Convert dictionary to list and sort by timestamp
-            candles = list(all_candles.values())
-            candles.sort(key=lambda x: x["timestamp"])
-
-            # Create DataFrame
-            df = pd.DataFrame(candles)
-
-            # Convert nanosecond timestamp to datetime
-            df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ns")
-
-            # For daily/weekly/monthly intervals, normalize to midnight (start of day)
-            if interval in ["D", "W", "M"]:
-                df["timestamp"] = df["timestamp"].dt.normalize()
-
-            # Convert to Unix epoch (seconds)
-            df["timestamp"] = df["timestamp"].astype("int64") // 10**9
-
-            # Open interest comes from cumulative_oi for futures and options; a
-            # candle without one, and every cash or index candle, carries 0.
-            if "oi" not in df.columns:
-                df["oi"] = 0
-            df["oi"] = df["oi"].fillna(0)
-
-            # Ensure proper column types
-            numeric_columns = ["open", "high", "low", "close", "volume"]
-            df[numeric_columns] = df[numeric_columns].apply(pd.to_numeric)
-            # Nubra's tick volume can go negative (ALUMINI31DEC26FUT 5m on
-            # 23-11-2026 21:45 held -1,387,600). The chart refuses a series with
-            # one negative volume ("History contains an invalid candle") on every
-            # interval that reads it, so the volume is 0 and the prices stay.
-            df["volume"] = df["volume"].clip(lower=0)
-            df["oi"] = df["oi"].astype(int)
-
-            # Sort by timestamp and remove duplicates
-            df = (
-                df.sort_values("timestamp")
-                .drop_duplicates(subset=["timestamp"])
-                .reset_index(drop=True)
+        if interval not in self.timeframe_map:
+            supported = ", ".join(self.timeframe_map)
+            raise v2.NubraMarketDataError(
+                f"Nubra has no {interval} candles. Choose one of: {supported}."
             )
+        instrument = v2.resolve(symbol, exchange)
+        if instrument is None:
+            raise v2.NubraMarketDataError(_not_in_master_contract(symbol, exchange))
 
-            # Reorder columns to match OpenAlgo REST API format
-            df = df[["close", "high", "low", "open", "timestamp", "volume", "oi"]]
-
-            df = keep_session_candles(df, exchange, interval)
-
-            logger.info(f"Debug - Received {len(df)} candles for {symbol}")
-            return df
-
-        except NubraSessionExpired:
-            # Keep the type intact so callers can tell "log in again" apart
-            # from an ordinary data-fetch failure.
-            raise
-
-        except Exception as e:
-            logger.error(f"Debug - Error: {str(e)}")
-            raise Exception(f"Error fetching historical data: {str(e)}")
+        sessions: dict = {}
+        windows = history_v2.split_range(
+            interval,
+            pd.to_datetime(start_date).date(),
+            pd.to_datetime(end_date).date(),
+            lambda day: _session_window_epoch(day, exchange, sessions),
+        )
+        df = history_v2.read_candles(
+            self._post, instrument, interval, self.timeframe_map[interval], windows
+        )
+        df = keep_session_candles(df, exchange, interval)
+        logger.info(f"Nubra history: {len(df)} {interval} candles for {symbol} on {exchange}")
+        return df
 
     def get_oi_history(
         self, symbol: str, exchange: str, interval: str, start_date: str, end_date: str

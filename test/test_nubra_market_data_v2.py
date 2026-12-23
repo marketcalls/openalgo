@@ -305,6 +305,29 @@ def test_a_symbol_nubra_refuses_on_its_own_is_named_in_the_error(
     assert "no market data for GONE" in broker.get_multiquotes(ask(("GONE", "NSE")))[0]["error"]
 
 
+@pytest.mark.parametrize(("lost", "answered"), [(1, True), (2, False)])
+def test_a_read_whose_answer_is_lost_is_sent_once_more(
+    monkeypatch: pytest.MonkeyPatch, lost: int, answered: bool
+) -> None:
+    sent: list[bytes] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.content)
+        if len(sent) <= lost:
+            raise httpx.ReadError("[WinError 10035]")
+        return httpx.Response(200, json={"quotes": []})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(nubra_data, "get_httpx_client", lambda: client)
+
+    if answered:
+        assert nubra_data.get_api_response("/x", "token", "POST", {"a": 1}) == {"quotes": []}
+    else:
+        with pytest.raises(httpx.ReadError):
+            nubra_data.get_api_response("/x", "token", "POST", {"a": 1})
+    assert sent == [b'{"a": 1}'] * 2
+
+
 def test_an_index_token_is_the_name_nubra_lists_and_not_the_renamed_symbol(tmp_path: Any) -> None:
     listing = tmp_path / "indexes.csv"
     pd.DataFrame(

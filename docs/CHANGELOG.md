@@ -33,18 +33,24 @@ your own data or on figures from a web page it opened.
 
 ### Nubra quotes and depth on Market Data V2
 
-Nubra stops its first market data service on 31 December 2026. Quotes, depth
-and the prices behind the option tools now come from its replacement. Charts,
-history and live streaming still use the first service and move separately.
+### Nubra quotes, depth and history on Market Data V2
+
+Nubra stops its first market data service on 31 December 2026. Quotes, depth,
+charts, history and the prices behind the option tools now come from its
+replacement. Live streaming still uses the first service and moves separately.
 
 - An index shows its open, high and low after the close, and a future its open
   interest. Both read 0 before.
 - An index's depth answers its price, with an empty order book.
 - A symbol Nubra does not know is answered with an error that says what to do,
   where it was answered with a price of 0 before.
-- Open interest can be up to 30 seconds old.
+- Open interest in a quote can be up to 30 seconds old.
+- Minute history reaches back further, at least a year for a listed share.
+- 1 second candles go back about a week and carry no open interest.
+- A history that cannot be read in full is an error, where the missing part was
+  left out silently before.
 - **After upgrading:** download the master contract, or log in to Nubra again.
-  Until then 35 less common indices have no quote.
+  Until then 35 less common indices have no quote or chart.
 
 ### Slack and Discord chat apps
 
