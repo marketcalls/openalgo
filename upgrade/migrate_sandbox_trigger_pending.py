@@ -146,7 +146,6 @@ def widen_order_status_constraint(conn):
             )
         )
     ]
-    columns = [row[1] for row in conn.execute(text("PRAGMA table_info(sandbox_orders)"))]
 
     new_ddl, replaced = re.subn(
         r"order_status\s+IN\s*\([^)]*\)",
@@ -161,20 +160,13 @@ def widen_order_status_constraint(conn):
         )
         return
 
-    column_list = ", ".join(f'"{column}"' for column in columns)
-
     conn.execute(text("PRAGMA foreign_keys=OFF"))
 
     conn.execute(text("ALTER TABLE sandbox_orders RENAME TO sandbox_orders_old"))
 
     conn.execute(text(new_ddl))
 
-    conn.execute(
-        text(
-            f"INSERT INTO sandbox_orders ({column_list}) "
-            f"SELECT {column_list} FROM sandbox_orders_old"
-        )
-    )
+    conn.execute(text("INSERT INTO sandbox_orders SELECT * FROM sandbox_orders_old"))
 
     result = conn.execute(text("SELECT COUNT(*) FROM sandbox_orders_old"))
     old_count = result.scalar()
@@ -192,7 +184,9 @@ def widen_order_status_constraint(conn):
     # Dropping the old table drops its indexes with it, so replay the ones the
     # table actually had, then the canonical set as an IF NOT EXISTS backstop for
     # installations predating any of them.
-    for stmt in old_indexes + SANDBOX_ORDERS_INDEXES:
+    for stmt in old_indexes:
+        conn.execute(text(stmt))
+    for stmt in SANDBOX_ORDERS_INDEXES:
         conn.execute(text(stmt))
 
     conn.execute(text("PRAGMA foreign_keys=ON"))

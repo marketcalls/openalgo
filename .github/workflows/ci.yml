@@ -155,6 +155,7 @@ jobs:
             test/sandbox/test_margin_contract_value.py \
             test/test_migrate_sandbox_charges.py \
             test/test_migrate_sandbox_stop_triggers.py \
+            test/test_migrate_sandbox_trigger_pending.py \
             test/test_sandbox_charges_api.py \
             test/sandbox/test_catch_up_session_boundary.py \
             test/sandbox/test_cnc_sell_validation.py \
