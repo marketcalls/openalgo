@@ -508,6 +508,8 @@ def descendants(pid: int) -> set[int]:
 def end_descendants(timeout: float = 5.0) -> bool:
     """Kill every process below this one and reap those that come back to it
     (:func:`adopt_orphans`); False if some still ran after ``timeout``."""
+    if sys.platform != "linux":
+        return True
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         below = descendants(os.getpid())
@@ -533,6 +535,8 @@ def _drop_capabilities() -> None:
     """Leave this process, and everything it runs, with no capability: none
     effective, permitted or inheritable, no ambient ones, and an empty bounding
     set, so that even root gets none back at ``exec``."""
+    if sys.platform != "linux":
+        raise Unconfinable("platform")
     if capabilities() == 0 and os.geteuid() != 0:
         return
     libc = _libc()

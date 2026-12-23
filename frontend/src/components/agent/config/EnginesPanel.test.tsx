@@ -350,6 +350,7 @@ describe('EnginesPanel', () => {
           bytes: 135_743_753,
           done: 1_000,
           reason: 'The download did not match the release OpenAlgo checked.',
+          only_own: false,
         },
       }),
     ])

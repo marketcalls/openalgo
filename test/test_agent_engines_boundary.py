@@ -505,7 +505,7 @@ def test_a_child_that_starts_its_own_session_does_not_outlive_the_launcher(
     import subprocess
 
     done = subprocess.run(
-        [sys.executable, "-I", "-c", DETACHED, linux_box.__file__],
+        [sys.executable, "-I", "-c", DETACHED, str(Path(linux_box.__file__ or ""))],
         capture_output=True,
         text=True,
         timeout=60,
@@ -934,7 +934,7 @@ def test_root_keeps_no_capability_inside_the_box(tmp_path: Path) -> None:
     script = tmp_path / "as_root.py"
     script.write_text(AS_ROOT, encoding="utf-8")
     done = subprocess.run(
-        [sudo, "-n", sys.executable, "-I", "-B", str(script), linux_box.__file__],
+        [str(sudo), "-n", sys.executable, "-I", "-B", str(script), str(linux_box.__file__)],
         capture_output=True,
         timeout=120,
         check=False,

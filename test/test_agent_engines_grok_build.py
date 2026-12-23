@@ -644,7 +644,7 @@ def test_a_change_to_the_adapter_or_the_boundary_asks_for_the_safety_test_again(
         copies.append(copy)
     monkeypatch.setattr(grok_build, "BOUNDARY_FILES", tuple(copies))
     node = grok.folder / node_member()
-    state = types.SimpleNamespace(
+    state: Any = types.SimpleNamespace(
         kind=KIND, installed=True, path=str(node), version=grok_build.VERSION, argv=[]
     )
     before = confinement.program_fingerprint(state)
