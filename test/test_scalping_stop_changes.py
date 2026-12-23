@@ -12,6 +12,7 @@ import random
 
 import pytest
 from scalping_desk import FREEZE, LEG
+from sqlalchemy import text
 
 import blueprints.scalping as scalping
 from database import scalping_db
@@ -104,6 +105,29 @@ def test_a_stop_saved_while_the_trader_closes_does_not_fire_again(desk) -> None:
     fall_on(desk)
     assert exchange.may_close() == 3600
     assert not desk.stop_is_on()
+
+
+def test_a_close_ends_a_try_that_then_gets_no_clear_answer(desk) -> None:
+    """Zerodha's plugin looks for the order for two seconds, and the Close goes in meanwhile."""
+    exchange = desk.open(75, ["refused", "lost_before"])
+    desk.breach(1)
+    desk.clock.run(3)
+    fire(desk, 0.5)
+    assert len(exchange.asked) == 2
+    body, code = desk.close_row(75)
+    assert (body["status"], code) == ("success", 200)
+    assert exchange.may_close() == 75
+    assert not desk.stop_is_on()
+    assert desk.monitor._exits == {}
+    assert stored_exits() == 0
+    (message,) = desk.errors
+    assert "The stop was sending an order when you closed the position." in message
+    assert "it may have been placed. Check the order book." in message
+
+
+def stored_exits() -> int:
+    with scalping_db.engine.connect() as connection:
+        return connection.execute(text("SELECT COUNT(*) FROM scalping_stop_exit")).scalar_one()
 
 
 def saved_by_hand() -> dict:

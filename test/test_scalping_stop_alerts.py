@@ -97,6 +97,16 @@ def test_no_reminder_once_the_trader_has_done_something(desk, change) -> None:
     assert len(desk.notices) == 1
 
 
+def test_an_exit_after_arm_again_has_its_own_reminders_only(desk) -> None:
+    exchange = desk.open(75, ["lost_before"])
+    desk.breach(10)
+    desk.arm_again()
+    exchange.script = ["lost_before"]
+    desk.breach(3600)
+    assert len(exchange.asked) == 2
+    assert len(desk.notices) == 1 + 3
+
+
 def test_the_reminder_finds_the_position_closed_and_says_so(desk) -> None:
     exchange = desk.open(75, ["lost_before"])
     desk.breach(10)
