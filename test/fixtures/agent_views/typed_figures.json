@@ -915,6 +915,18 @@
       "typed": true
     },
     {
+      "name": "a Col drawing of a typed bar",
+      "markup": "root = Col([t])\nt = Col([Svg([Rect(0, 0, 20, 240)], \"0 0 24 24\", \"Bar\", 320, 240), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col drawing of a small icon",
+      "markup": "root = Col([t])\nt = Col([Svg([Circle(12, 12, 9)], \"0 0 24 24\", \"Dot\", 320, 240), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
       "name": "a price in loops that reuse one name",
       "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each(g, \"r\", Kpi(r.n, @Max(@Each(r.x, \"r\", r.v)))))])\ng = [{n: \"LTP\", x: [{v: 24500}, {v: 24400}]}]",
       "refused": true,

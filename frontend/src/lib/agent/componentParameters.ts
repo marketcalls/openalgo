@@ -9,8 +9,8 @@ import type { Library } from '@openuidev/react-lang'
  * - `options`: named settings, of which only texts are shown, such as a suffix.
  * - `size`: lays the part out or limits it, and shows nothing.
  *
- * A parameter with none of these is a name, a choice, or a value the trader
- * picks and its bounds.
+ * A parameter with none of these is a name, a choice, a coordinate of a
+ * drawing, or a value the trader picks and its bounds.
  */
 export type ParameterHolds = 'figure' | 'place' | 'text' | 'options' | 'size'
 
@@ -32,7 +32,9 @@ type SchemaDefs = Record<string, SchemaNode>
 /**
  * Parameters typed as one number that lays a part out, limits it or is a
  * coordinate of a drawn shape. A definition types these as it types a figure,
- * so any number parameter left out of this list holds a figure.
+ * so any number parameter left out of this list holds a figure. One a part
+ * cannot be drawn without, such as the height of a bar in a drawing, may stand
+ * for a value, so it is not a `size`.
  */
 const SIZES = new Set([
   'columns',
@@ -122,11 +124,12 @@ function holdsOf(
   name: string,
   schema: unknown,
   types: SchemaDefs,
-  picked: ReadonlySet<string>
+  picked: ReadonlySet<string>,
+  isRequired: boolean
 ): ParameterHolds | undefined {
   const members = membersOf(schema, types)
   const isNumber = members.some((member) => takes(member, 'number'))
-  if (isNumber && SIZES.has(name)) return 'size'
+  if (isNumber && SIZES.has(name)) return isRequired ? undefined : 'size'
   const boundsPick = isNumber && picked.size > 0
   if (picked.has(name) || boundsPick || ORIGINS.has(name)) return undefined
   if (isNumber || members.some((member) => listsNumbers(member, types))) {
@@ -165,7 +168,7 @@ export function componentParameters(library: Library): Record<string, ComponentP
     const picked = pickedParameters(signatures[name]?.signature ?? '')
     out[name] = Object.entries(properties).map(([key, schema]) => {
       const words = wordsOf(schema, defs)
-      const holds = holdsOf(key, schema, types, picked)
+      const holds = holdsOf(key, schema, types, picked, required.has(key))
       return {
         name: key,
         required: required.has(key),

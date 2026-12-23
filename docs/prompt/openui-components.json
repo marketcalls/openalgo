@@ -437,18 +437,15 @@
     "Circle": [
       {
         "name": "cx",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "cy",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "r",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "fill",
@@ -527,23 +524,19 @@
     "Ellipse": [
       {
         "name": "cx",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "cy",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "rx",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "ry",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "fill",
@@ -704,23 +697,19 @@
     "Line": [
       {
         "name": "x1",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "y1",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "x2",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "y2",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "stroke",
@@ -1029,23 +1018,19 @@
     "Rect": [
       {
         "name": "x",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "y",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "width",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "height",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "fill",
@@ -1230,13 +1215,11 @@
       },
       {
         "name": "x",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "y",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "size",
@@ -1351,8 +1334,7 @@
     "Timer": [
       {
         "name": "seconds",
-        "required": true,
-        "holds": "size"
+        "required": true
       },
       {
         "name": "label",

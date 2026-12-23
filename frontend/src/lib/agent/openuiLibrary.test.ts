@@ -88,9 +88,9 @@ describe('what a number written into a parameter is', () => {
     ])
   })
 
-  it('is a size in these other parameters alone, drawn shapes aside', () => {
-    const shapes = /^(Circle|Ellipse|G|Line|Path|Polygon|Polyline|Rect|Svg|SvgText)\./
-    const sizes = holding('size', agentViewLibrary).filter((name) => !shapes.test(name))
+  it('is a size in these other parameters alone, the outlines of drawn shapes aside', () => {
+    const outlines = /^\w+\.(opacity|strokeWidth)$/
+    const sizes = holding('size', agentViewLibrary).filter((name) => !outlines.test(name))
     expect(sizes.sort()).toEqual([
       'Box.flex',
       'Box.gap',
@@ -109,11 +109,14 @@ describe('what a number written into a parameter is', () => {
       'Grid.minChildWidth',
       'Pressable.padding',
       'Pressable.radius',
+      'Rect.rx',
       'Row.gap',
       'Slider.step',
+      'Svg.height',
+      'Svg.width',
+      'SvgText.size',
       'Text.maxLines',
       'TextArea.rows',
-      'Timer.seconds',
     ])
   })
 
