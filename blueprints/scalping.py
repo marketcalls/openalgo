@@ -902,7 +902,7 @@ def close_all():
         for leg in closes.legs:
             netqty = posmap.get((leg.symbol, leg.exchange.upper(), leg.product.upper()), 0)
             if netqty == 0:
-                closes.let_go_on(leg)  # flat — nothing to close (kept in the list for realized P&L)
+                closes.let_go_on(leg)  # flat, nothing to close (kept in the list for realized P&L)
             else:
                 open_legs.append((leg, netqty))
 
