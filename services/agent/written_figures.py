@@ -31,24 +31,19 @@ from services.agent.market_labels import (
     names_ordinary_figure,
 )
 from services.agent.openui_lang import Node, Program
-
-__all__ = ["Figures", "Held", "TooLarge", "is_figure_text", "resolved"]
-
-#: The parameters of a dashboard component that hold its figures.
-_FIGURE_PARAMETERS = frozenset(
-    {
-        *("values", "value", "previous", "target", "pace", "baseline", "xs", "ys", "sizes"),
-        *("before", "after", "estimates", "lows", "highs", "mins", "q1s", "medians", "q3s"),
-        "maxes",
-    }
+from services.agent.openui_names import (
+    MAX_PATH,
+    Budget,
+    Loops,
+    TooLarge,
+    index_key,
+    settled,
 )
-#: Filters, whose ``value`` is what the trader picked.
-_CONTROLS = frozenset(
-    {
-        *("ChipFilter", "CompareToggle", "DateRangeFilter", "MultiSelectFilter", "PeriodPicker"),
-        "SelectFilter",
-    }
-)
+
+__all__ = ["Figures", "Held", "is_figure_text"]
+
+#: What ``openui-components.json`` says a parameter holds when it draws figures.
+_FIGURE = "figure"
 #: Parameters that name every figure of their component and of the parts inside it.
 _NAMES = ("label", "name", "title", "subtitle", "description")
 #: Parameters that name one figure parameter of the same component.
@@ -83,37 +78,93 @@ _MONTH = (
     r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 )
 _YEAR = r"(?:199\d|20[0-4]\d)"
-_DATE = re.compile(
-    rf"{_YEAR}-(?:0[1-9]|1[0-2])(?:-\d{{2}})?\b"
-    rf"|\d{{1,2}}[\s-]?{_MONTH}(?:[\s,'-]*(?:{_YEAR}|[0-4]\d))?\b"
-    r"|\d{1,2}:\d{2}",
-    re.IGNORECASE,
-)
 _UNIT = (
     r"%|k|m|l|b|t|bn|mn|tn|cr|crores?|lakhs?|lacs?|thousand|million|billion|trillion|bps|x|pts?"
     r"|points?|lots?|shares?|contracts?|rs|inr|rupees"
 )
-_NUMBER_FIRST = re.compile(
-    rf"[\s(+~<>\u2212-]*(?:(?:rs\.?|inr|usd|[\u20b9$])[\s+\u2212-]*)?\d[\d,.]*(?:(?:{_UNIT})\b|(?![^\W\d_]))",
+#: Dates, times, trading symbols, strikes and names that end in a word
+#: (``360 ONE``), which are not figures.
+_NAMES_WITH_NUMBERS = re.compile(
+    rf"{_YEAR}-(?:0[1-9]|1[0-2])(?:-\d{{2}})?\b"
+    rf"|\b\d{{1,2}}[\s-]?{_MONTH}(?:[\s,'-]*(?:{_YEAR}|[0-4]\d))?\b"
+    rf"|\b{_MONTH}[\s,'-]*(?:\d{{1,2}},?\s+)?{_YEAR}\b"
+    rf"|\b(?:in|since|during|year|fy|cy|q[1-4]|h[12])\s?{_YEAR}\b"
+    r"|\b\d{1,2}:\d{2}\b"
+    r"|\b[a-z][a-z0-9&-]*\d{2}[a-z]{3}\d{2}[0-9.]*(?:ce|pe|fut)\b",
     re.IGNORECASE,
 )
-_NAME_AFTER = re.compile(rf"\s*(?!(?:{_UNIT})\b)(?:[A-Z]{{3,}}|CE|PE)\b")
+_NAME_AFTER = re.compile(rf"\b\d[\d,.]*\s*(?!(?i:{_UNIT})\b)(?:[A-Z]{{3,}}|CE|PE)\b")
+#: An index named by how many shares it holds, or an average named by its period.
+_INDEXES_AND_AVERAGES = re.compile(
+    r"(?:(?<!\bbank\s)\bnifty(?:\s(?:next|midcap|smallcap|largemidcap|midsmallcap|microcap|alpha"
+    r"|quality))*\s(?:50|100|150|200|250|400|500)"
+    r"|\bbse\s(?:100|200|500|(?:150|250|400)\s(?:large|mid|small)+cap)"
+    r"|\bs&p\s(?:bse\s)?(?:100|200|400|500|600)"
+    r"|\b(?:nasdaq\s100|ftse\s(?:100|250)|nikkei\s225|kospi\s200|asx\s200|csi\s300"
+    r"|stoxx\s600|russell\s[123]000)"
+    r"|\b\d{1,3}[\s-]?(?:(?:day|week)[\s-]?)?(?:[sewd]?ma|dema|tema)s?"
+    r"|\b\d{1,3}[\s-](?:day|week)[\s-](?:simple\s|exponential\s|weighted\s)?(?:moving\s)?"
+    rf"(?:average|avg))(?![^\W_]|[.,]\d|\s*(?:%|(?:{_UNIT})\b))",
+    re.IGNORECASE,
+)
+#: Text that is a number: ``24,500.50``, ``Rs 24k``, ``(24.5)``.
+_NUMBER_FIRST = re.compile(
+    rf"[\s(+~<>\u2212-]*(?:(?:rs\.?|inr|usd|[\u20b9$])[\s+\u2212-]*)?\.?\d[\d,.]*(?:(?:{_UNIT})\b|(?![^\W\d_]))",
+    re.IGNORECASE,
+)
 #: A figure's name that starts with its period: "52-week high", "50 day average".
 _PERIOD_NAME = re.compile(
-    r"\s*\d+[\s-]?(?:day|week|wk|month|year|yr|w)[\s-]+[^\W\d_]", re.IGNORECASE
+    r"^\s*\d+[\s-]?(?:day|week|wk|month|year|yr|w)(?=[\s-]+[^\W\d_])", re.IGNORECASE
+)
+#: A figure anywhere in a text: three digits, a decimal, grouped digits, a percentage or a currency.
+_FIGURE_INSIDE = re.compile(
+    r"\d{3,}|\d[.,]\d|\d\s*%|(?:\brs\.?|\binr|[\u20b9$])\s*\d", re.IGNORECASE
+)
+#: A number of one or two digits standing alone or with its unit: ``about 14``, ``near 22x``.
+_SHORT_NUMBER = re.compile(
+    rf"(?<![^\W_])(?<![^\W_][-+/])\d{{1,2}}(?:(?P<unit>\s*(?:{_UNIT}))(?![^\W_])|(?![^\W_]))",
+    re.IGNORECASE,
+)
+#: What stands before a short number that is part of a name: ``Leg 2``, ``NIFTY 50``, ``1 of 5``.
+_NUMBERED_NAME = re.compile(
+    r"(?:(?<![^\W_])(?:account|basket|batch|bottom|bucket|cac|case|category|chapter|class|day|dax"
+    r"|dow|expiry|fund|group|item|leg|midcap|model|month|nifty(?:\s+next)?|no|option|part|phase"
+    r"|plan|portfolio|quarter|region|scenario|section|sensex|series|set|site|slot|smallcap|stage"
+    r"|step|stoxx|strategy|team|tier|top|type|v|version|week|year|zone)|\d\s+of)[\s.#]*$",
+    re.IGNORECASE,
+)
+#: What stands after a short number that names a period: ``Rolling 20 day average``.
+_PERIOD_AFTER = re.compile(
+    r"[\s-]?(?:(?:day|week|wk|month|year|yr|w|bar|period)[\s-]+[^\W\d_]"
+    r"|(?:[sew]ma|dma|ma)(?![^\W\d_]))",
+    re.IGNORECASE,
 )
 
 
 def is_figure_text(text: str) -> bool:
-    """Whether text drawn as a figure is a number: ``"24,500.50"``, ``"Rs 24k"``.
+    """Whether text drawn as a figure is a number, or holds one: ``"Rs 24k"``, ``"about 14"``.
 
-    A date, a time and a name that begins with digits (``"52-week high"``, ``"360 ONE"``,
-    a strike's ``"24000 CE"``) are not.
+    A date, a time and a name with digits in it (``"52-week high"``, ``"360 ONE"``,
+    ``"NIFTY 50"``, a strike's ``"24000 CE"``) are not.
     """
-    if _DATE.match(text.strip()) or _PERIOD_NAME.match(text):
-        return False
-    number = _NUMBER_FIRST.match(text)
-    return number is not None and _NAME_AFTER.match(text, number.end()) is None
+    rest = _NAMES_WITH_NUMBERS.sub("", text)
+    rest = _INDEXES_AND_AVERAGES.sub("", _NAME_AFTER.sub("", rest))
+    rest = _PERIOD_NAME.sub("", rest)
+    return (
+        _NUMBER_FIRST.match(rest) is not None
+        or _FIGURE_INSIDE.search(rest) is not None
+        or _holds_short_figure(rest)
+    )
+
+
+def _holds_short_figure(text: str) -> bool:
+    return any(
+        number["unit"] is not None
+        or not (
+            _NUMBERED_NAME.search(text[: number.start()]) or _PERIOD_AFTER.match(text, number.end())
+        )
+        for number in _SHORT_NUMBER.finditer(text)
+    )
 
 
 @dataclass(frozen=True)
@@ -139,11 +190,6 @@ class _At:
 
 #: The fields and indexes still to follow into a value: ``.quote[0].ltp``.
 _Path = tuple[str | _At, ...]
-
-
-def _index_key(index: Node) -> str | None:
-    value = index.value if isinstance(index, openui_lang.Lit) else None
-    return str(value) if isinstance(value, (str, int)) and not isinstance(value, bool) else None
 
 
 def _in_item(path: _Path) -> _Path:
@@ -176,7 +222,7 @@ def _parts(node: Node, path: _Path) -> Iterator[tuple[Node, _Path]]:
     if isinstance(node, openui_lang.Member):
         yield node.target, (node.field, *path)
     elif isinstance(node, openui_lang.Index):
-        yield node.target, (_At(_index_key(node.index)), *path)
+        yield node.target, (_At(index_key(node.index)), *path)
     elif isinstance(node, openui_lang.Obj):
         yield from _entries(node, path)
     elif isinstance(node, openui_lang.Arr):
@@ -191,27 +237,8 @@ def _parts(node: Node, path: _Path) -> Iterator[tuple[Node, _Path]]:
         yield from ((part, path) for part in openui_lang.children(node))
 
 
-class TooLarge(Exception):
-    """The program reuses its lists and names more than one check may follow."""
-
-
-#: Nodes one program's check may visit. A view of the longest markup visits a
-#: tenth of this; a list reused by hundreds of parts would multiply without end.
-MAX_STEPS = 300_000
 #: How long a chain of ``$variables``, each starting as the next, is read.
 MAX_VARIABLE_CHAIN = 4
-#: How many fields and indexes into one value are followed.
-MAX_PATH = 32
-
-
-@dataclass
-class _Budget:
-    left: int = MAX_STEPS
-
-    def spend(self, steps: int = 1) -> None:
-        self.left -= steps
-        if self.left < 0:
-            raise TooLarge
 
 
 @dataclass
@@ -223,7 +250,7 @@ class _Reader:
     """
 
     program: Program
-    budget: _Budget
+    budget: Budget
     seen: set[tuple[str, _Path, bool]] = field(default_factory=set)
 
     def named(self, node: Node, path: _Path, variables: int) -> tuple[Node, int] | None:
@@ -261,8 +288,6 @@ class _Reader:
         else:
             for part, left in _parts(node, path):
                 yield from self.values(part, variables, left)
-            if isinstance(node, openui_lang.Call) and node.name == "Each":
-                yield from self._looped(node, variables)
 
     def _binary(self, node: openui_lang.Binary, variables: int, path: _Path) -> Iterator[Held]:
         if node.op in _COMPARISONS:
@@ -298,18 +323,6 @@ class _Reader:
             return f"{left}{right}"
         return left + right
 
-    def _looped(self, node: openui_lang.Call, variables: int) -> Iterator[Held]:
-        """The list an ``@Each`` goes over, when what it draws reads its loop variable."""
-        if len(node.args) < 3:
-            return
-        listed, variable, drawn = node.args[:3]
-        name = variable.value if isinstance(variable, openui_lang.Lit) else None
-        for part in openui_lang.walk(drawn):
-            self.budget.spend()
-            if isinstance(part, openui_lang.Ref) and part.name == name:
-                yield from self.values(listed, variables)
-                return
-
     def reads(self, node: Node) -> bool:
         """Whether a Query's answer can reach ``node``'s value."""
         seen: set[tuple[str, _Path]] = set()
@@ -335,38 +348,6 @@ class _Reader:
         return False
 
 
-def resolved(program: Program, node: Node) -> Node:
-    """The expression a name stands for, or ``node`` itself."""
-    for _step in range(openui_lang.LITERAL_CHAIN):
-        if not isinstance(node, openui_lang.Ref) or node.name not in program.statements:
-            break
-        node = program.statements[node.name].value
-    return node
-
-
-def settled(program: Program, budget: _Budget, node: Node, depth: int = 0) -> Node:
-    """The expression a name, or a field or an index of a written value, stands for.
-
-    ``node`` itself when only the drawn view knows it.
-    """
-    budget.spend()
-    node = resolved(program, node)
-    if depth > MAX_PATH or not isinstance(node, openui_lang.Member | openui_lang.Index):
-        return node
-    holder = settled(program, budget, node.target, depth + 1)
-    key = node.field if isinstance(node, openui_lang.Member) else _index_key(node.index)
-    found: Node | None = None
-    if isinstance(holder, openui_lang.Obj):
-        budget.spend(len(holder.entries))
-        found = dict(holder.entries).get(key) if key is not None else None
-    elif isinstance(holder, openui_lang.Arr) and isinstance(node, openui_lang.Member):
-        budget.spend(len(holder.items))
-        return openui_lang.Arr(tuple(openui_lang.Member(item, node.field) for item in holder.items))
-    elif isinstance(holder, openui_lang.Arr) and key is not None and key.isdecimal():
-        found = holder.items[int(key)] if int(key) < len(holder.items) else None
-    return node if found is None else settled(program, budget, found, depth + 1)
-
-
 @dataclass
 class Figures:
     """The figures of one dashboard, read within one budget for the whole program.
@@ -374,21 +355,29 @@ class Figures:
     Every method may raise :class:`TooLarge`.
     """
 
+    #: The dashboard's program, its loops over written lists written out.
     program: Program
     #: Each dashboard component's parameters, in order.
     signatures: dict[str, Any]
-    budget: _Budget = field(default_factory=_Budget)
+    budget: Budget = field(default_factory=Budget)
+    _loops: Loops = field(init=False)
     _stands_for: dict[int, tuple[Node, Node]] = field(default_factory=dict)
     _written: dict[int, tuple[bool, bool]] = field(default_factory=dict)
     _named_parts: dict[str, bool] = field(default_factory=dict)
     _entries: dict[int, tuple[bool, ...]] = field(default_factory=dict)
     _markets: dict[int, list[tuple[int, str]]] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        self._loops = Loops(self.program, self.budget)
+        self.program = self._loops.out
+
     def held(self, node: Node | None) -> list[Held]:
         """Every literal of the program that ``node`` can show as its value, or part of it."""
-        if node is None:
-            return []
-        return list(_Reader(self.program, self.budget).values(node))
+        return self._literals(self._loops.written_out(node)) if node is not None else []
+
+    def _literals(self, node: Node | None) -> list[Held]:
+        """:meth:`held` for a node of :attr:`program`, which has its loops written out."""
+        return [] if node is None else list(_Reader(self.program, self.budget).values(node))
 
     def _settled(self, node: Node) -> Node:
         """:func:`settled`, once for each node: the other caches are keyed by its answers."""
@@ -398,7 +387,7 @@ class Figures:
 
     def texts(self, node: Node | None) -> list[str]:
         """Every piece of written text ``node`` can show."""
-        return [part.value for part in self.held(node) if isinstance(part.value, str)]
+        return [part.value for part in self._literals(node) if isinstance(part.value, str)]
 
     def refusal(self) -> tuple[str, str] | None:
         """Why the dashboard may not show the figures it writes, and how to fix it.
@@ -436,7 +425,7 @@ class Figures:
             return False, False
         node = self._settled(node)
         if id(node) not in self._written:
-            figures = [part for part in self.held(node) if part.is_figure]
+            figures = [part for part in self._literals(node) if part.is_figure]
             through_state = any(part.through_state for part in figures)
             self._written[id(node)] = (bool(figures), through_state)
         return self._written[id(node)]
@@ -446,16 +435,20 @@ class Figures:
         return listed.items if isinstance(listed, openui_lang.Arr) else ()
 
     def _arguments(self, call: openui_lang.Call) -> dict[str, Node]:
+        return dict(zip(self._holds(call), call.args, strict=False))
+
+    def _holds(self, call: openui_lang.Call) -> dict[str, str | None]:
+        """What each parameter of a component holds, in the order a call passes them."""
         parameters = self.signatures.get(call.name)
         if call.at or not isinstance(parameters, list):
             return {}
-        return dict(zip((entry["name"] for entry in parameters), call.args, strict=False))
+        return {entry["name"]: entry.get("holds") for entry in parameters}
 
     def _figures(self, call: openui_lang.Call) -> dict[str, Node]:
-        if call.name in _CONTROLS:
-            return {}
-        args = self._arguments(call)
-        return {name: node for name, node in args.items() if name in _FIGURE_PARAMETERS}
+        holds = self._holds(call)
+        return {
+            name: node for name, node in self._arguments(call).items() if holds[name] == _FIGURE
+        }
 
     def _state_figure(self, call: openui_lang.Call) -> str | None:
         figures = self._figures(call).items()

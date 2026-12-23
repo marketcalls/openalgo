@@ -829,6 +829,288 @@
       "markup": "root = Col([t])\nt = Title(@Format(@Append([], {ltp: 24500})[0].ltp))",
       "refused": false,
       "typed": true
+    },
+    {
+      "name": "a read chart in a Row 320 high",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([Card(\"Now\", [Leaderboard(m.results.symbol, m.results.ltp)])], 320)])\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a read table of 100 rows a page",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [Table([Column(\"Symbol\", m.results.symbol), Column(\"LTP\", m.results.ltp)], 100)])\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a read leaderboard of the top 100",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [Leaderboard(m.results.symbol, m.results.ltp, null, null, null, 100)])\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a read heatmap centred on zero",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [Heatmap(m.results.symbol, m.results.exchange, m.results.ltp, null, true, 0)])\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a read heatmap centred on a typed level",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [Heatmap(m.results.symbol, m.results.exchange, m.results.ltp, null, true, 24000)])\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a typed table of 100 rows a page",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [Table([Column(\"Bank\", [\"SBI\"]), Column(\"Branches\", [5])], 100)])",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col grid of read figures with cells 240 wide",
+      "markup": "root = Col([t])\nt = Grid([Text(q.quote.ltp)], 2, 240, 4)\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col box of a read figure 320 wide",
+      "markup": "root = Col([t])\nt = Box([Text(q.quote.ltp)], \"col\", 2, 2, null, 120, false, 320, \"480px\")\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col carousel of read figures 260 wide",
+      "markup": "root = Col([t])\nt = Carousel([Text(q.quote.ltp)], 260)\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col chart of read rows 240 high",
+      "markup": "root = Col([t])\nt = Chart(\"bar\", m.results, \"symbol\", [\"ltp\"], \"number\", false, 240)\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col chart of typed rows 240 high",
+      "markup": "root = Col([t])\nt = Chart(\"bar\", [{s: \"SBI\", v: 5}], \"s\", [\"v\"], \"number\", false, 240)",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col input that takes 100 to 5000",
+      "markup": "root = Col([t])\nt = Col([Input($n, \"Quantity\", \"number\", null, {min: 100, max: 5000}), Text(q.quote.ltp)])\n$n = \"\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col payoff of 750 of a leg",
+      "markup": "root = Col([t])\nt = Payoff([{symbol: \"NIFTY30DEC2624000CE\", exchange: \"NFO\", action: \"BUY\", quantity: 750}])",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a figure typed as a read's suffix",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"LTP\", q.quote.ltp, {type: \"number\", suffix: \" of 24500\"})])])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a price in loops that reuse one name",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each(g, \"r\", Kpi(r.n, @Max(@Each(r.x, \"r\", r.v)))))])\ng = [{n: \"LTP\", x: [{v: 24500}, {v: 24400}]}]",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a figure in loops that reuse one name",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each(g, \"r\", Kpi(r.n, @Max(@Each(r.x, \"r\", r.v)))))])\ng = [{n: \"Branches\", x: [{v: 5}]}]",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "read prices in loops that reuse one name",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each(g, \"r\", Kpi(r.n, @Max(@Each(m.results, \"r\", r.ltp)))))])\ng = [{n: \"LTP\"}]\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a price in a loop whose variable is also a name",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each([24500], \"r\", Kpi(\"LTP\", r)))])\nr = \"x\"",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a price drawn by a loop",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each([24500], \"v\", Kpi(\"LTP\", v)))])",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a price in a field of a looped row",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each(rows, \"r\", Kpi(r.n, r.v)))])\nrows = [{n: \"P/E\", v: 22.1}, {n: \"LTP\", v: 24500}]",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a read price and a typed ratio drawn by a loop",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each(rows, \"r\", Kpi(r.n, r.v)))])\nrows = [{n: \"P/E\", v: 22.1}, {n: \"LTP\", v: q.quote.ltp}]\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "prices in a series drawn by a loop",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [TimeSeries([\"a\", \"b\"], @Each([[24500, 24510]], \"v\", Series(\"LTP\", v)))])",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "prices in a column drawn by a loop",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [Table(@Each([[24500, 24510]], \"v\", Column(\"LTP\", v)))])",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a price in a pair drawn by a loop",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [KeyValues(@Each([24500], \"v\", KeyValue(\"LTP\", v)))])",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a pair drawn by a loop under a price title",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"LTP now\", [KeyValues(@Each([24500], \"v\", KeyValue(\"NIFTY\", v)))])",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "prices and their labels each listed by a loop",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [Leaderboard(@Each(rows, \"r\", r.n), @Each(rows, \"r\", r.v))])\nrows = [{n: \"P/E\", v: 22.1}, {n: \"LTP\", v: 24500}]",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a price drawn by a loop over a $variable",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each($v, \"v\", Kpi(\"LTP\", v)))])\n$v = [24500]",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a price drawn by a loop over filtered rows",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each(@Filter(rows, \"v\", \">\", 5), \"r\", Kpi(\"LTP\", r.v)))])\nrows = [{v: 24500}]",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "read prices of strikes a loop names",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each([24000, 24100], \"k\", Kpi(\"LTP\", @Filter(c.chain, \"strike\", \"==\", k)[0].ce.ltp)))])\nc = Query(\"option_chain\", {underlying: \"NIFTY\", exchange: \"NSE_INDEX\"}, {chain: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a column of read prices of strikes a loop names",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"Now\", [Table([Column(\"Symbol\", [\"CE\", \"PE\"]), Column(\"LTP\", @Each([24000, 24100], \"k\", @Filter(c.chain, \"strike\", \"==\", k)[0].ce.ltp))])])\nc = Query(\"option_chain\", {underlying: \"NIFTY\", exchange: \"NSE_INDEX\"}, {chain: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "read prices of rows a loop counts",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each([0, 1], \"n\", Kpi(\"LTP\", m.results[n].ltp)))])\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a strike a loop names as a read's fallback",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis(@Each([24000], \"k\", Kpi(\"LTP\", @Filter(c.chain, \"strike\", \"==\", k)[0].ce.ltp || k)))])\nc = Query(\"option_chain\", {underlying: \"NIFTY\", exchange: \"NSE_INDEX\"}, {chain: []})",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a volatility of about two digits",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"IV\", \"about 14\")])])",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a price of two digits after its name",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"NIFTY\", \"LTP 45\")])])",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a volatility near a multiple",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"IV\", \"near 22x\")])])",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a delta that starts with its point",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"Delta\", \".5\")])])",
+      "refused": true,
+      "typed": true
+    },
+    {
+      "name": "a count of about two digits",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"Branches\", \"about 14\")])])",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "numbered names beside read prices",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"LTP now\", [Table([Column(\"Leg\", [\"Leg 1\", \"NIFTY 50\", \"Nifty Next 50\"]), Column(\"LTP\", m.results.ltp)])])\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "an index of 500 shares as a read price's label",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"NIFTY 500\", q.quote.ltp)])])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "an index of 500 shares and an average in titles",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([k])])\nk = Card(\"BSE 500 and NIFTY 200 against the 200 DMA\", [Leaderboard(m.results.symbol, m.results.ltp)])\nm = Query(\"multi_quotes\", {symbols: [{symbol: \"SBIN\", exchange: \"NSE\"}]}, {results: []})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col title of an index and an average",
+      "markup": "root = Col([t])\nt = Col([Title(\"NIFTY 500 above its 200-day moving average\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "500 written as an index's figure",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"NIFTY 500\", 500)])])",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "500 written as an index's name in a figure",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"Index\", \"NIFTY 500\")])])",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col title of 500 points",
+      "markup": "root = Col([t])\nt = Title(\"NIFTY 500 points up\")",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col title of an index joined to 500",
+      "markup": "root = Col([t])\nt = Title(\"NIFTY \" + 500)",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col title of a price and an average",
+      "markup": "root = Col([t])\nt = Title(\"SBIN 812 above its 200 DMA\")",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col text of an index and 500 in pieces",
+      "markup": "root = Col([t])\nt = Text([\"BSE \", 500])",
+      "refused": false,
+      "typed": true
     }
   ],
   "roots": [
@@ -894,7 +1176,17 @@
       "13 L Cr",
       "२४५००",
       "5 lots",
-      "₹24k"
+      "₹24k",
+      "about 14",
+      "LTP 45",
+      "near 22x",
+      ".5",
+      "-.5",
+      "IV (14)",
+      "around 24,500",
+      "NIFTY 14 points",
+      "Leg 22x",
+      "roughly 14 now"
     ],
     "notFigure": [
       "Q2 FY27",
@@ -912,7 +1204,15 @@
       "Above",
       "N/A",
       "-",
-      ""
+      "",
+      "Leg 2",
+      "NIFTY 50",
+      "Nifty Next 50",
+      "Day 1 of 5",
+      "T+1",
+      "Su-30",
+      "Rolling 20 day average",
+      "Phase 2"
     ],
     "figureInProse": [
       "NIFTY at 24350",
@@ -931,7 +1231,14 @@
       "ATM IV: 14",
       "P&L is -45",
       "trading at 45",
-      "Low: 45"
+      "Low: 45",
+      "NIFTY 500 points up",
+      "BSE LTP 500",
+      "SBIN 812 above its 200 DMA",
+      "NIFTY 500 at 22,000",
+      "Bank Nifty 500",
+      "200 DMA 24100",
+      "NIFTY 505"
     ],
     "notFigureInProse": [
       "Day 1 of 5",
@@ -948,7 +1255,14 @@
       "Volume 20 SMA",
       "NIFTY 50",
       "Open 3 positions",
-      "High 5"
+      "High 5",
+      "NIFTY 500",
+      "BSE 500 today",
+      "NIFTY Midcap 150",
+      "S&P BSE 500",
+      "Above the 200 DMA",
+      "200-day moving average",
+      "Nifty 200 leaders"
     ]
   }
 }

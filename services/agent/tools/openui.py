@@ -85,7 +85,7 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TypeGuard
 
-from services.agent import openui_lang, views, web_sources, written_figures
+from services.agent import openui_lang, openui_names, views, web_sources, written_figures
 from services.agent.frames import Ui
 from services.agent.prompts import UI_GUIDE_TOOL, wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument, strip_code_fence
@@ -247,7 +247,7 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
     if known["root"] == DASHBOARD:
         try:
             _check_dashboard(program, known["parameters"])
-        except written_figures.TooLarge:
+        except openui_names.TooLarge:
             _refuse(
                 "it reuses its lists and names in too many places to check",
                 "Write a smaller view: fewer parts, each reading its own list.",
@@ -273,7 +273,7 @@ def _parse(text: str, known: dict[str, Any]) -> openui_lang.Program:
 
 def _entry_component(program: openui_lang.Program) -> str | None:
     entry = program.statements.get(program.entry) if program.entry else None
-    value = written_figures.resolved(program, entry.value) if entry is not None else None
+    value = openui_names.resolved(program, entry.value) if entry is not None else None
     return value.name if isinstance(value, openui_lang.Call) and not value.at else None
 
 
@@ -439,7 +439,7 @@ def _check_arguments(program: openui_lang.Program, signatures: dict[str, Any]) -
             )
         for position, parameter in enumerate(parameters):
             passed = call.args[position] if position < len(call.args) else None
-            arg = written_figures.resolved(program, passed) if passed is not None else None
+            arg = openui_names.resolved(program, passed) if passed is not None else None
             _check_argument(where, parameter, arg, signature)
 
 
@@ -543,6 +543,7 @@ def _check_queries(program: openui_lang.Program) -> None:
 def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -> None:
     _check_dashboard_sources(program)
     figures = written_figures.Figures(program, signatures)
+    program = figures.program
     refused = figures.refusal()
     if refused is not None:
         _refuse(*refused)
@@ -566,16 +567,16 @@ def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -
 
 def _check_dashboard_sources(program: openui_lang.Program) -> None:
     entry = program.statements[program.entry].value if program.entry else None
-    root = written_figures.resolved(program, entry) if entry is not None else None
+    root = openui_names.resolved(program, entry) if entry is not None else None
     listed = (
-        written_figures.resolved(program, root.args[0])
+        openui_names.resolved(program, root.args[0])
         if isinstance(root, openui_lang.Call) and root.args
         else None
     )
     drawn = {
         id(part)
         for item in (listed.items if isinstance(listed, openui_lang.Arr) else ())
-        if isinstance(part := written_figures.resolved(program, item), openui_lang.Call)
+        if isinstance(part := openui_names.resolved(program, item), openui_lang.Call)
     }
     for _statement, call in program.calls():
         if not call.at and call.name == WEB_SOURCES and id(call) not in drawn:
@@ -597,12 +598,12 @@ def _literal(program: openui_lang.Program, node: openui_lang.Node | None) -> Any
 
 
 def _series_values(program: openui_lang.Program, node: openui_lang.Node | None) -> list[Any]:
-    listed = written_figures.resolved(program, node) if node is not None else None
+    listed = openui_names.resolved(program, node) if node is not None else None
     if not isinstance(listed, openui_lang.Arr):
         return []
     values = []
     for item in listed.items:
-        series = written_figures.resolved(program, item)
+        series = openui_names.resolved(program, item)
         if isinstance(series, openui_lang.Call) and series.name == "Series" and series.args[1:]:
             values.append(_literal(program, series.args[1]))
         else:
@@ -648,7 +649,7 @@ def _check_point_map(figures: written_figures.Figures, args: dict[str, openui_la
 
 
 def _check_time_series(program: openui_lang.Program, args: dict[str, openui_lang.Node]) -> None:
-    listed = written_figures.resolved(program, args["series"]) if "series" in args else None
+    listed = openui_names.resolved(program, args["series"]) if "series" in args else None
     count = len(listed.items) if isinstance(listed, openui_lang.Arr) else 0
     if count > MAX_TIME_SERIES:
         _refuse(
