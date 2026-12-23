@@ -1988,7 +1988,7 @@ def test_every_supported_python_can_hand_a_null_device_to_its_children(monkeypat
 
     assert inside.devnull_patchable()
     kept = os.open(os.devnull, os.O_RDWR)
-    monkeypatch.setattr(subprocess.Popen, "_get_devnull", subprocess.Popen._get_devnull)
+    monkeypatch.setattr(subprocess.Popen, "_get_devnull", vars(subprocess.Popen)["_get_devnull"])
     try:
         inside._hand_devnull(kept)
         done = subprocess.run(
