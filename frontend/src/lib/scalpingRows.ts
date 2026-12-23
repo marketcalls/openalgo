@@ -139,6 +139,7 @@ export function buildPositionRows(
       sl: sl ? sl.currentSl : null,
       target: sl && sl.target > 0 ? sl.target : null,
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
+      stopExit: (netQty !== 0 && sl?.exit) || null,
       realizedPnl,
       unrealizedPnl,
       totalPnl: realizedPnl + unrealizedPnl,

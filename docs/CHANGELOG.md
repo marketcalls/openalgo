@@ -8,6 +8,34 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Scalping: a stop-loss exit is never sent twice
+
+For the stops you set on `/scalping`, with every broker.
+
+- **A stop no longer sells more than you hold.** If the broker's answer to the
+  exit order was lost or unclear, the stop used to send the whole exit again
+  after 3 seconds, which could leave you with a new position the other way.
+  An order that may have reached the broker is now never sent again.
+- **"Needs you".** When OpenAlgo cannot tell what became of an order, the stop
+  stays on the row, stops firing by itself, and tells you how much went out and
+  what to check. Look at the order book and close what is left. Saving the stop
+  again makes it fire again, for the whole open position.
+- **"Trying again".** An order the broker refused is tried again while the price
+  is beyond the stop, after 3 seconds and then less often, up to once a minute.
+  You are told after about a minute and a half, and again when it goes through.
+- **A large exit that went out in part is finished, not repeated.** Above the
+  exchange's freeze limit an exit is several orders. When some were accepted and
+  some refused, the stop was removed with part of the position open. The refused
+  part now follows.
+- **A position book that cannot be read is no longer taken for a closed
+  position**, which removed the stop. This includes an expired session or a
+  server error at Flattrade.
+- **Close, Close all and F6 report a success only when every order was
+  accepted.** Otherwise they say how much went out.
+- **Upgrade from 2.0.4.4:** nothing to run. OpenAlgo adds one small table when it
+  starts. Your saved stops stay as they are, and they fire even where that table
+  cannot be added.
+
 ### AI engines: install, sign in, ready
 
 - **An AI engine tests itself after you sign in.** Setting up an engine is now

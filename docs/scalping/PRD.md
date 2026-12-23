@@ -108,7 +108,27 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   The React `useTrailingSL` hook is now **config + display only** (no executor) — exactly
   one engine, no double-exit.
 - **Freeze-safe exits** sized to the *current* live position via
-  `blueprints.scalping._reducing_exit`; SL cleared only on a confirmed exit.
+  `blueprints.scalping._reducing_exit`.
+- **No order of an exit is sent twice** (`services/scalping_exit.py`). Each order of an exit
+  ends as accepted, refused or unknown, read from the broker's own answer
+  (`utils/order_outcome.py`):
+  - *Refused* means nothing is at the broker: OpenAlgo held the order back, or the broker
+    rejected it in its own words. It is tried again while the price is beyond the stop, with
+    waits of 3 s that double up to 60 s, and the position is read before each try.
+  - *Unknown* is everything else: a timeout, a dropped connection, HTTP 5xx, an answer that is
+    empty, unreadable or has no order id. It is never sent again.
+  - From the first order that was accepted or is unknown, all tries together send no more
+    than the exit set out to close. A position read can lower that, never raise it.
+- **The SL is cleared** when every order was accepted or a successful read shows the position
+  flat. A failed position read is never flat.
+- **"Needs you".** An exit with an unknown order keeps its stop and does not fire by itself
+  again. The row and an alert say what went out and what did not. Saving any stop for the leg
+  clears this, and the new stop fires for the whole open position.
+- **Restart-safe.** What an exit sends is saved in `scalping_stop_exit` before the first order
+  goes out. After a restart only orders recorded as refused may go again. If that save fails,
+  the exit is sent all the same.
+- **Reversed or added to.** A position turned to the other side ends the exit without an order.
+  A quantity added after an order went out is not sold; the trader is told that it has no stop.
 - **Reconnect-safe** (re-subscribes on auth), **FD-safe** (one shared WS connection, per-
   iteration scoped-session cleanup, `atexit` teardown).
 
@@ -152,10 +172,10 @@ position is ≥1 in profit.
 | `GET /scalping/api/futures` | Futures contracts (nearest-first) |
 | `GET /scalping/api/search` | Equity/instrument search |
 | `POST /scalping/api/order` | Place MARKET order (validated, tracked w/ mode) |
-| `POST /scalping/api/close_leg` | Freeze-safe single-leg exit |
-| `POST /scalping/api/close_all` | Close scalping-scoped positions (current mode) |
+| `POST /scalping/api/close_leg` | Freeze-safe single-leg exit; a success only when every order was accepted |
+| `POST /scalping/api/close_all` | Close scalping-scoped positions (current mode); a success only when every order was accepted |
 | `POST /scalping/api/cancel_all` | Cancel all open orders |
-| `GET/POST/DELETE /scalping/api/sl` | SL/TP/TSL state (mode-scoped; notifies monitor) |
+| `GET/POST/DELETE /scalping/api/sl` | SL/TP/TSL state (mode-scoped; notifies monitor); GET adds `exit_state` and `exit_message` of an unfinished exit |
 | `GET/DELETE /scalping/api/tracked` | Scalping list (mode-scoped) |
 
 ---
@@ -165,6 +185,8 @@ position is ≥1 in profit.
 - **`ScalpingSLState`** — one row per leg's SL config: side, entry, qty, initial/current SL,
   trailing on/step, highest/lowest, target, **mode**, is_active.
 - **`ScalpingTrackedSymbol`** — (symbol, exchange, product, **mode**) the terminal has traded.
+- **`ScalpingStopExit`**: what the unfinished exit of a leg's stop has sent (**mode**-scoped).
+  Created at startup; removed with the stop, or when the stop is saved again.
 
 Both migrate idempotently (added `lowest_price`, `target`, `mode` columns).
 
@@ -174,6 +196,9 @@ Both migrate idempotently (added `lowest_price`, `target`, `mode` columns).
 
 - **Unit:** `test/test_scalping_risk_monitor.py` (23 tests) — SL/TP/TSL triggers for long &
   short, trailing edge cases, event-driven `_on_tick`, and **mode segregation**.
+- **Stop exits:** `test/test_scalping_stop_exit.py` drives the shipped routes, monitor and
+  Zerodha plugin against a fake exchange that fails a test when more was sent than was open.
+  `test/test_order_outcome.py` checks what each broker plugin's answers are taken for.
 - **Sandbox lifecycle:** `docs/scalping/ORDER_LIFECYCLE_TESTS.md` (20/20) — entry/scale/
   partial+full exit, short cycle, freeze-split (28→27+1), futures, guards, cancel-all,
   tracking; plus a live end-to-end of the server engine (entry → breach tick → auto-exit →

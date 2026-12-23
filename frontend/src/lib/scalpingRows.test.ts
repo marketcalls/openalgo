@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { fromBackend, type SLState } from '@/hooks/useTrailingSL'
+import type { StopExitState } from '@/types/scalping'
 import type { Position, Trade } from '@/types/trading'
 import { buildPositionRows } from './scalpingRows'
 
@@ -30,7 +32,38 @@ const trade = (o: Partial<Trade>): Trade =>
     ...o,
   }) as Trade
 
+const stop = (exit_state: StopExitState | null): Record<string, SLState> => ({
+  [`NFO:${SYM}:NRML`]: fromBackend({
+    symbol: SYM,
+    exchange: 'NFO',
+    product: 'NRML',
+    side: 'BUY',
+    entry_price: 100,
+    quantity: 65,
+    initial_sl: 90,
+    trailing_enabled: false,
+    trailing_step: null,
+    highest_price: null,
+    lowest_price: null,
+    current_sl: 90,
+    target: null,
+    is_active: true,
+    exit_state,
+    exit_message: exit_state && '1800 of 5400 went out.',
+  }),
+})
+
 describe('buildPositionRows', () => {
+  it('shows what an unfinished stop exit says while the position is open', () => {
+    const open = [pos({ quantity: 65 })]
+    expect(buildPositionRows(open, [], stop('needs_you'))[0].stopExit).toEqual({
+      state: 'needs_you',
+      message: '1800 of 5400 went out.',
+    })
+    expect(buildPositionRows(open, [], stop(null))[0].stopExit).toBeNull()
+    expect(buildPositionRows([pos({})], [], stop('needs_you'))[0].stopExit).toBeNull()
+  })
+
   it('takes net qty from the positionbook (authoritative), not trade imbalance', () => {
     // Today's trades net -65, but the leg is absent from the positionbook (closed) ->
     // must read flat, not a phantom open short. (Regression test for the F6 bug.)

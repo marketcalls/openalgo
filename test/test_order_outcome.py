@@ -17,12 +17,12 @@ from typing import Any
 
 import httpx
 import pytest
+from scalping_desk import PLACED, load_plugin, use_network
 
 import database.auth_db as auth_db
 import utils.httpx_client as httpx_client
 from services import positionbook_service
 from services.scalping_exit import Leg, read_open_quantity
-from test.scalping_desk import PLACED, load_plugin, use_network
 from test.test_position_read_failure import BROKERS, REQUEST_AWARE, SPECS
 from utils.broker_backpressure import BrokerBusyError
 from utils.order_outcome import (

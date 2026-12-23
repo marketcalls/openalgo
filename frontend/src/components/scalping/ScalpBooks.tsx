@@ -1,5 +1,5 @@
 import { Inbox } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { signTone } from '@/components/books-a/bookStyles'
 import { statusTone } from '@/components/trading/dock/blotter'
 import { SideTag, STATUS_VARIANT } from '@/components/trading/dock/cells'
@@ -17,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { MISSING } from '@/lib/classes'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { cn } from '@/lib/utils'
-import type { ScalpingPositionRow } from '@/types/scalping'
+import type { ScalpingPositionRow, StopExit, StopExitState } from '@/types/scalping'
 import type { Order, Trade } from '@/types/trading'
 import { RULE } from './scalpLook'
 
@@ -90,6 +90,24 @@ function Fig({
   )
 }
 
+const STOP_EXIT_LABEL: Record<StopExitState, string> = {
+  retrying: 'Trying again',
+  needs_you: 'Needs you',
+  needs_you_retrying: 'Needs you, trying again',
+}
+
+/** What a stop that fired could not finish, in words. */
+function StopExitNote({ exit }: { exit: StopExit }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs whitespace-normal">
+      <Badge variant={exit.state === 'retrying' ? 'warning' : 'loss'}>
+        {STOP_EXIT_LABEL[exit.state]}
+      </Badge>
+      <span className="min-w-0 text-foreground">{exit.message}</span>
+    </div>
+  )
+}
+
 const LIST_ROW = cn('flex flex-col gap-1.5 border-b px-3 py-2.5', RULE)
 
 // On a phone the three tabs fill a 44 track and the current one is lifted;
@@ -134,7 +152,8 @@ function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
           const open = r.netQty !== 0
           const dec = priceDecimals(r.exchange)
           return (
-            <TableRow key={`${r.exchange}:${r.symbol}:${r.product}`} className="group">
+            <Fragment key={`${r.exchange}:${r.symbol}:${r.product}`}>
+            <TableRow className={cn('group', r.stopExit && 'border-b-0')}>
               <TableCell className={cn(PIN, 'py-1 font-mono text-xs font-medium')}>
                 {r.symbol}
               </TableCell>
@@ -202,6 +221,14 @@ function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
               </TableCell>
               <TableCell className={cn(NUM, 'py-1')}>{r.sellQty}</TableCell>
             </TableRow>
+            {r.stopExit && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={18} className="pt-0 pb-2">
+                  <StopExitNote exit={r.stopExit} />
+                </TableCell>
+              </TableRow>
+            )}
+            </Fragment>
           )
         })}
         {rows.length === 0 && (
@@ -274,6 +301,7 @@ function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
                 </span>
               )}
             </div>
+            {r.stopExit && <StopExitNote exit={r.stopExit} />}
             {/* The day's fills, on a phone too, at full contrast. */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <Fig label="R. P&L" className={signTone(r.realizedPnl)}>

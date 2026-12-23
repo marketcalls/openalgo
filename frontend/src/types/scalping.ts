@@ -89,6 +89,9 @@ export interface ScalpingOrderResponse {
 }
 
 // Stop-loss / trailing-SL state persisted per (symbol, exchange, product) leg.
+/** An exit of the stop that has not finished: tried again by itself, or left to the trader. */
+export type StopExitState = 'retrying' | 'needs_you' | 'needs_you_retrying'
+
 export interface ScalpingSLState {
   symbol: string
   exchange: string
@@ -105,11 +108,18 @@ export interface ScalpingSLState {
   current_sl: number | null
   target: number | null
   is_active: boolean
+  exit_state?: StopExitState | null
+  exit_message?: string | null
 }
 
 export interface SLStatesResponse {
   status: string
   data: ScalpingSLState[]
+}
+
+export interface StopExit {
+  state: StopExitState
+  message: string
 }
 
 // Derived per-(symbol, exchange, product) row for the position book.
@@ -126,6 +136,7 @@ export interface ScalpingPositionRow {
   sl: number | null
   target: number | null // take-profit price (null = none)
   trailingStep: number | null // trailing step when TSL enabled (null = off)
+  stopExit: StopExit | null
   realizedPnl: number
   unrealizedPnl: number
   totalPnl: number
