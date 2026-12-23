@@ -9,7 +9,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-ENTRY = "websocket_proxy.server:main"
+ENTRY = "evals.login.proxy:serve" if os.name == "nt" else "websocket_proxy.server:main"
+
+
+def serve() -> None:
+    """Match the Windows event loop used by websocket_proxy.app_integration."""
+    import asyncio
+
+    from websocket_proxy.server import main
+
+    # The child starts server.main directly, bypassing the app's loop setup.
+    # ZeroMQ needs add_reader for revocations. A Proactor loop relies on a
+    # separate selector thread to forward these events to the proxy.
+    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
 
 
 @dataclass
