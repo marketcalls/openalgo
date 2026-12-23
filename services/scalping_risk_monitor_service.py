@@ -358,10 +358,14 @@ class _Ended:
     opened: int = 0
     opened_at: float = 0.0
 
-    @property
-    def left(self) -> int:
-        """How much of the position it did not close for certain."""
-        return self.sent.covered + self.opened - self.sent.accepted
+    def for_stop(self, before: StopExit) -> StopExit:
+        """``before`` when the stop goes on where a Close has ended.
+
+        It may send all that Close did not get accepted for certain.
+        """
+        accepted = tuple(o for o in self.sent.gone if o.outcome is Outcome.ACCEPTED)
+        rest = self.sent.covered + self.opened - self.sent.accepted
+        return replace(before, gone=accepted, refused=(OrderOutcome(rest, Outcome.NOT_SENT),))
 
 
 class _Left(NamedTuple):
@@ -895,11 +899,10 @@ class ScalpingRiskMonitor:
         if before.action not in ("", action):
             self._end_reversed(run)
             return None
+        if close is not None and not before.gone:
+            before = close.for_stop(before)
         before = replace(before, action=action).seeing(abs(net_qty))
         quantity = before.sendable(abs(net_qty))
-        is_a_rest = bool(before.gone) or close is not None
-        if close is not None and not before.gone:
-            quantity = min(quantity, close.left)
         if quantity == 0:
             return None
         run.told_to_wait = before.told_to_wait
@@ -932,8 +935,8 @@ class ScalpingRiskMonitor:
             logger.info(
                 "Scalping auto-exit (%s) %s %s %d @~%.2f", reason, action, symbol, quantity, ltp
             )
-            is_a_rest = is_a_rest or bool(run.by_hand)
-            return partial(self._look_for_added, run, after) if is_a_rest else None
+            has_more = before.gone or run.by_hand
+            return partial(self._look_for_added, run, after) if has_more else None
         logger.error("Scalping auto-exit for %s not finished: %s", symbol, after.message)
         if self._is_removed(run):
             self._tell_removed(run, after)

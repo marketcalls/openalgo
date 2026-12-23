@@ -105,6 +105,15 @@ def test_a_part_refused_leaves_the_stop_on_for_exactly_that(desk, presses, momen
     assert not desk.stop_is_on()
 
 
+def test_a_refused_try_does_not_forget_what_the_close_has_closed(desk, presses) -> None:
+    exchange = desk.open(FREEZE * 2, ["fill", "refused", "refused", "refused"])
+    exchange.position_lag = 60.0
+    desk.clock.at(0, presses.close_row)
+    fall_at(desk, 1, 40)
+    assert sizes(exchange) == [FREEZE] * 5
+    assert exchange.may_close() == FREEZE * 2
+
+
 def test_a_close_that_waits_for_approval_leaves_a_stop_that_has_not_fired(
     desk, presses, monkeypatch
 ) -> None:

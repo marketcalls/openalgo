@@ -8,15 +8,13 @@ when the position book is late. The harness is in ``scalping_desk``.
 
 from __future__ import annotations
 
-import random
 import time
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import NamedTuple
 
 import greenlet
 import pytest
-from scalping_desk import FREEZE, LEG, Presses, fall_on, once, once_answered
+from scalping_desk import FREEZE, LEG, fall_on, once, once_answered
 
 import blueprints.scalping as scalping
 import extensions
@@ -605,100 +603,3 @@ def test_the_page_hears_how_many_of_a_split_order_were_placed(
     desk.clock.run(5)
     counts = [(data["successful"], data["total"], data["caller_tells"]) for data in said]
     assert counts == [(3 if second == "fill" else 2, 3, caller_tells)]
-
-
-# ---------------------------------------------------------------- whatever the trader does
-
-
-class Run(NamedTuple):
-    """What one random run came to."""
-
-    #: More at the exchange than was open.
-    over: int
-    #: The longest an open part stayed beyond the stop with nothing on its way for
-    #: it, in seconds. Once the trader has removed the stop that is their choice.
-    bare: float
-    #: How many orders got no clear answer. A Close may repeat those.
-    unclear: int
-
-
-ANSWERS = ["fill"] * 5 + ["refused", "refused_200", "no_route"]
-UNCLEAR = ["lost", "lost_resting", "gateway"]
-WAITS = ["", "", "", "@1", "@5", "@15"]
-
-
-def one_run(desk, seed: int, horizon: int = 90) -> Run:
-    """A stop fires, and the trader closes or removes it at any moment, once or twice.
-
-    One press in four is a double click or two buttons in a row, before the first
-    has its answer. The row is not refreshed while an exit is on its way, only
-    after an answer to them. Reads may hang or fail from the moment they press,
-    books are up to a minute late, and any answer may be slow, a refusal, or in
-    half of the runs unclear. Once the stop is gone and nothing of theirs is
-    under way, they close only what the book shows rightly, which is the limit of
-    every release.
-    """
-    chance = random.Random(seed)
-    answers = ANSWERS + (UNCLEAR if seed % 2 else [])
-    script = [chance.choice(answers) + chance.choice(WAITS) for _ in range(20)]
-    parts = chance.choice([1, 2, 3, 5, 10])
-    exchange = desk.open(FREEZE * parts, script)
-    exchange.position_lag = float(chance.choice([0, 0, 0.5, 2, 8, 60]))
-    scalping_db.track_symbol(**LEG, mode="live")
-    presses = Presses(desk)
-    row = exchange.opened
-    pressed = 0
-    is_removed = False
-
-    def press() -> None:
-        nonlocal pressed, is_removed, row
-        is_late = exchange.shown() != exchange.left()
-        if is_late and not pressed and not desk.monitor._states:
-            return
-        pressed += 1
-        trouble = chance.choice(["", "", "hangs", "fails"])
-        if trouble == "hangs":
-            exchange.reads_hang_until = desk.clock.now + chance.choice([3, 30, 240])
-        elif trouble == "fails":
-            exchange.position_answer = lambda: (False, {"status": "error", "message": "no"}, 500)
-            desk.clock.at(chance.random() * 20, lambda: setattr(exchange, "position_answer", None))
-        close_row = (lambda: presses.close_row(row)) if row else presses.close_all
-        choice = chance.choice([close_row, presses.close_all, presses.remove])
-        is_removed = is_removed or choice == presses.remove
-        choice()
-        pressed -= 1
-        row = exchange.shown()
-
-    for _ in range(chance.choice([1, 1, 2])):
-        moment = chance.random() * chance.choice([1, 4, 20])
-        desk.clock.at(moment, press)
-        if chance.random() < 0.25:
-            desk.clock.at(moment + chance.choice([0.05, 0.2, 1]), press)
-
-    bare = longest = 0.0
-
-    def look() -> None:
-        nonlocal bare, longest, row
-        if not desk.monitor._exit_inflight:
-            row = exchange.shown()
-        waits = exchange.may_close() < exchange.opened and not exchange.is_busy
-        bare = bare + 0.1 if waits and not is_removed else 0.0
-        longest = max(longest, bare)
-
-    for tenth in range(horizon * 10):
-        desk.clock.at(tenth / 10, lambda: desk.tick(90.0))
-        desk.clock.at(tenth / 10 + 0.05, look)
-    desk.clock.run(horizon)
-    used = [answer.partition("@")[0] for answer in script[: len(script) - len(exchange.script)]]
-    unclear = sum(answer in UNCLEAR for answer in used)
-    return Run(max(0, exchange.may_close() - exchange.opened), round(longest, 1), unclear)
-
-
-@pytest.mark.parametrize("seed", range(300))
-def test_closing_or_removing_at_any_moment_closes_no_more_than_the_order_on_its_way(
-    desk, seed
-) -> None:
-    run = one_run(desk, seed)
-    desk.exchange.faults.clear()
-    assert run.over <= FREEZE * (1 + run.unclear)
-    assert desk.monitor._closing == {}

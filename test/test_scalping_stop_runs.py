@@ -1,0 +1,187 @@
+"""Two contracts whose stops fire while a trader does whatever they like, at random.
+
+Each price reaches its stop before, during or after the trader closes. They press
+once or twice, enter again and close again, with slow, refused and unclear answers
+and a position book that is up to a minute late. Nothing may be closed twice but
+an order without a clear answer. The harness is in ``scalping_desk``.
+"""
+
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass
+from typing import NamedTuple
+
+import pytest
+from scalping_desk import FREEZE, LOT, Exchange, Presses
+
+import blueprints.scalping as scalping
+from database import scalping_db
+
+pytest_plugins = ["scalping_desk"]
+
+ANSWERS = ["fill"] * 5 + ["refused", "refused_200", "no_route"]
+UNCLEAR = ["lost", "lost_resting", "gateway"]
+WAITS = ["", "", "", "@1", "@5", "@15"]
+#: A trader whose stop is gone closes for this long whatever the book shows, and
+#: later only what it shows rightly. That is the limit of every release.
+CARELESS_SEC = 2.8
+
+
+class Run(NamedTuple):
+    """What one random run came to."""
+
+    #: More at the exchange than was open.
+    over: int
+    #: The longest an open part stayed beyond its stop with nothing on its way for
+    #: it, in seconds. Once the trader has removed the stop that is their choice.
+    bare: float
+    #: How many orders got no clear answer.
+    unclear: int
+
+
+@dataclass
+class Contract:
+    """One of the two, and what the trader sees of it."""
+
+    exchange: Exchange
+    falls_at: float
+    row: int
+    has_stop: bool = True
+    pressed: int = 0
+    closed_at: float = 0.0
+    was_closing: bool = False
+    bare: float = 0.0
+    longest: float = 0.0
+
+
+class Trader:
+    """Presses, enters again and presses again."""
+
+    def __init__(self, desk, chance: random.Random, contracts: list[Contract]) -> None:
+        self.desk = desk
+        self.chance = chance
+        self.contracts = contracts
+        self.presses = Presses(desk)
+
+    def is_closing(self, contract: Contract) -> bool:
+        symbol = contract.exchange.leg["symbol"]
+        return any(symbol in str(key) for key in self.desk.monitor._exit_inflight)
+
+    def is_watched(self, contract: Contract) -> bool:
+        symbol = contract.exchange.leg["symbol"]
+        return any(symbol in key for key in self.desk.monitor._states)
+
+    def would_press(self, contract: Contract) -> bool:
+        exchange = contract.exchange
+        is_careless = self.desk.clock.now - contract.closed_at < CARELESS_SEC
+        is_right = exchange.shown() == exchange.left()
+        return is_right or is_careless or bool(contract.pressed) or self.is_watched(contract)
+
+    def cause_trouble(self) -> None:
+        """The book hangs or fails from now on, for a while."""
+        clock, exchange = self.desk.clock, self.desk.exchange
+        trouble = self.chance.choice(["", "", "hangs", "fails"])
+        if trouble == "hangs":
+            exchange.reads_hang_until = clock.now + self.chance.choice([3, 30, 240])
+        elif trouble == "fails":
+            exchange.position_answer = lambda: (False, {"status": "error", "message": "no"}, 500)
+            clock.at(self.chance.random() * 20, lambda: setattr(exchange, "position_answer", None))
+
+    def press(self) -> None:
+        chance = self.chance
+        contract = chance.choice(self.contracts)
+        what = chance.choice(["row", "all", "remove"])
+        closes = self.contracts if what == "all" or not contract.row else [contract]
+        if not all(self.would_press(one) for one in closes):
+            return
+        self.cause_trouble()
+        for one in closes:
+            one.pressed += 1
+        if what == "remove":
+            contract.has_stop = False
+            self.desk.request(scalping.delete_sl, dict(contract.exchange.leg))
+        elif len(closes) > 1 or not contract.row:
+            self.presses.close_all()
+        else:
+            self.presses.close_row(contract.row, contract.exchange.leg)
+        for one in closes:
+            one.pressed -= 1
+            one.row = one.exchange.shown()
+            if what != "remove":
+                one.closed_at = self.desk.clock.now
+        if chance.random() < 0.4:
+            self.desk.clock.at(0.2 + chance.random() * 1.8, lambda: self.enter_again(contract))
+
+    def enter_again(self, contract: Contract) -> None:
+        """With the Buy key, once it is closed. The new stop comes when the book is up to date."""
+        exchange = contract.exchange
+        if exchange.left() > 0 or self.is_watched(contract) or self.is_closing(contract):
+            return
+        quantity = scalping.MAX_LOTS * LOT
+        order = {**exchange.leg, "action": "BUY", "quantity": quantity}
+        body, _code = self.desk.request(scalping.order, order)
+        assert body["status"] == "success", body
+        contract.row += quantity
+        contract.has_stop = exchange.position_lag == 0 and self.chance.random() < 0.5
+        if contract.has_stop:
+            self.desk.save_stop(exchange=exchange)
+        self.desk.clock.at(self.chance.random() * 0.8, self.press)
+
+    def look(self, now: float) -> None:
+        """What the row shows, and how long nothing went out for what is open."""
+        for contract in self.contracts:
+            exchange = contract.exchange
+            is_closing = self.is_closing(contract)
+            if contract.was_closing and not is_closing:
+                contract.closed_at = self.desk.clock.now
+            contract.was_closing = is_closing
+            if not is_closing:
+                contract.row = exchange.shown()
+            is_open = exchange.may_close() < exchange.opened and not exchange.is_busy
+            is_bare = is_open and contract.has_stop and now >= contract.falls_at
+            contract.bare = contract.bare + 0.1 if is_bare else 0.0
+            contract.longest = max(contract.longest, contract.bare)
+
+
+def one_run(desk, seed: int, horizon: int = 90) -> Run:
+    chance = random.Random(seed)
+    answers = ANSWERS + (UNCLEAR if seed % 2 else [])
+    lag = float(chance.choice([0, 0, 0.5, 2, 8, 60]))
+    clock, start = desk.clock, desk.clock.now
+    scripts = [[chance.choice(answers) + chance.choice(WAITS) for _ in range(20)] for _ in "12"]
+    opened = [FREEZE * chance.choice([1, 2, 3, 5]) for _ in "12"]
+    scalping_db.track_symbol(**desk.exchange.leg, mode="live")
+    contracts = []
+    for hold, quantity, script in zip((desk.open, desk.open_second), opened, scripts, strict=True):
+        falls_at = chance.choice([0.0, chance.random() * 5, chance.random() * 25])
+        contracts.append(Contract(hold(quantity, list(script)), falls_at, quantity))
+    trader = Trader(desk, chance, contracts)
+    for contract in contracts:
+        contract.exchange.position_lag = lag
+    for _ in range(chance.choice([1, 1, 2, 3])):
+        moment = chance.random() * chance.choice([1, 4, 20])
+        clock.at(moment, trader.press)
+        if chance.random() < 0.4:
+            clock.at(moment + chance.choice([0.05, 0.2, 0.5, 1, 2, 2.9]), trader.press)
+    for tenth in range(horizon * 10):
+        now = tenth / 10
+        for contract in contracts:
+            price = 90.0 if now >= contract.falls_at else 99.0
+            clock.at(now, lambda c=contract, p=price: desk.tick(p, c.exchange.leg))
+        clock.at(now + 0.05, lambda: trader.look(clock.now - start))
+    clock.run(horizon)
+    unclear = 0
+    for contract, script in zip(contracts, scripts, strict=True):
+        used = script[: len(script) - len(contract.exchange.script)]
+        unclear += sum(answer.partition("@")[0] in UNCLEAR for answer in used)
+        contract.exchange.faults.clear()
+    over = max(max(0, c.exchange.may_close() - c.exchange.opened) for c in contracts)
+    return Run(over, round(max(contract.longest for contract in contracts), 1), unclear)
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_whatever_the_trader_does_only_an_unclear_order_can_close_a_part_twice(desk, seed) -> None:
+    run = one_run(desk, seed)
+    assert run.over <= FREEZE * run.unclear
+    assert desk.monitor._closing == {}
