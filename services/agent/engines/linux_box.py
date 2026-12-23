@@ -150,7 +150,7 @@ def interpreter(program: str | Path) -> str | None:
             head = handle.read(64)
             if head[:4] != b"\x7fELF" or head[4] != 2 or head[5] != 1:
                 return None
-            phoff, = struct.unpack_from("<Q", head, 32)
+            (phoff,) = struct.unpack_from("<Q", head, 32)
             phentsize, phnum = struct.unpack_from("<HH", head, 54)
             handle.seek(phoff)
             table = handle.read(phentsize * phnum)
