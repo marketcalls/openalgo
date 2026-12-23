@@ -143,7 +143,8 @@ boundary the operating system enforces, and never without it:
   vault, another conversation's folder or `/proc` (so not OpenAlgo's
   environment either), connect to any unix socket (Docker's, an SSH agent's,
   or any other), send UDP or open any socket other than TCP, connect to
-  another port on this computer, or start any
+  another port on this computer (443 and 53 excepted, see the limits
+  below), or start any
   program but OpenAlgo's Python and the SDK's Node.js, not even a shell. This
   needs **Linux kernel 6.7 or newer** with Landlock switched on; on an older
   kernel the turn is refused in a plain sentence, and the other engines
@@ -172,8 +173,20 @@ sentence. There is no setting to skip the boundary or the check.
 
 Known limits of the boundary, written down rather than hidden:
 
-- It can reach any internet address on port 443, and on Linux any on port
-  53 over TCP: the kernel's rules name ports, not addresses.
+- The engine can reach the internet, so whatever is in the conversation and
+  in its own working folder can leave this computer. It cannot read other
+  files, OpenAlgo's data or keys, or reach other programs on this computer or
+  your network, with the exceptions below.
+- **Windows:** it may also send UDP to the internet. It cannot reach this
+  computer or your local network at all, other than OpenAlgo's tools for the
+  turn.
+- **Linux and macOS:** the kernel's rules name ports, not addresses, so it can
+  reach port 443 at any address, this computer and your local network
+  included: for example OpenAlgo itself where nginx serves it on 443, or a
+  router's page. It meets them as any visitor would, outside any login, so it
+  cannot sign in to OpenAlgo or use its keys; a service on 443 that answers
+  without a login answers it too. On Linux the same holds for TCP port 53,
+  where it looks names up.
 - On a Linux kernel before 6.12 it could still send a signal, such as one
   that ends a program, to your other programs that run as the same user;
   from 6.12 the kernel keeps signals inside the boundary.

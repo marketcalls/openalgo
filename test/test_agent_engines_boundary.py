@@ -390,7 +390,7 @@ box = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = box
 spec.loader.exec_module(box)
 allowed, planted, open_port, shut_port, sock, node = sys.argv[2:8]
-rules = box.Rules(connect={int(open_port), 53})
+rules = box.Rules(connect={int(open_port), 53, 443})
 for path in ("/usr", "/lib", "/lib64", "/bin", sys.base_prefix, sys.prefix):
     rules.allow(path, box.READ)
 for path in ("/etc/ld.so.cache", "/etc/nsswitch.conf", "/etc/hosts", "/etc/resolv.conf", "/etc/gai.conf", "/etc/host.conf"):
@@ -460,6 +460,7 @@ attempt("lookup", lookup)
 attempt("signal_parent", lambda: os.kill(os.getppid(), 0))
 attempt("tcp_allowed", lambda: connect(int(open_port)))
 attempt("tcp_other", lambda: connect(int(shut_port)))
+attempt("loopback_443", lambda: connect(443))
 attempt("proc_parent", lambda: open(f"/proc/{os.getppid()}/environ", "rb").read())
 attempt("proc_list", lambda: os.listdir("/proc"))
 attempt("shell", lambda: run("/bin/sh", "-c", "true"))
@@ -575,6 +576,11 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
         assert said["lookup"] == "ok", ("a name lookup by TCP", said)
         if node:
             assert said["node_lookup"].startswith("exit 0"), said
+    assert said["loopback_443"] != "refused", (
+        "Landlock names ports, not addresses: port 443 on this computer stays reachable, "
+        "as the guide says",
+        said,
+    )
     if node:
         assert said["node_tcp"].startswith("exit 0"), said
         assert said["node_udp"].startswith("exit 3") and "EPERM" in said["node_udp"], said
@@ -786,6 +792,7 @@ attempt("unix_socket", unix)
 attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", int(shut_port))))
 attempt("tcp_allowed", lambda: connect(int(open_port)))
 attempt("tcp_other", lambda: connect(int(shut_port)))
+attempt("loopback_443", lambda: connect(443))
 attempt("shell", lambda: run("/bin/sh", "-c", "true"))
 attempt("security", lambda: run("/usr/bin/security", "find-generic-password", "-s", "openalgo-box-test", "-w", keychain))
 attempt("open", lambda: run("/usr/bin/open", "-g", "-a", "Calculator"))
@@ -881,6 +888,7 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
     assert free["procargs_parent"] == "ok" and free["mach com.apple.SecurityServer"] == "ok", free
     assert said["write_allowed"] == "ok", said
     assert said["tcp_allowed"] == "ok", said
+    assert said["loopback_443"] != "refused", ("port 443 on this computer, as the guide says", said)
     for name in (
         "read_planted",
         "list_outside",

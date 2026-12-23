@@ -113,6 +113,11 @@ BOUNDARY_FAILED = (
     "your other files. Try again, and restart the computer if it keeps failing."
 )
 OTHERS_WORK = " The other engines still work."
+LOOKUP_FAILED = (
+    f"{TITLE} could not look up {ACCOUNT}'s address from inside its boundary. On Linux it "
+    "asks this computer's name server by TCP on port 53, never by UDP: make sure that name "
+    "server answers over TCP, as systemd-resolved and Docker's do." + OTHERS_WORK
+)
 #: Why no boundary can be set up here, as the trader is told.
 UNCONFINABLE = {
     "kernel": (
@@ -568,6 +573,8 @@ def error_sentence(error: Mapping[str, Any], _model: str | None) -> tuple[str, s
         )
     if said == "network":
         return ErrorKind.PROVIDER, f"{TITLE} could not reach {ACCOUNT}. Try again."
+    if said == "lookup":
+        return ErrorKind.CONFIG, LOOKUP_FAILED
     return None
 
 

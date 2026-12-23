@@ -59,6 +59,22 @@ def in_container() -> bool:
     return bool(os.environ.get(PIPE_ENV))
 
 
+#: The host cursor-sdk 1.6.1's bridge sends its requests to.
+API_HOST = "api2.cursor.sh"
+
+
+def lookup_failed() -> bool:
+    """True when, inside the Linux boundary, where names are looked up by TCP
+    alone, the bridge's host does not resolve."""
+    if not (boxed() and sys.platform == "linux"):
+        return False
+    try:
+        socket.getaddrinfo(API_HOST, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return True
+    return False
+
+
 def _try(check: Mapping[str, Any]) -> None:
     """Do what ``check`` names; raises the OS's refusal when the boundary holds."""
     if "socket" in check:

@@ -334,7 +334,13 @@ def error_of(exc: BaseException) -> tuple[int, str, dict[str, Any]]:
 
 def fail_sdk(request_id: object, exc: BaseException) -> None:
     code, message, data = error_of(exc)
-    if data.get("grokBuild") == "other":
+    if data.get("grokBuild") in ("network", "other") and inside.lookup_failed():
+        code, message, data = (
+            INTERNAL,
+            "No name lookup inside the boundary.",
+            {"grokBuild": "lookup"},
+        )
+    elif data.get("grokBuild") == "other":
         diagnose(exc)
     fail(request_id, code, message, data)
 

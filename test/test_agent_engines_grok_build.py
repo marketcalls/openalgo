@@ -1834,6 +1834,20 @@ def test_github_s_linux_runners_confine_rather_than_refuse():
     assert linux_box.landlock_abi() >= linux_box.MIN_ABI
 
 
+def test_a_name_lookup_that_fails_inside_the_linux_boundary_is_named(monkeypatch):
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    monkeypatch.setattr(inside, "API_HOST", "openalgo-check.invalid")
+    monkeypatch.delenv(inside.BOX_ENV, raising=False)
+    assert inside.lookup_failed() is False
+    monkeypatch.setenv(inside.BOX_ENV, "1")
+
+    assert inside.lookup_failed() is (sys.platform == "linux")
+    kind, sentence = grok_build.error_sentence({"data": {"grokBuild": "lookup"}}, None) or ("", "")
+    assert kind == ErrorKind.CONFIG
+    assert "by TCP on port 53" in sentence and sentence.endswith("The other engines still work.")
+
+
 @confinable
 class TestBoundary:
     def test_the_adapter_answers_from_inside(self, grok):
