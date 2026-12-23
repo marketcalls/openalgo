@@ -111,7 +111,7 @@ def test_only_the_refused_part_is_sent_again(desk, refusal) -> None:
     desk.breach(3)
     row = desk.stop_row()
     assert row["exit_state"] == "retrying"
-    assert "1 of 2 orders to close 3600 went out, for 1800." in row["exit_message"]
+    assert "The broker confirmed 1 of 2 orders to close 3600, for 1800." in row["exit_message"]
     desk.breach(30)
     assert sizes(exchange) == [1800, 1800, 1800]
     assert exchange.left() == 0
@@ -270,8 +270,8 @@ def test_the_refused_part_goes_again_and_the_unclear_part_does_not(desk) -> None
     assert sizes(exchange) == [1800] * 4
     assert exchange.left() == 1800
     assert desk.stop_row()["exit_state"] == "needs_you"
-    assert "2 of 3 orders to close 5400 went out, for 3600." in desk.errors[-1]
-    assert "1 got no clear answer from the broker, for 1800" in desk.errors[-1]
+    assert "The broker confirmed 2 of 3 orders to close 5400, for 3600." in desk.errors[-1]
+    assert "1 got no clear answer, for 1800" in desk.errors[-1]
 
 
 @pytest.mark.parametrize("lag", [0, 5, 20, 40, 60, 120])
@@ -684,9 +684,15 @@ def test_a_flat_position_takes_the_stop_with_it(desk) -> None:
 @pytest.mark.parametrize(
     ("script", "said"),
     [
-        (["refused", "refused"], "None of the 2 orders to close 3600 went out. 2 refused"),
-        (["fill", "refused"], "1 of 2 orders to close 3600 went out, for 1800. 1 refused"),
-        (["fill", "lost"], "1 got no clear answer from the broker, for 1800"),
+        (
+            ["refused", "refused"],
+            "The broker confirmed none of the 2 orders to close 3600. 2 refused",
+        ),
+        (
+            ["fill", "refused"],
+            "The broker confirmed 1 of 2 orders to close 3600, for 1800. 1 refused",
+        ),
+        (["fill", "lost"], "1 got no clear answer, for 1800"),
     ],
 )
 def test_close_reports_what_went_out(desk, script, said) -> None:
@@ -770,7 +776,7 @@ def test_a_close_refused_in_part_leaves_the_stop_on_for_the_rest(desk) -> None:
     exchange.script = ["fill", "refused", "refused"]
     body, code = desk.close_row(3600)
     assert (body["status"], code) == ("error", 502)
-    assert "1 of 2 orders to close 3600 went out, for 1800." in body["message"]
+    assert "The broker confirmed 1 of 2 orders to close 3600, for 1800." in body["message"]
     assert "1800 is still open, and the stop stays on for it." in body["message"]
     assert desk.stop_row()["exit_state"] == "retrying"
     desk.breach(30)
@@ -801,7 +807,7 @@ def test_close_all_reports_a_position_it_could_not_close(desk) -> None:
     body, code = desk.close_all()
     assert (body["status"], code) == ("error", 502)
     assert "0 of 1 scalping positions were closed" in body["message"]
-    assert "1 of 2 orders to close 3600 went out, for 1800." in body["message"]
+    assert "The broker confirmed 1 of 2 orders to close 3600, for 1800." in body["message"]
 
 
 def test_close_all_does_not_take_a_failed_read_for_flat(desk) -> None:

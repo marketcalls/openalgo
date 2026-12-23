@@ -332,8 +332,12 @@ def test_a_stop_removed_and_saved_before_the_first_order_still_closes_once(desk)
     ("script", "status", "said"),
     [
         (["fill", "fill"], "warning", "Every order to close the position has gone out."),
-        (["fill", "refused"], "error", "1 of 2 orders to close 3600 went out, for 1800."),
-        (["fill", "lost"], "error", "1 got no clear answer from the broker, for 1800"),
+        (
+            ["fill", "refused"],
+            "error",
+            "The broker confirmed 1 of 2 orders to close 3600, for 1800.",
+        ),
+        (["fill", "lost"], "error", "1 got no clear answer, for 1800"),
     ],
 )
 def test_a_stop_removed_during_its_exit_says_what_went_out(desk, script, status, said) -> None:

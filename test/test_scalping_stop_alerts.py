@@ -183,7 +183,7 @@ def test_a_second_order_without_an_answer_is_told_at_once(desk) -> None:
     exchange.script = ["gateway", "refused"]
     desk.breach(6)
     assert len(desk.errors) == 2
-    assert "2 got no clear answer from the broker, for 3600" in desk.errors[-1]
+    assert "2 got no clear answer, for 3600" in desk.errors[-1]
 
 
 def test_a_reminder_does_not_read_the_book_of_the_other_mode(desk, monkeypatch) -> None:

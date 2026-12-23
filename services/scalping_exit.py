@@ -256,7 +256,7 @@ def _orders(rows: Sequence[Sequence]) -> tuple[OrderOutcome, ...]:
 
 
 def describe(orders: Sequence[OrderOutcome]) -> str:
-    """How many of the orders went out, and what became of the others."""
+    """How many of the orders the broker confirmed, and what became of the others."""
     accepted = [order for order in orders if order.outcome is Outcome.ACCEPTED]
     refused = [order for order in orders if order.outcome is Outcome.REFUSED]
     unknown = [order for order in orders if order.outcome is Outcome.UNKNOWN]
@@ -270,18 +270,17 @@ def describe(orders: Sequence[OrderOutcome]) -> str:
                 f"The broker gave no clear answer to the order to close {total}, "
                 "so it may have been placed."
             )
-    sentences = [f"None of the {len(orders)} orders to close {total} went out."]
+    sentences = [f"The broker confirmed none of the {len(orders)} orders to close {total}."]
     if accepted:
         sentences = [
-            f"{len(accepted)} of {len(orders)} orders to close {total} went out, "
+            f"The broker confirmed {len(accepted)} of {len(orders)} orders to close {total}, "
             f"for {_total(accepted)}."
         ]
     if refused:
         sentences.append(f"{len(refused)} refused, for {_total(refused)}{reason}.")
     if unknown:
         sentences.append(
-            f"{len(unknown)} got no clear answer from the broker, for {_total(unknown)}, "
-            "and may have been placed."
+            f"{len(unknown)} got no clear answer, for {_total(unknown)}, and may have been placed."
         )
     return " ".join(sentences)
 
