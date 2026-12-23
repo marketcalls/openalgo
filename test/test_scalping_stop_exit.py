@@ -16,9 +16,10 @@ from pathlib import Path
 
 import pytest
 from scalping_desk import FREEZE, LEG, use_database
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 
 import blueprints.scalping as scalping
+import database
 from broker.flattrade.api import order_api as flattrade
 from broker.flattrade.mapping import order_data as flattrade_mapping
 from database import scalping_db
@@ -538,8 +539,16 @@ def test_a_read_only_database_does_not_stop_a_stop(desk, monkeypatch, tmp_path, 
 
 
 def test_a_busy_database_does_not_hold_the_exit_back(desk, monkeypatch, tmp_path) -> None:
+    """Any other write would wait a minute here."""
+    monkeypatch.setattr(database, "LOCK_RETRY_BUDGET_S", 60.0)
     path = database_file(tmp_path, with_exits=True)
-    engine = create_engine(f"sqlite:///{path}", connect_args={"timeout": 0})
+    engine = create_engine(f"sqlite:///{path}")
+
+    @event.listens_for(engine, "connect")
+    def wait_in_python_only(connection, _record) -> None:
+        """SQLite's own wait is real time, and an imported migration script makes it 15 s."""
+        connection.execute("PRAGMA busy_timeout=0")
+
     session = use_database(monkeypatch, engine)
     exchange = desk.open(3600, [])
     writer = sqlite3.connect(path, isolation_level=None)
@@ -548,6 +557,7 @@ def test_a_busy_database_does_not_hold_the_exit_back(desk, monkeypatch, tmp_path
         writer.execute("BEGIN IMMEDIATE")
         desk.monitor._on_tick({**LEG, "data": {"ltp": 90.0}})
         desk.clock.run(3)
+        assert exchange.asked, "the exit waits for the database"
         assert exchange.asked[0][1] - started < 1.0
         writer.execute("COMMIT")
         desk.clock.run(20)

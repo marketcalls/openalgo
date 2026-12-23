@@ -234,7 +234,9 @@ class Exchange:
         ``lost_before``, which timed out on its way, and ``no_route``, which
         never left this machine.
 
-    After the script every order fills.
+    After the script every order fills. ``faults`` holds what no exit may do. The
+    desk's fixture fails the test for it: an error raised in here would end up in
+    the plugin that sent the order.
     """
 
     FILLS = ("fill", "lost", "slow", "empty", "page", "no_id")
@@ -250,6 +252,7 @@ class Exchange:
         self.reads = 0
         self.placed: list[dict[str, Any]] = []
         self.asked: list[tuple[int, float]] = []
+        self.faults: list[str] = []
         self._orders_under_way: dict[object, dict] = {}
 
     # ------------------------------------------------------------- the network
@@ -272,7 +275,8 @@ class Exchange:
         return response
 
     def place(self, action: str, quantity: int) -> httpx.Response:
-        assert action == ("SELL" if self.opened > 0 else "BUY"), "the wrong side"
+        if action != ("SELL" if self.opened > 0 else "BUY"):
+            self.faults.append(f"{action} {quantity} with {self.opened} open")
         self.asked.append((quantity, self.clock.now))
         outcome = self.script.pop(0) if self.script else "fill"
         if outcome not in self.ABSENT:
@@ -280,7 +284,8 @@ class Exchange:
             if outcome in self.FILLS:
                 order["fills"].append((quantity, self.clock.now))
             self.placed.append(order)
-            assert self.may_close() <= abs(self.opened), "more was sent than is open"
+            if self.may_close() > abs(self.opened):
+                self.faults.append(f"{self.may_close()} sent with {abs(self.opened)} open")
         if outcome == "slow":
             time.sleep(30)
         if outcome.startswith("lost") or outcome == "slow":
@@ -388,7 +393,9 @@ class Desk:
 
     def open(self, quantity: int, script: list[str]) -> Exchange:
         """Hold ``quantity`` with a stop on it."""
+        faults = self.exchange.faults
         self.exchange = Exchange(self.clock, self.broker, quantity, script)
+        self.exchange.faults = faults
         self.set_stop()
         return self.exchange
 
@@ -500,6 +507,8 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
     monkeypatch.setattr(scalping, "_current_mode", lambda: "live")
     monkeypatch.setattr(monitor_module, "threading", _Threading(clock))
 
+    desks: list[Desk] = []
+
     def make(broker: str = "zerodha") -> Desk:
         module = load_plugin(monkeypatch, broker)
         for service in (place_order_service, positionbook_service, split_order_service):
@@ -513,6 +522,7 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
                 if hasattr(service, name):
                     monkeypatch.setattr(service, name, value)
         desk = Desk(monkeypatch, clock, broker)
+        desks.append(desk)
         send = module.place_order_api
 
         def place_order_api(order: dict, auth: str) -> tuple:
@@ -538,6 +548,7 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
     yield make
     session.remove()
     engine.dispose()
+    assert [desk.exchange.faults for desk in desks if desk.exchange.faults] == []
 
 
 @pytest.fixture

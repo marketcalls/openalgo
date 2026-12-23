@@ -757,6 +757,7 @@
     "sandbox_bp.squareoff_status /sandbox/squareoff-status": {"methods": ["GET"], "auth": "session", "limits": {"GET": ["100 per 1 second"]}},
     "sandbox_bp.update_config /sandbox/update": {"methods": ["POST"], "auth": "session", "csrf": "protected", "limits": {"POST": ["100 per 1 second"]}},
     "scalping_bp.all_underlyings /scalping/api/all_underlyings": {"methods": ["GET"], "auth": "session"},
+    "scalping_bp.arm_sl_again /scalping/api/sl/arm_again": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
     "scalping_bp.cancel_all /scalping/api/cancel_all": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
     "scalping_bp.chart_history /scalping/api/history": {"methods": ["GET"], "auth": "session"},
     "scalping_bp.close_all /scalping/api/close_all": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
