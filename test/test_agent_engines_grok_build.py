@@ -36,6 +36,7 @@ import pytest
 from agent_engines_harness import (
     FIXTURES,
     bound_marker_walk,
+    finished_lines,
     isolate,
     real_box,
     scratch_agent_db,
@@ -303,10 +304,7 @@ def raw_logs() -> Iterator[list[tuple[str, str]]]:
 
 
 def calls(home: Path, name: str = "grok_build") -> list[dict]:
-    path = home / ".oa-fake" / f"{name}-calls.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{name}-calls.jsonl")
 
 
 def ops(home: Path) -> list[str]:
