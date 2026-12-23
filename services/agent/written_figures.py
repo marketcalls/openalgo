@@ -77,7 +77,7 @@ _MONTH = (
     r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
     r"|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 )
-_YEAR = r"(?:199\d|20[0-4]\d)"
+_YEAR = r"(?:199\d|20\d\d)"
 _UNIT = (
     r"%|k|m|l|b|t|bn|mn|tn|cr|crores?|lakhs?|lacs?|thousand|million|billion|trillion|bps|x|pts?"
     r"|points?|lots?|shares?|contracts?|rs|inr|rupees"
@@ -116,9 +116,12 @@ _NUMBER_FIRST = re.compile(
 _PERIOD_NAME = re.compile(
     r"^\s*\d+[\s-]?(?:day|week|wk|month|year|yr|w)(?=[\s-]+[^\W\d_])", re.IGNORECASE
 )
-#: A figure anywhere in a text: three digits, a decimal, grouped digits, a percentage or a currency.
+#: A figure anywhere in a text: three digits, a decimal, grouped digits, a power of ten, a
+#: percentage or a currency.
 _FIGURE_INSIDE = re.compile(
-    r"\d{3,}|\d[.,]\d|\d\s*%|(?:\brs\.?|\binr|[\u20b9$])\s*\d", re.IGNORECASE
+    r"\d{3,}|\d[.,]\d|(?<![^\W_])\de[+-]?\d+(?![^\W_])|\d\s*%"
+    r"|(?:\brs\.?|\binr|[\u20b9$])\s*\d",
+    re.IGNORECASE,
 )
 #: A number of one or two digits standing alone or with its unit: ``about 14``, ``near 22x``.
 _SHORT_NUMBER = re.compile(
@@ -302,8 +305,12 @@ class _Reader:
                 return
         parts = [node.left, node.right]
         if node.op in _SCALES:
-            # A factor beside a read is only labelled: the browser says it was typed.
-            parts = [part for part in parts if self.reads(part)] or parts
+            # A factor beside a read is only labelled: the browser says it was typed. The left of
+            # a remainder is no factor: it is drawn as it is whenever it is the smaller one.
+            is_drawn = node.op == "%"
+            parts = [
+                part for at, part in enumerate(parts) if self.reads(part) or (is_drawn and at == 0)
+            ] or parts
         for part in parts:
             yield from self.values(part, variables, path)
 
@@ -343,6 +350,8 @@ class _Reader:
                 pending.append((statement.value, path))
             elif isinstance(part, openui_lang.Call) and (not path or part.name == "Each"):
                 pending += [(argument, ()) for argument in part.args]
+            elif isinstance(part, openui_lang.Binary) and part.op == "&&":
+                pending.append((part.right, path))
             elif not (isinstance(part, openui_lang.Binary) and part.op in _COMPARISONS):
                 pending += _parts(part, path)
         return False

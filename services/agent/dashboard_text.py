@@ -18,7 +18,7 @@ from typing import Any
 from services.agent import openui_lang
 from services.agent.openui_lang import Node, NotConstant
 from services.agent.openui_library import DASHBOARD, library
-from services.agent.openui_names import Budget, Loops, TooLarge
+from services.agent.openui_names import Budget, Loops, TooLarge, resolved
 from services.agent.shown_numbers import Format, shown, shown_changes, shown_list
 
 __all__ = ["DashboardText", "read_dashboard"]
@@ -231,19 +231,28 @@ class _Reader:
 
     def _listed_parts(self, part: _Part, argument: str, name: str) -> list[tuple[_Part, bool]]:
         listed = part.args.get(argument)
-        calls = [] if listed is None else self._calls(listed)
+        calls = [] if listed is None else self._calls(listed, in_one_list=True)
         return [(self._part(call), sure) for call, sure in calls if call.name == name]
 
-    def _calls(self, start: Node) -> Iterator[tuple[openui_lang.Call, bool]]:
+    def _calls(
+        self, start: Node, *, in_one_list: bool = False
+    ) -> Iterator[tuple[openui_lang.Call, bool]]:
         """The component calls ``start`` draws, in order.
 
         A call comes with False when the program does not say whether it is
         drawn: its test or its list depends on data or on a choice.
+
+        Args:
+            in_one_list: ``start`` is a list of facts, series or columns, of
+                which dashboard-library 1.1.1 draws no list inside the list.
         """
         seen: set[tuple[str, bool]] = set()
         pending: list[tuple[Node, bool]] = [(start, True)]
+        inner = self._inner_lists(start) if in_one_list else frozenset()
         while pending:
             node, sure = pending.pop()
+            if id(node) in inner:
+                continue
             if isinstance(node, openui_lang.Ref):
                 statement = self.program.statements.get(node.name)
                 if (
@@ -257,6 +266,13 @@ class _Reader:
             if isinstance(node, openui_lang.Call) and openui_lang.is_component(node):
                 yield node, sure
             pending.extend(reversed([(part, sure and drawn) for part, drawn in self._drawn(node)]))
+
+    def _inner_lists(self, listed: Node) -> frozenset[int]:
+        """The ``id()`` of each list that is itself an item of ``listed``."""
+        whole = resolved(self.program, listed)
+        items = whole.items if isinstance(whole, openui_lang.Arr) else ()
+        found = (resolved(self.program, item) for item in items)
+        return frozenset(id(item) for item in found if isinstance(item, openui_lang.Arr))
 
     def _drawn(self, node: Node) -> list[tuple[Node, bool]]:
         try:

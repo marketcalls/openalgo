@@ -50,6 +50,9 @@ What this file refuses, so the model can fix it in one retry
   browser's own socket; a server read reruns no faster than
   :data:`services.agent.views.MIN_REFRESH_SECONDS`.
 * **A reference to a name that is never defined**, which draws as a hole.
+* **A loop inside another that reuses its variable.** The browser draws the
+  outer item for both, so a row's own figure would show as another row's. A
+  view saved before this check is drawn and read that way, never refused.
 * **A call the library's schema refuses**: more arguments than the component
   takes, a required one missing or written as ``null``, or a literal outside
   the words a parameter takes (``Chart("doughnut", ...)``). The browser would
@@ -203,14 +206,15 @@ def check_markup(text: str, pages: web_sources.WebPageLog | None = None) -> open
     _check_calls(program, known)
     _check_arguments(program, known["parameters"])
     _check_queries(program)
-    if known["root"] == DASHBOARD:
-        try:
+    try:
+        _check_loops(program)
+        if known["root"] == DASHBOARD:
             _check_dashboard(program, known["parameters"])
-        except openui_names.TooLarge:
-            _refuse(
-                "it reuses its lists and names in too many places to check",
-                "Write a smaller view: fewer parts, each reading its own list.",
-            )
+    except openui_names.TooLarge:
+        _refuse(
+            "it reuses its lists and names in too many places to check",
+            "Write a smaller view: fewer parts, each reading its own list.",
+        )
     if program.unresolved:
         names = ", ".join(sorted(set(program.unresolved))[:6])
         _refuse(
@@ -497,6 +501,17 @@ def _check_queries(program: openui_lang.Program) -> None:
                 f"Use 0, or {views.MIN_REFRESH_SECONDS} or more; for ticking prices read "
                 "live_quote or live_ltp with refresh 1.",
             )
+
+
+def _check_loops(program: openui_lang.Program) -> None:
+    reused = openui_names.reused_loop_variable(program, openui_names.Budget())
+    if reused is not None:
+        _refuse(
+            f"an @Each inside another names its item {reused!r} as the outer one does, and the "
+            "outer item would be drawn for both",
+            "Give each @Each its own name, e.g. "
+            '@Each(rows, "row", @Each(row.legs, "leg", Text(leg.symbol))).',
+        )
 
 
 def _check_dashboard(program: openui_lang.Program, signatures: dict[str, Any]) -> None:

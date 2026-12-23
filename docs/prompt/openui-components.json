@@ -437,15 +437,18 @@
     "Circle": [
       {
         "name": "cx",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "cy",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "r",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "fill",
@@ -524,19 +527,23 @@
     "Ellipse": [
       {
         "name": "cx",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "cy",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "rx",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "ry",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "fill",
@@ -663,7 +670,8 @@
     "Input": [
       {
         "name": "value",
-        "required": true
+        "required": true,
+        "holds": "level"
       },
       {
         "name": "label",
@@ -697,19 +705,23 @@
     "Line": [
       {
         "name": "x1",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "y1",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "x2",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "y2",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "stroke",
@@ -854,7 +866,8 @@
     "Path": [
       {
         "name": "d",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "fill",
@@ -1018,19 +1031,23 @@
     "Rect": [
       {
         "name": "x",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "y",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "width",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "height",
-        "required": true
+        "required": true,
+        "holds": "level"
       },
       {
         "name": "fill",
@@ -1133,15 +1150,18 @@
     "Slider": [
       {
         "name": "value",
-        "required": true
+        "required": true,
+        "holds": "level"
       },
       {
         "name": "min",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "max",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "step",
@@ -1190,7 +1210,8 @@
       },
       {
         "name": "viewBox",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "label",
@@ -1215,11 +1236,13 @@
       },
       {
         "name": "x",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "y",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "size",
@@ -1334,7 +1357,8 @@
     "Timer": [
       {
         "name": "seconds",
-        "required": true
+        "required": true,
+        "holds": "size"
       },
       {
         "name": "label",
@@ -1936,7 +1960,8 @@
         },
         {
           "name": "midpoint",
-          "required": false
+          "required": false,
+          "holds": "level"
         },
         {
           "name": "view",

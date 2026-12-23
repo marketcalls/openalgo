@@ -22,6 +22,7 @@ __all__ = [
     "TooLarge",
     "index_key",
     "resolved",
+    "reused_loop_variable",
     "settled",
 ]
 
@@ -89,12 +90,76 @@ def settled(program: Program, budget: Budget, node: Node, depth: int = 0) -> Nod
 
 
 @dataclass
+class _LoopVariables:
+    """The variables of the ``@Each`` calls an expression draws, through the names it reads."""
+
+    program: Program
+    budget: Budget
+    _named: dict[str, frozenset[str]] = field(default_factory=dict)
+
+    def inside(self, node: Node, bound: frozenset[str] = frozenset()) -> frozenset[str]:
+        """Those of ``node``, in which ``bound`` are the variables of the loops around it."""
+        found: set[str] = set()
+        for part in openui_lang.walk(node):
+            self.budget.spend()
+            variable = (
+                openui_lang.loop_variable(part) if isinstance(part, openui_lang.Call) else None
+            )
+            if variable is not None:
+                found.add(variable)
+        for name in set(openui_lang.free_names(node, bound)):
+            found |= self.named(name)
+        return frozenset(found)
+
+    def named(self, name: str) -> frozenset[str]:
+        if name not in self._named:
+            # A name that reads itself draws nothing, so an empty answer only ends the walk.
+            self._named[name] = frozenset()
+            statement = self.program.statements.get(name)
+            if statement is not None and statement.kind == "value":
+                self._named[name] = self.inside(statement.value)
+        return self._named[name]
+
+
+def reused_loop_variable(program: Program, budget: Budget) -> str | None:
+    """A variable that an ``@Each`` shares with one inside it, where only the outer item is seen."""
+    variables = _LoopVariables(program, budget)
+    for _statement, call in program.calls():
+        variable = openui_lang.loop_variable(call)
+        if variable is not None and variable in variables.inside(
+            call.args[2], frozenset({variable})
+        ):
+            return variable
+    return None
+
+
+@dataclass(frozen=True)
+class _Around:
+    """The loops around a node: what each variable stands for, and those its statement names.
+
+    lang-core 1.3 puts an item into the whole of its loop's template first, so
+    in loops that share a variable the item of the outermost one is drawn. A
+    name is a variable only inside a loop of its own statement.
+    """
+
+    items: Mapping[str, Node] = field(default_factory=dict)
+    variables: frozenset[str] = frozenset()
+    #: The names written out to reach the node.
+    names: frozenset[str] = frozenset()
+
+    def inside(self, variable: str, item: Node) -> _Around:
+        """Around what a loop over ``variable`` draws of ``item``."""
+        items = {variable: item, **self.items}
+        return replace(self, items=items, variables=self.variables | {variable})
+
+
+@dataclass
 class Loops:
     """A program without its ``@Each`` calls over written lists, which :attr:`out` holds.
 
     Such a call becomes the list of what it draws for each item. The variable of
     any other loop becomes a name of its own that stands for one item of its
-    list, so loops inside each other may reuse a name.
+    list.
 
     Raises:
         TooLarge: The program takes more steps than ``budget`` has left.
@@ -103,51 +168,66 @@ class Loops:
     source: Program
     budget: Budget
     out: Program = field(init=False)
+    _variables: _LoopVariables = field(init=False)
     _left: int = MAX_WRITTEN_OUT
     _visited: set[str] = field(default_factory=set)
     _complete: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self.out = replace(self.source, statements=dict(self.source.statements))
+        self._variables = _LoopVariables(self.source, self.budget)
         for name in self.source.statements:
             self._statement(name)
 
     def written_out(self, node: Node) -> Node:
         """``node``, an expression of the program, without its loops."""
-        return self._node(node, {})
+        return self._node(node, _Around())
 
     def _statement(self, name: str) -> None:
         if name in self._visited:
             return
         self._visited.add(name)
         statement = self.source.statements[name]
-        value = self._node(statement.value, {})
+        value = self._node(statement.value, _Around())
         if value is not statement.value:
             self.out.statements[name] = replace(statement, value=value)
 
-    def _node(self, node: Node, variables: Mapping[str, Node]) -> Node:
+    def _node(self, node: Node, around: _Around) -> Node:
         """``node`` with the loop variables around it replaced by what they stand for."""
         self.budget.spend()
         if isinstance(node, openui_lang.Ref):
-            return variables.get(node.name, node)
+            return self._name(node, around)
         variable = openui_lang.loop_variable(node) if isinstance(node, openui_lang.Call) else None
         if variable is not None and isinstance(node, openui_lang.Call):
-            return self._loop(node, variable, variables)
-        return openui_lang.rebuilt(node, lambda part: self._node(part, variables))
+            return self._loop(node, variable, around)
+        return openui_lang.rebuilt(node, lambda part: self._node(part, around))
 
-    def _loop(self, node: openui_lang.Call, variable: str, variables: Mapping[str, Node]) -> Node:
-        listed, drawn = self._node(node.args[0], variables), node.args[2]
-        items = self._items(listed)
+    def _name(self, node: openui_lang.Ref, around: _Around) -> Node:
+        statement = self.source.statements.get(node.name)
+        if node.name in around.variables:
+            # A list that reads its own loop's variable finds an answer of that name, or nothing.
+            is_read = statement is not None and statement.kind == "query"
+            return around.items.get(node.name, node if is_read else openui_lang.Lit(None))
+        if statement is None or not around.items or node.name in around.names:
+            return node
+        if self._variables.named(node.name).isdisjoint(around.items):
+            return node
+        within = replace(around, variables=frozenset(), names=around.names | {node.name})
+        return self._node(statement.value, within)
+
+    def _loop(self, node: openui_lang.Call, variable: str, around: _Around) -> Node:
+        listed = self._node(node.args[0], replace(around, variables=around.variables | {variable}))
+        drawn, items = node.args[2], self._items(listed)
         if items is not None:
             nodes = len(items) * sum(1 for _part in openui_lang.walk(drawn))
             if nodes <= self._left:
                 self._left -= nodes
-                each = (self._node(drawn, {**variables, variable: item}) for item in items)
+                each = (self._node(drawn, around.inside(variable, item)) for item in items)
                 return openui_lang.Arr(tuple(each))
         own = f"{variable}#{len(self.out.statements)}"
         one_item = openui_lang.Call("First", (listed,), at=True)
         self.out.statements[own] = Statement(own, one_item, "value")
-        item = self._node(drawn, {**variables, variable: openui_lang.Ref(own)})
+        item = self._node(drawn, around.inside(variable, openui_lang.Ref(own)))
         return replace(node, args=(listed, openui_lang.Lit(own), item))
 
     def _items(self, listed: Node) -> tuple[Node, ...] | None:

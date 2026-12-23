@@ -902,6 +902,8 @@ def loop_variable(node: Call) -> str | None:
     if not (node.at and node.name == "Each" and len(node.args) >= 3):
         return None
     name = node.args[1]
+    if isinstance(name, Ref):
+        return name.name
     return name.value if isinstance(name, Lit) and isinstance(name.value, str) else None
 
 

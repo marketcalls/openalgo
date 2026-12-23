@@ -103,20 +103,50 @@ describe('what a number written into a parameter is', () => {
       'Carousel.gap',
       'Carousel.itemWidth',
       'Chart.height',
+      'Circle.cx',
+      'Circle.cy',
+      'Circle.r',
       'Col.gap',
+      'Ellipse.cx',
+      'Ellipse.cy',
+      'Ellipse.rx',
+      'Ellipse.ry',
       'Grid.columns',
       'Grid.gap',
       'Grid.minChildWidth',
+      'Line.x1',
+      'Line.x2',
+      'Line.y1',
+      'Line.y2',
+      'Path.d',
       'Pressable.padding',
       'Pressable.radius',
       'Rect.rx',
+      'Rect.width',
+      'Rect.x',
+      'Rect.y',
       'Row.gap',
+      'Slider.max',
+      'Slider.min',
       'Slider.step',
       'Svg.height',
+      'Svg.viewBox',
       'Svg.width',
       'SvgText.size',
+      'SvgText.x',
+      'SvgText.y',
       'Text.maxLines',
       'TextArea.rows',
+      'Timer.seconds',
+    ])
+  })
+
+  it('counts from three digits on in these parameters alone', () => {
+    expect(holding('level', dashboardViewLibrary)).toEqual(['Heatmap.midpoint'])
+    expect(holding('level', agentViewLibrary).sort()).toEqual([
+      'Input.value',
+      'Rect.height',
+      'Slider.value',
     ])
   })
 

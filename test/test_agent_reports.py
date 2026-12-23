@@ -923,6 +923,24 @@ class TestViewsInAReport:
 
         assert data_text.tables_drawn([{"type": "ui", "content": markup}]) == []
 
+    @pytest.mark.parametrize(
+        "facts",
+        [
+            '[[Kpi("Branches", 7)], Kpi("Staff", 51)]',
+            '[inner, Kpi("Staff", 51)]',
+            '[@Each([7], "r", Kpi("Branches", r)), Kpi("Staff", 51)]',
+        ],
+    )
+    def test_a_list_inside_a_list_of_facts_is_left_out_as_on_the_screen(self, facts: str) -> None:
+        markup = (
+            f'root = Dashboard([lead])\nlead = Section("", [Kpis({facts})])\n'
+            'inner = [Kpi("Branches", 7)]'
+        )
+
+        (sent_text,) = data_text.tables_drawn([{"type": "ui", "content": markup}])
+
+        assert "51" in sent_text and "Branches" not in sent_text
+
     def test_lists_of_uneven_length_leave_the_other_cards_in_the_report(self) -> None:
         markup = (
             'root = Dashboard([lead])\nlead = Section("", [Row([odd, good])])\n'

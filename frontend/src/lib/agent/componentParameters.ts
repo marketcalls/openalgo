@@ -6,13 +6,14 @@ import type { Library } from '@openuidev/react-lang'
  * - `figure`: draws it as a figure, however short.
  * - `place`: puts a mark there on a map.
  * - `text`: shows it as words of its own, where a lone number is a figure.
+ * - `level`: the value a picker starts at, or the height of a drawn bar, a
+ *   figure from three digits on.
  * - `options`: named settings, of which only texts are shown, such as a suffix.
- * - `size`: lays the part out or limits it, and shows nothing.
+ * - `size`: lays the part out, limits it or bounds a pick, and shows nothing.
  *
- * A parameter with none of these is a name, a choice, a coordinate of a
- * drawing, or a value the trader picks and its bounds.
+ * A parameter with none of these is a name or a choice.
  */
-export type ParameterHolds = 'figure' | 'place' | 'text' | 'options' | 'size'
+export type ParameterHolds = 'figure' | 'place' | 'text' | 'level' | 'options' | 'size'
 
 /**
  * One positional parameter of a component, as `render_ui` checks a call.
@@ -32,9 +33,7 @@ type SchemaDefs = Record<string, SchemaNode>
 /**
  * Parameters typed as one number that lays a part out, limits it or is a
  * coordinate of a drawn shape. A definition types these as it types a figure,
- * so any number parameter left out of this list holds a figure. One a part
- * cannot be drawn without, such as the height of a bar in a drawing, may stand
- * for a value, so it is not a `size`.
+ * so any number parameter left out of this list holds a figure.
  */
 const SIZES = new Set([
   'columns',
@@ -67,6 +66,8 @@ const SIZES = new Set([
   'y1',
   'y2',
 ])
+/** The shape and the frame of a drawing, written as code: `M3 3 L 9 9`. */
+const DRAWING_CODE = new Set(['d', 'viewBox'])
 /** Number parameters whose usual value, 0, is not a figure, but whose value moves what is shown. */
 const ORIGINS = new Set(['midpoint'])
 const PLACES = new Set(['lats', 'lons'])
@@ -129,9 +130,12 @@ function holdsOf(
 ): ParameterHolds | undefined {
   const members = membersOf(schema, types)
   const isNumber = members.some((member) => takes(member, 'number'))
-  if (isNumber && SIZES.has(name)) return isRequired ? undefined : 'size'
+  const isDrawnHeight = name === 'height' && isRequired
+  if (DRAWING_CODE.has(name) || (isNumber && SIZES.has(name) && !isDrawnHeight)) return 'size'
+  if (isNumber && (picked.has(name) || ORIGINS.has(name) || isDrawnHeight)) return 'level'
+  if (picked.has(name)) return undefined
   const boundsPick = isNumber && picked.size > 0
-  if (picked.has(name) || boundsPick || ORIGINS.has(name)) return undefined
+  if (boundsPick) return 'size'
   if (isNumber || members.some((member) => listsNumbers(member, types))) {
     return PLACES.has(name) ? 'place' : 'figure'
   }

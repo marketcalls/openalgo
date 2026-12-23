@@ -224,3 +224,9 @@ def test_an_each_loop_variable_is_bound_inside_its_template_only() -> None:
         'root = Col(@Each(a, "i", Col(@Each(i.legs, "l", Text(i.name + l.symbol)))))\na = []'
     )
     assert nested.unresolved == []
+
+
+def test_an_each_loop_variable_may_be_written_without_quotes() -> None:
+    program = openui_lang.parse("root = Col(@Each([1], r, Text(r)))\nr = 2")
+
+    assert list(openui_lang.free_names(program.statements["root"].value)) == []

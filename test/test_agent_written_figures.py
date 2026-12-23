@@ -1,9 +1,10 @@
 """A figure a dashboard wrote is refused where only a read may stand, and drawn elsewhere.
 
 ``fixtures/agent_views/typed_figures.json`` is shared with the browser's tests
-(``frontend/src/lib/agent/writtenFigures.test.ts`` and
-``OpenUiViz.test.tsx``): the server refuses its market cases, and the browser
-labels every written figure of it, refused or not.
+(``frontend/src/lib/agent/writtenFigures.test.ts``,
+``writtenFigures.library.test.tsx`` and ``OpenUiViz.test.tsx``): the server
+refuses its market cases, and the browser labels every written figure of it,
+refused or not. What its ``loops`` draw is what the library itself draws.
 """
 
 from __future__ import annotations
@@ -15,7 +16,9 @@ from pathlib import Path
 import pytest
 
 from services.agent import openui_lang, viz_sink, web_sources
+from services.agent.dashboard_text import read_dashboard
 from services.agent.market_labels import names_market_figure, names_market_figures
+from services.agent.openui_library import DASHBOARD, library
 from services.agent.tools import SURFACE_CHAT, ToolContext, agno_available
 from services.agent.written_figures import Figures, is_figure_text
 
@@ -27,6 +30,14 @@ CASES = json.loads(
     )
 )
 ROOTS = CASES["roots"]
+#: The loops of a dashboard that draw written figures alone, which a report writes out.
+WRITTEN_LOOPS = [
+    case
+    for case in CASES["loops"]
+    if case["typed"]
+    and case["markup"].startswith("root = Dashboard")
+    and "Query(" not in case["markup"]
+]
 
 
 def _render(markup: str) -> list:
@@ -86,11 +97,41 @@ class TestTheSharedCases:
 
     @pytest.mark.parametrize("case", ROOTS, ids=lambda case: case["name"])
     def test_a_program_is_drawn_by_the_library_its_entry_names(self, case):
-        from services.agent.tools.openui import _entry_component, _parse, library
+        from services.agent.tools.openui import _entry_component, _parse
 
         assert (_entry_component(_parse(case["markup"], library())) == "Dashboard") == (
             case["root"] == "Dashboard"
         )
+
+
+class TestLoopsThatShareAVariable:
+    @requires_agno
+    @pytest.mark.parametrize("case", CASES["loops"], ids=lambda case: case["name"])
+    def test_a_loop_inside_another_of_its_name_is_refused_and_no_other(self, case):
+        if case["reuses"]:
+            said = _refusal(case["markup"])
+            assert "@Each" in said and "its own name" in said
+        else:
+            assert len(_render(case["markup"])) == 1
+
+    @pytest.mark.parametrize("case", WRITTEN_LOOPS, ids=lambda case: case["name"])
+    def test_the_report_of_a_saved_view_says_what_the_library_draws(self, case):
+        text = read_dashboard(openui_lang.parse(case["markup"]))
+
+        cells = [cell for table in text.tables for row in table["rows"] for cell in row[1:]]
+        assert sorted(int(cell) for cell in cells) == case["typed"]
+        assert text.only_in_view == []
+
+    def test_a_price_only_an_outer_loop_of_the_name_holds_is_refused_as_written(self):
+        markup = (
+            'root = Dashboard([lead])\nlead = Section("", [Kpis(@Each([{ltp: 24500}], "r", '
+            'Kpi("LTP", @Max(@Each(m.results, "r", r.ltp)))))])\n'
+            'm = Query("multi_quotes", {symbols: []}, {results: []})'
+        )
+        figures = Figures(openui_lang.parse(markup), library(DASHBOARD)["parameters"])
+
+        reason, _fix = figures.refusal() or ("", "")
+        assert "typed figures" in reason
 
 
 class TestAFigureInText:

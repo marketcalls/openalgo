@@ -5,9 +5,9 @@
  * only a Query's answer counts as read. A literal, a `$variable`'s value, one
  * branch of a choice, a fallback beside a read, an argument a function passes
  * on and a factor a read is worked on with are all written. A number that only
- * decides (a condition, a row index, the decimals of a format) shows nothing of
- * its own, and a power of ten or a half only moves the unit of a read or
- * averages two, so neither counts.
+ * decides (a condition, a row index, the decimals of a format, the bounds of a
+ * picker) shows nothing of its own, and a power of ten or a half only moves the
+ * unit of a read or averages two, so neither counts.
  *
  * `services/agent/written_figures.py` answers the same question on the server,
  * and `test/fixtures/agent_views/typed_figures.json` holds both to the same
@@ -52,9 +52,12 @@ const UNIT =
   'k|m|l|b|t|bn|mn|tn|cr|crores?|lakhs?|lacs?|thousand|million|billion|trillion|bps|x|pts?|points?|lots?|shares?|contracts?|rs|inr|rupees'
 const WRITTEN_UNIT =
   'k|K|L|[Ll]akhs?|[Ll]acs?|[Cc]r|[Cc]rores?|mn|bn|tn|thousand|million|billion|trillion|bps'
+/** A number written with a power of ten: `1e5`. */
+const POWER_OF_TEN =
+  '(?<![\\p{L}\\p{Nd}])\\p{Nd}+(?:\\.\\p{Nd}+)?[eE][+-]?\\p{Nd}+(?![\\p{L}\\p{Nd}])'
 /** A figure in a sentence: three digits, a decimal, grouped digits, a percentage, a currency or a unit. */
 const FIGURE = new RegExp(
-  `\\p{Nd}{3,}|\\p{Nd}[.,]\\p{Nd}|\\p{Nd}\\s*%|(?:\\bRs\\.?|\\bINR|[₹$])\\s*\\p{Nd}|\\p{Nd}\\s*(?:${WRITTEN_UNIT})(?![\\p{L}\\p{Nd}])`,
+  `${POWER_OF_TEN}|\\p{Nd}{3,}|\\p{Nd}[.,]\\p{Nd}|\\p{Nd}\\s*%|(?:\\bRs\\.?|\\bINR|[₹$])\\s*\\p{Nd}|\\p{Nd}\\s*(?:${WRITTEN_UNIT})(?![\\p{L}\\p{Nd}])`,
   'u'
 )
 /** Text that is a number: `24,500.50`, `Rs 24k`, `(24.5)`. */
@@ -68,20 +71,26 @@ const NUMBER_ONLY = new RegExp(
   `^[(+~<>\u2212-]*(?:(?:rs\\.?|inr|usd|[₹$])[\\s+\u2212-]*)?\\p{Nd}[\\p{Nd},.]*(?:\\s*(?:%|${UNIT}))?\\)*$`,
   'iu'
 )
+const DIGITS_ONLY = /^[(+~<>\u2212-]*\p{Nd}[\p{Nd},.]*\)*$/u
+/** The bars of a chart, in minutes or months, not millions: `5m`, `3M`. */
+const TIMEFRAME = /^(?:\p{Nd}{1,3}\s?m|(?:1|3|6|9|12)\s?M)$/u
 /** What stands after a number that is a period, a rank or a setting, not a figure. */
 const NOT_A_FIGURE_AFTER =
   '(?:[\\p{Nd}:/]|[.,]\\p{Nd}|[\\s-]?(?:days?|weeks?|months?|years?|yrs?|min(?:ute)?s?|hours?|hrs?|st|nd|rd|th|of|[sew]ma|dma|ma|periods?|bars?|positions?|orders?|trades?)\\b)'
+const PRICE_WORD =
+  '(?:ltp|cmp|vwap|oi|iv|pcr|p\\s?&\\s?l|pnl|mtm|price|spot|premium|close|bid|ask|delta|gamma|theta|vega|volume|entry|sl|stop[\\s-]?loss|support|resistance|target)'
+const TRADED = '(?:trad(?:es|ing|ed)|clos(?:es|ed|ing)|open(?:s|ed|ing)|quot(?:es|ed))'
 /** A short number named as a market figure: `LTP 45`, `IV: 14`, `trading at 45`. */
 const NAMED_FIGURE = new RegExp(
-  '\\b(?:(?:ltp|cmp|vwap|oi|iv|pcr|p\\s?&\\s?l|pnl|mtm|price|spot|premium|close|bid|ask|delta|gamma|theta|vega|volume|entry|sl|stop[\\s-]?loss|support|resistance|target)[\\s:=(]{0,6}(?:(?:is|was|of|at|near|about|around|to)\\b)?' +
+  `\\b(?:${PRICE_WORD}[\\s:=(]{0,6}(?:(?:is|was|of|at|near|about|around|to)\\b)?` +
     '|(?:open|high|low)\\s*(?:[:=]|at\\b)' +
-    '|(?:trad(?:es|ing|ed)|clos(?:es|ed|ing)|open(?:s|ed|ing)|quot(?:es|ed))\\s+(?:at|near|around)\\b)' +
+    `|${TRADED}\\s+(?:at|near|around)\\b)` +
     `[\\s:=]{0,6}[+\u2212-]?\\p{Nd}{1,2}(?!${NOT_A_FIGURE_AFTER})`,
   'iu'
 )
 const MONTH =
   '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
-const YEAR = '(?:199\\d|20[0-4]\\d)'
+const YEAR = '(?:199\\d|20\\d\\d)'
 /** Dates, times and years, which are not figures: 2026-12-11, 11 Dec 2026, 30-DEC-26, Dec 11, 2026, 09:15, FY 2026. */
 const DATES = new RegExp(
   [
@@ -92,6 +101,17 @@ const DATES = new RegExp(
     '\\b\\d{1,2}:\\d{2}\\b',
   ].join('|'),
   'gi'
+)
+const YEAR_ONLY = new RegExp(`^${YEAR}$`)
+const BARE_YEAR = new RegExp(`(?<![\\p{L}\\p{Nd}])${YEAR}(?![\\p{L}\\p{Nd}])`, 'gu')
+/** What makes the number after it a price, a quantity or a strike, not a year: `LTP`, `at`, `Rs`. */
+const VALUE_BEFORE = new RegExp(
+  `(?:\\p{Nd}[.,]|(?:^|[\\s(])[\\u2212-]|[₹$+<>~=]\\s*|(?<![\\p{L}\\p{Nd}])(?:rs\\.?|inr|usd|${PRICE_WORD}(?:\\s+(?:is|was|of|to))?|open|high|low|strike|qty|quantity|buy|sell|bought|sold|${TRADED}|at|near|about|around|above|below)[\\s:=(#+\\u2212-]*)$`,
+  'iu'
+)
+const VALUE_AFTER = new RegExp(
+  `^(?:[.,]\\p{Nd}|\\s?(?:%|(?:${UNIT}|ce|pe|calls?|puts?)(?![\\p{L}\\p{Nd}]))|[\\s:=()-]*(?:open|high|low|strike|${PRICE_WORD})(?![\\p{L}\\p{Nd}]))`,
+  'iu'
 )
 /** A contract's trading symbol, e.g. NIFTY30DEC2624000CE or CRUDEOIL19JAN26FUT: a name, not a figure. */
 const CONTRACTS = /\b[A-Z][A-Z0-9&-]*\d{2}[A-Z]{3}\d{2}[0-9.]*(?:CE|PE|FUT)\b/g
@@ -131,6 +151,15 @@ function withoutNames(text: string): string {
   return COLOUR.test(text) ? '' : text.replace(CONTRACTS, '').replace(DATES, '')
 }
 
+/** `text` without the years that name a period: `Budget 2026`, not `LTP 2026`. */
+function withoutYears(text: string): string {
+  return text.replace(BARE_YEAR, (year, at: number) =>
+    VALUE_BEFORE.test(text.slice(0, at)) || VALUE_AFTER.test(text.slice(at + year.length))
+      ? year
+      : ''
+  )
+}
+
 function withoutIndexesAndAverages(text: string): string {
   return text.replace(INDEXES_AND_AVERAGES, '')
 }
@@ -150,7 +179,7 @@ export function figureInProse(text: string): boolean {
 }
 
 function holdsFigure(text: string): boolean {
-  const rest = withoutNames(text)
+  const rest = withoutYears(withoutNames(text))
   return FIGURE.test(rest) || NAMED_FIGURE.test(rest)
 }
 
@@ -250,6 +279,8 @@ type Loops = ReadonlyMap<string, Loop>
 interface At {
   at: string | null
 }
+/** Follows an option to the text it is drawn as: its label, or its value when it has none. */
+const OPTION = 'option text'
 /** The fields and indexes still to follow into a value: `.quote[0].ltp`. */
 type Path = readonly (string | At)[]
 const ANY: At = { at: null }
@@ -333,7 +364,8 @@ class Reader {
     this.step()
     if (typeof value === 'string' || typeof value === 'number') {
       if (typeof value === 'string' && countsItems(path)) return [{ value: 0, formatted }]
-      return path.some((step) => typeof step === 'string') ? [] : [{ value, formatted }]
+      const isField = path.some((step) => typeof step === 'string' && step !== OPTION)
+      return isField ? [] : [{ value, formatted }]
     }
     if (typeof value !== 'object' || value === null) return []
     if (isElement(value)) return this.component(value.typeName, value.props, loops, path)
@@ -356,7 +388,8 @@ class Reader {
     const entries = entriesOf(value)
     if (entries) {
       const [step, ...left] = path
-      const key = typeof step === 'object' ? step.at : step
+      const drawnAs = entries.some(([name]) => name === 'label') ? 'label' : 'value'
+      const key = typeof step === 'object' ? step.at : step === OPTION ? drawnAs : step
       return entries
         .filter(([name]) => key === undefined || key === null || name === key)
         .map(([, entry]) => [entry, loops, left])
@@ -410,16 +443,24 @@ class Reader {
       const joined = this.joined(node)
       if (joined !== undefined) return [{ value: joined, formatted, joined: true }]
     }
-    if (SCALES.has(op)) return this.workedOut([node.left, node.right], loops, formatted)
+    if (SCALES.has(op)) return this.workedOut([node.left, node.right], loops, formatted, op === '%')
     return [node.left, node.right].flatMap((side) => this.shown(side, loops, formatted, path))
   }
 
-  /** What a product, a ratio or a formula of `values` shows: beside a read, a plain factor is not a figure. */
-  private workedOut(values: readonly unknown[], loops: Loops, formatted: boolean): Shown[] {
+  /**
+   * What a product, a ratio or a formula of `values` shows: beside a read, a
+   * plain factor is not a figure. A remainder can be its first value as it is.
+   */
+  private workedOut(
+    values: readonly unknown[],
+    loops: Loops,
+    formatted: boolean,
+    isRemainder = false
+  ): Shown[] {
     const read = values.map((value) => this.reads(value, loops))
     return values.flatMap((value, at) => {
       const shown = this.shown(value, loops, formatted)
-      if (read[at] || !read.includes(true)) return shown
+      if (read[at] || !read.includes(true) || (isRemainder && at === 0)) return shown
       return shown.filter((factor) => !isPlainFactor(factor.value))
     })
   }
@@ -515,8 +556,11 @@ class Reader {
     if (items && countsItems(path)) return items.some((item) => this.reads(item, loops))
     if (isExpr(value)) {
       if (value.k === 'RuntimeRef') return true
+      // A list named as its own loop's variable stays a name, which the runtime looks up as a Query.
+      if (value.k === 'Ref' && !loops.has(String(value.n))) return true
       if (value.k === 'BinOp') {
         if (COMPARISONS.has(String(value.op))) return false
+        if (value.op === '&&') return this.reads(value.right, loops, path)
         return [value.left, value.right].some((side) => this.reads(side, loops, path))
       }
       if (value.k === 'Comp') return this.callReads(value, loops, path)
@@ -531,11 +575,22 @@ class Reader {
   }
 }
 
-/** The loops around what an `@Each` call draws for each item. */
+/**
+ * The loops around what an `@Each` call draws for each item. lang-core 1.3 puts
+ * an item into the whole of its loop's template first, so in loops that share a
+ * variable the item of the outermost one is drawn.
+ */
 function inLoop([listed, variable]: readonly unknown[], loops: Loops): Loops {
   const name = isExpr(variable) ? String(variable.n ?? variable.v) : ''
-  return new Map([...loops, [name, { listed, around: loops }]])
+  return loops.has(name) ? loops : new Map([...loops, [name, { listed, around: loops }]])
 }
+
+/** Texts that stand over a part, where a lone year names what is under it. */
+const HEADINGS = new Set(['subtitle', 'title'])
+/** Parameters that list what a picker offers or marks. */
+const OPTION_LISTS = new Set(['marks', 'options'])
+/** What a format writes beside every number. */
+const AFFIXES = ['prefix', 'suffix']
 
 function isWritten(
   part: Part,
@@ -548,6 +603,7 @@ function isWritten(
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) return false
     if (figure) return true
+    if (holds === 'level') return FIGURE.test(String(value))
     return (
       holds !== 'options' &&
       (figureInProse(String(value)) || (holds === 'text' && isAlone(part, prop)))
@@ -555,11 +611,31 @@ function isWritten(
   }
   if (figure) return isFigureText(value)
   const text = joined ? value : withoutIndexesAndAverages(value)
-  return holds === 'text' ? isFigurePhrase(text) : holdsFigure(text)
+  return holds === 'text' ? isFigurePhrase(prop, text) : holdsFigure(text)
 }
 
-function isFigurePhrase(text: string): boolean {
-  return holdsFigure(text) || NUMBER_ONLY.test(text.trim())
+/** Whether words of their own, drawn by `prop`, hold a figure or are one. */
+function isFigurePhrase(prop: string, text: string): boolean {
+  if (holdsFigure(text)) return true
+  const phrase = text.trim()
+  if (TIMEFRAME.test(phrase) || (HEADINGS.has(prop) && YEAR_ONLY.test(phrase))) return false
+  return NUMBER_ONLY.test(phrase)
+}
+
+/** Whether a setting draws a figure: an option's label, or a format's text beside every number. */
+function drawsSetting(reader: Reader, prop: string, value: unknown, loops: Loops): boolean {
+  if (AFFIXES.some((affix) => reader.shown(value, loops, true, [affix]).some(isFormatted))) {
+    return true
+  }
+  if (!OPTION_LISTS.has(prop)) return false
+  return reader.shown(value, loops, false, [OPTION]).some((option) => {
+    const text = String(option.value).trim()
+    return holdsFigure(text) || (DIGITS_ONLY.test(text) && !YEAR_ONLY.test(text))
+  })
+}
+
+function isFormatted({ value }: Shown): boolean {
+  return typeof value === 'number' || isFigureText(value)
 }
 
 /** Whether a prop is one value, not text joined from pieces. */
@@ -616,7 +692,13 @@ export function writesFigures(
         if (reader.shown(value, part.loops).some((shown) => isWritten(part, prop, holds, shown))) {
           return true
         }
-        if (holds === 'text' && reader.phrases(value, part.loops).some(isFigurePhrase)) return true
+        if (holds === 'options' && drawsSetting(reader, prop, value, part.loops)) return true
+        if (
+          holds === 'text' &&
+          reader.phrases(value, part.loops).some((phrase) => isFigurePhrase(prop, phrase))
+        ) {
+          return true
+        }
       }
     }
   } catch (error) {
