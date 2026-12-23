@@ -678,24 +678,8 @@ loop_thread.start()
 deadline = time.monotonic() + 3
 while not seen and time.monotonic() < deadline:
     eventlet.sleep(0.01)
-assert seen == [True], seen
-
-# The login is read on the hub, asked for from the loop's own OS thread.
-import asyncio
-from utils import broker_keys
-
-read_on_hub = []
-broker_keys.read_login_mark = lambda: read_on_hub.append(rt.on_hub_thread()) or "login"
-found = []
-asker = rt.Thread(
-    target=lambda: found.append(asyncio.run(client._look_for_login())), daemon=True
-)
-asker.start()
-deadline = time.monotonic() + 5
-while not found and time.monotonic() < deadline:
-    eventlet.sleep(0.01)
 client.running = False
-assert found == ["login"] and read_on_hub == [True], (found, read_on_hub)
+assert seen == [True], seen
 print("OK")
 """
 

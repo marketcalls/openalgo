@@ -1,4 +1,4 @@
-"""The scalping monitor's retry and its reload after a switch, under eventlet.
+"""The scalping monitor's retry, its reload after a switch and its client, under eventlet.
 
 Production's default worker is eventlet: there the monitor's worker is a
 greenlet, and its waits must leave the hub free. Each case runs in a
@@ -142,11 +142,38 @@ monitor.stop()
 wait_for(lambda: monitor._sync_thread is None, seconds=2)
 """
 
+A_REFUSED_CLIENT_READS_THE_LOGIN = """
+import asyncio
+import threading
+
+read_on_hub, found = [], []
+broker_keys.read_login_mark = (
+    lambda: read_on_hub.append(real_threading.on_hub_thread()) or "login")
+client = websocket_client.WebSocketClient("key")
+client.running = True
+dispatcher = threading.Thread(target=client._run_dispatch_loop, daemon=True)
+dispatcher.start()
+
+
+def ask_from_the_loops_thread():
+    loop = asyncio.new_event_loop()
+    found.append(loop.run_until_complete(client._look_for_login()))
+    loop.close()
+
+
+real_threading.Thread(target=ask_from_the_loops_thread, daemon=True).start()
+wait_for(lambda: found)
+assert found == ["login"] and read_on_hub == [True], (found, read_on_hub)
+
+client._has_ended = True
+wait_for(lambda: not dispatcher.is_alive())
+"""
+
 
 @pytest.mark.parametrize(
     "body",
-    [LATE_FEED, SWITCH_FROM_A_REAL_THREAD, STOP],
-    ids=["a late feed", "a switch from a real thread", "a stop"],
+    [LATE_FEED, SWITCH_FROM_A_REAL_THREAD, STOP, A_REFUSED_CLIENT_READS_THE_LOGIN],
+    ids=["a late feed", "a switch from a real thread", "a stop", "a refused client"],
 )
 def test_under_eventlet(body):
     script = PREAMBLE + textwrap.dedent(body) + "\nempty_tables()\nprint('OK')\n"
