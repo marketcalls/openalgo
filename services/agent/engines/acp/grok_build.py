@@ -181,7 +181,11 @@ UNCONFINABLE = {
         f"{TITLE} was not started: inside its boundary it could not open a connection on this "
         "computer, which it needs to reach Grok."
     ),
-    "mac": f"{TITLE} is not available on a Mac yet.",
+    "mac": (
+        f"{TITLE} is not available on a Mac yet: macOS's sandbox still lets a program read "
+        "how your other programs were started, keys in their settings included, and OpenAlgo "
+        f"runs {TITLE} only where it cannot."
+    ),
     "devnull": (
         f"{TITLE} was not started: Windows does not let its app container open the null "
         "device here, and the Python it runs on cannot be handed one. Install Grok Build SDK "

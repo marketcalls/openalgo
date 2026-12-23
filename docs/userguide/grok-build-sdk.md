@@ -17,10 +17,10 @@ models; using one changes nothing in the other.
    the one a SuperGrok subscription brings included. OpenAlgo says
    "Grok Build SDK needs a paid Grok Build plan" when the account cannot run
    it; see [grok.com/pricing](https://grok.com/pricing).
-2. **Windows (x64), macOS (Apple silicon or Intel) or Linux (x64 or arm64,
-   glibc).** OpenAlgo's Docker image is Linux (glibc), so it can run there too.
-   Alpine and Windows on Arm are not offered: the Engines page says Grok Build
-   SDK is not available on this system.
+2. **Windows (x64) or Linux (x64 or arm64, glibc).** OpenAlgo's Docker image
+   is Linux (glibc), so it can run there too. Alpine and Windows on Arm are not
+   offered: the Engines page says Grok Build SDK is not available on this
+   system. **Not on macOS in this release:** see [Where it runs](#where-it-runs).
 3. **Internet access from the machine running OpenAlgo** to
    `files.pythonhosted.org` and, on Windows, `www.python.org` (the install),
    `cursor.com`, `api.cursor.com` and `api2.cursor.sh` (the sign-in, the
@@ -41,7 +41,7 @@ engine's turns run on that Python, inside the boundary described under
 [Where it runs](#where-it-runs).
 
 - Windows: `%LOCALAPPDATA%\OpenAlgo\engines\programs\grok_build\1.6.1`
-- macOS and Linux: `~/.local/state/openalgo/engines/programs/grok_build/1.6.1`
+- Linux: `~/.local/state/openalgo/engines/programs/grok_build/1.6.1`
 - Docker: `~/.local/state/openalgo/engines/programs/grok_build/1.6.1` in the
   home volume, so it stays when you pull a new image. The published image does
   not contain the package, because cursor-sdk is Cursor's proprietary
@@ -75,7 +75,7 @@ sign-in runs at a time.
 The sign-in runs the SDK's code, so it runs inside the same boundary as a turn
 (see [Where it runs](#where-it-runs)), with a folder of its own and only ports
 53 and 443, after the same checks. On a machine that cannot hold that
-boundary, such as Linux before kernel 6.7 or a Mac without `sandbox-exec`, the
+boundary, such as Linux before kernel 6.7 or a Mac, the
 Engines row says so in place of Install and Sign in, before anything is
 downloaded.
 
@@ -194,21 +194,23 @@ without it:
   one). This needs **Linux kernel 6.7 or newer** with Landlock switched on; on an older
   kernel the turn is refused in a plain sentence, and the other engines
   still work.
-- **macOS:** each turn runs under macOS's own sandbox (`sandbox-exec`), with
-  the same folders, programs and ports as on Linux. It also cannot reach your
-  keychain or the clipboard, open other apps, or read other programs'
-  arguments and environment. OpenAlgo's tests have not yet proven this
-  boundary on a Mac (see the table below).
+- **macOS: not in this release.** OpenAlgo built the same boundary with
+  macOS's own sandbox (`sandbox-exec`). It keeps the engine away from your
+  files, your keychain, the clipboard and other apps, but a program inside it
+  can still read how your other programs were started: their command lines
+  and environment, where keys often sit. No rule of that sandbox closes it,
+  so OpenAlgo does not run Grok Build SDK on a Mac, and the Engines row says
+  "Grok Build SDK is not available on a Mac yet" with that reason. The other
+  engines still work.
 
 Before each turn, from inside the boundary, the engine checks that it cannot
 read OpenAlgo's `.env`, database, key vault and folder, your user folder, and
 another conversation's folder; on Windows also that it cannot open your
 part of the registry (`HKEY_CURRENT_USER\Environment` and
 `HKEY_CURRENT_USER\Software`) and that it can still connect to itself on
-this computer, which it needs to reach Grok; on Linux and macOS also that it cannot connect
-to a unix socket or a port on this computer outside its own or send UDP, on Linux that it
-cannot read OpenAlgo's process under `/proc`, and on macOS that it cannot
-signal OpenAlgo's process or start the keychain's `security` tool or `open`. If any one of them is readable, or a check
+this computer, which it needs to reach Grok; on Linux also that it cannot connect
+to a unix socket or a port on this computer outside its own, send UDP, or
+read OpenAlgo's process under `/proc`. If any one of them is readable, or a check
 cannot run, the turn does not start and the Agent says which one in a plain
 sentence. There is no setting to skip the boundary or the check.
 
@@ -232,7 +234,7 @@ own tests ran there; the others follow from the kernel version alone.
 | Ubuntu 24.04, x64 and arm64 (Landlock ABI 8) | Runs inside the boundary; signals stay inside | Checked on GitHub's runners |
 | OpenAlgo's Docker image on that host, arm64 | Runs inside the boundary | Checked in the image |
 | Windows 11 | Runs inside its app container | Checked with the real engine |
-| macOS | Not proven yet: the boundary's own tests have not passed on a Mac | Not checked |
+| macOS | Not in this release: inside macOS's sandbox a program can still read your other programs' command lines and environment | Checked on GitHub's runners |
 | Linux kernel 6.7 to 6.11 (Landlock ABI 4 or 5) | Runs inside the boundary; it could still signal your other programs | Kernel version |
 | Linux kernel before 6.7, for example Ubuntu 22.04 (5.15), Debian 12 (6.1), RHEL 9 (5.14) | Refused in a plain sentence; the other engines still work | Kernel version |
 
@@ -265,17 +267,17 @@ Known limits of the boundary, written down rather than hidden:
   OpenAlgo's adapter) can be read by every account on this computer: they
   hold public program code only, nothing of a conversation, and the engine
   itself may not change them.
-- **Linux and macOS:** the kernel's rules name ports, not addresses, so it can
+- **Linux:** the kernel's rules name ports, not addresses, so it can
   reach port 443 at any address, this computer and your local network
   included: for example OpenAlgo itself where nginx serves it on 443, or a
   router's page. It meets them as any visitor would, outside any login, so it
   cannot sign in to OpenAlgo or use its keys; a service on 443 that answers
-  without a login answers it too. On Linux the same holds for TCP port 53,
-  where it looks names up.
+  without a login answers it too. The same holds for TCP port 53, where it
+  looks names up.
 - On a Linux kernel before 6.12 it could still send a signal, such as one
   that ends a program, to your other programs that run as the same user;
   from 6.12 the kernel keeps signals inside the boundary.
-- On Linux and macOS it may see whether a path exists, its size and its dates,
+- On Linux it may see whether a path exists, its size and its dates,
   though not its contents or a folder's listing.
 
 Every engine tells its provider the folder it works in. On Windows that

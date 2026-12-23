@@ -97,9 +97,12 @@ shows the built-in bot's. The command levels are now this one setting.
 
 - **The Agent on a paid Grok Build plan.** Grok Build SDK joins Claude Code,
   Codex, OpenCode, Antigravity and Grok Build in Agent settings, Engines. It
-  runs through Grok Build's own SDK (the `cursor-sdk` package) on Windows,
-  macOS and Linux, Docker included, and everywhere an engine runs, the
-  /trading Assistant panel included. Guide:
+  runs through Grok Build's own SDK (the `cursor-sdk` package) on Windows
+  and Linux, Docker included, and everywhere an engine runs, the /trading
+  Assistant panel included. **Not on macOS in this release:** inside macOS's
+  sandbox a program can still read how your other programs were started,
+  their command lines and environment, and no rule of it closes that, so
+  the Engines row says Grok Build SDK is not available on a Mac yet. Guide:
   [userguide/grok-build-sdk.md](userguide/grok-build-sdk.md).
 - **Install from Engines.** OpenAlgo downloads `cursor-sdk` 1.6.1 for your
   machine from PyPI, checks it against the sha256 it was tested with, and

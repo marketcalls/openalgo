@@ -2773,7 +2773,9 @@ def test_with_the_mac_switch_off_a_mac_says_so_and_the_launcher_refuses(monkeypa
         grok_build_box_posix.run_mac(Path("sdk"), grok_build_box, mac_box)
 
     assert sentence is not None
-    assert sentence.startswith("Grok Build SDK is not available on a Mac yet.")
+    assert sentence.startswith("Grok Build SDK is not available on a Mac yet: ")
+    assert "how your other programs were started" in sentence
+    assert sentence.endswith(grok_build.OTHERS_WORK)
     assert refused.value.args == ("mac",)
     assert grok_build.boundary_sentence("mac") == sentence
 
