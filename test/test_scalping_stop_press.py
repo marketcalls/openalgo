@@ -106,13 +106,18 @@ def test_a_part_refused_leaves_the_stop_on_for_exactly_that(desk, presses, momen
 
 
 @pytest.mark.parametrize("answer", ["refused@1", "refused@9"])
+@pytest.mark.parametrize("before", [["fill"], ["fill", "refused"]])
 @pytest.mark.parametrize("press", [ROW, ALL])
-def test_the_stop_goes_on_with_its_order_that_was_refused(desk, presses, press, answer) -> None:
-    """While the Close that left it out is under way, or after that."""
-    exchange = desk.open(FREEZE * 3, ["fill", answer, "fill@5"])
-    once(desk, lambda: len(exchange.asked) == 2, getattr(presses, press))
+def test_the_stop_goes_on_with_its_order_that_was_refused(
+    desk, presses, press, before, answer
+) -> None:
+    """While the Close that left it out is under way, or after that. In the second case it was
+    the last of the exit."""
+    exchange = desk.open(FREEZE * 3, [*before, answer, "fill@5"])
+    on_its_way = len(before) + 1
+    once(desk, lambda: len(exchange.asked) == on_its_way, getattr(presses, press))
     fall_on(desk, 30)
-    assert sizes(exchange) == [FREEZE] * 4
+    assert sizes(exchange) == [FREEZE] * (on_its_way + 2)
     assert exchange.left() == 0
     assert not desk.stop_is_on()
 
