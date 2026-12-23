@@ -1788,7 +1788,12 @@ def _boxed_turn(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, Any]
     said = done.stderr.decode(errors="replace")[-3000:]
     assert answers, said
     assert not any(_check_of(answer) == "start" for answer in answers), said
+    BOXED_STDERR[:] = [said]
     return answers
+
+
+#: The launcher's stderr from the last boxed turn, for a failing assertion.
+BOXED_STDERR: list[str] = []
 
 
 def _check_of(answer: dict[str, Any]) -> object:
@@ -1862,7 +1867,7 @@ class TestBoundary:
             return
 
         assert [answer.get("id") for answer in answers] == [1, 2, 3], answers
-        assert "sessionId" in answers[2]["result"]
+        assert "sessionId" in answers[2].get("result", {}), (answers, BOXED_STDERR)
 
     def test_a_path_it_can_read_inside_refuses_the_turn_in_plain_words(self, grok):
         planted = procs.conversation_dir("boxed-1") / "planted.txt"
