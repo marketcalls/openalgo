@@ -34,7 +34,7 @@ from database.sandbox_db import (
 )
 from database.sandbox_types import as_number
 from sandbox.charges import CHARGE_COLUMNS, NO_CHARGES
-from sandbox.contract_size import SIZE_UNKNOWN_MESSAGE, contract_size, listed_size
+from sandbox.contract_size import SIZE_UNKNOWN_MESSAGE, contract_size, size_to_keep
 from sandbox.fund_manager import (
     FUNDS_BUSY_MESSAGE,
     FundManager,
@@ -51,7 +51,6 @@ from sandbox.resting_orders import (
 )
 from sandbox.stop_triggers import forget_touch, record_touch
 from services.quotes_service import get_multiquotes, get_quotes
-from utils.constants import CRYPTO_EXCHANGES
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -794,6 +793,7 @@ class ExecutionEngine:
             product=order.product,
             strategy=order.strategy,
             trade_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
+            contract_value=size_to_keep(order.symbol, order.exchange),
             **charges.as_columns(),
         )
 
@@ -1013,10 +1013,9 @@ class ExecutionEngine:
         elif opening > 0:
             position.average_price = execution_price
 
-        if order.exchange in CRYPTO_EXCHANGES:
-            starts_anew = opening > 0 and closing == abs(old_quantity)
-            if starts_anew or position.contract_value is None:
-                position.contract_value = listed_size(order.symbol, order.exchange)
+        starts_anew = opening > 0 and closing == abs(old_quantity)
+        if starts_anew or position.contract_value is None:
+            position.contract_value = size_to_keep(order.symbol, order.exchange)
 
         position.quantity = final_quantity
         position.margin_blocked = position_margin - released + opened_margin

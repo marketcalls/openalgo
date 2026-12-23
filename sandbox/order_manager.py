@@ -42,6 +42,7 @@ from database.sandbox_types import (
 )
 from database.symbol import SymToken
 from database.token_db import get_symbol_info
+from sandbox.contract_size import SIZE_UNKNOWN_MESSAGE, contract_size
 from sandbox.fund_manager import FundManager
 from sandbox.position_locks import holds_position_lock
 from sandbox.resting_orders import (
@@ -182,7 +183,7 @@ class OrderManager:
                     False,
                     {
                         "status": "error",
-                        "message": f"Symbol {symbol} not found on {exchange}",
+                        "message": self._why_not_listed(symbol, exchange, product),
                         "mode": "analyze",
                     },
                     400,
@@ -1073,6 +1074,19 @@ class OrderManager:
                 f"available (Position: {position}, Holdings: {holding})"
             )
         return None
+
+    def _why_not_listed(self, symbol, exchange, product):
+        """Why an order for a contract the broker does not list is refused."""
+        held = (
+            SandboxPositions.query.filter_by(
+                user_id=self.user_id, symbol=symbol, exchange=exchange, product=product
+            )
+            .filter(SandboxPositions.quantity != 0)
+            .first()
+        )
+        if held is not None and contract_size(held) is None:
+            return SIZE_UNKNOWN_MESSAGE
+        return f"Symbol {symbol} not found on {exchange}"
 
     @staticmethod
     def _write_order(order, values):

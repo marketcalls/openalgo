@@ -44,6 +44,8 @@ from sandbox.charges import (
     to_decimal,
     validate_brokerage,
 )
+from sandbox.contract_size import traded_size
+from utils.constants import CRYPTO_EXCHANGES
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -440,9 +442,13 @@ def _bucket_json(bucket: dict) -> dict:
 
 
 def trade_row(trade) -> dict:
-    """One trade with its charges, as the report and the P&L page list it."""
+    """One trade with its charges, as the report and the P&L page list it.
+
+    Its turnover is None when the size of its crypto contract is not known.
+    """
     price = Decimal(str(trade.price or 0))
     quantity = abs(trade.quantity or 0)
+    size = traded_size(trade)
     segment_key = classify_segment(trade.exchange, trade.product, trade.symbol)
     segment = SEGMENTS_BY_KEY.get(segment_key or "")
     row = {
@@ -457,7 +463,7 @@ def trade_row(trade) -> dict:
         "action": trade.action,
         "quantity": as_number(trade.quantity or 0),
         "price": float(price),
-        "turnover": float(paisa(price * quantity)),
+        "turnover": None if size is None else float(paisa(price * quantity * size)),
         "segment": segment.key if segment else _OTHER_SEGMENT[0],
         "segment_label": segment.label if segment else _OTHER_SEGMENT[1],
         "strategy": trade.strategy or "",
@@ -474,6 +480,9 @@ def cost_report(user_id, from_date: date, to_date: date, limit: int = REPORT_TRA
     in the range, so they are complete however many trades there are. Only the
     trade list is cut to ``limit`` rows, most recent first.
 
+    A crypto trade whose contract size is not known adds nothing to a turnover;
+    ``trades_without_turnover`` says how many there are.
+
     Args:
         user_id: Whose trades.
         from_date: First IST day, inclusive.
@@ -486,6 +495,8 @@ def cost_report(user_id, from_date: date, to_date: date, limit: int = REPORT_TRA
     in_range = _range_filter(user_id, from_date, to_date)
 
     day = func.date(SandboxTrades.trade_timestamp).label("day")
+    crypto = SandboxTrades.exchange.in_(CRYPTO_EXCHANGES)
+    size = case((crypto, SandboxTrades.contract_value), else_=1)
     is_option = case(
         (or_(SandboxTrades.symbol.like("%CE"), SandboxTrades.symbol.like("%PE")), 1),
         else_=0,
@@ -501,9 +512,10 @@ def cost_report(user_id, from_date: date, to_date: date, limit: int = REPORT_TRA
             SandboxTrades.product,
             is_option,
             func.count(SandboxTrades.id).label("trades"),
-            func.coalesce(func.sum(SandboxTrades.price * SandboxTrades.quantity), 0).label(
+            func.coalesce(func.sum(SandboxTrades.price * SandboxTrades.quantity * size), 0).label(
                 "turnover"
             ),
+            func.count(case((size.is_(None), 1))).label("without_turnover"),
             *sums,
         )
         .filter(*in_range)
@@ -555,6 +567,7 @@ def cost_report(user_id, from_date: date, to_date: date, limit: int = REPORT_TRA
         "trades": [trade_row(trade) for trade in trades],
         "trades_listed": len(trades),
         "trades_total": totals["trades"],
+        "trades_without_turnover": sum(row.without_turnover for row in grouped),
     }
 
 

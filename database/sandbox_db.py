@@ -150,6 +150,8 @@ class SandboxTrades(Base):
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     strategy = Column(String(100), nullable=True)
     trade_timestamp = Column(DateTime, nullable=False, default=func.now())
+    #: The size of one crypto contract when it traded. NULL: Indian, or not known.
+    contract_value = Column(Float, nullable=True)
 
     # What this fill was charged, each rounded to the paisa (sandbox/charges.py).
     # Written in the same commit as the trade and the debit from the funds row,
@@ -512,9 +514,15 @@ def init_db():
     # Initialize default configuration
     init_default_config()
 
-    if add_contract_value_column(engine):
-        logger.info("Added sandbox_positions.contract_value")
+    for table in add_contract_value_columns(engine):
+        logger.info(f"Added {table}.contract_value")
 
+
+#: The tables that keep the size of a crypto contract, with the statement that adds it.
+CONTRACT_VALUE_TABLES = {
+    "sandbox_positions": "ALTER TABLE sandbox_positions ADD COLUMN contract_value FLOAT",
+    "sandbox_trades": "ALTER TABLE sandbox_trades ADD COLUMN contract_value FLOAT",
+}
 
 #: The columns brokerage and statutory charges added, by table. The funds
 #: columns are read by every balance change (sandbox/fund_manager.py compares
@@ -581,23 +589,25 @@ def _migrate_add_charge_columns():
         logger.exception(f"Could not add the sandbox charge columns: {e}")
 
 
-def add_contract_value_column(bind) -> bool:
-    """Add sandbox_positions.contract_value to a database created without it.
+def add_contract_value_columns(bind) -> list[str]:
+    """Add contract_value to the positions and trades of a database created without it.
 
     Args:
         bind: The sandbox database's engine.
 
     Returns:
-        Whether it was added now.
+        The tables it was added to now.
     """
     from sqlalchemy import text
 
+    added = []
     with bind.begin() as conn:
-        columns = _column_names(conn, "sandbox_positions")
-        if not columns or "contract_value" in columns:
-            return False
-        conn.execute(text("ALTER TABLE sandbox_positions ADD COLUMN contract_value FLOAT"))
-    return True
+        for table, statement in CONTRACT_VALUE_TABLES.items():
+            columns = _column_names(conn, table)
+            if columns and "contract_value" not in columns:
+                conn.execute(text(statement))
+                added.append(table)
+    return added
 
 
 def _migrate_add_order_gtt_leg_id():

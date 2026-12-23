@@ -6,6 +6,7 @@ position that then settles at a size of 1 books its profit a thousand times too 
 
 from __future__ import annotations
 
+import ast
 import logging
 import os
 import sqlite3
@@ -16,7 +17,9 @@ from contextlib import closing
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
+from types import CodeType
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sandbox_ledger import Ledger, close_account, open_account
@@ -81,6 +84,17 @@ def _read(*columns: str) -> tuple[Any, ...]:
         return tuple(getattr(row, column) for column in columns)
 
     values: tuple[Any, ...] = run_in_thread(read)
+    return values
+
+
+def _traded(column: str) -> list[tuple[Any, ...]]:
+    from database.sandbox_db import SandboxTrades, db_session
+
+    def read() -> list[tuple[Any, ...]]:
+        rows = db_session.query(getattr(SandboxTrades, column)).filter_by(user_id=USER)
+        return [tuple(row) for row in rows]
+
+    values: list[tuple[Any, ...]] = run_in_thread(read)
     return values
 
 
@@ -185,12 +199,160 @@ def test_a_closing_fill_and_the_mark_use_the_kept_size(
     assert _read("quantity", "contract_value") == (-10, 1.0)
 
 
+def test_the_start_of_the_app_gives_sizes_with_analyzer_mode_off(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from database import agent_db, settings_db
+
+    monkeypatch.setattr(agent_db, "any_paper_bot", lambda: False)
+    monkeypatch.setattr(settings_db, "get_analyze_mode", lambda: False)
+    ledger.trade("BUY", 20, 100, **WHERE)
+    _change(contract_value=None)
+    start = _sandbox_start()
+    run_in_thread(lambda: exec(start, {"logger": logging.getLogger("app")}))  # noqa: S102  # app.py's own lines
+    assert _read("contract_value") == (SIZE,)
+
+
+def _sandbox_start() -> CodeType:
+    """The block of app.py that starts the sandbox, as it is written there."""
+    source = ast.parse((ROOT / "app.py").read_text(encoding="utf-8"))
+    [block] = [
+        node
+        for node in ast.walk(source)
+        if isinstance(node, ast.Try)
+        and any(
+            isinstance(line, ast.ImportFrom) and line.names[0].name == "any_paper_bot"
+            for line in node.body
+        )
+    ]
+    return compile(ast.Module([block], []), "app.py", "exec")
+
+
+def test_a_price_does_not_mark_a_position_whose_size_is_not_known(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandbox.contract_size import SIZE_UNKNOWN_MESSAGE
+    from sandbox.position_manager import PositionManager
+
+    symbol = PERPETUAL["symbol"]
+    ledger.trade("BUY", 20, 100, **{**WHERE, "symbol": symbol})
+    _change(contract_value=None)
+    remove_symbols([PERPETUAL])
+    price = {(symbol, "CRYPTO"): quote(200)}
+    monkeypatch.setattr(PositionManager, "_fetch_quotes_batch", lambda *_: price)
+    monkeypatch.setattr(PositionManager, "_fetch_quotes_from_websocket", lambda *_: price)
+
+    row = _book()
+    assert (row["pnl"], row["ltp"], row["message"]) == (0, 100, SIZE_UNKNOWN_MESSAGE)
+    run_in_thread(lambda: PositionManager(USER).get_position_for_symbol(symbol, "CRYPTO", "NRML"))
+    assert _read("pnl", "pnl_percent", "ltp") == (0, 0, 100)
+
+
+def test_closing_by_hand_says_why_a_size_that_is_not_known_keeps_it_open(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sandbox.contract_size import SIZE_UNKNOWN_MESSAGE
+    from sandbox.position_manager import PositionManager
+    from services import order_router_service, place_smart_order_service, sandbox_service
+
+    at_once = order_router_service.OrderMode.AUTO
+    monkeypatch.setattr(order_router_service, "order_mode_for_api_key", lambda _key: at_once)
+    monkeypatch.setattr(place_smart_order_service, "get_analyze_mode", lambda: True)
+    monkeypatch.setattr(
+        place_smart_order_service, "get_auth_token_broker", lambda _key: ("token", "deltaexchange")
+    )
+    monkeypatch.setattr(place_smart_order_service.bus, "publish", lambda _event: None)
+    monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: USER)
+    ledger.trade("BUY", 20, 100, **WHERE)
+    _change(contract_value=None)
+    remove_symbols([CONTRACT])
+    before = ledger.position(EXPIRED)
+
+    exit_order = {
+        **WHERE,
+        "strategy": "UI Exit Position",
+        "action": "BUY",
+        "product_type": "NRML",
+        "pricetype": "MARKET",
+        "quantity": "0",
+        "position_size": "0",
+    }
+    by_page = run_in_thread(
+        lambda: place_smart_order_service.place_smart_order(order_data=exit_order, api_key="key")
+    )
+    by_api = run_in_thread(lambda: PositionManager(USER).close_position(EXPIRED, "CRYPTO", "NRML"))
+    for ok, response, status in (by_page, by_api):
+        assert (ok, response["message"], status) == (False, SIZE_UNKNOWN_MESSAGE, 400)
+    assert "A sandbox reset closes it and frees the margin" in SIZE_UNKNOWN_MESSAGE
+    assert ledger.position(EXPIRED) == before
+
+    ok, response, _ = run_in_thread(
+        lambda: PositionManager(USER).close_position("NOSUCHUSDFUT", "CRYPTO", "NRML")
+    )
+    assert not ok
+    assert response["message"] != SIZE_UNKNOWN_MESSAGE
+
+
+# ---------------------------------------------------------------------------
+# The cost report
+# ---------------------------------------------------------------------------
+
+
+def _report() -> dict[str, Any]:
+    from sandbox.charge_manager import cost_report
+
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    report: dict[str, Any] = run_in_thread(lambda: cost_report(USER, today, today))
+    return report
+
+
+def test_the_turnover_counts_the_contract_size_and_keeps_it(ledger: Ledger) -> None:
+    from sandbox.contract_size import keep_contract_sizes
+
+    ledger.trade("BUY", 20, 500, **WHERE)
+    ledger.trade("BUY", 10, 100, product="CNC")
+    _download()
+
+    report = _report()
+    assert {row["symbol"]: row["turnover"] for row in report["trades"]} == {
+        EXPIRED: 10.0,
+        "RELIANCE": 1000.0,
+    }
+    assert sorted(row["turnover"] for row in report["by_segment"]) == [10.0, 1000.0]
+    assert [row["turnover"] for row in report["by_day"]] == [1010.0]
+    assert (report["totals"]["turnover"], report["trades_without_turnover"]) == (1010.0, 0)
+
+    _forget_traded_sizes()
+    report = _report()
+    assert {row["symbol"]: row["turnover"] for row in report["trades"]} == {
+        EXPIRED: None,
+        "RELIANCE": 1000.0,
+    }
+    assert (report["totals"]["turnover"], report["trades_without_turnover"]) == (1000.0, 1)
+
+    seed_symbols([CONTRACT])
+    run_in_thread(keep_contract_sizes)
+    assert (_report()["totals"]["turnover"], _report()["trades_without_turnover"]) == (1010.0, 0)
+
+
+def _forget_traded_sizes() -> None:
+    """Make every trade one from before sizes were kept."""
+    from database.sandbox_db import SandboxTrades, db_session
+
+    def forget() -> None:
+        SandboxTrades.query.filter_by(user_id=USER).update({"contract_value": None})
+        db_session.commit()
+
+    run_in_thread(forget)
+
+
 def test_an_indian_position_has_no_size_and_books_as_before(ledger: Ledger) -> None:
     from sandbox.contract_size import keep_contract_sizes
 
     ledger.trade("BUY", 10, 100, product="CNC")
     run_in_thread(keep_contract_sizes)
     assert _read("contract_value") == (None,)
+    assert _traded("contract_value") == [(None,)]
     row = _book()
     assert (row["lot_size"], row["message"], row["waiting"]) == (1.0, "", False)
     ledger.trade("SELL", 10, 110, product="CNC")
@@ -223,27 +385,37 @@ def _upgrade(database: Path, *arguments: str) -> str:
 def test_the_upgrade_adds_an_empty_column_once_and_changes_no_row(tmp_path: Path) -> None:
     from sqlalchemy import create_engine
 
-    from database.sandbox_db import Base, add_contract_value_column
+    from database.sandbox_db import Base, add_contract_value_columns
 
     database = tmp_path / "sandbox.db"
     engine = create_engine(f"sqlite:///{database.as_posix()}")
     Base.metadata.create_all(engine)
+    tables = ("sandbox_positions", "sandbox_trades")
+
+    def rows() -> list[list[tuple[Any, ...]]]:
+        with closing(sqlite3.connect(database)) as conn:
+            return [conn.execute(f"SELECT * FROM {table}").fetchall() for table in tables]
+
     with closing(sqlite3.connect(database)) as conn:
-        conn.execute("ALTER TABLE sandbox_positions DROP COLUMN contract_value")
+        for table in tables:
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN contract_value")
         conn.execute(
             "INSERT INTO sandbox_positions (user_id, symbol, exchange, product, quantity, "
             "average_price, created_at, updated_at) VALUES "
             "('one', 'SBIN', 'NSE', 'CNC', 5, 812.35, '2026-01-02', '2026-01-03')"
         )
+        conn.execute(
+            "INSERT INTO sandbox_trades (tradeid, orderid, user_id, symbol, exchange, action, "
+            "quantity, price, product, trade_timestamp) VALUES "
+            "('T', 'O', 'one', 'SBIN', 'NSE', 'BUY', 5, 812.35, 'CNC', '2026-01-02')"
+        )
         conn.commit()
-        rows = conn.execute("SELECT * FROM sandbox_positions").fetchall()
+    before = rows()
 
-    assert "Would add" in _upgrade(database, "--status")
+    assert _upgrade(database, "--status").count("Would add") == len(tables)
     for _ in range(2):
         _upgrade(database)
-        with closing(sqlite3.connect(database)) as conn:
-            now = conn.execute("SELECT * FROM sandbox_positions").fetchall()
-        assert now == [(*row, None) for row in rows]
+        assert rows() == [[(*row, None) for row in table] for table in before]
     assert "Nothing to do" in _upgrade(database, "--status")
-    assert not add_contract_value_column(engine)
+    assert add_contract_value_columns(engine) == []
     engine.dispose()
