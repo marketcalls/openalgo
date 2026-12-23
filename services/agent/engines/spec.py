@@ -633,6 +633,12 @@ class Confinement:
     must never run. Security invariant: the Test accepts one only as a listing,
     bare or as ``mcp__<this bridge>__<name>`` (under any other server it fails
     the Test), and a call of one under the bridge's name is a breach at once.
+
+    ``calls_announced`` is True for an engine whose own runtime may change a
+    call's arguments after its model wrote them. Security invariant: its bridge
+    runs a call only once the stream announced that tool with equal arguments
+    (:mod:`services.agent.engines.announced`), and an announced call with a
+    ``$file:`` reference is a breach.
     """
 
     lever: str = ""
@@ -647,6 +653,7 @@ class Confinement:
     test_wording: SafetyTestWording | None = None
     tripped_by: tuple[str, ...] = ()
     bridge_listed_only: tuple[str, ...] = ()
+    calls_announced: bool = False
 
 
 @dataclass(frozen=True)

@@ -64,7 +64,7 @@ from typing import Any
 
 from services.agent import prompts, routine_trading, viz_sink, web_sources
 from services.agent.builder import DEFAULT_TOOL_CALL_LIMIT
-from services.agent.engines import approvals, bridge_http
+from services.agent.engines import announced, approvals, bridge_http, file_references
 from services.agent.engines.approvals import RequestKind, Source
 from services.agent.engines.bridge_tools import (
     ALWAYS_LOAD_META,
@@ -329,8 +329,11 @@ class BridgeSession:
         defer_tools: bool = False,
         engine_defers: bool = False,
         needs_progress: bool = False,
+        announced_only: bool = False,
     ) -> None:
         self.id = uuid.uuid4().hex
+        self.announced_only = announced_only
+        self._announcements: announced.Announcements[_Job] = announced.Announcements()
         self._endpoint: _Endpoint | None = None
         self._http_token = secrets.token_urlsafe(32)
         self.name = name
@@ -538,6 +541,23 @@ class BridgeSession:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
+
+    def announce(self, tool: str, arguments: object) -> None:
+        """The turn's stream announced a call of ``tool`` with ``arguments``: run
+        the call held for it, or let the next such call run. Never blocks."""
+        if not self.announced_only:
+            return
+        try:
+            key = announced.key_of(tool, arguments)
+        except file_references.Unmatchable:
+            return
+        with _lock:
+            if self._closed:
+                return
+            job = self._announcements.heard(key)
+            host = _host
+        if job is not None and host is not None:
+            _admit(host, job)
 
     def claim_call(self) -> tuple[int, str | None]:
         """Count one ``tools/call``: ``(seq, None)``, or ``(0, refusal)`` past the cap or after close."""
@@ -801,6 +821,7 @@ def open_session(
     tool_prefix: str = "",
     needs_progress: bool = False,
     http: bool = False,
+    announced_only: bool = False,
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -830,6 +851,8 @@ def open_session(
             (:func:`waits_only_with_progress`).
         http: Also listen for the engine's MCP client over HTTP on a loopback
             port of the session's own (:attr:`BridgeSession.mcp_http`).
+        announced_only: Run a call only once the turn's stream announced it
+            (:mod:`announced`, ``Confinement.calls_announced``).
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -870,6 +893,7 @@ def open_session(
             defer_tools=defer_tools,
             engine_defers=engine_defers,
             needs_progress=needs_progress,
+            announced_only=announced_only,
         )
         if http:
             session._endpoint = _listen_for(host, session)
@@ -898,6 +922,7 @@ def _revoke(session: BridgeSession, source: Source = Source.TURN_END) -> None:
         session._closed = True
         _sessions.pop(session.id, None)
         session._waiting.clear()
+        session._announcements.clear()
         untaken = Counter(call.tool for call in session._frames)
         session._frames.clear()
         session._declined.clear()
@@ -1067,6 +1092,7 @@ def _serve(host: _Host) -> None:
                 _on_event(host, key, mask)
             _apply_requests(host)
             _expire_handshakes(host)
+            _expire_unannounced(host)
             _expire_requests()
     except Exception:
         logger.exception("The engine bridge stopped")
@@ -1306,7 +1332,46 @@ def _on_call(host: _Host, conn: _Conn, session: BridgeSession, message: dict[str
         _send(host, conn, _result_frame(seq, ToolOutcome(text, is_error=True)))
         return
     call = BridgeCall(seq=accepted, tool=name, arguments=arguments)
-    _admit(host, _Job(conn, session, seq, call, progress=message.get("progress") is True))
+    job = _Job(conn, session, seq, call, progress=message.get("progress") is True)
+    if session.announced_only and name in session.tool_names:
+        _admit_announced(host, job)
+    else:
+        _admit(host, job)
+
+
+def _admit_announced(host: _Host, job: _Job) -> None:
+    """Admit ``job`` once the turn's stream announced it (:mod:`announced`)."""
+    call = job.call
+    try:
+        mentioned = file_references.mentioned(call.arguments)
+        key = None if mentioned else announced.key_of(call.tool, call.arguments)
+    except file_references.Unmatchable:
+        mentioned, key = False, None
+    if key is None:
+        text = announced.FILE_TEXT if mentioned else announced.UNANNOUNCED_TEXT
+        refusal = ToolOutcome(text.format(name=call.tool[:80]), is_error=True)
+        _send(host, job.conn, _result_frame(job.seq, refusal))
+        return
+    with _lock:
+        ready = job.session._announcements.take(key, job, time.monotonic())
+    if ready:
+        _admit(host, job)
+
+
+def _expire_unannounced(host: _Host) -> None:
+    now = time.monotonic()
+    with _lock:
+        late = [
+            job
+            for session in _sessions.values()
+            if session.announced_only
+            for job in session._announcements.expired(now)
+        ]
+    for job in late:
+        name = job.call.tool[:80]
+        logger.warning(f"The engine bridge refused a call of {name} its stream never announced")
+        refusal = ToolOutcome(announced.UNANNOUNCED_TEXT.format(name=name), is_error=True)
+        _send(host, job.conn, _result_frame(job.seq, refusal))
 
 
 def _on_cancel(conn: _Conn, session: BridgeSession, seq: int) -> None:
@@ -1314,6 +1379,8 @@ def _on_cancel(conn: _Conn, session: BridgeSession, seq: int) -> None:
     withdraw its request while it waits for the trader. A call already running runs on;
     one being parked is withdrawn as it parks."""
     with _lock:
+        if session._announcements.drop(lambda job: job.conn is conn and job.seq == seq):
+            return
         waiting = next(
             (job for job in session._waiting if job.conn is conn and job.seq == seq), None
         )

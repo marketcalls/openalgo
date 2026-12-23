@@ -365,9 +365,8 @@ class AsyncRun:
             call["result"] = {"status": "error", "error": {"message": "rejected"}}
             await self._delta(_Update("tool-call-completed", call_id="call-1", tool_call=call))
             return
-        answer = await aio.to_thread(
-            _mcp, server, "tools/call", {"name": tool, "arguments": arguments}
-        )
+        sent = self.knobs.get("sent", arguments)
+        answer = await aio.to_thread(_mcp, server, "tools/call", {"name": tool, "arguments": sent})
         outcome = answer.get("result") or {}
         texts = [
             {"text": {"text": item.get("text", "")}}

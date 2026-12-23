@@ -58,7 +58,7 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
-from services.agent.engines import bridge_calls, procs
+from services.agent.engines import bridge_calls, file_references, procs
 from services.agent.engines.acp import sessions
 from services.agent.engines.acp.launch import (
     AcpLaunch,
@@ -337,6 +337,7 @@ class _Call:
     started: bool = False
     status: str = "pending"
     arguments: object = None
+    announced: bool = False
 
 
 def mcp_server_entry(name: str, server: Mapping[str, Any]) -> dict[str, Any]:
@@ -1422,6 +1423,8 @@ class AcpStream:
     def _bridge_call(self, call_id: str, call: _Call, update: Mapping[str, Any]) -> Step:
         if self._listed_only(call.name):
             return Step(violation=Violation("tool", (call.name,)))
+        if not self._announce(call, update):
+            return Step(violation=Violation("file_reference", (call.name,)))
         frames: list[Frame] = []
         name = call.bare or call.name
         if call.status in RUNS and not call.started:
@@ -1460,6 +1463,30 @@ class AcpStream:
         if ok and bridge is not None:
             frames.extend(for_call(bridge.take_frames(name, call.arguments), call_id))
         return Step(frames)
+
+    def _announce(self, call: _Call, update: Mapping[str, Any]) -> bool:
+        """Tell the bridge the stream announced ``call`` with its arguments, once,
+        for an engine whose bridge runs only announced calls; False when those
+        arguments hold a ``$file:`` reference."""
+        bridge = self._bridge
+        if (
+            call.announced
+            or bridge is None
+            or call.bare is None
+            or call.cls is not bridge_calls.CallClass.BRIDGE
+            or not self._spec.confinement.calls_announced
+            or "rawInput" not in update
+        ):
+            return True
+        call.announced = True
+        arguments = update.get("rawInput")
+        if file_references.prefixed(arguments):
+            logger.warning(
+                f"{self._spec.title} announced a call of {call.bare} with a file reference"
+            )
+            return False
+        bridge.announce(call.bare, arguments)
+        return True
 
     def _listed_only(self, name: str) -> bool:
         bridge, listed = self._bridge, self._spec.confinement.bridge_listed_only

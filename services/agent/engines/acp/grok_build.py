@@ -616,6 +616,7 @@ SPEC = EngineSpec(
         confinable=True,
         vendor_internal_tools=MODEL_TOOLS,
         bridge_listed_only=LISTED_ONLY,
+        calls_announced=True,
     ),
     memory_cap_mb=4096,
     private_home=True,

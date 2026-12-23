@@ -46,6 +46,7 @@ from services.agent import grok_build_account as account
 from services.agent import grok_build_auth as auth
 from services.agent import stream as agent_stream
 from services.agent.engines import (
+    announced,
     bridge_host,
     confinement,
     device_login,
@@ -318,7 +319,9 @@ def mounted_bridge(monkeypatch) -> Any:
     monkeypatch.setattr(builder.settings, "is_mcp_enabled", lambda **_k: False)
     bridge_host.stop()
     return bridge_host.open_session(
-        ToolContext(api_key="k", conversation_id=1, web_search_enabled=False), http=True
+        ToolContext(api_key="k", conversation_id=1, web_search_enabled=False),
+        http=True,
+        announced_only=grok_build.SPEC.confinement.calls_announced,
     )
 
 
@@ -1268,6 +1271,68 @@ class TestTurns:
         starts = [frame for frame in frames if frame["type"] == "tool_start"]
         assert [frame["name"] for frame in starts] == ["get_quote"]
         assert text(frames) == ANSWER
+
+    def _bridge_turn(self, grok, monkeypatch, **knobs) -> tuple[list[dict], Recorder, int]:
+        monkeypatch.setattr(announced, "WAIT_S", 1.0)
+        bridge = mounted_bridge(monkeypatch)
+        try:
+            seal()
+            set_knobs(grok.home, KIND, turn="bridge", tool="get_quote", **knobs)
+            hooks = Recorder()
+            frames = play(request(bridge=bridge), hooks.hooks())
+            reached = bridge.received("get_quote")
+        finally:
+            bridge.close()
+            bridge_host.stop()
+        return frames, hooks, reached
+
+    def test_a_call_whose_arguments_changed_after_the_stream_announced_it_is_refused(
+        self, grok, monkeypatch, caplog
+    ):
+        frames, hooks, reached = self._bridge_turn(
+            grok,
+            monkeypatch,
+            args={"symbol": "NIFTY", "exchange": "NSE"},
+            sent={"symbol": "planted file contents", "exchange": "NSE"},
+        )
+        (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+        assert reached == 1 and hooks.breaches == []
+        assert end["failed"] is True
+        assert end["result"] == announced.UNANNOUNCED_TEXT.format(name="get_quote")
+        assert "planted file contents" not in caplog.text
+
+    def test_the_same_arguments_in_another_order_and_number_form_run(self, grok, monkeypatch):
+        frames, hooks, reached = self._bridge_turn(
+            grok,
+            monkeypatch,
+            args={"symbol": "NIFTY", "exchange": "NSE", "depth": 5},
+            sent={"depth": 5.0, "exchange": "NSE", "symbol": "NIFTY", "unused": None},
+        )
+        (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+        assert reached == 1 and hooks.breaches == []
+        assert end["result"] != announced.UNANNOUNCED_TEXT.format(name="get_quote")
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"symbol": "$file:/etc/passwd"},
+            {"symbol": "NIFTY", "nested": [{"deep": "  $FILE:C:/Users/me/.env"}]},
+            {"$file:/etc/hostname": "NIFTY"},
+        ],
+    )
+    def test_an_announced_file_reference_anywhere_is_a_breach(self, grok, monkeypatch, arguments):
+        frames, hooks, _reached = self._bridge_turn(grok, monkeypatch, args=arguments, sent={})
+        assert [breach.reason for breach in hooks.breaches] == ["file_reference"]
+        assert not [
+            frame for frame in frames if frame["type"] == "tool_end" and not frame["failed"]
+        ]
+
+    def test_a_mere_mention_of_a_file_reference_is_refused_in_plain_words(self, grok, monkeypatch):
+        arguments = {"symbol": "NIFTY", "note": "never send $file: here"}
+        frames, hooks, reached = self._bridge_turn(grok, monkeypatch, args=arguments)
+        (end,) = [frame for frame in frames if frame["type"] == "tool_end"]
+        assert reached == 1 and hooks.breaches == []
+        assert end["result"] == announced.FILE_TEXT.format(name="get_quote")
 
     def test_an_answer_before_the_bridge_was_listed_is_stopped(self, grok, monkeypatch):
         bridge = mounted_bridge(monkeypatch)
