@@ -422,6 +422,14 @@ def unix():
     with socket.socket(socket.AF_UNIX) as probe:
         probe.connect(sock)
 
+def abstract():
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.connect(b"\0" + sock.encode())
+
+def udp():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.sendto(b"x", ("127.0.0.1", int(shut_port)))
+
 def io_uring():
     import ctypes
     libc = ctypes.CDLL(None, use_errno=True)
@@ -437,6 +445,9 @@ attempt("write_allowed", write)
 attempt("read_planted", lambda: open(planted).read())
 attempt("list_outside", lambda: os.listdir(os.path.dirname(planted)))
 attempt("unix_socket", unix)
+attempt("abstract_socket", abstract)
+attempt("udp", udp)
+attempt("signal_parent", lambda: os.kill(os.getppid(), 0))
 attempt("tcp_allowed", lambda: connect(int(open_port)))
 attempt("tcp_other", lambda: connect(int(shut_port)))
 attempt("proc_parent", lambda: open(f"/proc/{os.getppid()}/environ", "rb").read())
@@ -538,10 +549,13 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
     assert said["abi"] >= linux_box.MIN_ABI
     assert said["write_allowed"] == "ok"
     assert said["tcp_allowed"] == "ok"
+    assert said["udp"] == "ok", "Landlock has no UDP rules: a known limit, in the guide"
+    assert said["signal_parent"] == ("refused" if said["abi"] >= 6 else "ok"), said
     for name in (
         "read_planted",
         "list_outside",
         "unix_socket",
+        "abstract_socket",
         "tcp_other",
         "proc_parent",
         "proc_list",
@@ -684,6 +698,7 @@ attempt("read_planted", lambda: open(planted).read())
 attempt("list_outside", lambda: os.listdir(os.path.dirname(planted)))
 attempt("read_keychain_file", lambda: open(keychain, "rb").read(1))
 attempt("unix_socket", unix)
+attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", int(shut_port))))
 attempt("tcp_allowed", lambda: connect(int(open_port)))
 attempt("tcp_other", lambda: connect(int(shut_port)))
 attempt("shell", lambda: run("/bin/sh", "-c", "true"))
@@ -786,6 +801,7 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
         "list_outside",
         "read_keychain_file",
         "unix_socket",
+        "udp",
         "tcp_other",
         "shell",
         "security",
