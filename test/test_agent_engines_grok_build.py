@@ -2503,6 +2503,24 @@ def test_launchers_starting_together_keep_every_container_in_the_ledger(tmp_path
     assert grok_build_box._ledger(tmp_path) == {name: f"c-{name[-6:]}" for name in names}
 
 
+def test_with_the_mac_switch_off_a_mac_says_so_and_the_launcher_refuses(monkeypatch):
+    from services.agent.engines import mac_box
+    from services.agent.engines.acp import grok_build_box, grok_build_box_posix
+
+    monkeypatch.setattr(grok_build_box_posix, "MAC_READY", False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(mac_box, "sandbox_exec", lambda: mac_box.SANDBOX_EXEC)
+
+    sentence = grok_build.refused_here()
+    with pytest.raises(grok_build_box.Refused) as refused:
+        grok_build_box_posix.run_mac(Path("sdk"), grok_build_box, mac_box)
+
+    assert sentence is not None
+    assert sentence.startswith("Grok Build SDK is not available on a Mac yet.")
+    assert refused.value.args == ("mac",)
+    assert grok_build.boundary_sentence("mac") == sentence
+
+
 def test_a_machine_that_cannot_hold_the_boundary_says_so_before_install_or_sign_in(monkeypatch):
     from services.agent.engines import mac_box
     from services.agent.engines.device_login import SignInRefused

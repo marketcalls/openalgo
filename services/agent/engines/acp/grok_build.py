@@ -162,6 +162,7 @@ UNCONFINABLE = {
         "missing on this Mac."
     ),
     "platform": f"{TITLE} has no boundary on this system yet, so OpenAlgo does not run it here.",
+    "mac": f"{TITLE} is not available on a Mac yet.",
     "devnull": (
         f"{TITLE} was not started: Windows does not let its app container open the null "
         "device here, and the Python it runs on cannot be handed one. Install Grok Build SDK "
@@ -566,7 +567,10 @@ def refused_here() -> str | None:
             return boundary_sentence("kernel" if abi else "landlock")
     if sys.platform == "darwin":
         from services.agent.engines import mac_box
+        from services.agent.engines.acp import grok_build_box_posix
 
+        if not grok_build_box_posix.MAC_READY:
+            return boundary_sentence("mac")
         if mac_box.sandbox_exec() is None:
             return boundary_sentence("sandbox")
     return None

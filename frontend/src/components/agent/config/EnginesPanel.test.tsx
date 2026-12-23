@@ -598,7 +598,7 @@ describe('EnginesPanel', () => {
     const grok = await row('Grok Build SDK')
     await user.click(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' }))
     expect(api.removeEngine).not.toHaveBeenCalled()
-    expect(within(grok).getByText(/your sign-in stay/)).toBeInTheDocument()
+    expect(within(grok).getByText(/working folders of all/)).toBeInTheDocument()
     await user.click(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' }))
     await waitFor(() => expect(api.removeEngine).toHaveBeenCalledWith('grok_build'))
   })

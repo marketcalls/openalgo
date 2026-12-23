@@ -140,6 +140,7 @@ def profile(rules: Rules) -> str:
         + ")",
         "(allow signal (target same-sandbox))",
         "(allow file-read-metadata)",
+        '(allow file-read* (literal "/"))',
         f"(allow file-read* {_subpaths((*SYSTEM_READ, *SYSTEM_CODE, *rules.read, *rules.modify, *rules.run))})",
         f"(allow file-map-executable {_subpaths((*SYSTEM_CODE, *rules.read, *rules.run))})",
         '(allow file-write-data (literal "/dev/null"))',

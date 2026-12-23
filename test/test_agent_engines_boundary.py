@@ -1309,6 +1309,81 @@ def test_each_stage_of_a_turn_starts_under_the_launchers_own_profile(tmp_path: P
     assert not failed and answered, (json.dumps(said, indent=1), _sandbox_denials())
 
 
+#: One extra rule at a time over the launcher's own profile, to name the one a
+#: plain Python start needs.
+MAC_ADDITIONS = (
+    ("profile", ""),
+    ("root_literal", '(allow file-read* (literal "/"))'),
+    ("dyld_support", '(import "dyld-support.sb")'),
+    ("system_sb", '(import "system.sb")'),
+    ("file_read_all", "(allow file-read*)"),
+    ("map_executable_all", "(allow file-map-executable)"),
+    ("mach_lookup_all", "(allow mach-lookup)"),
+    ("sysctl_read_all", "(allow sysctl-read)"),
+    ("process_info_all", "(allow process-info*)"),
+    ("ipc_posix_shm_all", "(allow ipc-posix-shm*)"),
+    ("iokit_open_all", "(allow iokit-open)"),
+    ("user_preference_all", "(allow user-preference-read)"),
+    ("system_all", "(allow system*)"),
+    ("everything", "(allow default)"),
+)
+
+
+@mac
+@pytest.mark.timeout(150)
+def test_a_plain_python_start_under_the_profile_with_one_rule_more_at_a_time(
+    tmp_path: Path,
+) -> None:
+    """Python ``print(1)`` under the launcher's profile alone, then with each of
+    :data:`MAC_ADDITIONS`; the table (with the macOS version and Apple's own
+    dyld-support.sb and system.sb) is the warning and, on failure, the message."""
+    if sys.platform != "darwin":
+        pytest.skip("sandbox-exec is macOS")
+    import platform
+    import subprocess
+    import warnings
+
+    from services.agent.engines.acp import grok_build_box_posix as posix
+
+    sdk = Path(__file__).parent / "fixtures" / "engines" / "grok_build_sdk"
+    work, home = tmp_path / "work", tmp_path / "home"
+    (home / "tmp").mkdir(parents=True)
+    work.mkdir()
+    rules = posix.mac_rules(mac_box, sdk, Path(posix.__file__).parent, (work, home), set())
+    base = mac_box.profile(rules)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home / "tmp")}
+    lines = [f"macOS {platform.mac_ver()[0]} {platform.machine()} python {sys.executable}"]
+    for name in ("dyld-support.sb", "system.sb"):
+        sb = Path("/System/Library/Sandbox/Profiles") / name
+        lines.append(f"--- {sb}: " + (sb.read_text(errors="replace") if sb.is_file() else "absent"))
+    codes = {}
+    for name, extra in MAC_ADDITIONS:
+        argv = [
+            mac_box.SANDBOX_EXEC,
+            "-p",
+            base + extra + "\n",
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            "print(1)",
+        ]
+        try:
+            done = subprocess.run(
+                argv, capture_output=True, env=env, cwd=work, timeout=8, check=False
+            )
+            codes[name] = done.returncode
+            said = (done.stdout + done.stderr).decode(errors="replace").strip()[-300:]
+        except subprocess.TimeoutExpired:
+            codes[name] = None
+            said = "timeout"
+        lines.append(f"{name}: exit {codes[name]} said {said!r}")
+    table = "\n".join(lines)
+    warnings.warn("macOS start table\n" + table, stacklevel=1)
+
+    assert codes["profile"] == 0, table
+
+
 def test_the_seatbelt_profile_denies_by_default_and_names_no_key_service() -> None:
     rules = mac_box.Rules(bind={41000}, connect={41001})
     rules.allow_modify({"/tmp/conversation"})
@@ -1325,6 +1400,8 @@ def test_the_seatbelt_profile_denies_by_default_and_names_no_key_service() -> No
         "kern.proc",
     ):
         assert forbidden not in text
+    assert '(allow file-read* (literal "/"))' in text
+    assert '(subpath "/")' not in text
     assert '(remote tcp "localhost:41001")' in text
     assert '(local tcp "localhost:41000")' in text
     (mapped,) = [line for line in text.splitlines() if "file-map-executable" in line]
