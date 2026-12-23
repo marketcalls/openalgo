@@ -101,9 +101,8 @@ def position_quantity(order: PlacedOrder) -> int:
 def _margin_price(order: PlacedOrder) -> Decimal | None:
     """The price an order's margin is worked out at: the trigger for a stop, else its price.
 
-    Read as stored. The column type rounds to two places on the way out, and a
-    currency or crypto price has more, so the rounded one would give a margin
-    that differs from the one placement reserved.
+    Read as stored. A currency price has four places and is read at two, so the
+    one read would give a margin that differs from the one placement reserved.
     """
     row = db_session.execute(
         select(

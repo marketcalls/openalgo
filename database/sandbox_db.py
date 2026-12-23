@@ -21,6 +21,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    select,
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship, scoped_session, sessionmaker
@@ -38,6 +39,7 @@ def ist_now() -> datetime:
     return datetime.now(IST).replace(tzinfo=None)
 
 
+from database.sandbox_types import SandboxPrice, keeps_full_numbers
 from utils.logging import get_logger
 
 # Initialize logger
@@ -78,14 +80,14 @@ class SandboxOrders(Base):
     exchange = Column(String(20), nullable=False, index=True)
     action = Column(String(10), nullable=False)  # BUY or SELL
     quantity = Column(Integer, nullable=False)
-    price = Column(DECIMAL(10, 2), nullable=True)  # Null for market orders
-    trigger_price = Column(DECIMAL(10, 2), nullable=True)  # For SL and SL-M orders
+    price = Column(SandboxPrice, nullable=True)  # Null for market orders
+    trigger_price = Column(SandboxPrice, nullable=True)  # For SL and SL-M orders
     price_type = Column(String(20), nullable=False)  # MARKET, LIMIT, SL, SL-M
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     order_status = Column(
         String(20), nullable=False, default="open", index=True
     )  # open, trigger pending, complete, cancelled, rejected
-    average_price = Column(DECIMAL(10, 2), nullable=True)  # Filled price
+    average_price = Column(SandboxPrice, nullable=True)  # Filled price
     filled_quantity = Column(Integer, default=0)  # Always 0 or quantity (no partial fills)
     pending_quantity = Column(Integer, nullable=False)  # Remaining quantity
     rejection_reason = Column(Text, nullable=True)
@@ -143,7 +145,7 @@ class SandboxTrades(Base):
     exchange = Column(String(20), nullable=False, index=True)
     action = Column(String(10), nullable=False)  # BUY or SELL
     quantity = Column(Integer, nullable=False)
-    price = Column(DECIMAL(10, 2), nullable=False)  # Execution price
+    price = Column(SandboxPrice, nullable=False)  # Execution price
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     strategy = Column(String(100), nullable=True)
     trade_timestamp = Column(DateTime, nullable=False, default=func.now())
@@ -177,10 +179,10 @@ class SandboxPositions(Base):
     exchange = Column(String(20), nullable=False, index=True)
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     quantity = Column(Integer, nullable=False)  # Net quantity (can be negative for short)
-    average_price = Column(DECIMAL(10, 2), nullable=False)  # Average entry price
+    average_price = Column(SandboxPrice, nullable=False)  # Average entry price
 
     # MTM tracking
-    ltp = Column(DECIMAL(10, 2), nullable=True)  # Last traded price
+    ltp = Column(SandboxPrice, nullable=True)  # Last traded price
     pnl = Column(
         DECIMAL(10, 2), default=0.00
     )  # Current P&L (unrealized for open, realized for closed)
@@ -352,7 +354,7 @@ class SandboxGTT(Base):
 
     # Snapshot of the instrument's LTP at the time the GTT was placed. Kept for
     # broker parity (Kite's /gtt/triggers echoes it back) and monitor diagnostics.
-    last_price = Column(DECIMAL(10, 2), nullable=False)
+    last_price = Column(SandboxPrice, nullable=False)
 
     # active -> triggered | cancelled | expired | rejected
     gtt_status = Column(String(20), nullable=False, default="active", index=True)
@@ -389,6 +391,11 @@ class SandboxGTT(Base):
     )
 
 
+def _exchange_of_leg(legs):
+    """The exchange of a leg's GTT, for a row of the legs table."""
+    return select(SandboxGTT.exchange).where(SandboxGTT.gtt_id == legs.c.gtt_id).scalar_subquery()
+
+
 class SandboxGTTLeg(Base):
     """One leg (order payload + trigger price) belonging to a GTT.
 
@@ -414,7 +421,7 @@ class SandboxGTTLeg(Base):
     # with the parent GTT's ``trigger_values`` list.
     leg_number = Column(Integer, nullable=False)
 
-    trigger_price = Column(DECIMAL(10, 2), nullable=False)
+    trigger_price = Column(SandboxPrice(_exchange_of_leg), nullable=False)
 
     # Which way the market must move to fire this leg: "below" when the trigger
     # sits under the LTP at placement (triggerprice_sl - SELL stop-loss, BUY the
@@ -426,7 +433,7 @@ class SandboxGTTLeg(Base):
 
     action = Column(String(10), nullable=False)  # BUY | SELL
     quantity = Column(Integer, nullable=False)
-    price = Column(DECIMAL(10, 2), nullable=False)
+    price = Column(SandboxPrice(_exchange_of_leg), nullable=False)
     pricetype = Column(String(10), nullable=False, default="LIMIT")
     product = Column(String(10), nullable=False)  # CNC | NRML | MIS
 
@@ -488,6 +495,12 @@ def init_db():
     except Exception as e:
         # Harmless until the next start: while the setting stands, it still says the same.
         logger.exception(f"Could not record the sandbox SL orders whose trigger was touched: {e}")
+
+    if not keeps_full_numbers():
+        logger.warning(
+            "This sandbox database keeps prices at two decimals, so crypto fills and last prices "
+            "are rounded. Set SANDBOX_DATABASE_URL to an SQLite file to keep them in full"
+        )
 
     # Initialize default configuration
     init_default_config()
@@ -649,7 +662,7 @@ def record_fired_stops(bind) -> int:
     Returns:
         How many orders were recorded as fired.
     """
-    from sqlalchemy import delete, insert, select
+    from sqlalchemy import delete, insert
 
     fired = select(
         SandboxOrders.orderid, SandboxOrders.trigger_price, SandboxOrders.update_timestamp

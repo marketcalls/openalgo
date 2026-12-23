@@ -31,6 +31,7 @@ from database.sandbox_db import (
     SandboxTrades,
     db_session,
 )
+from database.sandbox_types import as_read_back, refuse_what_is_not_kept
 from database.symbol import SymToken
 from database.token_db import get_symbol_info
 from sandbox.fund_manager import FundManager
@@ -43,7 +44,6 @@ from sandbox.resting_orders import (
     required_margin,
     reserved_margin,
     takes_margin,
-    to_paisa,
 )
 from sandbox.stop_triggers import forget_touch, record_touch
 from utils.constants import VALID_EXCHANGES
@@ -161,6 +161,10 @@ class OrderManager:
                 price = None
             if price_type in ("MARKET", "LIMIT"):
                 trigger_price = None
+
+            too_fine = refuse_what_is_not_kept(exchange, price, trigger_price)
+            if too_fine:
+                return False, {"status": "error", "message": too_fine, "mode": "analyze"}, 400
 
             # Get symbol info for lot size validation (from cache)
             symbol_obj = get_symbol_info(symbol, exchange)
@@ -894,6 +898,12 @@ class OrderManager:
                     )
                 changes["trigger_price"] = Decimal(str(new_data["trigger_price"]))
 
+            too_fine = refuse_what_is_not_kept(
+                order.exchange, changes.get("price"), changes.get("trigger_price")
+            )
+            if too_fine:
+                return False, {"status": "error", "message": too_fine, "mode": "analyze"}, 400
+
             # The claim comes first and holds the write lock, so the order and
             # the position read after it are the ones this change commits
             # against. A fill or cancel that landed earlier wins, instead of
@@ -924,10 +934,10 @@ class OrderManager:
             values = {
                 name: value for name, value in changes.items() if value != getattr(order, name)
             }
-            # Compared at the two places the column reads back, or sending the
-            # same four-place currency trigger again would count as a change.
+            # Compared as it reads back, or sending the same four-place currency
+            # trigger again would count as a change.
             moves_trigger = "trigger_price" in values and (
-                to_paisa(values["trigger_price"]) != order.trigger_price
+                as_read_back(values["trigger_price"], order.exchange) != order.trigger_price
             )
             fired = order.price_type == "SL" and not awaits_trigger(order)
             if moves_trigger and fired:

@@ -129,6 +129,11 @@ Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
   them alone. A crypto broker sees only the sandbox settings it uses.
 - **A position your current broker does not offer waits.** The square-off tried
   to close it every minute after a switch to another market.
+- **Crypto prices keep every digit.** They were read at two decimals, so a stop
+  at 0.0849 fired at 0.08 and a coin below one cent showed 0.00. Orders, trades,
+  positions and GTTs now use the full price, for the ones already saved too.
+  Indian prices are read as before. A sandbox kept in a database other than
+  SQLite holds two decimals: it refuses a finer crypto price and says so.
 - **Reset clears GTT orders too.** One left active could fire into the new
   account.
 - **A modify is checked like a new order.** A quantity that is not a whole number

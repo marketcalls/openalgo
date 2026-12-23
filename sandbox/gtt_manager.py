@@ -40,6 +40,7 @@ from database.sandbox_db import (
     get_config,
     ist_now,
 )
+from database.sandbox_types import refuse_what_is_not_kept
 from sandbox.fund_manager import FundManager
 from sandbox.order_manager import OrderManager
 from sandbox.position_locks import try_position_lock
@@ -128,6 +129,12 @@ def _pricing_basis(leg: dict, last_price) -> float:
     return float(last_price or 0)
 
 
+def _prices_not_kept(exchange: str, legs: list[dict]) -> str | None:
+    """Why this database cannot hold one of the legs' prices, or None when it can."""
+    prices = [Decimal(str(leg[name] or 0)) for leg in legs for name in ("trigger_price", "price")]
+    return refuse_what_is_not_kept(exchange, *prices)
+
+
 def leg_is_triggered_by(direction: str, trigger_price, ltp) -> bool:
     """Whether ``ltp`` has crossed ``trigger_price`` in ``direction``.
 
@@ -211,6 +218,10 @@ class GTTManager:
             exchange = gtt_data.get("exchange")
             product = gtt_data.get("product")
             trigger_type = "two-leg" if len(legs) == 2 else "single"
+
+            too_fine = _prices_not_kept(exchange, legs)
+            if too_fine:
+                return False, {"status": "error", "mode": "analyze", "message": too_fine}, 400
 
             # Price each leg, then decide what the GTT as a whole must reserve.
             for leg in legs:
@@ -400,6 +411,10 @@ class GTTManager:
                     },
                     400,
                 )
+
+            too_fine = _prices_not_kept(gtt.exchange, legs)
+            if too_fine:
+                return False, {"status": "error", "mode": "analyze", "message": too_fine}, 400
 
             for leg in legs:
                 margin, error = self._leg_margin(
