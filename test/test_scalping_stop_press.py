@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+import test_gthread_sandbox_support as sandbox_support
 from scalping_desk import (
     FREEZE,
     LEG,
     LOT,
     SECOND_LEG,
+    Presses,
     ThreadsInTheClock,
     fall_on,
     once,
@@ -26,8 +29,10 @@ from sqlalchemy.exc import OperationalError
 
 import blueprints.scalping as scalping
 import services.scalping_risk_monitor_service as monitor_module
-from database import scalping_db
-from services import scalping_exit
+from database import sandbox_db, scalping_db
+from sandbox.execution_engine import ExecutionEngine
+from sandbox.position_manager import PositionManager
+from services import sandbox_service, scalping_exit
 from services.scalping_exit import ExitAnswer, StopExit
 from services.scalping_risk_monitor_service import (
     ALL_WENT_OUT,
@@ -103,6 +108,206 @@ def test_a_part_refused_leaves_the_stop_on_for_exactly_that(desk, presses, momen
     assert f"{FREEZE} is still open, and the stop" in body["message"]
     assert sizes(exchange) == [FREEZE] * 4
     assert exchange.asked[3][1] - exchange.asked[2][1] >= 3
+    assert not desk.stop_is_on()
+
+
+def told_of(desk, leg: dict[str, str]) -> list[str]:
+    """What went to the alert channels about a contract."""
+    return [alert.text for alert in desk.alerts if alert.symbol == leg["symbol"]]
+
+
+@pytest.mark.parametrize("press", [ROW, ALL])
+def test_what_an_accepted_close_leaves_open_without_a_stop_is_told(desk, presses, press) -> None:
+    """The trader has bought more, and neither the book nor the row shows it yet."""
+    exchange = desk.open(FREEZE, [])
+    exchange.position_lag = 1.0
+    desk.clock.at(1, lambda: exchange.add(FREEZE))
+    desk.clock.at(1.5, lambda: closes_again(presses, press))
+    desk.clock.run(10)
+    assert exchange.may_close() == FREEZE
+    assert not desk.stop_is_on()
+    assert f"still shows {FREEZE} open" in told_of(desk, LEG)[-1]
+    assert "has no stop" in told_of(desk, LEG)[-1]
+
+
+def test_close_all_says_at_once_what_was_added_after_the_press(desk, presses) -> None:
+    """The broker takes ten seconds for the first contract, and the second read shows it."""
+    desk.open(FREEZE, ["fill@10"])
+    second = desk.open_second(FREEZE, [])
+    desk.clock.at(0, presses.close_all)
+    desk.clock.at(5, lambda: second.add(MOST_LOTS))
+    desk.clock.run(12)
+    assert second.may_close() == FREEZE
+    assert second.leg["symbol"] not in str(desk.monitor._states)
+    assert f"{MOST_LOTS} more is open now, and it has no stop." in told_of(desk, SECOND_LEG)[-1]
+    desk.clock.run(10)
+    assert len(told_of(desk, SECOND_LEG)) == 1
+
+
+@pytest.mark.parametrize("closed_by", [ROW, "tick"])
+def test_what_was_bought_while_the_orders_went_out_is_told_at_once(
+    desk, presses, closed_by
+) -> None:
+    """The book shows the sale before it shows what was bought after it."""
+    exchange = desk.open(FREEZE, ["fill@9"])
+    exchange.position_lag = 8.0
+    desk.clock.at(0, desk.tick if closed_by == "tick" else presses.close_row)
+    desk.clock.at(8, lambda: presses.buy(MOST_LOTS))
+    desk.clock.run(10)
+    assert not desk.stop_is_on()
+    assert exchange.may_close() == FREEZE
+    assert f"{MOST_LOTS} more is open now, and it has no stop." in told_of(desk, LEG)[-1]
+
+
+@pytest.mark.parametrize("closed_by", [ROW, ALL, "tick"])
+@pytest.mark.parametrize("asked_at", [0.5, 1.5])
+def test_an_order_answered_after_the_stop_went_is_told_when_it_is_open(
+    desk, presses, closed_by, asked_at
+) -> None:
+    """One that the stop or the Close has seen was closed with the rest."""
+    exchange = desk.open(FREEZE, ["fill@1"])
+    exchange.entry_takes = 8.0
+    desk.clock.at(asked_at, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(1, desk.tick if closed_by == "tick" else getattr(presses, closed_by))
+    desk.clock.run(20)
+    is_open = exchange.may_close() < exchange.opened
+    assert is_open == (asked_at == 1.5)
+    assert any("no stop" in text for text in told_of(desk, LEG)) == is_open
+    assert not desk.stop_is_on()
+
+
+@pytest.mark.parametrize("closed_by", [ROW, "tick"])
+@pytest.mark.parametrize("entry_takes", [0.0, 0.5])
+@pytest.mark.parametrize("lag", [0.0, 8.0])
+def test_what_is_bought_later_does_not_hide_what_was_bought_before(
+    desk, presses, closed_by, entry_takes, lag
+) -> None:
+    """A book that does not show the later orders yet says nothing about the earlier one."""
+    exchange = desk.open(FREEZE, [])
+    exchange.position_lag = lag
+    exchange.entry_takes = entry_takes
+    desk.clock.at(1, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(1.1, desk.tick if closed_by == "tick" else lambda: presses.close_row(FREEZE))
+    for moment in (2, 3):
+        desk.clock.at(moment, lambda: presses.buy(MOST_LOTS))
+    desk.clock.run(20)
+    assert not desk.stop_is_on()
+    left_by_the_first = exchange.opened - exchange.may_close() - MOST_LOTS * 2
+    assert any("no stop" in text for text in told_of(desk, LEG)) or not left_by_the_first
+
+
+@pytest.mark.parametrize("lag", [0.0, 60.0])
+@pytest.mark.parametrize("stop_of", [FREEZE * 2, FREEZE, -FREEZE])
+@pytest.mark.parametrize("before", [["fill", "refused"], ["refused", "fill"]])
+def test_a_stop_after_one_removed_during_a_close_covers_the_whole_position(
+    desk, presses, before, stop_of, lag
+) -> None:
+    exchange = desk.open(FREEZE * 2, [*before, "fill@5"])
+    exchange.position_lag = lag
+    price = exchange.entry_price
+    desk.tick()
+    once_answered(desk, 2, presses.close_row)
+    desk.clock.at(3, presses.remove)
+    desk.clock.run(10)
+    assert not desk.stop_is_on()
+    exchange.new_position(stop_of)
+    exchange.entry_price = price
+    desk.set_stop()
+    desk.breach(30)
+    assert exchange.may_close() == abs(stop_of)
+
+
+@pytest.mark.parametrize("press", [ROW, ALL])
+@pytest.mark.parametrize("sent", [["refused"], ["fill", "refused"], ["refused@4"]])
+def test_a_close_sends_what_was_added_to_a_stop_that_was_refused(
+    desk, presses, press, sent
+) -> None:
+    """What is shown beyond what the stop set out to close was never sent."""
+    exchange = desk.open(FREEZE * len(sent), list(sent))
+    desk.tick()
+    desk.clock.at(2, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(2.5, getattr(presses, press))
+    desk.clock.run(5)
+    fall_on(desk, 20)
+    assert exchange.may_close() == exchange.opened
+    assert not desk.stop_is_on()
+
+
+def test_what_was_heard_of_an_order_does_not_count_for_the_next_position(desk, presses) -> None:
+    """The first message about an order is what starts the wait for a second press."""
+    exchange = desk.open(FREEZE, ["lost_resting"])
+    desk.tick()
+    desk.clock.run(10)
+    desk.remove_stop()
+    exchange.new_position(FREEZE * 2, ["lost", "fill@9"])
+    exchange.position_lag = 60.0
+    desk.set_stop()
+    desk.clock.at(0, desk.tick)
+    once_answered(desk, 1, lambda: desk.clock.at(1, presses.close_row))
+    desk.clock.run(20)
+    assert sizes(exchange) == [FREEZE] * 2
+    assert f"{FREEZE} has no clear answer." in str(desk.notices)
+
+
+class Sandbox:
+    """The account of Analyze mode, with the sandbox's own order manager and tables."""
+
+    USER = "scalping-sandbox"
+
+    def __init__(self, desk, monkeypatch) -> None:
+        contract = SimpleNamespace(
+            **LEG,
+            **{"name": "NIFTY", "instrumenttype": "CE", "expiry": "", "strike": 26000.0},
+            **{"lotsize": LOT, "contract_value": 1.0},
+        )
+        for name in ("order_manager", "fund_manager", "execution_engine", "position_manager"):
+            monkeypatch.setattr(f"sandbox.{name}.get_symbol_info", lambda *_args: contract)
+        monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: self.USER)
+        monkeypatch.setattr(
+            "services.quotes_service.get_quotes", lambda **_kwargs: (False, {}, 500)
+        )
+        monkeypatch.setattr(ExecutionEngine, "_fetch_quote", self.quote)
+        monkeypatch.setattr(PositionManager, "_update_positions_mtm", lambda *_args: None)
+        for owner in ("services.place_order_service", "services.split_order_service"):
+            monkeypatch.setattr(f"{owner}.get_analyze_mode", lambda: True)
+        monkeypatch.setattr(
+            "services.positionbook_service.get_positionbook",
+            lambda **_auth: sandbox_service.sandbox_get_positions("key", {}),
+        )
+        sandbox_db.init_db()
+        sandbox_support.set_charges(False)
+        sandbox_support.reset_user(self.USER, Decimal("1000000000.00"))
+        desk.mode = "analyze"
+
+    @staticmethod
+    def quote(*_args: object) -> dict:
+        """The sandbox asks for the price of each order, and that takes a second."""
+        time.sleep(1)
+        return sandbox_support.quote(90)
+
+    def open(self) -> int:
+        rows = sandbox_db.SandboxPositions.query.filter_by(user_id=self.USER).all()
+        return sum(row.quantity for row in rows)
+
+
+@pytest.mark.parametrize("press", [ROW, ALL])
+@pytest.mark.parametrize("moment", [0.5, 1.5, 2.5, 3.5, 4.5])
+def test_a_close_beside_a_stop_in_the_sandbox_sells_each_part_once(
+    desk, monkeypatch, press, moment
+) -> None:
+    sandbox = Sandbox(desk, monkeypatch)
+    scalping_db.track_symbol(**LEG, mode="analyze")
+    presses = Presses(desk)
+    for _ in "123":
+        desk.clock.at(0, lambda: presses.buy(MOST_LOTS))
+        desk.clock.run(2)
+    assert sandbox.open() == MOST_LOTS * 3
+    desk.exchange.opened = MOST_LOTS * 3
+    desk.set_stop()
+    desk.clock.at(0, desk.tick)
+    desk.clock.at(moment, getattr(presses, press))
+    desk.clock.run(20)
+    assert sandbox.open() == 0
     assert not desk.stop_is_on()
 
 
@@ -238,7 +443,7 @@ def test_a_stop_that_could_not_be_removed_is_not_called_removed(desk, monkeypatc
         patch.setattr(scalping_db, "_forget_stop_exit", busy)
         body, code = desk.press(scalping.delete_sl, dict(LEG), seconds=0)
     assert (body["status"], code) == ("error", 500)
-    assert "could not be removed and is still on" in body["message"]
+    assert "so the stop is still on. Try it again." in body["message"]
     assert desk.stop_is_on()
     fall_on(desk, 5)
     assert exchange.may_close() == FREEZE
@@ -793,6 +998,8 @@ def test_a_warning_about_a_close_does_not_replace_the_notice_of_the_stop(desk, p
     [
         ({"mode": "analyze", "status": "error", "message": "no funds"}, True),
         ({"status": "error", "message": "quantity must be a whole number of lots (75)"}, False),
+        # A split order counts as placed there, whatever became of its parts.
+        ({"mode": "analyze", "status": "success", "results": []}, False),
     ],
 )
 @pytest.mark.parametrize("press", [ROW, ALL])
@@ -826,7 +1033,8 @@ def test_more_sold_than_was_open_is_told(desk, presses) -> None:
     desk.clock.run(30)
     exchange.faults.clear()
     assert f"so {FREEZE} may have been closed twice." in desk.errors[-2]
-    assert f"the position book shows {FREEZE} open on the other side" in desk.errors[-1]
+    assert f"The position book shows {FREEZE} open on the other side" in desk.errors[-1]
+    assert f"so {FREEZE} may have been closed twice." in desk.errors[-1]
     assert desk.alerts[-1].needs_trader
 
 
@@ -854,7 +1062,7 @@ def test_a_read_after_a_close_that_fails_is_told(desk, presses) -> None:
     desk.clock.at(0, presses.close_row)
     desk.clock.at(1, lambda: setattr(exchange, "position_answer", fails))
     desk.clock.run(10)
-    assert "the position could not be read after it" in desk.errors[-1]
+    assert "The position could not be read after that." in desk.errors[-1]
     assert desk.alerts == []
 
 
