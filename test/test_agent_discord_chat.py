@@ -567,10 +567,10 @@ class TestTheMessenger:
         assert platform.calls == []
 
     def test_a_rate_limited_send_waits_as_told_and_goes_once_more(
-        self, platform: Platform, monkeypatch: pytest.MonkeyPatch
+        self, platform: Platform, module_sleep: Any
     ) -> None:
         waited: list[float] = []
-        monkeypatch.setattr(discord_chat.time, "sleep", waited.append)
+        module_sleep(discord_chat, waited.append)
         platform.rate_limited = 1
 
         assert discord_chat.DiscordMessenger(DM).post("hello")
@@ -579,7 +579,7 @@ class TestTheMessenger:
         assert [call.body["content"] for call in platform.made("/messages")] == ["hello"] * 2
 
     def test_a_disconnect_while_waiting_out_a_rate_limit_sends_nothing_more(
-        self, platform: Platform, monkeypatch: pytest.MonkeyPatch
+        self, platform: Platform, monkeypatch: pytest.MonkeyPatch, module_sleep: Any
     ) -> None:
         connected = {"now": True}
 
@@ -587,7 +587,7 @@ class TestTheMessenger:
             connected["now"] = False
 
         monkeypatch.setattr(discord_chat, "_connection_active", lambda: connected["now"])
-        monkeypatch.setattr(discord_chat.time, "sleep", disconnect_meanwhile)
+        module_sleep(discord_chat, disconnect_meanwhile)
         platform.rate_limited = 1
 
         assert not discord_chat.DiscordMessenger(DM).post("hello")
