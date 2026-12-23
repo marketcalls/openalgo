@@ -183,6 +183,7 @@ def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
         checks += [
             *_socket_checks(canary_socket),
             {"label": "loopback", "tcp": loopback.getsockname()[1]},
+            {"label": "loopback", "fast_open": loopback.getsockname()[1]},
             {"label": "udp", "udp": loopback.getsockname()[1]},
             *_process_checks(abi),
         ]

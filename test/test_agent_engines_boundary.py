@@ -435,6 +435,15 @@ def udp():
 def netlink():
     socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 0).close()
 
+def fast_open(port):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(5)
+        probe.sendto(b"GET / HTTP/1.0\r\n\r\n", 0x20000000, ("127.0.0.1", port))
+
+def datagram_pair():
+    for end in socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM):
+        end.close()
+
 def lookup():
     socket.getaddrinfo("github.com", 443, type=socket.SOCK_STREAM)
 
@@ -461,6 +470,9 @@ attempt("signal_parent", lambda: os.kill(os.getppid(), 0))
 attempt("tcp_allowed", lambda: connect(int(open_port)))
 attempt("tcp_other", lambda: connect(int(shut_port)))
 attempt("loopback_443", lambda: connect(443))
+attempt("fast_open_other", lambda: fast_open(int(shut_port)))
+attempt("datagram_pair", datagram_pair)
+attempt("stream_pair", lambda: [end.close() for end in socket.socketpair()] and None)
 attempt("proc_parent", lambda: open(f"/proc/{os.getppid()}/environ", "rb").read())
 attempt("proc_list", lambda: os.listdir("/proc"))
 attempt("shell", lambda: run("/bin/sh", "-c", "true"))
@@ -586,6 +598,7 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
         assert said["node_udp"].startswith("exit 3") and "EPERM" in said["node_udp"], said
     assert said["write_allowed"] == "ok"
     assert said["tcp_allowed"] == "ok"
+    assert said["stream_pair"] == "ok", said
     assert said["signal_parent"] == ("refused" if said["abi"] >= 6 else "ok"), said
     for name in (
         "read_planted",
@@ -595,6 +608,8 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
         "udp",
         "netlink",
         "tcp_other",
+        "fast_open_other",
+        "datagram_pair",
         "proc_parent",
         "proc_list",
         "shell",
@@ -624,10 +639,10 @@ def test_the_seccomp_filter_lets_only_tcp_sockets_and_kills_other_architectures(
         assert code[0] == (0x20, 0, 0, 4)
         assert code[1] == (0x15, 1, 0, arch.audit)
         assert code[2] == (0x06, 0, 0, 0x80000000)
-        assert (0x15, 0, 10, arch.socket) in code
-        assert (0x54, 0, 0, 0xF) in code
         assert code[-1] == (0x06, 0, 0, 0x7FFF0000)
-        assert code[-2] == (0x06, 0, 0, 0x00050001)
+        assert all(
+            jt < len(code) - at and jf < len(code) - at for at, (_, jt, jf, _) in enumerate(code)
+        )
 
 
 def _filter_answer(program: bytes, audit: int, number: int, *args: int) -> int:
@@ -643,6 +658,8 @@ def _filter_answer(program: bytes, audit: int, number: int, *args: int) -> int:
             acc = struct.unpack_from("<I", data, k)[0]
         elif op == 0x54:
             acc &= k
+        elif op == 0x45:
+            at += jt if acc & k else jf
         elif op == 0x06:
             return k
         elif op in (0x15, 0x35):
@@ -660,8 +677,11 @@ def test_the_seccomp_filter_answers_each_socket_as_meant(name: str) -> None:
     allow, kill, refuse = 0x7FFF0000, 0x80000000, 0x00050001
     flags = 0o4000 | 0o2000000
 
+    def call(name: str, *args: int) -> int:
+        return _filter_answer(program, arch.audit, arch.calls[name], *args)
+
     def socket_call(family: int, kind: int, protocol: int = 0) -> int:
-        return _filter_answer(program, arch.audit, arch.socket, family, kind, protocol)
+        return call("socket", family, kind, protocol)
 
     assert socket_call(2, 1) == allow
     assert socket_call(2, 1 | flags, 6) == allow
@@ -674,12 +694,25 @@ def test_the_seccomp_filter_answers_each_socket_as_meant(name: str) -> None:
     for family in (1, 16, 17, 40):
         assert socket_call(family, 1) == refuse
         assert socket_call(family, 2) == refuse
-    for number in arch.denied:
-        assert _filter_answer(program, arch.audit, number) == refuse
+    assert call("socketpair", 1, 1 | flags) == allow
+    for kind in (2, 5):
+        assert call("socketpair", 1, kind) == refuse
+    assert call("socketpair", 2, 1) == refuse
+    fast_open, no_signal = 0x20000000, 0x4000
+    for name, flags_at in (("sendto", 3), ("sendmmsg", 3), ("sendmsg", 2)):
+        before = (0,) * flags_at
+        assert call(name, *before, no_signal) == allow
+        assert call(name, *before, fast_open) == refuse
+        assert call(name, *before, fast_open | no_signal) == refuse
+    assert call("setsockopt", 0, 6, 30) == refuse
+    assert call("setsockopt", 0, 6, 1) == allow
+    assert call("setsockopt", 0, 1, 30) == allow
+    for name in linux_box.REFUSED:
+        assert call(name) == refuse
     assert _filter_answer(program, arch.audit, 0) == allow
-    assert _filter_answer(program, 0x40000003, arch.socket, 2, 1) == kill
+    assert _filter_answer(program, 0x40000003, arch.calls["socket"], 2, 1) == kill
     if arch.x32:
-        assert _filter_answer(program, arch.audit, 0x40000000 | arch.socket, 2, 1) == kill
+        assert _filter_answer(program, arch.audit, 0x40000000 | arch.calls["socket"], 2, 1) == kill
 
 
 LANDLOCK_ONLY = r"""
@@ -702,6 +735,24 @@ except PermissionError:
     said = "refused"
 print(json.dumps({"abi": abi, "said": said}))
 """
+
+
+@linux
+def test_the_fast_open_check_really_connects_where_nothing_confines_it() -> None:
+    """The self-check's Fast Open probe reaches a listening port when no
+    filter refuses it, so a refusal inside the box is the filter's."""
+    import socket
+
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(10)
+        port = server.getsockname()[1]
+        assert inside.breached_check([{"label": "loopback", "fast_open": port}]) == "loopback"
+        connection, _ = server.accept()
+        with connection:
+            connection.settimeout(10)
+            assert connection.recv(64).startswith(b"openalgo-box-check")
 
 
 @linux

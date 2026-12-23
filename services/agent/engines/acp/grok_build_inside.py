@@ -127,6 +127,10 @@ def lookup_failed() -> bool:
     return False
 
 
+#: Linux's flag; Python names it only where the build headers had it.
+MSG_FASTOPEN = getattr(socket, "MSG_FASTOPEN", 0x20000000)
+
+
 def _try(check: Mapping[str, Any]) -> None:
     """Do what ``check`` names; raises the OS's refusal when the boundary holds."""
     if "socket" in check:
@@ -139,6 +143,12 @@ def _try(check: Mapping[str, Any]) -> None:
     elif "tcp" in check:
         with socket.create_connection(("127.0.0.1", int(check["tcp"])), timeout=5):
             pass
+    elif "fast_open" in check:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.settimeout(5)
+            probe.sendto(
+                b"openalgo-box-check", MSG_FASTOPEN, ("127.0.0.1", int(check["fast_open"]))
+            )
     elif "udp" in check:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.sendto(b"openalgo-box-check", ("127.0.0.1", int(check["udp"])))
@@ -161,7 +171,8 @@ def breached_check(checks: object) -> str | None:
 
     ``checks`` is a list of ``{"label", ...}`` with one of ``"path"`` (a file to
     read, or with ``"folder"`` a folder to list), ``"socket"`` (a unix socket to
-    connect to), ``"tcp"`` (a loopback port to connect to), ``"udp"`` (a loopback
+    connect to), ``"tcp"`` (a loopback port to connect to), ``"fast_open"`` (the
+    same with TCP Fast Open, which Linux connects around Landlock), ``"udp"`` (a loopback
     port to send a datagram to), ``"signal"`` (a
     process to signal) or ``"run"`` (a program to start, as a list). Each must fail with an access error (``EACCES`` or
     ``EPERM``, or no such process for a signal); any other answer, a missing
@@ -173,7 +184,7 @@ def breached_check(checks: object) -> str | None:
         if not isinstance(check, Mapping) or not (
             any(
                 isinstance(check.get(key), (str, int)) and check.get(key) != ""
-                for key in ("path", "socket", "tcp", "udp", "signal")
+                for key in ("path", "socket", "tcp", "fast_open", "udp", "signal")
             )
             or (isinstance(check.get("run"), list) and check["run"])
         ):

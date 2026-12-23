@@ -9,13 +9,14 @@ inherits the restriction:
   refuses a TCP connect or bind to any port not given; from ABI 6 (kernel
   6.12) it refuses signals to processes outside the restriction and abstract
   unix sockets.
-- A seccomp filter refuses creating a unix socket (``socket(AF_UNIX)``: Landlock
-  does not stop a connect to a socket file such as ``docker.sock`` or the SSH
-  agent's), io_uring (which reaches sockets and files around both), and
-  ``ptrace`` and ``process_vm_readv`` / ``writev``.
+- A seccomp filter (:func:`seccomp_program`) lets only TCP sockets be made
+  (Landlock does not stop a connect to a socket file such as ``docker.sock``
+  or the SSH agent's) and refuses TCP Fast Open (which connects around
+  Landlock's port check), io_uring (which reaches sockets and files around
+  both), and ``ptrace`` and ``process_vm_readv`` / ``writev``.
 
-Known limits: UDP is not limited (DNS needs it), and before ABI 6 a signal can
-still reach the same user's other processes.
+Known limit: before ABI 6 a signal can still reach the same user's other
+processes.
 
 Everything here exists on Linux only; elsewhere it raises ``OSError``.
 """
@@ -89,17 +90,56 @@ _O_PATH = 0o10000000
 @dataclass(frozen=True)
 class Arch:
     audit: int
-    socket: int
-    denied: tuple[int, ...]
+    calls: dict[str, int]
     x32: bool = False
 
 
-#: io_uring_setup, enter and register are 425 to 427 on both; then ptrace,
-#: process_vm_readv and process_vm_writev.
 ARCHES = {
-    "x86_64": Arch(0xC000003E, 41, (425, 426, 427, 101, 310, 311), x32=True),
-    "aarch64": Arch(0xC00000B7, 198, (425, 426, 427, 117, 270, 271)),
+    "x86_64": Arch(
+        0xC000003E,
+        {
+            "socket": 41,
+            "socketpair": 53,
+            "sendto": 44,
+            "sendmsg": 46,
+            "sendmmsg": 307,
+            "setsockopt": 54,
+            "io_uring_setup": 425,
+            "io_uring_enter": 426,
+            "io_uring_register": 427,
+            "ptrace": 101,
+            "process_vm_readv": 310,
+            "process_vm_writev": 311,
+        },
+        x32=True,
+    ),
+    "aarch64": Arch(
+        0xC00000B7,
+        {
+            "socket": 198,
+            "socketpair": 199,
+            "sendto": 206,
+            "sendmsg": 211,
+            "sendmmsg": 269,
+            "setsockopt": 208,
+            "io_uring_setup": 425,
+            "io_uring_enter": 426,
+            "io_uring_register": 427,
+            "ptrace": 117,
+            "process_vm_readv": 270,
+            "process_vm_writev": 271,
+        },
+    ),
 }
+#: Refused whatever their arguments.
+REFUSED = (
+    "io_uring_setup",
+    "io_uring_enter",
+    "io_uring_register",
+    "ptrace",
+    "process_vm_readv",
+    "process_vm_writev",
+)
 
 
 @dataclass
@@ -237,39 +277,100 @@ def _landlock(rules: Rules, abi: int) -> None:
         os.close(ruleset)
 
 
+_LD, _JEQ, _JGE, _JSET, _RET, _AND = 0x20, 0x15, 0x35, 0x45, 0x06, 0x54
+_ALLOW, _KILL, _REFUSE = 0x7FFF0000, 0x80000000, 0x00050000 | errno.EPERM
+_PASS, _REFUSED = "pass", "refuse"
+AF_INET, AF_INET6, AF_UNIX, SOCK_STREAM, IPPROTO_TCP = 2, 10, 1, 1, 6
+MSG_FASTOPEN, TCP_FASTOPEN_CONNECT = 0x20000000, 30
+
+Step = tuple[int, int | str, int | str, int]
+
+
+def _arg(index: int) -> int:
+    return 16 + 8 * index
+
+
+def _when(number: int, test: list[Step]) -> list[tuple[int, int, int, int]]:
+    """Refuse system call ``number`` when ``test`` runs to its end; a jump to
+    ``_PASS`` lets the call through, one to ``_REFUSED`` refuses it."""
+    body = [*test, (_RET, 0, 0, _REFUSE)]
+    refuse_at, pass_at = len(body) - 1, len(body)
+
+    def offset(at: int, to: int | str) -> int:
+        if isinstance(to, int):
+            return to
+        return (pass_at if to == _PASS else refuse_at) - at - 1
+
+    return [
+        (_LD, 0, 0, 0),
+        (_JEQ, 0, len(body), number),
+        *((op, offset(at, jt), offset(at, jf), k) for at, (op, jt, jf, k) in enumerate(body)),
+    ]
+
+
+def _flag_set(index: int, flag: int) -> list[Step]:
+    return [(_LD, 0, 0, _arg(index)), (_JSET, 0, _PASS, flag)]
+
+
 def seccomp_program(arch: Arch) -> bytes:
-    """The filter: every socket but TCP over IPv4 or IPv6 (unix, UDP, raw,
-    netlink, packet, vsock and the rest), io_uring, ptrace and process_vm_*
-    refused with EPERM, any other architecture killed, everything else allowed.
-    ``socketpair`` stays allowed: Node.js and Python talk to their own child
-    processes through it, and it reaches no one else."""
-    ld, jeq, jge, ret, mask = 0x20, 0x15, 0x35, 0x06, 0x54
-    allow, kill, refuse = 0x7FFF0000, 0x80000000, 0x00050000 | errno.EPERM
+    """The filter, answering EPERM to:
+
+    - every socket but TCP over IPv4 or IPv6 (unix, UDP, raw, netlink, packet,
+      vsock, MPTCP and the rest), and every ``socketpair`` but a unix stream;
+    - a send with ``MSG_FASTOPEN`` and the ``TCP_FASTOPEN_CONNECT`` option: Fast
+      Open connects without the ``connect`` hook that Landlock checks ports in,
+      a kernel bug fixed upstream for 7.2 and only in some stable kernels;
+    - io_uring, ``ptrace`` and ``process_vm_*``.
+
+    Any other architecture is killed; everything else is allowed."""
+    calls = arch.calls
     code: list[tuple[int, int, int, int]] = [
-        (ld, 0, 0, 4),
-        (jeq, 1, 0, arch.audit),
-        (ret, 0, 0, kill),
-        (ld, 0, 0, 0),
+        (_LD, 0, 0, 4),
+        (_JEQ, 1, 0, arch.audit),
+        (_RET, 0, 0, _KILL),
+        (_LD, 0, 0, 0),
     ]
     if arch.x32:
-        code += [(jge, 0, 1, 0x40000000), (ret, 0, 0, kill)]
-    for number in arch.denied:
-        code += [(jeq, 0, 1, number), (ret, 0, 0, refuse)]
-    af_inet, af_inet6, sock_stream, sock_type_mask, ipproto_tcp = 2, 10, 1, 0xF, 6
-    code += [
-        (jeq, 0, 10, arch.socket),
-        (ld, 0, 0, 16),
-        (jeq, 1, 0, af_inet),
-        (jeq, 0, 6, af_inet6),
-        (ld, 0, 0, 24),
-        (mask, 0, 0, sock_type_mask),
-        (jeq, 0, 3, sock_stream),
-        (ld, 0, 0, 32),
-        (jeq, 2, 0, 0),
-        (jeq, 1, 0, ipproto_tcp),
-        (ret, 0, 0, refuse),
-        (ret, 0, 0, allow),
-    ]
+        code += [(_JGE, 0, 1, 0x40000000), (_RET, 0, 0, _KILL)]
+    for name in REFUSED:
+        code += _when(calls[name], [])
+    code += _when(
+        calls["socket"],
+        [
+            (_LD, 0, 0, _arg(0)),
+            (_JEQ, 1, 0, AF_INET),
+            (_JEQ, 0, _REFUSED, AF_INET6),
+            (_LD, 0, 0, _arg(1)),
+            (_AND, 0, 0, 0xF),
+            (_JEQ, 0, _REFUSED, SOCK_STREAM),
+            (_LD, 0, 0, _arg(2)),
+            (_JEQ, _PASS, 0, 0),
+            (_JEQ, _PASS, _REFUSED, IPPROTO_TCP),
+        ],
+    )
+    code += _when(
+        calls["socketpair"],
+        [
+            (_LD, 0, 0, _arg(0)),
+            (_JEQ, 0, _REFUSED, AF_UNIX),
+            (_LD, 0, 0, _arg(1)),
+            (_AND, 0, 0, 0xF),
+            (_JEQ, _PASS, _REFUSED, SOCK_STREAM),
+        ],
+    )
+    code += _when(calls["sendto"], _flag_set(3, MSG_FASTOPEN))
+    code += _when(calls["sendmmsg"], _flag_set(3, MSG_FASTOPEN))
+    code += _when(calls["sendmsg"], _flag_set(2, MSG_FASTOPEN))
+    code += _when(
+        calls["setsockopt"],
+        [
+            (_LD, 0, 0, _arg(1)),
+            (_JEQ, 0, _PASS, IPPROTO_TCP),
+            (_LD, 0, 0, _arg(2)),
+            (_JEQ, 0, _PASS, TCP_FASTOPEN_CONNECT),
+        ],
+    )
+    code.append((_RET, 0, 0, _ALLOW))
     return b"".join(struct.pack("<HBBI", op, jt, jf, k) for op, jt, jf, k in code)
 
 
