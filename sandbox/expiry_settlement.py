@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 from database.sandbox_db import db_session
 from database.token_db import get_symbol_info
@@ -19,13 +19,25 @@ from sandbox.resting_orders import to_paisa
 from utils.logging import get_logger
 from utils.symbol_utils import normalize_contract_value
 
-if TYPE_CHECKING:
-    from database.sandbox_db import SandboxPositions
-
 logger = get_logger(__name__)
 
 
-def settle_expired_position(position: SandboxPositions) -> bool:
+class HeldPosition(Protocol):
+    """What a settlement reads and writes of a ``SandboxPositions`` row."""
+
+    user_id: str
+    symbol: str
+    exchange: str
+    quantity: int
+    average_price: Decimal
+    ltp: Decimal | None
+    pnl: Decimal | None
+    accumulated_realized_pnl: Decimal | None
+    margin_blocked: Decimal | None
+    updated_at: datetime
+
+
+def settle_expired_position(position: HeldPosition) -> bool:
     """Close an expired position at its settlement price.
 
     Returns:

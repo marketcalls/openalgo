@@ -117,7 +117,9 @@ def test_leverage_still_applied_on_top_of_contract_value(mock_sym, _lev):
     mock_sym.return_value = _Sym(0.001)
     fm = _fund_manager()
 
-    margin, msg = fm.calculate_margin_required("BTCUSDFUT", "CRYPTO", "NRML", 4, 78000, action="BUY")
+    margin, msg = fm.calculate_margin_required(
+        "BTCUSDFUT", "CRYPTO", "NRML", 4, 78000, action="BUY"
+    )
 
     expected = (Decimal("4") * Decimal("78000") * Decimal("0.001")) / Decimal("10")  # 31.2
     assert margin == expected, f"expected {expected}, got {margin} ({msg})"
@@ -137,14 +139,3 @@ def test_bad_contract_value_never_yields_negative_margin(mock_sym, _lev):
 
     assert margin is not None and margin > 0, f"margin should be positive, got {margin} ({msg})"
     assert margin == Decimal("4") * Decimal("123.4"), "should fall back to unscaled (cv=1.0)"
-
-
-if __name__ == "__main__":
-    test_normalize_valid_multipliers()
-    test_normalize_rejects_missing_or_bad_values()
-    test_equity_margin_unaffected_by_contract_value()
-    test_btc_option_margin_scaled_by_contract_value()
-    test_eth_option_margin_scaled_by_contract_value()
-    test_leverage_still_applied_on_top_of_contract_value()
-    test_bad_contract_value_never_yields_negative_margin()
-    print("ALL contract_value margin tests passed")
