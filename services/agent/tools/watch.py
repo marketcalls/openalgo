@@ -257,7 +257,7 @@ class WatchToolkit(OpenAlgoToolkit):
         if order is None:
             return None, unread
         found = FoundOrder(
-            order_watches.state_of_order(order),
+            order_watches.state_of_order(order, response.get("mode")),
             paper=isinstance(response, Mapping) and response.get("mode") == "analyze",
         )
         if found.state.ended or found.paper:

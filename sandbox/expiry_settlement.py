@@ -28,7 +28,7 @@ class HeldPosition(Protocol):
     user_id: str
     symbol: str
     exchange: str
-    quantity: int
+    quantity: int | Decimal
     average_price: Decimal
     ltp: Decimal | None
     pnl: Decimal | None

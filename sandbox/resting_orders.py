@@ -45,7 +45,7 @@ class PlacedOrder(Protocol):
     exchange: str
     product: str
     action: str
-    quantity: int
+    quantity: int | Decimal
     price_type: str
     order_status: str
     margin_blocked: Decimal | None
@@ -63,7 +63,9 @@ def awaits_trigger(order: PlacedOrder) -> bool:
     return order.order_status == "trigger pending"
 
 
-def opening_quantity(position_quantity: int, action: str, quantity: int) -> int:
+def opening_quantity(
+    position_quantity: int | Decimal, action: str, quantity: int | Decimal
+) -> int | Decimal:
     """How much of an order opens exposure, once it has closed what it can.
 
     Args:
@@ -85,7 +87,7 @@ def takes_margin(symbol: str, exchange: str, product: str, action: str) -> bool:
     )
 
 
-def position_quantity(order: PlacedOrder) -> int:
+def position_quantity(order: PlacedOrder) -> int | Decimal:
     """The signed quantity held now in the position an order acts on."""
     quantity = db_session.execute(
         select(SandboxPositions.quantity).where(
@@ -116,7 +118,9 @@ def _margin_price(order: PlacedOrder) -> Decimal | None:
     return Decimal(str(price)) if price else None
 
 
-def required_margin(funds: FundManager, order: PlacedOrder, held_quantity: int) -> Decimal | None:
+def required_margin(
+    funds: FundManager, order: PlacedOrder, held_quantity: int | Decimal
+) -> Decimal | None:
     """The margin for the part of a placed order that opens exposure.
 
     Args:

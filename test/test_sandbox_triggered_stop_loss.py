@@ -572,9 +572,11 @@ def test_a_price_that_moves_no_stop_does_not_wait_for_a_busy_database(
     opened_untouched = ledger.place("BUY", 10, 111, ltp=95, price_type="SL", trigger=110)
     ledger.edit_order(opened_untouched, order_status="open")
 
+    monkeypatch.setattr("database.LOCK_RETRY_BUDGET_S", 0.2)
+
     def seconds_to_look_at(*stops: str) -> float:
         began = time.monotonic()
-        with _write_lock_held_elsewhere(), _sqlite_waits_for_a_lock(15000):
+        with _write_lock_held_elsewhere(), _sqlite_waits_for_a_lock(7000):
             ledger.tick(105, *stops)
         return time.monotonic() - began
 

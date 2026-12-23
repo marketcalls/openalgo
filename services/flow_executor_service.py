@@ -23,6 +23,8 @@ from database.flow_db import (
     get_workflow,
     update_execution_status,
 )
+from database.sandbox_types import quantity_read
+from database.settings_db import get_analyze_mode
 from services.flow_node_contracts import (
     EXPIRY_DATE_PATTERN as _EXPIRY_DATE_PATTERN,
 )
@@ -37,7 +39,13 @@ from services.flow_node_contracts import (
 )
 from services.flow_openalgo_client import FlowOpenAlgoClient, get_flow_client
 from utils import real_threading as _real_threading
-from utils.constants import VALID_ACTIONS, VALID_EXCHANGES, VALID_PRICE_TYPES, VALID_PRODUCT_TYPES
+from utils.constants import (
+    CRYPTO_EXCHANGES,
+    VALID_ACTIONS,
+    VALID_EXCHANGES,
+    VALID_PRICE_TYPES,
+    VALID_PRODUCT_TYPES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -570,6 +578,18 @@ class WorkflowContext:
         return re.sub(r"\{\{([^}]+)\}\}", replacer, text)
 
 
+def _whole_quantity(number: float, key: str, exchange: str) -> int:
+    """A quantity as a flow sends it, which is a whole number on every exchange.
+
+    Raises:
+        ValueError: It is a fraction of a coin in the sandbox, where cutting it
+            would trade another size, or close a position it was to keep.
+    """
+    if number != int(number) and exchange in CRYPTO_EXCHANGES and get_analyze_mode():
+        raise ValueError(f"{key} must be a whole number in a flow, got {number}")
+    return int(number)
+
+
 class RuntimeOrderResolver:
     """Resolve one order payload without turning supplied bad data into defaults.
 
@@ -873,6 +893,7 @@ class NodeExecutor:
         )
         if invalid:
             raise ValueError(invalid)
+        _whole_quantity(values.number("quantity", default=1), "quantity", exchange)
         return resolved
 
     # === Order Nodes ===
@@ -911,7 +932,9 @@ class NodeExecutor:
                 node_data, "Smart order", allow_zero_quantity=True
             )
             values = RuntimeOrderResolver(self.context, node_data, "Smart order")
-            position_size = values.integer("positionSize", default=0)
+            position_size = _whole_quantity(
+                values.number("positionSize", default=0), "positionSize", order["exchange"]
+            )
         except ValueError as exc:
             return self.runtime_order_error("Smart order", exc)
 
@@ -1677,9 +1700,9 @@ class NodeExecutor:
 
         try:
             quantity = (
-                int(float(quantity_text))
+                _whole_quantity(float(quantity_text), "quantity", exchange)
                 if quantity_text
-                else int(float(live.get("quantity", 0) or 0))
+                else quantity_read(float(live.get("quantity", 0) or 0), existing.get("mode"))
             )
             price = float(price_text) if price_text else float(live.get("price", 0) or 0)
             trigger_price = (
@@ -1903,7 +1926,9 @@ class NodeExecutor:
                 exchange = required_text(raw_order.get("exchange"), "exchange").upper()
                 action = required_text(raw_order.get("action"), "action").upper()
                 quantity_value = resolve(raw_order.get("quantity"), "quantity")
-                quantity = int(number(quantity_value, "quantity"))
+                quantity = _whole_quantity(
+                    number(quantity_value, "quantity"), "quantity", exchange
+                )
                 if quantity <= 0:
                     raise ValueError(f"quantity must be positive, got {quantity}")
 
@@ -3326,7 +3351,7 @@ class NodeExecutor:
             message = result.get("error") or result.get("message") or "the position lookup failed"
             self.log(f"Position check aborted: {message}", "error")
             return {"status": "error", "condition": False, "message": message}
-        quantity = int(result.get("quantity", 0) or 0)
+        quantity = quantity_read(result.get("quantity", 0) or 0, result.get("mode"))
         pnl = float(result.get("pnl", 0) or 0)
 
         if condition == "exists":

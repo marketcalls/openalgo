@@ -37,6 +37,7 @@ from database.sandbox_db import (
     db_session,
     get_config,
 )
+from database.sandbox_types import quantity_asked
 from database.token_db import get_symbol_info
 from sandbox.resting_orders import (
     describe_resting_reservations,
@@ -954,7 +955,7 @@ class FundManager:
     def calculate_margin_required(self, symbol, exchange, product, quantity, price, action=None):
         """Calculate margin required for a trade based on leverage rules"""
         try:
-            quantity = abs(int(quantity))
+            quantity = abs(quantity_asked(quantity, exchange))
             price = Decimal(str(price))
 
             # Get symbol info to determine instrument type (from cache)

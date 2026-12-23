@@ -134,14 +134,23 @@ Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
   positions and GTTs now use the full price, for the ones already saved too.
   Indian prices are read as before. A sandbox kept in a database other than
   SQLite holds two decimals: it refuses a finer crypto price and says so.
+- **Crypto orders take fractions of a coin.** An order for 0.01 at a lot of 0.01
+  was refused, because quantities were cut to whole numbers. Orders, modifies,
+  GTTs, positions, profit, margin, the square-off and the exports now carry the
+  exact quantity, and a smart order to 0.5 trades to 0.5. Indian quantities and
+  live orders are unchanged. Flow and split orders still send whole quantities
+  and refuse a fraction in analyzer mode, and so does a sandbox kept in a database
+  other than SQLite. Close fractional positions before going back to 2.0.4.4,
+  which cannot read them (#2903).
 - **Reset clears GTT orders too.** One left active could fire into the new
   account.
-- **A modify is checked like a new order.** A quantity that is not a whole number
-  above zero is refused; 0.5 was stored as 0 and reported as a success. A
-  delivery sale cannot be raised past the shares held.
+- **A modify is checked like a new order.** An Indian quantity that is not a
+  whole number above zero is refused; 0.5 was stored as 0 and reported as a
+  success. A delivery sale cannot be raised past the shares held.
 - An old migration of the orders table keeps every column and index it finds.
 
-Contributed by @punksterlabs (#1628, #1703, #1659).
+Contributed by punksterlabs (#1628, #1703, #1659). Fractional quantities reported
+by venugopalreddy22169-a11y (#2903).
 
 ### Fyers long daily history for futures
 

@@ -24,6 +24,7 @@ from sqlalchemy import update
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.sandbox_db import SandboxPositions, SandboxTrades, db_session, get_config
+from database.sandbox_types import as_number
 from database.token_db import get_symbol_info
 from utils.symbol_utils import normalize_contract_value
 from sandbox.fund_manager import FundManager
@@ -586,7 +587,7 @@ class PositionManager:
                         "symbol": position.symbol,
                         "exchange": position.exchange,
                         "product": position.product,
-                        "quantity": position.quantity,
+                        "quantity": as_number(position.quantity),
                         "average_price": display_avg_price,  # 0 for closed positions (like Zerodha)
                         "ltp": float(position.ltp) if position.ltp else 0.0,
                         "pnl": float(
@@ -654,7 +655,7 @@ class PositionManager:
                 "symbol": position.symbol,
                 "exchange": position.exchange,
                 "product": position.product,
-                "quantity": position.quantity,
+                "quantity": as_number(position.quantity),
                 "average_price": float(position.average_price),
                 "ltp": float(position.ltp) if position.ltp else 0.0,
                 "pnl": float(position.pnl),
@@ -1086,7 +1087,7 @@ class PositionManager:
             tradebook = []
             for trade in trades:
                 price = float(trade.price)
-                quantity = abs(trade.quantity)  # Use absolute value for trade_value calculation
+                quantity = abs(as_number(trade.quantity))
                 trade_value = round(price * quantity, 2)  # Round to 2 decimal places
 
                 tradebook.append(
@@ -1096,7 +1097,7 @@ class PositionManager:
                         "symbol": trade.symbol,
                         "exchange": trade.exchange,
                         "action": trade.action,
-                        "quantity": trade.quantity,
+                        "quantity": as_number(trade.quantity),
                         "average_price": price,
                         "price": price,
                         "trade_value": trade_value,  # Trade value already rounded above

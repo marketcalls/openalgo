@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 import httpx
 
 from database.auth_db import get_broker_name, get_username_by_apikey
+from database.sandbox_types import quantity_read
 
 # Database imports
 from database.telegram_db import (
@@ -2023,7 +2024,7 @@ Once paired, any other message goes to your bot.
                 price_str = f"{cs}{order.get('price', 0)}"
 
             try:
-                quantity = int(order.get("quantity", 0))
+                quantity = quantity_read(order.get("quantity", 0), response.get("mode"))
             except (ValueError, TypeError):
                 quantity = order.get("quantity", 0)
 
@@ -2146,7 +2147,7 @@ Once paired, any other message goes to your bot.
 
             # Handle quantity and average_price formatting
             try:
-                quantity = int(trade.get("quantity", 0))
+                quantity = quantity_read(trade.get("quantity", 0), response.get("mode"))
             except (ValueError, TypeError):
                 quantity = trade.get("quantity", 0)
 
@@ -2231,7 +2232,7 @@ Once paired, any other message goes to your bot.
         for pos in active_positions[:10]:  # Limit to 10 positions
             # Handle quantity and average_price (might be strings from some brokers)
             try:
-                quantity = int(pos.get("quantity", 0))
+                quantity = quantity_read(pos.get("quantity", 0), response.get("mode"))
             except (ValueError, TypeError):
                 quantity = 0
 
@@ -2731,7 +2732,7 @@ Once paired, any other message goes to your bot.
             except Exception:
                 price_str = f"{cs}{order.get('price', 0)}"
             try:
-                quantity = int(order.get("quantity", 0))
+                quantity = quantity_read(order.get("quantity", 0), response.get("mode"))
             except Exception:
                 quantity = order.get("quantity", 0)
             message += (
@@ -2756,7 +2757,7 @@ Once paired, any other message goes to your bot.
         for trade in trades[:10]:
             action_emoji = "[BUY]" if trade.get("action") == "BUY" else "[SELL]"
             try:
-                quantity = int(trade.get("quantity", 0))
+                quantity = quantity_read(trade.get("quantity", 0), response.get("mode"))
             except Exception:
                 quantity = trade.get("quantity", 0)
             try:
@@ -2786,7 +2787,7 @@ Once paired, any other message goes to your bot.
         message = "*POSITIONS*\n━━━━━━━━━━━━━━━\n\n"
         for pos in active_positions[:10]:
             try:
-                quantity = int(pos.get("quantity", 0))
+                quantity = quantity_read(pos.get("quantity", 0), response.get("mode"))
             except Exception:
                 quantity = 0
             position_emoji = "[LONG]" if quantity > 0 else "[SHORT]"

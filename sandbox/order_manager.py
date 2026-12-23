@@ -16,7 +16,7 @@ import threading
 import time
 import uuid
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import pytz
 from sqlalchemy import null, or_, update
@@ -31,7 +31,14 @@ from database.sandbox_db import (
     SandboxTrades,
     db_session,
 )
-from database.sandbox_types import as_read_back, refuse_what_is_not_kept
+from database.sandbox_types import (
+    as_number,
+    as_quantity,
+    as_read_back,
+    is_whole_lots,
+    quantity_asked,
+    refuse_what_is_not_kept,
+)
 from database.symbol import SymToken
 from database.token_db import get_symbol_info
 from sandbox.fund_manager import FundManager
@@ -46,7 +53,7 @@ from sandbox.resting_orders import (
     takes_margin,
 )
 from sandbox.stop_triggers import forget_touch, record_touch
-from utils.constants import VALID_EXCHANGES
+from utils.constants import CRYPTO_EXCHANGES, VALID_EXCHANGES
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -74,14 +81,14 @@ _last_order_day = None
 _last_order_seq = -1
 
 
-def _whole_quantity(value: object) -> int | None:
-    """``value`` as a quantity that can be ordered, or None when it is not one."""
+def _new_quantity(value: object, exchange: str) -> int | Decimal | None:
+    """``value`` as a quantity this exchange takes, or None when it is not one."""
     try:
-        quantity = Decimal(str(value))
-        whole = quantity.is_finite() and quantity > 0 and quantity % 1 == 0
-    except InvalidOperation:
+        quantity = as_quantity(value)
+    except ValueError:
         return None
-    return int(quantity) if whole else None
+    takes_it = isinstance(quantity, int) or exchange in CRYPTO_EXCHANGES
+    return quantity if quantity > 0 and takes_it else None
 
 
 def _order_position(manager, order_data, *args, **kwargs):
@@ -139,7 +146,7 @@ class OrderManager:
             symbol = order_data["symbol"]
             exchange = order_data["exchange"].upper()
             action = order_data["action"].upper()
-            quantity = int(order_data["quantity"])
+            quantity = quantity_asked(order_data["quantity"], exchange)
             price = Decimal(str(order_data.get("price", 0))) if order_data.get("price") else None
             trigger_price = (
                 Decimal(str(order_data.get("trigger_price", 0)))
@@ -162,7 +169,7 @@ class OrderManager:
             if price_type in ("MARKET", "LIMIT"):
                 trigger_price = None
 
-            too_fine = refuse_what_is_not_kept(exchange, price, trigger_price)
+            too_fine = refuse_what_is_not_kept(exchange, price, trigger_price, quantity=quantity)
             if too_fine:
                 return False, {"status": "error", "message": too_fine, "mode": "analyze"}, 400
 
@@ -182,7 +189,7 @@ class OrderManager:
             # Validate lot size for F&O
             if exchange in ["NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "CRYPTO"]:
                 lot_size = symbol_obj.lotsize or 1
-                if quantity % lot_size != 0:
+                if not is_whole_lots(quantity, lot_size):
                     return (
                         False,
                         {
@@ -831,13 +838,17 @@ class OrderManager:
             # are valid, and then only while the order is still pending.
             changes = {}
             if "quantity" in new_data:
-                new_quantity = _whole_quantity(new_data["quantity"])
+                new_quantity = _new_quantity(new_data["quantity"], order.exchange)
                 if new_quantity is None:
                     return (
                         False,
                         {
                             "status": "error",
-                            "message": "Quantity must be a whole number above zero",
+                            "message": (
+                                "Quantity must be a number above zero"
+                                if order.exchange in CRYPTO_EXCHANGES
+                                else "Quantity must be a whole number above zero"
+                            ),
                             "mode": "analyze",
                         },
                         400,
@@ -854,7 +865,7 @@ class OrderManager:
                     "CRYPTO",
                 ]:
                     lot_size = symbol_obj.lotsize or 1
-                    if new_quantity % lot_size != 0:
+                    if not is_whole_lots(new_quantity, lot_size):
                         return (
                             False,
                             {
@@ -899,7 +910,10 @@ class OrderManager:
                 changes["trigger_price"] = Decimal(str(new_data["trigger_price"]))
 
             too_fine = refuse_what_is_not_kept(
-                order.exchange, changes.get("price"), changes.get("trigger_price")
+                order.exchange,
+                changes.get("price"),
+                changes.get("trigger_price"),
+                quantity=changes.get("quantity", 0),
             )
             if too_fine:
                 return False, {"status": "error", "message": too_fine, "mode": "analyze"}, 400
@@ -1217,7 +1231,7 @@ class OrderManager:
                     symbol=order.symbol,
                     exchange=order.exchange,
                     action=order.action,
-                    quantity=int(order.quantity),
+                    quantity=as_number(order.quantity),
                     price=float(order.price or 0),
                     pricetype=order.price_type or "",
                     trigger_price=float(order.trigger_price or 0),
@@ -1278,15 +1292,15 @@ class OrderManager:
                         "symbol": order.symbol,
                         "exchange": order.exchange,
                         "action": order.action,
-                        "quantity": order.quantity,
+                        "quantity": as_number(order.quantity),
                         "price": float(order.price) if order.price else 0.0,
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "pricetype": order.price_type,  # Match broker API format
                         "product": order.product,
                         "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
-                        "filled_quantity": order.filled_quantity,
-                        "pending_quantity": order.pending_quantity,
+                        "filled_quantity": as_number(order.filled_quantity or 0),
+                        "pending_quantity": as_number(order.pending_quantity),
                         "rejection_reason": order.rejection_reason
                         or "",  # Include rejection reason
                         "timestamp": order.order_timestamp.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1340,15 +1354,15 @@ class OrderManager:
                         "symbol": order.symbol,
                         "exchange": order.exchange,
                         "action": order.action,
-                        "quantity": order.quantity,
+                        "quantity": as_number(order.quantity),
                         "price": float(order.price) if order.price else 0.0,
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "price_type": order.price_type,
                         "product": order.product,
                         "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
-                        "filled_quantity": order.filled_quantity,
-                        "pending_quantity": order.pending_quantity,
+                        "filled_quantity": as_number(order.filled_quantity or 0),
+                        "pending_quantity": as_number(order.pending_quantity),
                         "timestamp": order.order_timestamp.strftime("%Y-%m-%d %H:%M:%S"),
                         "strategy": order.strategy or "",
                     },
@@ -1411,7 +1425,7 @@ class OrderManager:
 
         # Validate quantity
         try:
-            quantity = int(order_data["quantity"])
+            quantity = quantity_asked(order_data["quantity"], exchange)
             if quantity <= 0:
                 return False, "Quantity must be positive"
         except (ValueError, TypeError):

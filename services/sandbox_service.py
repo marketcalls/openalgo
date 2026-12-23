@@ -10,6 +10,7 @@ sandbox trading environment instead of the live broker.
 from typing import Any
 
 from database.auth_db import verify_api_key
+from database.sandbox_types import as_quantity, quantity_asked
 from database.settings_db import get_analyze_mode
 from sandbox.fund_manager import FundManager, get_user_funds
 from sandbox.holdings_manager import HoldingsManager
@@ -428,8 +429,8 @@ def sandbox_place_smart_order(
         symbol = order_data.get("symbol")
         exchange = order_data.get("exchange")
         product = order_data.get("product") or order_data.get("product_type", "MIS")
-        target_quantity = int(order_data.get("position_size", 0))
-        original_quantity = int(order_data.get("quantity", 0))
+        target_quantity = quantity_asked(order_data.get("position_size", 0), exchange)
+        original_quantity = quantity_asked(order_data.get("quantity", 0), exchange)
 
         # The position is read and the order placed under the position's lock:
         # two smart orders deciding from the same read (two exit alerts for
@@ -494,7 +495,8 @@ def _place_smart_order_locked(
             and pos.get("exchange") == exchange
             and pos.get("product") == product
         ):
-            current_quantity = pos.get("quantity", 0)
+            # The book carries a fraction as a float, and the difference must be exact.
+            current_quantity = as_quantity(pos.get("quantity", 0))
             break
 
     # Special case: position_size=0 with quantity!=0 means fresh trade

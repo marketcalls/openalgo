@@ -30,6 +30,7 @@ There is no `sandbox/polling_execution_engine.py`; polling behavior is implement
 - Stop-market orders fill at the available market price after trigger.
 - A stop-limit order whose trigger was touched is a limit order from then on, whatever the price does to the trigger next. It fills at the last price when the trigger and the limit are met by the same price, and at its limit price once it rests open. Its trigger can no longer be changed. On the first start of the release that introduced this, every open stop-limit order went back to waiting for its trigger once, because earlier releases also called an untouched stop open.
 - A stale quote neither fills an order nor touches a trigger.
+- A crypto quantity is any multiple of the contract's lot, summed exactly; every other quantity is a whole number.
 - An order, its trade, charges, position and margin land in one commit.
 - Matching must be atomic enough to prevent duplicate fills when WebSocket and fallback checks overlap.
 - Completed orders create trades and update positions, realized/unrealized effects, and blocked/released margin through the sandbox managers.

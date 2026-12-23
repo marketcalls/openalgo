@@ -1,22 +1,36 @@
-"""How the sandbox stores a price, and at what precision it is read back.
+"""How the sandbox stores a price or a quantity, and what is read back.
 
 A price on an Indian exchange is read at two places, as in every release so
 far. A price on a crypto exchange is read in full, because its tick can be far
 smaller: a stop at 0.0849 read as 0.08 fires at the wrong price.
 
+A quantity is a whole number on an Indian exchange. On a crypto exchange it can
+be a fraction, held as an exact Decimal so that 0.06 less 0.05 less 0.01 is
+zero. A whole quantity is always an int.
+
 Only SQLite keeps the full number whatever the column declares. Another
-database rounds to the declared scale as it saves, so there a finer crypto
-price has to be refused (:func:`refuse_what_is_not_kept`).
+database rounds as it saves, so there a finer crypto price or a fraction has to
+be refused (:func:`refuse_what_is_not_kept`).
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import DECIMAL, ColumnElement, Dialect, Float, String, case, cast, type_coerce
+from sqlalchemy import (
+    DECIMAL,
+    ColumnElement,
+    Dialect,
+    Float,
+    Integer,
+    String,
+    case,
+    cast,
+    type_coerce,
+)
 from sqlalchemy.types import TypeDecorator
 
 from utils.constants import CRYPTO_EXCHANGES
@@ -41,10 +55,64 @@ def as_read_back(price: Decimal, exchange: str) -> Decimal:
     return price.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
 
 
-def refuse_what_is_not_kept(exchange: str, *prices: Decimal | None) -> str | None:
-    """Why this database cannot hold one of an order's prices, or None when it can."""
+def as_quantity(value: object) -> int | Decimal:
+    """A number as an exact quantity: an int when it is whole, else a Decimal.
+
+    Raises:
+        ValueError: It is not a finite number.
+    """
+    try:
+        # A float is good to 15 digits: 57 lots of 0.01 arrive as 0.5700000000000001.
+        number = Decimal(f"{value:.15g}" if isinstance(value, float) else str(value))
+    except InvalidOperation as error:
+        raise ValueError(f"Not a quantity: {value}") from error
+    if not number.is_finite():
+        raise ValueError(f"Not a quantity: {value}")
+    return int(number) if number == number.to_integral_value() else number
+
+
+def quantity_asked(value: Any, exchange: str) -> int | Decimal:
+    """The quantity an order asks for, which only a crypto exchange takes in fractions.
+
+    Raises:
+        ValueError: It is not a number.
+        TypeError: It is not a number.
+    """
+    return as_quantity(value) if exchange in CRYPTO_EXCHANGES else int(value)
+
+
+def is_whole_lots(quantity: int | Decimal, lot_size: float) -> bool:
+    """Whether a quantity is a multiple of the lot. In floats, 3 % 0.01 is not zero."""
+    return Decimal(quantity) % Decimal(str(lot_size)) == 0
+
+
+def as_number(quantity: int | Decimal) -> int | float:
+    """A quantity as JSON, a CSV and an event carry it: never text, as a Decimal would be."""
+    return quantity if isinstance(quantity, int) else float(quantity)
+
+
+def quantity_read(value: Any, mode: object) -> int | float:
+    """A quantity from an order or a position, for code that also reads live ones.
+
+    Args:
+        value: The quantity as the service or the event gave it.
+        mode: Its ``mode``. A sandbox ("analyze") quantity keeps its fraction;
+            a live one is cut to a whole number.
+    """
+    return as_number(as_quantity(value)) if mode == "analyze" else int(value)
+
+
+def refuse_what_is_not_kept(
+    exchange: str, *prices: Decimal | None, quantity: int | Decimal = 0
+) -> str | None:
+    """Why this database cannot hold an order's quantity or a price, or None when it can."""
     if keeps_full_numbers() or exchange not in CRYPTO_EXCHANGES:
         return None
+    if not isinstance(quantity, int):
+        return (
+            f"This sandbox database keeps whole quantities, so it cannot hold {quantity}. "
+            "Set SANDBOX_DATABASE_URL to an SQLite file to trade it in Analyzer mode"
+        )
     for price in prices:
         if price is not None and price != as_read_back(price, exchange):
             return (
@@ -100,3 +168,34 @@ class SandboxPrice(TypeDecorator[Decimal]):
             return price.quantize(_TWO_PLACES) if whole else price
 
         return read
+
+
+class SandboxQuantity(TypeDecorator[Any]):
+    """A quantity column: an int when whole, an exact Decimal when not.
+
+    The DDL is INTEGER, as it was. SQLite keeps a fraction in such a column as
+    the double it is given, which holds 15 digits exactly.
+    """
+
+    impl = Integer
+    cache_ok = True
+
+    def process_bind_param(self, value: Any, dialect: Dialect) -> int | float | None:
+        """The number to store, refused rather than rounded when it cannot be kept.
+
+        Raises:
+            ValueError: This database would change the quantity.
+        """
+        if value is None:
+            return None
+        quantity = as_quantity(value)
+        if isinstance(quantity, int):
+            return quantity
+        stored = float(quantity)
+        if not keeps_full_numbers() or Decimal(str(stored)) != quantity:
+            raise ValueError(f"The sandbox database cannot hold the quantity {quantity} exactly")
+        return stored
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> int | Decimal | None:
+        """The stored number, with its type telling a fraction from a whole quantity."""
+        return value if value is None or isinstance(value, int) else as_quantity(value)

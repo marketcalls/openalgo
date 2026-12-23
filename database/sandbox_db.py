@@ -39,7 +39,7 @@ def ist_now() -> datetime:
     return datetime.now(IST).replace(tzinfo=None)
 
 
-from database.sandbox_types import SandboxPrice, keeps_full_numbers
+from database.sandbox_types import SandboxPrice, SandboxQuantity, keeps_full_numbers
 from utils.logging import get_logger
 
 # Initialize logger
@@ -79,7 +79,7 @@ class SandboxOrders(Base):
     symbol = Column(String(50), nullable=False, index=True)
     exchange = Column(String(20), nullable=False, index=True)
     action = Column(String(10), nullable=False)  # BUY or SELL
-    quantity = Column(Integer, nullable=False)
+    quantity = Column(SandboxQuantity, nullable=False)
     price = Column(SandboxPrice, nullable=True)  # Null for market orders
     trigger_price = Column(SandboxPrice, nullable=True)  # For SL and SL-M orders
     price_type = Column(String(20), nullable=False)  # MARKET, LIMIT, SL, SL-M
@@ -88,8 +88,8 @@ class SandboxOrders(Base):
         String(20), nullable=False, default="open", index=True
     )  # open, trigger pending, complete, cancelled, rejected
     average_price = Column(SandboxPrice, nullable=True)  # Filled price
-    filled_quantity = Column(Integer, default=0)  # Always 0 or quantity (no partial fills)
-    pending_quantity = Column(Integer, nullable=False)  # Remaining quantity
+    filled_quantity = Column(SandboxQuantity, default=0)  # Always 0 or quantity (no partial fills)
+    pending_quantity = Column(SandboxQuantity, nullable=False)  # Remaining quantity
     rejection_reason = Column(Text, nullable=True)
     margin_blocked = Column(
         DECIMAL(10, 2), nullable=True, default=0.00
@@ -144,7 +144,7 @@ class SandboxTrades(Base):
     symbol = Column(String(50), nullable=False, index=True)
     exchange = Column(String(20), nullable=False, index=True)
     action = Column(String(10), nullable=False)  # BUY or SELL
-    quantity = Column(Integer, nullable=False)
+    quantity = Column(SandboxQuantity, nullable=False)
     price = Column(SandboxPrice, nullable=False)  # Execution price
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     strategy = Column(String(100), nullable=True)
@@ -178,7 +178,7 @@ class SandboxPositions(Base):
     symbol = Column(String(50), nullable=False, index=True)
     exchange = Column(String(20), nullable=False, index=True)
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
-    quantity = Column(Integer, nullable=False)  # Net quantity (can be negative for short)
+    quantity = Column(SandboxQuantity, nullable=False)  # Net quantity (can be negative for short)
     average_price = Column(SandboxPrice, nullable=False)  # Average entry price
 
     # MTM tracking
@@ -217,7 +217,7 @@ class SandboxHoldings(Base):
     user_id = Column(String(50), nullable=False, index=True)
     symbol = Column(String(50), nullable=False, index=True)
     exchange = Column(String(20), nullable=False, index=True)
-    quantity = Column(Integer, nullable=False)  # Total holdings quantity
+    quantity = Column(SandboxQuantity, nullable=False)  # Total holdings quantity
     average_price = Column(DECIMAL(10, 2), nullable=False)  # Average buy price
 
     # MTM tracking
@@ -432,7 +432,7 @@ class SandboxGTTLeg(Base):
     trigger_direction = Column(String(5), nullable=False, default="below")
 
     action = Column(String(10), nullable=False)  # BUY | SELL
-    quantity = Column(Integer, nullable=False)
+    quantity = Column(SandboxQuantity, nullable=False)
     price = Column(SandboxPrice(_exchange_of_leg), nullable=False)
     pricetype = Column(String(10), nullable=False, default="LIMIT")
     product = Column(String(10), nullable=False)  # CNC | NRML | MIS
@@ -498,8 +498,9 @@ def init_db():
 
     if not keeps_full_numbers():
         logger.warning(
-            "This sandbox database keeps prices at two decimals, so crypto fills and last prices "
-            "are rounded. Set SANDBOX_DATABASE_URL to an SQLite file to keep them in full"
+            "This sandbox database keeps prices at two decimals and quantities whole, so crypto "
+            "fills and last prices are rounded and a fractional quantity is refused. Set "
+            "SANDBOX_DATABASE_URL to an SQLite file to keep them in full"
         )
 
     # Initialize default configuration

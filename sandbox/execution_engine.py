@@ -32,6 +32,7 @@ from database.sandbox_db import (
     SandboxTrades,
     db_session,
 )
+from database.sandbox_types import as_number
 from database.token_db import get_symbol_info
 from sandbox.charges import CHARGE_COLUMNS, NO_CHARGES
 from sandbox.fund_manager import (
@@ -487,7 +488,7 @@ class ExecutionEngine:
                         symbol=order.symbol,
                         exchange=order.exchange,
                         action=order.action,
-                        quantity=int(order.quantity),
+                        quantity=as_number(order.quantity),
                         price=float(existing_trade.price),
                         product=order.product,
                         strategy=order.strategy or "",
@@ -726,7 +727,7 @@ class ExecutionEngine:
                 symbol=order.symbol,
                 exchange=order.exchange,
                 action=order.action,
-                quantity=int(order.quantity),
+                quantity=as_number(order.quantity),
                 price=float(execution_price),
                 product=order.product,
                 strategy=order.strategy or "",
@@ -903,7 +904,7 @@ class ExecutionEngine:
                     symbol=order.symbol,
                     exchange=order.exchange,
                     action=order.action,
-                    quantity=int(order.quantity),
+                    quantity=as_number(order.quantity),
                     price=float(order.price or 0),
                     pricetype=order.price_type or "",
                     trigger_price=float(order.trigger_price or 0),

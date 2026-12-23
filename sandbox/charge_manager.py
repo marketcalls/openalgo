@@ -16,6 +16,7 @@ import pytz
 from sqlalchemy import case, func, or_
 
 from database.sandbox_db import SandboxTrades, db_session, get_configs, set_configs
+from database.sandbox_types import as_number
 from sandbox.charges import (
     CHARGE_COLUMNS,
     CHARGES_ENABLED_KEY,
@@ -441,7 +442,7 @@ def _bucket_json(bucket: dict) -> dict:
 def trade_row(trade) -> dict:
     """One trade with its charges, as the report and the P&L page list it."""
     price = Decimal(str(trade.price or 0))
-    quantity = abs(int(trade.quantity or 0))
+    quantity = abs(trade.quantity or 0)
     segment_key = classify_segment(trade.exchange, trade.product, trade.symbol)
     segment = SEGMENTS_BY_KEY.get(segment_key or "")
     row = {
@@ -454,7 +455,7 @@ def trade_row(trade) -> dict:
         "exchange": trade.exchange,
         "product": trade.product,
         "action": trade.action,
-        "quantity": trade.quantity,
+        "quantity": as_number(trade.quantity or 0),
         "price": float(price),
         "turnover": float(paisa(price * quantity)),
         "segment": segment.key if segment else _OTHER_SEGMENT[0],

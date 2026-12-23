@@ -157,6 +157,7 @@ jobs:
             test/test_migrate_sandbox_stop_triggers.py \
             test/test_sandbox_charges_api.py \
             test/test_sandbox_crypto_prices.py \
+            test/test_sandbox_fractional_quantities.py \
             test/test_sandbox_margin_ledger.py \
             test/test_sandbox_triggered_stop_loss.py \
             test/test_charges_api.py \
