@@ -285,6 +285,21 @@ def _write_lock_held_elsewhere() -> Iterator[None]:
         other.execute("ROLLBACK")
 
 
+@contextmanager
+def _sqlite_waits_for_a_lock(milliseconds: int) -> Iterator[None]:
+    """The app sets 100. A process that has also loaded an upgrade script has 15000."""
+    from database.sandbox_db import engine
+
+    def set_wait(connection: Any, _record: Any) -> None:
+        connection.execute(f"PRAGMA busy_timeout={milliseconds}")
+
+    event.listen(engine, "connect", set_wait)
+    try:
+        yield
+    finally:
+        event.remove(engine, "connect", set_wait)
+
+
 def test_an_open_stop_does_not_fill_early_when_the_first_start_found_the_database_busy(
     ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -293,11 +308,12 @@ def test_an_open_stop_does_not_fill_early_when_the_first_start_found_the_databas
     stop = _resting_past_trigger(ledger)
     with _database_from_an_earlier_release():
         with _write_lock_held_elsewhere():
-            with monkeypatch.context() as patch:
+            with monkeypatch.context() as patch, _sqlite_waits_for_a_lock(100):
                 patch.setattr(database, "LOCK_RETRY_BUDGET_S", 0.2)
                 _start_up()
             began = time.monotonic()
-            ledger.tick(90, stop)
+            with _sqlite_waits_for_a_lock(15000):
+                ledger.tick(90, stop)
             waited = time.monotonic() - began
             assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == ("open", [])
 

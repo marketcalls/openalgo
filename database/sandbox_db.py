@@ -660,8 +660,11 @@ def _requeue_open_stop_orders(wait: bool = True) -> None:
                 _stops_requeued = True
                 return
             if not wait and conn.dialect.name == "sqlite":
-                # The app's own cursors retry a locked statement for 15 s; a plain one does not.
-                conn.connection.driver_connection.cursor(sqlite3.Cursor).execute("BEGIN IMMEDIATE")
+                # The app's own cursors retry a locked statement for 15 s; a plain one waits
+                # only as long as busy_timeout says.
+                cursor = conn.connection.driver_connection.cursor(sqlite3.Cursor)
+                cursor.execute("PRAGMA busy_timeout=0")
+                cursor.execute("BEGIN IMMEDIATE")
             conn.execute(
                 insert(SandboxConfig).values(
                     config_key=STOPS_REQUEUED_KEY,
