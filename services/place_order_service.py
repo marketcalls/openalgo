@@ -17,7 +17,7 @@ from utils.constants import (
 from utils.event_bus import bus
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
-from utils.order_outcome import send_order
+from utils.order_outcome import note_sandbox_order, send_order
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -179,6 +179,7 @@ def place_order_with_auth(
         success, response, status_code = sandbox_place_order(
             order_data, api_key, original_data, prefetched_quote=prefetched_quote
         )
+        note_sandbox_order(int(order_data.get("quantity") or 0), success, response)
 
         if emit_event:
             bus.publish(
