@@ -20,6 +20,7 @@ a ``RecursionError`` or a walk that grows with every shared reference.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
@@ -1162,7 +1163,9 @@ def _num(value: Any) -> float | int:
     try:
         number = float(str(value))
     except ValueError:
-        return float("nan")
+        return 0
+    if not math.isfinite(number):
+        return 0
     return int(number) if number.is_integer() else number
 
 
@@ -1185,9 +1188,9 @@ def _binary(op: str, left: Any, right: Any) -> Any:
     if op == "*":
         return a * b
     if op == "/":
-        return a / b if b else None
+        return a / b if b else 0
     if op == "%":
-        return a % b if b else None
+        return math.fmod(a, b) if b else 0
     return {">": a > b, "<": a < b, ">=": a >= b, "<=": a <= b}[op]
 
 

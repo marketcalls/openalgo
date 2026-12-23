@@ -6,12 +6,14 @@ way, times as dates, and rows of every result the view drew.
 
 A report also carries the figures of a data tool's card (its read's rows; a
 book's price, totals and both sides) and of a ``render_ui`` view whose
-``Table`` or ``Chart`` rows the model wrote out, or, in a view rooted at
-``Dashboard``, whose labels and values, series, Columns, KPIs and key values
-it wrote out, each under its Card's title, labelled as typed or with the sites
-the view cites. A view that reads its figures with a Query, or a market
-component, has no figures in its program, so it adds nothing. A card's title
-says when it was read, and that it was read in the analyzer, as the card does.
+``Table`` or ``Chart`` rows the model wrote out, labelled as typed or with the
+sites the view cites. Such a view that reads its figures with a Query, or a
+market component, has no figures in its program, so it adds nothing. A view
+rooted at ``Dashboard`` adds what its cards show
+(:mod:`services.agent.dashboard_text`), each under its Card's title, and names
+the parts, such as figures read from data, that only the view shows. A card's
+title says when it was read, and that it was read in the analyzer, as the card
+does.
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from services.agent import openui_lang, written_figures
+from services.agent import dashboard_text, openui_lang
 from services.agent.data_shapes import VIEW_KIND, table_spec
 from services.agent.data_table import (
     IST,
@@ -34,10 +36,13 @@ from services.agent.data_table import (
     time_labels,
     time_value,
 )
+from services.agent.openui_library import DASHBOARD
+from services.agent.openui_names import resolved
 from services.agent.viz_sink import SNAPSHOT_KIND
 from utils.logging import get_logger
 
 __all__ = [
+    "ONLY_IN_VIEW",
     "TEXT_ROWS",
     "TYPED_BY_ASSISTANT",
     "as_markdown",
@@ -102,10 +107,11 @@ def _one(table: Mapping[str, Any], limit: int, heading: str = "") -> _TextTable:
         for position, column in enumerate(columns)
     ]
     dropped = table.get("dropped")
+    foot = [[str(cell) for cell in row] for row in table.get("foot") or ()]
     return _TextTable(
         heading=heading,
         headers=[str(column.get("label") or column.get("key")) for column in columns],
-        rows=[list(cells) for cells in zip(*texts, strict=True)],
+        rows=[*(list(cells) for cells in zip(*texts, strict=True)), *foot],
         left=len(rows) - len(shown) + (dropped if isinstance(dropped, int) else 0),
     )
 
@@ -299,36 +305,10 @@ def _book(depth: Any, title: str) -> str:
     )
 
 
-#: Dashboard components drawn from a list of labels and one value each.
-_LABELLED_VALUES = frozenset(
-    {"Donut", "SegmentedBar", "Leaderboard", "Treemap", "Funnel", "Waterfall", "Split"}
-)
-#: Dashboard components drawn from lists that go together: where the labels are,
-#: then each list's position with its header.
-_LISTED: dict[str, tuple[int, tuple[tuple[int, str], ...]]] = {
-    "GeoMap": (1, ((2, "Value"),)),
-    "PointMap": (1, ((4, "Value"),)),
-    "Scatter": (0, ((1, "X"), (2, "Y"))),
-    "Dumbbell": (0, ((1, "Before"), (2, "After"))),
-    "Intervals": (0, ((1, "Estimate"), (2, "Low"), (3, "High"))),
-    "Distribution": (
-        0,
-        ((1, "Min"), (2, "Lower quartile"), (3, "Median"), (4, "Upper quartile"), (5, "Max")),
-    ),
-    "Flow": (0, ((1, "To"), (2, "Value"))),
-}
-#: Where a component of :data:`_LISTED` names its own lists, in the same order.
-_LISTED_NAMES = {"Scatter": (3, 4), "Dumbbell": (4, 5), "PointMap": (9,)}
-#: Dashboard components drawn from three lists with one entry per cell: its row's
-#: label, its column's label and its value.
-_GRIDS = frozenset({"Heatmap", "Cohorts", "StatusTimeline"})
-#: The most cells, blank ones included, a grid is printed whole with.
-_GRID_CELLS = 5_000
-#: Dashboard components drawn from labels and a list of Series.
-_LABELLED_SERIES = frozenset({"TimeSeries", "Bars", "SmallMultiples"})
-#: Dashboard components drawn from a list of label and value parts.
-_LABELLED_PARTS = {"Kpis": "Kpi", "KeyValues": "KeyValue"}
-_LABEL_VALUE = ["Label", "Value"]
+#: What names, at the end of a report, the parts of a dashboard only its view shows.
+ONLY_IN_VIEW = "Only in the view in OpenAlgo"
+#: The most parts :data:`ONLY_IN_VIEW` names.
+_NAMED_PARTS = 8
 
 
 def _typed_view(markup: str, pages: Sequence[Any]) -> str:
@@ -339,32 +319,44 @@ def _typed_view(markup: str, pages: Sequence[Any]) -> str:
     program = openui_lang.parse(markup)
     if program.entry is None or any(code == "too-deep" for code, _ in program.errors):
         return ""
+    root = resolved(program, program.statements[program.entry].value)
+    if isinstance(root, openui_lang.Call) and root.name == DASHBOARD:
+        dashboard = dashboard_text.read_dashboard(program)
+        return _written_view("", dashboard.tables, pages, _only_in_view(dashboard.only_in_view))
     view = _Typed(program)
-    entry = program.statements[program.entry].value
-    if _names_dashboard(program, entry):
-        view.read_dashboard()
-    else:
-        view.read_view()
-    if not view.tables:
-        return ""
-    each = max(_ROWS_EACH, TEXT_ROWS // len(view.tables))
-    tables = [_one(table, each, str(table.get("heading") or "")) for table in view.tables]
-    return f"{_provenance(pages)}\n\n{_markdown(view.title, tables, [])}"
+    view.read_view()
+    return _written_view(view.title, view.tables, pages)
 
 
-def _names_dashboard(program: openui_lang.Program, entry: openui_lang.Node) -> bool:
-    root = written_figures.resolved(program, entry)
-    return isinstance(root, openui_lang.Call) and root.name == "Dashboard"
+def _written_view(
+    title: str,
+    found: Sequence[Mapping[str, Any]],
+    pages: Sequence[Any],
+    closing: Sequence[str] = (),
+) -> str:
+    if not found:
+        return "\n".join(closing)
+    each = max(_ROWS_EACH, TEXT_ROWS // len(found))
+    tables = [_one(table, each, str(table.get("heading") or "")) for table in found]
+    return f"{_provenance(pages)}\n\n{_markdown(title, tables, closing)}"
+
+
+def _only_in_view(names: Sequence[str]) -> list[str]:
+    """The line that names what a report leaves to the view, if there is anything."""
+    if not names:
+        return []
+    listed = ", ".join(_markdown_cell(name) for name in names[:_NAMED_PARTS])
+    more = len(names) - _NAMED_PARTS
+    return [f"{ONLY_IN_VIEW}: {listed}" + (f" and {more} more." if more > 0 else ".")]
 
 
 @dataclass
 class _Typed:
-    """The figures a view's program writes out, read the way the browser draws them."""
+    """The figures a view rooted at Col writes out, read the way the browser draws them."""
 
     program: openui_lang.Program
     title: str = ""
     tables: list[dict[str, Any]] = field(default_factory=list)
-    heading: str = ""
 
     def read_view(self) -> None:
         """The Tables and Charts of a view rooted at Col."""
@@ -375,113 +367,6 @@ class _Typed:
                 self.add_table(call)
             elif call.name == "Chart":
                 self.add_chart(call)
-
-    def read_dashboard(self) -> None:
-        """The figures of a dashboard, each table under the title of the Card it is in."""
-        for call in self.shown_calls():
-            if call.name == "Card":
-                self.heading = self.text(call.args[0]) if call.args else ""
-            elif call.name in ("Section", "Kpis"):
-                self.heading = ""
-            try:
-                rows, headers = self._dashboard_rows(call)
-            except openui_lang.NotConstant:
-                continue
-            if rows:
-                columns = [{"key": text, "label": text} for text in headers]
-                self.tables.append({"columns": columns, "rows": rows, "heading": self.heading})
-                self.heading = ""
-
-    def _dashboard_rows(self, call: openui_lang.Call) -> tuple[list[list[Any]], list[str]]:
-        """The rows and headers of one dashboard component the model wrote its figures out for.
-
-        Raises:
-            NotConstant: A figure, a label or a part is not written out, or the lists
-                that go together differ in length.
-        """
-        if call.name in _LABELLED_VALUES and len(call.args) >= 2:
-            labels, values = self._scalars(call.args[0]), self._scalars(call.args[1])
-            return _zipped([labels, values]), _LABEL_VALUE
-        if call.name in _LABELLED_SERIES and len(call.args) >= 2:
-            labels = self._scalars(call.args[0])
-            parts = self._parts(call.args[1], "Series")
-            names = [self.text(part.args[0]) or "Series" for part in parts]
-            values = [self._scalars(part.args[1]) for part in parts]
-            return _zipped([labels, *values]), ["Label", *names]
-        if call.name in _LISTED:
-            return self._listed(call)
-        if call.name in _GRIDS and len(call.args) >= 3:
-            return self._grid(call)
-        if call.name == "Goal" and len(call.args) >= 3:
-            return [[self._cell(arg) for arg in call.args[:3]]], ["Label", "Value", "Target"]
-        if call.name == "Stat" and call.args:
-            label = self.text(call.args[4]) if len(call.args) > 4 else ""
-            return [[label or "Total", self._cell(call.args[0])]], _LABEL_VALUE
-        if call.name in _LABELLED_PARTS and call.args:
-            parts = self._parts(call.args[0], _LABELLED_PARTS[call.name])
-            labels = [self._cell(part.args[0]) for part in parts]
-            values = [self._cell(part.args[1]) for part in parts]
-            return _zipped([labels, values]), _LABEL_VALUE
-        if call.name == "Table" and call.args:
-            parts = self._parts(call.args[0], "Column")
-            headers = [self.text(part.args[0]) for part in parts]
-            return _zipped([self._scalars(part.args[1]) for part in parts]), headers
-        return [], []
-
-    def _listed(self, call: openui_lang.Call) -> tuple[list[list[Any]], list[str]]:
-        labels_at, lists = _LISTED[call.name]
-        if len(call.args) <= max(at for at, _header in lists):
-            return [], []
-        headers = [header for _at, header in lists]
-        for position, at in enumerate(_LISTED_NAMES.get(call.name, ())):
-            if at < len(call.args):
-                headers[position] = self.text(call.args[at]) or headers[position]
-        columns = [self._scalars(call.args[at]) for at, _header in lists]
-        first = "From" if call.name == "Flow" else "Label"
-        return _zipped([self._scalars(call.args[labels_at]), *columns]), [first, *headers]
-
-    def _grid(self, call: openui_lang.Call) -> tuple[list[list[Any]], list[str]]:
-        """A grid as rows, in order of first appearance; a cell left out is blank.
-
-        One too sparse to print whole is a row for each cell instead.
-        """
-        cells = _zipped([self._scalars(arg) for arg in call.args[:3]])
-        placed = {(_name(row), _name(column)): value for row, column, value in cells}
-        labels = list(dict.fromkeys(row for row, _column in placed))
-        headers = list(dict.fromkeys(column for _row, column in placed))
-        if len(labels) * len(headers) > _GRID_CELLS:
-            return [[*names, value] for names, value in placed.items()], ["Row", "Column", "Value"]
-        rows = [[row, *(placed.get((row, column)) for column in headers)] for row in labels]
-        return rows, ["Label", *headers]
-
-    def _scalars(self, node: openui_lang.Node) -> list[Any]:
-        values = self.literal(node)
-        if not isinstance(values, list) or not all(_scalar(value) for value in values):
-            raise openui_lang.NotConstant("list")
-        return values
-
-    def _parts(self, node: openui_lang.Node, name: str) -> list[openui_lang.Call]:
-        """The written-out calls of ``name`` a list holds, each with a label and a value."""
-        items = self._resolved(node)
-        if not isinstance(items, openui_lang.Arr) or not items.items:
-            raise openui_lang.NotConstant(name)
-        parts = [self._resolved(item) for item in items.items]
-        if not all(
-            isinstance(part, openui_lang.Call) and part.name == name and len(part.args) >= 2
-            for part in parts
-        ):
-            raise openui_lang.NotConstant(name)
-        return [part for part in parts if isinstance(part, openui_lang.Call)]
-
-    def _resolved(self, node: openui_lang.Node) -> openui_lang.Node:
-        seen: set[str] = set()
-        while isinstance(node, openui_lang.Ref):
-            statement = self.program.statements.get(node.name)
-            if statement is None or statement.kind != "value" or node.name in seen:
-                raise openui_lang.NotConstant(node.name)
-            seen.add(node.name)
-            node = statement.value
-        return node
 
     def literal(self, node: openui_lang.Node) -> Any:
         """``node``'s value when the model wrote it out, through named values; else NotConstant.
@@ -620,13 +505,6 @@ class _Typed:
         )
 
 
-def _zipped(columns: Sequence[list[Any]]) -> list[list[Any]]:
-    """Rows of columns that go together; NotConstant when they differ in length."""
-    if not columns or len({len(column) for column in columns}) != 1:
-        raise openui_lang.NotConstant("ragged")
-    return [list(row) for row in zip(*columns, strict=True)]
-
-
 def _chart_category(first: Mapping[str, Any], x: Any) -> str:
     """The category a Chart draws along, as the browser picks it when ``x`` is left out."""
     if isinstance(x, str) and x:
@@ -640,10 +518,6 @@ def _chart_series(first: Mapping[str, Any], category: str, series: Any) -> list[
     if isinstance(series, list) and series:
         return [key for key in series if isinstance(key, str) and key]
     return [key for key, value in first.items() if key != category and is_number(value)]
-
-
-def _name(label: Any) -> str:
-    return "" if label is None else str(label)
 
 
 def _scalar(value: Any) -> bool:

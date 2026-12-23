@@ -9,8 +9,8 @@ numbers and rupees keep the Indian grouping every other text of the agent has.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
-from decimal import ROUND_HALF_UP, Decimal
+from collections.abc import Callable, Mapping, Sequence
+from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Any
 
 __all__ = ["NOTHING", "is_rate", "shown", "shown_changes", "shown_list"]
@@ -37,6 +37,8 @@ _SYMBOLS = {
 _WITHOUT_CENTS = frozenset({"JPY", "KRW"})
 _SCALES = ("", "K", "M", "B", "T")
 _MOST_DECIMALS = 20
+#: Digits enough for the largest number the browser can hold, with its decimals.
+_EXACT = Context(prec=400)
 _NUMBER_PARTS = re.compile(r"[^\d]*[\d,]+(?:\.(\d+))?(.*)")
 _FIRST_NUMBER = re.compile(r"^([^\d]*[\d,]+)(?:\.(\d+))?")
 
@@ -57,7 +59,7 @@ def _decimals(fmt: Mapping[str, Any]) -> int | None:
 
 
 def _rounded(value: Decimal, decimals: int) -> Decimal:
-    return value.quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP)
+    return value.quantize(Decimal(1).scaleb(-decimals), ROUND_HALF_UP, _EXACT)
 
 
 def _grouped(whole: str, indian: bool) -> str:
@@ -85,7 +87,8 @@ def _plain(value: Decimal, most: int, least: int = 0) -> str:
     return _signed(value, _digits(value, most, least))
 
 
-def _compact(value: Decimal, decimals: int | None) -> str:
+def _scaled(value: Decimal, decimals: int | None) -> str:
+    """``value`` without its sign, in thousands, millions, billions or trillions."""
     size = abs(value)
     if decimals is None:
         in_millions = 10**6 <= size < 10**7 or 10**9 <= size < 10**10
@@ -100,7 +103,7 @@ def _money(value: Decimal, fmt: Mapping[str, Any]) -> str:
     currency = str(fmt.get("currency") or "USD").upper()
     kind, decimals = fmt.get("type"), _decimals(fmt)
     if kind == "currency-compact":
-        digits = _compact(value, decimals)
+        digits = _scaled(value, decimals)
     else:
         most = decimals if decimals is not None else (2 if kind == "currency-precise" else 0)
         cents = 0 if currency in _WITHOUT_CENTS else 2
@@ -109,8 +112,12 @@ def _money(value: Decimal, fmt: Mapping[str, Any]) -> str:
     return _signed(value, _SYMBOLS.get(currency, f"{currency} ") + digits)
 
 
-def _percent(value: Decimal, decimals: int | None) -> str:
-    size = abs(value)
+def _compact(value: Decimal, fmt: Mapping[str, Any]) -> str:
+    return _signed(value, _scaled(value, _decimals(fmt)))
+
+
+def _percent(value: Decimal, fmt: Mapping[str, Any]) -> str:
+    size, decimals = abs(value), _decimals(fmt)
     if decimals is None:
         if size and size < Decimal("0.05"):
             return "-<0.1%" if value < 0 else "<0.1%"
@@ -119,7 +126,22 @@ def _percent(value: Decimal, decimals: int | None) -> str:
     return f"{_plain(value, decimals)}%"
 
 
-def _duration(value: Decimal) -> str:
+def _ratio(value: Decimal, fmt: Mapping[str, Any]) -> str:
+    return _percent(value * 100, fmt)
+
+
+def _multiplier(value: Decimal, fmt: Mapping[str, Any]) -> str:
+    given = _decimals(fmt)
+    decimals = 1 if given is None else given
+    return f"{_plain(value, decimals, decimals)}x"
+
+
+def _days(value: Decimal, fmt: Mapping[str, Any]) -> str:
+    given = _decimals(fmt)
+    return f"{_plain(value, 1 if given is None else given)}d"
+
+
+def _duration(value: Decimal, _fmt: Mapping[str, Any]) -> str:
     sign, size = "-" if value < 0 else "", abs(value)
     if 0 < size < Decimal("0.1"):
         return f"{sign}{_rounded(size * 1000, 0)}ms"
@@ -138,18 +160,33 @@ def _duration(value: Decimal) -> str:
     return f"{sign}{minutes}m" + (f" {seconds}s" if seconds else "")
 
 
-def _milliseconds(value: Decimal) -> str:
+def _milliseconds(value: Decimal, _fmt: Mapping[str, Any]) -> str:
     if abs(value) >= 1000:
         return f"{_plain(value / 1000, 2)} s"
     return f"{_plain(value, 0)} ms"
 
 
-def _number(value: Decimal, decimals: int | None) -> str:
-    most = 2 if decimals is None else decimals
+def _number(value: Decimal, fmt: Mapping[str, Any]) -> str:
+    given = _decimals(fmt)
+    most = 2 if given is None else given
     smallest = Decimal(1).scaleb(-most)
     if value and abs(value) < smallest / 2:
         return f"<{_digits(smallest, most)}"
     return _plain(value, most)
+
+
+_KINDS: dict[str, Callable[[Decimal, Mapping[str, Any]], str]] = {
+    "compact": _compact,
+    "currency": _money,
+    "currency-compact": _money,
+    "currency-precise": _money,
+    "days": _days,
+    "duration": _duration,
+    "ms": _milliseconds,
+    "multiplier": _multiplier,
+    "percent": _percent,
+    "ratio": _ratio,
+}
 
 
 def _is_number(value: Any) -> bool:
@@ -164,30 +201,14 @@ def shown(value: Any, fmt: Format = None) -> str:
         return "true" if value else "false"
     if not _is_number(value):
         return str(value)
-    parts = _parts(fmt)
-    kind, decimals = parts.get("type"), _decimals(parts)
-    number = Decimal(repr(value))
+    try:
+        number = Decimal(repr(float(value)))
+    except OverflowError:
+        return NOTHING
     if not number.is_finite():
         return NOTHING
-    if kind == "compact":
-        text = _signed(number, _compact(number, decimals))
-    elif kind in ("currency", "currency-compact", "currency-precise"):
-        text = _money(number, parts)
-    elif kind == "percent":
-        text = _percent(number, decimals)
-    elif kind == "ratio":
-        text = _percent(number * 100, decimals)
-    elif kind == "multiplier":
-        most = 1 if decimals is None else decimals
-        text = f"{_plain(number, most, most)}x"
-    elif kind == "duration":
-        text = _duration(number)
-    elif kind == "ms":
-        text = _milliseconds(number)
-    elif kind == "days":
-        text = f"{_plain(number, 1 if decimals is None else decimals)}d"
-    else:
-        text = _number(number, decimals)
+    parts = _parts(fmt)
+    text = _KINDS.get(str(parts.get("type")), _number)(number, parts)
     return f"{parts.get('prefix') or ''}{text}{parts.get('suffix') or ''}"
 
 

@@ -81,12 +81,11 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from functools import cache
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn, TypeGuard
 
 from services.agent import openui_lang, openui_names, views, web_sources, written_figures
 from services.agent.frames import Ui
+from services.agent.openui_library import COL, COMPONENTS_DOC, DASHBOARD, library
 from services.agent.prompts import UI_GUIDE_TOOL, wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, invalid_argument, strip_code_fence
 from services.agent.viz_sink import emit_frame, sink_of
@@ -111,10 +110,6 @@ __all__ = [
 #: than an answer, and it is about to be stored on the message row and sent
 #: down the wire.
 MAX_MARKUP_CHARS = 20_000
-
-#: The library's component, action and function names and each component's
-#: parameters, written by ``frontend/scripts/generate-openui-prompt.mjs``.
-COMPONENTS_DOC = Path(__file__).resolve().parents[3] / "docs" / "prompt" / "openui-components.json"
 
 #: A fetchable URL anywhere in the markup: ``http(s)://``, or a
 #: protocol-relative ``//host.tld``. The host half needs a dot so ``50//50``
@@ -146,44 +141,8 @@ _ALLOWED_ACTIONS = frozenset({"Set", "Reset", "Run", "ToAssistant"})
 WEB_SOURCES = "WebSources"
 MAX_CITED_PAGES = 8
 
-#: The roots of the two libraries a view is drawn with.
-COL = "Col"
-DASHBOARD = "Dashboard"
-
 #: The most series one TimeSeries draws before its lines cannot be told apart.
 MAX_TIME_SERIES = 8
-
-
-@cache
-def _components_doc() -> dict[str, Any]:
-    try:
-        data = json.loads(COMPONENTS_DOC.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        logger.warning(
-            "OpenUI component list %s could not be read (%s); render_ui will refuse every "
-            "view until it is regenerated with node frontend/scripts/generate-openui-prompt.mjs",
-            COMPONENTS_DOC,
-            exc,
-        )
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def library(root: str = COL) -> dict[str, Any]:
-    """The root, component names, custom actions and functions, and each component's
-    parameters, of the browser library a view rooted at ``root`` is drawn with: the
-    dashboard library for ``Dashboard``, the agent library for anything else."""
-    data = _components_doc()
-    if root == DASHBOARD:
-        nested = data.get("dashboard")
-        data = nested if isinstance(nested, dict) else {}
-    return {
-        "root": str(data.get("root") or (DASHBOARD if root == DASHBOARD else COL)),
-        "components": [str(name) for name in data.get("components") or []],
-        "actions": [str(name) for name in data.get("actions") or []],
-        "functions": [str(name) for name in data.get("functions") or []],
-        "parameters": dict(data.get("parameters") or {}),
-    }
 
 
 def _refuse(reason: str, fix: str) -> NoReturn:
