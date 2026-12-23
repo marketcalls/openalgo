@@ -74,6 +74,22 @@ def test_a_section_larger_than_a_part_splits_between_paragraphs_then_characters(
     assert "".join(_FRAME.sub("", part) for part in sent).count("\u0928") == 30_000
 
 
+def test_every_part_of_a_long_web_page_reads_as_third_party() -> None:
+    from services.agent import prompts
+
+    page = prompts.wrap_web_result("fetch", "line of a page\n" * 20_000, kind="page")
+    opening = page.split("\n", 1)[0]
+    sent = _sent(page)
+
+    assert len(sent) > 2
+    assert all(_size(part) <= LIMIT for part in sent)
+    bodies = [_FRAME.sub("", part) for part in sent]
+    for body in bodies:
+        assert body.startswith(opening + "\n") and body.endswith("\n</web_result>"), body[:80]
+    inner = "".join(body[len(opening) + 1 : -len("\n</web_result>")] for body in bodies)
+    assert inner == "line of a page\n" * 20_000
+
+
 def test_the_same_call_reads_the_next_part_and_a_new_answer_starts_over() -> None:
     parts = answer_parts.Parts(1000)
     first = parts.first("t", "a", "x\n" * 2000)

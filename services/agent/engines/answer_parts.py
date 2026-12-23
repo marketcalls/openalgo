@@ -118,18 +118,35 @@ class _Packer:
         return self.parts
 
 
-def split(text: str, limit: int) -> list[str]:
-    """``text`` in parts that each fit in ``limit`` bytes once numbered."""
-    if _size(text) <= limit:
-        return [text]
-    packer = _Packer(max(limit - FRAME_BYTES, 1))
+#: One labelled block of data (:func:`services.agent.prompts.wrap_untrusted`):
+#: its opening tag, its body and its closing tag.
+_LABELLED = re.compile(r"\A(<([A-Za-z_][A-Za-z0-9_]*)(?: [^>\n]*)?>\n)(.*)(\n</\2>)\Z", re.DOTALL)
+
+
+def _packed(text: str, budget: int) -> list[str]:
+    packer = _Packer(max(budget, 1))
     packer.add(text)
     return packer.done()
 
 
+def split(text: str, limit: int) -> list[str]:
+    """``text`` in parts that each fit in ``limit`` bytes once numbered. A
+    labelled block of data is split inside, and every part carries its opening
+    and closing tags, so that part 2 of a web page still reads as third-party."""
+    if _size(text) <= limit:
+        return [text]
+    labelled = _LABELLED.match(text)
+    if labelled is not None:
+        opening, body, closing = labelled.group(1), labelled.group(3), labelled.group(4)
+        budget = limit - FRAME_BYTES - _size(opening) - _size(closing)
+        if budget > 0:
+            return [opening + part + closing for part in _packed(body, budget)]
+    return _packed(text, limit - FRAME_BYTES)
+
+
 def framed(tool: str, parts: list[str], index: int) -> str:
     """Part ``index`` (from 0) of ``tool``'s answer, numbered and telling how to
-    get the next one; the parts' bodies join back to the whole answer."""
+    get the next one."""
     total = len(parts)
     if total == 1:
         return parts[0]

@@ -246,6 +246,9 @@ def local_pipes() -> None:
 
     counter = itertools.count()
 
+    # Adapted from CPython 3.14 Lib/asyncio/windows_utils.py (pipe), Copyright
+    # Python Software Foundation, PSF License Version 2; changed: the pipe name
+    # is under \\.\pipe\LOCAL\, the one namespace an app container may create in.
     def pipe(
         *, duplex: bool = False, overlapped: tuple[bool, bool] = (True, True), bufsize: int = 8192
     ) -> tuple[int, int]:
