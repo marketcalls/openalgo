@@ -1,11 +1,12 @@
 import copy
 import importlib
-from typing import Any, Dict, Optional, Tuple
+from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, OrderFailedEvent, OrderPlacedEvent
 from restx_api.schemas import OrderSchema
+from services.continuous_futures import is_continuous, market_symbol
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
     REQUIRED_ORDER_FIELDS,
@@ -340,6 +341,18 @@ def place_order(
         - Response data (dict)
         - HTTP status code (int)
     """
+    # Pin before Action Center takes a snapshot. Approval after rollover must
+    # never reinterpret the request as an order for a different month.
+    symbol = order_data.get("symbol")
+    if is_continuous(symbol, None):
+        if order_data.get("exchange") != "NFO":
+            return False, {"status": "error", "message": "Continuous futures require NFO"}, 400
+        contract = market_symbol(symbol, "NFO")
+        if not contract:
+            return False, {"status": "error", "message": "Continuous future unavailable"}, 404
+        order_data = {**order_data, "symbol": contract}
+        prefetched_quote = None
+
     original_data = copy.deepcopy(order_data)
     if api_key:
         original_data["apikey"] = api_key

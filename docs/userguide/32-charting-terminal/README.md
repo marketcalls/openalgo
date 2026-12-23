@@ -47,6 +47,33 @@ Adding panes does not repeat the toolbar. Removing the selected pane selects a
 surviving chart, and a saved workspace restores its selected chart. The shared toolbar continues to act on the selected chart in full screen. On narrow screens, scroll the toolbar
 horizontally to reach its remaining controls. Dashboard and the account controls remain accessible as the chart controls scroll.
 
+## Continuous index futures
+
+Enter **NIFTY1!** or **BANKNIFTY1!** in chart search or the watchlist for
+the nearest unexpired NFO future. Use **NIFTY2!** or **BANKNIFTY2!** for
+the following month. The toolbar shows the alias and the actual contract.
+Saved charts and watchlists keep the alias.
+
+The broker's contract master supplies the dates and symbols. Both ranks
+change after the front expiry day ends in India, including when a holiday
+changes the listed expiry. A missing following month is never replaced by
+the front month. A running chart checks for rollover on its regular refresh
+cycle outside replay. The watchlist updates independently.
+
+History and studies use the selected contract's own unadjusted bars. On
+rollover the chart reloads the incoming contract's history. It does not
+splice expired contracts or back-adjust prices. Positions, orders and
+drawings stay with the dated instrument.
+
+For application code use exchange **NFO**. The search API returns the alias
+with `resolved_symbol`. The symbol API returns the dated `symbol`, broker
+metadata, `continuous_symbol` and `valid_through` (inclusive, India time).
+Broker history, single quotes and placeorder accept the alias. Placement
+pins the actual contract before any approval. To close an existing position
+use the exact contract from the position book, even after rollover. For
+other calls, including raw WebSocket subscriptions and batch requests,
+resolve with the symbol API first and refresh after `valid_through`.
+
 ## Comparing Symbols
 
 Select a chart, open **Compare**, then choose **Add comparison**. Search for a
