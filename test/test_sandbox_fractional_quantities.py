@@ -421,6 +421,41 @@ def test_a_fraction_is_closed_by_close_and_by_the_square_off(ledger: Ledger) -> 
     assert ledger.funds()["used"] == 0
 
 
+def test_the_daily_square_off_and_the_catch_up_leave_a_fraction_as_it_is(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from database.sandbox_db import SandboxPositions, db_session
+    from sandbox.catch_up_processor import run_catch_up_tasks
+    from sandbox.execution_engine import ExecutionEngine
+    from sandbox.squareoff_manager import SquareOffManager
+
+    monkeypatch.setattr(ExecutionEngine, "_fetch_quotes_batch", lambda *_: {})
+    _trade(ledger, "BUY", 0.57)
+    _trade(ledger, "SELL", 0.007, symbol=THOUSANDTHS, product="MIS")
+    resting = ledger.place(
+        "BUY", 0.05, 90, ltp=100, symbol=HUNDREDTHS, exchange="CRYPTO", product="NRML"
+    )
+    ok, response, _ = run_in_thread(lambda: _gtt_manager().place_gtt(_gtt(0.25), 100))
+    assert ok, response
+
+    def age() -> None:
+        long_ago = {"created_at": datetime(2026, 1, 1), "updated_at": datetime(2026, 1, 1)}
+        SandboxPositions.query.filter_by(user_id=USER).update(long_ago)
+        db_session.commit()
+
+    def books() -> tuple[Any, ...]:
+        held = [ledger.position(symbol) for symbol in (HUNDREDTHS, THOUSANDTHS)]
+        gtts = run_in_thread(lambda: _gtt_manager().list_gtts()[1]["data"])
+        return held, ledger.order(resting), gtts, ledger.funds()
+
+    run_in_thread(age)
+    before = books()
+    assert [quantity for quantity, _ in before[0]] == [Decimal("0.57"), Decimal("-0.007")]
+    run_in_thread(lambda: SquareOffManager().check_and_square_off())
+    run_in_thread(run_catch_up_tasks)
+    assert books() == before
+
+
 def test_an_expired_fraction_settles_with_its_own_profit(
     ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -821,3 +856,22 @@ def test_a_split_order_refuses_a_sandbox_fraction(
     ok, response, status = split_order_service.split_order_with_auth(order, "", "", order)
     assert (ok, status) == (False, 400)
     assert "whole quantity" in response["message"]
+
+
+def test_a_split_order_of_whole_coins_places_each_part(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services import quotes_service, sandbox_service, split_order_service
+
+    monkeypatch.setattr(split_order_service, "get_analyze_mode", lambda: True)
+    monkeypatch.setattr(split_order_service.bus, "publish", lambda _event: None)
+    monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: USER)
+    monkeypatch.setattr(quotes_service, "get_quotes", lambda **_: (True, {"data": quote(100)}, 200))
+    order = {**_order(3), "splitsize": 2, "apikey": "key"}
+    ok, response, status = run_in_thread(
+        lambda: split_order_service.split_order_with_auth(order, "", "", order)
+    )
+    assert (ok, status) == (True, 200), response
+    assert [part["quantity"] for part in response["results"]] == [2, 1]
+    assert [ledger.order(part["orderid"])["filled"] for part in response["results"]] == [2, 1]
+    assert ledger.position(HUNDREDTHS)[0] == 3

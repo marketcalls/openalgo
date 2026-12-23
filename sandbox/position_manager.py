@@ -1334,7 +1334,8 @@ def cleanup_expired_contracts():
         from sandbox.expiry_settlement import settle_expired_position
 
         settled = sum(settle_expired_position(position) for position in expired_positions)
-        logger.info(f"Expired contract cleanup: {settled} of {len(expired_positions)} settled")
+        report = logger.info if settled else logger.debug
+        report(f"Expired contract cleanup: {settled} of {len(expired_positions)} settled")
 
     except Exception as e:
         logger.exception(f"Error in expired contract cleanup: {e}")
