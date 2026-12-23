@@ -117,6 +117,17 @@ def test_the_stop_goes_on_with_its_order_that_was_refused(desk, presses, press, 
     assert not desk.stop_is_on()
 
 
+@pytest.mark.parametrize("press", [ROW, ALL])
+def test_a_stop_about_to_send_goes_by_what_the_close_has_closed(desk, presses, press) -> None:
+    """It has read the position and waits for the Close, which is accepted in part."""
+    exchange = desk.open(FREEZE * 2, ["fill", "refused"])
+    exchange.position_lag = 60.0
+    once(desk, lambda: bool(desk.monitor._exit_inflight), getattr(presses, press))
+    fall_on(desk, 30)
+    assert sizes(exchange) == [FREEZE] * 3
+    assert exchange.left() == 0
+
+
 def test_a_refused_try_does_not_forget_what_the_close_has_closed(desk, presses) -> None:
     exchange = desk.open(FREEZE * 2, ["fill", "refused", "refused", "refused"])
     exchange.position_lag = 60.0
@@ -218,7 +229,7 @@ def test_a_stop_that_could_not_be_removed_is_not_called_removed(desk, monkeypatc
 
     exchange = desk.open(FREEZE, [])
     with monkeypatch.context() as patch:
-        patch.setattr(scalping_db, "delete_sl_state", busy)
+        patch.setattr(scalping_db, "_forget_stop_exit", busy)
         body, code = desk.press(scalping.delete_sl, dict(LEG), seconds=0)
     assert (body["status"], code) == ("error", 500)
     assert "could not be removed and is still on" in body["message"]
@@ -325,6 +336,19 @@ def test_an_order_without_a_clear_answer_is_repeated_only_by_who_has_heard_of_it
     desk.clock.run(5)
     assert not desk.stop_is_on()
     assert f"so {FREEZE} may have been closed twice." in desk.errors[-1]
+
+
+def test_close_all_pressed_before_the_message_does_not_repeat_the_order(desk, presses) -> None:
+    """The broker takes thirty seconds for the first contract. The stop of this one fires."""
+    desk.open(FREEZE, ["fill@30"])
+    second = desk.open_second(FREEZE, ["lost_resting"])
+    second.position_lag = 60.0
+    desk.clock.at(0, presses.close_all)
+    desk.clock.at(5, lambda: desk.tick(90.0, SECOND_LEG))
+    desk.clock.run(40)
+    assert len(desk.alerts) == 1
+    assert sizes(second) == [FREEZE]
+    assert f"{FREEZE} has no clear answer. {PRESS_AGAIN}" in desk.notices[-1][1]
 
 
 def test_hearing_of_it_again_starts_the_time_again(desk, presses) -> None:
@@ -477,6 +501,22 @@ def test_a_broker_that_hangs_on_one_position_leaves_the_others_alone(
     assert sizes(first) == [FREEZE]
     if closed_by == "row":
         assert presses.answers[0][1] == 200
+
+
+def test_close_all_reads_again_before_a_position_it_reaches_late(desk, presses) -> None:
+    """The trader closed that one in the broker's app meanwhile."""
+    first = desk.open(FREEZE, ["fill@10"])
+    second = desk.open_second(FREEZE, [])
+
+    def close_in_the_app() -> None:
+        fills = [(FREEZE, desk.clock.now)]
+        second.placed.append({"quantity": FREEZE, "fills": fills, "cancelled": False})
+
+    desk.clock.at(0, presses.close_all)
+    desk.clock.at(5, close_in_the_app)
+    desk.clock.run(20)
+    assert sizes(first) == [FREEZE]
+    assert sizes(second) == []
 
 
 def test_close_all_says_which_position_another_close_has(desk, presses) -> None:
@@ -750,6 +790,24 @@ def test_more_sold_than_was_open_is_told(desk, presses) -> None:
     assert desk.alerts[-1].needs_trader
 
 
+def test_the_other_side_is_told_while_an_exit_waits_for_the_trader(desk) -> None:
+    """They closed it in the broker's app, and the order without a clear answer was filled too."""
+    exchange = desk.open(FREEZE, ["lost_resting"])
+    desk.clock.at(0, desk.tick)
+
+    def close_in_the_app() -> None:
+        exchange.placed.append(
+            {"quantity": FREEZE, "fills": [(FREEZE, desk.clock.now)], "cancelled": False}
+        )
+        exchange.fill(exchange.placed[0])
+
+    once(desk, lambda: bool(desk.alerts), close_in_the_app)
+    desk.clock.run(20)
+    exchange.faults.clear()
+    assert f"the position book shows {FREEZE} open on the other side" in desk.errors[-1].lower()
+    assert desk.alerts[-1].needs_trader
+
+
 def test_a_read_after_a_close_that_fails_is_told(desk, presses) -> None:
     exchange = desk.open(FREEZE, [])
     fails = lambda: (False, {"status": "error", "message": "no"}, 500)  # noqa: E731
@@ -761,6 +819,18 @@ def test_a_read_after_a_close_that_fails_is_told(desk, presses) -> None:
 
 
 # ---------------------------------------------------------------- the record
+
+
+def test_an_exit_that_sent_nothing_leaves_no_record(desk, presses) -> None:
+    """It was about to send when a Close came. Then OpenAlgo was switched to Analyze mode."""
+    desk.open(FREEZE, ["refused@4"])
+    once(desk, lambda: bool(desk.monitor._exit_inflight), presses.close_row)
+    desk.clock.at(2, lambda: setattr(desk, "mode", "analyze"))
+    fall_on(desk, 10)
+    assert scalping_db.get_stop_exits("live") == []
+    desk.mode = "live"
+    desk.start_app()
+    assert desk.stop_row()["exit_state"] is None
 
 
 def test_a_level_saved_during_a_close_keeps_the_close_on_file(desk, presses) -> None:

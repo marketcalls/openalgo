@@ -1843,6 +1843,7 @@ class ScalpingRiskMonitor:
         what is known here counts as well. A read can only lower it.
         """
         exit_key = run.exit_key
+        pressed_at = time.monotonic() if read_at is None else read_at
         with self._lock:
             has_exit_beside = self._sending_beside(exit_key) is not None
         shown: int | None = quantity
@@ -1854,7 +1855,6 @@ class ScalpingRiskMonitor:
             if shown is not None and shown <= 0:
                 self.call_off(run.leg, run.mode)
                 return _Left(0, is_flat=True)
-        now = time.monotonic()
         with self._lock:
             beside = self._sending_beside(exit_key)
             on_its_way, order, just_closed = 0, None, False
@@ -1863,13 +1863,13 @@ class ScalpingRiskMonitor:
                 order = beside.order_on_its_way
                 on_its_way = beside.started.sending[order] if order is not None else 0
             else:
-                known, just_closed = self._sent_before(exit_key, action, quantity, read_at or now)
+                known, just_closed = self._sent_before(exit_key, action, quantity, pressed_at)
             if known is None or known.action not in ("", action):
                 return _Left(quantity, quantity, quantity)
             shown = known.covered if shown is None else shown
             fresh = known.covered - known.accepted - known.unclear - on_its_way
-            named_at, named = self._named_unclear.get(exit_key, (now, 0))
-            repeats = min(named, known.unclear) if now - named_at >= HEARD_SEC else 0
+            named_at, named = self._named_unclear.get(exit_key, (pressed_at, 0))
+            repeats = min(named, known.unclear) if pressed_at - named_at >= HEARD_SEC else 0
             sends = max(0, min(quantity, shown, fresh + repeats))
         unclear = known.unclear - repeats
         return _Left(sends, fresh, shown, known, on_its_way, order, unclear, just_closed)
