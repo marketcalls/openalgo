@@ -15,28 +15,28 @@ Feature: Scalping terminal and current analytics tools
     Then the server rejects the order before execution
     And manual clicks are capped at 20 lots and 100000 units
 
-  # Source: blueprints/scalping.py:721, blueprints/scalping.py:823, blueprints/scalping.py:870
+  # Source: blueprints/scalping.py:722, blueprints/scalping.py:824, blueprints/scalping.py:871
   Scenario: Scalping exits can only reduce existing exposure
     Given one or more tracked positions are open
     When a leg or all legs are closed
     Then the exit action is derived from the current position side
     And the requested exit cannot increase exposure
 
-  # Source: database/scalping_db.py:46, database/scalping_db.py:291, blueprints/scalping.py:1020
+  # Source: database/scalping_db.py:46, database/scalping_db.py:291, blueprints/scalping.py:1026
   Scenario: Stop and trailing-stop state persists by mode and leg
     Given a live or analyzer position has a stop configuration
     When the stop state is saved
     Then it is keyed by symbol, exchange, product, and mode
     And malformed or non-reducible stop state is rejected
 
-  # Source: services/scalping_risk_monitor_service.py:143, services/scalping_risk_monitor_service.py:420
+  # Source: services/scalping_risk_monitor_service.py:147, services/scalping_risk_monitor_service.py:463
   Scenario: Server risk monitor remains active after the browser leaves
     Given an active stop or target is stored
     When market-data ticks arrive after the scalping page closes
     Then the singleton monitor evaluates stop target and trailing behavior
     And a breach submits a freeze-safe risk-reducing exit
 
-  # Source: services/scalping_exit.py:404, services/scalping_exit.py:119, utils/order_outcome.py:187
+  # Source: services/scalping_exit.py:417, services/scalping_exit.py:126, utils/order_outcome.py:199
   Scenario: No order of a stop exit is sent twice
     Given a stop has fired and its exit goes out as several orders
     When the broker refuses some orders and gives no clear answer to others
@@ -46,7 +46,7 @@ Feature: Scalping terminal and current analytics tools
     And a stop saved while the exit is still on its way arms nothing again
     And a new level for the same position keeps what a refused part's exit has sold
 
-  # Source: services/scalping_risk_monitor_service.py:420, events/scalping_events.py:12, blueprints/scalping.py:1105
+  # Source: services/scalping_risk_monitor_service.py:463, events/scalping_events.py:12, blueprints/scalping.py:1111
   Scenario: A stop that needs the trader is heard and can be armed again
     Given an order of a stop's exit got no clear answer from the broker
     When the answer fails to come
@@ -56,13 +56,14 @@ Feature: Scalping terminal and current analytics tools
     And every alert channel that hears of orders is told, again after 5 and 15 minutes while the position is open
     And Arm again lets the same stop fire once more
 
-  # Source: services/scalping_risk_monitor_service.py:1633, services/scalping_risk_monitor_service.py:1774, blueprints/scalping.py:823, blueprints/scalping.py:870
+  # Source: services/scalping_risk_monitor_service.py:1789, services/scalping_risk_monitor_service.py:1982, blueprints/scalping.py:824, blueprints/scalping.py:871
   Scenario: The trader closes a position while its stop is selling it
     Given a stop has fired and its exit goes out as several orders
     When the trader presses Close or Close all, or removes the stop
     Then the exit sends no further order meanwhile
     And the Close leaves out what the exit has closed, what is on its way and what has no clear answer
     And an accepted Close takes the stop with it at once
+    And whatever is open without a stop after that is told, with its quantity
     And the exit goes on when the Close was refused, also with a part of it that was
     And a second Close of the same position sends nothing until the first has its answer
     And nothing more is sent after a switch between Live and Analyze mode

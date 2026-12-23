@@ -134,9 +134,11 @@ class Trader:
         quantity = scalping.MAX_LOTS * LOT
         order = {**exchange.leg, "action": "BUY", "quantity": quantity}
         knows = exchange.left() <= 0 or not self.is_silent(contract)
+        row = contract.row
         body, _code = self.desk.request(scalping.order, order)
         assert body["status"] == "success", body
-        contract.row += quantity
+        if contract.row == row:
+            contract.row += quantity
         if not had_stop and knows:
             contract.has_stop = False
             if self.chance.random() < 0.5:

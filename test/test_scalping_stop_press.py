@@ -159,6 +159,19 @@ def test_what_was_bought_while_the_orders_went_out_is_told_at_once(
     assert f"{MOST_LOTS} more is open now, and it has no stop." in told_of(desk, LEG)[-1]
 
 
+def test_what_the_row_did_not_ask_for_is_told_at_once(desk, presses) -> None:
+    """The row still shows the size from before the last purchase."""
+    exchange = desk.open(FREEZE, ["refused"])
+    exchange.position_lag = 60.0
+    desk.tick()
+    desk.clock.at(1, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(1.5, lambda: presses.close_row(FREEZE))
+    desk.clock.run(2)
+    assert exchange.may_close() == FREEZE
+    assert not desk.stop_is_on()
+    assert f"{MOST_LOTS} more is open now, and it has no stop." in told_of(desk, LEG)[-1]
+
+
 @pytest.mark.parametrize("closed_by", [ROW, ALL, "tick"])
 @pytest.mark.parametrize("asked_at", [0.5, 1.5])
 def test_an_order_answered_after_the_stop_went_is_told_when_it_is_open(
