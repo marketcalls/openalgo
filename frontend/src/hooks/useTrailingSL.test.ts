@@ -142,7 +142,9 @@ describe('a change of a stop that the server does not take', () => {
     act(() => result.current.clearSL(LEG.symbol, LEG.exchange, LEG.product))
     expect(result.current.slMap).toEqual({})
     await waitFor(() => expect(result.current.slMap[KEY].currentSl).toBe(90))
-    expect(toasts.error.mock.lastCall?.[0]).toContain('could not be removed: Database is busy.')
+    expect(toasts.error.mock.lastCall?.[0]).toBe(
+      `${LEG.symbol}: The stop could not be removed: Database is busy. The row shows what OpenAlgo has.`
+    )
   })
 
   it('keeps a newer change, and takes the error away once a change is taken', async () => {

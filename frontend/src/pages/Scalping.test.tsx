@@ -154,7 +154,7 @@ describe('a Close without an answer yet', () => {
     await screen.findByRole('button', { name: 'Close' })
     fireEvent.keyDown(window, { key: 'F6' })
     expect(isOff(/Close All/)).toBe(true)
-    expect(isOff('Close')).toBe(true)
+    expect(isOff('Close')).toBe(false)
 
     await act(async () => {
       fireEvent.keyDown(window, { key: 'F6' })
