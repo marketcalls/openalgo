@@ -910,6 +910,123 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
     _assert_node_refused(node, said)
 
 
+#: Node.js starting a child with its standard streams ignored, as the bridge would.
+NODE_IGNORED_CHILD = (
+    "const r = require('child_process').spawnSync(process.execPath, ['-e', ''], "
+    "{stdio: 'ignore'}); process.exit(r.status === 0 ? 0 : 7)"
+)
+
+
+def _sandbox_denials() -> str:
+    import subprocess
+
+    done = subprocess.run(
+        [
+            "/usr/bin/log",
+            "show",
+            "--last",
+            "5m",
+            "--style",
+            "compact",
+            "--predicate",
+            'sender == "Sandbox" OR eventMessage CONTAINS "deny("',
+        ],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    lines = [line for line in done.stdout.decode(errors="replace").splitlines() if "deny" in line]
+    return "\n".join(lines[-80:])
+
+
+@mac
+def test_each_stage_of_a_turn_starts_under_the_launchers_own_profile(tmp_path: Path) -> None:
+    """One run shows how far the adapter gets under ``sandbox-exec`` with the
+    launcher's own rules: Python, its ssl, a child with DEVNULL, Node.js and a
+    child of it, then the adapter answering ``initialize``."""
+    if sys.platform != "darwin":
+        pytest.skip("sandbox-exec is macOS")
+    import json
+    import shutil
+    import subprocess
+
+    from services.agent.engines.acp import grok_build_box_posix as posix
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    sdk = Path(__file__).parent / "fixtures" / "engines" / "grok_build_sdk"
+    adapter = Path(posix.__file__).parent
+    work, home = tmp_path / "work", tmp_path / "home"
+    (home / "tmp").mkdir(parents=True)
+    work.mkdir()
+    planted = tmp_path / "planted.txt"
+    planted.write_text("planted")
+    rules = posix.mac_rules(mac_box, sdk, adapter, (work, home), set())
+    node = _node()
+    if node:
+        rules.allow_run((node,))
+        rules.allow_read((str(Path(node).parent.parent),))
+    python = [sys.executable, "-I", "-B", "-c"]
+    stages = [
+        ("python", [*python, "pass"], b""),
+        ("python_ssl", [*python, "import ssl; ssl.create_default_context()"], b""),
+        ("python_asyncio", [*python, "import asyncio; asyncio.run(asyncio.sleep(0))"], b""),
+        (
+            "python_child_devnull",
+            [
+                *python,
+                "import subprocess, sys; subprocess.run([sys.executable, '-c', 'pass'], stdout=subprocess.DEVNULL, check=True)",
+            ],
+            b"",
+        ),
+        *(
+            [
+                ("node", [node, "-e", "0"], b""),
+                ("node_child_ignored", [node, "-e", NODE_IGNORED_CHILD], b""),
+            ]
+            if node
+            else []
+        ),
+        (
+            "adapter_initialize",
+            [sys.executable, "-I", "-B", str(adapter / "grok_build_agent.py"), "--sdk", str(sdk)],
+            json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "initialize",
+                    "params": {"protocolVersion": 1},
+                }
+            ).encode()
+            + b"\n",
+        ),
+    ]
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "HOME": str(home),
+        "TMPDIR": str(home / "tmp"),
+        inside.BOX_ENV: "1",
+        inside.CHECKS_ENV: json.dumps([{"label": "canary", "path": str(planted), "folder": False}]),
+    }
+    said = {}
+    for name, argv, given in stages:
+        done = subprocess.run(
+            mac_box.command(rules, argv),
+            input=given,
+            capture_output=True,
+            env=env,
+            cwd=work,
+            timeout=120,
+            check=False,
+        )
+        out = (done.stdout + done.stderr).decode(errors="replace")
+        said[name] = (done.returncode, out[-600:])
+    shutil.rmtree(home, ignore_errors=True)
+    failed = {name: result for name, result in said.items() if result[0] != 0}
+    answered = '"result"' in said["adapter_initialize"][1]
+
+    assert not failed and answered, (json.dumps(said, indent=1), _sandbox_denials())
+
+
 def test_the_seatbelt_profile_denies_by_default_and_names_no_key_service() -> None:
     rules = mac_box.Rules(bind={41000}, connect={41001})
     rules.allow_modify({"/tmp/conversation"})

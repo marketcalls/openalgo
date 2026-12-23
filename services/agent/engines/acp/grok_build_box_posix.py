@@ -227,6 +227,25 @@ def _run_confined(
     os._exit(0)
 
 
+def mac_rules(
+    mac_box: Any, sdk: Path, adapter: Path, writable: tuple[Path, ...], ports: set[int]
+) -> Any:
+    """What the adapter may do under ``sandbox-exec``: read OpenAlgo's Python, the
+    SDK and the adapter, run that Python and the SDK's Node.js, write
+    ``writable``, and listen on and connect to ``ports``."""
+    rules = mac_box.Rules(bind=set(ports))
+    rules.connect = set(ports)
+    rules.allow_read((*_python_folders(), sdk, adapter))
+    rules.allow_run(
+        (
+            os.path.realpath(sys.executable),
+            sdk / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node",
+        )
+    )
+    rules.allow_modify(writable)
+    return rules
+
+
 MAC_SOCKETS = ("/var/run/docker.sock", "/var/run/com.docker.vmnetd.sock")
 
 
@@ -265,16 +284,8 @@ def run_mac(sdk: Path, box: Any, mac_box: Any) -> int:
             {"label": "signal", "signal": os.getpid()},
         ]
         bridge_port, callback_port = _free_ports(2)
-        rules = mac_box.Rules(bind={bridge_port, callback_port})
-        rules.connect = {mcp_port, bridge_port, callback_port}
-        rules.allow_read((*_python_folders(), sdk, adapter))
-        rules.allow_run(
-            (
-                os.path.realpath(sys.executable),
-                sdk / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node",
-            )
-        )
-        rules.allow_modify((cwd, home))
+        rules = mac_rules(mac_box, sdk, adapter, (cwd, home), {bridge_port, callback_port})
+        rules.connect |= {mcp_port}
         env = _confined_env(box, home, [*named, *checks], bridge_port, callback_port)
         argv = [sys.executable, "-I", "-B", str(adapter / "grok_build_agent.py"), "--sdk", str(sdk)]
         sys.stdout.flush()
