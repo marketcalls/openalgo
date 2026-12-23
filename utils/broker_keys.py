@@ -511,13 +511,18 @@ def forget_logged_in_broker():
     _logged_in_broker_cache.invalidate()
 
 
-def _read_live_broker():
+def _read_live_session():
     from database.auth_db import Auth
 
     for row in Auth.query.filter_by(is_revoked=False).all():
         if row.auth and row.broker and token_still_current(row.name, row.broker):
-            return row.broker
+            return row
     return None
+
+
+def _read_live_broker():
+    session = _read_live_session()
+    return session.broker if session else None
 
 
 def live_broker():
@@ -541,6 +546,16 @@ def is_logged_out():
         return _read_live_broker() is None
     except Exception:
         return False
+
+
+def read_login_mark():
+    """A mark of the broker session that can be live now, or None when there is none.
+
+    Every login changes it: a token is encrypted anew each time it is stored.
+    Raises when it cannot be read.
+    """
+    session = _read_live_session()
+    return hashlib.sha256(session.auth.encode()).hexdigest() if session else None
 
 
 def _apply_unlocked(keys):

@@ -105,6 +105,9 @@ nothing watched its price, so it did not fire.
 - **When the feed refuses a contract, or another part of OpenAlgo unsubscribes
   it**, OpenAlgo asks for its prices again. A stop that has none is named once in
   the log.
+- **After a new broker login or a new API key**, stops and strategies get their
+  live prices back by themselves, within about half a minute of the login. While
+  the broker is logged out, OpenAlgo no longer keeps signing in with the old token.
 - A trailed level stays where it was after a switch there and back, and a stop
   never acts in the other mode.
 - If the stops cannot be read, `/scalping` says so instead of showing none, and

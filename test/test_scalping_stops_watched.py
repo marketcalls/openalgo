@@ -20,6 +20,7 @@ import services.telegram_bot_service as telegram
 import services.websocket_client as websocket_client
 from database import scalping_db, settings_db, token_db
 from utils import broker_keys, stream_registry
+from utils.constants import INVALID_API_KEY
 
 LIVE = "NIFTY29DEC2626000CE"
 SANDBOX = "NIFTY29DEC2626000PE"
@@ -668,7 +669,7 @@ class FeedServer:
     def _sign_in(self, api_key):
         self.sign_ins.append(api_key)
         if api_key != self.key:
-            return {"status": "error", "code": "AUTHENTICATION_ERROR", "message": "Invalid API key"}
+            return {"status": "error", "code": "AUTHENTICATION_ERROR", "message": INVALID_API_KEY}
         if self.broker_error:
             return {"status": "error", "code": "BROKER_ERROR", "message": self.broker_error}
         return {"type": "auth", "status": "success"}
@@ -718,6 +719,10 @@ def server(desk, monkeypatch):
         lambda key: real_get_websocket_client(key, host="127.0.0.1", port=server.port),
     )
     monkeypatch.setattr(websocket_client.WebSocketClient, "RECONNECT_MAX_BACKOFF_SECONDS", 0.05)
+    monkeypatch.setattr(
+        websocket_client.WebSocketClient, "SIGN_IN_WAITS_SECONDS", (0.05,), raising=False
+    )
+    monkeypatch.setattr(broker_keys, "read_login_mark", lambda: "login", raising=False)
     desk.save(LIVE, "live")
     desk.start()
     assert server.symbols == {LIVE}
@@ -761,8 +766,21 @@ def test_the_stops_follow_a_new_api_key(desk, server, monkeypatch):
     desk.settle()
 
     assert desk.monitor._ws.api_key == "new key"
-    assert client.alive
-    assert not client.has_callback("market_data", desk.monitor._on_tick)
+    assert not client.alive
+    assert server.sign_ins == ["key", "key", "new key"]
+
+
+def test_a_key_check_that_failed_once_does_not_cost_the_prices(desk, server):
+    client = desk.monitor._ws
+    server.key = "not read"
+    server.drop()
+    wait_for(lambda: not client.alive)
+    server.key = "key"
+    wait_for(lambda: server.symbols == {LIVE})
+    desk.settle()
+
+    assert desk.monitor._ws is not client
+    assert desk.monitor._ws.callbacks["market_data"] == [desk.monitor._on_tick]
 
 
 def test_a_refused_client_without_stops_starts_no_retry(desk, server):
