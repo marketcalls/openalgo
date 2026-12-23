@@ -152,6 +152,71 @@ describe('the armed tool follows the pointer', () => {
   })
 })
 
+describe('crosshair inspection', () => {
+  it('keeps a touch readout without starting a pan and restores the cursor', async () => {
+    const { terminal, state, container } = await mount()
+    const press = vi.fn()
+    const move = vi.fn()
+    const leave = vi.fn()
+    container.addEventListener('pointerdown', press)
+    container.addEventListener('pointermove', move)
+    container.addEventListener('pointerleave', leave)
+    const touch = (type: string, x: number) =>
+      container.dispatchEvent(
+        new PointerEvent(type, {
+          pointerType: 'touch',
+          pointerId: 1,
+          isPrimary: true,
+          button: 0,
+          clientX: x,
+          clientY: 42,
+        })
+      )
+    await terminal.setDrawTool('eraser')
+    await terminal.setDrawTool('crosshair')
+    expect(state.draw.erasing()).toBe(false)
+    expect(state.draw.activeTool()).toBeNull()
+    expect(terminal.drawStats().tool).toBe('crosshair')
+    touch('pointerdown', 15)
+    expect(press).not.toHaveBeenCalled()
+    expect(move).toHaveBeenCalledWith(expect.objectContaining({ clientX: 15, clientY: 42 }))
+    touch('pointermove', 55)
+    touch('pointerup', 55)
+    touch('pointerleave', 55)
+    expect(move).toHaveBeenCalledTimes(2)
+    expect(leave).not.toHaveBeenCalled()
+    await terminal.setDrawTool(null)
+    expect(leave).toHaveBeenCalledOnce()
+    touch('pointerdown', 15)
+    expect(press).toHaveBeenCalledOnce()
+    touch('pointerup', 15)
+  })
+
+  it('gives the next press to the indicator picker', async () => {
+    const { terminal, container } = await mount()
+    await terminal.setDrawTool('crosshair')
+    const cancel = terminal.pickInput({ type: 'price', key: 'price', label: 'Price' }, vi.fn())
+    expect(terminal.drawStats().tool).toBeNull()
+    expect(container.style.getPropertyValue('--tool-cursor')).toBe('')
+    cancel()
+  })
+
+  it('releases inspection on another drawing tool and on disposal', async () => {
+    const { terminal, state, container } = await mount()
+    await terminal.setDrawTool('trend-line')
+    await terminal.setDrawTool('crosshair')
+    expect(terminal.drawStats().tool).toBe('crosshair')
+    await terminal.setDrawTool('trend-line')
+    expect(state.draw.activeTool()).toBe('trend-line')
+    await terminal.setDrawTool('crosshair')
+    terminal.destroy()
+    const press = vi.fn()
+    container.addEventListener('pointerdown', press)
+    container.dispatchEvent(new PointerEvent('pointerdown', { button: 0, isPrimary: true }))
+    expect(press).toHaveBeenCalledOnce()
+  })
+})
+
 describe('eraser', () => {
   it('is armed and ended like a tool, and reported as one', async () => {
     const { terminal, state, container } = await mount()

@@ -47,6 +47,14 @@ Adding panes does not repeat the toolbar. Removing the selected pane selects a
 surviving chart, and a saved workspace restores its selected chart. The shared toolbar continues to act on the selected chart in full screen. On narrow screens, scroll the toolbar
 horizontally to reach its remaining controls. Dashboard and the account controls remain accessible as the chart controls scroll.
 
+## Inspecting candles on a touch screen
+
+Open the small arrow on the cursor button in the left drawing toolbar and choose
+**Crosshair**. Tap a candle or slide one finger across the plot to inspect its
+time, price and OHLC values. The crosshair stays in place when you lift your
+finger. Tap the active crosshair button or press **Esc** to return to normal
+panning and drawing selection.
+
 ## Comparing Symbols
 
 Select a chart, open **Compare**, then choose **Add comparison**. Search for a
