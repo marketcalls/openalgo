@@ -472,7 +472,8 @@ class Run(NamedTuple):
 
     #: More at the exchange than was open.
     over: int
-    #: The longest an open part stayed beyond the stop with nothing on its way for it.
+    #: The longest an open part stayed beyond the stop with nothing on its way for
+    #: it, in seconds. Once the trader has removed the stop that is their choice.
     bare: float
     #: How many orders got no clear answer. A Close may repeat those.
     unclear: int
@@ -502,10 +503,10 @@ def one_run(desk, seed: int, horizon: int = 90) -> Run:
     scalping_db.track_symbol(**LEG, mode="live")
     presses = Presses(desk)
     row = exchange.opened
-    is_pressing = False
+    is_pressing = is_removed = False
 
     def press() -> None:
-        nonlocal is_pressing, row
+        nonlocal is_pressing, is_removed, row
         is_late = exchange.shown() != exchange.left()
         if is_pressing or (is_late and not desk.monitor._states):
             return
@@ -517,7 +518,9 @@ def one_run(desk, seed: int, horizon: int = 90) -> Run:
             exchange.position_answer = lambda: (False, {"status": "error", "message": "no"}, 500)
             desk.clock.at(chance.random() * 20, lambda: setattr(exchange, "position_answer", None))
         close_row = (lambda: presses.close_row(row)) if row else presses.close_all
-        chance.choice([close_row, presses.close_all, presses.remove])()
+        choice = chance.choice([close_row, presses.close_all, presses.remove])
+        is_removed = is_removed or choice == presses.remove
+        choice()
         is_pressing = False
         row = exchange.shown()
 
@@ -531,7 +534,7 @@ def one_run(desk, seed: int, horizon: int = 90) -> Run:
         if not desk.monitor._exit_inflight:
             row = exchange.shown()
         waits = exchange.may_close() < exchange.opened and not exchange.is_busy
-        bare = bare + 0.1 if waits and desk.monitor._states else 0.0
+        bare = bare + 0.1 if waits and not is_removed else 0.0
         longest = max(longest, bare)
 
     for tenth in range(horizon * 10):
