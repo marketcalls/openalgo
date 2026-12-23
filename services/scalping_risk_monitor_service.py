@@ -131,7 +131,7 @@ def _read_answer(answer: dict, asked: set[str]) -> tuple[set[str], set[str]]:
     return {k for k in asked if named.get(k)}, {k for k in asked if named.get(k) is False}
 
 
-class _Left(enum.Enum):
+class _LookAgain(enum.Enum):
     """Why a sync has to be followed by another one."""
 
     READ = enum.auto()  # the mode or the stops could not be read
@@ -317,22 +317,22 @@ class ScalpingRiskMonitor:
 
     def _sync_worker(self) -> None:
         """Sync when asked, and again until every active stop is watched."""
-        left: _Left | None = None
-        told: _Left | None = None
+        left: _LookAgain | None = None
+        told: _LookAgain | None = None
         named: set[str] = set()
         looks = 0
         while True:
             with self._sync_lock:
                 asked, self._sync_pending = self._sync_pending, False
                 if self._prices_lost and left is None:
-                    left = _Left.PRICES
+                    left = _LookAgain.PRICES
                 self._wake.clear()
                 if self._is_stopping() or not (asked or left):
                     self._sync_thread = None
                     return
             if asked:
                 self._waits.start_again()
-            elif self._wake.wait(EXIT_LOOK_SEC if left is _Left.EXIT else self._waits.next()):
+            elif self._wake.wait(EXIT_LOOK_SEC if left is _LookAgain.EXIT else self._waits.next()):
                 continue
             if self._is_stopping():
                 continue
@@ -345,13 +345,13 @@ class ScalpingRiskMonitor:
             try:
                 left = self.sync()
             except Exception as e:
-                left, error = _Left.READ, e
+                left, error = _LookAgain.READ, e
                 with self._sync_lock:
                     self._trader_waits = self._trader_waits or self._is_asked_for
-            if left is _Left.EXIT:
+            if left is _LookAgain.EXIT:
                 continue
             with self._lock:
-                missing = self._without_prices() if left is _Left.PRICES else set()
+                missing = self._without_prices() if left is _LookAgain.PRICES else set()
             if left is not told or not missing <= named:
                 self._log_watching(left, missing, error)
             told, named = left, named | missing if left else set()
@@ -362,12 +362,12 @@ class ScalpingRiskMonitor:
         return self._stopped or stream_registry.should_stop()
 
     def _log_watching(
-        self, left: _Left | None, missing: set[str], error: Exception | None
+        self, left: _LookAgain | None, missing: set[str], error: Exception | None
     ) -> None:
         """Log that the stops are watched, or why not."""
         if left is None:
             logger.info("No scalping stop is without live prices any more")
-        elif left is _Left.READ:
+        elif left is _LookAgain.READ:
             logger.error(
                 "The scalping stops could not be read. Those watched so far stay on; trying again.",
                 exc_info=error,
@@ -408,7 +408,7 @@ class ScalpingRiskMonitor:
             return len(self._states)
 
     # ------------------------------------------------------------------ sync (event)
-    def sync(self) -> _Left | None:
+    def sync(self) -> _LookAgain | None:
         """Reconcile watched symbols with the active SL states of the current mode.
 
         Called at startup, by the SL save/delete endpoints and on every switch of
@@ -466,17 +466,17 @@ class ScalpingRiskMonitor:
         wanted = _symkeys(self._states.values())
         return wanted - self._subscribed if _is_signed_in(self._ws) else wanted
 
-    def _what_is_left(self, token: int) -> _Left | None:
+    def _what_is_left(self, token: int) -> _LookAgain | None:
         with self._lock:
             if self._without_prices():
-                return _Left.PRICES
+                return _LookAgain.PRICES
             # An exit clears its leg whatever the mode, so one that the other
             # mode began can take this mode's stop on the same leg with it.
             was_cleared = any(g > self._syncs_in_flight[token] for g in self._cleared.values())
             if was_cleared or any(
                 key in self._exit_inflight and key in self._states for key, _mode in self._resting
             ):
-                return _Left.EXIT
+                return _LookAgain.EXIT
         return None
 
     def _sync_from(self, get_active_sl_states, token: int) -> None:
