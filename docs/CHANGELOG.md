@@ -18,8 +18,21 @@ For the stops you set on `/scalping`, with every broker.
   An order that may have reached the broker is now never sent again.
 - **"Needs you".** When OpenAlgo cannot tell what became of an order, the stop
   stays on the row, stops firing by itself, and tells you how much went out and
-  what to check. Look at the order book and close what is left. Saving the stop
-  again makes it fire again, for the whole open position.
+  what to check. Look at the order book, then press **Close** or **Arm again**.
+  If the price is beyond the stop, Arm again closes the position at once.
+- **You hear of it wherever you are.** That message is sent at once, stays on
+  every page of OpenAlgo until you close it, and goes to Telegram, WhatsApp,
+  Slack and Discord where you have alerts for orders switched on. It is sent
+  twice more, after 5 and 15 minutes, while the position is still open, and again
+  when OpenAlgo restarts. An order without a clear answer is no longer called
+  rejected in an alert.
+- **Moving the stop while it is selling does not sell twice.** A stop you save
+  while its exit is on its way goes with that exit. It takes over for whatever the
+  broker refused.
+- **After an exit has ended, a stop of the same contract and product waits
+  3 seconds before it can fire**, whatever the result, so that the broker's
+  position book can catch up. If you enter again within those 3 seconds and the
+  new stop is hit, its exit goes out when they are over.
 - **"Trying again".** An order the broker refused is tried again while the price
   is beyond the stop, after 3 seconds and then less often, up to once a minute.
   You are told after about a minute and a half, and again when it goes through.

@@ -12,10 +12,12 @@ from scalping_desk import LEG, SYMBOL
 
 from database import scalping_db
 from events import SplitCompletedEvent
+from events.alert_events import AlertRaisedEvent
 from events.scalping_events import StopExitEvent
 from services import split_order_service
 from services.alerts import router, settings
 from services.alerts.categories import CATEGORY_IDS, OPENALGO_UPDATES
+from services.alerts.channels.telegram import TelegramChannel
 from services.alerts.formatting import build_message
 from services.telegram_alert_service import TelegramAlertService
 
@@ -174,8 +176,10 @@ def test_the_message_stays_until_it_is_closed_and_the_next_takes_its_place(desk)
 EVENT = StopExitEvent(username="trader", **LEG, text="The stop has not closed it. Check it.")
 
 
-class Channel:
-    name = "telegram"
+def alert_for(event: StopExitEvent) -> AlertRaisedEvent:
+    alert = router.alert_for(event)
+    assert alert is not None
+    return alert
 
 
 @pytest.mark.parametrize(
@@ -191,27 +195,23 @@ def test_every_channel_that_hears_of_orders_hears_of_it(
 ) -> None:
     chosen = settings.ChannelSettings(enabled=enabled, categories=frozenset(groups))
     monkeypatch.setattr(router, "settings_for", lambda _channel: chosen)
-    alert = router.alert_for(EVENT)
+    alert = alert_for(EVENT)
     assert alert.username == "trader"
-    assert bool(router.recipients(alert, [Channel()])) is is_sent
+    assert bool(router.recipients(alert, [TelegramChannel()])) is is_sent
 
 
 def test_what_telegram_is_sent(monkeypatch) -> None:
     import services.telegram_alert_service as telegram
 
     sent = []
-    service = TelegramAlertService()
-    monkeypatch.setattr(service, "is_bot_active", lambda: True)
+    monkeypatch.setattr(telegram.telegram_alert_service, "is_bot_active", lambda: True)
     monkeypatch.setattr(
         telegram,
         "get_telegram_user_by_username",
         lambda name: {"telegram_id": 7, "notifications_enabled": name == "trader"},
     )
     monkeypatch.setattr(telegram.alert_executor, "submit", lambda *args: sent.append(args[1:]))
-    alert = router.alert_for(EVENT)
-    service.send_order_alert(
-        alert.api_type, alert.request_data, alert.response_data, "", username=alert.username
-    )
+    TelegramChannel().deliver(alert_for(EVENT))
     ((telegram_id, message),) = sent
     assert telegram_id == 7
     assert message.startswith("*Stop Needs You*")
@@ -224,7 +224,7 @@ def test_what_telegram_is_sent(monkeypatch) -> None:
 @pytest.mark.parametrize("mode", ["live", "analyze"])
 def test_what_every_channel_says(needs_trader, title, mode) -> None:
     event = StopExitEvent(**LEG, text="What happened.", needs_trader=needs_trader, mode=mode)
-    alert = router.alert_for(event)
+    alert = alert_for(event)
     message = build_message(alert.api_type, alert.request_data, alert.response_data)
     assert message.title == title
     assert f"Symbol: {SYMBOL}" in message.lines
@@ -246,7 +246,7 @@ def test_what_every_channel_says(needs_trader, title, mode) -> None:
 def test_the_alert_about_a_split_exit_calls_no_unclear_order_rejected(
     desk, monkeypatch, script, said, never
 ) -> None:
-    published = []
+    published: list[object] = []
     monkeypatch.setattr(split_order_service.bus, "publish", published.append)
     desk.open(3600, script)
     desk.breach(1)

@@ -100,7 +100,7 @@ class StopExit:
         problem: Why the last try could not send anything, or empty.
         failures: Tries in a row that closed nothing.
         failing_since: ``time.monotonic()`` of the first of them.
-        told: The :attr:`state` the trader was last told about.
+        told: The :attr:`news` the trader was last told.
         close_message: What the trader's own Close ended with, when it did not
             finish. The stop then sends nothing more.
     """

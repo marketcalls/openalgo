@@ -178,7 +178,7 @@ def send_order(broker_module: Any, order_data: dict[str, Any], auth_token: str) 
 
 def last_order_is_unclear() -> bool:
     """Whether the last order this thread sent under a watch may be at the broker or not."""
-    sent = getattr(_watch, "sent", None)
+    sent: list[OrderOutcome] = getattr(_watch, "sent", None) or []
     return bool(sent) and sent[-1].outcome is Outcome.UNKNOWN
 
 

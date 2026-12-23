@@ -341,7 +341,10 @@ jobs:
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
             test/test_order_outcome.py \
+            test/test_broker_http2_answers.py \
             test/test_scalping_stop_exit.py \
+            test/test_scalping_stop_changes.py \
+            test/test_scalping_stop_alerts.py \
             -v --timeout=60
       - name: Run the Nubra broker tests in their own process
         if: matrix.part == '1/2'

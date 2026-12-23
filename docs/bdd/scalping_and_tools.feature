@@ -22,27 +22,36 @@ Feature: Scalping terminal and current analytics tools
     Then the exit action is derived from the current position side
     And the requested exit cannot increase exposure
 
-  # Source: database/scalping_db.py:43, database/scalping_db.py:266, blueprints/scalping.py:975
+  # Source: database/scalping_db.py:45, database/scalping_db.py:280, blueprints/scalping.py:975
   Scenario: Stop and trailing-stop state persists by mode and leg
     Given a live or analyzer position has a stop configuration
     When the stop state is saved
     Then it is keyed by symbol, exchange, product, and mode
     And malformed or non-reducible stop state is rejected
 
-  # Source: services/scalping_risk_monitor_service.py:113, services/scalping_risk_monitor_service.py:188
+  # Source: services/scalping_risk_monitor_service.py:120, services/scalping_risk_monitor_service.py:211
   Scenario: Server risk monitor remains active after the browser leaves
     Given an active stop or target is stored
     When market-data ticks arrive after the scalping page closes
     Then the singleton monitor evaluates stop target and trailing behavior
     And a breach submits a freeze-safe risk-reducing exit
 
-  # Source: services/scalping_exit.py:281, services/scalping_exit.py:85, utils/order_outcome.py:168
+  # Source: services/scalping_exit.py:287, services/scalping_exit.py:91, utils/order_outcome.py:185
   Scenario: No order of a stop exit is sent twice
     Given a stop has fired and its exit goes out as several orders
     When the broker refuses some orders and gives no clear answer to others
     Then only a refused order is tried again, never for more than is open
     And an order without a clear answer keeps the stop on the row, marked "Needs you"
     And a stop the trader saves after that fires for the whole open position
+    And a stop saved while the exit is still on its way arms nothing again
+
+  # Source: services/scalping_risk_monitor_service.py:211, events/scalping_events.py:12, blueprints/scalping.py:1055
+  Scenario: A stop that needs the trader is heard and can be armed again
+    Given an order of a stop's exit got no clear answer from the broker
+    When the answer fails to come
+    Then a notice stays on every page until the trader closes it
+    And every alert channel that hears of orders is told, again after 5 and 15 minutes while the position is open
+    And Arm again lets the same stop fire once more
 
   # Source: frontend/src/pages/Scalping.tsx:49, frontend/src/pages/Scalping.tsx:121
   Scenario: Scalping charts are opt-in and browser-persisted

@@ -26,6 +26,18 @@ script retrying a bad order would otherwise fill every chat with rejections.
 A basket, split or options alert does list any of its orders that were
 rejected, since that is part of what the batch did.
 
+The one exception is a stop set on `/scalping` that fired and did not close its
+position. Nobody chose that order at that moment, so OpenAlgo says so on every
+channel that is switched on and hears of anything but OpenAlgo updates: at once
+when the broker gave no clear answer, again after 5 and 15 minutes while the
+position still shows as open, and after a restart; and after about a minute and a
+half when the broker keeps refusing the order. A second message follows when the
+position is closed after all. It is not an event group, so there is nothing to
+tick.
+
+In a basket, split or options alert, an order without a clear answer from the
+broker is listed as that, not as rejected: it may have been placed.
+
 A GTT alert names the symbol, the trigger prices and the trigger id, and when
 a GTT fires, the order it placed. (Telegram's GTT alerts still show only the
 title and the time; WhatsApp, Slack and Discord show the details.)

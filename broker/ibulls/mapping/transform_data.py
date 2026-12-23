@@ -98,7 +98,9 @@ def _stored_feed_token():
 def _ltp(symbol: str, exchange: str, auth_token) -> float:
     try:
         with price_read():
-            return float(BrokerData(auth_token, _stored_feed_token()).get_ltp(symbol, exchange) or 0)
+            return float(
+                BrokerData(auth_token, _stored_feed_token()).get_ltp(symbol, exchange) or 0
+            )
     except Exception as e:
         logger.warning(f"MPP: no LTP for {exchange}:{symbol} ({e})")
         return 0.0

@@ -30,6 +30,8 @@ import restx_api  # noqa: F401  loads the services in the order the app does
 
 # isort: split
 
+from test_position_read_failure import SPECS, TOKEN
+
 import blueprints.scalping as scalping
 import extensions
 import services.scalping_risk_monitor_service as monitor_module
@@ -37,7 +39,6 @@ from database import scalping_db
 from events.scalping_events import StopExitEvent
 from services import place_order_service, positionbook_service, split_order_service
 from services.scalping_risk_monitor_service import ScalpingRiskMonitor
-from test.test_position_read_failure import SPECS, TOKEN
 from utils import httpx_client
 from utils.lazy import LazyInit
 

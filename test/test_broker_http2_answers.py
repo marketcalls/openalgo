@@ -118,7 +118,8 @@ def exit_over_http2(make_desk, monkeypatch):
             return 200, PLACED[broker](str(number)), how if number == 1 else "plain"
 
         client = httpx_client._create_http_client()
-        client._transport._pool._network_backend = Network(answer)
+        pool = client._transport._pool  # type: ignore[attr-defined]
+        pool._network_backend = Network(answer)
         monkeypatch.setattr(httpx_client, "_client", LazyInit(lambda: client, name="http2"))
         desk.breach(15)
         return desk, exchange
