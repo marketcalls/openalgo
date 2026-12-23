@@ -1680,6 +1680,7 @@ class TestPrompt:
         pinned = (
             prompts.DATA_NOT_INSTRUCTIONS,
             prompts.engine_runtime_section(read_tools=read_tools),
+            *((prompts.ENGINE_OPENUI_SECTION,) if read_tools else ()),
         )
         room = budget - sum(len(section.render()) + len(separator) for section in pinned)
 
