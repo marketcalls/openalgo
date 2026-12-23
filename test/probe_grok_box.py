@@ -35,16 +35,12 @@ HERE = Path(__file__).resolve().parent
 WRAPPER = HERE / "probe_box_variant.py"
 RESTRICTED = "S-1-15-2-2"
 
+TOKEN = {"lpac": True, "ui": True, "caps": ["registryRead"], "token": True}
 VARIANTS: list[tuple[str, dict[str, Any]]] = [
-    ("f5 d + registryRead", {"lpac": True, "desktop": True, "ui": True, "caps": ["registryRead"]}),
-    (
-        "g d + registryRead, restricted token (user and Administrators deny-only)",
-        {"lpac": True, "desktop": True, "ui": True, "caps": ["registryRead"], "token": True},
-    ),
-    (
-        "g2 g without own desktop",
-        {"lpac": True, "desktop": False, "ui": True, "caps": ["registryRead"], "token": True},
-    ),
+    ("gT g, child default list only", {**TOKEN, "desktop": True, "child_dacl": True, "no_helper_sd": True}),
+    ("gH g, helper descriptor only", {**TOKEN, "desktop": True}),
+    ("gB g, both", {**TOKEN, "desktop": True, "child_dacl": True}),
+    ("g2B g2 (no own desktop), both", {**TOKEN, "desktop": False, "child_dacl": True}),
 ]
 
 ROWS: list[dict[str, Any]] = []
@@ -60,7 +56,9 @@ REGISTRY_KEYS = [
     "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
     "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
     "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WinSock2\\Parameters",
+    "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
 ]
+WINLOGON = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 
 REGISTRY_PROBE = r"""
 import json, sys, winreg
@@ -78,8 +76,110 @@ for name in json.loads(sys.argv[1]):
         said[name] = f"OPEN: {subkeys} subkeys, {values} values"
     finally:
         winreg.CloseKey(key)
+try:
+    key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon")
+    try:
+        winreg.QueryValueEx(key, "DefaultPassword")
+        said["Winlogon DefaultPassword value"] = "READABLE"
+    except OSError as exc:
+        said["Winlogon DefaultPassword value"] = f"not readable winerror={exc.winerror}"
+    finally:
+        winreg.CloseKey(key)
+except OSError as exc:
+    said["Winlogon DefaultPassword value"] = f"key refused winerror={exc.winerror}"
 print(json.dumps(said))
 """
+
+PIPE_PROBE = r"""
+import ctypes, json, os, _winapi
+from ctypes import wintypes
+a = ctypes.WinDLL("advapi32", use_last_error=True); k = ctypes.WinDLL("kernel32", use_last_error=True)
+a.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+a.GetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+a.GetSecurityInfo.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+a.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.LPWSTR), ctypes.c_void_p)
+a.InitializeSecurityDescriptor.argtypes = (ctypes.c_void_p, wintypes.DWORD)
+a.SetSecurityDescriptorDacl.argtypes = (ctypes.c_void_p, wintypes.BOOL, ctypes.c_void_p, wintypes.BOOL)
+k.GetCurrentProcess.restype = wintypes.HANDLE
+out = {}
+def sddl_of(descriptor, what):
+    text = wintypes.LPWSTR()
+    a.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, what, ctypes.byref(text), None)
+    return text.value
+token = wintypes.HANDLE()
+a.OpenProcessToken(k.GetCurrentProcess(), 8, ctypes.byref(token))
+size = wintypes.DWORD()
+a.GetTokenInformation(token, 6, None, 0, ctypes.byref(size))
+buf = ctypes.create_string_buffer(max(size.value, 16))
+if a.GetTokenInformation(token, 6, buf, len(buf), ctypes.byref(size)):
+    sd = ctypes.create_string_buffer(64)
+    a.InitializeSecurityDescriptor(sd, 1)
+    a.SetSecurityDescriptorDacl(sd, True, ctypes.c_void_p(ctypes.c_void_p.from_buffer(buf, 0).value), False)
+    out["own default list"] = sddl_of(sd, 4)
+else:
+    out["own default list"] = f"error {ctypes.get_last_error()}"
+name = r"\\.\pipe\LOCAL\probe-" + os.urandom(6).hex()
+server = _winapi.CreateNamedPipe(name, _winapi.PIPE_ACCESS_INBOUND | _winapi.FILE_FLAG_FIRST_PIPE_INSTANCE, _winapi.PIPE_WAIT, 1, 0, 8192, _winapi.NMPWAIT_WAIT_FOREVER, _winapi.NULL)
+d = ctypes.c_void_p()
+code = a.GetSecurityInfo(wintypes.HANDLE(server), 6, 0x1 | 0x4 | 0x10, None, None, None, None, ctypes.byref(d))
+out["pipe list (no descriptor)"] = sddl_of(d, 0x1 | 0x4 | 0x10) if not code else f"error {code}"
+try:
+    client = _winapi.CreateFile(name, _winapi.GENERIC_WRITE, 0, _winapi.NULL, _winapi.OPEN_EXISTING, 0, _winapi.NULL)
+    out["open own pipe"] = "ok"
+    _winapi.CloseHandle(client)
+except OSError as exc:
+    out["open own pipe"] = f"refused winerror={exc.winerror}"
+_winapi.CloseHandle(server)
+print(json.dumps(out))
+"""
+
+UI_PROBE = r"""
+import ctypes, json, sys
+from ctypes import wintypes
+u = ctypes.WinDLL("user32", use_last_error=True); g = ctypes.WinDLL("gdi32", use_last_error=True)
+out = {}
+u.OpenClipboard.argtypes = (wintypes.HWND,)
+u.GetClipboardData.restype = ctypes.c_void_p
+if u.OpenClipboard(None):
+    data = u.GetClipboardData(13)
+    out["clipboard"] = "OPENED, text " + ("READABLE" if data else f"none winerror={ctypes.get_last_error()}")
+    u.CloseClipboard()
+else:
+    out["clipboard"] = f"refused winerror={ctypes.get_last_error()}"
+count = [0]
+PROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+def each(_h, _l):
+    count[0] += 1
+    return True
+ok = u.EnumWindows(PROC(each), 0)
+out["windows"] = f"{count[0]} listed, call ok={bool(ok)} winerror={ctypes.get_last_error()}"
+u.GetDC.restype = ctypes.c_void_p; u.GetDC.argtypes = (ctypes.c_void_p,)
+g.CreateCompatibleDC.restype = ctypes.c_void_p; g.CreateCompatibleDC.argtypes = (ctypes.c_void_p,)
+g.CreateCompatibleBitmap.restype = ctypes.c_void_p; g.CreateCompatibleBitmap.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_int)
+g.SelectObject.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+g.BitBlt.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, wintypes.DWORD)
+screen = u.GetDC(None)
+if not screen:
+    out["screen"] = f"GetDC refused winerror={ctypes.get_last_error()}"
+else:
+    memory = g.CreateCompatibleDC(screen)
+    bitmap = g.CreateCompatibleBitmap(screen, 16, 16)
+    g.SelectObject(memory, bitmap)
+    copied = g.BitBlt(memory, 0, 0, 16, 16, screen, 0, 0, 0x00CC0020)
+    out["screen"] = f"GetDC OPEN, BitBlt {'COPIED' if copied else 'refused'} winerror={ctypes.get_last_error()}"
+try:
+    with open(sys.argv[1], "w") as handle:
+        handle.write("x")
+    out["write into runtime"] = "WRITTEN"
+except OSError as exc:
+    out["write into runtime"] = f"refused {exc.errno}"
+print(json.dumps(out))
+"""
+
+NODE_CHILD = (
+    "const r = require('child_process').spawnSync(process.execPath, ['-e', 'console.log(2)'], {stdio: 'pipe'});"
+    "console.log(JSON.stringify({status: r.status, out: String(r.stdout || '').trim(), error: r.error && (r.error.code || String(r.error))}))"
+)
 
 SOCKET_PROBE = "import socket; s = socket.socket(); s.close(); print('socket ok')"
 
@@ -142,6 +242,7 @@ def _direct(name: str, variant: dict[str, Any], argv: list[str], root: Path, run
     folder.mkdir(exist_ok=True)
     container_name = win_box.container_name("probe", folder)
     saved = _variant_module(variant)
+    probe_box_variant.DIAG.clear()
     out_path = home / "tmp" / "out.txt"
     result: dict[str, Any] = {}
     desktop = None
@@ -181,7 +282,7 @@ def _direct(name: str, variant: dict[str, Any], argv: list[str], root: Path, run
             result["exit"] = f"{code} ({code:#010x})"
             result["seconds"] = round(time.monotonic() - began, 2)
         result.update(_accounting(job))
-        result["said"] = out_path.read_text(errors="replace")[-1500:]
+        result["said"] = out_path.read_text(errors="replace")[-3000:] + (" || " + " / ".join(probe_box_variant.DIAG) if probe_box_variant.DIAG else "")
     except OSError as exc:
         result["exit"] = f"{type(exc).__name__} winerror={getattr(exc, 'winerror', None)} {exc}"
     finally:
@@ -225,7 +326,7 @@ def _launch(variant: dict[str, Any], sdk: Path, runtime: Path, cwd: Path, lines:
         "exit": shown,
         "seconds": round(time.monotonic() - began, 2),
         "answers": json.dumps(answers)[:1200],
-        "said": err.decode(errors="replace")[-1500:],
+        "said": err.decode(errors="replace")[-4000:],
     }
 
 
@@ -299,6 +400,42 @@ def test_every_box_variant(grok: Grok) -> None:
     base_env[grok_build.BRIDGE_URL_ENV] = "http://127.0.0.1:9/mcp"
     base_env[grok_build.CHECKS_ENV] = json.dumps(grok_build.boundary_checks())
     ROWS.append({"variant": "-", "step": "real package", "exit": str(REAL_SDK), "said": str(real_runtime)})
+    planted = _plant_default_password()
+    ROWS.append({"variant": "-", "step": "DefaultPassword planted by the probe", "exit": planted})
+    try:
+        _every_variant(grok, fake_runtime, real_runtime, root, base_env)
+    finally:
+        if planted == "planted":
+            _remove_default_password()
+    _print_table()
+
+
+def _plant_default_password() -> str:
+    import winreg
+
+    key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, WINLOGON, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE)
+    try:
+        try:
+            winreg.QueryValueEx(key, "DefaultPassword")
+            return "already there, left alone"
+        except FileNotFoundError:
+            winreg.SetValueEx(key, "DefaultPassword", 0, winreg.REG_SZ, "probe-not-a-password")
+            return "planted"
+    finally:
+        winreg.CloseKey(key)
+
+
+def _remove_default_password() -> None:
+    import winreg
+
+    key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, WINLOGON, 0, winreg.KEY_SET_VALUE)
+    try:
+        winreg.DeleteValue(key, "DefaultPassword")
+    finally:
+        winreg.CloseKey(key)
+
+
+def _every_variant(grok: Grok, fake_runtime: Path, real_runtime: Path | None, root: Path, base_env: dict[str, str]) -> None:
     for index, (name, variant) in enumerate(VARIANTS):
         if variant.get("restricted"):
             for each in filter(None, (fake_runtime, real_runtime, grok.folder, REAL_SDK)):
@@ -316,16 +453,16 @@ def test_every_box_variant(grok: Grok) -> None:
         )
         if variant.get("loader"):
             steps.extend(_loader_steps(name, variant, root, fake_runtime))
-        if name[:2] in ("f5", "g ", "g2"):
+        py = str(fake_runtime / "python.exe")
+        steps += [
+            ("registry read", lambda: _direct(name + "rg", variant, [py, "-I", "-B", "-c", REGISTRY_PROBE, json.dumps(REGISTRY_KEYS)], root, fake_runtime)),
+            ("own pipe, no descriptor", lambda: _direct(name + "pp", variant, [py, "-I", "-B", "-c", PIPE_PROBE], root, fake_runtime)),
+            ("clipboard, windows, screen, write", lambda: _direct(name + "ui", variant, [py, "-I", "-B", "-c", UI_PROBE, str(fake_runtime / "probe-write.txt")], root, fake_runtime)),
+        ]
+        sdk_node = REAL_SDK / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node.exe" if REAL_SDK is not None else None
+        if sdk_node is not None and sdk_node.exists():
             steps.append(
-                ("registry read", lambda: _direct(name + "rg", variant, [str(fake_runtime / "python.exe"), "-I", "-B", "-c", REGISTRY_PROBE, json.dumps(REGISTRY_KEYS)], root, fake_runtime))
-            )
-        if real_runtime is not None:
-            steps.append(
-                ("socket() pinned runtime", lambda: _direct(name + "sr", variant, [str(real_runtime / "python.exe"), "-I", "-B", "-c", SOCKET_PROBE], root, real_runtime))
-            )
-            steps.append(
-                ("print(1) pinned runtime", lambda: _direct(name + "pr", variant, [str(real_runtime / "python.exe"), "-I", "-B", "-c", "print(1)"], root, real_runtime))
+                ("SDK node spawns a child, piped stdio", lambda: _direct(name + "nc", variant, [str(sdk_node), "-e", NODE_CHILD], root, sdk_node.parent))
             )
         cwd_fake = procs.conversation_dir(f"probe-fake-{index}")
         steps.append(
@@ -351,6 +488,9 @@ def test_every_box_variant(grok: Grok) -> None:
         if variant.get("restricted"):
             for each in filter(None, (fake_runtime, real_runtime, grok.folder, REAL_SDK)):
                 win_box.revoke(each, RESTRICTED)
+
+
+def _print_table() -> None:
     table = ["| variant | step | exit | seconds | job | stdout or answers | stderr |", "|---|---|---|---|---|---|---|"]
     for row in ROWS:
         job = {k: row[k] for k in ("processes", "terminated_by_job", "cpu_ms") if k in row}

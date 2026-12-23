@@ -242,20 +242,125 @@ def checks_from_env() -> object:
         return None
 
 
+def _own_pipe_security() -> Any:
+    """SECURITY_ATTRIBUTES that let in this process's logon session and app
+    container only: the box's token has the user's SID deny-only, so a pipe made
+    with the token's default access list cannot be opened by its own maker."""
+    if sys.platform != "win32":
+        raise OSError("named pipes are Windows only")
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    advapi32.OpenProcessToken.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    advapi32.GetTokenInformation.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    )
+    advapi32.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
+    advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_void_p,
+    )
+
+    def failed(name: str) -> OSError:
+        error = ctypes.get_last_error()
+        return OSError(errno.EACCES, f"{name} failed", None, error)
+
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        raise failed("OpenProcessToken")
+
+    def first_sid(information_class: int) -> str:
+        size = wintypes.DWORD()
+        advapi32.GetTokenInformation(token, information_class, None, 0, ctypes.byref(size))
+        buffer = ctypes.create_string_buffer(max(size.value, ctypes.sizeof(ctypes.c_void_p) * 2))
+        if not advapi32.GetTokenInformation(
+            token, information_class, buffer, len(buffer), ctypes.byref(size)
+        ):
+            raise failed("GetTokenInformation")
+        # TOKEN_GROUPS (TokenLogonSid) starts with a count then SID pointers;
+        # TOKEN_APPCONTAINER_INFORMATION is one SID pointer.
+        offset = ctypes.sizeof(ctypes.c_void_p) if information_class == 28 else 0
+        sid = ctypes.c_void_p.from_buffer(buffer, offset).value
+        if not sid:
+            raise OSError(errno.EACCES, "this process has no such SID")
+        text = wintypes.LPWSTR()
+        if not advapi32.ConvertSidToStringSidW(ctypes.c_void_p(sid), ctypes.byref(text)):
+            raise failed("ConvertSidToStringSidW")
+        try:
+            return str(text.value)
+        finally:
+            kernel32.LocalFree(ctypes.cast(text, ctypes.c_void_p))
+
+    try:
+        logon, container = first_sid(28), first_sid(31)
+    finally:
+        kernel32.CloseHandle(token)
+    descriptor = ctypes.c_void_p()
+    if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        f"D:P(A;;GA;;;{logon})(A;;GA;;;{container})", 1, ctypes.byref(descriptor), None
+    ):
+        raise failed("ConvertStringSecurityDescriptorToSecurityDescriptorW")
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = (
+            ("nLength", wintypes.DWORD),
+            ("lpSecurityDescriptor", ctypes.c_void_p),
+            ("bInheritHandle", wintypes.BOOL),
+        )
+
+    return SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor.value, False)
+
+
+def _probe_pipe_said(server: int, exc: BaseException) -> None:
+    """Probe branch only: the refusing pipe's access list, on stderr."""
+    import ctypes
+    from ctypes import wintypes
+
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    a.GetSecurityInfo.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    a.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.LPWSTR), ctypes.c_void_p)
+    k.LocalFree.argtypes = (ctypes.c_void_p,)
+    descriptor = ctypes.c_void_p()
+    code = a.GetSecurityInfo(wintypes.HANDLE(server), 6, 0x1 | 0x4 | 0x10, None, None, None, None, ctypes.byref(descriptor))
+    text = wintypes.LPWSTR()
+    if not code:
+        a.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 0x1 | 0x4 | 0x10, ctypes.byref(text), None)
+    sys.stderr.write(f"probe: pipe refused ({type(exc).__name__} winerror={getattr(exc, 'winerror', None)}); its list: {text.value if not code else code}\n")
+    sys.stderr.flush()
+
+
 def local_pipes() -> None:
     """Make asyncio's subprocess pipes under the container's own pipe namespace."""
     if sys.platform != "win32":
         raise OSError("named pipes are Windows only")
     import _winapi
     import asyncio.windows_utils as windows_utils
+    import ctypes
     import itertools
 
     counter = itertools.count()
+    security = None if os.environ.get("OA_PROBE_NO_PIPE_SD") else _own_pipe_security()
 
     # Adapted from CPython 3.14 Lib/asyncio/windows_utils.py (pipe), Copyright
     # Python Software Foundation, PSF License Version 2; changed: the pipe name
     # is under \\.\pipe\LOCAL\, the one namespace an app container may create in,
-    # and ends in os.urandom bytes where tempfile.mktemp made it.
+    # ends in os.urandom bytes where tempfile.mktemp made it, and the pipe lets in
+    # only this process's logon session and app container.
     def pipe(
         *, duplex: bool = False, overlapped: tuple[bool, bool] = (True, True), bufsize: int = 8192
     ) -> tuple[int, int]:
@@ -280,7 +385,7 @@ def local_pipes() -> None:
             obsize,
             ibsize,
             _winapi.NMPWAIT_WAIT_FOREVER,
-            _winapi.NULL,
+            ctypes.addressof(security) if security is not None else _winapi.NULL,
         )
         client = None
         try:
@@ -289,7 +394,8 @@ def local_pipes() -> None:
             )
             connected = _winapi.ConnectNamedPipe(server, overlapped=True)
             connected.GetOverlappedResult(True)
-        except BaseException:
+        except BaseException as exc:
+            _probe_pipe_said(server, exc)
             _winapi.CloseHandle(server)
             if client is not None:
                 _winapi.CloseHandle(client)

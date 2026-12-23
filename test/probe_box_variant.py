@@ -135,15 +135,25 @@ def apply(win_box: object, variant: dict, this_account=None) -> None:
             ctypes.POINTER(win_box._StartupInfoEx), ctypes.POINTER(win_box._ProcessInformation),
         )
         real = win_box._kernel32
+        child_dacl = bool(variant.get("child_dacl"))
 
         class AsUser:
             def __getattr__(self, name):
                 return getattr(real, name)
 
             def CreateProcessW(self, *args):
-                return advapi32.CreateProcessAsUserW(token, *args)
+                ok = advapi32.CreateProcessAsUserW(token, *args)
+                if ok:
+                    error = ctypes.get_last_error()
+                    try:
+                        _after_start(args[-1]._obj.hProcess, logon, child_dacl)
+                    except Exception as exc:  # noqa: BLE001
+                        _say(f"diag failed: {type(exc).__name__}: {exc}")
+                    ctypes.set_last_error(error)
+                return ok
 
         win_box._kernel32 = AsUser()
+        win_box._STATION_RIGHTS = 0x0002 | 0x0020 | 0x0100
         allow = win_box.allow
 
         def allow_both(path, sid, rights):
@@ -151,10 +161,159 @@ def apply(win_box: object, variant: dict, this_account=None) -> None:
             allow(path, logon, rights)
 
         win_box.allow = allow_both
+        station_to = win_box._open_station_to
+
+        def station_both(station, capability):
+            station_to(station, capability)
+            station_to(station, logon)
+
+        win_box._open_station_to = station_both
         desktop = win_box.own_desktop
-        win_box.own_desktop = lambda _user, container, capability: desktop(logon, container, capability)
+
+        def own(_user, container, capability):
+            made = desktop(logon, container, capability)
+            LAST_DESKTOP[:] = [made]
+            return made
+
+        win_box.own_desktop = own
         pipe = win_box.pipe_instance
         win_box.pipe_instance = lambda name, *, user, container, first: pipe(name, user=logon, container=container, first=first)
+        if variant.get("no_helper_sd"):
+            os.environ["OA_PROBE_NO_PIPE_SD"] = "1"
+        else:
+            os.environ.pop("OA_PROBE_NO_PIPE_SD", None)
+
+
+DIAG: list[str] = []
+LAST_DESKTOP: list = []
+
+
+def _say(line: str) -> None:
+    DIAG.append(line)
+    sys.stderr.write("probe: " + line + "\n")
+    sys.stderr.flush()
+
+
+def _api():
+    import ctypes
+    from ctypes import wintypes
+
+    a = ctypes.WinDLL("advapi32", use_last_error=True)
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    u = ctypes.WinDLL("user32", use_last_error=True)
+    a.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    a.GetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    a.SetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    a.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
+    a.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p)
+    a.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = (ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(wintypes.LPWSTR), ctypes.c_void_p)
+    a.GetSecurityDescriptorDacl.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL))
+    a.InitializeSecurityDescriptor.argtypes = (ctypes.c_void_p, wintypes.DWORD)
+    a.SetSecurityDescriptorDacl.argtypes = (ctypes.c_void_p, wintypes.BOOL, ctypes.c_void_p, wintypes.BOOL)
+    a.DuplicateTokenEx.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.POINTER(wintypes.HANDLE))
+    a.GetSecurityInfo.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    a.AccessCheck.argtypes = (ctypes.c_void_p, wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.BOOL))
+    k.LocalFree.argtypes = (ctypes.c_void_p,)
+    k.CloseHandle.argtypes = (wintypes.HANDLE,)
+    k.GetCurrentThreadId.restype = wintypes.DWORD
+    u.GetProcessWindowStation.restype = wintypes.HANDLE
+    u.GetThreadDesktop.restype = wintypes.HANDLE
+    u.GetThreadDesktop.argtypes = (wintypes.DWORD,)
+    return ctypes, wintypes, a, k, u
+
+
+def _sid_text(ctypes, wintypes, a, k, pointer) -> str:
+    text = wintypes.LPWSTR()
+    if not a.ConvertSidToStringSidW(ctypes.c_void_p(pointer), ctypes.byref(text)):
+        return f"?{ctypes.get_last_error()}"
+    value = text.value
+    k.LocalFree(ctypes.cast(text, ctypes.c_void_p))
+    return str(value)
+
+
+def _token_info(ctypes, wintypes, a, token, kind):
+    size = wintypes.DWORD()
+    a.GetTokenInformation(token, kind, None, 0, ctypes.byref(size))
+    buffer = ctypes.create_string_buffer(max(size.value, 16))
+    if not a.GetTokenInformation(token, kind, buffer, len(buffer), ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return buffer
+
+
+def _dacl_sddl(ctypes, wintypes, a, k, acl_pointer) -> str:
+    descriptor = ctypes.create_string_buffer(64)
+    a.InitializeSecurityDescriptor(descriptor, 1)
+    a.SetSecurityDescriptorDacl(descriptor, True, ctypes.c_void_p(acl_pointer), False)
+    text = wintypes.LPWSTR()
+    if not a.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 4, ctypes.byref(text), None):
+        return f"?{ctypes.get_last_error()}"
+    value = text.value
+    k.LocalFree(ctypes.cast(text, ctypes.c_void_p))
+    return str(value)
+
+
+def _access(ctypes, wintypes, a, k, handle, impersonation) -> str:
+    """What the box's token may do to a window station or desktop: MAXIMUM_ALLOWED through AccessCheck."""
+    descriptor = ctypes.c_void_p()
+    code = a.GetSecurityInfo(handle, 7, 0x4 | 0x1 | 0x2 | 0x10, None, None, None, None, ctypes.byref(descriptor))
+    if code:
+        return f"GetSecurityInfo error {code}"
+    mapping = (wintypes.DWORD * 4)(0, 0, 0, 0)
+    privileges = ctypes.create_string_buffer(256)
+    length = wintypes.DWORD(256)
+    granted, status = wintypes.DWORD(), wintypes.BOOL()
+    ok = a.AccessCheck(descriptor, impersonation, 0x02000000, mapping, privileges, ctypes.byref(length), ctypes.byref(granted), ctypes.byref(status))
+    error = ctypes.get_last_error()
+    text = wintypes.LPWSTR()
+    a.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, 0x4 | 0x10, ctypes.byref(text), None)
+    sddl = text.value
+    k.LocalFree(ctypes.cast(text, ctypes.c_void_p))
+    k.LocalFree(descriptor)
+    if not ok:
+        return f"AccessCheck error {error}; sddl {sddl}"
+    return f"granted {granted.value:#x} status {bool(status.value)} error {0 if status.value else error}; sddl {sddl}"
+
+
+def _after_start(process, logon: str, child_dacl: bool) -> None:
+    ctypes, wintypes, a, k, u = _api()
+    token = wintypes.HANDLE()
+    if not a.OpenProcessToken(wintypes.HANDLE(process), 0x0008 | 0x0080 | 0x0002 | 0x0004, ctypes.byref(token)):
+        _say(f"OpenProcessToken(child) error {ctypes.get_last_error()}")
+        return
+    try:
+        info = _token_info(ctypes, wintypes, a, token, 31)
+        container = _sid_text(ctypes, wintypes, a, k, ctypes.c_void_p.from_buffer(info, 0).value)
+        if child_dacl:
+            descriptor = ctypes.c_void_p()
+            a.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                f"D:(A;;GA;;;{logon})(A;;GA;;;{container})(A;;GA;;;SY)", 1, ctypes.byref(descriptor), None
+            )
+            present, defaulted, acl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+            a.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(acl), ctypes.byref(defaulted))
+            holder = ctypes.c_void_p(acl.value)
+            if not a.SetTokenInformation(token, 6, ctypes.byref(holder), ctypes.sizeof(holder)):
+                _say(f"SetTokenInformation(child default list) error {ctypes.get_last_error()}")
+            else:
+                _say("child default list set")
+        info = _token_info(ctypes, wintypes, a, token, 6)
+        _say("child default list: " + _dacl_sddl(ctypes, wintypes, a, k, ctypes.c_void_p.from_buffer(info, 0).value))
+        impersonation = wintypes.HANDLE()
+        if not a.DuplicateTokenEx(token, 0x0008 | 0x0002, None, 2, 2, ctypes.byref(impersonation)):
+            _say(f"DuplicateTokenEx error {ctypes.get_last_error()}")
+            return
+        try:
+            if LAST_DESKTOP and LAST_DESKTOP[0] is not None:
+                station, desk = LAST_DESKTOP[0].station, LAST_DESKTOP[0].desktop
+                where = "own"
+            else:
+                station, desk = u.GetProcessWindowStation(), u.GetThreadDesktop(k.GetCurrentThreadId())
+                where = "launcher's"
+            _say(f"{where} station: " + _access(ctypes, wintypes, a, k, wintypes.HANDLE(station), impersonation))
+            _say(f"{where} desktop: " + _access(ctypes, wintypes, a, k, wintypes.HANDLE(desk), impersonation))
+        finally:
+            k.CloseHandle(impersonation)
+    finally:
+        k.CloseHandle(token)
 
 
 def main() -> int:
