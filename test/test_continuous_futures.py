@@ -177,10 +177,10 @@ def test_broker_master_query_uses_listed_tokens(monkeypatch):
             row = listing(expiry, token=token)
             session.add(symbol.SymToken(**vars(row), brsymbol="broker-" + token))
         session.flush()
-        contract, through = futures.resolve_continuous("nifty2!")
-        assert (contract.token, contract.brsymbol, through) == (
-            "second",
-            "broker-second",
-            "2026-12-29",
-        )
+        resolved = futures.resolve_continuous("nifty2!")
+        assert resolved is not None
+        contract, through = resolved
+        assert contract.token == "second"
+        assert contract.brsymbol == "broker-second"
+        assert through == "2026-12-29"
         assert futures.resolve_continuous("BANKNIFTY1!") is None
