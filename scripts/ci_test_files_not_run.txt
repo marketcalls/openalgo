@@ -138,9 +138,7 @@ test/test_flattrade_preopen_history.py               # unreviewed
 test/test_flattrade_protocol.py                      # manual
 test/test_flow_builder_skill.py                      # unreviewed
 test/test_flow_custom_legs.py                        # unreviewed
-test/test_flow_final_fix.py                          # unreviewed
 test/test_flow_market_hours.py                       # unreviewed
-test/test_flow_qa_regressions.py                     # unreviewed
 test/test_flow_webhook_payload.py                    # unreviewed
 test/test_flow_webhook_rate_limit.py                 # unreviewed
 test/test_flow_workflow_validator.py                 # unreviewed
@@ -315,7 +313,6 @@ test/test_sip_schedule.py                            # unreviewed
 test/test_sip_service_validation.py                  # unreviewed
 test/test_sip_xirr.py                                # unreviewed
 test/test_slm_trigger_pricing_2390.py                # unreviewed
-test/test_smartorder_logic.py                        # unreviewed
 test/test_smtp_certificate_verification.py           # unreviewed
 test/test_smtp_error_messages.py                     # unreviewed
 test/test_socketio_connect_auth.py                   # unreviewed
