@@ -41,7 +41,18 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # sqlite3 default of 5s (GitHub issue #1726).
 import _pragmas  # noqa: F401,E402
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+from sqlalchemy import (
+    DDL,
+    TableClause,
+    column,
+    create_engine,
+    exists,
+    insert,
+    select,
+    table,
+    text,
+    update,
+)
 
 from utils.logging import get_logger
 
@@ -54,6 +65,11 @@ MIGRATION_VERSION = "005"
 # Load environment
 parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(parent_dir, ".env"))
+
+SET_ASIDE_REASON = (
+    "Cancelled by the upgrade: an earlier upgrade was interrupted and had set this order aside. "
+    "Place it again if you still want it"
+)
 
 NEW_ORDER_STATUS_VALUES = "'open', 'trigger pending', 'complete', 'cancelled', 'rejected'"
 
@@ -93,9 +109,7 @@ def get_sandbox_db_engine():
 def _constraint_allows_trigger_pending(conn) -> bool:
     """Inspect the live CHECK constraint text on sandbox_orders for 'trigger pending'."""
     result = conn.execute(
-        text(
-            "SELECT sql FROM sqlite_master WHERE type='table' AND name='sandbox_orders'"
-        )
+        text("SELECT sql FROM sqlite_master WHERE type='table' AND name='sandbox_orders'")
     )
     row = result.fetchone()
     if not row or not row[0]:
@@ -136,7 +150,8 @@ def _create_indexes(conn, statements: list[str]) -> None:
 
 def _columns(conn, table: str) -> dict[str, str]:
     """Each column of a table with its declared type."""
-    return {row[1]: row[2] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
+    query = text("SELECT name, type FROM pragma_table_info(:table)")
+    return dict(conn.execute(query, {"table": table}).tuples().all())
 
 
 def finish_interrupted_move(conn) -> None:
@@ -145,19 +160,27 @@ def finish_interrupted_move(conn) -> None:
     Earlier versions of this script committed each step on its own, so one that
     was killed could leave the orders set aside under that name, with no
     sandbox_orders or with one the app has made since and may have used.
+
+    Nothing watched those orders in the meantime, so none comes back working,
+    and none comes back that a reset of the sandbox has deleted.
     """
     if not _exists(conn, "sandbox_orders_old"):
         return
+    set_aside = _columns(conn, "sandbox_orders_old")
+    aside = table("sandbox_orders_old", *map(column, set_aside))
+    _cancel_what_was_working(conn, aside)
     if not _exists(conn, "sandbox_orders"):
         conn.execute(text("ALTER TABLE sandbox_orders_old RENAME TO sandbox_orders"))
         logger.info("Restored sandbox_orders, which an interrupted run had renamed")
         return
 
-    set_aside = _columns(conn, "sandbox_orders_old")
+    quoted = conn.dialect.identifier_preparer.quote_identifier
     current = _columns(conn, "sandbox_orders")
     for name, kind in set_aside.items():
         if name not in current:
-            conn.exec_driver_sql(f'ALTER TABLE sandbox_orders ADD COLUMN "{name}" {kind}')
+            context = {"name": quoted(name), "kind": kind}
+            add = DDL("ALTER TABLE sandbox_orders ADD COLUMN %(name)s %(kind)s", context=context)
+            conn.execute(add)
 
     # The orders placed since then were numbered from 1 again. Nothing refers to
     # an order by this number, so they move behind the older ones.
@@ -168,16 +191,40 @@ def finish_interrupted_move(conn) -> None:
         )
     ).scalar()
     conn.execute(text("UPDATE sandbox_orders SET id = id + :highest"), {"highest": highest})
-    names = ", ".join(f'"{name}"' for name in set_aside)
+
     # An order id carries its day and millisecond, so one found in both is one order.
-    moved = conn.exec_driver_sql(
-        f"INSERT INTO sandbox_orders ({names}) SELECT {names} FROM sandbox_orders_old "
-        "WHERE orderid NOT IN (SELECT orderid FROM sandbox_orders)"
-    ).rowcount
+    orders = table("sandbox_orders", *map(column, set_aside))
+    missing = select(aside).where(aside.c.orderid.not_in(select(orders.c.orderid)))
+    if _exists(conn, "sandbox_funds"):
+        missing = missing.where(~_deleted_by_a_reset(aside))
+    moved = conn.execute(insert(orders).from_select(list(set_aside), missing)).rowcount
     indexes = _index_statements(conn, "sandbox_orders_old")
     conn.execute(text("DROP TABLE sandbox_orders_old"))
     _create_indexes(conn, indexes)
     logger.info(f"Brought back {moved} orders an interrupted run had set aside")
+
+
+def _deleted_by_a_reset(aside: TableClause):
+    """Whether an order is from before its owner's last reset; both are timed in IST."""
+    funds = table("sandbox_funds", *map(column, ("user_id", "reset_count", "last_reset_date")))
+    return (
+        exists()
+        .where(
+            funds.c.user_id == aside.c.user_id,
+            funds.c.reset_count > 0,
+            aside.c.order_timestamp < funds.c.last_reset_date,
+        )
+        .correlate(aside)
+    )
+
+
+def _cancel_what_was_working(conn, aside: TableClause) -> None:
+    """Cancel the orders set aside while they were working, and free their margin."""
+    values = {"order_status": "cancelled", "rejection_reason": SET_ASIDE_REASON}
+    if "margin_blocked" in aside.c:
+        values["margin_blocked"] = 0
+    working = aside.c.order_status.in_(("open", "trigger pending"))
+    conn.execute(update(aside).where(working).values(values))
 
 
 def _work_left(conn) -> bool:

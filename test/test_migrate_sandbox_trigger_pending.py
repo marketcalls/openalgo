@@ -29,17 +29,22 @@ CREATE TABLE sandbox_orders (
     exchange VARCHAR(20) NOT NULL,
     order_status VARCHAR(20) NOT NULL DEFAULT 'open'
         CHECK(order_status IN ('open', 'complete', 'cancelled', 'rejected')),
-    price DECIMAL(10, 2)
+    price DECIMAL(10, 2),
+    margin_blocked DECIMAL(10, 2),
+    rejection_reason TEXT,
+    order_timestamp DATETIME NOT NULL
 );
 ALTER TABLE sandbox_orders ADD COLUMN "desk note" TEXT;
 CREATE INDEX idx_orderid ON sandbox_orders(orderid);
 CREATE INDEX desk_notes ON sandbox_orders("desk note");
-INSERT INTO sandbox_orders (orderid, user_id, symbol, exchange, order_status, price, "desk note")
-VALUES ('A', 'one', 'SBIN', 'NSE', 'open', 812.35, 'first'), ('B', 'two', 'TCS', 'NSE', 'complete', NULL, NULL);
+INSERT INTO sandbox_orders
+    (orderid, user_id, symbol, exchange, order_status, price, margin_blocked, "desk note", order_timestamp)
+VALUES ('A', 'one', 'SBIN', 'NSE', 'open', 812.35, 900, 'first', '2026-07-01 10:00:00.000000'),
+       ('B', 'two', 'TCS', 'NSE', 'complete', NULL, 0, NULL, '2026-07-01 11:00:00.000000');
 """
 INSERT = (
-    "INSERT INTO sandbox_orders (orderid, user_id, symbol, exchange, order_status) "
-    "VALUES ('C', 'one', 'SBIN', 'NSE', 'trigger pending')"
+    "INSERT INTO sandbox_orders (orderid, user_id, symbol, exchange, order_status, order_timestamp) "
+    "VALUES ('C', 'one', 'SBIN', 'NSE', 'trigger pending', '2026-07-20 10:00:00.000000')"
 )
 
 
@@ -98,26 +103,31 @@ CREATE TABLE sandbox_orders (
     order_status VARCHAR(20) NOT NULL DEFAULT 'open'
         CHECK(order_status IN ('open', 'trigger pending', 'complete', 'cancelled', 'rejected')),
     price DECIMAL(10, 2),
-    margin_blocked DECIMAL(10, 2)
+    margin_blocked DECIMAL(10, 2),
+    rejection_reason TEXT,
+    order_timestamp DATETIME NOT NULL
 );
 """
 )
 USED = (
     RECREATED
     + """
-INSERT INTO sandbox_orders (orderid, user_id, symbol, exchange, order_status, price, margin_blocked)
-VALUES ('NEW1', 'one', 'INFY', 'NSE', 'trigger pending', 1500.5, 100),
-       ('NEW2', 'two', 'ITC', 'NSE', 'open', 400, NULL), ('NEW3', 'two', 'ITC', 'NSE', 'open', 401, 5);
+INSERT INTO sandbox_orders
+    (orderid, user_id, symbol, exchange, order_status, price, margin_blocked, order_timestamp)
+VALUES ('NEW1', 'one', 'INFY', 'NSE', 'trigger pending', 1500.5, 100, '2026-07-15 10:00:00.000000'),
+       ('NEW2', 'two', 'ITC', 'NSE', 'open', 400, NULL, '2026-07-15 10:00:00.000000'),
+       ('NEW3', 'two', 'ITC', 'NSE', 'open', 401, 5, '2026-07-15 10:00:00.000000');
 """
 )
-OLD_ORDERS = [
-    ("A", "one", "SBIN", "NSE", "open", 812.35, "first"),
-    ("B", "two", "TCS", "NSE", "complete", None, None),
-]
+NO_MARGIN_COLUMN = "ALTER TABLE sandbox_orders DROP COLUMN margin_blocked;" + RECREATED
+#: orderid, user_id, symbol, exchange, order_status, price, margin_blocked, desk note
+OPEN = ("A", "one", "SBIN", "NSE", "open", 812.35, 900, "first")
+CANCELLED = ("A", "one", "SBIN", "NSE", "cancelled", 812.35, 0, "first")
+FILLED = ("B", "two", "TCS", "NSE", "complete", None, 0, None)
 NEW_ORDERS = [
-    ("NEW1", "one", "INFY", "NSE", "trigger pending", 1500.5, None),
-    ("NEW2", "two", "ITC", "NSE", "open", 400, None),
-    ("NEW3", "two", "ITC", "NSE", "open", 401, None),
+    ("NEW1", "one", "INFY", "NSE", "trigger pending", 1500.5, 100, None),
+    ("NEW2", "two", "ITC", "NSE", "open", 400, None, None),
+    ("NEW3", "two", "ITC", "NSE", "open", 401, 5, None),
 ]
 
 
@@ -155,46 +165,100 @@ def _migrate(script: Any, database: Path, *, kill_before: int = 0) -> bool:
         engine.dispose()
 
 
+def _database(folder: Path, name: str, contents: str) -> Path:
+    database = folder / f"{name}.db"
+    with closing(sqlite3.connect(database)) as conn:
+        conn.executescript(contents)
+    return database
+
+
+def _everything(database: Path) -> list[str]:
+    """The whole database as SQL: every table, index and row."""
+    with closing(sqlite3.connect(database)) as conn:
+        return list(conn.iterdump())
+
+
 @pytest.mark.parametrize(
     ("left_behind", "orders"),
     [
-        ("", OLD_ORDERS),
-        (RENAMED, OLD_ORDERS),
-        (RECREATED, OLD_ORDERS),
-        (USED, OLD_ORDERS + NEW_ORDERS),
+        ("", [OPEN, FILLED]),
+        (RENAMED, [CANCELLED, FILLED]),
+        (RECREATED, [CANCELLED, FILLED]),
+        (NO_MARGIN_COLUMN, [(*CANCELLED[:6], None, "first"), (*FILLED[:6], None, None)]),
+        (USED, [CANCELLED, FILLED, *NEW_ORDERS]),
     ],
-    ids=["untouched", "renamed", "recreated", "used since"],
+    ids=["untouched", "renamed", "recreated", "no margin column", "used since"],
 )
-def test_a_run_killed_at_any_step_loses_no_order(
+def test_a_run_killed_at_any_step_changes_nothing_and_the_next_one_loses_no_order(
     tmp_path: Path, script: Any, left_behind: str, orders: list[tuple[Any, ...]]
 ) -> None:
+    before = _everything(_database(tmp_path, "before", OLD + left_behind))
+    migrated = _database(tmp_path, "migrated", OLD + left_behind)
+    assert _migrate(script, migrated)
+    after = _everything(migrated)
+    assert after != before
+
     finished, step = False, 0
     while not finished:
         step += 1
-        database = tmp_path / f"{step}.db"
-        with closing(sqlite3.connect(database)) as conn:
-            conn.executescript(OLD + left_behind)
+        database = _database(tmp_path, str(step), OLD + left_behind)
         finished = _migrate(script, database, kill_before=step)
+        assert _everything(database) in (before, after), f"half done before statement {step}"
         assert _migrate(script, database)
-        with closing(sqlite3.connect(database)) as conn:
-            columns = 'orderid, user_id, symbol, exchange, order_status, price, "desk note"'
-            kept = conn.execute(f"SELECT {columns} FROM sandbox_orders ORDER BY id").fetchall()
-            assert kept == orders, f"killed before statement {step}"
-            names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
-            assert {"idx_orderid", "desk_notes"} <= names
-            assert "sandbox_orders_old" not in names
-            assert conn.execute(INSERT).rowcount == 1
+        assert _everything(database) == after, f"killed before statement {step}"
     assert step > 10
+
+    with closing(sqlite3.connect(migrated)) as conn:
+        columns = (
+            'orderid, user_id, symbol, exchange, order_status, price, margin_blocked, "desk note"'
+        )
+        kept = conn.execute(f"SELECT {columns} FROM sandbox_orders ORDER BY id").fetchall()
+        assert kept == orders
+        reasons = conn.execute(
+            "SELECT DISTINCT rejection_reason FROM sandbox_orders WHERE order_status = 'cancelled'"
+        ).fetchall()
+        assert reasons == ([(script.SET_ASIDE_REASON,)] if left_behind else [])
+        names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master")}
+        assert {"idx_orderid", "desk_notes"} <= names
+        assert "sandbox_orders_old" not in names
+        assert conn.execute(INSERT).rowcount == 1
+
+
+@pytest.mark.parametrize(
+    ("reset_count", "returned"),
+    [
+        (0, {"A": "cancelled", "B": "complete", "LATER": "cancelled", "NO-FUNDS": "cancelled"}),
+        (1, {"B": "complete", "LATER": "cancelled", "NO-FUNDS": "cancelled"}),
+    ],
+    ids=["without a reset", "after a reset"],
+)
+def test_an_order_a_reset_deleted_stays_deleted_and_no_other_comes_back_working(
+    tmp_path: Path, script: Any, reset_count: int, returned: dict[str, str]
+) -> None:
+    funds = f"""
+    CREATE TABLE sandbox_funds (user_id VARCHAR(50), reset_count INTEGER, last_reset_date DATETIME);
+    INSERT INTO sandbox_funds VALUES ('one', {reset_count}, '2026-07-10 12:00:00.000000'),
+                                     ('two', 0, '2026-07-10 12:00:00.000000');
+    INSERT INTO sandbox_orders
+        (orderid, user_id, symbol, exchange, order_status, margin_blocked, order_timestamp)
+    VALUES ('LATER', 'one', 'SBIN', 'NSE', 'open', 50, '2026-07-10 12:00:00.000001'),
+           ('NO-FUNDS', 'three', 'SBIN', 'NSE', 'open', 50, '2026-07-01 10:00:00.000000');
+    """
+    database = _database(tmp_path, "sandbox", OLD + funds + RECREATED)
+    assert _migrate(script, database)
+    with closing(sqlite3.connect(database)) as conn:
+        rows = conn.execute("SELECT orderid, order_status FROM sandbox_orders").fetchall()
+        held = conn.execute("SELECT SUM(margin_blocked) FROM sandbox_orders").fetchone()
+    assert dict(rows) == returned
+    assert held == (0,)
 
 
 def test_the_status_names_orders_left_aside(
     tmp_path: Path, script: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    database = tmp_path / "sandbox.db"
+    database = _database(tmp_path, "sandbox", OLD + RECREATED)
     engine = create_engine(f"sqlite:///{database.as_posix()}")
     monkeypatch.setattr(script, "get_sandbox_db_engine", lambda: engine)
-    with closing(sqlite3.connect(database)) as conn:
-        conn.executescript(OLD + RECREATED)
     assert script.status() is False
     assert _migrate(script, database)
     assert script.status() is True
@@ -202,14 +266,12 @@ def test_the_status_names_orders_left_aside(
 
 
 def test_an_order_brought_back_by_hand_is_not_doubled(tmp_path: Path, script: Any) -> None:
-    database = tmp_path / "sandbox.db"
     by_hand = """
-    INSERT INTO sandbox_orders (orderid, user_id, symbol, exchange, order_status)
-    VALUES ('A', 'one', 'SBIN', 'NSE', 'cancelled');
+    INSERT INTO sandbox_orders (orderid, user_id, symbol, exchange, order_status, order_timestamp)
+    VALUES ('A', 'one', 'SBIN', 'NSE', 'rejected', '2026-07-01 10:00:00.000000');
     """
-    with closing(sqlite3.connect(database)) as conn:
-        conn.executescript(OLD + RECREATED + by_hand)
+    database = _database(tmp_path, "sandbox", OLD + RECREATED + by_hand)
     assert _migrate(script, database)
     with closing(sqlite3.connect(database)) as conn:
         rows = conn.execute("SELECT orderid, order_status FROM sandbox_orders").fetchall()
-    assert sorted(rows) == [("A", "cancelled"), ("B", "complete")]
+    assert sorted(rows) == [("A", "rejected"), ("B", "complete")]
