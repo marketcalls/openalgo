@@ -284,7 +284,6 @@ test/test_pocketful_streaming.py                     # unreviewed
 test/test_portfolio_api.py                           # unreviewed
 test/test_portfolio_engine.py                        # unreviewed
 test/test_portfolio_service.py                       # unreviewed
-test/test_position_read_failure.py                   # unreviewed
 test/test_postback_sender_check.py                   # unreviewed
 test/test_put_call_ratio.py                          # unreviewed
 test/test_python_editor.py                           # manual

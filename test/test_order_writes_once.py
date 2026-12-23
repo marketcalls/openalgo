@@ -19,8 +19,7 @@ from typing import Any, NamedTuple
 import httpx
 import pytest
 from broker_plugins import TOKEN, _Payload, load_plugin, use_network
-
-from test.test_position_read_failure import SPECS
+from test_position_read_failure import SPECS
 
 BROKER_DIR = Path(__file__).resolve().parent.parent / "broker"
 BROKERS = sorted(plugin.parent.name for plugin in BROKER_DIR.glob("*/plugin.json"))
