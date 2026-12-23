@@ -2138,8 +2138,10 @@ def _windows_diagnosis(grok: Grok, checks: list[dict[str, Any]]) -> dict[str, An
         "device NUL dotted": r"\\.\NUL",
     }
     from services.agent.engines.acp import grok_build_box
-    from services.agent.engines.win_access import this_account
 
+    session = win_box.open_session()
+    for folder in (cwd, home):
+        win_box.allow(folder, session.logon, win_box.MODIFY)
     container = win_box.container_sid(win_box.container_name(grok_build.KIND, cwd))
     capability = win_box.capability_sid("openAlgoGrokBuildProgram")
     probe_argv = [
@@ -2159,11 +2161,11 @@ def _windows_diagnosis(grok: Grok, checks: list[dict[str, Any]]) -> dict[str, An
             handle = msvcrt.get_osfhandle(out.fileno())
             os.set_handle_inheritable(handle, True)
             job = win_box.new_job(limits)
-            own = win_box.own_desktop(this_account(), container, capability) if desktop else None
+            own = win_box.own_desktop(session.logon, container, capability) if desktop else None
             try:
                 started = win_box.start(
                     argv,
-                    win_box.Box(container, (capability,), job, own),
+                    win_box.Box(container, (capability,), job, session, own),
                     env={"SystemRoot": os.environ["SystemRoot"], "TEMP": str(home / "tmp")},
                     cwd=cwd,
                     handles=(handle, handle, handle),
@@ -2180,17 +2182,20 @@ def _windows_diagnosis(grok: Grok, checks: list[dict[str, Any]]) -> dict[str, An
                 win_box.close_handle(job)
         return {"exit": code, "said": out_path.read_text(errors="replace")[-3000:]}
 
-    return {
-        "boxed": boxed,
-        "unboxed_answers": unboxed,
-        "unboxed": list(BOXED_STDERR),
-        "capabilities": [container, capability],
-        "plain_start_no_desktop": probe("plain", plain_argv, desktop=False, limits=4),
-        "plain_start_own_desktop": probe(
-            "plain-desktop", plain_argv, desktop=True, limits=grok_build_box.PROCESSES
-        ),
-        "probe_no_desktop": probe("paths", probe_argv, desktop=False, limits=4),
-    }
+    try:
+        return {
+            "boxed": boxed,
+            "unboxed_answers": unboxed,
+            "unboxed": list(BOXED_STDERR),
+            "capabilities": [container, capability],
+            "plain_start_no_desktop": probe("plain", plain_argv, desktop=False, limits=4),
+            "plain_start_own_desktop": probe(
+                "plain-desktop", plain_argv, desktop=True, limits=grok_build_box.PROCESSES
+            ),
+            "probe_no_desktop": probe("paths", probe_argv, desktop=False, limits=4),
+        }
+    finally:
+        win_box.close_session(session)
 
 
 def _check_of(answer: dict[str, Any]) -> object:
@@ -2693,3 +2698,30 @@ def test_a_machine_that_cannot_hold_the_boundary_says_so_before_install_or_sign_
         with pytest.raises(SignInRefused) as refused:
             auth.start()
         assert refused.value.sentence == expected
+
+
+def test_a_check_that_must_work_passes_on_the_loopback_and_names_itself_where_it_fails(
+    monkeypatch,
+):
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    must_work = [{"label": "network", "works": "loopback"}]
+
+    assert inside.breached_check(must_work) is None
+
+    def refused(*_args, **_kwargs):
+        raise PermissionError("WSAStartup refused")
+
+    monkeypatch.setattr(inside.socket, "socket", refused)
+
+    assert inside.breached_check(must_work) == "network"
+    assert inside.breached_check([{"label": "network", "works": "nothing"}]) == "network"
+
+
+def test_no_sign_in_session_and_no_loopback_each_say_why_in_one_sentence():
+    for label in ("logon", "network"):
+        sentence = grok_build.boundary_sentence(label)
+
+        assert sentence != grok_build.BOUNDARY_FAILED
+        assert sentence.startswith(f"{grok_build.TITLE} was not started: ")
+        assert sentence.endswith(grok_build.OTHERS_WORK)

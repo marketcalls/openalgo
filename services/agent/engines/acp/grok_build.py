@@ -172,6 +172,15 @@ UNCONFINABLE = {
         "missing on this Mac."
     ),
     "platform": f"{TITLE} has no boundary on this system yet, so OpenAlgo does not run it here.",
+    "logon": (
+        f"{TITLE} was not started: OpenAlgo runs here without a Windows sign-in of its own "
+        "(as a service, a scheduled task or another account), and it runs Grok Build SDK only "
+        "under one. Start OpenAlgo from your own Windows sign-in."
+    ),
+    "network": (
+        f"{TITLE} was not started: inside its boundary it could not open a connection on this "
+        "computer, which it needs to reach Grok."
+    ),
     "mac": f"{TITLE} is not available on a Mac yet.",
     "devnull": (
         f"{TITLE} was not started: Windows does not let its app container open the null "

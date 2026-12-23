@@ -5,8 +5,14 @@ AppContainer of its own. Windows then lets it open a file only where the
 file's access list names the container's SID, or a capability SID the
 container holds, or ``ALL RESTRICTED APPLICATION PACKAGES`` (the system's own
 files): it is a less privileged container, which entries for ``ALL
-APPLICATION PACKAGES``, the user's registry among them, do not let in. It
-cannot reach loopback addresses outside its container. Windows refuses it the
+APPLICATION PACKAGES`` do not let in. It holds ``registryRead``, without which
+Windows does not start Python or Winsock in such a container; that lets it
+read keys every app package may read, the user's own among them, so it runs
+under a copy of this process's token with the user's SID and Administrators
+deny-only (:func:`open_session`): the user's part of the registry, and every
+file that only the user may open, stay closed to it. Its folders, pipes and
+desktop name this sign-in's logon SID instead. It cannot reach loopback
+addresses outside its container. Windows refuses it the
 local network without ``privateNetworkClientServer``, which it is never given,
 only on networks marked Private: on a Public one it reaches the local network
 as the internet.
@@ -30,6 +36,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 INTERNET_CLIENT = "S-1-15-3-1"
+#: The capability Windows needs to start Python, and Winsock, in a less
+#: privileged container (Windows 11 24H2 and Windows Server 2025, as tested).
+REGISTRY_READ = "registryRead"
+#: BUILTIN\Users, which the box's token keeps: given read and run on program
+#: folders only, which hold public code and nothing of a conversation.
+USERS = "S-1-5-32-545"
+#: A logon SID, as every sign-in has its own.
+LOGON_PREFIX = "S-1-5-5-"
 #: Read and run, for a program's folder.
 READ = 0x1200A9
 #: Read, write and delete inside, for a working folder.
@@ -59,14 +73,25 @@ class Desktop:
 
 
 @dataclass(frozen=True)
+class Session:
+    """Who a boxed process runs as (:func:`open_session`): this sign-in's logon
+    SID, and the token to start it with. Close it with :func:`close_session`."""
+
+    logon: str
+    token: int
+
+
+@dataclass(frozen=True)
 class Box:
     """Where :func:`start` runs a process: the container's SID, the capability
-    SIDs it holds beside ``internetClient``, the job from :func:`new_job`, and
-    the desktop from :func:`own_desktop`, if any."""
+    SIDs it holds beside ``internetClient`` and ``registryRead``, the job from
+    :func:`new_job`, the session from :func:`open_session`, and the desktop
+    from :func:`own_desktop`, if any."""
 
     container: str
     capabilities: tuple[str, ...]
     job: int
+    session: Session
     desktop: Desktop | None = None
 
 
@@ -104,10 +129,10 @@ if sys.platform == "win32":
     _SE_WINDOW_OBJECT = 7
     _UOI_NAME = 2
     _LOW_LABEL = "S:(ML;;NW;;;LW)"
-    #: Enumerate desktops, read attributes, enumerate and global atoms: none
-    #: is a write right, so a low integrity process holds them under the
-    #: station's own label, and none reads the screen.
-    _STATION_RIGHTS = 0x0001 | 0x0002 | 0x0100 | 0x0020
+    #: Read attributes, enumerate and global atoms: none is a write right, so a
+    #: low integrity process holds them under the station's own label, and none
+    #: reads the screen or the clipboard, lists desktops or makes one.
+    _STATION_RIGHTS = 0x0002 | 0x0100 | 0x0020
     _STATION_OPEN = 0x37F | 0x00020000 | 0x00040000
     _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
     _CREATE_UNICODE_ENVIRONMENT = 0x00000400
@@ -125,7 +150,13 @@ if sys.platform == "win32":
     _PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
     _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
     _TOKEN_QUERY = 0x0008
+    _TOKEN_SESSION_RIGHTS = 0x0001 | 0x0002 | 0x0008 | 0x0080 | 0x0100
+    _TOKEN_ADJUST_DEFAULT = 0x0080
+    _TOKEN_USER = 1
+    _TOKEN_DEFAULT_DACL = 6
+    _TOKEN_LOGON_SID = 28
     _TOKEN_APP_CONTAINER_SID = 31
+    _ADMINISTRATORS = "S-1-5-32-544"
     _ERROR_PIPE_CONNECTED = 535
     _SDDL_REVISION_1 = 1
     _INVALID_HANDLE = wintypes.HANDLE(-1).value
@@ -310,6 +341,46 @@ if sys.platform == "win32":
         wintypes.DWORD,
         ctypes.POINTER(wintypes.DWORD),
     )
+    _advapi32.SetTokenInformation.restype = wintypes.BOOL
+    _advapi32.SetTokenInformation.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    )
+    _advapi32.CreateRestrictedToken.restype = wintypes.BOOL
+    _advapi32.CreateRestrictedToken.argtypes = (
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.HANDLE),
+    )
+    _advapi32.GetSecurityDescriptorDacl.restype = wintypes.BOOL
+    _advapi32.GetSecurityDescriptorDacl.argtypes = (
+        ctypes.c_void_p,
+        ctypes.POINTER(wintypes.BOOL),
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.BOOL),
+    )
+    _advapi32.CreateProcessAsUserW.restype = wintypes.BOOL
+    _advapi32.CreateProcessAsUserW.argtypes = (
+        wintypes.HANDLE,
+        wintypes.LPCWSTR,
+        wintypes.LPWSTR,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wintypes.BOOL,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(_StartupInfoEx),
+        ctypes.POINTER(_ProcessInformation),
+    )
     _kernel32.LocalFree.restype = ctypes.c_void_p
     _kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
     _kernel32.CloseHandle.restype = wintypes.BOOL
@@ -333,19 +404,6 @@ if sys.platform == "win32":
     )
     _kernel32.DeleteProcThreadAttributeList.restype = None
     _kernel32.DeleteProcThreadAttributeList.argtypes = (ctypes.c_void_p,)
-    _kernel32.CreateProcessW.restype = wintypes.BOOL
-    _kernel32.CreateProcessW.argtypes = (
-        wintypes.LPCWSTR,
-        wintypes.LPWSTR,
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-        wintypes.BOOL,
-        wintypes.DWORD,
-        ctypes.c_void_p,
-        wintypes.LPCWSTR,
-        ctypes.POINTER(_StartupInfoEx),
-        ctypes.POINTER(_ProcessInformation),
-    )
     _kernel32.ResumeThread.restype = wintypes.DWORD
     _kernel32.ResumeThread.argtypes = (wintypes.HANDLE,)
     _kernel32.TerminateProcess.restype = wintypes.BOOL
@@ -485,6 +543,96 @@ if sys.platform == "win32":
             raise _failed("ConvertStringSidToSidW")
         return out
 
+    def _token_sid(token: wintypes.HANDLE, kind: int) -> str:
+        """The first SID of the token information ``kind``: TOKEN_USER and
+        TOKEN_APPCONTAINER_INFORMATION start with it, TOKEN_GROUPS with a count."""
+        needed = wintypes.DWORD()
+        _advapi32.GetTokenInformation(token, kind, None, 0, ctypes.byref(needed))
+        buffer = ctypes.create_string_buffer(max(needed.value, 2 * ctypes.sizeof(_PSID)))
+        if not _advapi32.GetTokenInformation(
+            token, kind, buffer, len(buffer), ctypes.byref(needed)
+        ):
+            raise _failed("GetTokenInformation")
+        if kind == _TOKEN_LOGON_SID:
+            if ctypes.cast(buffer, ctypes.POINTER(wintypes.DWORD))[0] == 0:
+                raise OSError("this sign-in has no logon SID")
+            offset = ctypes.sizeof(_PSID)
+        else:
+            offset = 0
+        return _text(_PSID.from_buffer(buffer, offset).value)
+
+    def _set_default_list(token: wintypes.HANDLE, sddl: str) -> None:
+        descriptor = _descriptor(sddl)
+        try:
+            present, defaulted, acl = wintypes.BOOL(), wintypes.BOOL(), ctypes.c_void_p()
+            if not _advapi32.GetSecurityDescriptorDacl(
+                descriptor, ctypes.byref(present), ctypes.byref(acl), ctypes.byref(defaulted)
+            ):
+                raise _failed("GetSecurityDescriptorDacl")
+            held = ctypes.c_void_p(acl.value)
+            if not _advapi32.SetTokenInformation(
+                token, _TOKEN_DEFAULT_DACL, ctypes.byref(held), ctypes.sizeof(held)
+            ):
+                raise _failed("SetTokenInformation")
+        finally:
+            _kernel32.LocalFree(descriptor)
+
+    def open_session() -> Session:
+        """This sign-in's logon SID, and a copy of this process's token with the
+        user's SID and Administrators deny-only, whose objects only the logon
+        SID and SYSTEM may open. ``OSError`` when this process has no logon SID
+        or Windows will not make the copy: then nothing is boxed."""
+        _kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        mine = wintypes.HANDLE()
+        if not _advapi32.OpenProcessToken(
+            _kernel32.GetCurrentProcess(), _TOKEN_SESSION_RIGHTS, ctypes.byref(mine)
+        ):
+            raise _failed("OpenProcessToken")
+        try:
+            logon = _token_sid(mine, _TOKEN_LOGON_SID)
+            user = _token_sid(mine, _TOKEN_USER)
+            sids = [_binary(user), _binary(_ADMINISTRATORS)]
+            try:
+                disabled = (_SidAndAttributes * len(sids))(
+                    *(_SidAndAttributes(sid.value, 0) for sid in sids)
+                )
+                token = wintypes.HANDLE()
+                if not _advapi32.CreateRestrictedToken(
+                    mine, 0, len(sids), disabled, 0, None, 0, None, ctypes.byref(token)
+                ):
+                    raise _failed("CreateRestrictedToken")
+            finally:
+                for sid in sids:
+                    _kernel32.LocalFree(sid)
+        finally:
+            _kernel32.CloseHandle(mine)
+        try:
+            _set_default_list(token, f"D:(A;;GA;;;{logon})(A;;GA;;;SY)")
+        except OSError:
+            _kernel32.CloseHandle(token)
+            raise
+        return Session(logon, int(token.value or 0))
+
+    def close_session(session: Session) -> None:
+        _kernel32.CloseHandle(session.token)
+
+    def _give_default_list(process: int, logon: str) -> None:
+        """Give the started process's token a default access list of its logon
+        SID, its own container and SYSTEM: Windows builds a container token's
+        list from its user, whom the token holds deny-only, so the pipes it and
+        its children make with no access list of their own would be closed to
+        them."""
+        token = wintypes.HANDLE()
+        if not _advapi32.OpenProcessToken(
+            process, _TOKEN_QUERY | _TOKEN_ADJUST_DEFAULT, ctypes.byref(token)
+        ):
+            raise _failed("OpenProcessToken")
+        try:
+            container = _token_sid(token, _TOKEN_APP_CONTAINER_SID)
+            _set_default_list(token, f"D:(A;;GA;;;{logon})(A;;GA;;;{container})(A;;GA;;;SY)")
+        finally:
+            _kernel32.CloseHandle(token)
+
     def container_sid(name: str) -> str:
         """The SID of the container ``name``, made or not."""
         sid = _PSID()
@@ -611,7 +759,7 @@ if sys.platform == "win32":
         return int(job)
 
     def environment_block(values: Mapping[str, str]) -> ctypes.Array[ctypes.c_wchar]:
-        """``values`` as CreateProcessW reads them, sized in UTF-16 units: a
+        """``values`` as CreateProcessAsUserW reads them, sized in UTF-16 units: a
         character beyond U+FFFF, in a user name for one, takes two."""
         block = "".join(f"{key}={value}\0" for key, value in values.items()) + "\0"
         return ctypes.create_unicode_buffer(block, len(block.encode("utf-16-le")) // 2)
@@ -633,9 +781,9 @@ if sys.platform == "win32":
             raise _failed("GetUserObjectInformationW")
         return buffer.value
 
-    def _open_station_to(station: int, capability: str) -> None:
-        """Let holders of ``capability`` connect to ``station`` with read type
-        rights only. Its integrity label stays as it was: the station is shared."""
+    def _open_station_to(station: int, sid: str) -> None:
+        """Let ``sid`` connect to ``station`` with read type rights only. Its
+        integrity label stays as it was: the station is shared."""
         dacl = ctypes.c_void_p()
         descriptor = ctypes.c_void_p()
         code = _advapi32.GetSecurityInfo(
@@ -650,7 +798,7 @@ if sys.platform == "win32":
         )
         if code:
             raise _failed("GetSecurityInfo", code)
-        binary = _binary(capability)
+        binary = _binary(sid)
         changed = ctypes.c_void_p()
         try:
             entry = _ExplicitAccess(
@@ -672,21 +820,22 @@ if sys.platform == "win32":
             _kernel32.LocalFree(binary)
             _kernel32.LocalFree(descriptor)
 
-    def own_desktop(user: str, container: str, capability: str) -> Desktop:
-        """A desktop of its own, which only ``user`` and ``container`` may open,
+    def own_desktop(logon: str, container: str, capability: str) -> Desktop:
+        """A desktop of its own, which only ``logon`` and ``container`` may open,
         on a window station apart from the trader's: a process started there
         shares no screen, input or windows with the trader's desktop.
 
         Windows refuses this user a named window station, so it is the logon
         session's own unnamed one, which other sandboxes of the session share;
-        holders of ``capability`` are let in to it, and that entry stays for
-        the session."""
+        ``logon`` and holders of ``capability`` are let in to it with read type
+        rights, and those entries stay for the session."""
         station = _user32.CreateWindowStationW(None, 0, _STATION_OPEN, None)
         if not station:
             raise _failed("CreateWindowStationW")
         try:
             _open_station_to(station, capability)
-            descriptor = _descriptor(f"D:P(A;;GA;;;{user})(A;;GA;;;{container}){_LOW_LABEL}")
+            _open_station_to(station, logon)
+            descriptor = _descriptor(f"D:P(A;;GA;;;{logon})(A;;GA;;;{container}){_LOW_LABEL}")
             try:
                 attributes = _SecurityAttributes(
                     ctypes.sizeof(_SecurityAttributes), descriptor.value, False
@@ -725,12 +874,15 @@ if sys.platform == "win32":
         extra: tuple[int, ...] = (),
     ) -> Started:
         """Start ``argv`` in ``box`` as a less privileged app container (one that
-        entries for every app package do not let in, the user's registry among
-        them), with ``handles`` (stdin, stdout, stderr) as its standard streams,
+        entries for every app package do not let in) under the box's session,
+        with ``handles`` (stdin, stdout, stderr) as its standard streams,
         ``extra`` inherited beside them, no other handle of this process, and on
         the box's own desktop when it has one."""
         app = _binary(box.container)
-        held = [_binary(sid) for sid in (INTERNET_CLIENT, *box.capabilities)]
+        held = [
+            _binary(sid)
+            for sid in (INTERNET_CLIENT, capability_sid(REGISTRY_READ), *box.capabilities)
+        ]
         caps = (_SidAndAttributes * len(held))(
             *(_SidAndAttributes(sid.value, _SE_GROUP_ENABLED) for sid in held)
         )
@@ -770,14 +922,15 @@ if sys.platform == "win32":
                 handles
             )
             info.lpAttributeList = ctypes.cast(attributes, ctypes.c_void_p)
-            # CreateProcessW fails with ERROR_ENVVAR_NOT_FOUND for an AppContainer
-            # whose environment lacks LOCALAPPDATA: the container's own folders are
+            # Starting an AppContainer fails with ERROR_ENVVAR_NOT_FOUND when its
+            # environment lacks LOCALAPPDATA: the container's own folders are
             # found from it.
             values = {"LOCALAPPDATA": os.environ.get("LOCALAPPDATA", ""), **env}
             environment = environment_block(values)
             line = ctypes.create_unicode_buffer(_command_line(argv))
             process = _ProcessInformation()
-            if not _kernel32.CreateProcessW(
+            if not _advapi32.CreateProcessAsUserW(
+                box.session.token,
                 argv[0],
                 line,
                 None,
@@ -792,13 +945,19 @@ if sys.platform == "win32":
                 ctypes.byref(info),
                 ctypes.byref(process),
             ):
-                raise _failed("CreateProcessW")
+                raise _failed("CreateProcessAsUserW")
         finally:
             _kernel32.DeleteProcThreadAttributeList(attributes)
             _kernel32.LocalFree(app)
             for sid in held:
                 _kernel32.LocalFree(sid)
         try:
+            try:
+                _give_default_list(process.hProcess, box.session.logon)
+            except OSError:
+                _kernel32.TerminateProcess(process.hProcess, 1)
+                _kernel32.CloseHandle(process.hProcess)
+                raise
             if not _kernel32.AssignProcessToJobObject(box.job, process.hProcess):
                 error = ctypes.get_last_error()
                 _kernel32.TerminateProcess(process.hProcess, 1)
@@ -938,7 +1097,13 @@ else:
     def new_job(active_processes: int) -> int:
         raise _absent()
 
-    def own_desktop(user: str, container: str, capability: str) -> Desktop:
+    def own_desktop(logon: str, container: str, capability: str) -> Desktop:
+        raise _absent()
+
+    def open_session() -> Session:
+        raise _absent()
+
+    def close_session(session: Session) -> None:
         raise _absent()
 
     def close_desktop(desktop: Desktop) -> None:
