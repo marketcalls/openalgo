@@ -15,6 +15,7 @@
  */
 
 import { createParser, type ElementNode, type Library } from '@openuidev/react-lang'
+import { componentParameters, type ParameterHolds } from './componentParameters.ts'
 
 type Schema = ReturnType<Library['toJSONSchema']>
 
@@ -44,62 +45,6 @@ const EXPR_KINDS = new Set([
   'Ph',
 ])
 
-/** Props that hold figures, where any number written in them is one. */
-const FIGURE_PROPS = new Set([
-  'data',
-  'rows',
-  'reference',
-  'value',
-  'values',
-  'previous',
-  'target',
-  'pace',
-  'baseline',
-  'xs',
-  'ys',
-  'sizes',
-  'before',
-  'after',
-  'estimates',
-  'lows',
-  'highs',
-  'mins',
-  'q1s',
-  'medians',
-  'q3s',
-  'maxes',
-  'lats',
-  'lons',
-])
-/** Text props where a lone number is a figure, however short: `Title("45%")`. */
-const SHOWN_TEXT = new Set([
-  'text',
-  'title',
-  'description',
-  'subtitle',
-  'hint',
-  'content',
-  'front',
-  'back',
-  'trigger',
-])
-/** Components whose `value` is what the trader picks. */
-const CONTROLS = new Set([
-  'Checkbox',
-  'ChipFilter',
-  'CompareToggle',
-  'DatePicker',
-  'DateRangeFilter',
-  'Input',
-  'MultiSelectFilter',
-  'PeriodPicker',
-  'RadioGroup',
-  'SegmentedControl',
-  'Select',
-  'SelectFilter',
-  'Slider',
-  'TextArea',
-])
 /** Cited pages: an address or a title is not a figure of the view. */
 const NOT_DRAWN = new Set(['WebSources'])
 
@@ -114,7 +59,7 @@ const FIGURE = new RegExp(
 )
 /** Text that is a number: `24,500.50`, `Rs 24k`, `(24.5)`. */
 const NUMBER_FIRST = new RegExp(
-  `^[\\s(+~<>\u2212-]*(?:(?:rs\\.?|inr|usd|[₹$])[\\s+\u2212-]*)?\\p{Nd}[\\p{Nd},.]*(?:%|(?:${UNIT})(?![\\p{L}\\p{Nd}])|(?!\\p{L}))`,
+  `^[\\s(+~<>\u2212-]*(?:(?:rs\\.?|inr|usd|[₹$])[\\s+\u2212-]*)?\\.?\\p{Nd}[\\p{Nd},.]*(?:%|(?:${UNIT})(?![\\p{L}\\p{Nd}])|(?!\\p{L}))`,
   'iu'
 )
 /** A figure's name that starts with its period, not a figure: `52-week high`. */
@@ -151,21 +96,73 @@ const DATES = new RegExp(
 /** A contract's trading symbol, e.g. NIFTY30DEC2624000CE or CRUDEOIL19JAN26FUT: a name, not a figure. */
 const CONTRACTS = /\b[A-Z][A-Z0-9&-]*\d{2}[A-Z]{3}\d{2}[0-9.]*(?:CE|PE|FUT)\b/g
 const COLOUR = /^#[0-9a-fA-F]{3,8}$/
+/**
+ * An index named by how many shares it holds, or an average named by its
+ * period: NIFTY 500, S&P BSE 500, 200 DMA, 50-day moving average.
+ */
+const INDEXES_AND_AVERAGES = new RegExp(
+  [
+    '(?<!\\bbank\\s)\\bnifty(?:\\s(?:next|midcap|smallcap|largemidcap|midsmallcap|microcap|alpha|quality))*\\s(?:50|100|150|200|250|400|500)',
+    '\\bbse\\s(?:100|200|500|(?:150|250|400)\\s(?:large|mid|small)+cap)',
+    '\\bs&p\\s(?:bse\\s)?(?:100|200|400|500|600)',
+    '\\b(?:nasdaq\\s100|ftse\\s(?:100|250)|nikkei\\s225|kospi\\s200|asx\\s200|csi\\s300|stoxx\\s600|russell\\s[123]000)',
+    '\\b\\d{1,3}[\\s-]?(?:(?:day|week)[\\s-]?)?(?:[sewd]?ma|dema|tema)s?',
+    '\\b\\d{1,3}[\\s-](?:day|week)[\\s-](?:simple\\s|exponential\\s|weighted\\s)?(?:moving\\s)?(?:average|avg)',
+  ]
+    .map(
+      (name) => `${name}(?![\\p{L}\\p{Nd}]|[.,]\\p{Nd}|\\s*(?:%|(?:${UNIT})(?![\\p{L}\\p{Nd}])))`
+    )
+    .join('|'),
+  'giu'
+)
+/** A number of one or two digits standing alone or with its unit: `about 14`, `near 22x`. */
+const SHORT_NUMBER = new RegExp(
+  `(?<![\\p{L}\\p{Nd}][-+/]?)\\p{Nd}{1,2}(?:(\\s*(?:${UNIT}))(?![\\p{L}\\p{Nd}])|(?![\\p{L}\\p{Nd}]))`,
+  'giu'
+)
+/** What stands before a short number that is part of a name: `Leg 2`, `NIFTY 50`, `1 of 5`. */
+const NUMBERED_NAME =
+  /(?:(?<![\p{L}\p{Nd}])(?:account|basket|batch|bottom|bucket|cac|case|category|chapter|class|day|dax|dow|expiry|fund|group|item|leg|midcap|model|month|nifty(?:\s+next)?|no|option|part|phase|plan|portfolio|quarter|region|scenario|section|sensex|series|set|site|slot|smallcap|stage|step|stoxx|strategy|team|tier|top|type|v|version|week|year|zone)|\p{Nd}\s+of)[\s.#]*$/iu
+/** What stands after a short number that names a period: `Rolling 20 day average`. */
+const PERIOD_AFTER =
+  /^[\s-]?(?:(?:day|week|wk|month|year|yr|w|bar|period)[\s-]+\p{L}|(?:[sew]ma|dma|ma)(?!\p{L}))/iu
 
 function withoutNames(text: string): string {
   return COLOUR.test(text) ? '' : text.replace(CONTRACTS, '').replace(DATES, '')
 }
 
+function withoutIndexesAndAverages(text: string): string {
+  return text.replace(INDEXES_AND_AVERAGES, '')
+}
+
+function hasShortFigure(text: string): boolean {
+  return [...text.matchAll(SHORT_NUMBER)].some(
+    (number) =>
+      number[1] !== undefined ||
+      (!NUMBERED_NAME.test(text.slice(0, number.index)) &&
+        !PERIOD_AFTER.test(text.slice(number.index + number[0].length)))
+  )
+}
+
 /** Whether a sentence holds a figure. */
 export function figureInProse(text: string): boolean {
+  return holdsFigure(withoutIndexesAndAverages(text))
+}
+
+function holdsFigure(text: string): boolean {
   const rest = withoutNames(text)
   return FIGURE.test(rest) || NAMED_FIGURE.test(rest)
 }
 
-/** Whether text drawn where a figure belongs is one. */
+/** Whether text drawn where a figure belongs is one, or holds one: `about 14`. */
 export function isFigureText(text: string): boolean {
   const rest = withoutNames(text)
-  return (NUMBER_FIRST.test(rest) && !PERIOD_NAME.test(rest)) || FIGURE.test(rest)
+  return (
+    (NUMBER_FIRST.test(rest) && !PERIOD_NAME.test(rest)) ||
+    FIGURE.test(rest) ||
+    NAMED_FIGURE.test(rest) ||
+    hasShortFigure(rest)
+  )
 }
 
 function isExpr(value: unknown): value is ExprNode {
@@ -241,8 +238,13 @@ function isPlainFactor(value: string | number): boolean {
 /** Stands in a phrase for a piece that is read or worked out. */
 const NOT_WRITTEN = '\uFFFC'
 
-/** What the loop variables of the enclosing `@Each` calls stand for. */
-type Loops = ReadonlyMap<string, unknown>
+/** What the variable of an `@Each` stands for: an item of `listed`, read with the loops around the call. */
+interface Loop {
+  listed: unknown
+  around: Loops
+}
+/** The variables of the enclosing `@Each` calls. */
+type Loops = ReadonlyMap<string, Loop>
 
 /** An index into a value: the entry it names, or null when only the drawn view knows it. */
 interface At {
@@ -295,6 +297,8 @@ interface Shown {
   value: string | number
   /** Written by `@Format`, so it is a figure however short. */
   formatted: boolean
+  /** Put together with `+`, so a number in it may be a value beside a name. */
+  joined?: boolean
 }
 
 interface Part {
@@ -311,10 +315,10 @@ class TooLarge extends Error {}
 class Reader {
   readonly parts: Part[] = []
   private steps = 0
-  private readonly components: ReadonlySet<string>
+  private readonly components: Components
   private readonly state: Readonly<Record<string, unknown>>
 
-  constructor(components: ReadonlySet<string>, state: Readonly<Record<string, unknown>>) {
+  constructor(components: Components, state: Readonly<Record<string, unknown>>) {
     this.components = components
     this.state = state
   }
@@ -362,8 +366,8 @@ class Reader {
       case 'StateRef':
         return [[this.state[String(node.n)], loops, path]]
       case 'Ref': {
-        const name = String(node.n)
-        return [[loops.get(name), without(loops, name), [ANY, ...path]]]
+        const loop = loops.get(String(node.n))
+        return loop ? [[loop.listed, loop.around, [ANY, ...path]]] : []
       }
       case 'Member':
         return [[node.obj, loops, [String(node.field), ...path]]]
@@ -404,7 +408,7 @@ class Reader {
     if (op === '&&') return this.shown(node.right, loops, formatted, path)
     if (op === '+') {
       const joined = this.joined(node)
-      if (joined !== undefined) return [{ value: joined, formatted }]
+      if (joined !== undefined) return [{ value: joined, formatted, joined: true }]
     }
     if (SCALES.has(op)) return this.workedOut([node.left, node.right], loops, formatted)
     return [node.left, node.right].flatMap((side) => this.shown(side, loops, formatted, path))
@@ -494,7 +498,13 @@ class Reader {
     if (isExpr(value) && value.k === 'BinOp' && value.op === '+') {
       return [...this.pieces(value.left, loops), ...this.pieces(value.right, loops)]
     }
-    return [this.shown(value, loops).map((shown) => String(shown.value))]
+    return [
+      this.shown(value, loops).map((shown) =>
+        typeof shown.value === 'string' && !shown.joined
+          ? withoutIndexesAndAverages(shown.value)
+          : String(shown.value)
+      ),
+    ]
   }
 
   /** Whether a Query's answer reaches the value at `path`. */
@@ -524,30 +534,32 @@ class Reader {
 /** The loops around what an `@Each` call draws for each item. */
 function inLoop([listed, variable]: readonly unknown[], loops: Loops): Loops {
   const name = isExpr(variable) ? String(variable.n ?? variable.v) : ''
-  return new Map([...loops, [name, listed]])
+  return new Map([...loops, [name, { listed, around: loops }]])
 }
 
-function without(loops: Loops, name: string): Loops {
-  const rest = new Map(loops)
-  rest.delete(name)
-  return rest
-}
-
-function isWritten(part: Part, prop: string, { value, formatted }: Shown): boolean {
-  const figure =
-    formatted || (FIGURE_PROPS.has(prop) && !(prop === 'value' && CONTROLS.has(part.name)))
+function isWritten(
+  part: Part,
+  prop: string,
+  holds: ParameterHolds | undefined,
+  { value, formatted, joined }: Shown
+): boolean {
+  if (holds === 'size') return false
+  const figure = formatted || holds === 'figure' || holds === 'place'
   if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return false
+    if (figure) return true
     return (
-      Number.isFinite(value) &&
-      (figure || figureInProse(String(value)) || (SHOWN_TEXT.has(prop) && isAlone(part, prop)))
+      holds !== 'options' &&
+      (figureInProse(String(value)) || (holds === 'text' && isAlone(part, prop)))
     )
   }
   if (figure) return isFigureText(value)
-  return SHOWN_TEXT.has(prop) ? isFigurePhrase(value) : figureInProse(value)
+  const text = joined ? value : withoutIndexesAndAverages(value)
+  return holds === 'text' ? isFigurePhrase(text) : holdsFigure(text)
 }
 
 function isFigurePhrase(text: string): boolean {
-  return figureInProse(text) || NUMBER_ONLY.test(text.trim())
+  return holdsFigure(text) || NUMBER_ONLY.test(text.trim())
 }
 
 /** Whether a prop is one value, not text joined from pieces. */
@@ -556,18 +568,26 @@ function isAlone(part: Part, prop: string): boolean {
   return !Array.isArray(value) && !(isExpr(value) && (value.k === 'BinOp' || value.k === 'Arr'))
 }
 
+/** What each parameter of each component holds. */
+type Components = ReadonlyMap<string, ReadonlyMap<string, ParameterHolds | undefined>>
+
 export interface ViewProgram {
   root: ElementNode | null
   /** A root that is an expression, `$tab == "a" ? one : two`. */
   rootExpression?: unknown
-  components: ReadonlySet<string>
+  components: Components
 }
 
 /** Reads a view's programs with the library that draws them. */
 export function programReader(library: Library): (markup: string) => ViewProgram {
   const schema = library.toJSONSchema()
   const parser = createParser(schema, library.root)
-  const components = new Set(Object.keys(library.components))
+  const components: Components = new Map(
+    Object.entries(componentParameters(library)).map(([name, parameters]) => [
+      name,
+      new Map(parameters.map((parameter) => [parameter.name, parameter.holds])),
+    ])
+  )
   return (markup) => {
     const { root, rootExpression } = parser.parse(markup)
     return { root, rootExpression, components }
@@ -590,13 +610,13 @@ export function writesFigures(
     for (let at = 0; at < reader.parts.length; at += 1) {
       const part = reader.parts[at]
       if (NOT_DRAWN.has(part.name)) continue
+      const parameters = program.components.get(part.name)
       for (const [prop, value] of Object.entries(part.props)) {
-        if (reader.shown(value, part.loops).some((shown) => isWritten(part, prop, shown))) {
+        const holds = parameters?.get(prop)
+        if (reader.shown(value, part.loops).some((shown) => isWritten(part, prop, holds, shown))) {
           return true
         }
-        if (SHOWN_TEXT.has(prop) && reader.phrases(value, part.loops).some(isFigurePhrase)) {
-          return true
-        }
+        if (holds === 'text' && reader.phrases(value, part.loops).some(isFigurePhrase)) return true
       }
     }
   } catch (error) {
