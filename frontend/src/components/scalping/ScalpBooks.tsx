@@ -19,7 +19,7 @@ import { priceDecimals } from '@/lib/scalpingPrice'
 import { cn } from '@/lib/utils'
 import type { ScalpingPositionRow, StopExit, StopExitState } from '@/types/scalping'
 import type { Order, Trade } from '@/types/trading'
-import { RULE } from './scalpLook'
+import { OFF, RULE } from './scalpLook'
 
 interface ScalpBooksProps {
   /** List rows instead of tables, below 768. */
@@ -33,6 +33,8 @@ interface ScalpBooksProps {
   onRisk: (row: ScalpingPositionRow) => void
   /** Closes a row (the Action column's Close). */
   onClose: (row: ScalpingPositionRow) => void
+  /** Whether a Close of the row has no answer yet. */
+  isClosing: (row: ScalpingPositionRow) => boolean
   /** Lets the row's stop fire again, once the trader has checked the order book. */
   onArmAgain: (row: ScalpingPositionRow) => Promise<void>
 }
@@ -134,12 +136,13 @@ const LIST_ROW = cn('flex flex-col gap-1.5 border-b px-3 py-2.5', RULE)
 const PHONE_TAB =
   'max-md:rounded-sm max-md:border max-md:border-transparent max-md:after:hidden max-md:data-[state=active]:border-line max-md:data-[state=active]:bg-surface'
 
-interface PositionsProps extends Pick<ScalpBooksProps, 'onRisk' | 'onClose' | 'onArmAgain'> {
+interface PositionsProps
+  extends Pick<ScalpBooksProps, 'onRisk' | 'onClose' | 'isClosing' | 'onArmAgain'> {
   rows: ScalpingPositionRow[]
 }
 
 /** The positions book as a table, its symbol column pinned. */
-function PositionsTable({ rows, onRisk, onClose, onArmAgain }: PositionsProps) {
+function PositionsTable({ rows, onRisk, onClose, isClosing, onArmAgain }: PositionsProps) {
   return (
     <Table className="text-xs">
       <TableHeader>
@@ -219,7 +222,13 @@ function PositionsTable({ rows, onRisk, onClose, onArmAgain }: PositionsProps) {
                 </TableCell>
                 <TableCell className="py-1">
                   {open ? (
-                    <Button variant="danger-outline" size="xs" onClick={() => onClose(r)}>
+                    <Button
+                      variant="danger-outline"
+                      size="xs"
+                      className={OFF}
+                      aria-disabled={isClosing(r)}
+                      onClick={() => onClose(r)}
+                    >
                       Close
                     </Button>
                   ) : (
@@ -263,7 +272,7 @@ function PositionsTable({ rows, onRisk, onClose, onArmAgain }: PositionsProps) {
 }
 
 /** The positions book as list rows, below 768. */
-function PositionsList({ rows, onRisk, onClose, onArmAgain }: PositionsProps) {
+function PositionsList({ rows, onRisk, onClose, isClosing, onArmAgain }: PositionsProps) {
   return rows.length === 0 ? (
     <Empty>No positions or trades today</Empty>
   ) : (
@@ -314,7 +323,13 @@ function PositionsList({ rows, onRisk, onClose, onArmAgain }: PositionsProps) {
                   <Button variant="outline" size="touch" onClick={() => onRisk(r)}>
                     {r.sl != null || r.target != null ? 'Edit' : 'Set'}
                   </Button>
-                  <Button variant="danger-outline" size="touch" onClick={() => onClose(r)}>
+                  <Button
+                    variant="danger-outline"
+                    size="touch"
+                    className={OFF}
+                    aria-disabled={isClosing(r)}
+                    onClick={() => onClose(r)}
+                  >
                     Close
                   </Button>
                 </span>
@@ -494,9 +509,10 @@ export function ScalpBooks({
   totals,
   onRisk,
   onClose,
+  isClosing,
   onArmAgain,
 }: ScalpBooksProps) {
-  const positions = { rows: positionRows, onRisk, onClose, onArmAgain }
+  const positions = { rows: positionRows, onRisk, onClose, isClosing, onArmAgain }
   return (
     <Tabs defaultValue="positions" className="gap-0 bg-surface">
       <div

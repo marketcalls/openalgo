@@ -15,14 +15,14 @@
  * port mirror its logic). Long legs (BUY) trail with the stop below price; short
  * legs (SELL) mirror it.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
+import { showUntilClosed } from '@/lib/orderNotice'
 import type { ScalpingAction, ScalpingProduct, ScalpingSLState, StopExit } from '@/types/scalping'
-import { showToast } from '@/utils/toast'
+import { showToast, toast } from '@/utils/toast'
 import { useOrderEventRefresh } from './useOrderEventRefresh'
 
 const MIN_TRAIL_PROFIT = 1 // don't trail until >= 1 rupee in profit
-const PERSIST_THROTTLE_MS = 2000
 
 export interface SLState {
   symbol: string
@@ -78,6 +78,11 @@ export function fromBackend(s: ScalpingSLState): SLState {
     active: s.is_active ?? true,
     exit: s.exit_state ? { state: s.exit_state, message: s.exit_message ?? '' } : null,
   }
+}
+
+function withStop(slMap: Record<string, SLState>, key: string, sl: SLState | undefined) {
+  const { [key]: _before, ...others } = slMap
+  return sl ? { ...others, [key]: sl } : others
 }
 
 function toBackend(
@@ -142,12 +147,18 @@ export function evaluateTrail(
   }
 }
 
+/** Sends a change of a stop. Throws with the reason when the server has not made it. */
+async function send(change: Promise<{ status: string; message?: string }>) {
+  const { status, message } = await change.catch((e) => {
+    throw new Error(e.response?.data?.message || e.message || 'No answer')
+  })
+  if (status !== 'success') throw new Error(message || 'It was refused')
+}
+
 // `reloadSignal` (e.g. the app's Analyze/Live mode) re-loads the SL states when
 // it changes, so the displayed SLs match the active trading mode.
 export function useTrailingSL(reloadSignal?: unknown) {
   const [slMap, setSlMap] = useState<Record<string, SLState>>({})
-  const lastPersistRef = useRef<Record<string, number>>({})
-
   const warnedRef = useRef(false)
   // Load active SL states for display. Fully event-driven — refreshed when the
   // server-side risk monitor pushes a 'scalping_sl_update' (trail/clear) or on
@@ -183,34 +194,54 @@ export function useTrailingSL(reloadSignal?: unknown) {
     delay: 200,
   })
 
-  const persist = useCallback((sl: SLState, force = false) => {
-    const key = slKey(sl.symbol, sl.exchange, sl.product)
-    const now = Date.now()
-    if (!force && now - (lastPersistRef.current[key] ?? 0) < PERSIST_THROTTLE_MS) return
-    lastPersistRef.current[key] = now
-    scalpingApi.saveSL(toBackend(sl)).catch(() => {})
-  }, [])
+  const slMapRef = useRef(slMap)
+  useInsertionEffect(() => {
+    slMapRef.current = slMap
+  })
 
-  // Save SL config. The server-side monitor enforces it on the next poll; we
-  // also reflect it locally immediately for a responsive UI.
-  const setSL = useCallback(
-    (sl: SLState) => {
-      setSlMap((prev) => ({ ...prev, [slKey(sl.symbol, sl.exchange, sl.product)]: sl }))
-      persist(sl, true)
+  // Shows a changed stop at once, and what was there before when the server
+  // does not take the change: a row must not show a stop that nobody watches.
+  const change = useCallback(
+    async (
+      leg: Pick<SLState, 'symbol' | 'exchange' | 'product'>,
+      to: SLState | undefined,
+      sent: Promise<{ status: string; message?: string }>
+    ) => {
+      const key = slKey(leg.symbol, leg.exchange, leg.product)
+      const before = slMapRef.current[key]
+      setSlMap((prev) => withStop(prev, key, to))
+      const notice = `stop-change:${key}`
+      try {
+        await send(sent)
+        toast.dismiss(notice)
+      } catch (e) {
+        setSlMap((prev) => (prev[key] === to ? withStop(prev, key, before) : prev))
+        const what = to ? 'saved' : 'removed'
+        showUntilClosed(
+          notice,
+          'error',
+          `${leg.symbol}: The stop could not be ${what}: ${(e as Error).message}. The row shows what OpenAlgo has.`
+        )
+        loadStates()
+      }
     },
-    [persist]
+    [loadStates]
   )
 
-  const clearSL = useCallback((symbol: string, exchange: string, product: string) => {
-    const key = slKey(symbol, exchange, product)
-    setSlMap((prev) => {
-      const next = { ...prev }
-      delete next[key]
-      return next
-    })
-    delete lastPersistRef.current[key]
-    scalpingApi.deleteSL(symbol, exchange, product).catch(() => {})
-  }, [])
+  const setSL = useCallback(
+    (sl: SLState) => {
+      change(sl, sl, scalpingApi.saveSL(toBackend(sl)))
+    },
+    [change]
+  )
+
+  const clearSL = useCallback(
+    (symbol: string, exchange: string, product: ScalpingProduct) => {
+      const sent = scalpingApi.deleteSL(symbol, exchange, product)
+      change({ symbol, exchange, product }, undefined, sent)
+    },
+    [change]
+  )
 
   return { slMap, setSL, clearSL, reloadSL: loadStates }
 }

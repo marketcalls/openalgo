@@ -20,7 +20,7 @@ import {
   KeysHint,
 } from '@/components/scalping/ScalpParts'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
-import { CONTROL_H, DIVIDER, MICRO, RULE, TRIGGER_H } from '@/components/scalping/scalpLook'
+import { CONTROL_H, DIVIDER, MICRO, OFF, RULE, TRIGGER_H } from '@/components/scalping/scalpLook'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -35,6 +35,7 @@ import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
+import { useUnderWay } from '@/hooks/useUnderWay'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { clearStopNotice } from '@/lib/orderNotice'
 import { priceDecimals } from '@/lib/scalpingPrice'
@@ -128,6 +129,7 @@ const SELL_OFF =
 // Close All and Cancel All are always on screen. On a phone, and side by side
 // from 1280 up (where an open rail can leave each one about 150 wide), a label
 // that does not fit wraps rather than clips; two 16-high lines still fit in 36.
+const CLOSE_ALL = 'all'
 const FLATTEN =
   'h-11 min-w-0 flex-1 text-center text-sm max-md:h-auto max-md:min-h-11 max-md:px-2 max-md:leading-4 max-md:whitespace-normal md:w-full md:flex-none xl:h-auto xl:min-h-9 xl:w-auto xl:flex-1 xl:leading-4 xl:whitespace-normal'
 const SL_BUTTON = {
@@ -187,6 +189,12 @@ function loadChartTf(): string {
 function apiErrorMessage(e: unknown): string {
   const err = e as { response?: { data?: { message?: string } }; message?: string }
   return err.response?.data?.message || err.message || 'Order failed'
+}
+
+/** Whether the server shows a refused Close itself: in Analyze mode, unless it sent nothing (409). */
+function isShownByServer(appMode: string, e: unknown): boolean {
+  const status = (e as { response?: { status?: number } }).response?.status
+  return appMode === 'analyzer' && status !== undefined && status !== 409
 }
 
 function buildLeg(
@@ -828,18 +836,22 @@ export default function Scalping() {
   // SocketProvider (close_position_event / cancel_order_event / analyzer_update).
   // We only surface an error here when the global handler won't (live mode or a
   // transport error), to avoid duplicate notifications.
+  const { underWay: closing, track: trackClose } = useUnderWay()
   const doCloseAll = useCallback(async () => {
     try {
-      const res = await scalpingApi.closeAll()
-      if (res.status !== 'success' && appMode === 'live') {
-        showToast.error(res.message ?? 'Close all failed', 'orders')
-      }
+      await trackClose(CLOSE_ALL, async () => {
+        const res = await scalpingApi.closeAll()
+        if (res.status !== 'success' && appMode === 'live') {
+          showToast.error(res.message ?? 'Close all failed', 'orders')
+        } else if (res.message && res.left_out?.length) {
+          showToast.warning(res.message, 'orders')
+        }
+      })
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      if (!isShownByServer(appMode, e)) showToast.error(apiErrorMessage(e), 'orders')
     }
     refreshBooks()
-  }, [refreshBooks, appMode])
+  }, [refreshBooks, appMode, trackClose])
 
   const doCancelAll = useCallback(async () => {
     try {
@@ -860,23 +872,24 @@ export default function Scalping() {
       if (row.netQty === 0) return
       const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
       try {
-        const res = await scalpingApi.closeLeg({
-          symbol: row.symbol,
-          exchange: row.exchange,
-          action,
-          quantity: Math.abs(row.netQty),
-          product: row.product,
+        await trackClose(slKey(row.symbol, row.exchange, row.product), async () => {
+          const res = await scalpingApi.closeLeg({
+            symbol: row.symbol,
+            exchange: row.exchange,
+            action,
+            quantity: Math.abs(row.netQty),
+            product: row.product,
+          })
+          if (res.status !== 'success' && appMode === 'live') {
+            showToast.error(res.message ?? 'Close failed', 'orders')
+          }
         })
-        if (res.status !== 'success' && appMode === 'live') {
-          showToast.error(res.message ?? 'Close failed', 'orders')
-        }
       } catch (e) {
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        if (!isShownByServer(appMode, e)) showToast.error(apiErrorMessage(e), 'orders')
       }
       refreshBooks()
     },
-    [refreshBooks, appMode]
+    [refreshBooks, appMode, trackClose]
   )
 
   const armStopAgain = useCallback(
@@ -1534,7 +1547,8 @@ export default function Scalping() {
   const closeAllButton = (
     <Button
       variant="danger-outline"
-      className={cn(FLATTEN, 'md:h-11')}
+      className={cn(FLATTEN, OFF, 'md:h-11')}
+      aria-disabled={closing.includes(CLOSE_ALL)}
       onClick={doCloseAll}
       title="Closes only the scalping strategy's positions (freeze-safe), not the whole account"
     >
@@ -1749,6 +1763,9 @@ export default function Scalping() {
           })
         }
         onClose={doCloseRow}
+        isClosing={(r) =>
+          closing.includes(CLOSE_ALL) || closing.includes(slKey(r.symbol, r.exchange, r.product))
+        }
         onArmAgain={armStopAgain}
       />
 

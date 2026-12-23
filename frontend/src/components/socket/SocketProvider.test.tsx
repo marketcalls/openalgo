@@ -632,6 +632,37 @@ describe('Historify on the shared connection', () => {
     expect(toasts.success).toHaveBeenCalledWith('BUY Order Placed for Symbol: SBIN, Order ID: 42')
   })
 
+  it.each([
+    { successful: 2, total: 2, caller_tells: false, shown: 'success' },
+    { successful: 2, total: 2, caller_tells: true, shown: 'success' },
+    { successful: 1, total: 2, caller_tells: false, shown: 'error' },
+    { successful: 0, total: 2, caller_tells: false, shown: 'error' },
+    { successful: 1, total: 2, caller_tells: true, shown: null },
+  ] as const)('counts the orders of a split order: $successful of $total, caller tells: $caller_tells', ({
+    shown,
+    ...counts
+  }) => {
+    renderHistorify()
+    for (const mock of Object.values(toasts)) mock.mockClear()
+
+    act(() => {
+      onlySocket().fire('order_event', {
+        symbol: 'NIFTY',
+        action: 'SELL',
+        orderid: `${counts.successful}/${counts.total} orders`,
+        ...counts,
+      })
+    })
+
+    const { success, error } = toasts
+    expect(success.mock.calls.length + error.mock.calls.length).toBe(shown ? 1 : 0)
+    if (shown) {
+      expect(toasts[shown]).toHaveBeenCalledWith(
+        `${counts.successful} of 2 SELL orders placed for NIFTY`
+      )
+    }
+  })
+
   it('still reports a cancelled download job', async () => {
     renderHistorify()
     const socket = onlySocket()

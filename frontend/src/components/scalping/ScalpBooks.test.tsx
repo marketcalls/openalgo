@@ -34,6 +34,7 @@ const show = (phone: boolean, state: StopExitState | null, onArmAgain = vi.fn(as
       totals={null}
       onRisk={() => {}}
       onClose={() => {}}
+      isClosing={() => false}
       onArmAgain={onArmAgain}
     />
   )

@@ -88,6 +88,8 @@ export interface ScalpingOrderResponse {
   status: string
   orderid?: string
   message?: string
+  /** Positions that Close all did not touch, because another Close of them is under way. */
+  left_out?: string[]
 }
 
 // Stop-loss / trailing-SL state persisted per (symbol, exchange, product) leg.

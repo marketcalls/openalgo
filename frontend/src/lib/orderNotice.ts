@@ -13,6 +13,20 @@ export interface OrderNotice {
   seen_before?: boolean
 }
 
+/** Orders that were placed: the payload of `order_event`. */
+export interface OrderEventData {
+  symbol: string
+  action: string
+  orderid: string
+  batch_order?: boolean
+  is_last_order?: boolean
+  /** How many orders of a split order were placed, of `total`. */
+  successful?: number
+  total?: number
+  /** Whoever ordered it tells the trader when fewer were placed than wanted. */
+  caller_tells?: boolean
+}
+
 export type NoticeType = 'success' | 'error' | 'warning' | 'info'
 
 const CLOSED_KEY = 'closed-order-notices'
@@ -31,6 +45,19 @@ function rememberClosed(id: string, message: string | undefined) {
   } catch {
     // Without storage a closed notice shows again on the next connection.
   }
+}
+
+/** What to show for placed orders, or null when somebody else tells the trader. */
+export function placedNotice(data: OrderEventData): { type: NoticeType; message: string } | null {
+  const action = data.action.toUpperCase()
+  if (data.total === undefined) {
+    const message = `${action} Order Placed for Symbol: ${data.symbol}, Order ID: ${data.orderid}`
+    return { type: action === 'BUY' ? 'success' : 'error', message }
+  }
+  const wentOut = data.successful === data.total
+  if (!wentOut && data.caller_tells) return null
+  const message = `${data.successful} of ${data.total} ${action} orders placed for ${data.symbol}`
+  return { type: wentOut ? 'success' : 'error', message }
 }
 
 export function noticeType(status: string | undefined): NoticeType {

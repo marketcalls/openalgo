@@ -1,8 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithQuery } from '@/test/queryRender'
-import { screen, userEvent } from '@/test/test-utils'
+import { act, fireEvent, screen, userEvent, waitFor } from '@/test/test-utils'
 
-const mocks = vi.hoisted(() => ({ getPositions: vi.fn(), saveSL: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  getPositions: vi.fn(),
+  saveSL: vi.fn(),
+  closeLeg: vi.fn(),
+  closeAll: vi.fn(),
+}))
+
+const toasts = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warning: vi.fn(),
+  info: vi.fn(),
+  dismiss: vi.fn(),
+}))
+vi.mock('sonner', () => ({ toast: toasts }))
 
 const SYMBOL = 'NIFTY29DEC2624000CE'
 
@@ -30,6 +44,8 @@ vi.mock('@/api/scalping', () => {
       getStrikes: nothing,
       getSLStates: nothing,
       saveSL: mocks.saveSL,
+      closeLeg: mocks.closeLeg,
+      closeAll: mocks.closeAll,
     },
   }
 })
@@ -48,12 +64,16 @@ vi.mock('@/hooks/useMarketData', () => ({
 
 import Scalping from './Scalping'
 
-const openDialog = async (figures: Record<string, string>) => {
+const openPage = (figures: Record<string, string>) => {
   mocks.getPositions.mockResolvedValue({
     status: 'success',
     data: [{ symbol: SYMBOL, exchange: 'NFO', product: 'NRML', pnl: '0.00', ...figures }],
   })
   renderWithQuery(<Scalping />)
+}
+
+const openDialog = async (figures: Record<string, string>) => {
+  openPage(figures)
   await userEvent.click(await screen.findByRole('button', { name: 'Set' }))
 }
 
@@ -97,5 +117,63 @@ describe('a stop set from the position row', () => {
     await userEvent.type(screen.getByLabelText('Stop-loss price'), '95')
     expect(screen.getByText(/No price is known for this leg yet/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  })
+})
+
+describe('a Close without an answer yet', () => {
+  const answerTo = (mock: typeof mocks.closeLeg) => {
+    let answer = (_response: object) => {}
+    mock.mockReset().mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve
+      })
+    )
+    return (response: object) => act(async () => answer(response))
+  }
+  const isOff = (name: RegExp | string) =>
+    screen.getByRole('button', { name }).getAttribute('aria-disabled') === 'true'
+
+  beforeEach(() => {
+    openPage({ quantity: '3600', average_price: '100.00', ltp: '99.50' })
+  })
+
+  it('switches the button of its row off, and Close all stays on for the others', async () => {
+    const answer = answerTo(mocks.closeLeg)
+    await userEvent.click(await screen.findByRole('button', { name: 'Close' }))
+    expect(isOff('Close')).toBe(true)
+    expect(isOff(/Close All/)).toBe(false)
+
+    await answer({ status: 'success' })
+    await waitFor(() => expect(isOff('Close')).toBe(false))
+  })
+
+  it('leaves F6 to the server, which refuses a second one', async () => {
+    const answer = answerTo(mocks.closeAll)
+    const message = 'Your Close is already under way. Nothing was sent for this one.'
+    mocks.closeAll.mockRejectedValueOnce({ response: { status: 409, data: { message } } })
+    await screen.findByRole('button', { name: 'Close' })
+    fireEvent.keyDown(window, { key: 'F6' })
+    expect(isOff(/Close All/)).toBe(true)
+    expect(isOff('Close')).toBe(true)
+
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'F6' })
+    })
+    expect(mocks.closeAll).toHaveBeenCalledTimes(2)
+    expect(toasts.error).toHaveBeenCalledWith(message, undefined)
+    expect(isOff(/Close All/)).toBe(true)
+
+    await answer({ status: 'success' })
+    await waitFor(() => expect(isOff(/Close All/)).toBe(false))
+  })
+
+  it('says which positions Close all has left out', async () => {
+    const message = `Closed 1 scalping position(s). Left out: ${SYMBOL}.`
+    mocks.closeAll.mockReset().mockResolvedValue({ status: 'success', message, left_out: [SYMBOL] })
+    await screen.findByRole('button', { name: 'Close' })
+    await act(async () => {
+      fireEvent.keyDown(window, { key: 'F6' })
+    })
+    expect(toasts.warning).toHaveBeenCalledWith(message, undefined)
   })
 })
