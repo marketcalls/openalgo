@@ -2735,8 +2735,8 @@ def reseal_secrets() -> tuple[int, int]:
     """Seal under this install's key every saved secret an older release wrote.
 
     A row that does not open is left as it is, so nothing is lost and the
-    trader can still enter it again, and so is one they saved again meanwhile. Nothing is read from the key store when
-    every row is already sealed.
+    trader can still enter it again, and so is one they saved again meanwhile.
+    Nothing is read from the key store when every row is already sealed.
 
     Returns:
         ``(resealed, unreadable)``.
