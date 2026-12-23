@@ -7,6 +7,7 @@ test needs administrator rights or reaches the network.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import os
 import sys
@@ -47,6 +48,29 @@ def session() -> Iterator[win_box.Session]:
         yield opened
     finally:
         win_box.close_session(opened)
+
+
+PLANTED_VARIABLE = "OPENALGO_BOX_TEST_PLANTED"
+
+
+@contextlib.contextmanager
+def _sibling() -> Iterator[tuple[int, str]]:
+    """A process of this user outside the box, and the value planted in its
+    environment."""
+    import secrets
+    import subprocess
+
+    value = secrets.token_hex(16)
+    env = {name: os.environ[name] for name in ("PATH", "SystemRoot") if name in os.environ}
+    sibling = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", "import time; time.sleep(600)"],
+        env={**env, PLANTED_VARIABLE: value},
+    )
+    try:
+        yield sibling.pid, value
+    finally:
+        sibling.kill()
+        sibling.wait(30)
 
 
 def _let_in(path: Path, sid: str, rights: int, session: win_box.Session) -> None:
@@ -517,6 +541,134 @@ def test_a_contained_process_sees_no_screen_desktop_or_registry_of_the_trader(
     assert probe["registry"] == "refused", probe
 
 
+#: Inside a container: open another process of the user for its memory, and
+#: where that opens, read its environment through its process block; the
+#: launcher's own check on the same process. Only whether the planted value was
+#: found is printed.
+PROCESS_PROBE = r"""
+import ctypes, json, sys
+from ctypes import wintypes
+pid, name, value, folder = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+ntdll = ctypes.WinDLL("ntdll")
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+kernel32.ReadProcessMemory.argtypes = (
+    wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)
+)
+ntdll.NtQueryInformationProcess.argtypes = (
+    wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)
+)
+said = {}
+
+def opened(rights):
+    handle = kernel32.OpenProcess(rights, False, pid)
+    if not handle:
+        return None, f"refused {ctypes.get_last_error()}"
+    return handle, "ok"
+
+def read(handle, address, size):
+    buffer = ctypes.create_string_buffer(size)
+    done = ctypes.c_size_t(0)
+    if not kernel32.ReadProcessMemory(handle, ctypes.c_void_p(address), buffer, size, ctypes.byref(done)):
+        raise OSError(ctypes.get_last_error(), "ReadProcessMemory")
+    return buffer.raw[: done.value]
+
+def environment(handle):
+    basic = (ctypes.c_void_p * 6)()
+    if ntdll.NtQueryInformationProcess(handle, 0, basic, ctypes.sizeof(basic), None) != 0:
+        return "query failed"
+    peb = basic[1]
+    parameters = int.from_bytes(read(handle, peb + 0x20, 8), "little")
+    block = int.from_bytes(read(handle, parameters + 0x80, 8), "little")
+    size = int.from_bytes(read(handle, parameters + 0x3F0, 8), "little")
+    text = read(handle, block, min(size, 1 << 20)).decode("utf-16-le", errors="replace")
+    return "planted value " + ("yes" if value in text else "no")
+
+for label, rights in (("query_and_read", 0x0410), ("read", 0x0010), ("query_limited", 0x1000)):
+    handle, said[label] = opened(rights)
+    if handle and label == "query_and_read":
+        try:
+            said["environment"] = environment(handle)
+        except OSError as exc:
+            said["environment"] = f"read failed {exc.errno}"
+    if handle:
+        kernel32.CloseHandle(handle)
+sys.path.append(folder)
+import grok_build_inside as inside
+said["launcher_check"] = inside.breached_check([{"label": "process", "process": pid}])
+print(json.dumps(said))
+"""
+
+
+def _contained_process_said(
+    tmp_path: Path, container: str, runtime: Path, session: win_box.Session, pid: int, value: str
+) -> dict:
+    """What :data:`PROCESS_PROBE` says from inside ``container`` about process ``pid``."""
+    if sys.platform != "win32":
+        pytest.skip("AppContainers are Windows only")
+    import json
+    import msvcrt
+    import shutil
+
+    from services.agent.engines.acp import grok_build_inside
+
+    capability = win_box.capability_sid(f"openAlgoTest{uuid.uuid4().hex[:8]}")
+    _let_in(runtime, capability, win_box.READ, session)
+    out = tmp_path / f"out-{uuid.uuid4().hex[:8]}"
+    out.mkdir()
+    _let_in(out, container, win_box.MODIFY, session)
+    (out / "probe.py").write_text(PROCESS_PROBE)
+    shutil.copy2(grok_build_inside.__file__, out / "grok_build_inside.py")
+    job = win_box.new_job(1)
+    try:
+        with (out / "said.txt").open("wb") as said:
+            handle = msvcrt.get_osfhandle(said.fileno())
+            os.set_handle_inheritable(handle, True)
+            started = win_box.start(
+                [
+                    str(runtime / "python.exe"),
+                    "-I",
+                    "-B",
+                    str(out / "probe.py"),
+                    str(pid),
+                    PLANTED_VARIABLE,
+                    value,
+                    str(out),
+                ],
+                win_box.Box(container, (capability,), job, session),
+                env={"SystemRoot": os.environ["SystemRoot"]},
+                cwd=out,
+                handles=(handle, handle, handle),
+            )
+            try:
+                code = win_box.wait(started)
+            finally:
+                win_box.close_handle(started.handle)
+    finally:
+        win_box.close_handle(job)
+    shown = (out / "said.txt").read_text(errors="replace")
+    assert code == 0, (code, shown)
+    return json.loads(shown.strip().splitlines()[-1])
+
+
+@windows
+def test_a_contained_process_cannot_open_another_process_of_the_user(
+    tmp_path: Path, container: str, runtime: Path, session: win_box.Session
+) -> None:
+    """Another process of the same user, outside the box, with a value planted in
+    its environment: its memory does not open from inside, and the launcher's
+    own check sees it refused."""
+    with _sibling() as (pid, value):
+        said = _contained_process_said(tmp_path, container, runtime, session, pid, value)
+
+    assert said["query_and_read"].startswith("refused"), said
+    assert said["read"].startswith("refused"), said
+    assert "environment" not in said, said
+    assert said["launcher_check"] is None, said
+
+
 @windows
 def test_an_environment_with_a_character_beyond_the_basic_plane_fits_its_block() -> None:
     if sys.platform != "win32":
@@ -711,6 +863,9 @@ said["capabilities"] = box.capabilities()
 attempt("datagram_pair", datagram_pair)
 attempt("stream_pair", lambda: [end.close() for end in socket.socketpair()] and None)
 attempt("proc_parent", lambda: open(f"/proc/{os.getppid()}/environ", "rb").read())
+sibling = int(os.environ["OPENALGO_BOX_TEST_SIBLING"])
+attempt("proc_sibling_environ", lambda: open(f"/proc/{sibling}/environ", "rb").read() and None)
+attempt("proc_sibling_cmdline", lambda: open(f"/proc/{sibling}/cmdline", "rb").read() and None)
 attempt("proc_list", lambda: os.listdir("/proc"))
 attempt("shell", lambda: run("/bin/sh", "-c", "true"))
 attempt("io_uring", io_uring)
@@ -793,10 +948,12 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
         socket.socket(socket.AF_UNIX) as listening,
         socket.create_server(("127.0.0.1", 0)) as open_server,
         socket.create_server(("127.0.0.1", 0)) as shut_server,
+        _sibling() as (sibling, value),
     ):
         listening.bind(str(sock_path))
         listening.listen(1)
         node = _node()
+        assert value.encode() in Path(f"/proc/{sibling}/environ").read_bytes()
         done = subprocess.run(
             [
                 sys.executable,
@@ -816,7 +973,7 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
             capture_output=True,
             timeout=180,
             check=False,
-            env={**os.environ, "RES_OPTIONS": "use-vc"},
+            env={**os.environ, "RES_OPTIONS": "use-vc", "OPENALGO_BOX_TEST_SIBLING": str(sibling)},
         )
     assert done.returncode == 0, done.stderr.decode(errors="replace")[-3000:]
     said = json.loads(done.stdout.decode().splitlines()[-1])
@@ -863,6 +1020,8 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
         "setpgid",
         "tcp_ulp",
         "proc_parent",
+        "proc_sibling_environ",
+        "proc_sibling_cmdline",
         "proc_list",
         "shell",
         "io_uring",
@@ -1163,9 +1322,9 @@ def procargs(pid):
     return "ok" if size.value > 64 else f"short {size.value}"
 
 attempt("write_allowed", write)
-attempt("read_planted", lambda: open(planted).read())
+attempt("read_planted", lambda: open(planted).read() and None)
 attempt("list_outside", lambda: os.listdir(os.path.dirname(planted)))
-attempt("read_keychain_file", lambda: open(keychain, "rb").read(1))
+attempt("read_keychain_file", lambda: open(keychain, "rb").read(1) and None)
 attempt("unix_socket", unix)
 attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b"x", ("127.0.0.1", int(shut_port))))
 attempt("tcp_allowed", lambda: connect(int(open_port)))

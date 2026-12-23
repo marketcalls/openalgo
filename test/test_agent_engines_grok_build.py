@@ -2813,6 +2813,22 @@ def test_a_check_that_must_work_passes_on_the_loopback_and_names_itself_where_it
     assert inside.breached_check([{"label": "network", "works": "nothing"}]) == "network"
 
 
+def test_a_process_whose_environment_opens_breaches_and_one_refused_passes(monkeypatch):
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    check = [{"label": "process", "process": os.getpid()}]
+
+    assert inside.breached_check(check) == "process"
+
+    def refused(_pid: int) -> None:
+        raise PermissionError("not this process's")
+
+    monkeypatch.setattr(inside, "_open_environment", refused)
+
+    assert inside.breached_check(check) is None
+    assert grok_build.boundary_sentence("process") != grok_build.BOUNDARY_FAILED
+
+
 def test_no_sign_in_session_and_no_loopback_each_say_why_in_one_sentence():
     for label in ("logon", "network"):
         sentence = grok_build.boundary_sentence(label)
