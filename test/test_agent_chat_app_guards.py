@@ -467,11 +467,9 @@ class TestAfterThePairingEnds:
         ]
 
     def test_a_send_waiting_out_a_rate_limit_is_not_sent_again(
-        self, platforms: dict[str, Platform], monkeypatch: pytest.MonkeyPatch
+        self, platforms: dict[str, Platform], module_sleep: Any
     ) -> None:
-        monkeypatch.setattr(
-            discord_chat.time, "sleep", lambda _seconds: channels.unpair(USER, "discord")
-        )
+        module_sleep(discord_chat, lambda _seconds: channels.unpair(USER, "discord"))
         platforms["discord"].rate_limited = 1
         account = agent_db.ChannelAccount("discord", discord_tests.TRADER, discord_tests.DM, "@t")
 
