@@ -163,6 +163,21 @@ def test_a_new_level_between_two_tries_keeps_what_was_sold(desk, lag, script, re
     assert not desk.stop_is_on()
 
 
+def test_a_record_that_cannot_be_written_back_leaves_the_stop_saved(desk, monkeypatch) -> None:
+    def broken(*_args: object) -> None:
+        raise OSError("disk I/O error")
+
+    exchange = desk.open(1800, ["fill@12"])
+    fire(desk, 1)
+    desk.remove_stop()
+    monkeypatch.setattr(scalping_db, "lock_wait", broken)
+    monkeypatch.setattr(scalping_db.db_session, "rollback", broken)
+    desk.set_stop(distance=8.0)
+    assert desk.stop_row()["current_sl"] == 92.0
+    fall_on(desk, 30)
+    assert sizes(exchange) == [1800]
+
+
 def test_a_new_level_saved_right_after_a_restart_keeps_what_was_sold(desk) -> None:
     exchange = desk.open(3600, ["fill", "refused"])
     exchange.position_lag = 90.0
@@ -588,20 +603,23 @@ def test_changing_the_stop_at_any_moment_of_an_exit_never_sells_twice(desk, seed
             desk.start_app()
             desk.notices.clear()
         if chance.random() < 0.3:
-            while desk.monitor._exit_inflight:
-                desk.clock.run(1)
-            desk.clock.run(exchange.position_lag + 4)
-            for order in exchange.placed:
-                waiting = order["quantity"] - sum(q for q, _when in order["fills"])
-                if waiting:
-                    exchange.fill(order)
-            desk.clock.run(exchange.position_lag + 1)
+            let_the_book_catch_up(desk, exchange)
             if exchange.left():
                 desk.set_stop()
     assert exchange.may_close() <= exchange.opened
     assert exchange.opened % FREEZE in (0, 75)
     desk.clock.run(60)
     assert not desk.notices or not desk.notices[-1][1].startswith("No answer from the broker yet")
+
+
+def let_the_book_catch_up(desk, exchange) -> None:
+    while desk.monitor._exit_inflight:
+        desk.clock.run(1)
+    desk.clock.run(exchange.position_lag + 4)
+    for order in exchange.placed:
+        if order["quantity"] > sum(q for q, _when in order["fills"]):
+            exchange.fill(order)
+    desk.clock.run(exchange.position_lag + 1)
 
 
 def scalping_leg():

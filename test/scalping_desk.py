@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -201,6 +202,16 @@ def load_whole_plugin(monkeypatch: pytest.MonkeyPatch, name: str) -> Any:
             if hasattr(owner, lookup):
                 monkeypatch.setattr(owner, lookup, fake)
     return module
+
+
+def fake_sleep_here(monkeypatch: pytest.MonkeyPatch, fake: Callable[[float], object]) -> None:
+    """Fake ``time.sleep`` for the calling thread; threads of other tests keep the real one."""
+    here, real = threading.get_ident(), time.sleep
+
+    def sleep(seconds: float) -> None:
+        (fake if threading.get_ident() == here else real)(seconds)
+
+    monkeypatch.setattr(time, "sleep", sleep)
 
 
 def use_network(

@@ -158,17 +158,29 @@ class WhatsAppAlertService:
                 self._is_sending_notices = True
 
     def _send_stop_notices(self) -> None:
+        """Send what waits, one after the other. A notice that fails holds up no other."""
+        try:
+            while True:
+                with self._lock:
+                    if not self._stop_notices:
+                        self._is_sending_notices = False
+                        return
+                    notice = self._stop_notices.popleft()
+                try:
+                    self._send_once_connected(*notice)
+                except Exception:
+                    logger.exception("A WhatsApp notice about a stop was not sent")
+        except BaseException:
+            with self._lock:
+                self._is_sending_notices = False
+            raise
+
+    def _send_once_connected(self, whatsapp_jid: str, message: str, wait_until: float) -> None:
         from services.whatsapp_bot_service import whatsapp_bot_service
 
-        while True:
-            with self._lock:
-                if not self._stop_notices:
-                    self._is_sending_notices = False
-                    return
-                whatsapp_jid, message, wait_until = self._stop_notices.popleft()
-            while not whatsapp_bot_service.is_ready() and time.monotonic() < wait_until:
-                time.sleep(1.0)
-            self.send_alert_sync(whatsapp_jid, message)
+        while not whatsapp_bot_service.is_ready() and time.monotonic() < wait_until:
+            time.sleep(1.0)
+        self.send_alert_sync(whatsapp_jid, message)
 
     def send_order_alert(
         self,

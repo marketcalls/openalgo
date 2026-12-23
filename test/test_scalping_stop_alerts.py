@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 
+import greenlet
 import pytest
 from scalping_desk import LEG, SYMBOL, ThreadsInTheClock
 
@@ -429,6 +430,7 @@ class WhatsApp:
 
         self.sent: list[tuple[str, int]] = []
         self.asked = 0
+        self.fails_once_with: BaseException | None = None
         self._clock = clock
         self._started = clock.now
         self._after = after
@@ -446,6 +448,9 @@ class WhatsApp:
 
     def _is_ready(self) -> bool:
         self.asked += 1
+        error, self.fails_once_with = self.fails_once_with, None
+        if error is not None:
+            raise error
         return self._clock.now - self._started >= self._after
 
     def _send(self, text: str, **_kwargs: object) -> dict:
@@ -478,6 +483,28 @@ def test_the_notices_that_wait_for_whatsapp_arrive_in_order(monkeypatch, clock) 
     WhatsAppChannel().deliver(alert_for(replace(EVENT, text="fourth")))
     clock.run(1)
     assert len(device.sent) == 4
+
+
+@pytest.mark.parametrize(
+    ("error", "sent_at_once"),
+    [(RuntimeError("database is locked"), ["second"]), (greenlet.GreenletExit(), [])],
+    ids=["an error", "the thread is ended"],
+)
+def test_a_notice_that_fails_holds_up_no_later_one(monkeypatch, clock, error, sent_at_once) -> None:
+    device = WhatsApp(monkeypatch, clock, after=0)
+    device.fails_once_with = error
+    texts = ["first", "second", "third"]
+
+    def arrived() -> list[str]:
+        return [text for message, _when in device.sent for text in texts if text in message]
+
+    for text in texts[:2]:
+        WhatsAppChannel().deliver(alert_for(replace(EVENT, text=text)))
+    clock.run(10)
+    assert arrived() == sent_at_once
+    WhatsAppChannel().deliver(alert_for(replace(EVENT, text="third")))
+    clock.run(10)
+    assert arrived() == ["second", "third"]
 
 
 def test_a_notice_about_a_stop_is_dropped_when_whatsapp_stays_away(monkeypatch, clock) -> None:

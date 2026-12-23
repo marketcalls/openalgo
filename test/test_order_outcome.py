@@ -9,7 +9,6 @@ order at the broker. No broker account and no network are involved.
 
 import ast
 import json
-import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,7 +16,13 @@ from typing import Any
 
 import httpx
 import pytest
-from scalping_desk import PLACED, load_plugin, load_whole_plugin, use_network
+from scalping_desk import (
+    PLACED,
+    fake_sleep_here,
+    load_plugin,
+    load_whole_plugin,
+    use_network,
+)
 from test_position_read_failure import BROKERS, REQUEST_AWARE, SPECS
 
 import database.auth_db as auth_db
@@ -97,7 +102,7 @@ class Broker:
 
 @pytest.fixture
 def plugin(monkeypatch):
-    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    fake_sleep_here(monkeypatch, lambda _seconds: None)
 
     def build(name, answer):
         broker = Broker(name, load_plugin(monkeypatch, name), answer)
@@ -221,7 +226,7 @@ def test_a_price_that_cannot_be_read_says_nothing_about_the_order(
     monkeypatch, name, is_refused, failure
 ):
     """Every request before the order fails. A plugin that starts to read a price fails here."""
-    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    fake_sleep_here(monkeypatch, lambda _seconds: None)
     before_the_order = 1 if name in READS_A_PRICE_WITH_A_POST else 0
     writes: list[str] = []
 
@@ -571,7 +576,7 @@ def position(monkeypatch):
         module = load_plugin(monkeypatch, name)
         for attribute, fake in spec.patches.items():
             monkeypatch.setattr(module, attribute, fake)
-        monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+        fake_sleep_here(monkeypatch, lambda _seconds: None)
         monkeypatch.setattr("database.settings_db.get_analyze_mode", lambda: False)
         for owner in (positionbook_service, auth_db):
             monkeypatch.setattr(owner, "get_auth_token_broker", lambda _key: (spec.auth, name))

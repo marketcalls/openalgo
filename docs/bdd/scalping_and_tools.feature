@@ -22,7 +22,7 @@ Feature: Scalping terminal and current analytics tools
     Then the exit action is derived from the current position side
     And the requested exit cannot increase exposure
 
-  # Source: database/scalping_db.py:45, database/scalping_db.py:290, blueprints/scalping.py:975
+  # Source: database/scalping_db.py:46, database/scalping_db.py:291, blueprints/scalping.py:975
   Scenario: Stop and trailing-stop state persists by mode and leg
     Given a live or analyzer position has a stop configuration
     When the stop state is saved

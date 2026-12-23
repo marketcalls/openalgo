@@ -533,9 +533,8 @@ def test_starting_adds_the_column_an_earlier_table_lacks(desk, monkeypatch, tmp_
         scalping_db.init_db()
         scalping_db.init_db()
         with engine.connect() as rows:
-            assert rows.execute(text("SELECT symbol, stop FROM scalping_stop_exit")).all() == [
-                ("OTHER", "")
-            ]
+            saved = rows.execute(text("SELECT symbol, stop FROM scalping_stop_exit"))
+            assert [(row.symbol, row.stop) for row in saved] == [("OTHER", "")]
         exchange = desk.open(3600, ["fill", "lost_resting"])
         desk.breach(10)
         desk.start_app()

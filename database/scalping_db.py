@@ -9,6 +9,7 @@ persists each active leg's SL config so it survives a page reload — keyed by
 - scoped_session registered in app.py teardown_appcontext for FD hygiene
 """
 
+import contextlib
 import json
 import logging
 
@@ -440,7 +441,8 @@ def save_stop_exit(symbol: str, exchange: str, product: str, mode: str, sent: st
         return True
     except Exception as e:
         logger.exception(f"Error saving a scalping stop exit: {e}")
-        db_session.rollback()
+        with contextlib.suppress(Exception):
+            db_session.rollback()
         return False
 
 
