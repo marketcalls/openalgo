@@ -68,7 +68,8 @@ shows the built-in bot's. The command levels are now this one setting.
   third of the margin the short needs, so 5x intraday became 15x.
 - **A triggered stop-limit order fills.** Once its trigger is touched it is a
   limit order; it used to wait for the trigger again and miss the pullback. A
-  stop-limit order already open when you upgrade waits for its trigger once more.
+  stop-limit order already open when you upgrade waits for its trigger once more,
+  and is not filled before the database has recorded that.
 - **The order book lists every order still working**, whatever day it was placed,
   so Cancel All reaches it too. Orders from earlier days were hidden while they
   still held margin.

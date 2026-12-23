@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
+import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -270,3 +272,124 @@ def test_an_upgrade_that_dies_midway_is_done_by_the_next_start(ledger: Ledger) -
         _start_up()
         assert ledger.order(stop)["status"] == "trigger pending"
         assert get_config(STOPS_REQUEUED_KEY) == "1"
+
+
+@contextmanager
+def _write_lock_held_elsewhere() -> Iterator[None]:
+    """Another program is writing to the sandbox database and does not finish."""
+    from database.sandbox_db import engine
+
+    with closing(sqlite3.connect(str(engine.url.database), isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        yield
+        other.execute("ROLLBACK")
+
+
+def test_an_open_stop_does_not_fill_early_when_the_first_start_found_the_database_busy(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import database
+
+    stop = _resting_past_trigger(ledger)
+    with _database_from_an_earlier_release():
+        with _write_lock_held_elsewhere():
+            with monkeypatch.context() as patch:
+                patch.setattr(database, "LOCK_RETRY_BUDGET_S", 0.2)
+                _start_up()
+            began = time.monotonic()
+            ledger.tick(90, stop)
+            assert time.monotonic() - began < 5, "every other order waited for this one"
+            assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == ("open", [])
+
+        time.sleep(1.1)
+        ledger.tick(90, stop)
+        assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == (
+            "trigger pending",
+            [],
+        )
+        ledger.tick(102, stop)
+        ledger.tick(99, stop)
+        assert ledger.order(stop)["fills"] == [Decimal("101")]
+
+
+def test_an_engine_that_read_the_stop_before_the_upgrade_finished_does_not_fill_it(
+    ledger: Ledger,
+) -> None:
+    from database.sandbox_db import SandboxOrders
+    from sandbox.execution_engine import ExecutionEngine
+
+    stop = _resting_past_trigger(ledger)
+
+    def read_then_decide() -> None:
+        order = SandboxOrders.query.filter_by(orderid=stop).one()
+        _start_up()
+        assert order.order_status == "open"
+        ExecutionEngine()._process_order(order, quote(90))
+
+    with _database_from_an_earlier_release():
+        run_in_thread(read_then_decide)
+        assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == (
+            "trigger pending",
+            [],
+        )
+
+
+@contextmanager
+def _database_that_skipped_the_trigger_pending_upgrade() -> Iterator[None]:
+    """sandbox_orders as releases before 2.0.1.6 created it, then the database as it was."""
+    from database.sandbox_db import db_session, engine
+
+    db_session.remove()
+    with (
+        closing(sqlite3.connect(str(engine.url.database))) as live,
+        closing(sqlite3.connect(":memory:")) as saved,
+    ):
+        live.backup(saved)
+        (table,) = live.execute(
+            "SELECT sql FROM sqlite_master WHERE name = 'sandbox_orders'"
+        ).fetchone()
+        narrower = table.replace("'trigger pending', ", "")
+        assert narrower != table
+        live.executescript(f"""
+            DELETE FROM sandbox_orders WHERE order_status = 'trigger pending';
+            ALTER TABLE sandbox_orders RENAME TO orders_as_they_were;
+            {narrower};
+            INSERT INTO sandbox_orders SELECT * FROM orders_as_they_were;
+            DROP TABLE orders_as_they_were;
+        """)
+        try:
+            yield
+        finally:
+            db_session.remove()
+            saved.backup(live)
+
+
+def test_only_open_stops_are_held_until_a_database_that_skipped_an_upgrade_gets_it(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pathlib import Path
+
+    from database.sandbox_db import engine
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "upgrade"))
+    from upgrade.migrate_sandbox_trigger_pending import widen_order_status_constraint
+
+    stop = _resting_past_trigger(ledger)
+    limit = ledger.place("BUY", 10, 91, ltp=95)
+    with (
+        _database_from_an_earlier_release(),
+        _database_that_skipped_the_trigger_pending_upgrade(),
+    ):
+        _start_up()
+        ledger.tick(90, stop, limit)
+        assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == ("open", [])
+        assert ledger.order(limit)["fills"] == [Decimal("91")]
+
+        with engine.connect() as conn:
+            widen_order_status_constraint(conn)
+        _start_up()
+        assert ledger.order(stop)["status"] == "trigger pending"
+        ledger.tick(90, stop)
+        ledger.tick(102, stop)
+        ledger.tick(99, stop)
+        assert ledger.order(stop)["fills"] == [Decimal("101")]
