@@ -96,7 +96,7 @@ def release_platform(
     arch = "arm64" if word in ("arm64", "aarch64") else "x64"
     if system.startswith("linux"):
         if musl is None:
-            musl = bool(glob("/lib/ld-musl-*"))
+            musl = host.libc_ver()[0] != "glibc" and bool(glob("/lib/ld-musl-*"))
         return f"linux-{arch}-musl" if musl else f"linux-{arch}"
     return f"{'win32' if system == 'win32' else system}-{arch}"
 
@@ -386,6 +386,8 @@ def verified_program(spec: EngineSpec, source: Mapping[str, str] | None = None) 
     platform_key = release_platform()
     pinned = _pinned(release, platform_key)
     asset = release.assets.get(platform_key)
+    if asset is None and not spec.cli_names:
+        return None
     inside = (
         PurePosixPath(asset.program).parts
         if asset is not None and asset.unpack
@@ -420,7 +422,11 @@ def verified_folders(
         asset = offered(spec)
         if asset is not None and asset.unpack:
             continue
-        program = verified_program(spec, source)
+        try:
+            program = verified_program(spec, source)
+        except Exception:
+            logger.exception(f"Looking for {spec.title}'s own program failed")
+            continue
         if program is not None:
             out.append(program.parent)
     return out

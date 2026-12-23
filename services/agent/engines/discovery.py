@@ -963,8 +963,12 @@ def saved_cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]
 
 def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | None:
     """Why ``spec`` cannot run on this platform at all (no vendor installer), or None."""
-    platform = platform or current_platform()
-    if spec.install.step_for(platform) is not None:
+    here = current_platform()
+    platform = platform or here
+    step = spec.install.step_for(platform)
+    if step is not None and not (
+        step.method == "pip" and platform == here and standalone.offered(spec) is None
+    ):
         return None
     return _not_offered(spec, platform, f"{spec.title} is not available on this system.")
 
@@ -989,7 +993,11 @@ def never_runs_here(spec: EngineSpec, platform: str | None = None) -> str | None
 
 def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tuple[EngineState, ...]:
     specs = all_specs()
-    dirs = search_path(rebuild=rescan)
+    try:
+        dirs = search_path(rebuild=rescan)
+    except Exception:
+        logger.exception("Building the engine search path failed")
+        dirs = tuple(_split_path(os.environ.get("PATH", "")))
     with _state_lock:
         refetch = frozenset(_refetch_due)
         _refetch_due.clear()
