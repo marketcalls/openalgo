@@ -248,7 +248,8 @@ class _ByHand(NamedTuple):
     Attributes:
         orders: What became of its orders.
         fresh: How much was left to close for which nothing had been sent.
-        beside: Which order of the exit was on its way then, or None.
+        beside: Which order of the exit it left out, because that was on its way,
+            or None.
     """
 
     orders: tuple[OrderOutcome, ...]
@@ -378,6 +379,7 @@ class _Left(NamedTuple):
         known: What was sent for the position before, None when nothing counts.
         on_its_way: What it leaves out because the stop's order for it has no
             answer yet.
+        order: Which order of the stop's exit that is, or None.
         unclear: What it leaves out because the answer was not clear.
         just_closed: It leaves out what a Close a moment ago has closed.
         is_flat: A read showed nothing open.
@@ -388,6 +390,7 @@ class _Left(NamedTuple):
     shown: int = 0
     known: StopExit | None = None
     on_its_way: int = 0
+    order: int | None = None
     unclear: int = 0
     just_closed: bool = False
     is_flat: bool = False
@@ -919,11 +922,13 @@ class ScalpingRiskMonitor:
         answer = send_exit(run.leg, action, quantity, auth, starting, partial(self._may_send, run))
         with run.telling:
             run.is_sending = False
-        if run.started is None:
+        with self._lock:
+            has_started = run.started is not None
+            if has_started and run.told_to_wait and not before.told_to_wait:
+                run.started = replace(run.started, told="", told_to_wait=True)
+        if not has_started:
             logger.info("Scalping auto-exit for %s called off", symbol)
             return None
-        if run.told_to_wait and not before.told_to_wait:
-            run.started = replace(run.started, told="", told_to_wait=True)
         if answer.queued:
             self._finish(run, "The exit waits for your approval.")
             logger.info("Scalping auto-exit for %s waits for approval", symbol)
@@ -1827,7 +1832,7 @@ class ScalpingRiskMonitor:
         now = time.monotonic()
         with self._lock:
             beside = self._sending_beside(exit_key)
-            on_its_way, just_closed = 0, False
+            on_its_way, order, just_closed = 0, None, False
             if beside is not None and beside.started is not None:
                 known: StopExit | None = beside.so_far()
                 order = beside.order_on_its_way
@@ -1842,7 +1847,7 @@ class ScalpingRiskMonitor:
             repeats = min(named, known.unclear) if now - named_at >= HEARD_SEC else 0
             sends = max(0, min(quantity, shown, fresh + repeats))
         unclear = known.unclear - repeats
-        return _Left(sends, fresh, shown, known, on_its_way, unclear, just_closed)
+        return _Left(sends, fresh, shown, known, on_its_way, order, unclear, just_closed)
 
     def _sent_before(
         self, exit_key: tuple[str, str], action: str, shown: int, seen_at: float
@@ -1899,8 +1904,7 @@ class ScalpingRiskMonitor:
             self._note_repeats(run.exit_key, left, answer)
             beside = self._sending_beside(run.exit_key)
             if beside is not None:
-                order = beside.order_on_its_way
-                beside.by_hand += (_ByHand(answer.orders, left.fresh, order),)
+                beside.by_hand += (_ByHand(answer.orders, left.fresh, left.order),)
                 beside.is_called_off = True
                 return
             waiting = self._exit_inflight.get(run.exit_key)

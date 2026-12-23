@@ -2,8 +2,9 @@
 
 Each price reaches its stop before, during or after the trader closes. They press
 once or twice, enter again and close again, with slow, refused and unclear answers
-and a position book that is up to a minute late. Nothing may be closed twice but
-an order without a clear answer. The harness is in ``scalping_desk``.
+and a position book that is up to a minute late. Only an order without a clear
+answer may be closed twice, or be open without its stop. The harness is in
+``scalping_desk``.
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ class Run(NamedTuple):
     bare: float
     #: How many orders got no clear answer.
     unclear: int
+    #: What is open at the end without the stop the trader has set for it.
+    unwatched: int
 
 
 @dataclass
@@ -48,7 +51,6 @@ class Contract:
     falls_at: float
     row: int
     has_stop: bool = True
-    pressed: int = 0
     closed_at: float = 0.0
     was_closing: bool = False
     bare: float = 0.0
@@ -76,7 +78,8 @@ class Trader:
         exchange = contract.exchange
         is_careless = self.desk.clock.now - contract.closed_at < CARELESS_SEC
         is_right = exchange.shown() == exchange.left()
-        return is_right or is_careless or bool(contract.pressed) or self.is_watched(contract)
+        is_pressed = contract.exchange.leg["symbol"] in str(self.desk.monitor._closing)
+        return is_right or is_careless or is_pressed or self.is_watched(contract)
 
     def cause_trouble(self) -> None:
         """The book hangs or fails from now on, for a while."""
@@ -96,8 +99,7 @@ class Trader:
         if not all(self.would_press(one) for one in closes):
             return
         self.cause_trouble()
-        for one in closes:
-            one.pressed += 1
+        sent = [one.exchange.may_close() for one in closes]
         if what == "remove":
             contract.has_stop = False
             self.desk.request(scalping.delete_sl, dict(contract.exchange.leg))
@@ -105,10 +107,9 @@ class Trader:
             self.presses.close_all()
         else:
             self.presses.close_row(contract.row, contract.exchange.leg)
-        for one in closes:
-            one.pressed -= 1
+        for one, before in zip(closes, sent, strict=True):
             one.row = one.exchange.shown()
-            if what != "remove":
+            if what != "remove" and one.exchange.may_close() > before:
                 one.closed_at = self.desk.clock.now
         if chance.random() < 0.4:
             self.desk.clock.at(0.2 + chance.random() * 1.8, lambda: self.enter_again(contract))
@@ -177,11 +178,18 @@ def one_run(desk, seed: int, horizon: int = 90) -> Run:
         unclear += sum(answer.partition("@")[0] in UNCLEAR for answer in used)
         contract.exchange.faults.clear()
     over = max(max(0, c.exchange.may_close() - c.exchange.opened) for c in contracts)
-    return Run(over, round(max(contract.longest for contract in contracts), 1), unclear)
+    unwatched = sum(
+        max(0, contract.exchange.left())
+        for contract in contracts
+        if contract.has_stop and not trader.is_watched(contract)
+    )
+    bare = round(max(contract.longest for contract in contracts), 1)
+    return Run(over, bare, unclear, unwatched)
 
 
 @pytest.mark.parametrize("seed", range(300))
 def test_whatever_the_trader_does_only_an_unclear_order_can_close_a_part_twice(desk, seed) -> None:
     run = one_run(desk, seed)
     assert run.over <= FREEZE * run.unclear
+    assert run.unwatched <= FREEZE * run.unclear
     assert desk.monitor._closing == {}
