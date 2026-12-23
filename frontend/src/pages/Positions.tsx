@@ -65,6 +65,11 @@ interface Preferences {
   filters: FilterState
 }
 
+function serverMessage(error: unknown, fallback: string): string {
+  const { response } = error as { response?: { data?: { message?: string } } }
+  return response?.data?.message || fallback
+}
+
 function parseSymbol(symbol: string, exchange: string) {
   if (exchange === 'NSE' || exchange === 'BSE') {
     return { underlying: symbol, expiry: null, strike: null, optionType: null }
@@ -457,8 +462,8 @@ export default function Positions() {
       } else {
         showToast.error(response.message || 'Failed to close position', 'positions')
       }
-    } catch (_err) {
-      showToast.error('Failed to close position', 'positions')
+    } catch (error) {
+      showToast.error(serverMessage(error, 'Failed to close position'), 'positions')
     }
   }
 
@@ -471,8 +476,8 @@ export default function Positions() {
       } else {
         showToast.error(response.message || 'Failed to close all positions', 'positions')
       }
-    } catch (_err) {
-      showToast.error('Failed to close all positions', 'positions')
+    } catch (error) {
+      showToast.error(serverMessage(error, 'Failed to close all positions'), 'positions')
     }
   }
 

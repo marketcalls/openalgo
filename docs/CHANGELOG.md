@@ -160,6 +160,11 @@ shows the built-in bot's. The command levels are now this one setting.
   the order book and your open positions.
 - **Close all at Paytm no longer says that everything is closed** when one of the
   orders failed. It says how many were closed and how many were not.
+- **Close all at Paytm and IIFL Capital no longer says that everything is closed**
+  when your open positions could not be read, for example because the broker had
+  logged you out. It says so, and sends nothing.
+- **The Positions page shows what went wrong** when Close or Close all fails, for
+  example that you should check the order book, instead of only "Failed to close".
 - **A cancel that Paytm refused shows Paytm's reason**, not an internal error.
 - Order books, positions and other reads are repeated as before. So is an order
   that IIFL Capital or CoinDCX refused because too many were sent at once.

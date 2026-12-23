@@ -437,11 +437,12 @@ def test_close_all_at_iifl_says_what_to_check(monkeypatch, answers, failed, is_u
     """It ends at an order without an answer: the quantities were read before the first one."""
     api = load_plugin(monkeypatch, "iiflcapital")
     held = [{"instrumentId": str(n), "exchange": "NSEEQ", "netQuantity": 5} for n in range(3)]
+    closed_before = {"instrumentId": "9", "exchange": "NSEEQ", "netQuantity": 0}
     turns = iter(answers)
 
     def respond(request: httpx.Request) -> httpx.Response:
         if not _is_write(request):
-            return httpx.Response(200, json={"status": "Ok", "result": held})
+            return httpx.Response(200, json={"status": "Ok", "result": [*held, closed_before]})
         return next(turns)()
 
     use_network(monkeypatch, respond)
@@ -485,6 +486,45 @@ def test_close_all_at_paytm_is_done_only_when_all_are_closed(
     assert code == status
     assert body["message"].startswith(said)
     assert _tells_to_check(body["message"]) == is_unclear
+
+
+@pytest.mark.parametrize("name", ["paytm", "iiflcapital"])
+@pytest.mark.parametrize(
+    ("answer", "is_read"),
+    [
+        (
+            lambda: httpx.Response(401, json={"status": "error", "message": "Session expired"}),
+            False,
+        ),
+        (lambda: httpx.Response(200, json={"status": "error", "message": "Try later"}), False),
+        (lambda: httpx.Response(200, text=PAGE), False),
+        (lambda: httpx.Response(200, text=""), False),
+        (lambda: httpx.Response(200, json={"status": "success", "data": [], "result": []}), True),
+        (lambda: httpx.Response(200, json={"status": "error", "message": "No positions"}), True),
+    ],
+    ids=[
+        "logged out",
+        "refused",
+        "web page",
+        "empty body",
+        "nothing open",
+        "nothing open, in words",
+    ],
+)
+def test_close_all_never_takes_an_unread_book_for_an_empty_one(monkeypatch, name, answer, is_read):
+    api = load_plugin(monkeypatch, name)
+    writes = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if _is_write(request):
+            writes.append(request)
+        return answer()
+
+    use_network(monkeypatch, respond)
+    body, status = api.close_all_positions("key", "token")
+    assert not writes
+    assert (status == 200) == is_read
+    assert ("could not read your open position" in body["message"]) == (not is_read)
 
 
 @pytest.mark.parametrize("name", ["paytm", "iiflcapital", "coindcx"])

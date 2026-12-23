@@ -23,7 +23,11 @@ from utils import runtime
 from utils.broker_backpressure import BrokerBusyError, busy_response, cap_server_delay
 from utils.httpx_client import get_httpx_client, request_may_have_been_sent
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    PositionReadError,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+)
 
 logger = get_logger(__name__)
 
@@ -510,7 +514,12 @@ def place_smartorder_api(data, auth):
 
 
 def close_all_positions(current_api_key, auth):
-    positions_response = get_positions(auth)
+    try:
+        positions_response = read_position_book(
+            "iiflcapital", lambda: get_positions(auth), _position_book_ok
+        )
+    except PositionReadError as exc:
+        return {"status": "error", "message": str(exc)}, 500
     rows = _extract_rows(positions_response)
 
     if not rows:

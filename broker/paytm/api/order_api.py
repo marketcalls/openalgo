@@ -21,7 +21,11 @@ from database.auth_db import get_auth_token
 from database.token_db import get_br_symbol, get_oa_symbol, get_token
 from utils.httpx_client import get_httpx_client, request_may_have_been_sent
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    PositionReadError,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
@@ -34,7 +38,7 @@ _NOT_SENT_MESSAGE = "Paytm could not be reached, so nothing was sent. Try again.
 _TOO_MANY_MESSAGE = (
     "Paytm refused this request because too many were sent. Wait a few seconds and try again."
 )
-#: Three tries to connect must not send a market order more than half a minute late.
+#: Three tries to connect should not send a market order much more than half a minute late.
 _WRITE_TIMEOUT = httpx.Timeout(30.0, connect=5.0, pool=5.0)
 
 
@@ -505,19 +509,14 @@ def place_smartorder_api(data, auth):
 def close_all_positions(current_api_key, auth):
     AUTH_TOKEN = auth
     # Fetch the current open positions
-    positions_response = get_positions(AUTH_TOKEN)
+    try:
+        positions_response = read_position_book(
+            "paytm", lambda: get_positions(AUTH_TOKEN), _position_book_ok
+        )
+    except PositionReadError as exc:
+        return {"status": "error", "message": str(exc)}, 500
 
     logger.debug(f"Positions retrieved response: {positions_response}")
-
-    # First check if the API request was successful
-    if positions_response.get("status") == "error":
-        logger.error(
-            f"Failed to fetch positions: {positions_response.get('message', 'Unknown error')}"
-        )
-        return {
-            "status": "error",
-            "message": positions_response.get("message", "Failed to fetch positions"),
-        }, 500
 
     # Check if the positions data is null or empty
     if not positions_response.get("data"):
