@@ -1381,6 +1381,10 @@ print(json.dumps(said))
 
 @mac
 def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_path: Path) -> None:
+    """Known open risk: the profile does not keep the process from reading the command
+    line and environment of the user's other processes (``kern.procargs2``), and no
+    Seatbelt rule over sysctl or process-info refuses it. The test holds that limit as
+    it is, so the day macOS or a rule closes it, this test says so."""
     if sys.platform != "darwin":
         pytest.skip("sandbox-exec is macOS")
     import json
@@ -1481,9 +1485,14 @@ def test_sandbox_exec_keeps_a_process_away_from_files_keys_apps_and_sockets(tmp_
         "open",
         "pbpaste",
         "signal_parent",
-        "procargs_parent",
     ):
         assert said[name] == "refused", (name, said)
+    assert said["procargs_parent"] == "ok", (
+        "a boxed process no longer reads another process's command line and environment "
+        "(kern.procargs2): the known limit that keeps Grok Build off on macOS is closed, "
+        "so MAC_READY and the guide can change",
+        said,
+    )
     for service in FORBIDDEN_SERVICES:
         assert said["mach " + service] != "ok", (service, said)
     _assert_node_refused(node, said)
