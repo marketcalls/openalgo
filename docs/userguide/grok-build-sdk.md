@@ -164,9 +164,12 @@ without it:
   program folder, read and write that conversation's working folder and a
   home beside it, and reach the internet. It cannot read your user folder,
   OneDrive, other drives, OpenAlgo's folder, its `.env`, database or key
-  vault, another conversation's folder, or your Windows settings in the
-  registry (it is a less privileged app container, which the entries for
-  every app package do not let in). It runs on a desktop of its own, so it
+  vault, another conversation's folder, or your part of the registry
+  (`HKEY_CURRENT_USER`, where your environment variables and settings
+  live). It is a less privileged app container, which the entries for every
+  app package do not let in, and it runs under a copy of your Windows
+  sign-in in which your own account is switched off, so nothing that only
+  your account may open is open to it. It runs on a desktop of its own, so it
   cannot see your screen, your windows or what you type, and it may not use
   the clipboard. It cannot reach services on this computer, OpenAlgo's
   included, other than OpenAlgo's tools for that turn, and it cannot start
@@ -200,7 +203,9 @@ without it:
 Before each turn, from inside the boundary, the engine checks that it cannot
 read OpenAlgo's `.env`, database, key vault and folder, your user folder, and
 another conversation's folder; on Windows also that it cannot open your
-registry settings; on Linux and macOS also that it cannot connect
+part of the registry (`HKEY_CURRENT_USER\Environment` and
+`HKEY_CURRENT_USER\Software`) and that it can still connect to itself on
+this computer, which it needs to reach Grok; on Linux and macOS also that it cannot connect
 to a unix socket or a port on this computer outside its own or send UDP, on Linux that it
 cannot read OpenAlgo's process under `/proc`, and on macOS that it cannot
 signal OpenAlgo's process or start the keychain's `security` tool or `open`. If any one of them is readable, or a check
@@ -214,6 +219,10 @@ sentence. There is no setting to skip the boundary or the check.
 - If the conversation's working folder is inside a git repository, the turn
   is refused, because the engine would send that repository's file names and
   branch to Grok Build.
+- **Windows:** OpenAlgo must run under a Windows sign-in of its own, as it
+  does when you start it from your desktop. Run as a service, a scheduled
+  task or under another account, it may have none to give the engine, and
+  the turn is refused in a plain sentence.
 
 Systems the boundary was checked on. A row says "checked" only where OpenAlgo's
 own tests ran there; the others follow from the kernel version alone.
@@ -242,9 +251,20 @@ Known limits of the boundary, written down rather than hidden:
   Settings, Network and internet.
 - **Windows:** its desktop of its own sits on the window station Windows
   gives your sign-in session for sandboxes, which browsers use too. That
-  station keeps an entry for the engine's own capability until you sign out
-  of Windows; it lets in only Grok Build's containers, and only to connect,
-  not to read the screen.
+  station keeps two entries until you sign out of Windows, one for the
+  engine's own capability and one for your sign-in session; they let in only
+  to connect, not to read the screen or the clipboard, list desktops or make
+  one.
+- **Windows:** Windows starts Python and its network library in a less
+  privileged app container only with the `registryRead` capability, so the
+  engine holds it. It lets the engine read the machine-wide part of the
+  registry that every app package may read (`HKEY_LOCAL_MACHINE`: for
+  example the list of installed programs and the sign-in settings), but not
+  your own part, which the switched-off account keeps closed.
+- **Windows:** the engine's program folders (its Python, the SDK and
+  OpenAlgo's adapter) can be read by every account on this computer: they
+  hold public program code only, nothing of a conversation, and the engine
+  itself may not change them.
 - **Linux and macOS:** the kernel's rules name ports, not addresses, so it can
   reach port 443 at any address, this computer and your local network
   included: for example OpenAlgo itself where nginx serves it on 443, or a
