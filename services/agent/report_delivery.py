@@ -451,7 +451,7 @@ def _after(name: str, outcome: str, report: Outgoing, asked: AskedHere | None = 
         return
     if outcome == DELIVERED and asked is not None:
         request_id = f"{inbox.REPORT_REQUEST}{report.run_id}"
-        account = None if asked.account is None else channel_approvals.account_key(asked.account)
+        account = None if asked.account is None else channel_approvals.written_in(asked.account)
         channel_approvals.hold_question(name, report.user_id, request_id, asked=account)
         return
     webhook = report.to_webhook(name)

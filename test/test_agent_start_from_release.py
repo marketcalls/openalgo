@@ -11,23 +11,29 @@ import sqlite3
 import subprocess
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import test_agent_bots as bot_tests
 import test_agent_report_delivery as delivery_tests
 import test_agent_report_places as place_tests
+from agent_engines_harness import agent_app
 from sqlalchemy import event, inspect
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, scoped_session, sessionmaker
 
-from database import agent_db, agent_start_db
+import blueprints.agent as agent_routes
+import database
+from database import agent_db, agent_start_db, agent_vault
+from database.agent_vault import Vault
 from database.engine_factory import create_db_engine
 from services.agent import approval_levels as al
-from services.agent import report_delivery
+from services.agent import report_delivery, usage_ledger
+from utils.logging import get_logger
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASED = Path(__file__).parent / "fixtures" / "agent_store" / "release_2_0_4_4.sql"
@@ -64,6 +70,14 @@ def engine(path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Engine]:
     agent_db.clear_agent_cache()
     session.remove()
     made.dispose()
+
+
+@pytest.fixture(autouse=True)
+def later(monkeypatch: pytest.MonkeyPatch) -> list[Callable[[], None]]:
+    """What a start leaves for the background, run by the test instead."""
+    left: list[Callable[[], None]] = []
+    monkeypatch.setattr(agent_start_db, "spawn_background", lambda work, _name: left.append(work))
+    return left
 
 
 def pair_first(engine: Engine) -> None:
@@ -235,6 +249,290 @@ def test_a_start_that_could_not_record_them_tries_again_at_the_next(
     agent_db.init_db()
 
     assert agent_start_db.unplaced_sends(engine) == {}
+
+
+KEY = "sk-saved-before-the-start-0123456789"
+DONE = "everything the start could not do is done now"
+
+
+class OtherProgram:
+    """Another program that holds the store, until a start has waited ``frees_after`` times."""
+
+    def __init__(self, engine: Engine, monkeypatch: pytest.MonkeyPatch, frees_after: int) -> None:
+        self.waits: list[float] = []
+        self.frees_after = frees_after
+        event.listen(engine, "do_connect", self.connects_without_waiting)
+        self.held = sqlite3.connect(str(engine.url.database), isolation_level=None)
+        self.held.execute("PRAGMA journal_mode=DELETE")
+        monkeypatch.setattr(database, "LOCK_RETRY_BUDGET_S", 0.0)
+        monkeypatch.setattr(database, "LOCK_RETRY_POLL_S", 0.0)
+        monkeypatch.setattr(database, "BUSY_TIMEOUT_MS", 0)
+        monkeypatch.setattr(agent_start_db, "time", SimpleNamespace(sleep=self.waited))
+
+    @staticmethod
+    def connects_without_waiting(_dialect: Any, _record: Any, _args: Any, options: Any) -> None:
+        options["timeout"] = 0
+
+    def hold(self, how: str) -> None:
+        self.held.execute(f"BEGIN {how}")
+
+    def waited(self, seconds: float) -> None:
+        self.waits.append(seconds)
+        if len(self.waits) == self.frees_after:
+            self.held.execute("ROLLBACK")
+
+
+@pytest.fixture
+def new_process(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], None]:
+    """Forget the keys the mask holds, as a restart does."""
+    monkeypatch.setattr(agent_db._VaultHolder, "vault", Vault(tmp_path / "vault", None))
+    return lambda: monkeypatch.setattr(agent_vault, "_held", agent_vault._Held())
+
+
+class Keychain:
+    """A system key store that may stop answering."""
+
+    where = "keychain"
+    label = "a test keychain"
+
+    def __init__(self) -> None:
+        self.entries: dict[str, str] = {}
+        self.answers = True
+        self.reads = 0
+
+    def get(self, account: str) -> str | None:
+        self.reads += 1
+        if not self.answers:
+            raise OSError("locked")
+        return self.entries.get(account)
+
+    def set(self, account: str, value: str) -> None:
+        self.entries[account] = value
+
+
+def said_by_the_start(caplog: pytest.LogCaptureFixture) -> list[Any]:
+    return [r for r in caplog.records if r.name.endswith("agent_start_db") and r.levelno > 20]
+
+
+def turn_refused() -> int | None:
+    with agent_app().test_request_context():
+        _key, error = agent_routes._preconditions_for(USER, api_model=False)
+        return None if error is None else error[1]
+
+
+@pytest.mark.parametrize("how", ["EXCLUSIVE", "IMMEDIATE"])
+def test_a_store_held_through_the_whole_start_is_given_everything_once_it_is_free(
+    engine: Engine,
+    later: list[Callable[[], None]],
+    new_process: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    how: str,
+) -> None:
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _user: "k")
+    assert agent_db.set_secret("provider:openai", KEY) == (True, None)
+    steered = agent_db.AgQueuedMessage(
+        conversation_id=1, user_id=USER, content="Mid answer", steer_group="last-run"
+    )
+    agent_db.db_session.add(steered)
+    agent_db.db_session.commit()
+    agent_db.db_session.remove()
+    engine.dispose()
+    other = OtherProgram(engine, monkeypatch, frees_after=2)
+    new_process()
+    other.hold(how)
+
+    agent_db.init_db()
+
+    assert len(said_by_the_start(caplog)) == 1
+    assert turn_refused() == (503 if how == "EXCLUSIVE" else None)
+    caplog.clear()
+
+    (work,) = later
+    work()
+
+    assert other.waits == list(agent_start_db.RETRY_SECONDS[:2])
+    assert said_by_the_start(caplog) == []
+    assert [DONE in r.getMessage() for r in caplog.records].count(True) == 1
+    assert agent_start_db.missing_approval_levels(engine) == []
+    assert agent_start_db.unplaced_sends(engine) == {}
+    assert agent_vault.mask(f"Bearer {KEY}") == "Bearer [redacted]"
+    assert turn_refused() is None
+    assert agent_db.create_conversation(USER, title="t", bot_id=1)[0] is not None
+    assert usage_ledger.book(
+        {"input_tokens": 1, "output_tokens": 1, "model": "m", "billing": "engine"},
+        kind=usage_ledger.TURN,
+        conversation_id=1,
+        source="you",
+    )
+    assert [item["steering"] for item in agent_db.list_queued(1)] == [False]
+
+
+def test_chats_stay_shut_until_the_saved_keys_can_be_hidden(
+    engine: Engine,
+    later: list[Callable[[], None]],
+    new_process: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _user: "k")
+    monkeypatch.setattr(agent_start_db, "time", SimpleNamespace(sleep=lambda _seconds: None))
+    agent_db.set_secret("provider:openai", KEY)
+    new_process()
+    with monkeypatch.context() as patch:
+        patch.setattr(agent_db, "hold_secrets_for_masking", agent_vault.note_unread)
+        agent_db.init_db()
+        (work,) = later
+        work()
+
+        assert agent_start_db.missing_approval_levels(engine) == []
+        assert turn_refused() == 503
+        assert DONE not in caplog.text
+
+    assert turn_refused() is None
+    assert agent_vault.mask(KEY) == "[redacted]"
+
+
+def test_a_turn_before_the_start_has_read_the_saved_keys_reads_them_itself(
+    engine: Engine, new_process: Callable[[], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _user: "k")
+    assert agent_db.set_secret("provider:openai", KEY) == (True, None)
+    new_process()
+    assert agent_vault.mask(KEY) == KEY
+
+    assert turn_refused() is None
+
+    assert agent_vault.mask(f"Bearer {KEY}") == "Bearer [redacted]"
+
+
+def test_a_process_that_starts_no_turn_is_told_nothing_about_saved_keys(
+    engine: Engine,
+    new_process: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(agent_db, "db_session", None)
+    new_process()
+
+    get_logger("a_tool_without_the_agent").warning("order %s placed", 7)
+
+    assert [record.getMessage() for record in caplog.records] == ["order 7 placed"]
+
+
+def test_keys_left_closed_by_a_silent_key_store_are_hidden_once_it_answers(
+    engine: Engine,
+    later: list[Callable[[], None]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    def new_process() -> None:
+        monkeypatch.setattr(agent_db._VaultHolder, "vault", Vault(tmp_path / "vault", keychain))
+        monkeypatch.setattr(agent_vault, "_held", agent_vault._Held())
+
+    keychain = Keychain()
+    monkeypatch.setattr(agent_vault, "RETRY_AFTER_S", 0.0)
+    monkeypatch.setattr(agent_routes, "_openalgo_api_key", lambda _user: "k")
+    new_process()
+    assert agent_db.set_secret("provider:openai", KEY) == (True, None)
+    new_process()
+    keychain.answers = False
+    agent_db.init_db()
+
+    assert later == []
+    assert [turn_refused(), turn_refused()] == [None, None]
+    assert agent_vault.mask(KEY) == KEY
+
+    keychain.answers = True
+    assert turn_refused() is None
+    assert agent_vault.mask(KEY) == "[redacted]"
+    reads = keychain.reads
+    assert turn_refused() is None
+    assert keychain.reads == reads
+
+
+def test_a_new_install_held_at_its_first_start_gets_its_tables_and_no_word_of_an_older_release(
+    tmp_path: Path,
+    later: list[Callable[[], None]],
+    new_process: Callable[[], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    fresh = tmp_path / "fresh.db"
+    made = create_db_engine(f"sqlite:///{fresh.as_posix()}")
+    session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=made))
+    monkeypatch.setattr(agent_db, "db_session", session)
+    monkeypatch.setattr(agent_db, "engine", made)
+    other = OtherProgram(made, monkeypatch, frees_after=1)
+    new_process()
+    other.hold("EXCLUSIVE")
+    try:
+        agent_db.init_db()
+        (work,) = later
+        work()
+
+        assert agent_db.create_conversation(USER, title="t")[0] is not None
+        said = " ".join(r.getMessage() for r in caplog.records)
+        assert DONE in said and "release" not in said and "forward" not in said
+    finally:
+        session.remove()
+        made.dispose()
+
+
+def test_a_store_that_never_frees_is_given_up_with_one_line_that_says_what_to_do(
+    engine: Engine,
+    later: list[Callable[[], None]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def locked(*_args: Any) -> None:
+        raise OperationalError("ALTER", {}, Exception("database is locked"))
+
+    waits: list[float] = []
+    monkeypatch.setattr(agent_start_db, "add_approval_levels", locked)
+    monkeypatch.setattr(agent_start_db, "time", SimpleNamespace(sleep=waits.append))
+    agent_db.init_db()
+    caplog.clear()
+
+    (work,) = later
+    work()
+
+    assert waits == list(agent_start_db.RETRY_SECONDS)
+    (line,) = said_by_the_start(caplog)
+    assert line.levelname == "ERROR" and "restart OpenAlgo" in line.getMessage()
+
+
+@pytest.mark.parametrize("where", ["a step", "between the tries"])
+def test_an_unexpected_error_in_the_background_ends_with_what_to_do(
+    engine: Engine,
+    later: list[Callable[[], None]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    where: str,
+) -> None:
+    def broken(*_args: Any) -> None:
+        raise KeyError("unexpected")
+
+    monkeypatch.setattr(agent_start_db, "add_approval_levels", broken)
+    waits = broken if where == "between the tries" else lambda _seconds: None
+    monkeypatch.setattr(agent_start_db, "time", SimpleNamespace(sleep=waits))
+    agent_db.init_db()
+    caplog.clear()
+
+    (work,) = later
+    work()
+
+    (line,) = said_by_the_start(caplog)
+    assert line.levelname == "ERROR" and "restart OpenAlgo" in line.getMessage()
+    assert line.exc_info is not None and line.exc_info[0] is KeyError
+
+
+def test_a_start_that_finds_nothing_locked_leaves_nothing_for_later(
+    engine: Engine, later: list[Callable[[], None]]
+) -> None:
+    agent_db.init_db()
+
+    assert later == []
 
 
 def test_two_workers_starting_at_once_each_finish(path: Path) -> None:
