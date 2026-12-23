@@ -2,6 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { io, type Socket } from 'socket.io-client'
 import { toast } from 'sonner'
+import {
+  noticeType,
+  type OrderNotice,
+  showInPlace,
+  showUntilClosed,
+  wasClosed,
+} from '@/lib/orderNotice'
 import { type AlertCategories, useAlertStore } from '@/stores/alertStore'
 import { useAuthStore } from '@/stores/authStore'
 import { useSessionStore } from '@/stores/sessionStore'
@@ -222,30 +229,22 @@ export function useSocket() {
     })
 
     // Generic order notification handler
-    socket.on(
-      'order_notification',
-      (data: { symbol?: string; status?: string; message?: string }) => {
-        playAlertSound('orders')
+    socket.on('order_notification', (data: OrderNotice) => {
+      const type = noticeType(data.status)
+      const text = data.message || data.status
+      const message = [data.symbol, text].filter(Boolean).join(': ')
+      if (wasClosed(data, message)) return
+      if (!data.seen_before) playAlertSound('orders')
 
-        let type: 'success' | 'error' | 'warning' | 'info' = 'info'
-        if (data.status && typeof data.status === 'string') {
-          if (data.status.toLowerCase().includes('success')) {
-            type = 'success'
-          } else if (
-            data.status.toLowerCase().includes('error') ||
-            data.status.toLowerCase().includes('reject')
-          ) {
-            type = 'error'
-          } else if (data.status.toLowerCase().includes('pending')) {
-            type = 'warning'
-          }
-        }
-
-        const text = data.message || data.status
-        const message = [data.symbol, text].filter(Boolean).join(': ')
+      if (!data.id) {
         showCategoryToast(type, message, 'orders')
+      } else if (data.stays) {
+        showUntilClosed(data.id, type, message)
+      } else {
+        const { shouldShowToast, duration } = useAlertStore.getState()
+        showInPlace(data.id, type, message, { isMuted: !shouldShowToast('orders'), duration })
       }
-    )
+    })
 
     // Active sessions update (event-driven, no polling)
     socket.on('active_sessions_update', (data: { count: number }) => {

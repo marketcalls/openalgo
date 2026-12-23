@@ -94,6 +94,7 @@ const toasts = vi.hoisted(() => ({
   error: vi.fn(),
   warning: vi.fn(),
   info: vi.fn(),
+  dismiss: vi.fn(),
 }))
 
 vi.mock('sonner', () => ({ toast: toasts, Toaster: () => null }))
@@ -133,6 +134,7 @@ import { AGENT_EVENTS } from '@/lib/agent/pageEvents'
 import ActionCenterPage from '@/pages/ActionCenter'
 import Historify from '@/pages/Historify'
 import WhatsAppIndex from '@/pages/whatsapp/WhatsAppIndex'
+import { useAlertStore } from '@/stores/alertStore'
 import { useAuthStore } from '@/stores/authStore'
 
 /** The provider's global alert handlers, registered once per connection. */
@@ -335,6 +337,88 @@ describe('SocketProvider', () => {
     expect(liveSockets()).toHaveLength(1)
   })
 })
+
+describe('a notice about a stop that needs the trader', () => {
+  const notice = {
+    symbol: 'SBIN',
+    id: 'stop-exit:NSE:SBIN:MIS',
+    status: 'error',
+    message: 'The stop has not closed it.',
+    stays: true,
+  }
+  const message = 'SBIN: The stop has not closed it.'
+  const fire = (data: object) => act(() => onlySocket().fire('order_notification', data))
+  const lastOptions = () => toasts.error.mock.lastCall?.[1]
+
+  beforeEach(() => {
+    sessionStorage.clear()
+    for (const mock of Object.values(toasts)) mock.mockClear()
+  })
+  afterEach(() => useAlertStore.setState({ toastsEnabled: true }))
+
+  it.each([
+    ['/dashboard', Layout],
+    ['/chart', FullWidthLayout],
+  ])('stays until it is closed, with every alert switched off, on %s', (path, Shell) => {
+    useAlertStore.setState({ toastsEnabled: false })
+    renderAt(
+      path,
+      <Route element={<Shell />}>
+        <Route path={path} element={null} />
+      </Route>
+    )
+    fire(notice)
+    expect(toasts.error).toHaveBeenCalledExactlyOnceWith(
+      message,
+      expect.objectContaining({ id: notice.id, duration: Number.POSITIVE_INFINITY })
+    )
+  })
+
+  it('makes way for what comes next about the same stop', () => {
+    renderDashboard()
+    fire(notice)
+    fire({ ...notice, status: 'success', message: 'The position is closed.', stays: false })
+    expect(toasts.success).toHaveBeenCalledExactlyOnceWith(
+      'SBIN: The position is closed.',
+      expect.objectContaining({ id: notice.id, duration: 3000 })
+    )
+    useAlertStore.setState({ toastsEnabled: false })
+    fire({ ...notice, status: 'success', message: 'The position is closed.', stays: false })
+    expect(toasts.success).toHaveBeenCalledOnce()
+    expect(toasts.dismiss).toHaveBeenCalledExactlyOnceWith(notice.id)
+  })
+
+  it('comes back on a new connection only when the trader has not closed it', () => {
+    renderDashboard()
+    fire(notice)
+    fire({ ...notice, seen_before: true })
+    expect(toasts.error).toHaveBeenCalledTimes(2)
+    lastOptions().onDismiss()
+    fire({ ...notice, seen_before: true })
+    expect(toasts.error).toHaveBeenCalledTimes(2)
+    fire({ ...notice, message: 'Another order has no clear answer.', seen_before: true })
+    expect(toasts.error).toHaveBeenCalledTimes(3)
+  })
+
+  it('is shown again when the server tells it anew', () => {
+    renderDashboard()
+    fire(notice)
+    lastOptions().onDismiss()
+    fire(notice)
+    expect(toasts.error).toHaveBeenCalledTimes(2)
+    fire({ ...notice, seen_before: true })
+    expect(toasts.error).toHaveBeenCalledTimes(3)
+  })
+})
+
+function renderDashboard() {
+  return renderAt(
+    '/dashboard',
+    <Route element={<Layout />}>
+      <Route path="/dashboard" element={null} />
+    </Route>
+  )
+}
 
 describe('an order notification', () => {
   it('names the symbol and says the message, or the status when there is none', () => {

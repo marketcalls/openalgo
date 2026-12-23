@@ -34,8 +34,9 @@ import { Switch } from '@/components/ui/switch'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
-import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
+import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
+import { clearStopNotice } from '@/lib/orderNotice'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
@@ -636,7 +637,7 @@ export default function Scalping() {
   // fires exits runs SERVER-SIDE (services/scalping_risk_monitor_service.py) so
   // stops keep working after you leave /scalping or close the browser. This hook
   // only persists the config and reflects the server's live updates/auto-clears.
-  const { slMap, setSL, clearSL } = useTrailingSL(appMode)
+  const { slMap, setSL, clearSL, reloadSL } = useTrailingSL(appMode)
 
   // Position book: derived rows from positions + today's trades + SL,
   // with realtime LTP from the live feed (recomputes on each tick).
@@ -875,6 +876,20 @@ export default function Scalping() {
       refreshBooks()
     },
     [refreshBooks, appMode]
+  )
+
+  const armStopAgain = useCallback(
+    async ({ symbol, exchange, product }: ScalpingPositionRow) => {
+      try {
+        const res = await scalpingApi.armAgain(symbol, exchange, product)
+        clearStopNotice(slKey(symbol, exchange, product))
+        showToast.success(res.message ?? 'The stop is armed again', 'orders')
+      } catch (e) {
+        showToast.error(apiErrorMessage(e), 'orders')
+      }
+      reloadSL()
+    },
+    [reloadSL]
   )
 
   // Global keyboard handler: arrows fire orders, F6 close-all, F7 cancel-all.
@@ -1733,6 +1748,7 @@ export default function Scalping() {
           })
         }
         onClose={doCloseRow}
+        onArmAgain={armStopAgain}
       />
 
       {phone && (

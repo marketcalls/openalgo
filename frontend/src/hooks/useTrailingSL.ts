@@ -212,5 +212,5 @@ export function useTrailingSL(reloadSignal?: unknown) {
     scalpingApi.deleteSL(symbol, exchange, product).catch(() => {})
   }, [])
 
-  return { slMap, setSL, clearSL }
+  return { slMap, setSL, clearSL, reloadSL: loadStates }
 }

@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 import type { ScalpingPositionRow, StopExitState } from '@/types/scalping'
 import { ScalpBooks } from './ScalpBooks'
 
@@ -24,7 +24,7 @@ const row = (state: StopExitState | null): ScalpingPositionRow => ({
   sellAvg: 0,
 })
 
-const show = (phone: boolean, state: StopExitState | null) =>
+const show = (phone: boolean, state: StopExitState | null, onArmAgain = vi.fn(async () => {})) =>
   render(
     <ScalpBooks
       phone={phone}
@@ -34,6 +34,7 @@ const show = (phone: boolean, state: StopExitState | null) =>
       totals={null}
       onRisk={() => {}}
       onClose={() => {}}
+      onArmAgain={onArmAgain}
     />
   )
 
@@ -49,6 +50,33 @@ describe.each([
     show(phone, state)
     expect(screen.getByText(label)).toBeInTheDocument()
     expect(screen.getByText('1800 of 5400 went out. Check the order book.')).toBeInTheDocument()
+  })
+
+  it('arms a stop again that needs the trader, once per press', async () => {
+    let answer = () => {}
+    const armAgain = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve
+        })
+    )
+    show(phone, 'needs_you', armAgain)
+    const button = screen.getByRole('button', { name: 'Arm again' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(armAgain).toHaveBeenCalledExactlyOnceWith(row('needs_you'))
+    expect(button).toBeDisabled()
+    await act(async () => answer())
+    expect(button).toBeEnabled()
+  })
+
+  it.each([
+    'retrying',
+    'needs_you_retrying',
+    null,
+  ] as const)('offers no Arm again when %s', (state) => {
+    show(phone, state)
+    expect(screen.queryByRole('button', { name: 'Arm again' })).not.toBeInTheDocument()
   })
 
   it('says nothing about a stop that has not fired', () => {
