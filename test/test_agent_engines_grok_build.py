@@ -2359,7 +2359,7 @@ def _boxed_sign_in(grok: Grok, checks: list[dict[str, Any]]) -> list[dict[str, A
 @confinable
 class TestBoundary:
     def test_the_sign_in_runs_inside_the_same_boundary(self, grok):
-        planted = procs.conversation_dir("boxed-sign-in") / "planted.txt"
+        planted = procs.engine_login_dirs(grok_build.SPEC)[0] / "planted.txt"
         planted.write_text("planted", encoding="utf-8")
 
         lines = _boxed_sign_in(grok, [{"label": "env", "path": str(planted), "folder": False}])
