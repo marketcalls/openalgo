@@ -474,8 +474,11 @@ def _outcomes(
     """What became of each order that was made, or of all when none was."""
     if sent:
         return list(sent)
-    outcome = Outcome.UNKNOWN if response.get("status") == "success" else Outcome.REFUSED
-    return [OrderOutcome(size, outcome, str(response.get("message") or "")) for size in sizes]
+    if response.get("status") != "success":
+        reason = str(response.get("message") or "")
+        return [OrderOutcome(size, Outcome.REFUSED, reason) for size in sizes]
+    outcome = Outcome.ACCEPTED if response.get("orderid") else Outcome.UNKNOWN
+    return [OrderOutcome(size, outcome) for size in sizes]
 
 
 def read_positions(auth: Auth) -> tuple[list[dict], str]:
