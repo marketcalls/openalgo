@@ -74,6 +74,31 @@ def test_an_exit_waiting_for_approval_takes_the_stop_with_it(desk, monkeypatch) 
     assert not desk.stop_is_on()
 
 
+@pytest.mark.parametrize("opened", [3600, 75], ids=["split", "one order"])
+def test_a_stop_in_sandbox_mode_follows_the_same_rule(desk, monkeypatch, opened) -> None:
+    def sandbox_place_order(order, *_args, **_kwargs) -> tuple:
+        answer = desk.exchange.place(order["action"], int(order["quantity"]))
+        if answer.status_code == 200:
+            return True, {"status": "success", "orderid": "SB1"}, 200
+        return False, {"status": "error", "message": "Insufficient funds"}, 400
+
+    monkeypatch.setattr("services.sandbox_service.sandbox_place_order", sandbox_place_order)
+    monkeypatch.setattr("services.quotes_service.get_quotes", lambda **_kwargs: (False, {}, 500))
+    for owner in ("services.place_order_service", "services.split_order_service"):
+        monkeypatch.setattr(f"{owner}.get_analyze_mode", lambda: True)
+    monkeypatch.setattr(scalping, "_current_mode", lambda: "analyze")
+    monkeypatch.setattr(desk.monitor, "_mode", lambda: "analyze")
+
+    exchange = desk.open(opened, ["refused"])
+    desk.breach(2)
+    row = desk.stop_row()
+    assert row["exit_state"] == "retrying"
+    assert "Insufficient funds" in row["exit_message"]
+    desk.breach(10)
+    assert exchange.left() == 0
+    assert not desk.stop_is_on()
+
+
 # ---------------------------------------------------------------- a refused part
 
 
