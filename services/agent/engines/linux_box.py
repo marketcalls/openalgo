@@ -82,6 +82,10 @@ _SCOPE_ABSTRACT_UNIX, _SCOPE_SIGNAL = 1, 2
 
 _PR_SET_NO_NEW_PRIVS = 38
 _PR_SET_PDEATHSIG = 1
+_PR_CAPBSET_DROP = 24
+_PR_CAP_AMBIENT = 47
+_PR_CAP_AMBIENT_CLEAR_ALL = 4
+_CAPABILITY_V3 = 0x20080522
 _PR_SET_SECCOMP = 22
 _SECCOMP_MODE_FILTER = 2
 _O_PATH = 0o10000000
@@ -110,6 +114,29 @@ ARCHES = {
             "ptrace": 101,
             "process_vm_readv": 310,
             "process_vm_writev": 311,
+            "chmod": 90,
+            "fchmod": 91,
+            "fchmodat": 268,
+            "fchmodat2": 452,
+            "chown": 92,
+            "fchown": 93,
+            "lchown": 94,
+            "fchownat": 260,
+            "setxattr": 188,
+            "lsetxattr": 189,
+            "fsetxattr": 190,
+            "setxattrat": 463,
+            "removexattr": 197,
+            "lremovexattr": 198,
+            "fremovexattr": 199,
+            "removexattrat": 466,
+            "utime": 132,
+            "utimes": 235,
+            "futimesat": 261,
+            "utimensat": 280,
+            "prlimit64": 302,
+            "setpriority": 141,
+            "ioprio_set": 251,
         },
         x32=True,
     ),
@@ -128,10 +155,30 @@ ARCHES = {
             "ptrace": 117,
             "process_vm_readv": 270,
             "process_vm_writev": 271,
+            "fchmod": 52,
+            "fchmodat": 53,
+            "fchmodat2": 452,
+            "fchown": 55,
+            "fchownat": 54,
+            "setxattr": 5,
+            "lsetxattr": 6,
+            "fsetxattr": 7,
+            "setxattrat": 463,
+            "removexattr": 14,
+            "lremovexattr": 15,
+            "fremovexattr": 16,
+            "removexattrat": 466,
+            "utimensat": 88,
+            "prlimit64": 261,
+            "setpriority": 140,
+            "ioprio_set": 30,
         },
     ),
 }
-#: Refused whatever their arguments.
+#: Refused whatever their arguments, where the architecture has them. Landlock
+#: has no right for a file's mode, owner, extended attributes or times, so
+#: without this the engine could change them on any file it may only read, or
+#: name: OpenAlgo's database and .env among them.
 REFUSED = (
     "io_uring_setup",
     "io_uring_enter",
@@ -139,6 +186,26 @@ REFUSED = (
     "ptrace",
     "process_vm_readv",
     "process_vm_writev",
+    "chmod",
+    "fchmod",
+    "fchmodat",
+    "fchmodat2",
+    "chown",
+    "fchown",
+    "lchown",
+    "fchownat",
+    "setxattr",
+    "lsetxattr",
+    "fsetxattr",
+    "setxattrat",
+    "removexattr",
+    "lremovexattr",
+    "fremovexattr",
+    "removexattrat",
+    "utime",
+    "utimes",
+    "futimesat",
+    "utimensat",
 )
 
 
@@ -282,6 +349,7 @@ _ALLOW, _KILL, _REFUSE = 0x7FFF0000, 0x80000000, 0x00050000 | errno.EPERM
 _PASS, _REFUSED = "pass", "refuse"
 AF_INET, AF_INET6, AF_UNIX, SOCK_STREAM, IPPROTO_TCP = 2, 10, 1, 1, 6
 MSG_FASTOPEN, TCP_FASTOPEN_CONNECT = 0x20000000, 30
+PRIO_PROCESS = 0
 
 Step = tuple[int, int | str, int | str, int]
 
@@ -308,6 +376,11 @@ def _when(number: int, test: list[Step]) -> list[tuple[int, int, int, int]]:
     ]
 
 
+def _not_zero(index: int) -> list[Step]:
+    """Refuse unless argument ``index``, a process id, is 0: this process."""
+    return [(_LD, 0, 0, _arg(index)), (_JEQ, _PASS, 0, 0)]
+
+
 def _flag_set(index: int, flag: int) -> list[Step]:
     return [(_LD, 0, 0, _arg(index)), (_JSET, 0, _PASS, flag)]
 
@@ -320,7 +393,10 @@ def seccomp_program(arch: Arch) -> bytes:
     - a send with ``MSG_FASTOPEN`` and the ``TCP_FASTOPEN_CONNECT`` option: Fast
       Open connects without the ``connect`` hook that Landlock checks ports in,
       a kernel bug fixed upstream for 7.2 and only in some stable kernels;
-    - io_uring, ``ptrace`` and ``process_vm_*``.
+    - io_uring, ``ptrace`` and ``process_vm_*``;
+    - changing a file's mode, owner, extended attributes or times (:data:`REFUSED`);
+    - ``prlimit64``, ``setpriority`` and ``ioprio_set`` on any process but this
+      one (process id 0), so the engine cannot slow or end OpenAlgo.
 
     Any other architecture is killed; everything else is allowed."""
     calls = arch.calls
@@ -333,7 +409,14 @@ def seccomp_program(arch: Arch) -> bytes:
     if arch.x32:
         code += [(_JGE, 0, 1, 0x40000000), (_RET, 0, 0, _KILL)]
     for name in REFUSED:
-        code += _when(calls[name], [])
+        if name in calls:
+            code += _when(calls[name], [])
+    code += _when(calls["prlimit64"], _not_zero(0))
+    code += _when(
+        calls["setpriority"],
+        [(_LD, 0, 0, _arg(0)), (_JEQ, 0, _REFUSED, PRIO_PROCESS), *_not_zero(1)],
+    )
+    code += _when(calls["ioprio_set"], _not_zero(1))
     code += _when(
         calls["socket"],
         [
@@ -374,6 +457,35 @@ def seccomp_program(arch: Arch) -> bytes:
     return b"".join(struct.pack("<HBBI", op, jt, jf, k) for op, jt, jf, k in code)
 
 
+def capabilities() -> int:
+    """This process's effective capability set, from ``/proc/self/status``."""
+    with open("/proc/self/status", encoding="ascii") as status:
+        for line in status:
+            if line.startswith("CapEff:"):
+                return int(line.split()[1], 16)
+    raise Unconfinable("capabilities", "no CapEff line")
+
+
+def _drop_capabilities() -> None:
+    """Leave this process, and everything it runs, with no capability: none
+    effective, permitted or inheritable, no ambient ones, and an empty bounding
+    set, so that even root gets none back at ``exec``."""
+    if capabilities() == 0 and os.geteuid() != 0:
+        return
+    libc = _libc()
+    with open("/proc/sys/kernel/cap_last_cap", encoding="ascii") as last:
+        top = int(last.read())
+    for cap in range(top + 1):
+        if libc.prctl(_PR_CAPBSET_DROP, cap, 0, 0, 0) != 0:
+            raise Unconfinable("capabilities", os.strerror(ctypes.get_errno()))
+    if libc.prctl(_PR_CAP_AMBIENT, _PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) != 0:
+        raise Unconfinable("capabilities", os.strerror(ctypes.get_errno()))
+    header = (ctypes.c_uint32 * 2)(_CAPABILITY_V3, 0)
+    data = (ctypes.c_uint32 * 6)()
+    if libc.capset(header, data) != 0:
+        raise Unconfinable("capabilities", os.strerror(ctypes.get_errno()))
+
+
 def _seccomp() -> None:
     arch = ARCHES.get(platform.machine())
     if arch is None:
@@ -407,6 +519,7 @@ def confine(rules: Rules) -> int:
         or libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
     ):
         raise Unconfinable("prctl", os.strerror(ctypes.get_errno()))
+    _drop_capabilities()
     _landlock(rules, abi)
     _seccomp()
     return abi

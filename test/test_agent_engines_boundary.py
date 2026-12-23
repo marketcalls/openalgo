@@ -384,7 +384,7 @@ def _refused_below_abi_4() -> bool:
 
 
 CONFINED = r"""
-import importlib.util, json, os, shutil, socket, subprocess, sys
+import importlib.util, json, os, resource, shutil, socket, subprocess, sys
 spec = importlib.util.spec_from_file_location("linux_box", sys.argv[1])
 box = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = box
@@ -471,6 +471,14 @@ attempt("tcp_allowed", lambda: connect(int(open_port)))
 attempt("tcp_other", lambda: connect(int(shut_port)))
 attempt("loopback_443", lambda: connect(443))
 attempt("fast_open_other", lambda: fast_open(int(shut_port)))
+attempt("chmod_outside", lambda: os.chmod(planted, 0o666))
+attempt("chown_outside", lambda: os.chown(planted, os.getuid(), os.getgid()))
+attempt("utime_outside", lambda: os.utime(planted))
+attempt("prlimit_parent", lambda: resource.prlimit(os.getppid(), resource.RLIMIT_NOFILE) and None)
+attempt("setpriority_parent", lambda: os.setpriority(os.PRIO_PROCESS, os.getppid(), 1))
+attempt("setpriority_user", lambda: os.setpriority(os.PRIO_USER, 0, 1))
+attempt("prlimit_self", lambda: resource.prlimit(0, resource.RLIMIT_NOFILE) and None)
+said["capabilities"] = box.capabilities()
 attempt("datagram_pair", datagram_pair)
 attempt("stream_pair", lambda: [end.close() for end in socket.socketpair()] and None)
 attempt("proc_parent", lambda: open(f"/proc/{os.getppid()}/environ", "rb").read())
@@ -599,6 +607,8 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
     assert said["write_allowed"] == "ok"
     assert said["tcp_allowed"] == "ok"
     assert said["stream_pair"] == "ok", said
+    assert said["prlimit_self"] == "ok", said
+    assert said["capabilities"] == 0, said
     assert said["signal_parent"] == ("refused" if said["abi"] >= 6 else "ok"), said
     for name in (
         "read_planted",
@@ -610,6 +620,12 @@ def test_landlock_and_seccomp_keep_a_process_and_its_children_inside(tmp_path: P
         "tcp_other",
         "fast_open_other",
         "datagram_pair",
+        "chmod_outside",
+        "chown_outside",
+        "utime_outside",
+        "prlimit_parent",
+        "setpriority_parent",
+        "setpriority_user",
         "proc_parent",
         "proc_list",
         "shell",
@@ -708,11 +724,80 @@ def test_the_seccomp_filter_answers_each_socket_as_meant(name: str) -> None:
     assert call("setsockopt", 0, 6, 1) == allow
     assert call("setsockopt", 0, 1, 30) == allow
     for name in linux_box.REFUSED:
-        assert call(name) == refuse
+        if name in arch.calls:
+            assert call(name) == refuse
+    assert {"fchmodat", "fchownat", "fsetxattr", "utimensat"} <= set(arch.calls)
+    assert call("prlimit64", 0, 7) == allow
+    assert call("prlimit64", 4321, 7) == refuse
+    assert call("setpriority", 0, 0, 5) == allow
+    assert call("setpriority", 0, 4321, 5) == refuse
+    assert call("setpriority", 2, 0, 5) == refuse
+    assert call("setpriority", 1, 0, 5) == refuse
+    assert call("ioprio_set", 1, 0, 4) == allow
+    assert call("ioprio_set", 1, 4321, 4) == refuse
     assert _filter_answer(program, arch.audit, 0) == allow
     assert _filter_answer(program, 0x40000003, arch.calls["socket"], 2, 1) == kill
     if arch.x32:
         assert _filter_answer(program, arch.audit, 0x40000000 | arch.calls["socket"], 2, 1) == kill
+
+
+AS_ROOT = r"""
+import importlib.util, json, os, subprocess, sys
+spec = importlib.util.spec_from_file_location("linux_box", sys.argv[1])
+box = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = box
+spec.loader.exec_module(box)
+before = box.capabilities()
+rules = box.Rules()
+for path in ("/usr", "/lib", "/lib64", "/etc", "/proc", sys.prefix, sys.base_prefix):
+    rules.allow(path, box.READ)
+rules.allow_all([os.path.realpath(sys.executable)], box.RUN)
+loader = box.interpreter(os.path.realpath(sys.executable))
+if loader:
+    rules.allow(loader, box.RUN)
+box.confine(rules)
+child = subprocess.run(
+    [sys.executable, "-c", "print(open('/proc/self/status').read())"],
+    capture_output=True, text=True, check=False,
+)
+fields = dict(
+    line.split(":", 1) for line in child.stdout.splitlines() if line.startswith("Cap")
+)
+print(json.dumps({"uid": os.geteuid(), "before": before, "after": box.capabilities(),
+                  "child": {key: int(value, 16) for key, value in fields.items()}}))
+"""
+
+
+@linux
+def test_root_keeps_no_capability_inside_the_box(tmp_path: Path) -> None:
+    """OpenAlgo run as root: the confined process and what it starts have no
+    capability at all, bounding set included."""
+    import json
+    import shutil
+    import subprocess
+
+    from utils.install_kind import in_docker
+
+    sudo = shutil.which("sudo")
+    usable = sudo is not None and subprocess.run([sudo, "-n", "true"], check=False).returncode == 0
+    if not usable:
+        assert not (os.environ.get("GITHUB_ACTIONS") and not in_docker()), (
+            "GitHub's runners have sudo"
+        )
+        pytest.skip("needs root through sudo")
+    script = tmp_path / "as_root.py"
+    script.write_text(AS_ROOT, encoding="utf-8")
+    done = subprocess.run(
+        [sudo, "-n", sys.executable, "-I", "-B", str(script), linux_box.__file__],
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    said = json.loads(done.stdout.decode().strip().splitlines()[-1]) if done.stdout else {}
+
+    assert said.get("uid") == 0 and said.get("before"), (said, done.stderr.decode()[-2000:])
+    assert said["after"] == 0, said
+    assert set(said["child"].values()) == {0}, said
 
 
 LANDLOCK_ONLY = r"""
