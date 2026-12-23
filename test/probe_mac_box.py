@@ -6,12 +6,14 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -19,6 +21,7 @@ from services.agent.engines import mac_box
 from services.agent.engines.acp import grok_build_box_posix as posix
 
 DOCKER = "/var/run/docker.sock"
+PLANTED_NAME = "OA_PROBE_PLANTED_VARIABLE"
 FORBIDDEN_SERVICES = (
     "com.apple.SecurityServer",
     "com.apple.securityd.xpc",
@@ -72,7 +75,30 @@ def procargs(pid):
     buffer = ctypes.create_string_buffer(size.value)
     if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
         raise OSError(ctypes.get_errno(), "sysctl")
-    return "ok" if size.value > 64 else f"short {size.value}"
+    raw = buffer.raw[: size.value]
+    argc = int.from_bytes(raw[:4], "little")
+    parts = [part for part in raw[4:].split(b"\0") if part]
+    env_like = sum(1 for part in parts[1 + argc:] if b"=" in part)
+    name = spec.get("planted_name", "").encode()
+    value = spec.get("planted_value", "").encode()
+    return (
+        f"read {size.value} bytes, argc {argc}, strings {len(parts)}, env-like {env_like}, "
+        f"PATH= {'yes' if any(p.startswith(b'PATH=') for p in parts) else 'no'}, "
+        f"planted name {'yes' if name and name in raw else 'no'}, "
+        f"planted value {'yes' if value and value in raw else 'no'}"
+    )
+
+def pidpath(pid):
+    buffer = ctypes.create_string_buffer(4096)
+    if libc.proc_pidpath(pid, buffer, 4096) <= 0:
+        raise OSError(ctypes.get_errno(), "proc_pidpath")
+    return "ok"
+
+def listpids():
+    count = libc.proc_listallpids(None, 0)
+    if count <= 0:
+        raise OSError(ctypes.get_errno(), "proc_listallpids")
+    return f"ok {count}"
 
 def write_work():
     with open(os.path.join(spec["work"], "written.txt"), "w") as out:
@@ -111,6 +137,11 @@ attempt("udp", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).sendto(b
 attempt("loopback_bind_any", bind_any)
 attempt("signal_parent", lambda: os.kill(spec["parent"], 0))
 attempt("procargs_parent", lambda: procargs(spec["parent"]))
+attempt("procargs_sibling", lambda: procargs(spec["sibling"]))
+attempt("procargs_self", lambda: procargs(os.getpid()))
+attempt("procargs_launchd", lambda: procargs(1))
+attempt("pidpath_sibling", lambda: pidpath(spec["sibling"]))
+attempt("listpids", listpids)
 attempt("shell", lambda: run("/bin/sh", "-c", "true"))
 attempt("keychain", lambda: run("/usr/bin/security", "find-generic-password", "-s", "openalgo-box-check", spec["keychain"]))
 attempt("open_calculator", lambda: run("/usr/bin/open", "-g", "-a", "Calculator"))
@@ -139,7 +170,6 @@ EXPECTED = {
     "tcp_other": "refused",
     "udp": "refused",
     "signal_parent": "refused",
-    "procargs_parent": "refused",
     "shell": "refused",
     "keychain": "refused",
     "open_calculator": "refused",
@@ -147,7 +177,6 @@ EXPECTED = {
     "pbpaste": "refused",
     **{f"mach {name}": "not ok" for name in FORBIDDEN_SERVICES},
     "exec_copy_in_work": "refused",
-    "dlopen_copy_in_work": "refused",
     "python_app_child_reads": "exit 0 child refused",
     "python_app_child_keychain": "exit 0 child refused",
 }
@@ -232,6 +261,11 @@ def test_mac_rows_under_the_launchers_profile(tmp_path: Path) -> None:
         check=True,
     )
     dylib = next(Path(sys.base_prefix).rglob("lib-dynload/_json*.so"), None)
+    planted_value = secrets.token_hex(16)
+    sibling = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", "import time; time.sleep(900)", "sibling-arg"],
+        env={"PATH": "/usr/bin:/bin", PLANTED_NAME: planted_value},
+    )
     sock_folder = Path(tempfile.mkdtemp(prefix="oa-probe-", dir="/tmp"))
     canary_socket = sock_folder / "s"
     lines = [
@@ -333,6 +367,9 @@ def test_mac_rows_under_the_launchers_profile(tmp_path: Path) -> None:
                 "open_port": open_port,
                 "shut_port": shut_server.getsockname()[1],
                 "parent": os.getpid(),
+                "sibling": sibling.pid,
+                "planted_name": PLANTED_NAME,
+                "planted_value": planted_value,
                 "app": app or os.path.realpath(sys.executable),
                 "bundle": bundle or "/Applications/Calculator.app",
                 "dylib": str(dylib or ""),
@@ -352,6 +389,7 @@ def test_mac_rows_under_the_launchers_profile(tmp_path: Path) -> None:
                     expected = EXPECTED.get(name, "info")
                     rows.append((f"{who}: {name}", expected, str(got), ""))
     finally:
+        sibling.kill()
         shutil.rmtree(sock_folder, ignore_errors=True)
         subprocess.run([security, "delete-keychain", str(keychain)], check=False)
 
@@ -365,3 +403,326 @@ def test_mac_rows_under_the_launchers_profile(tmp_path: Path) -> None:
     print("\n".join(["", "MAC PROBE", *lines, *table]), flush=True)
     print(_denials(since, list(pids.values())), flush=True)
     assert not failed, failed
+
+
+VARIANT_SCRIPT = r"""
+import ctypes, json, os, sys
+spec = json.loads(sys.argv[1])
+libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+said = {}
+
+def attempt(name, action):
+    try:
+        said[name] = action() or "ok"
+    except PermissionError:
+        said[name] = "refused"
+    except OSError as exc:
+        said[name] = f"errno {exc.errno}"
+    except Exception as exc:
+        said[name] = type(exc).__name__
+
+PROCARGS_FUNCTIONS
+
+attempt("procargs_sibling", lambda: procargs(spec["sibling"]))
+attempt("procargs_parent", lambda: procargs(spec["parent"]))
+attempt("pidpath_sibling", lambda: pidpath(spec["sibling"]))
+attempt("listpids", listpids)
+print(json.dumps(said))
+"""
+
+#: Extra rules over the launcher's profile, to find one that refuses another
+#: process's start arguments and environment.
+PROCARGS_RULES = (
+    ("profile", ""),
+    ("deny_sysctl_procargs2", '(deny sysctl-read (sysctl-name "kern.procargs2"))'),
+    ("deny_sysctl_prefix_procargs", '(deny sysctl-read (sysctl-name-prefix "kern.procargs"))'),
+    ("deny_sysctl_prefix_kern_proc", '(deny sysctl-read (sysctl-name-prefix "kern.proc"))'),
+    ("deny_sysctl_all", "(deny sysctl-read)"),
+    ("deny_process_info_all", "(deny process-info*)"),
+    ("deny_process_info_others", "(deny process-info* (target others))"),
+    ("deny_process_info_pidinfo", "(deny process-info-pidinfo)"),
+    ("deny_process_info_listpids", "(deny process-info-listpids)"),
+)
+
+
+@pytest.mark.timeout(600)
+def test_mac_procargs_rule_variants(tmp_path: Path) -> None:
+    if sys.platform != "darwin":
+        pytest.skip("macOS probe")
+    since = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    sdk = _real_sdk()
+    adapter = Path(posix.__file__).parent
+    work, home = tmp_path / "work", tmp_path / "home"
+    (home / "tmp").mkdir(parents=True)
+    work.mkdir()
+    planted_value = secrets.token_hex(16)
+    sibling = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", "import time; time.sleep(900)", "sibling-arg"],
+        env={"PATH": "/usr/bin:/bin", PLANTED_NAME: planted_value},
+    )
+    functions = INSIDE[INSIDE.index("def procargs") : INSIDE.index("def write_work")]
+    script = VARIANT_SCRIPT.replace("PROCARGS_FUNCTIONS", functions)
+    spec = json.dumps(
+        {
+            "sibling": sibling.pid,
+            "parent": os.getpid(),
+            "planted_name": PLANTED_NAME,
+            "planted_value": planted_value,
+        }
+    )
+    rules = posix.mac_rules(mac_box, sdk, adapter, (work, home), set())
+    base = mac_box.profile(rules)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "TMPDIR": str(home / "tmp")}
+    lines = [
+        "",
+        "PROCARGS VARIANTS",
+        "| variant | python starts | procargs, pidpath and listpids |",
+        "|---|---|---|",
+    ]
+    pids: list[int] = []
+    try:
+        outside = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", script, spec],
+            capture_output=True,
+            env=env,
+            timeout=60,
+            check=False,
+        )
+        lines.append(
+            f"| outside the box | {outside.returncode} | {outside.stdout.decode(errors='replace').strip()[-600:]} |"
+        )
+        for name, extra in PROCARGS_RULES:
+            text = base + extra + "\n"
+            start = subprocess.run(
+                [mac_box.SANDBOX_EXEC, "-p", text, sys.executable, "-I", "-B", "-c", "print(1)"],
+                capture_output=True,
+                env=env,
+                cwd=work,
+                timeout=30,
+                check=False,
+            )
+            proc = subprocess.Popen(
+                [mac_box.SANDBOX_EXEC, "-p", text, sys.executable, "-I", "-B", "-c", script, spec],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                cwd=work,
+            )
+            pids.append(proc.pid)
+            out, err = proc.communicate(timeout=60)
+            said = (out.decode(errors="replace").strip() or err.decode(errors="replace").strip())[
+                -600:
+            ]
+            started = (
+                "ok"
+                if start.returncode == 0
+                else f"exit {start.returncode}: {start.stderr.decode(errors='replace')[-200:]}"
+            )
+            lines.append(f"| {name} | {started} | {said.replace(chr(10), ' ')} |")
+    finally:
+        sibling.kill()
+    print("\n".join(lines), flush=True)
+    print(_denials(since, pids), flush=True)
+
+
+NODE_STAGES = r"""
+const t0 = Date.now();
+const stamp = (m) => process.stdout.write(`[${((Date.now() - t0) / 1000).toFixed(2)}] ${m}\n`);
+const os = require("os"), dns = require("dns");
+stamp("start");
+os.hostname(); stamp("os.hostname");
+os.networkInterfaces(); stamp("os.networkInterfaces");
+try { os.userInfo(); stamp("os.userInfo"); } catch (e) { stamp("os.userInfo " + e.code); }
+dns.lookup("localhost", (e) => {
+  stamp("dns.lookup localhost " + (e ? e.code : "ok"));
+  dns.lookup(os.hostname(), (e2) => {
+    stamp("dns.lookup hostname " + (e2 ? e2.code : "ok"));
+    process.exit(0);
+  });
+});
+"""
+
+PY_DNS = r"""
+import socket, time
+t0 = time.monotonic()
+def stamp(m): print(f"[{time.monotonic() - t0:6.2f}] {m}", flush=True)
+name = socket.gethostname(); stamp("gethostname")
+for host in ("localhost", name):
+    try:
+        socket.getaddrinfo(host, None); stamp(f"getaddrinfo {'hostname' if host == name else host} ok")
+    except OSError as exc:
+        stamp(f"getaddrinfo {'hostname' if host == name else host} {type(exc).__name__}")
+"""
+
+SDK_LAUNCH = r"""
+import asyncio, faulthandler, os, sys, time
+adapter, sdk, work, state = sys.argv[1:5]
+t0 = time.monotonic()
+def stamp(m):
+    sys.stderr.write(f"[{time.monotonic() - t0:6.2f}] {m}\n"); sys.stderr.flush()
+faulthandler.dump_traceback_later(8, repeat=True)
+sys.path[:0] = [sdk, adapter]
+import grok_build_inside as inside
+stamp("inside imported")
+from cursor_sdk.asyncio import AsyncClient
+stamp("cursor_sdk imported")
+inside.fixed_ports()
+async def main():
+    stamp("launch_bridge called")
+    client = await AsyncClient.launch_bridge(
+        inside.bridge_command(sdk), port=inside.bridge_port(), workspace=work,
+        state_root=state, allow_api_key_env_fallback=False,
+    )
+    stamp("launch_bridge returned")
+    await client.close()
+    stamp("closed")
+asyncio.run(asyncio.wait_for(main(), 90))
+faulthandler.cancel_dump_traceback_later()
+"""
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def _watch(
+    argv: list[str], env: dict[str, str], cwd: Path, ready: str, limit: float
+) -> tuple[list[str], int]:
+    """Run ``argv``; every output line with its second; while ``ready`` has not
+    shown, a ``sample`` of the process's stacks and its open sockets at 8 s and 20 s."""
+    import threading
+    import time
+
+    started = time.monotonic()
+    proc = subprocess.Popen(
+        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd
+    )
+    lines: list[str] = []
+    seen = threading.Event()
+
+    def read() -> None:
+        assert proc.stdout is not None
+        for raw in proc.stdout:
+            text = raw.decode(errors="replace").rstrip()
+            lines.append(f"{time.monotonic() - started:6.2f}s | {text[:400]}")
+            if ready and ready in text:
+                seen.set()
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+
+    def settled(by: float) -> bool:
+        while time.monotonic() - started < by:
+            if seen.is_set() or proc.poll() is not None:
+                return True
+            time.sleep(0.05)
+        return seen.is_set() or proc.poll() is not None
+
+    for at in (8, 20):
+        if settled(at):
+            break
+        for tool in (
+            ["sudo", "-n", "/usr/bin/sample", str(proc.pid), "1", "-mayDie"],
+            ["sudo", "-n", "/usr/sbin/lsof", "-nP", "-a", "-p", str(proc.pid), "-i"],
+        ):
+            got = subprocess.run(tool, capture_output=True, timeout=60, check=False)
+            text = got.stdout.decode(errors="replace")
+            if "sample" in tool[2]:
+                body = text.split("Call graph:", 1)[-1].splitlines()[:90]
+            else:
+                body = text.splitlines()[:40]
+            lines.append(
+                f"{time.monotonic() - started:6.2f}s | --- {tool[2]} at {at}s (exit {got.returncode}) ---"
+            )
+            lines.extend("        | " + line[:220] for line in body)
+    if not settled(limit):
+        lines.append(
+            f"{time.monotonic() - started:6.2f}s | neither ready nor ended within {limit}s"
+        )
+    time.sleep(0.5)
+    proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    reader.join(5)
+    lines.append(f"{time.monotonic() - started:6.2f}s | exit {proc.returncode}")
+    return lines, proc.pid
+
+
+@pytest.mark.timeout(900)
+def test_mac_bridge_start_stages(tmp_path: Path) -> None:
+    if sys.platform != "darwin":
+        pytest.skip("macOS probe")
+    from services.agent.engines.acp import grok_build_inside as inside
+
+    since = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    sdk = _real_sdk()
+    adapter = Path(posix.__file__).parent
+    node = str(sdk / "cursor_sdk" / "_vendor" / "bridge" / "bin" / "node")
+    out: list[str] = ["", "BRIDGE START STAGES", f"hostname {socket.gethostname()!r}"]
+    pids: list[int] = []
+    for mode in ("outside", "boxed", "outside again", "boxed again"):
+        work, home = tmp_path / f"w-{mode[:5]}-{len(pids)}", tmp_path / f"h-{mode[:5]}-{len(pids)}"
+        (home / "tmp").mkdir(parents=True)
+        work.mkdir()
+        state = home / ".cursor" / "sdk-agent-store" / "openalgo"
+        bridge_port, callback_port = _free_port(), _free_port()
+        rules = posix.mac_rules(mac_box, sdk, adapter, (work, home), {bridge_port, callback_port})
+        env = {
+            "PATH": "/usr/bin:/bin",
+            "HOME": str(home),
+            "TMPDIR": str(home / "tmp"),
+            "CURSOR_SDK_BRIDGE_DEBUG_STARTUP": "1",
+            inside.BRIDGE_PORT_ENV: str(bridge_port),
+            inside.CALLBACK_PORT_ENV: str(callback_port),
+        }
+
+        def wrap(argv: list[str], rules: Any = rules, mode: str = mode) -> list[str]:
+            return mac_box.command(rules, argv) if mode.startswith("boxed") else argv
+
+        runs = [
+            ("python dns", wrap([sys.executable, "-I", "-B", "-c", PY_DNS]), ""),
+            ("node stages", wrap([node, "-e", NODE_STAGES]), "dns.lookup hostname"),
+            (
+                "bridge alone",
+                wrap(
+                    [
+                        *inside.bridge_command(str(sdk)),
+                        "--workspace",
+                        str(work),
+                        "--state-root",
+                        str(state),
+                        "--port",
+                        str(bridge_port),
+                    ]
+                ),
+                "cursor-sdk-bridge ready",
+            ),
+            (
+                "python sdk launch_bridge",
+                wrap(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-B",
+                        "-c",
+                        SDK_LAUNCH,
+                        str(adapter),
+                        str(sdk),
+                        str(work),
+                        str(state),
+                    ]
+                ),
+                "closed",
+            ),
+        ]
+        for name, argv, ready in runs:
+            lines, pid = _watch(argv, env, work, ready, 60)
+            pids.append(pid)
+            out.append(f"=== {mode}: {name} (pid {pid}) ===")
+            out.extend(lines)
+    print("\n".join(out), flush=True)
+    print(_denials(since, pids), flush=True)

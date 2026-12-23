@@ -11,7 +11,7 @@ permissions:
 jobs:
   macos:
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     env:
       OPENALGO_REAL_BOX_TESTS: "1"
       OPENALGO_REAL_GROK_BUILD: "1"
@@ -54,5 +54,5 @@ jobs:
         if: always()
         shell: bash
         run: |
-          /usr/bin/log show --last 25m --style compact --predicate 'eventMessage CONTAINS "deny(1)"' \
+          /usr/bin/log show --last 45m --style compact --predicate 'eventMessage CONTAINS "deny(1)"' \
             | grep -E "Python\(|python|node\(|sandbox-exec" | tail -300 || true
