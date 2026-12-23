@@ -127,7 +127,7 @@ def test_a_close_ends_a_try_that_then_gets_no_clear_answer(desk) -> None:
 
 def stored_exits() -> int:
     with scalping_db.engine.connect() as connection:
-        return connection.execute(text("SELECT COUNT(*) FROM scalping_stop_exit")).scalar_one()
+        return int(connection.scalar(text("SELECT COUNT(*) FROM scalping_stop_exit")))
 
 
 def saved_by_hand() -> dict:
