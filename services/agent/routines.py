@@ -201,27 +201,30 @@ def _options(raw: Any, trigger: str, kind: str) -> dict[str, Any]:
 
 REPORT_TO = ("main", "results")
 #: The options that say where results go, which the run's turn is not given.
-DELIVERY_OPTIONS = ("send_to", "report_to")
+DELIVERY_OPTIONS = ("send_to", "send_places", "report_to")
 
 
-def _reporting(raw: Any, stored: Mapping[str, Any]) -> dict[str, Any]:
+def _reporting(raw: Any, stored: Mapping[str, Any], user_id: str) -> dict[str, Any]:
     """Where a routine's results go: ``send_to`` channels and the chat it ``report_to``.
 
-    A field left out keeps its stored value. ``report_to`` is ``main``,
+    A field left out keeps its stored value. A Slack or Discord chosen now keeps
+    where it reaches the trader now (``send_places``). ``report_to`` is ``main``,
     ``results`` or a chat's id; a chat that is not the trader's, or is gone,
     reports into the bot's main chat instead (``reports.target``).
     """
     options = raw if isinstance(raw, Mapping) else {}
     kept = [str(name) for name in stored.get("send_to") or ()]
     try:
-        send_to = report_delivery.checked(options.get("send_to", kept), kept)
+        send_to = report_delivery.checked(options.get("send_to", kept), kept, user_id)
+        added = [name for name in send_to if name not in kept]
+        places = agent_db.places_kept(stored, report_delivery.places_for(added, user_id))
     except report_delivery.SendToRefused as refusal:
         raise RoutineRefusal(str(refusal)) from None
     report_to = options.get("report_to", stored.get("report_to", "main"))
     chat = type(report_to) is int and report_to > 0
     if report_to not in REPORT_TO and not chat:
         raise RoutineRefusal("report_to is main, results or a chat's id.")
-    return {"send_to": send_to, "report_to": report_to}
+    return {**agent_db.sending(send_to, places), "report_to": report_to}
 
 
 def check_report_chat(
@@ -319,6 +322,7 @@ def checked(
     stored: Mapping[str, Any] | None = None,
     now_utc: datetime | None = None,
     typed: str | None = None,
+    user_id: str = "",
 ) -> dict[str, Any]:
     """The fields of ``values`` a routine stores, checked; creating needs them all.
 
@@ -332,6 +336,8 @@ def checked(
         typed: What the trader typed in the chat that asks for it, which the
             address of a page it watches must be in; None from the page,
             where the trader typed the address itself.
+        user_id: The trader, whose paired Slack or Discord may be chosen in
+            ``send_to`` without a webhook.
 
     Raises:
         RoutineRefusal: A field is missing or out of range, a one-time
@@ -359,7 +365,7 @@ def checked(
             asked = routine_kinds.options_asked(kind, values.get("options"))
             found["options"] = {
                 **_options(asked, trigger, kind),
-                **_reporting(values.get("options"), (stored or {}).get("options") or {}),
+                **_reporting(values.get("options"), (stored or {}).get("options") or {}, user_id),
             }
         found.update(routine_kinds.approval(values, found, None if creating else stored))
     except routine_kinds.KindRefusal as refusal:

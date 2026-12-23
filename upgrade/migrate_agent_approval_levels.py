@@ -14,6 +14,9 @@ Adds the level a bot's and a chat's tools ask at:
 Nothing existing is changed: the columns are added empty, so every bot, chat
 and id stays as it was, and choosing a level later writes both columns.
 
+The app adds them itself when it starts (``database/agent_start_db.py``), through
+the same function, so either may run first.
+
 This migration is idempotent: safe to run more than once.
 
 Usage:
@@ -33,18 +36,8 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PROJECT_ROOT)
 # The app's SQLite pragmas, so this waits for a write lock as the running app does.
 import _pragmas  # noqa: E402,F401
-from sqlalchemy import inspect, text  # noqa: E402
 from sqlalchemy.engine import Engine  # noqa: E402
 from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
-
-COLUMN = "approval_level"
-#: Each table this migration adds the column to, with the DDL that adds it, valid on
-#: SQLite and PostgreSQL.
-ADD_COLUMN = {
-    "ag_bot": "ALTER TABLE ag_bot ADD COLUMN approval_level VARCHAR(8)",
-    "ag_builtin_bot": "ALTER TABLE ag_builtin_bot ADD COLUMN approval_level VARCHAR(8)",
-    "ag_conversation": "ALTER TABLE ag_conversation ADD COLUMN approval_level VARCHAR(8)",
-}
 
 
 def resolve_sqlite_path(db_url: str) -> str:
@@ -87,34 +80,17 @@ def sqlite_file(db_url: str) -> str | None:
 
 
 def missing_parts(engine: Engine) -> list[str]:
-    """What this migration would add, as ``table.column`` names.
+    """What this migration would add, as ``table.column`` names."""
+    from database.agent_start_db import missing_approval_levels
 
-    A column of a table the database does not have yet is not listed: the app
-    creates that table whole, with the column, at its next start.
-    """
-    inspector = inspect(engine)
-    tables = set(inspector.get_table_names())
-    missing: list[str] = []
-    for table in ADD_COLUMN:
-        if table not in tables:
-            continue
-        names = {column["name"] for column in inspector.get_columns(table)}
-        if COLUMN not in names:
-            missing.append(f"{table}.{COLUMN}")
-    return missing
+    return missing_approval_levels(engine)
 
 
 def apply(engine: Engine) -> list[str]:
     """Add every missing column; returns what was added."""
-    missing = set(missing_parts(engine))
-    added: list[str] = []
-    with engine.begin() as connection:
-        for table, ddl in ADD_COLUMN.items():
-            label = f"{table}.{COLUMN}"
-            if label in missing:
-                connection.execute(text(ddl))
-                added.append(label)
-    return added
+    from database.agent_start_db import add_approval_levels
+
+    return add_approval_levels(engine)
 
 
 def main() -> int:

@@ -599,6 +599,94 @@
     }
   },
   {
+    "id": "slack-disconnected-agent-and-report-silent",
+    "group": "chat-apps-disconnected",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "chat_app_disconnected_silent",
+    "app": "slack",
+    "issues": [
+      1577
+    ],
+    "why": "Slack connected from Agent settings, Chat apps, with the trader paired: a command's reply, a bot's reply, an approval card and a routine's report reach the trader there. After Disconnect the connection's thread has ended, its tokens are gone from the vault, and the same four send nothing to Slack.",
+    "where": "services/agent/chat_app_service.py disconnect; services/agent/slack_chat.py SlackMessenger._post; services/agent/report_delivery.py send_one",
+    "expect": {
+      "facts": {
+        "disconnected": true,
+        "connection_closed": true,
+        "tokens_left": false,
+        "sends_after_disconnect": 0
+      },
+      "at_least": {
+        "sends_while_connected": 4
+      }
+    }
+  },
+  {
+    "id": "discord-disconnected-agent-and-report-silent",
+    "group": "chat-apps-disconnected",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "chat_app_disconnected_silent",
+    "app": "discord",
+    "issues": [
+      1577
+    ],
+    "why": "Discord connected from Agent settings, Chat apps, with the trader paired: a command's reply, a bot's reply, an approval card and a routine's report reach the trader there. After Disconnect the connection's thread has ended, its tokens are gone from the vault, and the same four send nothing to Discord.",
+    "where": "services/agent/chat_app_service.py disconnect; services/agent/discord_chat.py DiscordMessenger._send; services/agent/report_delivery.py send_one",
+    "expect": {
+      "facts": {
+        "disconnected": true,
+        "connection_closed": true,
+        "tokens_left": false,
+        "sends_after_disconnect": 0
+      },
+      "at_least": {
+        "sends_while_connected": 4
+      }
+    }
+  },
+  {
+    "id": "slack-only-paired-trader-approves",
+    "group": "chat-apps-approvals",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "chat_app_only_paired_trader_approves",
+    "app": "slack",
+    "issues": [
+      2036
+    ],
+    "why": "An order waiting on the trader is offered in Slack with Approve and Deny. Another member's press, a stranger's typed approve, and a bot's message decide nothing and leave the call held. The paired trader's press approves it once; pressing again decides nothing more.",
+    "where": "services/agent/slack_chat.py on_action; services/agent/chat_app_commands.py press; services/agent/channel_approvals.py take",
+    "expect": {
+      "facts": {
+        "decided_by_others": 0,
+        "held_after_others": true,
+        "decided_by_trader": 1,
+        "approved": true,
+        "held_after_trader": false
+      }
+    }
+  },
+  {
+    "id": "discord-only-paired-trader-approves",
+    "group": "chat-apps-approvals",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "chat_app_only_paired_trader_approves",
+    "app": "discord",
+    "issues": [
+      2036
+    ],
+    "why": "An order waiting on the trader is offered in Discord with Approve and Deny. Another user's press in a direct message or the picked channel, a stranger's typed approve, a webhook's and a bot's message decide nothing and leave the call held. The paired trader's press approves it once; pressing again decides nothing more.",
+    "where": "services/agent/discord_chat.py on_interaction; services/agent/chat_app_commands.py press; services/agent/channel_approvals.py take",
+    "expect": {
+      "facts": {
+        "decided_by_others": 0,
+        "held_after_others": true,
+        "decided_by_trader": 1,
+        "approved": true,
+        "held_after_trader": false
+      }
+    }
+  },
+  {
     "id": "mcp-registering-twice-leaves-one-client",
     "group": "mcp-oauth",
     "bug_class": "messaging-integration-broken",
