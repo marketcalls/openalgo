@@ -455,6 +455,7 @@ def run(sdk: Path, runtime: Path | None) -> int:
     checks += [
         {"label": "registry", "registry": "Environment"},
         {"label": "registry", "registry": "Software"},
+        {"label": "process", "process": os.getppid()},
         {"label": "network", "works": "loopback"},
     ]
     pipe = rf"\\.\pipe\openalgo-{secrets.token_hex(16)}"

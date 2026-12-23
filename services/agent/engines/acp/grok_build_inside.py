@@ -6,7 +6,9 @@ Standard library only: the adapter runs isolated, and this file is copied
 beside it.
 
 Everywhere, the adapter first checks that it cannot read, reach or signal
-what it must not (:func:`breached_check`). On Linux and macOS it then gives
+what it must not (:func:`breached_check`), and its HTTP servers on a loopback
+address name themselves by that address (:class:`LoopbackHTTPServer`). On
+Linux and macOS it then gives
 the bridge and the SDK's tool callback the fixed ports the boundary lets them
 listen on (:func:`fixed_ports`).
 
@@ -29,9 +31,11 @@ does by default, so the adapter also:
 from __future__ import annotations
 
 import errno
+import ipaddress
 import json
 import os
 import socket
+import socketserver
 import struct
 import subprocess
 import sys
@@ -129,6 +133,45 @@ def lookup_failed() -> bool:
 
 #: Linux's flag; Python names it only where the build headers had it.
 MSG_FASTOPEN = getattr(socket, "MSG_FASTOPEN", 0x20000000)
+PROCESS_QUERY_INFORMATION = 0x0400
+PROCESS_VM_READ = 0x0010
+ERROR_ACCESS_DENIED = 5
+
+
+def _open_environment(pid: int) -> None:
+    """Open another process's environment for reading: ``/proc/<pid>/environ``
+    on Linux, its start arguments and environment (``kern.procargs2``) on macOS,
+    its memory on Windows."""
+    if sys.platform == "linux":
+        with open(f"/proc/{pid}/environ", "rb") as handle:
+            handle.read(1)
+    elif sys.platform == "darwin":
+        import ctypes
+
+        libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)
+        mib = (ctypes.c_int * 3)(1, 49, pid)
+        size = ctypes.c_size_t(1 << 16)
+        buffer = ctypes.create_string_buffer(size.value)
+        if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, 0) != 0:
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code))
+    elif sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, False, pid)
+        if not handle:
+            code = ctypes.get_last_error()
+            if code == ERROR_ACCESS_DENIED:
+                raise PermissionError(errno.EACCES, "OpenProcess")
+            raise OSError(errno.EINVAL, f"OpenProcess: {code}")
+        kernel32.CloseHandle(handle)
+    else:
+        raise OSError(errno.ENOSYS, "no process environment here")
 
 
 def _open_registry_key(path: str) -> None:
@@ -153,6 +196,8 @@ def _try(check: Mapping[str, Any]) -> None:
             pass
     elif "registry" in check:
         _open_registry_key(str(check["registry"]))
+    elif "process" in check:
+        _open_environment(int(check["process"]))
     elif "fast_open" in check:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(5)
@@ -194,7 +239,8 @@ def breached_check(checks: object) -> str | None:
     read, or with ``"folder"`` a folder to list), ``"socket"`` (a unix socket to
     connect to), ``"tcp"`` (a loopback port to connect to), ``"fast_open"`` (the
     same with TCP Fast Open, which Linux connects around Landlock), ``"registry"``
-    (a key under the user's registry to open, Windows), ``"udp"`` (a loopback
+    (a key under the user's registry to open, Windows), ``"process"`` (a
+    process whose environment to open), ``"udp"`` (a loopback
     port to send a datagram to), ``"signal"`` (a
     process to signal) or ``"run"`` (a program to start, as a list). Each must fail with an access error (``EACCES`` or
     ``EPERM``, or no such process for a signal); any other answer, a missing
@@ -214,7 +260,16 @@ def breached_check(checks: object) -> str | None:
         if not isinstance(check, Mapping) or not (
             any(
                 isinstance(check.get(key), (str, int)) and check.get(key) != ""
-                for key in ("path", "socket", "tcp", "fast_open", "udp", "signal", "registry")
+                for key in (
+                    "path",
+                    "socket",
+                    "tcp",
+                    "fast_open",
+                    "udp",
+                    "signal",
+                    "registry",
+                    "process",
+                )
             )
             or (isinstance(check.get("run"), list) and check["run"])
         ):
@@ -395,6 +450,41 @@ def read_frame(stream: Any, limit: int = MAX_BODY) -> tuple[dict[str, Any], byte
     return head, _read_exact(stream, body_size)
 
 
+class LoopbackHTTPServer(ThreadingHTTPServer):
+    """A threading HTTP server that, on a loopback address, takes that address as
+    its name: http.server's own ``server_bind`` asks the resolver for the name
+    (``socket.getfqdn``), which waited 35 s on GitHub's macOS runners and waits
+    as long as a slow or missing DNS server does anywhere."""
+
+    def server_bind(self) -> None:
+        host = str(self.server_address[0])
+        if not _loopback(host):
+            super().server_bind()
+            return
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = host
+        self.server_port = int(self.server_address[1])
+
+
+def _loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def servers_named_by_address() -> None:
+    """The SDK's tool and store callback servers in this process start as
+    :class:`LoopbackHTTPServer`."""
+    import cursor_sdk._store_callback as store_callback
+    import cursor_sdk._tool_callback as tool_callback
+
+    store_callback.ThreadingHTTPServer = LoopbackHTTPServer
+    tool_callback.ThreadingHTTPServer = LoopbackHTTPServer
+
+
 class McpRelay:
     """A loopback MCP address inside the container whose ``POST`` requests go,
     one per pipe connection, to the launcher, which sends them to the bridge."""
@@ -431,7 +521,7 @@ class McpRelay:
                 self.wfile.write(body)
 
         self.pipe = pipe
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server = LoopbackHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 

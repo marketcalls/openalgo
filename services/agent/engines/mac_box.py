@@ -12,13 +12,15 @@ The profile lets in, besides what the caller names:
   ``/usr/share``, ``/Library/Apple``, the dyld cache, time zones);
 - the file metadata of every path (``stat``), never its contents or a listing;
 - the ``sysctl`` values in :data:`SYSCTLS` (the hardware and the system's
-  version; never ``kern.procargs2`` or ``kern.proc``, which would show other
-  processes' arguments and environment), forking, and signals within the
-  sandbox;
+  version), forking, and signals within the sandbox;
 - DNS through ``mDNSResponder``'s socket, the one unix socket it may reach;
 - the mach services listed in :data:`MACH_SERVICES`, none of which is the
   keychain (``securityd``, ``SecurityServer``), the clipboard, Launch Services
   or anything else that starts another app.
+
+Open risk: ``kern.procargs2`` stays readable whatever the profile says about
+``sysctl-read`` or ``process-info``, so a confined process reads the start
+arguments and environment of the user's other processes.
 
 Everything here works on macOS only; elsewhere :func:`sandbox_exec` is None.
 """
