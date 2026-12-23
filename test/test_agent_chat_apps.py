@@ -1007,7 +1007,7 @@ class TestReportQuestions:
         assert item_id is not None
         said = [] if sent is None else sent
 
-        def send_one(_name: str, _user_id: str, text: str) -> str:
+        def send_one(_name: str, _user_id: str, text: str, _place: str | None) -> str:
             said.append(text)
             return report_delivery.DELIVERED
 
