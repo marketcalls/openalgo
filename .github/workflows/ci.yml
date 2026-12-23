@@ -360,7 +360,7 @@ jobs:
           uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
             test/test_nubra_market_data_v2.py \
             test/test_nubra_websocket_subscriptions.py \
-            test/test_nubra_margin.py \
+            test/test_nubra_margin.py test/test_nubra_holdings.py \
             -v --timeout=60
       - name: Run the RMoney broker tests in their own process
         if: matrix.part == '1/2'

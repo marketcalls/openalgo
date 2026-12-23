@@ -52,6 +52,11 @@ replacement. Live streaming still uses the first service and moves separately.
 - **After upgrading:** download the master contract, or log in to Nubra again.
   Until then 35 less common indices have no quote or chart.
 
+### Nubra holdings
+
+- Holdings on Nubra show the quantity you hold and its last price. Both read 0
+  before, while the invested value and profit were right.
+
 ### Slack and Discord chat apps
 
 Talk to your bots from a Slack or Discord direct message, as on Telegram and
