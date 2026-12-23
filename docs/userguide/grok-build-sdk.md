@@ -23,7 +23,8 @@ models; using one changes nothing in the other.
    SDK is not available on this system.
 3. **Internet access from the machine running OpenAlgo** to
    `files.pythonhosted.org` and, on Windows, `www.python.org` (the install),
-   `cursor.com` and `api.cursor.com` (the sign-in, the account and every turn).
+   `cursor.com`, `api.cursor.com` and `api2.cursor.sh` (the sign-in, the
+   account and every turn).
 
 ***
 
@@ -83,16 +84,31 @@ is valid for **90 days**. OpenAlgo seals it in its vault (the same one that
 holds your provider keys and the ChatGPT sign-in) and never writes it to a
 file, a log or an environment variable; each turn hands it to the engine once,
 over its private pipe. From 7 days before it ends, the row asks you to
-**Sign in again**; once it has ended, the Agent says so and asks for a new
-sign-in.
+**Sign in again**; once it has ended, the row and the Agent say "OpenAlgo's
+Grok Build sign-in has ended" and ask for a new sign-in.
 
 ***
 
 ### Sign out
 
-**Sign out** deletes the key OpenAlgo holds. The key itself stays valid at
+**Sign out** deletes the key OpenAlgo holds. It shows whenever OpenAlgo holds
+a key, also one that has ended or that Grok Build refused. The key itself stays valid at
 Grok Build until it ends: to end it now, delete the key named OpenAlgo on
 [Grok Build's API keys page](https://cursor.com/dashboard?tab=integrations).
+
+***
+
+### Remove
+
+Deleting a chat deletes its working folder and what Grok Build kept for it,
+and on Windows its app container. When OpenAlgo starts, it deletes the app
+containers of chats that are gone.
+
+To remove Grok Build SDK itself, open its row's **Details** and choose
+**Remove Grok Build SDK**. OpenAlgo deletes the package, its Python, the
+working folders and homes of every Grok Build chat and, on Windows, their app
+containers and every permission it gave them. Your chats in OpenAlgo stay, and
+so does the sign-in: choose **Sign out** first to delete the key as well.
 
 ***
 
@@ -141,9 +157,13 @@ without it:
   program folder, read and write that conversation's working folder and a
   home beside it, and reach the internet. It cannot read your user folder,
   OneDrive, other drives, OpenAlgo's folder, its `.env`, database or key
-  vault, or another conversation's folder. It cannot reach services on this
-  computer, OpenAlgo's included, other than OpenAlgo's tools for that turn,
-  and it cannot start any program beyond the SDK's own two.
+  vault, another conversation's folder, or your Windows settings in the
+  registry (it is a less privileged app container, which the entries for
+  every app package do not let in). It runs on a desktop of its own, so it
+  cannot see your screen, your windows or what you type, and it may not use
+  the clipboard. It cannot reach services on this computer, OpenAlgo's
+  included, other than OpenAlgo's tools for that turn, and it cannot start
+  any program beyond the SDK's own two.
 - **Linux, and OpenAlgo's Docker image:** each turn runs under Landlock and a
   seccomp filter, set by the Linux kernel. It may read the system's programs
   and libraries, OpenAlgo's Python and the engine's own program folder, read
@@ -153,21 +173,27 @@ without it:
   It cannot read your home folder, OpenAlgo's folder, `.env`, database or key
   vault, another conversation's folder or `/proc` (so not OpenAlgo's
   environment either), connect to any unix socket (Docker's, an SSH agent's,
-  or any other), send UDP or open any socket other than TCP, connect to
+  or any other), send UDP or open any socket other than TCP (TCP Fast Open
+  included, which would connect past Landlock), connect to
   another port on this computer (443 and 53 excepted, see the limits
   below), or start any
-  program but OpenAlgo's Python and the SDK's Node.js, not even a shell. This
-  needs **Linux kernel 6.7 or newer** with Landlock switched on; on an older
+  program but OpenAlgo's Python and the SDK's Node.js, not even a shell. It
+  cannot change any file's permissions, owner, extended attributes or dates,
+  nor the limits or priority of another process, and it holds no
+  administrator right, even where OpenAlgo runs as root (in Docker, for
+  one). This needs **Linux kernel 6.7 or newer** with Landlock switched on; on an older
   kernel the turn is refused in a plain sentence, and the other engines
   still work.
 - **macOS:** each turn runs under macOS's own sandbox (`sandbox-exec`), with
   the same folders, programs and ports as on Linux. It also cannot reach your
   keychain or the clipboard, open other apps, or read other programs'
-  arguments and environment.
+  arguments and environment. OpenAlgo's tests have not yet proven this
+  boundary on a Mac (see the table below).
 
 Before each turn, from inside the boundary, the engine checks that it cannot
 read OpenAlgo's `.env`, database, key vault and folder, your user folder, and
-another conversation's folder; on Linux and macOS also that it cannot connect
+another conversation's folder; on Windows also that it cannot open your
+registry settings; on Linux and macOS also that it cannot connect
 to a unix socket or a port on this computer outside its own or send UDP, on Linux that it
 cannot read OpenAlgo's process under `/proc`, and on macOS that it cannot
 signal OpenAlgo's process or start the keychain's `security` tool or `open`. If any one of them is readable, or a check
@@ -190,6 +216,7 @@ own tests ran there; the others follow from the kernel version alone.
 | Ubuntu 24.04, x64 and arm64 (Landlock ABI 8) | Runs inside the boundary; signals stay inside | Checked on GitHub's runners |
 | OpenAlgo's Docker image on that host, arm64 | Runs inside the boundary | Checked in the image |
 | Windows 11 | Runs inside its app container | Checked with the real engine |
+| macOS | Not proven yet: the boundary's own tests have not passed on a Mac | Not checked |
 | Linux kernel 6.7 to 6.11 (Landlock ABI 4 or 5) | Runs inside the boundary; it could still signal your other programs | Kernel version |
 | Linux kernel before 6.7, for example Ubuntu 22.04 (5.15), Debian 12 (6.1), RHEL 9 (5.14) | Refused in a plain sentence; the other engines still work | Kernel version |
 
@@ -200,8 +227,17 @@ Known limits of the boundary, written down rather than hidden:
   files, OpenAlgo's data or keys, or reach other programs on this computer or
   your network, with the exceptions below.
 - **Windows:** it may also send UDP to the internet. It cannot reach this
-  computer or your local network at all, other than OpenAlgo's tools for the
-  turn.
+  computer, other than OpenAlgo's tools for the turn. Windows keeps it off
+  your local network only where that network is marked **Private**: on a
+  network Windows marks **Public** (often the default for a new Wi-Fi), it
+  can reach other devices on that network, such as a router's page or a
+  printer, on any port. Mark your home or office network Private in Windows
+  Settings, Network and internet.
+- **Windows:** its desktop of its own sits on the window station Windows
+  gives your sign-in session for sandboxes, which browsers use too. That
+  station keeps an entry for the engine's own capability until you sign out
+  of Windows; it lets in only Grok Build's containers, and only to connect,
+  not to read the screen.
 - **Linux and macOS:** the kernel's rules name ports, not addresses, so it can
   reach port 443 at any address, this computer and your local network
   included: for example OpenAlgo itself where nginx serves it on 443, or a
