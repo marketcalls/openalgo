@@ -1009,7 +1009,7 @@ def start_scalping_risk_monitor() -> None:
 
 
 def notify_sl_changed() -> None:
-    """Event hook: an SL was saved/deleted or the mode set — reconcile the watched symbol set.
+    """Event hook: an SL was saved/deleted or the mode set: reconcile the watched symbol set.
 
     Non-blocking: schedules the reconcile on the monitor's background worker so the
     HTTP request that triggered it returns immediately (sync() does blocking WS
