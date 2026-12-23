@@ -146,6 +146,7 @@ jobs:
             test/test_install_remote_mcp_orders.py \
             test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
+            test/test_dhan_depth200.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_coindcx_plugin.py \
             test/test_flow_scheduler_resilience.py \
@@ -166,6 +167,8 @@ jobs:
             test/test_agent_engines_bridge.py \
             test/test_agent_engines_confinement.py \
             test/test_agent_engine_retest.py \
+            test/test_agent_engine_first_test.py \
+            test/test_agent_engine_on_once_passed.py \
             test/test_agent_engine_keys.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
@@ -264,7 +267,9 @@ jobs:
             test/test_agent_litellm_mcp_gateway.py \
             test/test_agent_litellm_tool_args.py \
             test/test_agent_openscript_tool.py \
+            test/test_agent_openui_lang.py \
             test/test_agent_openui_tool.py \
+            test/test_agent_written_figures.py \
             test/test_agent_view_reads.py \
             test/test_agent_views_after_orders.py \
             test/test_agent_data_shapes.py \
@@ -307,6 +312,10 @@ jobs:
             test/test_agent_chat_apps.py \
             test/test_agent_chat_app_stop.py \
             test/test_agent_whatsapp_chat.py \
+            test/test_agent_slack_chat.py \
+            test/test_agent_discord_chat.py \
+            test/test_agent_chat_app_socket.py \
+            test/test_agent_chat_app_routes.py \
             test/test_agent_chat_markdown.py \
             test/test_agent_routine_triggers.py \
             test/test_agent_switches_automations.py \
@@ -322,6 +331,12 @@ jobs:
             test/test_migrate_agent_commands.py \
             test/test_migrate_agent_approval_levels.py \
             test/test_agent_approval_levels.py \
+            test/test_agent_report_places.py \
+            test/test_agent_chat_app_lifecycle.py \
+            test/test_agent_chat_app_cards.py \
+            test/test_agent_chat_app_guards.py \
+            test/test_migrate_agent_send_places.py \
+            test/test_agent_start_from_release.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
             test/test_agent_commands_floor.py \
@@ -342,7 +357,8 @@ jobs:
         if: matrix.part == '1/2'
         run: |
           uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
-            test/test_nubra_quotes_prev_close.py test/test_nubra_websocket_subscriptions.py \
+            test/test_nubra_quotes_prev_close.py test/test_nubra_after_close_quotes.py \
+            test/test_nubra_websocket_subscriptions.py \
             test/test_nubra_margin.py \
             -v --timeout=60
       - name: Run the RMoney broker tests in their own process
@@ -615,6 +631,8 @@ jobs:
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
           test/test_agent_engine_retest.py
+          test/test_agent_engine_first_test.py
+          test/test_agent_engine_on_once_passed.py
           test/test_agent_engine_keys.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
@@ -695,7 +713,9 @@ jobs:
           test/test_agent_litellm_mcp_gateway.py
           test/test_agent_litellm_tool_args.py
           test/test_agent_openscript_tool.py
+          test/test_agent_openui_lang.py
           test/test_agent_openui_tool.py
+          test/test_agent_written_figures.py
           test/test_agent_view_reads.py
           test/test_agent_views_after_orders.py
           test/test_agent_data_shapes.py
@@ -738,6 +758,10 @@ jobs:
           test/test_agent_chat_apps.py
           test/test_agent_chat_app_stop.py
           test/test_agent_whatsapp_chat.py
+          test/test_agent_slack_chat.py
+          test/test_agent_discord_chat.py
+          test/test_agent_chat_app_socket.py
+          test/test_agent_chat_app_routes.py
           test/test_agent_chat_markdown.py
           test/test_agent_routine_triggers.py
           test/test_agent_switches_automations.py
@@ -754,6 +778,12 @@ jobs:
           test/test_migrate_agent_commands.py
           test/test_migrate_agent_approval_levels.py
           test/test_agent_approval_levels.py
+          test/test_agent_report_places.py
+          test/test_agent_chat_app_lifecycle.py
+          test/test_agent_chat_app_cards.py
+          test/test_agent_chat_app_guards.py
+          test/test_migrate_agent_send_places.py
+          test/test_agent_start_from_release.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
           test/test_agent_commands_floor.py
