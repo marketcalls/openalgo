@@ -45,6 +45,7 @@ CONTRACT: dict[str, Any] = {
     "contract_value": SIZE,
     "expiry": "12-OCT-26",
 }
+PERPETUAL = {**CONTRACT, "symbol": "LEDGERBTCUSD.P", "brsymbol": "LEDGERBTCUSD.P", "expiry": ""}
 WHERE = {"symbol": EXPIRED, "exchange": "CRYPTO", "product": "NRML"}
 
 
@@ -53,12 +54,13 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Iterator[Ledger]:
     from sandbox.position_manager import PositionManager
 
     open_account(monkeypatch, USER)
-    seed_symbols([CONTRACT])
+    remove_symbols([CONTRACT, PERPETUAL])
+    seed_symbols([CONTRACT, PERPETUAL])
     monkeypatch.setattr(PositionManager, "_fetch_quotes_from_websocket", lambda *_: {})
     monkeypatch.setattr(PositionManager, "_fetch_quotes_batch", lambda *_: {})
     yield Ledger(USER)
     close_account()
-    remove_symbols([CONTRACT])
+    remove_symbols([CONTRACT, PERPETUAL])
 
 
 def _change(**columns: Any) -> None:
@@ -167,13 +169,11 @@ def test_a_closing_fill_and_the_mark_use_the_kept_size(
 ) -> None:
     from sandbox.position_manager import PositionManager
 
-    live = {**CONTRACT, "symbol": "LEDGERBTCUSD.P", "brsymbol": "LEDGERBTCUSD.P", "expiry": ""}
-    where = {**WHERE, "symbol": live["symbol"]}
-    here = (live["symbol"], "CRYPTO")
-    seed_symbols([live])
+    where = {**WHERE, "symbol": PERPETUAL["symbol"]}
+    here = (PERPETUAL["symbol"], "CRYPTO")
     ledger.trade("BUY", 20, 100, **where)
-    remove_symbols([live])
-    seed_symbols([{**live, "contract_value": 1.0}])
+    remove_symbols([PERPETUAL])
+    seed_symbols([{**PERPETUAL, "contract_value": 1.0}])
     monkeypatch.setattr(PositionManager, "_fetch_quotes_batch", lambda *_: {here: quote(200)})
 
     row = _book()
@@ -183,7 +183,6 @@ def test_a_closing_fill_and_the_mark_use_the_kept_size(
     ledger.trade("SELL", 25, 200, **where)
     assert ledger.funds()["realized"] == Decimal("2.00")
     assert _read("quantity", "contract_value") == (-10, 1.0)
-    remove_symbols([live])
 
 
 def test_an_indian_position_has_no_size_and_books_as_before(ledger: Ledger) -> None:
