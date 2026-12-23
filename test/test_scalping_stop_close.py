@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 import greenlet
 import pytest
-from scalping_desk import FREEZE, LEG
+from scalping_desk import FREEZE, LEG, Presses, fall_on, once, once_answered
 
 import blueprints.scalping as scalping
 import extensions
@@ -32,63 +32,6 @@ pytest_plugins = ["scalping_desk"]
 LEG_OF_STOP = Leg(**LEG)
 
 ROW, ALL = "close_row", "close_all"
-
-
-class Presses:
-    """The trader's clicks, made in the clock's time beside a stop that sells."""
-
-    def __init__(self, desk) -> None:
-        self.desk = desk
-        self.answers: list[tuple] = []
-        self.took: list[float] = []
-
-    def close_row(self, quantity: int | None = None) -> None:
-        """Close from the row, which still shows what was open when the stop fired."""
-        exchange = self.desk.exchange
-        action = "SELL" if exchange.opened > 0 else "BUY"
-        quantity = quantity or abs(exchange.opened)
-        self._press(scalping.close_leg, {**LEG, "action": action, "quantity": quantity})
-
-    def close_all(self) -> None:
-        self._press(scalping.close_all)
-
-    def remove(self) -> None:
-        self._press(scalping.delete_sl, dict(LEG))
-
-    def _press(self, route: Callable, body: dict | None = None) -> None:
-        start = time.monotonic()
-        self.answers.append(self.desk.request(route, body))
-        self.took.append(time.monotonic() - start)
-
-
-@pytest.fixture
-def presses(desk) -> Presses:
-    scalping_db.track_symbol(**LEG, mode="live")
-    return Presses(desk)
-
-
-def once(desk, condition: Callable[[], bool], act: Callable[[], object]) -> None:
-    """Do ``act`` in the moment ``condition`` comes true."""
-
-    def wait() -> None:
-        while not condition():
-            time.sleep(0.001)
-        act()
-
-    desk.clock.at(0, wait)
-
-
-def once_answered(desk, orders: int, act: Callable[[], object]) -> None:
-    """Do ``act`` right after the answer to the stop's order number ``orders``."""
-    exchange = desk.exchange
-    once(desk, lambda: len(exchange.asked) == orders and not exchange.is_busy, act)
-
-
-def fall_on(desk, seconds: float) -> None:
-    """The price stays beyond the stop, ten ticks a second."""
-    for tenth in range(int(seconds * 10)):
-        desk.clock.at(tenth / 10, lambda: desk.tick(90.0))
-    desk.clock.run(seconds)
 
 
 def sizes(exchange) -> list[int]:
@@ -163,20 +106,21 @@ def saved_by_hand() -> dict:
 
 @pytest.mark.parametrize("press", [ROW, ALL])
 @pytest.mark.parametrize("lag", [0.0, 60.0])
-def test_only_the_order_on_its_way_can_close_a_part_twice(desk, presses, press, lag) -> None:
-    """The broker takes five seconds for every answer. A late book does not show the order."""
-    exchange = desk.open(FREEZE * 2, ["fill@5"] * 9)
+def test_a_close_beside_an_order_on_its_way_sends_the_rest_at_once(
+    desk, presses, press, lag
+) -> None:
+    """The broker takes five seconds for every answer. The Close does not wait for them."""
+    exchange = desk.open(FREEZE * 3, ["fill@5"] * 9)
     exchange.position_lag = lag
+    start = desk.clock.now
     once(desk, lambda: exchange.is_busy, getattr(presses, press))
     fall_on(desk, 40)
-    twice = FREEZE if lag else 0
-    assert exchange.may_close() == exchange.opened + twice
+    assert sizes(exchange) == [FREEZE] * 3
+    assert exchange.asked[1][1] - start < 1
     if lag:
-        exchange.faults.clear()
-        assert (
-            f"Your Close went out too, so {FREEZE} may have been closed twice." in desk.errors[-1]
-        )
-        assert desk.alerts[-1].needs_trader
+        assert f"{FREEZE} of the stop is still on its way." in desk.notices[0][1]
+        assert ("success", monitor_module.ALL_WENT_OUT) in desk.notices
+    assert not desk.stop_is_on()
 
 
 # ---------------------------------------------------------------- what the Close reads
@@ -214,7 +158,7 @@ def test_what_was_added_since_the_stop_fired_is_told_and_not_sold(desk, presses,
     assert exchange.may_close() == FREEZE * 3
     assert f"your Close sends {FREEZE * 2} of the {wanted}." in desk.notices[0][1]
     assert f"The position book still shows {FREEZE * 2} open" in desk.errors[-1]
-    assert "What is open has no stop." in desk.errors[-1]
+    assert "that part has no stop." in desk.errors[-1]
 
 
 def test_a_close_after_the_exit_says_what_a_late_book_still_shows(desk, presses) -> None:
@@ -436,7 +380,7 @@ def broker_with_many(desk, monkeypatch) -> list[Leg]:
     """Every leg has a position, and each order takes two seconds."""
     sent: list[Leg] = []
 
-    def send(leg: Leg, _action: str, quantity: int, _auth: tuple) -> ExitAnswer:
+    def send(leg: Leg, _action: str, quantity: int, _auth: tuple, *_asks: object) -> ExitAnswer:
         sent.append(leg)
         time.sleep(2)
         answer = {"status": "success"}
@@ -489,16 +433,18 @@ def test_close_all_leaves_out_what_the_row_is_closing_and_says_so(desk, broker_w
     )
 
 
-def test_a_row_closed_by_close_all_is_refused_until_that_has_its_answer(
-    desk, broker_with_many
-) -> None:
-    """Also after its own orders went out, while others are still closed."""
-    codes: list[int] = []
-    desk.clock.at(0, lambda: desk.request(scalping.close_all))
-    for second in (1, 3, 7, 9):
-        desk.clock.at(second, lambda: codes.append(close_leg(desk, LEG_OF_STOP)[1]))
+@pytest.mark.parametrize("second", [0.5, 3.0, 7.0])
+def test_a_row_is_refused_only_while_close_all_sends_for_it(desk, broker_with_many, second) -> None:
+    """Close all sends two seconds for each of the four, so for the third from 4 to 6."""
+    third = OTHERS[1]
+    answers: list[tuple] = []
+    desk.clock.at(0, lambda: answers.append(desk.request(scalping.close_all)))
+    desk.clock.at(second, lambda: answers.append(close_leg(desk, third)))
+    desk.clock.at(5.2, lambda: answers.append(close_leg(desk, third)))
     desk.clock.run(20)
-    assert codes == [409, 409, 409, 200]
+    codes = [code for body, code in answers if "results" not in body]
+    assert codes == ([200, 200] if second < 5 else [409, 200])
+    assert broker_with_many.count(third) == 1
 
 
 # ---------------------------------------------------------------- no mark stays behind
@@ -567,19 +513,6 @@ def test_no_answer_to_a_close_leaves_a_mark(desk, presses, press, answers) -> No
     fall_on(desk, 80)
     assert len(presses.answers) == 1
     assert desk.monitor._closing == {}
-
-
-def test_close_all_holds_every_stop_and_lets_each_go_when_it_is_done(desk) -> None:
-    legs = [Leg(symbol, "NFO", "NRML") for symbol in ("A", "B")]
-    monitor = desk.monitor
-    keys = [(f"NFO:{leg.symbol}:NRML", "live") for leg in legs]
-    with monitor.closing(legs, "live") as closes:
-        assert [monitor._is_held(key) for key in keys] == [True, True]
-        closes.let_go_on(legs[0])
-        closes.let_go_on(legs[0])
-        assert [monitor._is_held(key) for key in keys] == [False, True]
-        assert list(monitor._closing) == keys
-    assert monitor._closing == {}
 
 
 def test_a_close_whose_read_finds_no_thread_goes_by_what_the_exit_knows(

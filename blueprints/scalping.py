@@ -15,6 +15,7 @@ Order constants (docs/prompt/order-constants.md):
 
 import math
 import re
+import time
 from datetime import datetime, timedelta
 
 import pytz
@@ -706,8 +707,14 @@ def order():
     # stay scoped to the scalping strategy (broker positions carry no strategy tag).
     if success:
         from database.scalping_db import track_symbol
+        from services.scalping_exit import Leg
+        from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-        track_symbol(symbol, exchange, product, mode=_current_mode())
+        mode = _current_mode()
+        track_symbol(symbol, exchange, product, mode=mode)
+        if response.get("orderid"):
+            leg = Leg(symbol, exchange, product)
+            get_scalping_risk_monitor().opened(leg, mode, action, quantity)
     return jsonify(response), status_code
 
 
@@ -854,7 +861,7 @@ def close_leg():
         auth = (api_key, auth_token, broker)
         answer = monitor.close_by_hand(leg, mode, action, quantity, auth)
     _ok, response, status_code = answer.for_trader(symbol)
-    return jsonify(response), status_code
+    return jsonify({**response, "is_shown": answer.is_shown_in_analyze}), status_code
 
 
 @scalping_bp.route("/scalping/api/close_all", methods=["POST"])
@@ -886,9 +893,11 @@ def close_all():
     legs = [Leg(t["symbol"], t["exchange"], t["product"]) for t in tracked]
     results = []
     closed = 0
+    is_shown = True
     with monitor.closing(legs, mode) as closes:
         if not closes.legs:
             return jsonify({"status": "error", "message": CLOSE_UNDER_WAY}), 409
+        read_at = time.monotonic()
         positions, problem = read_positions_in_time(auth)
         posmap = {}
         for p in positions:
@@ -896,31 +905,33 @@ def close_all():
             try:
                 posmap[key] = int(float(p.get("quantity") or 0))
             except (TypeError, ValueError):
-                posmap[key] = 0
+                posmap[key] = None
+                problem = problem or f"the broker gave no quantity for {p.get('symbol')}"
 
         open_legs = []
         for leg in closes.legs:
             netqty = posmap.get((leg.symbol, leg.exchange.upper(), leg.product.upper()), 0)
-            if netqty == 0:
-                closes.let_go_on(leg)  # flat, nothing to close (kept in the list for realized P&L)
-            else:
+            if netqty:
                 open_legs.append((leg, netqty))
+            elif netqty == 0 and not problem:
+                monitor.call_off(leg, mode)
 
-        for leg, netqty in open_legs:
-            answer = monitor.close_by_hand(
-                leg, mode, "SELL" if netqty > 0 else "BUY", abs(netqty), auth, was_read=True
-            )
-            closes.let_go_on(leg)
-            ok2, resp2, _c = answer.for_trader(leg.symbol)
-            results.append(
-                {
-                    "symbol": leg.symbol,
-                    "status": "success" if ok2 else "error",
-                    "message": resp2.get("message") if isinstance(resp2, dict) else None,
-                }
-            )
-            if ok2:
-                closed += 1
+    left_out = [leg.symbol for leg in closes.left_out]
+    for leg, netqty in open_legs:
+        answer = monitor.close_after_read(leg, mode, netqty, read_at, auth)
+        if answer is None:
+            left_out.append(leg.symbol)
+            continue
+        ok2, resp2, _c = answer.for_trader(leg.symbol)
+        results.append(
+            {
+                "symbol": leg.symbol,
+                "status": "success" if ok2 else "error",
+                "message": resp2.get("message") if isinstance(resp2, dict) else None,
+            }
+        )
+        closed += ok2 and answer.has_sent
+        is_shown = is_shown and (ok2 or answer.is_shown_in_analyze)
 
     failed = [r for r in results if r["status"] == "error"]
     status, code = "error", 502
@@ -936,14 +947,14 @@ def close_all():
     else:
         status, code = "success", 200
         message = f"Closed {closed} scalping position(s)"
-    left_out = [leg.symbol for leg in closes.left_out]
     if left_out:
         message = (
             f"{message.rstrip('.')}. Left out, because your Close of it is already under way: "
             f"{', '.join(left_out)}."
         )
+    is_shown = is_shown and not problem and not left_out
     body = {"status": status, "message": message, "results": results, "left_out": left_out}
-    return jsonify(body), code
+    return jsonify({**body, "is_shown": is_shown}), code
 
 
 @scalping_bp.route("/scalping/api/cancel_all", methods=["POST"])
@@ -986,11 +997,17 @@ def reset_tracked():
 def get_sl_states():
     """Return active stop-loss states to rehydrate the terminal on load."""
     from database.scalping_db import get_active_sl_states
+    from services.scalping_exit import Leg
     from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
     mode = _current_mode()
-    states = get_active_sl_states(mode=mode)
-    exits = get_scalping_risk_monitor().unfinished_exits(mode)
+    monitor = get_scalping_risk_monitor()
+    states = [
+        state
+        for state in get_active_sl_states(mode=mode)
+        if not monitor.is_taken_off(Leg(state["symbol"], state["exchange"], state["product"]), mode)
+    ]
+    exits = monitor.unfinished_exits(mode)
     for state in states:
         unfinished = exits.get((state["symbol"], state["exchange"], state["product"]))
         state["exit_state"] = unfinished.state if unfinished else None
@@ -1073,7 +1090,12 @@ def delete_sl():
     from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
     leg = Leg(symbol, exchange, product)
-    deleted = get_scalping_risk_monitor().remove_stop(leg, _current_mode())
+    try:
+        deleted = get_scalping_risk_monitor().remove_stop(leg, _current_mode())
+    except Exception:
+        logger.exception("The stop of %s could not be removed", symbol)
+        message = f"{symbol}: the stop could not be removed and is still on. Try it again."
+        return jsonify({"status": "error", "message": message}), 500
     _notify_risk_monitor()
     return jsonify({"status": "success", "deleted": deleted})
 

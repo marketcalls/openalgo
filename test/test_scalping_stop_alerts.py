@@ -143,20 +143,16 @@ def test_who_heard_that_there_is_no_answer_always_hears_the_end(
         (
             "closed",
             "fill@25",
-            (
-                "error",
-                "The stop was sending an order when you closed the position. The broker confirmed "
-                "the order to close 75. Your Close went out too, so 75 may have been closed twice. "
-                "Check the order book and the position.",
-            ),
+            ("success", "Every order to close the position has gone out."),
         ),
         (
             "closed",
             "no_route@25",
             (
-                "success",
-                "The stop was sending an order when you closed the position. The order to close 75 "
-                "was refused. Only your Close went out.",
+                "error",
+                "The stop has not closed it. The order to close 75 was refused. It is tried again "
+                "while the price is beyond the stop. If you close it in your broker's app, remove "
+                "the stop here first.",
             ),
         ),
         (
@@ -187,27 +183,29 @@ def test_the_last_message_says_what_happened_and_what_to_check(desk, change, ans
     desk.clock.run(12)
     CHANGES[change](desk)
     desk.clock.run(60)
-    assert exchange.faults == (
-        ["150 sent with 75 open"] if change + answer == "closedfill@25" else []
+    left_out = (
+        "warning",
+        "This position is being closed already, so your Close sent nothing. 75 of the stop is "
+        "still on its way.",
     )
-    exchange.faults.clear()
-    assert desk.notices == [("error", NO_ANSWER), end]
+    said = [left_out] if change == "closed" else []
+    assert desk.notices == [("error", NO_ANSWER), *said, end]
 
 
 def test_a_close_that_did_not_finish_beside_an_exit_that_did_is_no_success(desk) -> None:
-    exchange = desk.open(3600, ["fill", "refused"])
+    exchange = desk.open(5400, ["fill", "refused", "refused"])
     exchange.position_lag = 3.0
     desk.tick()
     desk.clock.run(4)
     exchange.script = ["fill@5", "lost_resting"]
     desk.tick()
     desk.clock.run(1)
-    body, _code = desk.close_row(1800)
+    body, _code = desk.close_row(3600)
     assert body["status"] == "error"
-    exchange.faults.clear()
     status, message = desk.notices[-1]
     assert status == "error"
-    assert "Your Close went out too, so 1800 may have been closed twice." in message
+    assert "Your Close did not finish." in message
+    assert "1800 may still be open." in message
 
 
 def test_the_end_never_comes_before_the_message_that_there_is_no_answer(desk, monkeypatch) -> None:

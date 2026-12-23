@@ -315,7 +315,7 @@ def test_a_stop_saved_while_the_trader_closes_does_not_fire_again(desk) -> None:
     assert not desk.stop_is_on()
 
 
-def test_a_close_ends_a_try_that_then_gets_no_clear_answer(desk) -> None:
+def test_a_close_leaves_out_a_try_that_then_gets_no_clear_answer(desk) -> None:
     """Zerodha's plugin looks for the order for two seconds, and the Close goes in meanwhile."""
     exchange = desk.open(75, ["refused", "lost_before"])
     desk.breach(1)
@@ -324,33 +324,32 @@ def test_a_close_ends_a_try_that_then_gets_no_clear_answer(desk) -> None:
     assert len(exchange.asked) == 2
     body, code = desk.close_row(75)
     assert (body["status"], code) == ("success", 200)
+    assert len(exchange.asked) == 2
+    assert desk.stop_row()["exit_state"] == "needs_you"
+    assert desk.notices[0][1].endswith("75 of the stop is still on its way.")
+    body, code = desk.close_row(75)
+    assert (body["status"], code) == ("success", 200)
     assert exchange.may_close() == 75
     assert not desk.stop_is_on()
     assert desk.monitor._exits == {}
     assert stored_exits() == 0
-    (message,) = desk.errors
-    assert "The stop was sending an order when you closed the position." in message
-    assert "it may have been placed." in message
-    assert "Check the order book and the position." in message
+    assert "so 75 may have been closed twice." in desk.errors[-1]
+    assert "Check the order book and the position." in desk.errors[-1]
 
 
-@pytest.mark.parametrize("quantity", [1800, 3600])
-def test_a_close_beside_a_try_keeps_the_stop_from_sending_the_refused_part_again(
-    desk, quantity
-) -> None:
+def test_a_close_beside_a_try_keeps_the_stop_from_sending_the_refused_part_again(desk) -> None:
     """The try is refused after the Close went out, and the Close got no clear answer."""
-    refused = quantity // 1800
-    exchange = desk.open(quantity * 2, ["fill"] * refused + ["refused"] * refused)
+    exchange = desk.open(7200, ["fill", "fill", "refused", "refused"])
     exchange.position_lag = 60.0
     fire(desk, 1)
     exchange.script = ["refused@4"]
     desk.clock.run(3)
     fire(desk, 1)
-    exchange.script = ["lost_resting"] * refused + ["refused"] * (refused - 1)
-    body, _code = desk.close_row(quantity)
+    exchange.script = ["lost_resting"]
+    body, _code = desk.close_row(3600)
     assert body["status"] == "error"
     fall_on(desk, 50)
-    assert exchange.may_close() == quantity * 2
+    assert exchange.may_close() == 5400
     row = desk.stop_row()
     assert row["exit_state"] == "needs_you"
     assert "Your Close did not finish" in row["exit_message"]

@@ -777,7 +777,7 @@ def test_a_close_refused_in_part_leaves_the_stop_on_for_the_rest(desk) -> None:
     body, code = desk.close_row(3600)
     assert (body["status"], code) == ("error", 502)
     assert "The broker confirmed 1 of 2 orders to close 3600, for 1800." in body["message"]
-    assert "1800 is still open, and the stop stays on for it." in body["message"]
+    assert "1800 is still open, and the stop goes on trying to close it." in body["message"]
     assert desk.stop_row()["exit_state"] == "retrying"
     desk.breach(30)
     assert exchange.left() == 0

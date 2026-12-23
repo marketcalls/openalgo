@@ -51,6 +51,7 @@ from utils.lazy import LazyInit
 
 SYMBOL = "NIFTY30DEC2626000CE"
 LEG = {"symbol": SYMBOL, "exchange": "NFO", "product": "NRML"}
+SECOND_LEG = {**LEG, "symbol": "NIFTY30DEC2626000PE"}
 FREEZE = 1800
 LOT = 75
 
@@ -261,7 +262,15 @@ class Exchange:
     FILLS = ("fill", "lost", "slow", "empty", "page", "no_id")
     ABSENT = ("refused", "refused_200", "lost_before", "no_route")
 
-    def __init__(self, clock: BrokerQueueClock, broker: str, opened: int, script: list[str]):
+    def __init__(
+        self,
+        clock: BrokerQueueClock,
+        broker: str,
+        opened: int,
+        script: list[str],
+        leg: dict[str, str] = LEG,
+    ):
+        self.leg = leg
         self.clock = clock
         self.broker = broker
         self.opened = opened
@@ -273,6 +282,7 @@ class Exchange:
         self.reads = 0
         self.placed: list[dict[str, Any]] = []
         self.asked: list[tuple[int, float]] = []
+        self.added: list[tuple[int, float]] = []
         self.faults: list[str] = []
         self._orders_under_way: dict[object, dict] = {}
 
@@ -295,9 +305,15 @@ class Exchange:
         time.sleep(0.02)
         return response
 
+    @property
+    def orders_here(self) -> bool:
+        """Whether the caller is sending an order for this position."""
+        return greenlet.getcurrent() in self._orders_under_way
+
     def place(self, action: str, quantity: int) -> httpx.Response:
         if action != ("SELL" if self.opened > 0 else "BUY"):
-            self.faults.append(f"{action} {quantity} with {self.opened} open")
+            self.add(quantity)
+            return httpx.Response(200, json=PLACED[self.broker]("entry"))
         self.asked.append((quantity, self.clock.now))
         outcome, _at, delay = (self.script.pop(0) if self.script else "fill").partition("@")
         if outcome not in self.ABSENT:
@@ -329,7 +345,7 @@ class Exchange:
         if self.position_answer:
             return self.position_answer()
         shown = self.shown()
-        rows = [{**LEG, "quantity": str(shown)}] if shown else []
+        rows = [{**self.leg, "quantity": str(shown)}] if shown else []
         return True, {"status": "success", "data": rows}, 200
 
     @property
@@ -354,11 +370,17 @@ class Exchange:
             for quantity, when in order["fills"]
             if when + self.position_lag <= self.clock.now
         )
-        return (abs(self.opened) - seen) * (1 if self.opened > 0 else -1)
+        unseen = sum(q for q, when in self.added if when + self.position_lag > self.clock.now)
+        return (abs(self.opened) - unseen - seen) * (1 if self.opened > 0 else -1)
 
     def fill(self, order: dict, quantity: int | None = None) -> None:
         """Fill a resting order, all of it unless told how much."""
         order["fills"].append((quantity or order["quantity"] - filled(order), self.clock.now))
+
+    def add(self, quantity: int) -> None:
+        """The trader opens more, which the position book shows as late as the rest."""
+        self.opened += quantity
+        self.added.append((quantity, self.clock.now))
 
     def new_position(self, opened: int, script: list[str] | None = None) -> None:
         """Everything before is settled, and the trader holds a new position."""
@@ -380,6 +402,8 @@ class Desk:
         self.clock = clock
         self.broker = broker
         self.exchange = Exchange(clock, broker, 0, [])
+        self.second = Exchange(clock, broker, 0, [], SECOND_LEG)
+        self.mode = "live"
         self.notices: list[tuple[str, str]] = []
         self.shown: list[dict] = []
         self.alerts: list[StopExitEvent] = []
@@ -400,7 +424,7 @@ class Desk:
         self._monkeypatch.setattr(ScalpingRiskMonitor, "_instance", None)
         self.monitor = ScalpingRiskMonitor()
         for name, value in (
-            ("_mode", lambda: "live"),
+            ("_mode", lambda: self.mode),
             ("_resolve_auth", lambda: ("key", None, None)),
             ("_resolve_api_key", lambda: None),
             ("_username", lambda: "trader"),
@@ -426,6 +450,28 @@ class Desk:
         self.set_stop()
         return self.exchange
 
+    def open_second(self, quantity: int, script: list[str]) -> Exchange:
+        """Hold another contract too, with a stop on it."""
+        self.second = Exchange(self.clock, self.broker, quantity, script, SECOND_LEG)
+        self.set_stop(exchange=self.second)
+        scalping_db.track_symbol(**SECOND_LEG, mode=self.mode)
+        return self.second
+
+    def exchange_of(self, symbol: str) -> Exchange:
+        return self.second if symbol == self.second.leg["symbol"] else self.exchange
+
+    def answer(self, request: httpx.Request) -> httpx.Response:
+        return (self.second if self.second.orders_here else self.exchange).answer(request)
+
+    def positionbook(self) -> tuple[bool, dict, int]:
+        """The book of the account. How it fails is up to the first contract."""
+        ok, body, code = self.exchange.positionbook()
+        shown = self.second.shown()
+        if ok and shown:
+            row = {**self.second.leg, "quantity": str(shown)}
+            body = {**body, "data": [*body["data"], row]}
+        return ok, body, code
+
     # ------------------------------------------------------------- what they press
     def press(self, route: Callable, body: dict | None = None, seconds: float = 60) -> tuple:
         """Call a route as the terminal does. Returns the answer and its HTTP status."""
@@ -440,21 +486,26 @@ class Desk:
             response = self._app.make_response(inspect.unwrap(route)())
             return response.get_json(), response.status_code
 
-    def set_stop(self, distance: float = 5.0) -> None:
+    def set_stop(self, distance: float = 5.0, exchange: Exchange | None = None) -> None:
         """Save a stop ``distance`` away from 100."""
-        is_long = self.exchange.opened > 0
+        self.clock.at(0, lambda: self.save_stop(distance, exchange))
+        self.clock.run(0)
+
+    def save_stop(self, distance: float = 5.0, exchange: Exchange | None = None) -> None:
+        """:meth:`set_stop` for a caller of the clock."""
+        exchange = exchange or self.exchange
+        is_long = exchange.opened > 0
         price = 100.0 - distance if is_long else 100.0 + distance
-        body, _code = self.press(
+        body, _code = self.request(
             scalping.upsert_sl,
             {
-                **LEG,
+                **exchange.leg,
                 "side": "BUY" if is_long else "SELL",
-                "entry_price": self.exchange.entry_price,
+                "entry_price": exchange.entry_price,
                 "initial_sl": price,
                 "current_sl": price,
                 "is_active": True,
             },
-            seconds=0,
         )
         assert body["status"] == "success", body
 
@@ -473,8 +524,8 @@ class Desk:
         return self.press(scalping.close_all)
 
     # ------------------------------------------------------------- what happens
-    def tick(self, price: float = 90.0) -> None:
-        self.monitor._on_tick({**LEG, "type": "market_data", "data": {"ltp": price}})
+    def tick(self, price: float = 90.0, leg: dict[str, str] = LEG) -> None:
+        self.monitor._on_tick({**leg, "type": "market_data", "data": {"ltp": price}})
 
     def breach(self, seconds: int) -> None:
         """The price stays beyond the stop for ``seconds``, a tick every second."""
@@ -494,6 +545,64 @@ class Desk:
         stored = self.stop_row() is not None
         assert stored == bool(self.monitor._states)
         return stored
+
+
+class Presses:
+    """The trader's clicks, made in the clock's time beside a stop that sells."""
+
+    def __init__(self, desk: Desk) -> None:
+        self.desk = desk
+        self.answers: list[tuple] = []
+        self.took: list[float] = []
+
+    def close_row(self, quantity: int | None = None, leg: dict[str, str] = LEG) -> None:
+        """Close from the row, which still shows what was open when the stop fired."""
+        exchange = self.desk.exchange_of(leg["symbol"])
+        action = "SELL" if exchange.opened > 0 else "BUY"
+        quantity = quantity or abs(exchange.opened)
+        self._press(scalping.close_leg, {**leg, "action": action, "quantity": quantity})
+
+    def close_all(self) -> None:
+        self._press(scalping.close_all)
+
+    def buy(self, quantity: int) -> None:
+        """Enter again with the Buy key."""
+        body, _code = self.desk.request(
+            scalping.order, {**LEG, "action": "BUY", "quantity": quantity}
+        )
+        assert body["status"] == "success", body
+
+    def remove(self) -> None:
+        self._press(scalping.delete_sl, dict(LEG))
+
+    def _press(self, route: Callable, body: dict | None = None) -> None:
+        start = time.monotonic()
+        self.answers.append(self.desk.request(route, body))
+        self.took.append(time.monotonic() - start)
+
+
+def once(desk: Desk, condition: Callable[[], bool], act: Callable[[], object]) -> None:
+    """Do ``act`` in the moment ``condition`` comes true."""
+
+    def wait() -> None:
+        while not condition():
+            time.sleep(0.001)
+        act()
+
+    desk.clock.at(0, wait)
+
+
+def once_answered(desk: Desk, orders: int, act: Callable[[], object]) -> None:
+    """Do ``act`` right after the answer to the stop's order number ``orders``."""
+    exchange = desk.exchange
+    once(desk, lambda: len(exchange.asked) == orders and not exchange.is_busy, act)
+
+
+def fall_on(desk: Desk, seconds: float) -> None:
+    """The price stays beyond the stop, ten ticks a second."""
+    for tenth in range(int(seconds * 10)):
+        desk.clock.at(tenth / 10, lambda: desk.tick(90.0))
+    desk.clock.run(seconds)
 
 
 def use_database(monkeypatch: pytest.MonkeyPatch, engine: Engine) -> Any:
@@ -531,7 +640,6 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
     )
     monkeypatch.setattr("database.settings_db.get_analyze_mode", lambda: False)
     monkeypatch.setattr(scalping, "_resolve_session_auth", lambda: (None, None, "key", None, None))
-    monkeypatch.setattr(scalping, "_current_mode", lambda: "live")
     for module in (monitor_module, scalping_exit):
         monkeypatch.setattr(module, "threading", ThreadsInTheClock(clock))
     for module in (httpx_client, order_outcome):
@@ -553,17 +661,18 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
                     monkeypatch.setattr(service, name, value)
         desk = Desk(monkeypatch, clock, broker)
         desks.append(desk)
+        monkeypatch.setattr(scalping, "_current_mode", lambda: desk.mode)
         send = module.place_order_api
 
         def place_order_api(order: dict, auth: str) -> tuple:
-            with desk.exchange.order_under_way(dict(order)):
+            with desk.exchange_of(order["symbol"]).order_under_way(dict(order)):
                 return send(order, auth)
 
         monkeypatch.setattr(module, "place_order_api", place_order_api)
         monkeypatch.setattr(
-            positionbook_service, "get_positionbook", lambda **_auth: desk.exchange.positionbook()
+            positionbook_service, "get_positionbook", lambda **_auth: desk.positionbook()
         )
-        use_network(monkeypatch, lambda request: desk.exchange.answer(request))
+        use_network(monkeypatch, desk.answer)
 
         def emit(event: str, data: dict, **to: str) -> None:
             if event == "order_notification":
@@ -578,12 +687,18 @@ def make_desk(monkeypatch: pytest.MonkeyPatch, clock: BrokerQueueClock) -> Itera
     yield make
     session.remove()
     engine.dispose()
-    assert [desk.exchange.faults for desk in desks if desk.exchange.faults] == []
+    assert [fault for desk in desks for fault in desk.exchange.faults + desk.second.faults] == []
 
 
 @pytest.fixture
 def desk(make_desk: Callable[..., Desk]) -> Desk:
     return make_desk()
+
+
+@pytest.fixture
+def presses(desk: Desk) -> Presses:
+    scalping_db.track_symbol(**LEG, mode="live")
+    return Presses(desk)
 
 
 class _LocalToCaller:
@@ -627,10 +742,27 @@ class _ClockLock:
         self.release()
 
 
+class _ClockEvent:
+    """An event that is waited for in the clock's time."""
+
+    def __init__(self) -> None:
+        self._is_set = False
+
+    def set(self) -> None:
+        self._is_set = True
+
+    def wait(self, timeout: float) -> bool:
+        deadline = time.monotonic() + timeout
+        while not self._is_set and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return self._is_set
+
+
 class ThreadsInTheClock:
-    """The threading module, whose threads and locks run in the clock's time."""
+    """The threading module, whose threads, locks and events run in the clock's time."""
 
     Lock = _ClockLock
+    Event = _ClockEvent
 
     def __init__(self, clock: BrokerQueueClock) -> None:
         self._clock = clock
@@ -641,19 +773,6 @@ class ThreadsInTheClock:
     def Thread(  # noqa: N802 - it stands in for threading.Thread
         self, target: Callable, args: tuple = (), **_kwargs: object
     ) -> SimpleNamespace:
-        is_over = []
-
-        def run() -> None:
-            try:
-                target(*args)
-            finally:
-                is_over.append(True)
-
-        def join(timeout: float) -> None:
-            deadline = time.monotonic() + timeout
-            while not is_over and time.monotonic() < deadline:
-                time.sleep(0.01)
-
         return SimpleNamespace(
-            start=lambda: self._clock.at(0, run), join=join, is_alive=lambda: False
+            start=lambda: self._clock.at(0, lambda: target(*args)), is_alive=lambda: False
         )

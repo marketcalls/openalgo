@@ -370,7 +370,14 @@ def get_active_sl_states(mode: str | None = None) -> list[dict]:
 
 def delete_sl_state(symbol: str, exchange: str, product: str, mode: str | None = None) -> bool:
     """Remove the SL state for a leg. Scoped to `mode` when given (so clearing a
-    sandbox SL never removes the live SL for the same leg, and vice-versa)."""
+    sandbox SL never removes the live SL for the same leg, and vice-versa).
+
+    Returns:
+        Whether there was one.
+
+    Raises:
+        sqlalchemy.exc.SQLAlchemyError: It could not be removed.
+    """
     try:
         q = db_session.query(ScalpingSLState).filter_by(
             symbol=symbol, exchange=exchange, product=product
@@ -381,10 +388,9 @@ def delete_sl_state(symbol: str, exchange: str, product: str, mode: str | None =
         _forget_stop_exit(symbol, exchange, product, mode)
         db_session.commit()
         return deleted > 0
-    except Exception as e:
-        logger.exception(f"Error deleting scalping SL state: {e}")
+    except Exception:
         db_session.rollback()
-        return False
+        raise
 
 
 def _has_stop_exits() -> bool:
