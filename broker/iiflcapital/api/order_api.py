@@ -85,6 +85,15 @@ def _headers(auth: str) -> dict:
     }
 
 
+def _refused_for_rate(status_code: int, data: Any) -> bool:
+    """Whether IIFL turned a write away for the rate, so that nothing is at the broker."""
+    if status_code != 429:
+        return False
+    envelope = data if isinstance(data, dict) else {}
+    text = f"{envelope.get('status')} {envelope.get('message')}".lower()
+    return "ec003" not in text and "went wrong" not in text and "try after" not in text
+
+
 def _request(
     endpoint: str,
     auth: str,
@@ -105,15 +114,13 @@ def _request(
     429, detected primarily; a generic retry-hint message as fallback) a read
     (GET) is retried with backoff before returning control to the caller.
 
-    Under the gthread worker an order write (POST, PUT, DELETE) is never
-    retried. A throttle reply to a write cannot be told apart from one sent
-    after IIFL accepted it, and the fallback hint also matches IIFL's generic
-    EC003 "Something went wrong, please try after some time", so a retry could
-    place, modify or cancel twice. The reply is returned with a message telling
-    the trader to check the order book first. The same rule broker/indmoney and
-    broker/upstox apply. The eventlet worker and the development server retry a
-    write as they always have: gthread is opt-in, and an install that has not
-    chosen it sees no change.
+    An order write (POST, PUT, DELETE) is not sent again after a retry hint
+    alone: IIFL's generic EC003 "Something went wrong, please try after some
+    time" can follow an order it accepted, so a second request could place,
+    modify or cancel twice. The reply is returned with a message telling the
+    trader to check the order book first. Only an HTTP 429 without that error
+    is a refusal for the rate, and is sent again, except under the gthread
+    worker, which sends no write again.
 
     Under gthread a read whose throttle asks for a wait past the ceiling raises
     BrokerBusyError instead of handing the throttle body back as data, because a
@@ -152,8 +159,8 @@ def _request(
     message = data.get("message") if isinstance(data, dict) else None
     if (
         method != "GET"
-        and runtime.gthread_active()
         and is_rate_limited(response.status_code, message)
+        and (runtime.gthread_active() or not _refused_for_rate(response.status_code, data))
     ):
         logger.warning(
             f"IIFL Capital answered {method} {endpoint} with a rate-limit or retry reply "

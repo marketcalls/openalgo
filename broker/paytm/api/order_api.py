@@ -19,15 +19,27 @@ from broker.paytm.mapping.transform_data import (
 )
 from database.auth_db import get_auth_token
 from database.token_db import get_br_symbol, get_oa_symbol, get_token
-from utils.httpx_client import get_httpx_client
+from utils.httpx_client import get_httpx_client, request_may_have_been_sent
 from utils.logging import get_logger
 from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
 
+_UNCONFIRMED_WRITE_MESSAGE = (
+    "Paytm did not confirm this request, so the order may have been placed, changed or "
+    "cancelled already. Check the order book before sending it again."
+)
+_NOT_SENT_MESSAGE = "Paytm could not be reached, so nothing was sent. Try again."
+
 
 def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, retry_delay=2):
+    """Call Paytm. A read is tried up to ``max_retries`` times.
+
+    A write is sent once: after a timeout, a dropped connection or a 5xx the
+    order may be at the broker, and a second request could place it twice.
+    """
+    is_write = method != "GET"
     base_url = "https://developer.paytmmoney.com"
     headers = {
         "x-jwt-token": auth,
@@ -66,9 +78,18 @@ def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, re
                     }
                 raise httpx.HTTPError(f"HTTP {response.status_code}")
 
+            if is_write and not response_json:
+                return {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE}
             return response_json
 
         except (httpx.RequestError, httpx.HTTPError) as e:
+            if is_write:
+                logger.error(f"Paytm write not confirmed, not sent again: {e}")
+                never_left = isinstance(
+                    e, httpx.TransportError
+                ) and not request_may_have_been_sent(e)
+                message = _NOT_SENT_MESSAGE if never_left else _UNCONFIRMED_WRITE_MESSAGE
+                return {"status": "error", "message": message, "error": str(e)}
             logger.error(f"Request error (attempt {attempt + 1}/{max_retries}): {e}")
             if attempt < max_retries - 1:
                 time.sleep(retry_delay)
@@ -620,7 +641,7 @@ def cancel_order(orderid, auth):
                     endpoint="/orders/v1/cancel/regular", auth=auth, method="POST", payload=payload
                 )
 
-                if response.get("status"):
+                if response.get("status") == "success":
                     # Return a success response
                     return {"status": "success", "orderid": response["data"][0]["order_no"]}, 200
                 else:
