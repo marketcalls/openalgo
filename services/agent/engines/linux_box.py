@@ -27,8 +27,10 @@ import ctypes
 import errno
 import os
 import platform
+import signal
 import struct
 import sys
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -82,6 +84,7 @@ _SCOPE_ABSTRACT_UNIX, _SCOPE_SIGNAL = 1, 2
 
 _PR_SET_NO_NEW_PRIVS = 38
 _PR_SET_PDEATHSIG = 1
+_PR_SET_CHILD_SUBREAPER = 36
 _PR_CAPBSET_DROP = 24
 _PR_CAP_AMBIENT = 47
 _PR_CAP_AMBIENT_CLEAR_ALL = 4
@@ -464,6 +467,66 @@ def capabilities() -> int:
             if line.startswith("CapEff:"):
                 return int(line.split()[1], 16)
     raise Unconfinable("capabilities", "no CapEff line")
+
+
+def adopt_orphans() -> None:
+    """Make this process the parent of every process below it whose own parent
+    ends, so that none leaves the turn by starting a session of its own."""
+    if sys.platform != "linux":
+        raise Unconfinable("platform")
+    if _libc().prctl(_PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise Unconfinable("prctl", os.strerror(ctypes.get_errno()))
+
+
+def _parents() -> dict[int, int]:
+    found: dict[int, int] = {}
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            stat = Path("/proc", entry, "stat").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        found[int(entry)] = int(stat.rsplit(")", 1)[1].split()[1])
+    return found
+
+
+def descendants(pid: int) -> set[int]:
+    """Every process below ``pid``, read from ``/proc``."""
+    parents = _parents()
+    below: set[int] = set()
+    frontier = [pid]
+    while frontier:
+        parent = frontier.pop()
+        for child, its_parent in parents.items():
+            if its_parent == parent and child not in below:
+                below.add(child)
+                frontier.append(child)
+    return below
+
+
+def end_descendants(timeout: float = 5.0) -> bool:
+    """Kill every process below this one and reap those that come back to it
+    (:func:`adopt_orphans`); False if some still ran after ``timeout``."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        below = descendants(os.getpid())
+        if not below:
+            return True
+        for pid in below:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                continue
+        while True:
+            try:
+                pid, _status = os.waitpid(-1, os.WNOHANG)
+            except ChildProcessError:
+                break
+            if pid == 0:
+                time.sleep(0.01)
+                break
+    return not descendants(os.getpid())
 
 
 def _drop_capabilities() -> None:

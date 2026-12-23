@@ -479,6 +479,45 @@ def ctypes_text(block: ctypes.Array[ctypes.c_wchar]) -> str:
 linux = pytest.mark.skipif(sys.platform != "linux", reason="Landlock is Linux")
 
 
+DETACHED = r"""
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location("linux_box", sys.argv[1])
+linux_box = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(linux_box)
+linux_box.adopt_orphans()
+starts = (
+    "import subprocess, sys; "
+    "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], "
+    "start_new_session=True); print(p.pid, flush=True)"
+)
+middle = subprocess.Popen([sys.executable, "-c", starts], stdout=subprocess.PIPE, text=True)
+grandchild = int(middle.stdout.readline())
+middle.wait()
+adopted = grandchild in linux_box.descendants(os.getpid())
+print(grandchild, adopted, linux_box.end_descendants(), flush=True)
+"""
+
+
+@linux
+def test_a_child_that_starts_its_own_session_does_not_outlive_the_launcher(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", DETACHED, linux_box.__file__],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    grandchild, adopted, ended = done.stdout.split()
+    assert adopted == "True" and ended == "True", done.stdout
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(grandchild), 0)
+
+
 def _refused_below_abi_4() -> bool:
     """True once a kernel without Landlock ABI 4 refused to confine, naming why."""
     abi = linux_box.landlock_abi()

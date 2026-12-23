@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -202,13 +203,30 @@ def run_linux(sdk: Path, box: Any, linux_box: Any) -> int:
         env = _confined_env(box, home, [*named, *checks], ports)
         env["RES_OPTIONS"] = f"{env.get('RES_OPTIONS', '')} use-vc".strip()
         argv = _inner_argv(box, sdk)
+        try:
+            linux_box.adopt_orphans()
+        except OSError as exc:
+            raise box.Refused("prctl") from exc
         sys.stdout.flush()
         sys.stderr.flush()
         child = os.fork()
         if child == 0:
             _run_confined(argv, env, rules, box, linux_box)
-        _pid, status = os.waitpid(child, 0)
+        for ending in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(ending, _ending_everything_below(linux_box))
+        try:
+            _pid, status = os.waitpid(child, 0)
+        finally:
+            linux_box.end_descendants()
         return os.waitstatus_to_exitcode(status)
+
+
+def _ending_everything_below(linux_box: Any) -> Any:
+    def end(signum: int, _frame: Any) -> None:
+        linux_box.end_descendants()
+        os._exit(128 + signum)
+
+    return end
 
 
 def _run_confined(
