@@ -1,8 +1,6 @@
 # database/sandbox_db.py
 
 import os
-import sqlite3
-import time
 from datetime import datetime
 from decimal import Decimal
 
@@ -115,6 +113,21 @@ class SandboxOrders(Base):
         CheckConstraint("price_type IN ('MARKET', 'LIMIT', 'SL', 'SL-M')", name="check_price_type"),
         CheckConstraint("product IN ('CNC', 'NRML', 'MIS')", name="check_product"),
     )
+
+
+class SandboxStopTrigger(Base):
+    """The trigger at which a resting SL order was touched, which made it a limit order.
+
+    The order's status cannot say it. In 2.0.4.4 and earlier "open" was also
+    the status of a stop that was never touched, and of one whose trigger was
+    moved after it fired. A record counts only while its trigger is the order's.
+    """
+
+    __tablename__ = "sandbox_stop_triggers"
+
+    orderid = Column(String(50), primary_key=True)
+    trigger_price = Column(DECIMAL(10, 2), nullable=False)
+    touched_at = Column(DateTime, nullable=False, default=func.now())
 
 
 class SandboxTrades(Base):
@@ -468,7 +481,13 @@ def init_db():
     _migrate_add_gtt_trigger_direction()
     _migrate_add_order_gtt_leg_id()
     _migrate_add_charge_columns()
-    _requeue_open_stop_orders()
+    try:
+        recorded = record_fired_stops(engine)
+        if recorded:
+            logger.info(f"Recorded {recorded} open sandbox SL order(s) whose trigger was touched")
+    except Exception as e:
+        # Harmless until the next start: while the setting stands, it still says the same.
+        logger.exception(f"Could not record the sandbox SL orders whose trigger was touched: {e}")
 
     # Initialize default configuration
     init_default_config()
@@ -610,86 +629,46 @@ def _migrate_add_gtt_trigger_direction():
         logger.exception(f"Could not add sandbox_gtt_legs.trigger_direction: {e}")
 
 
-#: The setting whose presence says _requeue_open_stop_orders has run here.
+#: The setting that says every open SL order here has fired. A build between
+#: 2.0.4.4 and this one wrote it, once it had sent the others back to waiting.
 STOPS_REQUEUED_KEY = "open_stop_orders_requeued"
 
-#: Seconds between attempts once the one at start-up has failed.
-STOPS_REQUEUE_RETRY_SECONDS = 1.0
 
-_stops_requeued = False
-_next_stops_requeue = 0.0
+def record_fired_stops(bind) -> int:
+    """Turn STOPS_REQUEUED_KEY into one sandbox_stop_triggers row per open SL order.
 
-
-def open_stops_requeued() -> bool:
-    """Whether "open" on an SL order says that its trigger has been touched.
-
-    It does once _requeue_open_stop_orders has run on this database, and no
-    open SL order may be filled before that. When the attempt at start-up
-    failed, this makes the next one, without waiting for a busy database: the
-    engine asks from the threads that serve every other order.
-    """
-    global _next_stops_requeue
-
-    if not _stops_requeued and time.monotonic() >= _next_stops_requeue:
-        _next_stops_requeue = time.monotonic() + STOPS_REQUEUE_RETRY_SECONDS
-        _requeue_open_stop_orders(wait=False)
-    return _stops_requeued
-
-
-def _requeue_open_stop_orders(wait: bool = True) -> None:
-    """Once per database, have every open SL order wait for its trigger again.
-
-    Up to 2.0.4.4 "open" did not say that an SL order's trigger had fired: it
-    was also the status of a stop that had never been touched, and of one whose
-    trigger was moved after firing. The marker and the orders are written in
-    one transaction, so a crash leaves neither, and an SL order opened later
-    keeps its status.
+    One transaction, and removing the setting is both its marker and its lock:
+    a second process waits for the write lock, finds the setting gone and
+    records nothing, as does every later run. A database that never had the
+    setting comes from 2.0.4.4 or before, where "open" did not say that the
+    trigger had been touched, so its stops are not recorded and wait for it.
 
     Args:
-        wait: Whether to wait for the write lock as long as any other write does.
+        bind: The sandbox database's engine.
+
+    Returns:
+        How many orders were recorded as fired.
     """
-    from sqlalchemy import insert, select, update
+    from sqlalchemy import delete, insert, select
 
-    global _stops_requeued
-
-    try:
-        with engine.begin() as conn:
-            if conn.execute(
-                select(SandboxConfig.id).where(SandboxConfig.config_key == STOPS_REQUEUED_KEY)
-            ).first():
-                _stops_requeued = True
-                return
-            if not wait and conn.dialect.name == "sqlite":
-                # The app's own cursors retry a locked statement for 15 s; a plain one does not.
-                conn.connection.driver_connection.cursor(sqlite3.Cursor).execute("BEGIN IMMEDIATE")
-            conn.execute(
-                insert(SandboxConfig).values(
-                    config_key=STOPS_REQUEUED_KEY,
-                    config_value="1",
-                    description="Open SL orders from before this release wait for their trigger",
-                )
-            )
-            requeued = conn.execute(
-                update(SandboxOrders)
-                .where(SandboxOrders.price_type == "SL", SandboxOrders.order_status == "open")
-                .values(
-                    order_status="trigger pending",
-                    update_timestamp=SandboxOrders.update_timestamp,
-                )
-            ).rowcount
-        _stops_requeued = True
-        if requeued:
-            logger.info(f"{requeued} open sandbox SL order(s) now wait for their trigger again")
-    except Exception as e:
-        _stops_requeued = False
-        if wait:
-            logger.exception(
-                "Open sandbox stop-limit (SL) orders are on hold: they could not be set to wait "
-                f"for their trigger again ({e}). This is tried again while the sandbox runs. If "
-                "they stay on hold, stop OpenAlgo and run: cd upgrade && uv run migrate_all.py"
-            )
-        else:
-            logger.debug(f"Open sandbox SL orders are still on hold: {e}")
+    fired = select(
+        SandboxOrders.orderid, SandboxOrders.trigger_price, SandboxOrders.update_timestamp
+    ).where(SandboxOrders.price_type == "SL", SandboxOrders.order_status == "open")
+    with bind.begin() as conn:
+        # First, because SQLite takes the write lock at the first write, not at CREATE TABLE.
+        every_open_stop_fired = conn.execute(
+            delete(SandboxConfig).where(SandboxConfig.config_key == STOPS_REQUEUED_KEY)
+        ).rowcount
+        SandboxStopTrigger.__table__.create(conn, checkfirst=True)
+        if not every_open_stop_fired:
+            # An order that ended while an earlier release ran left its record behind.
+            still_open = fired.with_only_columns(SandboxOrders.orderid)
+            ended = SandboxStopTrigger.orderid.not_in(still_open)
+            conn.execute(delete(SandboxStopTrigger).where(ended))
+            return 0
+        conn.execute(delete(SandboxStopTrigger))
+        columns = ["orderid", "trigger_price", "touched_at"]
+        return conn.execute(insert(SandboxStopTrigger).from_select(columns, fired)).rowcount
 
 
 def init_default_config():

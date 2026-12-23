@@ -31,7 +31,6 @@ from database.sandbox_db import (
     SandboxPositions,
     SandboxTrades,
     db_session,
-    open_stops_requeued,
 )
 from database.token_db import get_symbol_info
 from sandbox.charges import CHARGE_COLUMNS, NO_CHARGES
@@ -49,6 +48,7 @@ from sandbox.resting_orders import (
     reserved_margin,
     to_paisa,
 )
+from sandbox.stop_triggers import forget_touch, record_touch
 from services.quotes_service import get_multiquotes, get_quotes
 from utils.logging import get_logger
 
@@ -94,7 +94,10 @@ def claim_order_fill(order, execution_price, now):
         ),
         execution_options={"synchronize_session": False},
     )
-    return result.rowcount == 1
+    if result.rowcount != 1:
+        return False
+    forget_touch(order)
+    return True
 
 
 def _order_terms(order):
@@ -471,6 +474,7 @@ class ExecutionEngine:
                     if cleaned.rowcount != 1:
                         db_session.rollback()
                         return
+                    forget_touch(order)
                     db_session.commit()
                     logger.info(
                         f"Updated order {order.orderid} status to complete (was in race condition)"
@@ -514,14 +518,7 @@ class ExecutionEngine:
                 )
                 return
 
-            if order.price_type == "SL" and order.order_status == "open":
-                if not open_stops_requeued():
-                    logger.debug(f"SL order {order.orderid} is on hold until its trigger is reset")
-                    return
-                # The reset may have come after this copy was read.
-                db_session.refresh(order)
-
-            # SL/SL-M orders resting in "trigger pending" (the Stop-Loss book,
+            # SL/SL-M orders whose trigger was not touched (the Stop-Loss book,
             # not the regular book) only ever get a trigger check here - never
             # the full open-order price-type logic below, which assumes an
             # order that is already live in the regular book.
@@ -591,9 +588,9 @@ class ExecutionEngine:
         path in order_manager.py's place_order - both places treat a
         simultaneous trigger+limit match as an instant fill rather than an
         observable middle state). Otherwise it transitions to "open" - now
-        resting live in the regular order book, unfilled - and _process_order
-        handles it as a plain limit order from then on, because reaching "open"
-        is itself the record that the trigger has fired.
+        resting live in the regular order book, unfilled - and the touch is
+        recorded, so _process_order handles it as a plain limit order from then
+        on.
         """
         try:
             evaluated_terms = _order_terms(order)
@@ -626,9 +623,6 @@ class ExecutionEngine:
                 )
                 self._execute_order(order, ltp)
                 return
-
-            if not open_stops_requeued():
-                return  # The reset would take back an "open" written before it.
 
             logger.info(
                 f"SL order {order.orderid} triggered at LTP {ltp} "
@@ -669,6 +663,7 @@ class ExecutionEngine:
                     "checked; re-evaluating on the next price"
                 )
                 return
+            record_touch(order)
             db_session.commit()
             self._publish_order_update_event(order, order_status="open")
 
@@ -845,6 +840,7 @@ class ExecutionEngine:
             if rejected.rowcount != 1:
                 db_session.rollback()
                 return
+            forget_touch(order)
             # Read after the claim, which holds the write lock: a modify that
             # landed before it moved the reservation.
             db_session.refresh(order)

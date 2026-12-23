@@ -45,6 +45,7 @@ from sandbox.resting_orders import (
     takes_margin,
     to_paisa,
 )
+from sandbox.stop_triggers import forget_touch, record_touch
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
 
@@ -672,6 +673,9 @@ class OrderManager:
             )
 
             db_session.add(order)
+            if trigger_price_met:
+                db_session.flush()
+                record_touch(order)
             db_session.commit()
 
             logger.info(f"Order placed: {orderid} - {symbol} {action} {quantity} @ {price_type}")
@@ -925,7 +929,8 @@ class OrderManager:
             moves_trigger = "trigger_price" in values and (
                 to_paisa(values["trigger_price"]) != order.trigger_price
             )
-            if moves_trigger and order.price_type == "SL" and not awaits_trigger(order):
+            fired = order.price_type == "SL" and not awaits_trigger(order)
+            if moves_trigger and fired:
                 db_session.rollback()
                 return (
                     False,
@@ -940,6 +945,11 @@ class OrderManager:
                     },
                     400,
                 )
+
+            if fired:
+                values.pop("trigger_price", None)
+            elif moves_trigger:
+                forget_touch(order)
 
             refusal = self._apply_modification(order, values)
             if refusal:
@@ -1117,6 +1127,7 @@ class OrderManager:
                     },
                     400,
                 )
+            forget_touch(order)
 
             # The claim holds the write lock, so this is the reservation as it
             # stands: a modify that landed after the order was read moved it.

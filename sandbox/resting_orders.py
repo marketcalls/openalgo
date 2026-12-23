@@ -19,6 +19,7 @@ from database.sandbox_db import (
     SandboxPositions,
     db_session,
 )
+from sandbox.stop_triggers import trigger_touched
 from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
 
@@ -56,10 +57,9 @@ def to_paisa(amount: Decimal) -> Decimal:
 
 
 def awaits_trigger(order: PlacedOrder) -> bool:
-    """Whether a pending stop order's trigger has yet to be touched.
-
-    An open SL order is a limit order whose trigger fired.
-    """
+    """Whether a pending stop order's trigger has yet to be touched."""
+    if order.price_type == "SL" and order.order_status == "open":
+        return not trigger_touched(order)
     return order.order_status == "trigger pending"
 
 

@@ -53,7 +53,7 @@ DERIVATIVES: list[dict[str, Any]] = [
 
 def open_account(monkeypatch: pytest.MonkeyPatch, user: str) -> None:
     """A fresh account at two in the afternoon, when intraday orders are taken."""
-    from database.sandbox_db import SandboxTrades, db_session
+    from database.sandbox_db import SandboxStopTrigger, SandboxTrades, db_session
     from sandbox import order_manager
 
     class MarketHoursDatetime(RealDatetime):
@@ -63,7 +63,8 @@ def open_account(monkeypatch: pytest.MonkeyPatch, user: str) -> None:
 
     prepare_databases()
     seed_symbols(DERIVATIVES)
-    SandboxTrades.query.filter(SandboxTrades.orderid.startswith(f"{NOW:%y%m%d}")).delete()
+    for left_over in (SandboxTrades, SandboxStopTrigger):
+        left_over.query.filter(left_over.orderid.startswith(f"{NOW:%y%m%d}")).delete()
     db_session.commit()
     reset_user(user)
     release_sessions()

@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
-from collections.abc import Iterator
-from contextlib import closing, contextmanager
-from datetime import datetime
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, closing, contextmanager
 from decimal import Decimal
 from typing import Any
 
 import pytest
 from sandbox_ledger import Ledger, close_account, open_account
-from sqlalchemy import event
+from sqlalchemy import event, select
 from test_gthread_sandbox_support import quote, run_in_thread
 
 USER = "sandbox_triggered_stop_loss"
@@ -161,30 +162,207 @@ def test_an_open_stop_market_order_from_an_earlier_release_keeps_its_trigger(
 
 
 # ---------------------------------------------------------------------------
+# The record that says a trigger was touched
+# ---------------------------------------------------------------------------
+
+
+def _touched() -> dict[str, Decimal]:
+    """The trigger each recorded stop of this account was touched at."""
+    from database.sandbox_db import SandboxOrders, SandboxStopTrigger, db_session
+
+    db_session.remove()
+    mine = db_session.query(SandboxOrders.orderid).filter_by(user_id=USER)
+    rows = SandboxStopTrigger.query.filter(SandboxStopTrigger.orderid.in_(mine)).all()
+    touched = {row.orderid: row.trigger_price for row in rows}
+    db_session.remove()
+    return touched
+
+
+def _every_record() -> int:
+    from database.sandbox_db import SandboxStopTrigger, db_session
+
+    count = SandboxStopTrigger.query.count()
+    db_session.remove()
+    return count
+
+
+@contextmanager
+def _failing_at(statement_start: str) -> Iterator[None]:
+    """The process dies right after this statement, before anything is committed."""
+    from database.sandbox_db import engine
+
+    def die(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        if statement.startswith(statement_start):
+            raise RuntimeError("the process died here")
+
+    event.listen(engine, "after_cursor_execute", die)
+    try:
+        yield
+    finally:
+        event.remove(engine, "after_cursor_execute", die)
+
+
+@pytest.mark.parametrize("placed_past_it", [False, True])
+def test_a_touch_is_recorded_with_the_status_it_opens(ledger: Ledger, placed_past_it: bool) -> None:
+    before = ledger.place("BUY", 10, 101, ltp=95, price_type="SL", trigger=100)
+    assert _touched() == {}
+
+    if placed_past_it:
+        stop = ledger.place("BUY", 10, 101, ltp=102, price_type="SL", trigger=100)
+        assert _touched() == {stop: Decimal("100")}
+    else:
+        with _failing_at("INSERT INTO sandbox_stop_triggers"):
+            ledger.tick(102, before)
+        assert (ledger.order(before)["status"], _touched()) == ("trigger pending", {})
+        ledger.tick(102, before)
+        assert (ledger.order(before)["status"], _touched()) == ("open", {before: Decimal("100")})
+
+
+def _fill(ledger: Ledger, stop: str) -> None:
+    ledger.tick(99, stop)
+
+
+def _cancel(ledger: Ledger, stop: str) -> None:
+    assert ledger.cancel(stop)[0]
+
+
+def _reject(_ledger: Ledger, stop: str) -> None:
+    from database.sandbox_db import SandboxOrders
+    from sandbox.execution_engine import ExecutionEngine
+
+    def reject() -> None:
+        order = SandboxOrders.query.filter_by(orderid=stop).one()
+        ExecutionEngine()._reject_unfilled_order(order, "No position could be written")
+
+    run_in_thread(reject)
+
+
+def _complete_from_its_trade(ledger: Ledger, stop: str) -> None:
+    from database.sandbox_db import SandboxTrades, db_session
+
+    trade = SandboxTrades(
+        tradeid=f"TRADE-{stop}",
+        orderid=stop,
+        user_id=USER,
+        symbol="RELIANCE",
+        exchange="NSE",
+        action="BUY",
+        quantity=10,
+        price=Decimal("101"),
+        product="MIS",
+    )
+    db_session.add(trade)
+    db_session.commit()
+    db_session.remove()
+    ledger.tick(120, stop)
+
+
+@pytest.mark.parametrize(
+    ("end", "status"),
+    [
+        (_fill, "complete"),
+        (_cancel, "cancelled"),
+        (_reject, "rejected"),
+        (_complete_from_its_trade, "complete"),
+    ],
+)
+def test_an_order_that_ends_takes_its_record_with_it(
+    ledger: Ledger, end: Callable[[Ledger, str], None], status: str
+) -> None:
+    total = _every_record()
+    stop, other = _resting_past_trigger(ledger), _resting_past_trigger(ledger)
+
+    end(ledger, stop)
+    assert ledger.order(stop)["status"] == status
+    assert _touched() == {other: Decimal("100")}
+    assert _every_record() == total + 1
+
+
+def test_a_reset_clears_the_records_of_that_account_only(ledger: Ledger) -> None:
+    from blueprints.sandbox import _wipe_sandbox_account
+
+    _resting_past_trigger(ledger)
+    with _another_accounts_record() as others:
+        run_in_thread(lambda: _wipe_sandbox_account(USER, "10000000.00"))
+        assert _every_record() == others
+
+
+@contextmanager
+def _another_accounts_record() -> Iterator[int]:
+    """One more account with a stop that fired. Gives the number of records without USER's."""
+    from sandbox_ledger import rest_order
+
+    from database.sandbox_db import SandboxOrders, SandboxStopTrigger, db_session
+
+    mine = len(_touched())
+    stop = rest_order(f"{USER}_2", "BUY", 10, Decimal("101"), price_type="SL", trigger_price=100)
+    db_session.add(SandboxStopTrigger(orderid=stop, trigger_price=100))
+    db_session.commit()
+    try:
+        yield _every_record() - mine
+    finally:
+        db_session.remove()
+        SandboxStopTrigger.query.filter_by(orderid=stop).delete()
+        SandboxOrders.query.filter_by(orderid=stop).delete()
+        db_session.commit()
+        db_session.remove()
+
+
+# ---------------------------------------------------------------------------
 # Upgrading: "open" did not say that a stop's trigger had fired
 # ---------------------------------------------------------------------------
 
 
 @contextmanager
-def _database_from_an_earlier_release() -> Iterator[None]:
-    """This database has never started under this release; left as it was found."""
-    from database.sandbox_db import STOPS_REQUEUED_KEY, SandboxConfig, db_session, set_config
+def _database_from_2_0_4_4() -> Iterator[None]:
+    """No start of this release yet: nothing says which open stops were touched."""
+    from database.sandbox_db import (
+        STOPS_REQUEUED_KEY,
+        SandboxConfig,
+        SandboxStopTrigger,
+        db_session,
+    )
 
     db_session.remove()
     SandboxConfig.query.filter_by(config_key=STOPS_REQUEUED_KEY).delete()
+    SandboxStopTrigger.query.delete()
     db_session.commit()
     db_session.remove()
-    try:
-        yield
-    finally:
+    yield
+
+
+@contextmanager
+def _database_that_sent_untouched_stops_back() -> Iterator[None]:
+    """From the build whose one-time reset left "open" to the stops that fired."""
+    from database.sandbox_db import STOPS_REQUEUED_KEY, SandboxConfig, db_session, set_config
+
+    with _database_from_2_0_4_4():
         set_config(STOPS_REQUEUED_KEY, "1")
-        db_session.remove()
+        try:
+            yield
+        finally:
+            db_session.remove()
+            SandboxConfig.query.filter_by(config_key=STOPS_REQUEUED_KEY).delete()
+            db_session.commit()
+            db_session.remove()
 
 
 def _start_up() -> None:
     from database.sandbox_db import init_db
 
     run_in_thread(init_db)
+
+
+def test_a_stop_open_in_2_0_4_4_waits_for_its_trigger_after_the_upgrade(ledger: Ledger) -> None:
+    stop = _resting_past_trigger(ledger)
+    with _database_from_2_0_4_4():
+        _start_up()
+        assert _touched() == {}
+        ledger.tick(90, stop)
+        assert ledger.order(stop)["fills"] == []
+        ledger.tick(102, stop)
+        ledger.tick(99, stop)
+        assert ledger.order(stop)["fills"] == [Decimal("101")]
 
 
 def test_a_trigger_moved_under_an_earlier_release_is_waited_for_after_the_upgrade(
@@ -194,84 +372,143 @@ def test_a_trigger_moved_under_an_earlier_release_is_waited_for_after_the_upgrad
     stop = _resting_past_trigger(ledger)
     ledger.edit_order(stop, trigger_price=110, price=111)
 
-    with _database_from_an_earlier_release():
+    with _database_from_2_0_4_4():
         _start_up()
         ledger.tick(105, stop)
-        assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == (
-            "trigger pending",
-            [],
-        )
+        assert ledger.order(stop)["fills"] == []
         ledger.tick(112, stop)
         ledger.tick(108, stop)
         assert ledger.order(stop)["fills"] == [Decimal("111")]
 
 
-def test_only_open_stop_limit_orders_go_back_to_waiting(ledger: Ledger) -> None:
-    stop = _resting_past_trigger(ledger)
-    limit = ledger.place("BUY", 10, 90, ltp=95)
-    market_stop = ledger.place("BUY", 10, 0, ltp=95, price_type="SL-M", trigger=100)
-    ledger.edit_order(market_stop, order_status="open")
-    done = ledger.place("BUY", 10, 101, ltp=100, price_type="SL", trigger=100)
-    others = (limit, market_stop, done)
-    before = [ledger.order(orderid) for orderid in others]
-
-    with _database_from_an_earlier_release():
-        _start_up()
-
-    assert ledger.order(stop)["status"] == "trigger pending"
-    assert [ledger.order(orderid) for orderid in others] == before
-    assert [state["status"] for state in before] == ["open", "open", "complete"]
-
-
-def test_an_order_returned_to_waiting_keeps_the_time_the_trader_last_touched_it(
+def test_going_back_moving_the_trigger_and_upgrading_again_does_not_fill_early(
     ledger: Ledger,
 ) -> None:
-    from database.sandbox_db import SandboxOrders
+    stop = _resting_past_trigger(ledger)
+    assert _touched() == {stop: Decimal("100")}
+
+    ledger.edit_order(stop, trigger_price=110, price=111)
+    _start_up()
+    ledger.tick(105, stop)
+    assert ledger.order(stop)["fills"] == []
+
+    ok, response, _ = ledger.modify(stop, trigger_price=100, price=101)
+    assert ok, response
+    ledger.tick(99, stop)
+    assert ledger.order(stop)["fills"] == [], "the touch from before must not count"
+    ledger.tick(102, stop)
+    ledger.tick(99, stop)
+    assert ledger.order(stop)["fills"] == [Decimal("101")]
+
+
+def test_the_trigger_of_a_stop_that_never_fired_can_be_changed_after_the_upgrade(
+    ledger: Ledger,
+) -> None:
+    stop = ledger.place("BUY", 10, 101, ltp=95, price_type="SL", trigger=100)
+    ledger.edit_order(stop, order_status="open")
+    with _database_from_2_0_4_4():
+        _start_up()
+        ok, response, _ = ledger.modify(stop, trigger_price=110, price=111)
+        assert ok, response
+        ledger.tick(105, stop)
+        assert ledger.order(stop)["fills"] == []
+
+
+@pytest.mark.parametrize(
+    "database", [_database_from_2_0_4_4, _database_that_sent_untouched_stops_back]
+)
+def test_the_upgrade_changes_no_order(
+    ledger: Ledger, database: Callable[[], AbstractContextManager[None]]
+) -> None:
+    from database.sandbox_db import SandboxOrders, db_session
+
+    _resting_past_trigger(ledger)
+    ledger.place("BUY", 10, 90, ltp=95)
+    market_stop = ledger.place("BUY", 10, 0, ltp=95, price_type="SL-M", trigger=100)
+    ledger.edit_order(market_stop, order_status="open")
+    ledger.place("BUY", 10, 101, ltp=100, price_type="SL", trigger=100)
+
+    def rows() -> list[Any]:
+        every_column = select(SandboxOrders.__table__).order_by(SandboxOrders.id)
+        return run_in_thread(lambda: [tuple(row) for row in db_session.execute(every_column)])
+
+    before = rows()
+    with database():
+        _start_up()
+        _start_up()
+        assert rows() == before
+
+
+def test_the_stops_an_earlier_build_left_open_stay_fired(ledger: Ledger) -> None:
+    from database.sandbox_db import STOPS_REQUEUED_KEY, get_config
+
+    stop, waiting = _resting_past_trigger(ledger), _resting_past_trigger(ledger)
+    ledger.edit_order(waiting, order_status="trigger pending")
+    with _database_that_sent_untouched_stops_back():
+        _start_up()
+        assert (_touched(), get_config(STOPS_REQUEUED_KEY)) == ({stop: Decimal("100")}, None)
+        ledger.tick(99, stop, waiting)
+        assert ledger.order(stop)["fills"] == [Decimal("101")]
+        assert ledger.order(waiting)["fills"] == []
+
+
+@pytest.mark.parametrize(
+    "dies_after", ["DELETE FROM sandbox_config", "INSERT INTO sandbox_stop_triggers"]
+)
+def test_an_upgrade_that_dies_midway_is_done_by_the_next_start(
+    ledger: Ledger, dies_after: str
+) -> None:
+    from database.sandbox_db import STOPS_REQUEUED_KEY, get_config
 
     stop = _resting_past_trigger(ledger)
-    touched = datetime(2026, 11, 2, 10, 15)
-    ledger.edit_order(stop, update_timestamp=touched)
+    with _database_that_sent_untouched_stops_back():
+        with _failing_at(dies_after):
+            _start_up()
+        assert (_touched(), get_config(STOPS_REQUEUED_KEY)) == ({}, "1")
+        ok, response, _ = ledger.modify(stop, trigger_price=110)
+        assert not ok
+        assert "already triggered" in response["message"]
 
-    with _database_from_an_earlier_release():
         _start_up()
-
-    columns = (SandboxOrders.order_status, SandboxOrders.update_timestamp)
-    row = run_in_thread(
-        lambda: SandboxOrders.query.filter_by(orderid=stop).with_entities(*columns).one()
-    )
-    assert tuple(row) == ("trigger pending", touched)
-
-
-def test_a_stop_opened_by_this_release_stays_open_across_restarts(ledger: Ledger) -> None:
-    with _database_from_an_earlier_release():
-        _start_up()
-        stop = _resting_past_trigger(ledger)
-        _start_up()
-        assert ledger.order(stop)["status"] == "open"
+        assert (_touched(), get_config(STOPS_REQUEUED_KEY)) == ({stop: Decimal("100")}, None)
         ledger.tick(99, stop)
         assert ledger.order(stop)["fills"] == [Decimal("101")]
 
 
-def test_an_upgrade_that_dies_midway_is_done_by_the_next_start(ledger: Ledger) -> None:
-    from database.sandbox_db import STOPS_REQUEUED_KEY, engine, get_config
+def test_two_programs_that_start_together_record_each_stop_once(ledger: Ledger) -> None:
+    from database.sandbox_db import engine, record_fired_stops
 
-    def die(_conn: Any, _cursor: Any, statement: str, *_: Any) -> None:
-        if statement.startswith("UPDATE sandbox_orders"):
-            raise RuntimeError("the process died here")
+    stops = {_resting_past_trigger(ledger) for _ in range(3)}
+    with _database_that_sent_untouched_stops_back():
+        ready = threading.Barrier(4)
 
+        def start(_: int) -> int:
+            ready.wait()
+            return record_fired_stops(engine)
+
+        with ThreadPoolExecutor(4) as pool:
+            recorded = sorted(pool.map(start, range(4)))
+        assert recorded[:3] == [0, 0, 0]
+        assert recorded[3] >= len(stops)
+        assert set(_touched()) == stops
+
+
+def test_a_stop_opened_by_this_release_stays_open_across_restarts(ledger: Ledger) -> None:
     stop = _resting_past_trigger(ledger)
-    with _database_from_an_earlier_release():
-        event.listen(engine, "after_cursor_execute", die)
-        try:
-            _start_up()
-        finally:
-            event.remove(engine, "after_cursor_execute", die)
-        assert ledger.order(stop)["status"] == "open"
-        assert get_config(STOPS_REQUEUED_KEY) is None
+    _start_up()
+    _start_up()
+    assert ledger.order(stop)["status"] == "open"
+    ledger.tick(99, stop)
+    assert ledger.order(stop)["fills"] == [Decimal("101")]
 
-        _start_up()
-        assert ledger.order(stop)["status"] == "trigger pending"
-        assert get_config(STOPS_REQUEUED_KEY) == "1"
+
+def test_a_record_left_by_an_order_that_ended_in_an_earlier_release_is_dropped(
+    ledger: Ledger,
+) -> None:
+    ended, stop = _resting_past_trigger(ledger), _resting_past_trigger(ledger)
+    ledger.edit_order(ended, order_status="cancelled")
+    _start_up()
+    assert set(_touched()) == {stop}
 
 
 @contextmanager
@@ -285,54 +522,44 @@ def _write_lock_held_elsewhere() -> Iterator[None]:
         other.execute("ROLLBACK")
 
 
-def test_an_open_stop_does_not_fill_early_when_the_first_start_found_the_database_busy(
+def test_a_first_start_that_found_the_database_busy_neither_fills_early_nor_misses_a_touch(
     ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import database
 
     stop = _resting_past_trigger(ledger)
-    with _database_from_an_earlier_release():
+    with _database_from_2_0_4_4():
         with _write_lock_held_elsewhere():
             with monkeypatch.context() as patch:
                 patch.setattr(database, "LOCK_RETRY_BUDGET_S", 0.2)
                 _start_up()
             began = time.monotonic()
             ledger.tick(90, stop)
-            waited = time.monotonic() - began
-            assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == ("open", [])
+            assert time.monotonic() - began < 5, "every other order waited for this one"
+            assert ledger.order(stop)["fills"] == []
 
-        time.sleep(1.1)
-        ledger.tick(90, stop)
-        assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == (
-            "trigger pending",
-            [],
-        )
-        ledger.tick(102, stop)
+        ledger.tick(105, stop)
         ledger.tick(99, stop)
         assert ledger.order(stop)["fills"] == [Decimal("101")]
-        assert waited < 5, "every other order waited for this one"
 
 
-def test_an_engine_that_read_the_stop_before_the_upgrade_finished_does_not_fill_it(
-    ledger: Ledger,
+def test_a_start_that_could_not_create_the_table_still_records_a_touch(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from database.sandbox_db import SandboxOrders
-    from sandbox.execution_engine import ExecutionEngine
+    from database.sandbox_db import SandboxStopTrigger, engine
+    from sandbox import stop_triggers
 
-    stop = _resting_past_trigger(ledger)
+    monkeypatch.setattr(stop_triggers, "_table_seen", False)
+    stop = ledger.place("BUY", 10, 101, ltp=95, price_type="SL", trigger=100)
+    ledger.edit_order(stop, order_status="open")
+    SandboxStopTrigger.__table__.drop(engine)
 
-    def read_then_decide() -> None:
-        order = SandboxOrders.query.filter_by(orderid=stop).one()
-        _start_up()
-        assert order.order_status == "open"
-        ExecutionEngine()._process_order(order, quote(90))
-
-    with _database_from_an_earlier_release():
-        run_in_thread(read_then_decide)
-        assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == (
-            "trigger pending",
-            [],
-        )
+    ledger.tick(90, stop)
+    assert ledger.order(stop)["fills"] == []
+    ledger.tick(102, stop)
+    assert _touched() == {stop: Decimal("100")}
+    ledger.tick(99, stop)
+    assert ledger.order(stop)["fills"] == [Decimal("101")]
 
 
 @contextmanager
@@ -365,32 +592,17 @@ def _database_that_skipped_the_trigger_pending_upgrade() -> Iterator[None]:
             saved.backup(live)
 
 
-def test_only_open_stops_are_held_until_a_database_that_skipped_an_upgrade_gets_it(
-    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+def test_a_database_that_skipped_an_upgrade_tells_new_stops_from_old_ones(
+    ledger: Ledger,
 ) -> None:
-    from pathlib import Path
-
-    from database.sandbox_db import engine
-
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "upgrade"))
-    from upgrade.migrate_sandbox_trigger_pending import widen_order_status_constraint
-
-    stop = _resting_past_trigger(ledger)
-    limit = ledger.place("BUY", 10, 91, ltp=95)
-    with (
-        _database_from_an_earlier_release(),
-        _database_that_skipped_the_trigger_pending_upgrade(),
-    ):
+    old = _resting_past_trigger(ledger)
+    with _database_from_2_0_4_4(), _database_that_skipped_the_trigger_pending_upgrade():
         _start_up()
-        ledger.tick(90, stop, limit)
-        assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == ("open", [])
-        assert ledger.order(limit)["fills"] == [Decimal("91")]
+        new = ledger.place("BUY", 10, 101, ltp=102, price_type="SL", trigger=100)
+        ledger.tick(90, old, new)
+        assert ledger.order(old)["fills"] == []
+        assert ledger.order(new)["fills"] == [Decimal("101")]
 
-        with engine.connect() as conn:
-            widen_order_status_constraint(conn)
-        _start_up()
-        assert ledger.order(stop)["status"] == "trigger pending"
-        ledger.tick(90, stop)
-        ledger.tick(102, stop)
-        ledger.tick(99, stop)
-        assert ledger.order(stop)["fills"] == [Decimal("101")]
+        ledger.tick(102, old)
+        ledger.tick(99, old)
+        assert ledger.order(old)["fills"] == [Decimal("101")]

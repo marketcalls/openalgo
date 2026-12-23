@@ -42,7 +42,7 @@ Device sign-in stores device codes, user codes and refresh tokens only as HMAC-S
 
 ## Sandbox Database
 
-Sandbox initialization is self-healing: startup must ensure every required table exists even if a prior initialization was partial. The sandbox GTT tables (`sandbox_gtt`, `sandbox_gtt_legs`) back the analyzer GTT services; `sandbox/gtt_manager.py` owns every transition.
+Sandbox initialization is self-healing: startup must ensure every required table exists even if a prior initialization was partial. The sandbox GTT tables (`sandbox_gtt`, `sandbox_gtt_legs`) back the analyzer GTT services; `sandbox/gtt_manager.py` owns every transition. `sandbox_stop_triggers` holds one row for each resting SL order whose trigger was touched, with that trigger; `sandbox/stop_triggers.py` writes it with the order's status and removes it when the order ends.
 
 The sandbox managers own execution, order state, position netting, holdings/T+1 behavior, funds/margin, square-off, and settlement. No live broker order call belongs in this database layer.
 

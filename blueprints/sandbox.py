@@ -22,6 +22,7 @@ from database.sandbox_db import (
     SandboxHoldings,
     SandboxOrders,
     SandboxPositions,
+    SandboxStopTrigger,
     SandboxTrades,
     db_session,
     get_all_configs,
@@ -462,6 +463,10 @@ def _wipe_sandbox_account(user_id, starting_capital_value):
     # Clear all sandbox data for the current user
     try:
         # Delete all orders
+        user_orderids = db_session.query(SandboxOrders.orderid).filter_by(user_id=user_id)
+        SandboxStopTrigger.query.filter(SandboxStopTrigger.orderid.in_(user_orderids)).delete(
+            synchronize_session=False
+        )
         deleted_orders = SandboxOrders.query.filter_by(user_id=user_id).delete()
         logger.info(f"Deleted {deleted_orders} sandbox orders for user {user_id}")
 
