@@ -15,15 +15,42 @@ from pathlib import Path
 
 
 def logon_sid() -> str:
-    import subprocess
+    """The logon SID among this process's token groups (SE_GROUP_LOGON_ID)."""
+    import ctypes
+    from ctypes import wintypes
 
-    done = subprocess.run(["whoami", "/groups", "/fo", "csv", "/nh"], capture_output=True, check=True)
-    for line in done.stdout.decode(errors="replace").splitlines():
-        for cell in line.split('","'):
-            cell = cell.strip('"')
-            if cell.startswith("S-1-5-5-"):
-                return cell
-    raise OSError("no logon SID in this token")
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    advapi32.GetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    advapi32.SetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    advapi32.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x8, ctypes.byref(token)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    size = wintypes.DWORD()
+    advapi32.GetTokenInformation(token, 2, None, 0, ctypes.byref(size))
+    buffer = ctypes.create_string_buffer(size.value)
+    if not advapi32.GetTokenInformation(token, 2, buffer, size, ctypes.byref(size)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    class SidAndAttributes(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+    count = ctypes.cast(buffer, ctypes.POINTER(wintypes.DWORD))[0]
+    offset = ctypes.sizeof(ctypes.c_void_p)
+    groups = (SidAndAttributes * count).from_buffer(buffer, offset)
+    for group in groups:
+        if group.Attributes & 0xC0000000 == 0xC0000000:
+            text = wintypes.LPWSTR()
+            if not advapi32.ConvertSidToStringSidW(ctypes.c_void_p(group.Sid), ctypes.byref(text)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            value = text.value
+            kernel32.LocalFree(ctypes.cast(text, ctypes.c_void_p))
+            return str(value)
+    raise OSError(f"no logon SID among {count} token groups")
 
 
 def restricted_token(user: str, logon: str) -> int:
@@ -35,6 +62,11 @@ def restricted_token(user: str, logon: str) -> int:
     advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    advapi32.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
+    advapi32.GetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    advapi32.SetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
+    advapi32.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
+    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
 
     def sid(text: str) -> ctypes.c_void_p:
         out = ctypes.c_void_p()

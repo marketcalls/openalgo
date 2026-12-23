@@ -36,15 +36,14 @@ WRAPPER = HERE / "probe_box_variant.py"
 RESTRICTED = "S-1-15-2-2"
 
 VARIANTS: list[tuple[str, dict[str, Any]]] = [
-    ("b ordinary, own desktop", {"lpac": False, "desktop": True, "ui": True}),
-    ("c LPAC, no desktop", {"lpac": True, "desktop": False, "ui": True, "loader": True}),
-    ("d LPAC, own desktop (product)", {"lpac": True, "desktop": True, "ui": True}),
-    ("h1 c + lpacCryptoServices", {"lpac": True, "desktop": False, "ui": True, "caps": ["lpacCryptoServices"]}),
-    ("h2 c + lpacInstrumentation", {"lpac": True, "desktop": False, "ui": True, "caps": ["lpacInstrumentation"]}),
     ("f5 d + registryRead", {"lpac": True, "desktop": True, "ui": True, "caps": ["registryRead"]}),
     (
         "g d + registryRead, restricted token (user and Administrators deny-only)",
         {"lpac": True, "desktop": True, "ui": True, "caps": ["registryRead"], "token": True},
+    ),
+    (
+        "g2 g without own desktop",
+        {"lpac": True, "desktop": False, "ui": True, "caps": ["registryRead"], "token": True},
     ),
 ]
 
@@ -317,7 +316,7 @@ def test_every_box_variant(grok: Grok) -> None:
         )
         if variant.get("loader"):
             steps.extend(_loader_steps(name, variant, root, fake_runtime))
-        if name[:2] in ("b ", "c ", "d ", "f5", "g "):
+        if name[:2] in ("f5", "g ", "g2"):
             steps.append(
                 ("registry read", lambda: _direct(name + "rg", variant, [str(fake_runtime / "python.exe"), "-I", "-B", "-c", REGISTRY_PROBE, json.dumps(REGISTRY_KEYS)], root, fake_runtime))
             )
