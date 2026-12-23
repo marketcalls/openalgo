@@ -11,6 +11,7 @@ import { dashboardViewLibrary } from '@/components/agent/viz/dashboardView'
 import { agentViewLibrary } from '@/components/agent/viz/viewComponents'
 import {
   figureInProse,
+  figureInTitle,
   isDashboardProgram,
   isFigureText,
   programReader,
@@ -21,7 +22,15 @@ interface Cases {
   labels: { refused: string[]; drawn: string[] }
   programs: { name: string; markup: string; refused: boolean; typed: boolean }[]
   roots: { name: string; markup: string; root: string }[]
-  texts: Record<'figure' | 'notFigure' | 'figureInProse' | 'notFigureInProse', string[]>
+  texts: Record<
+    | 'figure'
+    | 'notFigure'
+    | 'figureInProse'
+    | 'notFigureInProse'
+    | 'figureInTitle'
+    | 'notFigureInTitle',
+    string[]
+  >
 }
 
 const cases = JSON.parse(
@@ -84,6 +93,14 @@ describe('the cases the server and the browser share', () => {
 
   it.each(cases.texts.notFigureInProse)('finds no figure in %s', (text) => {
     expect(figureInProse(text)).toBe(false)
+  })
+
+  it.each(cases.texts.figureInTitle)('finds the figure in the title %s', (text) => {
+    expect(figureInTitle(text)).toBe(true)
+  })
+
+  it.each(cases.texts.notFigureInTitle)('finds no figure in the title %s', (text) => {
+    expect(figureInTitle(text)).toBe(false)
   })
 })
 

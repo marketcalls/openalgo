@@ -71,7 +71,6 @@ const NUMBER_ONLY = new RegExp(
   `^[(+~<>\u2212-]*(?:(?:rs\\.?|inr|usd|[₹$])[\\s+\u2212-]*)?\\p{Nd}[\\p{Nd},.]*(?:\\s*(?:%|${UNIT}))?\\)*$`,
   'iu'
 )
-const DIGITS_ONLY = /^[(+~<>\u2212-]*\p{Nd}[\p{Nd},.]*\)*$/u
 /** The bars of a chart, in minutes or months, not millions: `5m`, `3M`. */
 const TIMEFRAME = /^(?:\p{Nd}{1,3}\s?m|(?:1|3|6|9|12)\s?M)$/u
 /** What stands after a number that is a period, a rank or a setting, not a figure. */
@@ -103,6 +102,10 @@ const DATES = new RegExp(
   'gi'
 )
 const YEAR_ONLY = new RegExp(`^${YEAR}$`)
+const MAY_BE_YEAR = new RegExp(`(?<!\\d)${YEAR}(?!\\d)`)
+/** The dates of shown text, in which any capitalised word before a year passes for its month: `Budget 2026`. */
+const DATED_YEARS =
+  /\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}\s+[A-Z][a-z]{2,8}\s+\d{4}\b|\b[A-Z][a-z]{2,8}\s+(?:\d{1,2},?\s+)?\d{4}\b/g
 const BARE_YEAR = new RegExp(`(?<![\\p{L}\\p{Nd}])${YEAR}(?![\\p{L}\\p{Nd}])`, 'gu')
 /** What makes the number after it a price, a quantity or a strike, not a year: `LTP`, `at`, `Rs`. */
 const VALUE_BEFORE = new RegExp(
@@ -160,6 +163,12 @@ function withoutYears(text: string): string {
   )
 }
 
+/** Whether text holds a number from 1990 to 2099 outside a date, as likely a price as a year: `Airtel: 2050`. */
+function holdsLooseYear(text: string): boolean {
+  if (COLOUR.test(text)) return false
+  return MAY_BE_YEAR.test(text.replace(CONTRACTS, '').replace(DATED_YEARS, ''))
+}
+
 function withoutIndexesAndAverages(text: string): string {
   return text.replace(INDEXES_AND_AVERAGES, '')
 }
@@ -173,9 +182,18 @@ function hasShortFigure(text: string): boolean {
   )
 }
 
+/** Whether a title or the label of an axis or a column holds a figure. A year names what is under it. */
+export function figureInTitle(text: string): boolean {
+  return holdsFigure(withoutIndexesAndAverages(text))
+}
+
 /** Whether a sentence holds a figure. */
 export function figureInProse(text: string): boolean {
-  return holdsFigure(withoutIndexesAndAverages(text))
+  return proseHoldsFigure(withoutIndexesAndAverages(text))
+}
+
+function proseHoldsFigure(text: string): boolean {
+  return holdsLooseYear(text) || holdsFigure(text)
 }
 
 function holdsFigure(text: string): boolean {
@@ -192,6 +210,11 @@ export function isFigureText(text: string): boolean {
     NAMED_FIGURE.test(rest) ||
     hasShortFigure(rest)
   )
+}
+
+/** {@link isFigureText} for a table's cell, whose words can name a year: `Budget 2026`. */
+function isFigureCell(text: string): boolean {
+  return holdsLooseYear(text) || isFigureText(withoutYears(withoutNames(text)))
 }
 
 function isExpr(value: unknown): value is ExprNode {
@@ -336,6 +359,8 @@ interface Part {
   name: string
   props: Record<string, unknown>
   loops: Loops
+  /** The height of the drawing it is in, in the drawing's own units. */
+  frame?: number
 }
 
 /** How many values of one program are looked at before it is taken to hold a written figure. */
@@ -346,6 +371,7 @@ class TooLarge extends Error {}
 class Reader {
   readonly parts: Part[] = []
   private steps = 0
+  private frame?: number
   private readonly components: Components
   private readonly state: Readonly<Record<string, unknown>>
 
@@ -426,8 +452,26 @@ class Reader {
     path: Path
   ): Shown[] {
     if (path.length > 0) return this.shown(Object.values(props), loops)
-    this.parts.push({ name, props, loops })
+    this.parts.push({ name, props, loops, frame: this.frame })
     return []
+  }
+
+  /** Reads on inside `part`: the parts found next are drawn in its frame. */
+  enter({ name, props, loops, frame }: Part) {
+    if (name !== 'Svg') {
+      this.frame = frame
+      return
+    }
+    const boxes = this.shown(props.viewBox, loops)
+    const [box] = boxes
+    this.frame =
+      boxes.length === 1
+        ? Number(
+            String(box.value)
+              .trim()
+              .split(/[\s,]+/)[3]
+          )
+        : undefined
   }
 
   /** How many items a list holds, written when the items are. */
@@ -585,12 +629,35 @@ function inLoop([listed, variable]: readonly unknown[], loops: Loops): Loops {
   return loops.has(name) ? loops : new Map([...loops, [name, { listed, around: loops }]])
 }
 
-/** Texts that stand over a part, where a lone year names what is under it. */
-const HEADINGS = new Set(['subtitle', 'title'])
+/** Parameters that hold titles and the labels of an axis or a column, where a year is a name. */
+const TITLES = new Set([
+  'afterLabel',
+  'at',
+  'beforeLabel',
+  'cohorts',
+  'columns',
+  'forecastFrom',
+  'labels',
+  'name',
+  'periods',
+  'rows',
+  'sizeLabel',
+  'subtitle',
+  'title',
+  'valueLabel',
+  'xLabel',
+  'yLabel',
+])
 /** Parameters that list what a picker offers or marks. */
 const OPTION_LISTS = new Set(['marks', 'options'])
 /** What a format writes beside every number. */
 const AFFIXES = ['prefix', 'suffix']
+
+function isTitle(part: Part, prop: string): boolean {
+  if (part.name === 'Title') return prop === 'text'
+  if (part.name === 'Column' && prop === 'label') return true
+  return TITLES.has(prop) && part.name !== 'ListItem'
+}
 
 function isWritten(
   part: Part,
@@ -603,23 +670,25 @@ function isWritten(
   if (typeof value === 'number') {
     if (!Number.isFinite(value)) return false
     if (figure) return true
-    if (holds === 'level') return FIGURE.test(String(value))
-    return (
-      holds !== 'options' &&
-      (figureInProse(String(value)) || (holds === 'text' && isAlone(part, prop)))
-    )
+    // A rectangle as tall as its drawing is the background, not a bar.
+    if (holds === 'level') return value !== part.frame && FIGURE.test(String(value))
+    if (holds === 'options') return false
+    if (holds === 'text') return figureInTitle(String(value)) || isAlone(part, prop)
+    return isTitle(part, prop) ? figureInTitle(String(value)) : figureInProse(String(value))
   }
-  if (figure) return isFigureText(value)
+  if (figure) return prop === 'rows' ? isFigureCell(value) : isFigureText(value)
   const text = joined ? value : withoutIndexesAndAverages(value)
-  return holds === 'text' ? isFigurePhrase(prop, text) : holdsFigure(text)
+  if (holds === 'text') return isFigurePhrase(part, prop, text)
+  return isTitle(part, prop) ? holdsFigure(text) : proseHoldsFigure(text)
 }
 
 /** Whether words of their own, drawn by `prop`, hold a figure or are one. */
-function isFigurePhrase(prop: string, text: string): boolean {
-  if (holdsFigure(text)) return true
+function isFigurePhrase(part: Part, prop: string, text: string): boolean {
+  const inTitle = isTitle(part, prop)
+  if (inTitle ? holdsFigure(text) : proseHoldsFigure(text)) return true
   const phrase = text.trim()
-  if (TIMEFRAME.test(phrase) || (HEADINGS.has(prop) && YEAR_ONLY.test(phrase))) return false
-  return NUMBER_ONLY.test(phrase)
+  if (TIMEFRAME.test(phrase)) return false
+  return NUMBER_ONLY.test(phrase) && !(TITLES.has(prop) && YEAR_ONLY.test(phrase))
 }
 
 /** Whether a setting draws a figure: an option's label, or a format's text beside every number. */
@@ -628,10 +697,9 @@ function drawsSetting(reader: Reader, prop: string, value: unknown, loops: Loops
     return true
   }
   if (!OPTION_LISTS.has(prop)) return false
-  return reader.shown(value, loops, false, [OPTION]).some((option) => {
-    const text = String(option.value).trim()
-    return holdsFigure(text) || (DIGITS_ONLY.test(text) && !YEAR_ONLY.test(text))
-  })
+  return reader
+    .shown(value, loops, false, [OPTION])
+    .some((option) => proseHoldsFigure(String(option.value)))
 }
 
 function isFormatted({ value }: Shown): boolean {
@@ -686,6 +754,7 @@ export function writesFigures(
     for (let at = 0; at < reader.parts.length; at += 1) {
       const part = reader.parts[at]
       if (NOT_DRAWN.has(part.name)) continue
+      reader.enter(part)
       const parameters = program.components.get(part.name)
       for (const [prop, value] of Object.entries(part.props)) {
         const holds = parameters?.get(prop)
@@ -695,7 +764,7 @@ export function writesFigures(
         if (holds === 'options' && drawsSetting(reader, prop, value, part.loops)) return true
         if (
           holds === 'text' &&
-          reader.phrases(value, part.loops).some((phrase) => isFigurePhrase(prop, phrase))
+          reader.phrases(value, part.loops).some((phrase) => isFigurePhrase(part, prop, phrase))
         ) {
           return true
         }

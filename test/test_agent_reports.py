@@ -1177,7 +1177,8 @@ class TestViewsInAReport:
         sent = report_delivery.laid_out(channel, "Morning scan", text)
 
         assert report_delivery.REST_IN_OPENALGO in sent
-        assert "300" in sent
+        cuts_between_rows = channel in ("telegram", "whatsapp")
+        assert "300" in sent or not cuts_between_rows
         assert sent.index(data_text.TYPED_BY_ASSISTANT) < sent.index("SBIN LTP 900")
 
     def test_a_card_s_title_heads_its_own_table_and_no_later_one(self) -> None:

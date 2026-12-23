@@ -80,16 +80,24 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
 }
 
-/** Every number and text an evaluated value draws. */
-function* drawnIn(value: unknown, state: Record<string, unknown>): Generator<number | string> {
+/** Every number and text an evaluated value draws, inside a drawing `frame` high. */
+function* drawnIn(
+  value: unknown,
+  state: Record<string, unknown>,
+  frame = Number.NaN
+): Generator<number | string> {
   if (typeof value === 'number' || typeof value === 'string') yield value
-  if (Array.isArray(value)) for (const item of value) yield* drawnIn(item, state)
+  if (Array.isArray(value)) for (const item of value) yield* drawnIn(item, state, frame)
   if (!isObject(value) || Array.isArray(value)) return
   if (value.__reactive === 'assign') return yield* drawnIn(state[String(value.target)], state)
   if (value.type === 'element' && isObject(value.props)) {
-    const skipped = NOT_DRAWN[String(value.typeName)] ?? []
-    for (const [name, prop] of Object.entries(value.props)) {
-      if (!skipped.includes(name)) yield* drawnIn(prop, state)
+    const { typeName } = value
+    const props = value.props
+    const isBackground = typeName === 'Rect' && props.height === frame
+    const skipped = isBackground ? [...NOT_DRAWN.Rect, 'height'] : NOT_DRAWN[String(typeName)]
+    const inside = typeName === 'Svg' ? Number(String(props.viewBox).split(' ')[3]) : frame
+    for (const [name, prop] of Object.entries(props)) {
+      if (!skipped?.includes(name)) yield* drawnIn(prop, state, inside)
     }
     return
   }

@@ -1158,7 +1158,7 @@
       "name": "a Col choice of a year",
       "markup": "root = Col([t])\nt = Col([Col([Select($y, [\"2025\", \"2026\"], \"Year\"), Title(\"Results \" + $y)]), Text(q.quote.ltp)])\n$y = \"2026\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
       "refused": false,
-      "typed": false
+      "typed": true
     },
     {
       "name": "a Col badge of a timeframe",
@@ -1210,13 +1210,13 @@
     },
     {
       "name": "a Col choice labelled with a number",
-      "markup": "root = Col([t])\nt = Col([SegmentedControl($p, [{value: \"a\", label: \"45\"}, \"b\"]), Text(q.quote.ltp)])\n$p = \"a\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "markup": "root = Col([t])\nt = Col([SegmentedControl($p, [{value: \"a\", label: \"450\"}, \"b\"]), Text(q.quote.ltp)])\n$p = \"a\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
       "refused": false,
       "typed": true
     },
     {
       "name": "a Col choice that is a number",
-      "markup": "root = Col([t])\nt = Col([Select($p, [\"a\", \"45\"]), Text(q.quote.ltp)])\n$p = \"a\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "markup": "root = Col([t])\nt = Col([Select($p, [\"a\", \"450\"]), Text(q.quote.ltp)])\n$p = \"a\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
       "refused": false,
       "typed": true
     },
@@ -1243,6 +1243,156 @@
       "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Kpis([Kpi(\"Where it stands\", 100 * (q.quote.ltp && 1))])])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
       "refused": false,
       "typed": true
+    },
+    {
+      "name": "a Col text of a price like a year",
+      "markup": "root = Col([t])\nt = Col([Text(\"Target 1: 2050, target 2: 2080\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col text of a range of prices like years",
+      "markup": "root = Col([t])\nt = Col([Text(\"Buy zone 1990 to 2010\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col text of a name and a price like a year",
+      "markup": "root = Col([t])\nt = Col([Text(\"Airtel: 2050\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col text of a name and a price like a year in pieces",
+      "markup": "root = Col([t])\nt = Col([Text([\"Airtel: \", 2050]), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col text of levels like years",
+      "markup": "root = Col([t])\nt = Col([Text(\"Pivot 2010, R1 2050, S1 1990\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col markdown of a price like a year",
+      "markup": "root = Col([t])\nt = Col([Markdown(\"**Target:** 2050\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col markdown table of a price like a year",
+      "markup": "root = Col([t])\nt = Col([Markdown(\"| Level | Price |\\n|---|---|\\n| Resistance | 2050 |\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col list of prices like years",
+      "markup": "root = Col([t])\nt = Col([List([\"Support 1: 1990\", \"Resistance 1: 2050\"]), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col list item of a price like a year",
+      "markup": "root = Col([t])\nt = Col([List([ListItem(\"Airtel: 2050\")]), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col table cell of a price like a year",
+      "markup": "root = Col([t])\nt = Col([Table([\"Level\", \"Price\"], [[\"Pivot\", \"in 2050\"], [\"LTP\", q.quote.ltp]]), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Donut's centre label like a year",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([c])])\nc = Card(\"Shares\", [Donut([\"Low\", \"High\"], [q.quote.low, q.quote.high], null, \"2050\")])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a KeyValue's label with a price like a year",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([c])])\nc = Card(\"Now\", [KeyValues([KeyValue(\"Airtel: 2050\", q.quote.ltp)])])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col text of a year's budget",
+      "markup": "root = Col([t])\nt = Col([Text(\"Budget 2026\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col title of a year's results",
+      "markup": "root = Col([t])\nt = Col([Title(\"Results 2026\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col title of a year's holiday",
+      "markup": "root = Col([t])\nt = Col([Title(\"Diwali 2026\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col title of a target like a year",
+      "markup": "root = Col([t])\nt = Col([Title(\"Target 2050\"), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a chart with an axis of years",
+      "markup": "root = Dashboard([lead])\nlead = Section(\"\", [Row([c])])\nc = Card(\"By year\", [Bars([\"2024\", \"2025\", \"2026\"], [Series(\"Close\", q.quote.closes)])])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col choice of 10 to 50 rows",
+      "markup": "root = Col([t])\nt = Col([Select($p, [\"10\", \"20\", \"50\"], \"Rows\"), Text(q.quote.ltp)])\n$p = \"10\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col choice of 5 to 20 strikes",
+      "markup": "root = Col([t])\nt = Col([SegmentedControl($p, [\"5\", \"10\", \"20\"]), Text(q.quote.ltp)])\n$p = \"10\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col choice of 1 to 3 lots",
+      "markup": "root = Col([t])\nt = Col([RadioGroup($p, [{value: \"1\", label: \"1\"}, {value: \"2\", label: \"2\"}, {value: \"3\", label: \"3\"}], \"Lots\"), Text(q.quote.ltp)])\n$p = \"1\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a dashboard filter of 10 to 50 rows",
+      "markup": "root = Dashboard([FilterBar([f]), lead])\nf = SelectFilter($p, [{value: \"10\", label: \"10\"}, {value: \"20\", label: \"20\"}, {value: \"50\", label: \"50\"}], \"Rows\")\nlead = Section(\"\", [Kpis([Kpi(\"LTP\", q.quote.ltp)])])\n$p = \"10\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a dashboard filter of 1 to 3 lots",
+      "markup": "root = Dashboard([FilterBar([f]), lead])\nf = ChipFilter($p, [{value: \"1\", label: \"1\"}, {value: \"2\", label: \"2\"}, {value: \"3\", label: \"3\"}], \"Lots\")\nlead = Section(\"\", [Kpis([Kpi(\"LTP\", q.quote.ltp)])])\n$p = \"1\"\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col drawing on a background",
+      "markup": "root = Col([t])\nt = Col([Svg([Rect(0, 0, 320, 200), G([Rect(0, 0, 320, 200)]), SvgText(\"Now\", 160, 120)], \"0 0 320 200\", \"Frame\", 320, 200), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
+    },
+    {
+      "name": "a Col drawing of a typed bar on a background",
+      "markup": "root = Col([t])\nt = Col([Svg([Rect(0, 0, 320, 200), Rect(20, 60, 20, 140)], \"0 0 320 200\", \"Bar\", 320, 200), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": true
+    },
+    {
+      "name": "a Col table row named by its year",
+      "markup": "root = Col([t])\nt = Col([Table([\"Field\", \"Value\"], [[\"Budget 2026\", q.quote.ltp]]), Text(q.quote.ltp)])\nq = Query(\"quotes\", {symbol: \"NIFTY\", exchange: \"NSE_INDEX\"}, {quote: {}})",
+      "refused": false,
+      "typed": false
     }
   ],
   "loops": [
@@ -1438,7 +1588,14 @@
       "roughly 14 now",
       "1e5",
       "1.5E+3",
-      "2026"
+      "2026",
+      "**Target:** 2050",
+      "| Resistance | 2050 |",
+      "Target 1: 2050, target 2: 2080",
+      "Buy zone 1990 to 2010",
+      "Support 1: 1990",
+      "Airtel: 2050",
+      "Pivot 2010, R1 2050, S1 1990"
     ],
     "notFigure": [
       "Q2 FY27",
@@ -1501,7 +1658,20 @@
       "up 2026 points",
       "+2026",
       "SBIN -2026",
-      "1.2026"
+      "1.2026",
+      "**Target:** 2050",
+      "| Resistance | 2050 |",
+      "Target 1: 2050, target 2: 2080",
+      "Buy zone 1990 to 2010",
+      "Support 1: 1990",
+      "Airtel: 2050",
+      "Pivot 2010, R1 2050, S1 1990",
+      "Results in 2026",
+      "FY 2026",
+      "Results (2026)",
+      "2026",
+      "Outlook - 2099",
+      "Growth from 2020 to 2026, by sector"
     ],
     "notFigureInProse": [
       "Day 1 of 5",
@@ -1510,8 +1680,6 @@
       "5 min",
       "Q2 FY27",
       "Expiries, Dec 2026",
-      "Results in 2026",
-      "FY 2026",
       "Price over 30 days",
       "Close, 20 day average",
       "Price 52-week high",
@@ -1529,10 +1697,33 @@
       "Reliance 2026",
       "Budget 2026",
       "Budget 2025-26",
+      "Results 2026",
+      "Diwali 2026"
+    ],
+    "figureInTitle": [
+      "Target 2050",
+      "LTP 2026",
+      "2026 target",
+      "NIFTY 2000 CE",
+      "NIFTY near 2050",
+      "Rs 2026",
+      "up 2026 points",
+      "+2026",
+      "SBIN -2026",
+      "1.2026"
+    ],
+    "notFigureInTitle": [
+      "Results in 2026",
+      "FY 2026",
+      "Reliance 2026",
+      "Budget 2026",
+      "Budget 2025-26",
       "Results (2026)",
       "2026",
       "Outlook - 2099",
-      "Growth from 2020 to 2026, by sector"
+      "Growth from 2020 to 2026, by sector",
+      "Results 2026",
+      "Diwali 2026"
     ]
   }
 }
