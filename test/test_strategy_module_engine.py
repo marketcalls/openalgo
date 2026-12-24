@@ -7,6 +7,7 @@ what it refuses, and what it leaves behind when something fails partway.
 Several cases pin defects from the module this was ported from, and say so.
 """
 
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -183,6 +184,43 @@ def test_an_entry_above_the_freeze_is_refused_before_anything_is_claimed(api_key
     assert result.ok is False
     assert "freeze limit" in result.error
     assert "2 lots" in result.error
+    assert dispatch.call_count == 0
+    assert store.get_strategy(sid, USER).status == "stopped"
+    assert store.list_runs(sid) == []
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"quantity": None},
+        {"quantity": 0},
+        {"quantity": True},
+        {"underlying": None},
+        {"underlying": " "},
+        {"exchange": None},
+    ],
+)
+def test_a_resolution_that_cannot_be_freeze_checked_is_refused_before_anything_is_claimed(
+    api_key, monkeypatch, override
+):
+    # ResolvedLeg shares one type for success and refusal, so its fields are
+    # optional in the type even though a real successful resolution carries
+    # them. If that invariant is ever broken, the freeze gate must fail closed:
+    # an unchecked derivative order is worse than refusing the start.
+    sid = _make()
+    _freeze_cache(monkeypatch, {"NFO:NIFTY": 150})
+    incomplete = replace(_resolved(), **override)
+
+    with (
+        patch.object(engine, "resolve_leg", return_value=incomplete),
+        patch.object(engine.order_dispatch, "dispatch_order") as dispatch,
+    ):
+        result = engine.start_run(sid, USER, "sandbox")
+
+    assert result.ok is False
+    assert result.run_id is None
+    assert "freeze" in result.error
+    assert "unchecked" in result.error
     assert dispatch.call_count == 0
     assert store.get_strategy(sid, USER).status == "stopped"
     assert store.list_runs(sid) == []

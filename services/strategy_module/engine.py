@@ -559,14 +559,36 @@ def _freeze_quantity_failures(resolved: list[dict[str, Any]]) -> list[dict[str, 
     for leg in resolved:
         if leg["segment"] == "cash":
             continue
-        # The resolved fields are typed optional because a refusal cannot
-        # carry them, so a resolution that does not name its underlying or
-        # quantity has no freeze answer to enforce: the table is keyed by
-        # underlying name, which is the same "cannot say" as an unknown freeze.
+        # ResolvedLeg shares one type for success and refusal, so these fields
+        # are optional in the type even though a successful resolution carries
+        # them. If that invariant is ever broken, fail closed here rather than
+        # letting an unchecked order reach placement.
         underlying_text = leg["underlying"]
         quantity = leg["quantity"]
         exchange_text = leg["exchange"]
-        if underlying_text is None or quantity is None or exchange_text is None:
+        resolution_incomplete = (
+            not isinstance(underlying_text, str)
+            or not underlying_text.strip()
+            or not isinstance(exchange_text, str)
+            or not exchange_text.strip()
+            or not isinstance(quantity, int)
+            or isinstance(quantity, bool)
+            or quantity <= 0
+        )
+        if resolution_incomplete:
+            error = (
+                f"Leg {leg['leg_id']} did not resolve to a usable underlying, exchange "
+                "and positive whole-number quantity, so its freeze check could not run. "
+                "Start was refused rather than sending an unchecked order."
+            )
+            failures.append(
+                {
+                    "leg_id": leg["leg_id"],
+                    "ok": False,
+                    "error": error,
+                    "code": "freeze_check_incomplete",
+                }
+            )
             continue
         underlying = underlying_text.upper()
         exchange = exchange_text.upper()
