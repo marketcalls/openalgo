@@ -330,8 +330,8 @@ def check_strategy_batch_freeze_lot_cap(check: Check) -> None:
     import database.qty_freeze_db as qty_freeze_db
     from services.strategy_module import symbol_resolver
 
-    freeze_quantities = {"NIFTY": 1800, "BANKNIFTY": 900}
-    lot_sizes = {"NIFTY": 65, "BANKNIFTY": 30}
+    freeze_quantities = {"NIFTY": 1800, "BANKNIFTY": 900, "BHEL": 78750}
+    lot_sizes = {"NIFTY": 65, "BANKNIFTY": 30, "BHEL": 2625}
     with swapped(
         (
             qty_freeze_db,
@@ -340,11 +340,11 @@ def check_strategy_batch_freeze_lot_cap(check: Check) -> None:
         ),
         (
             symbol_resolver,
-            "lot_size_for",
+            "max_lot_size_for",
             lambda symbol, _exchange: lot_sizes.get(str(symbol).upper()),
         ),
     ):
-        for underlying, cap in (("NIFTY", 27), ("BANKNIFTY", 30)):
+        for underlying, cap in (("NIFTY", 27), ("BANKNIFTY", 30), ("BHEL", 30)):
             accepted, error = strategy_module.validate_strategy_config(
                 _freeze_cap_payload(underlying, cap)
             )

@@ -50,7 +50,7 @@ def _config(name="Engine test", legs=None, **overrides):
     return config
 
 
-def _resolved(leg_id=1, symbol="NIFTY28MAY2624000CE", qty=75):
+def _resolved(leg_id=1, symbol="NIFTY28MAY2624000CE", qty=75, lots=1):
     return ResolvedLeg(
         ok=True,
         symbol=symbol,
@@ -62,7 +62,7 @@ def _resolved(leg_id=1, symbol="NIFTY28MAY2624000CE", qty=75):
         expiry="28-MAY-26",
         expiry_symbol="28MAY26",
         quantity=qty,
-        lots=1,
+        lots=lots,
         option_type="CE",
         underlying="NIFTY",
         underlying_ltp=24010.0,
@@ -135,6 +135,14 @@ def _start(sid, mode="sandbox", dispatch=None, resolved=None):
         return engine.start_run(sid, USER, mode)
 
 
+def _freeze_cache(monkeypatch, entries):
+    """Seed the freeze lookup without importing it ahead of restx_api."""
+    import database.qty_freeze_db as qty_freeze_db
+
+    monkeypatch.setattr(qty_freeze_db, "_cache_loaded", True)
+    monkeypatch.setattr(qty_freeze_db, "_freeze_qty_cache", entries)
+
+
 # ---------------------------------------------------------------------------
 # Start
 # ---------------------------------------------------------------------------
@@ -157,6 +165,36 @@ def test_a_leg_that_cannot_be_resolved_stops_the_start_before_anything_is_claime
     assert dispatch.call_count == 0
     assert store.get_strategy(sid, USER).status == "stopped"
     assert store.list_runs(sid) == []
+
+
+def test_an_entry_above_the_freeze_is_refused_before_anything_is_claimed(api_key, monkeypatch):
+    # Create/edit validation can only cover what is saved after it exists. A
+    # strategy saved above a later or newly enforced freeze still reaches the
+    # engine, so start is the last point before one oversized order is sent.
+    sid = _make()
+    _freeze_cache(monkeypatch, {"NFO:NIFTY": 150})
+
+    with (
+        patch.object(engine, "resolve_leg", return_value=_resolved(qty=225, lots=3)),
+        patch.object(engine.order_dispatch, "dispatch_order") as dispatch,
+    ):
+        result = engine.start_run(sid, USER, "sandbox")
+
+    assert result.ok is False
+    assert "freeze limit" in result.error
+    assert "2 lots" in result.error
+    assert dispatch.call_count == 0
+    assert store.get_strategy(sid, USER).status == "stopped"
+    assert store.list_runs(sid) == []
+
+
+def test_an_entry_at_the_freeze_can_start(api_key, monkeypatch):
+    sid = _make()
+    _freeze_cache(monkeypatch, {"NFO:NIFTY": 150})
+
+    result = _start(sid, resolved=[_resolved(qty=150, lots=2)])
+
+    assert result.ok is True
 
 
 def test_a_second_start_is_refused_by_the_atomic_claim(api_key):

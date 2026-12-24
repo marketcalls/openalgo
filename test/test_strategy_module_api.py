@@ -1018,15 +1018,17 @@ def freeze_and_lot_sizes(monkeypatch):
         {
             "NFO:NIFTY": 1800,
             "NFO:BANKNIFTY": 900,
-            "NFO:RELIANCE": 25000,
+            "NFO:RELIANCE": 15000,
+            "NFO:WIDECAP": 25000,
             "NFO:MYSTERY": 5000,
+            "NFO:BHEL": 78750,
         },
     )
-    sizes = {"NIFTY": 65, "BANKNIFTY": 30, "RELIANCE": 250}
+    largest_sizes = {"NIFTY": 65, "BANKNIFTY": 30, "RELIANCE": 500, "WIDECAP": 250, "BHEL": 2625}
     monkeypatch.setattr(
         symbol_resolver,
-        "lot_size_for",
-        lambda symbol, exchange: sizes.get(str(symbol).upper()),
+        "max_lot_size_for",
+        lambda symbol, exchange: largest_sizes.get(str(symbol).upper()),
     )
 
 
@@ -1035,8 +1037,8 @@ class TestFreezeAwareLotCap:
 
     MAX_LOTS predates the freeze table and sits above it for three indices, so
     a 48-50 lot BANKNIFTY leg validated here and was refused at the exchange as
-    one oversized order. The cap is floor(freeze_qty / lot_size) for the
-    strategy's underlying; an unknown freeze or lot size keeps 50.
+    one oversized order. The cap is floor(freeze_qty / largest lot size) for
+    the strategy's underlying; an unknown freeze or lot size keeps 50.
     """
 
     def test_a_known_freeze_caps_the_leg_at_whole_lots(self, client, freeze_and_lot_sizes):
@@ -1057,20 +1059,40 @@ class TestFreezeAwareLotCap:
         )
         assert response.status_code == 400
 
+    def test_the_cap_uses_the_largest_lot_size_across_expiries(self, client, freeze_and_lot_sizes):
+        # BHEL: freeze 78,750. One expiry trades in lots of 2,625 (30 lots at
+        # the freeze) while later expiries trade in lots of 1,250 (63 lots).
+        # Taking the first row permits a December leg the exchange refuses, so
+        # the conservative ceiling is the largest lot size: 30.
+        create(client, underlying="BHEL", underlying_exchange="NSE", legs=[leg(lots=30)])
+        response = client.post(
+            "/strategy/api/strategies",
+            json=payload(
+                name="BHEL over cap",
+                underlying="BHEL",
+                underlying_exchange="NSE",
+                legs=[leg(lots=31)],
+            ),
+        )
+        assert response.status_code == 400
+
     def test_a_freeze_above_fifty_lifts_the_cap_to_the_exchange_limit(
         self, client, freeze_and_lot_sizes
     ):
-        # RELIANCE: 25,000 ÷ 250 = 100 lots, above the old flat 50.
+        # WIDECAP is synthetic: 25,000 ÷ 250 = 100 lots, above the old flat
+        # 50. A real stock is not used for this branch because its freeze and
+        # lot size are revised over time.
         create(
             client,
-            underlying="RELIANCE",
+            underlying="WIDECAP",
             underlying_exchange="NSE",
             legs=[leg(lots=80)],
         )
         response = client.post(
             "/strategy/api/strategies",
             json=payload(
-                underlying="RELIANCE",
+                name="WIDECAP over cap",
+                underlying="WIDECAP",
                 underlying_exchange="NSE",
                 legs=[leg(lots=101)],
             ),
@@ -1115,3 +1137,57 @@ class TestFreezeAwareLotCap:
             underlying_exchange="NSE",
             legs=[cash_leg],
         )
+
+    def _stored_over_cap_banknifty(self, client):
+        """A BANKNIFTY strategy saved before its 30-lot freeze cap existed."""
+        body = create(client, underlying="BANKNIFTY", legs=[leg(lots=30)])
+        sid = body["data"]["id"]
+        detail = client.get(f"/strategy/api/strategies/{sid}").get_json()["data"]
+        legs = [{**detail["legs"][0], "lots": 40}]
+        updated, error = store.update_strategy(sid, USER, {"legs": legs})
+        assert error is None
+        assert updated is not None
+        return sid, legs
+
+    def test_a_saved_strategy_above_a_stricter_freeze_cap_can_be_renamed(
+        self, client, freeze_and_lot_sizes
+    ):
+        sid, _legs = self._stored_over_cap_banknifty(client)
+
+        response = client.patch(f"/strategy/api/strategies/{sid}", json={"name": "Renamed"})
+
+        assert response.status_code == 200
+        assert response.get_json()["data"]["name"] == "Renamed"
+
+    def test_an_unchanged_full_edit_payload_does_not_reapply_the_freeze_cap(
+        self, client, freeze_and_lot_sizes
+    ):
+        # The wizard edits by sending the whole form back, not only the fields
+        # the operator touched. Its identical legs and underlying therefore have
+        # to compare as unchanged, or a rename from the UI is still refused.
+        sid, legs = self._stored_over_cap_banknifty(client)
+
+        response = client.patch(
+            f"/strategy/api/strategies/{sid}",
+            json=payload(name="Renamed", underlying="BANKNIFTY", legs=legs),
+        )
+
+        assert response.status_code == 200
+        assert response.get_json()["data"]["name"] == "Renamed"
+
+    def test_changing_the_legs_reapplies_the_freeze_cap(self, client, freeze_and_lot_sizes):
+        sid, legs = self._stored_over_cap_banknifty(client)
+        changed = [{**legs[0], "position": "B"}]
+
+        response = client.patch(f"/strategy/api/strategies/{sid}", json={"legs": changed})
+
+        assert response.status_code == 400
+        assert "lots" in response.get_json()["message"]
+
+    def test_changing_the_underlying_reapplies_the_freeze_cap(self, client, freeze_and_lot_sizes):
+        sid, _legs = self._stored_over_cap_banknifty(client)
+
+        response = client.patch(f"/strategy/api/strategies/{sid}", json={"underlying": "NIFTY"})
+
+        assert response.status_code == 400
+        assert "lots" in response.get_json()["message"]

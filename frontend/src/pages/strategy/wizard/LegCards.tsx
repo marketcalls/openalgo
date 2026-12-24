@@ -298,7 +298,7 @@ export function LegCard({
             <p className={HINT}>
               Up to {quantityCap.toLocaleString('en-IN')} lots
               {lotLimit.freezeQty != null && lotLimit.lotSize != null
-                ? ` — freeze limit ${lotLimit.freezeQty.toLocaleString('en-IN')} ÷ lot size ${lotLimit.lotSize}`
+                ? ` — freeze limit ${lotLimit.freezeQty.toLocaleString('en-IN')} ÷ largest lot size ${lotLimit.lotSize}`
                 : ''}
             </p>
           )}

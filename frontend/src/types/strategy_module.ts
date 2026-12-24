@@ -695,10 +695,10 @@ export const MAX_SIGNAL_LOTS = 10_000
  * The cap on a batch leg's count: shares on cash, lots on a derivative.
  *
  * `lotCap` is the freeze-aware ceiling for the strategy's underlying - see
- * `batchLotLimit` - and defaults to the flat MAX_LOTS the server falls back to
- * when no freeze quantity is known.
+ * `batchLotLimit` - even when that ceiling is the flat MAX_LOTS fallback.
+ * Requiring it keeps a caller from silently losing the freeze-aware value.
  */
-export function maxBatchQuantityFor(segment: Segment, lotCap: number = MAX_LOTS): number {
+export function maxBatchQuantityFor(segment: Segment, lotCap: number): number {
   return segment === 'cash' ? MAX_CASH_QUANTITY : lotCap
 }
 
@@ -708,9 +708,11 @@ export function maxBatchQuantityFor(segment: Segment, lotCap: number = MAX_LOTS)
  *
  * Every leg's entry and exit is dispatched as a single order, so the exchange
  * freeze quantity - the largest single-order size it accepts - is the real
- * ceiling in lots: `floor(freeze_qty / lot_size)`. The flat MAX_LOTS predates
- * the freeze table and sits above it for three indices, which let a 48-50 lot
- * leg through the editor only to be refused at the exchange.
+ * ceiling in lots: `floor(freeze_qty / lot_size)`. The lot size is the largest
+ * any expiry of the underlying carries, because using a smaller later expiry
+ * would let the larger one breach the freeze. The flat MAX_LOTS predates the
+ * freeze table and sits above it for three indices, which let a 48-50 lot leg
+ * through the editor only to be refused at the exchange.
  *
  * `freezeQty`/`lotSize` come back null whenever the cap is the fallback, so a
  * caller can tell "27 because the freeze allows it" from "50 because we cannot
@@ -738,7 +740,7 @@ export function batchLotLimit(
   }
   const max = Math.floor(freezeQty / lotSize)
   // A freeze smaller than one lot cannot be expressed as a lot count; the
-  // flat cap stands and the exchange's own rejection is the honest answer.
+  // flat cap stands and the engine's start-time refusal is the honest answer.
   if (max < 1) return fallback
   return { max, freezeQty, lotSize }
 }

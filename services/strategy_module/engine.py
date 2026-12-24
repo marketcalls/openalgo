@@ -2,7 +2,8 @@
 
 Four entry points, and everything else here supports one of them:
 
-    start_run    resolve every leg, claim the strategy, place entries
+    start_run    resolve every leg, refuse an over-freeze entry, claim the
+                 strategy, place entries
     stop_run     request exits and finalise after confirmed fills
     close_leg    exit one leg; the run continues with the rest
     process_tick evaluate risk against a price and dispatch what it decides
@@ -30,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from database import strategy_module_db as store
+from database.qty_freeze_db import get_freeze_qty
 from services.strategy_module import (
     broker_binding,
     order_dispatch,
@@ -349,6 +351,11 @@ def start_run(
     resolved, failures = _resolve_all_legs(strategy, api_key)
     if failures:
         return StartResult(ok=False, error=failures[0]["error"], legs=failures)
+
+    freeze_failures = _freeze_quantity_failures(resolved)
+    if freeze_failures:
+        return StartResult(ok=False, error=freeze_failures[0]["error"], legs=freeze_failures)
+
     for leg in resolved:
         leg["position_ref"] = state.new_position_ref()
 
@@ -537,6 +544,56 @@ def _binding_for(
     return broker_binding.for_run(run_id, api_key=api_key, user_id=user_id)
 
 
+def _freeze_quantity_failures(resolved: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Resolved derivative legs whose single entry order exceeds the freeze.
+
+    Create and edit validation cannot cover configurations saved before a
+    freeze was added or tightened, so start is the last point before the
+    oversized order reaches the broker. The comparison uses the exact resolved
+    contract's quantity, not the family ceiling the wizard displays; cash legs
+    count shares and are outside the F&O freeze table.
+    """
+    failures: list[dict[str, Any]] = []
+    freeze_by_instrument: dict[tuple[str, str], int] = {}
+
+    for leg in resolved:
+        if leg["segment"] == "cash":
+            continue
+        # A successful resolution always carries these fields; trusting that
+        # type here is safer than coercing a malformed one into a freeze lookup.
+        underlying = leg["underlying"].upper()
+        exchange = leg["exchange"].upper()
+        key = (exchange, underlying)
+        if key not in freeze_by_instrument:
+            freeze_by_instrument[key] = get_freeze_qty(underlying, exchange)
+        freeze_qty = freeze_by_instrument[key]
+        quantity = leg["quantity"]
+        if not freeze_qty or quantity <= freeze_qty:
+            continue
+
+        lotsize = leg["lotsize"]
+        if lotsize is not None and lotsize > 0:
+            max_lots = freeze_qty // lotsize
+            if max_lots >= 1:
+                action = f" Reduce the leg to {max_lots} lots or fewer before starting it."
+            else:
+                action = (
+                    " One lot is already above the freeze limit, so this contract cannot start."
+                )
+        else:
+            action = " Reduce its quantity before starting it."
+        error = (
+            f"Leg {leg['leg_id']} resolves to {quantity} units of {leg['symbol']}, "
+            f"above the {underlying} freeze limit of {freeze_qty} units for one order."
+            f"{action}"
+        )
+        failures.append(
+            {"leg_id": leg["leg_id"], "ok": False, "error": error, "code": "freeze_qty"}
+        )
+
+    return failures
+
+
 def _resolve_all_legs(
     strategy: dict[str, Any], api_key: str
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -588,8 +645,11 @@ def _resolve_all_legs(
                 "position": position,
                 "symbol": outcome.symbol,
                 "exchange": outcome.exchange,
+                "segment": outcome.segment,
+                "lotsize": outcome.lotsize,
                 "lots": outcome.lots,
                 "quantity": outcome.quantity,
+                "underlying": outcome.underlying,
                 "expiry": outcome.expiry,
                 # The chain did not list the rank that was asked for, so a
                 # nearer expiry was used. Carried out of the resolver so the

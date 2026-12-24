@@ -83,6 +83,7 @@ import {
   type UniverseTab,
 } from '@/types/strategy_module'
 import { showToast } from '@/utils/toast'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { LegCard, type LegExpiryState, SignalLegCard } from './wizard/LegCards'
 import { StrikePickerDialog } from './wizard/StrikePickerDialog'
 import { TokenRevealDialog } from './wizard/TokenRevealDialog'
@@ -207,11 +208,16 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
   }, [underlying, seededUnderlyings, tab, chosenExchange, closedUniverse])
 
   // Batch legs share the strategy's underlying, so the lot ceiling is one
-  // lookup for the whole form, searched on the derivatives venue the same way
-  // the expiry resolution below searches it. Signal legs name their own
-  // instruments and carry their own caps, so the lookup stays off there.
-  const batchQuantity = useLotSize(underlying, derivativeExchangeFor(underlyingExchange), !isSignal)
-  const lotLimit = batchLotLimit(batchQuantity.freezeQty, batchQuantity.lotSize)
+  // lookup for the whole form on the derivatives venue the legs resolve on.
+  // Signal legs name their own instruments and carry their own caps, so the
+  // lookup stays off there.
+  const settledUnderlying = useDebouncedValue(underlying, 300)
+  const batchQuantity = useLotSize(
+    settledUnderlying,
+    derivativeExchangeFor(underlyingExchange),
+    !isSignal
+  )
+  const lotLimit = batchLotLimit(batchQuantity.freezeQty, batchQuantity.maxLotSize)
 
   const exchangeChoices = TAB_UNDERLYING_EXCHANGES[tab]
 

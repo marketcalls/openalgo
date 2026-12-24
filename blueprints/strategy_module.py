@@ -617,7 +617,7 @@ def _validate_signal_leg(raw: Any, index: int) -> dict:
     return clean
 
 
-def _validate_leg(raw: Any, index: int, lot_cap: int = MAX_LOTS) -> dict:
+def _validate_leg(raw: Any, index: int, lot_cap: int) -> dict:
     label = f"legs[{index}]"
     leg = _mapping(raw, label)
     _reject_unknown(leg, LEG_FIELDS, label)
@@ -713,9 +713,12 @@ def _derivative_lot_cap(kind: str, underlying: str, underlying_exchange: str) ->
 
     Every leg's entry and exit is dispatched as a single order, so the
     exchange's freeze quantity - the largest single-order size it accepts -
-    is the real ceiling: ``floor(freeze_qty / lot_size)`` lots. The flat
-    MAX_LOTS predates the freeze table and sits above it for three indices,
-    which let a 48-50 lot leg validate here and be refused at the exchange.
+    is the real ceiling: ``floor(freeze_qty / lot_size)`` lots. The lot size
+    is the largest any expiry of the underlying carries, because a ceiling
+    read from a smaller later expiry would permit the larger one to breach the
+    freeze. The flat MAX_LOTS predates the freeze table and sits above it for
+    three indices, which let a 48-50 lot leg validate here and be refused at
+    the exchange.
 
     An unknown freeze quantity or lot size keeps MAX_LOTS: "cannot say" is
     not a reason to refuse a configuration, and the engine resolves the real
@@ -727,12 +730,12 @@ def _derivative_lot_cap(kind: str, underlying: str, underlying_exchange: str) ->
         from database.qty_freeze_db import get_freeze_qty
         from services.strategy_module.symbol_resolver import (
             derivatives_exchange,
-            lot_size_for,
+            max_lot_size_for,
         )
 
         venue = derivatives_exchange(underlying_exchange)
         freeze_qty = get_freeze_qty(underlying, venue)
-        lot_size = lot_size_for(underlying, venue)
+        lot_size = max_lot_size_for(underlying, venue)
     except Exception:
         logger.exception(
             "Lot cap lookup failed for %s on %s; using %s",
@@ -745,11 +748,11 @@ def _derivative_lot_cap(kind: str, underlying: str, underlying_exchange: str) ->
         return MAX_LOTS
     cap = freeze_qty // lot_size
     # A freeze smaller than one lot cannot be expressed as a lot count; the
-    # flat cap stands and the exchange's own rejection is the honest answer.
+    # flat cap stands and the engine's start-time refusal is the honest answer.
     return cap if cap >= 1 else MAX_LOTS
 
 
-def _validate_legs(raw: Any, kind: str = "batch", lot_cap: int = MAX_LOTS) -> list[dict]:
+def _validate_legs(raw: Any, kind: str, lot_cap: int) -> list[dict]:
     if not isinstance(raw, list):
         raise ValidationError("legs must be a list")
     if len(raw) < MIN_LEGS:
@@ -895,22 +898,64 @@ def _validate_ip_allowlist(raw: Any) -> list[str] | None:
 def validate_strategy_config(payload: Any) -> tuple[dict | None, str | None]:
     """Validate a whole strategy configuration.
 
-    The single entry point for both create and update. A PATCH merges its
-    change set onto the stored configuration and passes the result here, so
-    there is one definition of a valid strategy rather than a strict one and a
-    lenient one.
+    The single entry point for a new configuration, and for an update whose
+    legs or underlying changed. A PATCH first validates the merged configuration
+    against the flat pre-freeze ceiling and compares those inputs, so a freeze
+    tightening does not make an existing over-cap strategy impossible to rename.
+    Every other invariant is still the one definition of a valid strategy.
 
     Returns ``(config, None)`` or ``(None, message)``. The config is normalized
     and ready for the store: enums in their canonical spelling, times as
     ``datetime.time``, defaults filled in.
     """
+    return _validated_strategy_config(payload)
+
+
+def _validate_strategy_config_with_flat_lot_cap(
+    payload: Any,
+) -> tuple[dict | None, str | None]:
+    """Validate every invariant except the freeze-aware derivative lot cap.
+
+    A PATCH uses this to compare the stored legs with the edited ones on equal
+    normalized terms. The pre-freeze flat ceiling still applies, so this is not
+    a way to save a malformed or unbounded configuration; it only leaves the
+    per-underlying freeze tightening to the cases where its inputs changed.
+    """
+    return _validated_strategy_config(payload, lot_cap_override=MAX_LOTS)
+
+
+def _validated_strategy_config(
+    payload: Any, *, lot_cap_override: int | None = None
+) -> tuple[dict | None, str | None]:
     try:
-        return _validate_strategy_config(payload), None
+        return _normalize_strategy_config(payload, lot_cap_override=lot_cap_override), None
     except ValidationError as exc:
         return None, str(exc)
 
 
-def _validate_strategy_config(payload: Any) -> dict:
+def _freeze_cap_inputs_changed(stored: dict, candidate: dict) -> bool:
+    """Whether an edit changed what the freeze-aware derivative cap reads.
+
+    The wizard submits the whole form on every edit, so presence of ``legs``
+    in a PATCH cannot mean the legs changed. Compare both sides only after
+    normalizing the stored ones; otherwise casing, defaults and risk fields
+    invented by the validator would make an untouched strategy look changed.
+    A stored shape too old to normalize is treated as changed, the safe side:
+    editing it must not become a way around the cap.
+    """
+    stored_payload = {field: stored[field] for field in CONFIG_FIELDS if field in stored}
+    stored_config, message = _validate_strategy_config_with_flat_lot_cap(stored_payload)
+    if message or stored_config is None:
+        return True
+
+    return (
+        stored_config["underlying"] != candidate["underlying"]
+        or stored_config["underlying_exchange"] != candidate["underlying_exchange"]
+        or stored_config["legs"] != candidate["legs"]
+    )
+
+
+def _normalize_strategy_config(payload: Any, *, lot_cap_override: int | None = None) -> dict:
     raw = _mapping(payload, "The request body")
     _reject_unknown(raw, CONFIG_FIELDS, "The request")
 
@@ -928,11 +973,12 @@ def _validate_strategy_config(payload: Any) -> dict:
     underlying_exchange = _choice(
         _required(raw, "underlying_exchange"), UNDERLYING_EXCHANGES, "underlying_exchange"
     )
-    legs = _validate_legs(
-        _required(raw, "legs"),
-        kind,
-        _derivative_lot_cap(kind, underlying, underlying_exchange),
+    lot_cap = (
+        lot_cap_override
+        if lot_cap_override is not None
+        else _derivative_lot_cap(kind, underlying, underlying_exchange)
     )
+    legs = _validate_legs(_required(raw, "legs"), kind, lot_cap)
 
     config: dict[str, Any] = {
         "name": _text(_required(raw, "name"), "name", max_length=MAX_NAME_LENGTH),
@@ -1380,9 +1426,19 @@ def update_strategy(sid):
     merged = {field: stored[field] for field in CONFIG_FIELDS if field in stored}
     merged.update(payload)
 
-    config, message = validate_strategy_config(merged)
+    # First prove the merged configuration is otherwise valid under the flat
+    # pre-freeze ceiling. The freeze-aware cap is a tightening introduced after
+    # strategies were already saved, so it applies to an edit only when the
+    # legs or underlying it protects changed; otherwise even a rename of an
+    # over-cap legacy strategy would be impossible. Start refuses the oversized
+    # order either way, so the saved legacy configuration cannot trade.
+    config, message = _validate_strategy_config_with_flat_lot_cap(merged)
     if message:
         return _error(message, 400)
+    if _freeze_cap_inputs_changed(stored, config):
+        config, message = validate_strategy_config(merged)
+        if message:
+            return _error(message, 400)
 
     changes = {field: config[field] for field in payload if field in config}
     updated, store_message = store.update_strategy(sid, username, changes)

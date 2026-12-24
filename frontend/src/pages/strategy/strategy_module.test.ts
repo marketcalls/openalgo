@@ -6,6 +6,7 @@ import {
   deriveTrades,
   freezeQtyFromRows,
   lotSizeFromRows,
+  maxLotSizeFromRows,
   reconcileBrokerOrders,
   reconcileBrokerTrades,
 } from '@/api/strategy_module'
@@ -861,8 +862,18 @@ describe('collapseToUnderlyings', () => {
     // "RELIANCE INDUSTRIES LTD" in the picker and stored it as the underlying.
     const results = collapseToUnderlyings(
       [
-        { symbol: 'RELIANCE', name: 'RELIANCE INDUSTRIES LTD', exchange: 'NSE', instrumenttype: 'EQ' },
-        { symbol: 'RELINFRA', name: 'RELIANCE INFRASTRUCTU LTD', exchange: 'NSE', instrumenttype: 'EQ' },
+        {
+          symbol: 'RELIANCE',
+          name: 'RELIANCE INDUSTRIES LTD',
+          exchange: 'NSE',
+          instrumenttype: 'EQ',
+        },
+        {
+          symbol: 'RELINFRA',
+          name: 'RELIANCE INFRASTRUCTU LTD',
+          exchange: 'NSE',
+          instrumenttype: 'EQ',
+        },
       ],
       'RELIANCE'
     )
@@ -1373,7 +1384,7 @@ describe('isWholeLots', () => {
   })
 })
 
-describe('lotSizeFromRows', () => {
+describe('lot size lookup', () => {
   const rows = [
     {
       symbol: 'NIFTY25AUG2625000CE',
@@ -1403,18 +1414,46 @@ describe('lotSizeFromRows', () => {
     expect(lotSizeFromRows(rows, 'NIFTYNXT50')).toBe(25)
   })
 
+  it('uses the largest lot size across expiries, because one leg may be the larger one', () => {
+    // BHEL's 29-DEC-26 expiry trades in lots of 2,625 while JAN/FEB 2027 trade
+    // in lots of 1,250. Reading whichever row arrives first as the family size
+    // would let a December order exceed the freeze.
+    expect(
+      maxLotSizeFromRows(
+        [
+          {
+            symbol: 'BHEL27JAN27FUT',
+            name: 'BHEL',
+            exchange: 'NFO',
+            instrumenttype: 'FUT',
+            lotsize: 1250,
+          },
+          {
+            symbol: 'BHEL29DEC26FUT',
+            name: 'BHEL',
+            exchange: 'NFO',
+            instrumenttype: 'FUT',
+            lotsize: 2625,
+          },
+        ],
+        'BHEL'
+      )
+    ).toBe(2625)
+  })
+
   it('does not answer with a different underlying that merely matched the search', () => {
     expect(lotSizeFromRows(rows, 'BANKNIFTY')).toBeNull()
+    expect(maxLotSizeFromRows(rows, 'BANKNIFTY')).toBeNull()
   })
 
   it('returns null rather than a guess when no row carries a usable lot size', () => {
-    expect(
-      lotSizeFromRows(
-        [{ symbol: 'X', name: 'X', exchange: 'NFO', instrumenttype: 'FUT', lotsize: 0 }],
-        'X'
-      )
-    ).toBeNull()
+    const unusable = [
+      { symbol: 'X', name: 'X', exchange: 'NFO', instrumenttype: 'FUT', lotsize: 0 },
+    ]
+    expect(lotSizeFromRows(unusable, 'X')).toBeNull()
+    expect(maxLotSizeFromRows(unusable, 'X')).toBeNull()
     expect(lotSizeFromRows([], 'NIFTY')).toBeNull()
+    expect(maxLotSizeFromRows([], 'NIFTY')).toBeNull()
   })
 
   it('matches a cash row on its symbol, where the name is the company', () => {
@@ -1485,9 +1524,9 @@ describe('freezeQtyFromRows', () => {
 
 describe('cash and derivative quantities are not the same number', () => {
   it('caps a batch cash leg at the share ceiling, not the lot one', () => {
-    expect(maxBatchQuantityFor('cash')).toBe(MAX_CASH_QUANTITY)
-    expect(maxBatchQuantityFor('futures')).toBe(MAX_LOTS)
-    expect(maxBatchQuantityFor('options')).toBe(MAX_LOTS)
+    expect(maxBatchQuantityFor('cash', MAX_LOTS)).toBe(MAX_CASH_QUANTITY)
+    expect(maxBatchQuantityFor('futures', MAX_LOTS)).toBe(MAX_LOTS)
+    expect(maxBatchQuantityFor('options', MAX_LOTS)).toBe(MAX_LOTS)
   })
 
   it('takes the freeze-aware lot ceiling on a derivative when one is known', () => {

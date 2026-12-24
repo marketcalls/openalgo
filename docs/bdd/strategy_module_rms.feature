@@ -39,6 +39,22 @@ Feature: Strategy module and risk management
     Then no run row, strategy claim or broker order is created
     And the failure names the leg and reason
 
+  # Source: test/test_strategy_module_api.py:1044, test/test_strategy_module_engine.py:170
+  Scenario: An over-freeze batch entry is stopped before the broker
+    Given a derivative leg's exact resolved quantity is above its underlying's freeze quantity
+    When its configuration is validated or an older saved strategy starts
+    Then validation stops it at floor(freeze quantity / largest family lot size)
+    And start refuses before a run row, strategy claim or broker order
+    And the refusal names the exact quantity, freeze and largest whole-lot count
+
+  # Source: test/test_strategy_module_api.py:1152, test/test_strategy_module_api.py:1178, test/test_strategy_module_api.py:1187
+  Scenario: An unrelated edit does not rescue an over-freeze legacy strategy
+    Given a strategy saved before a freeze tightening is already over that cap
+    When an unrelated field is edited without changing its legs or underlying
+    Then the edit is allowed so the configuration remains operable
+    And changing the legs, underlying or underlying exchange reapplies the cap
+    And start still refuses the oversized order
+
   # Source: test/test_strategy_module_qa_segments.py:717
   Scenario: Every leg is sent a product its venue accepts
     Given one strategy product applies to cash and derivative legs
