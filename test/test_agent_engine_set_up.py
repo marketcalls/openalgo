@@ -594,10 +594,18 @@ def test_an_installed_copy_that_is_not_used_says_why_and_is_not_being_checked(
     starts_not = "OpenAlgo installed OpenCode, but it does not start on this machine."
     assert row["reason"] == (gone if saved else starts_not)
 
+    monkeypatch.setattr(discovery, "refreshing", lambda: True)
+    row = listed(client, OWN)
+    assert (row["checking"], row["reason"]) == ((False, gone) if saved else (True, None))
+
 
 def test_a_row_that_announced_no_test_is_followed_by_none(client, engines, downloads):
     """The switch was off, or no API key was there, when the row was read."""
+    downloads.go_on.clear()
     press(client, OWN, "install", test=False)
+    assert wait_until(lambda: downloads.started == 1, 60)
+    assert listed(client, OWN)["tests_after_sign_in"] is False
+    downloads.go_on.set()
     assert wait_until(lambda: listed(client, OWN)["installed"], 60)
     assert wait_until(lambda: not listed(client, OWN)["checking"], 60)
     nothing_started(OWN)
@@ -773,6 +781,8 @@ ZEN, ANTHROPIC, OPENAI = {"provider": "opencode"}, {"provider": "anthropic"}, {"
         ([{**OPENAI, **OAUTH}, {**ANTHROPIC, **API}], "anthropic/claude", False, "api_key"),
         ([{**ANTHROPIC, **API}], "opencode/big-pickle", False, "free"),
         ([], None, True, "api_key"),
+        ([], "anthropic/claude", True, "api_key"),
+        ([], "google/gemini", True, "either"),
         ([{**OPENAI, **OAUTH}], None, True, "either"),
         ([{**OPENAI, **OAUTH}], "openai/gpt", True, "account"),
     ],

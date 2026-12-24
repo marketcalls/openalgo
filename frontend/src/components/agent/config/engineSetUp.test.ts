@@ -46,6 +46,34 @@ describe('setUpLines', () => {
       [0, 'It could not be installed'],
     ],
     [
+      'installed and being checked',
+      opencodeSnapshot({
+        ...MISSING,
+        checking: true,
+        own_copy: { ...OWN, state: 'installed' },
+      }),
+      'now next next',
+      [0, 'Installed, being checked'],
+    ],
+    [
+      'looked for before a download',
+      opencodeSnapshot({ ...MISSING, checking: true, own_copy: OWN }),
+      'now next next',
+      [0, 'Looking for it'],
+    ],
+    [
+      'an own copy that does not start',
+      opencodeSnapshot({ ...MISSING, own_copy: { ...OWN, state: 'installed' } }),
+      'stopped next next',
+      [0, 'It does not start'],
+    ],
+    [
+      'a sign-in being checked',
+      codexSnapshot({ signed_in: false, checking: true }),
+      'done now next',
+      [1, 'Being checked'],
+    ],
+    [
       'not installed, with a test that follows',
       opencodeSnapshot({ ...MISSING, own_copy: OWN, tests_after_sign_in: true }),
       'now next next',

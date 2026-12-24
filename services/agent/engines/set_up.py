@@ -43,8 +43,9 @@ logger = get_logger(__name__)
 _presses = threading.Lock()
 
 _lock = real_threading.Lock()
-#: The engines whose install is not over: from looking again before it to the check after it.
-_installs: set[str] = set()
+#: The engines whose install is not over, from looking again before it to the check after it,
+#: each with whether its press announced a safety Test.
+_installs: dict[str, bool] = {}
 
 
 class Step(StrEnum):
@@ -91,6 +92,18 @@ def _step(spec: EngineSpec) -> Step | None:
     return Step.TEST if retest.tests_on_set_up(spec, confinement_state) else None
 
 
+def test_follows(spec: EngineSpec) -> bool:
+    """Whether an install or a sign-in of ``spec``, under way or pressed now, is followed by a
+    safety Test.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    with _lock:
+        announced = _installs.get(spec.kind, True)
+    return announced and retest.follows_sign_in(spec)
+
+
 def _own_copy(spec: EngineSpec) -> str | None:
     copy = standalone.state_of(spec)
     return None if copy is None else copy["state"]
@@ -122,7 +135,7 @@ def checking(spec: EngineSpec) -> bool:
     anything, once it has, or after a sign-in OpenAlgo ran."""
     if _installing(spec):
         return _own_copy(spec) != "installing"
-    return discovery.refreshing() and not _checked_since_sign_in(spec)
+    return discovery.refreshing() and (not _checked_since_sign_in(spec) or _own_copy_unused(spec))
 
 
 def under_way(spec: EngineSpec) -> str | None:
@@ -132,12 +145,17 @@ def under_way(spec: EngineSpec) -> str | None:
     return f"OpenAlgo is checking {spec.title}." if checking(spec) else None
 
 
-def does_not_start(spec: EngineSpec) -> str | None:
-    """What to say of OpenAlgo's own copy that is installed and was not found to run, or None."""
+def _own_copy_unused(spec: EngineSpec) -> bool:
+    """Whether OpenAlgo's own copy is installed and the last check found no program to run."""
     state = discovery.current_state(spec.kind)
     if state is None or state.installed is not False or state.cli_path is not None:
-        return None
-    if _own_copy(spec) != "installed" or checking(spec):
+        return False
+    return _own_copy(spec) == "installed"
+
+
+def does_not_start(spec: EngineSpec) -> str | None:
+    """What to say of OpenAlgo's own copy that is installed and was not found to run, or None."""
+    if checking(spec) or not _own_copy_unused(spec):
         return None
     return f"OpenAlgo installed {spec.title}, but it does not start on this machine."
 
@@ -154,11 +172,17 @@ def paid_with(spec: EngineSpec, method: str | None) -> Payer:
         model = state.models.default
     provider = model.partition("/")[0] if model and "/" in model else None
     signed_in = {row["provider"]: str(row["type"]) for row in spec.sign_ins() if row["type"]}
-    types = {signed_in[provider]} if provider in signed_in else set()
-    if provider is None:
-        types = set(signed_in.values())
-    if provider not in signed_in and any(key["saved"] for key in engine_keys.states(spec)):
-        types.add("api")
+    keys = [key["env"] for key in engine_keys.states(spec) if key["saved"]]
+    if provider in signed_in:
+        types = {signed_in[provider]}
+    elif provider is None:
+        types = set(signed_in.values()) | ({"api"} if keys else set())
+    elif f"{provider}_api_key".upper() in keys:
+        types = {"api"}
+    elif keys:
+        return Payer.EITHER
+    else:
+        types = set()
     if not types:
         return Payer.FREE
     if types == {"api"}:
@@ -212,7 +236,7 @@ def install(spec: EngineSpec) -> bool:
 
 def _install(spec: EngineSpec, *, test: bool) -> bool:
     with _lock:
-        _installs.add(spec.kind)
+        _installs[spec.kind] = test
     if standalone.start_install(spec, lambda: _after_install(spec, test=test)):
         return True
     _over(spec)
@@ -221,7 +245,7 @@ def _install(spec: EngineSpec, *, test: bool) -> bool:
 
 def _over(spec: EngineSpec) -> None:
     with _lock:
-        _installs.discard(spec.kind)
+        _installs.pop(spec.kind, None)
     events.engines_checked()
 
 
@@ -229,7 +253,7 @@ def _look_then_install(spec: EngineSpec, test_from: float | None) -> None:
     """Look for the program again on a thread of its own, and download it if it is still
     missing. One found by then is tested when ``test_from``, the time of the press, is set."""
     with _lock:
-        _installs.add(spec.kind)
+        _installs[spec.kind] = test_from is not None
 
     def run() -> None:
         handed_over = False

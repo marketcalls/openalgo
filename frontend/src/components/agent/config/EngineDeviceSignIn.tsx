@@ -29,6 +29,8 @@ import { listedSigningIn } from './engineListing'
 import { PastedCodeCard } from './PastedCodeCard'
 import { SafetyCheckNote } from './SafetyCheckNote'
 
+const STARTING_POLL_MS = 2_000
+
 export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
   const queryClient = useQueryClient()
   const { kind, title } = engine
@@ -55,6 +57,11 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
       return next
     },
     retry: false,
+    refetchInterval: (query) => {
+      const state = query.state.data?.state
+      const starting = state === 'starting' || (engine.signing_in && !isLiveSignIn(state))
+      return starting ? STARTING_POLL_MS : false
+    },
   })
 
   const start = useMutation({

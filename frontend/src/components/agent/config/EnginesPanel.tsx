@@ -17,9 +17,6 @@ import {
   setUpEngine,
 } from '@/api/agentEngines'
 
-const INSTALL_POLL_MS = 1500
-const TEST_POLL_MS = 5_000
-
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -31,10 +28,13 @@ import { EnginePathOverride } from './EnginePathOverride'
 import { EngineSetUpSteps } from './EngineSetUpSteps'
 import { storeSnapshot } from './engineListing'
 import { type EngineRowState, engineRowState } from './engineRowState'
-import { downloaded, megabytes } from './engineSetUp'
+import { downloaded, megabytes, whyNotRunning } from './engineSetUp'
 import { SafetyCheckNote } from './SafetyCheckNote'
 import { SettingsFold, SettingsItem } from './SettingsList'
 import { engineStatus } from './settingsStatus'
+
+const INSTALL_POLL_MS = 1500
+const TEST_POLL_MS = 5_000
 
 function signedInText(engine: EngineSnapshot): string {
   if (onFreeModels(engine)) {
@@ -238,7 +238,7 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
 function pollMs(engines: EngineSnapshot[]): number | false {
   if (engines.some((engine) => engine.own_copy?.state === 'installing')) return INSTALL_POLL_MS
   if (engines.some((engine) => engine.testing || engine.test_waiting)) return TEST_POLL_MS
-  if (engines.some((engine) => engine.signing_in)) return TEST_POLL_MS
+  if (engines.some((engine) => engine.signing_in || engine.checking)) return TEST_POLL_MS
   return false
 }
 
@@ -341,8 +341,9 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
   const queryClient = useQueryClient()
   const install = useMutation({
     mutationFn: async () => {
-      if (engine.set_up_step === 'install') await setUpEngine(engine.kind, 'install')
-      else await installEngine(engine.kind)
+      if (engine.set_up_step === 'install') {
+        await setUpEngine(engine.kind, 'install', engine.tests_after_sign_in)
+      } else await installEngine(engine.kind)
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
@@ -359,15 +360,19 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
     : copy.state === 'failed'
       ? copy.reason
       : null
+  const again = copy.state === 'installed'
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
-        Or let OpenAlgo install {name} for its own use ({megabytes(copy.bytes)} MB), checked against
-        the release OpenAlgo was tested on. A copy you install yourself always comes first.
+        {again ? 'OpenAlgo can install' : 'Or let OpenAlgo install'} {name}{' '}
+        {again ? 'again' : 'for its own use'} ({megabytes(copy.bytes)} MB), checked against the
+        release OpenAlgo was tested on. A copy you install yourself always comes first.
       </p>
       {failed ? <p className="text-sm text-loss">{failed}</p> : null}
       <Button type="button" size="sm" disabled={install.isPending} onClick={() => install.mutate()}>
-        {copy.state === 'failed' ? `Try installing ${name} again` : `Install ${name}`}
+        {copy.state === 'failed'
+          ? `Try installing ${name} again`
+          : `Install ${name}${again ? ' again' : ''}`}
       </Button>
     </div>
   )
@@ -381,6 +386,29 @@ function NotInstalled({
 }: { engine: EngineSnapshot } & RescanProps) {
   if (engine.own_copy?.state === 'installing') {
     return <OwnCopy engine={engine} copy={engine.own_copy} />
+  }
+  if (engine.checking) {
+    return (
+      <output className="block text-sm text-muted-foreground">
+        {engine.own_copy?.state === 'installed'
+          ? `OpenAlgo installed ${engine.title} and is checking it.`
+          : `OpenAlgo is looking for ${engine.title} on this machine before it downloads it.`}
+      </output>
+    )
+  }
+  const why = whyNotRunning(engine)
+  if (why) {
+    return (
+      <div className="space-y-2">
+        <p role="alert" className="text-sm text-loss">
+          {why}
+        </p>
+        {engine.cli_path === null && engine.own_copy ? (
+          <OwnCopy engine={engine} copy={engine.own_copy} />
+        ) : null}
+        <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+      </div>
+    )
   }
   return (
     <div className="space-y-2">
@@ -481,7 +509,7 @@ function RowBody({
             rescanBusy={rescanBusy}
             commandShell={commandShell}
           />
-          <Reason text={engine.reason?.trim()} />
+          {whyNotRunning(engine) ? null : <Reason text={engine.reason?.trim()} />}
           <EngineChats engine={engine} state={state} />
           <Details>
             <EnginePathOverride engine={engine} />
@@ -565,33 +593,54 @@ function EngineRow({
   onToggle: () => void
 }) {
   const queryClient = useQueryClient()
+  const step = engine.set_up_step
+  /** Why the last press took no step, shown only while that step is still the next one. */
+  const [stopped, setStopped] = useState<{ step: EngineSetUpStep; why: string } | null>(null)
+  if (stopped && stopped.step !== step) setStopped(null)
   const setUp = useMutation({
-    mutationFn: (step: EngineSetUpStep) => setUpEngine(engine.kind, step),
+    mutationFn: (shown: EngineSetUpStep) =>
+      setUpEngine(engine.kind, shown, engine.tests_after_sign_in),
+    onMutate: () => setStopped(null),
     onSuccess: (snapshot) => {
       storeSnapshot(queryClient, snapshot)
-      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
       void queryClient.invalidateQueries({ queryKey: engineQueryKeys.signIn(engine.kind) })
+    },
+    onError: (cause, shown) =>
+      setStopped({
+        step: shown,
+        why: engineErrorMessage(cause, `OpenAlgo could not set up ${engine.title}. Try again.`),
+      }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
     },
   })
   const toggle = () => {
-    if (!open && engine.set_up_step && !setUp.isPending) setUp.mutate(engine.set_up_step)
+    setStopped(null)
     onToggle()
+  }
+  const act = () => {
+    if (!step) return toggle()
+    if (!setUp.isPending) setUp.mutate(step)
+    if (!open) onToggle()
   }
   const state = engineRowState(engine)
   const { status, action } = engineStatus(engine, open)
-  const commands = state === 'not_installed' || state === 'signed_out'
+  const commands =
+    state === 'signed_out' ||
+    (state === 'not_installed' && !engine.checking && engine.own_copy?.state !== 'installing')
   return (
     <SettingsItem
       heading
       title={engine.title}
       status={status}
-      action={action}
+      action={open && !step ? 'Close' : action}
       open={open}
       onToggle={toggle}
+      onAction={act}
     >
-      {setUp.isError ? (
+      {stopped ? (
         <p role="alert" className="text-sm text-loss">
-          {engineErrorMessage(setUp.error, `OpenAlgo could not set up ${engine.title}. Try again.`)}
+          {stopped.why}
         </p>
       ) : null}
       {runAs && commands ? <RunAsNote runAs={runAs} /> : null}

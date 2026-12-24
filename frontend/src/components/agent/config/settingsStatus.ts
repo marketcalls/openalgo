@@ -10,7 +10,7 @@ import type { EngineSnapshot } from '@/api/agentEngines'
 import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
 import { changedSinceTest, engineRowState } from './engineRowState'
-import { downloaded, nextTry, setUpStarts } from './engineSetUp'
+import { downloaded, setUpAgain, setUpStarts, whyNotRunning } from './engineSetUp'
 
 /** A row's one line: a few plain words, with a dot when it is ready or needs the trader. */
 export interface RowStatus {
@@ -35,19 +35,28 @@ function sentences(...parts: (string | null | undefined)[]): string {
     .join(' ')
 }
 
-function notInstalled(engine: EngineSnapshot, starts: string | null): RowStatus {
-  const copy = engine.own_copy
-  if (copy?.state === 'installing') return { tone: null, text: downloaded(engine, copy) }
-  if (copy?.state === 'installed') return { tone: null, text: 'Installed, being checked' }
-  if (copy?.state === 'failed' && engine.set_up_step === 'install') {
-    return { tone: 'attention', text: sentences('Could not be installed', copy.reason, starts) }
-  }
-  return { tone: null, text: starts ? sentences('Not installed', starts) : 'Not installed' }
+/** `text`, then what a press of Set up starts and spends, if it starts anything. */
+function thenStarts(text: string, engine: EngineSnapshot): string {
+  const starts = setUpStarts(engine)
+  return starts ? sentences(text, starts) : text
 }
 
-/** Why the last test ended without a result, then the one next step, said once. */
-function whyThenNext(message: string, engine: EngineSnapshot, open: boolean): string {
-  return sentences(message.replace(/\s*Try again\.\s*$/, ''), nextTry(engine, open))
+function notInstalled(engine: EngineSnapshot, open: boolean): RowStatus {
+  const copy = engine.own_copy
+  if (copy?.state === 'installing') return { tone: null, text: downloaded(engine, copy) }
+  if (engine.checking) {
+    const looking = `Looking for ${engine.title} on this machine`
+    return { tone: null, text: copy?.state === 'installed' ? 'Installed, being checked' : looking }
+  }
+  const why = whyNotRunning(engine)
+  if (why) return { tone: 'attention', text: open ? 'Does not start' : why }
+  if (copy?.state === 'failed' && engine.set_up_step === 'install') {
+    const failed = open
+      ? 'Could not be installed'
+      : sentences('Could not be installed', copy.reason)
+    return { tone: 'attention', text: thenStarts(failed, engine) }
+  }
+  return { tone: null, text: thenStarts('Not installed', engine) }
 }
 
 function untested(engine: EngineSnapshot, open: boolean): RowStatus {
@@ -56,8 +65,9 @@ function untested(engine: EngineSnapshot, open: boolean): RowStatus {
   if (engine.switched_off) return OFF
   if (engine.test_refusal) return attention(engine.test_refusal)
   if (last?.refused) {
+    const refused = 'The safety test could not start'
     return attention(
-      sentences('The safety test could not start', whyThenNext(last.message, engine, open))
+      open ? thenStarts(refused, engine) : sentences(refused, last.message, setUpAgain(engine))
     )
   }
   if (changedSinceTest(engine)) return attention('Changed since its safety test')
@@ -67,20 +77,24 @@ function untested(engine: EngineSnapshot, open: boolean): RowStatus {
   if (last) {
     return attention(
       engine.set_up_step === 'test' && !open
-        ? whyThenNext(last.message, engine, open)
-        : 'Has not passed the safety test yet'
+        ? sentences(last.message, setUpAgain(engine))
+        : thenStarts('Has not passed the safety test yet', engine)
     )
   }
   const signedIn = engine.signed_in === true ? 'Signed in' : 'Sign-in not known'
-  const starts = open ? null : setUpStarts(engine)
-  const line = `${signedIn}, not set up yet`
-  return attention(starts ? sentences(line, starts) : line)
+  return attention(thenStarts(`${signedIn}, not set up yet`, engine))
+}
+
+function signedOut(engine: EngineSnapshot): RowStatus {
+  if (engine.signing_in) return { tone: 'attention', text: 'Waiting for you to sign in' }
+  if (engine.checking) return { tone: null, text: 'Checking its sign-in' }
+  return { tone: 'attention', text: thenStarts('Not signed in', engine) }
 }
 
 /**
  * An engine's line, and whether it belongs among the providers set up on this machine.
- * What a press of Set up starts and spends is said while the row is closed: once it is
- * `open` its button reads Close, and the step's own button is in the card.
+ * The line says what a press of Set up starts and spends. Why a step stopped is left to the
+ * card while the row is `open`, so it is said once.
  */
 export function engineStatus(
   engine: EngineSnapshot,
@@ -94,7 +108,6 @@ export function engineStatus(
   const chats = CHAT_ENGINES.has(engine.kind)
   const featured = state !== 'unavailable' && state !== 'not_installed'
   const signedIn = engine.signed_in === true ? 'Signed in' : 'Sign-in not known'
-  const starts = open ? null : setUpStarts(engine)
   const setUp = (status: RowStatus) => ({ status, action: 'Set up' as const, featured })
   const manage = (status: RowStatus) => ({ status, action: 'Manage' as const, featured })
   switch (state) {
@@ -103,21 +116,14 @@ export function engineStatus(
     case 'unavailable':
       return manage({ tone: null, text: 'Not available here' })
     case 'not_installed':
-      return setUp(notInstalled(engine, starts))
+      return setUp(notInstalled(engine, open))
     case 'error':
       return setUp({
         tone: 'attention',
         text: engine.needs_update ? 'Needs an update' : 'Needs attention',
       })
     case 'signed_out':
-      return setUp({
-        tone: 'attention',
-        text: engine.signing_in
-          ? 'Waiting for you to sign in'
-          : starts
-            ? sentences('Not signed in', starts)
-            : 'Not signed in',
-      })
+      return setUp(signedOut(engine))
     case 'cannot_confine':
       return manage({ tone: 'attention', text: 'Did not pass the safety test' })
     case 'untested':
@@ -126,6 +132,7 @@ export function engineStatus(
       if (engine.testing || engine.test_waiting) {
         return manage({ tone: null, text: 'Checking safety' })
       }
+      if (engine.checking) return setUp({ tone: null, text: 'Being checked' })
       return setUp(untested(engine, open))
     case 'ready':
       if (engine.switched_off) return setUp(OFF)

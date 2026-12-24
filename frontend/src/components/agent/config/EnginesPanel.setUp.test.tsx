@@ -152,8 +152,80 @@ describe('Set up on an engine OpenAlgo may install', () => {
     testSocket.push('agent_engines', {})
     expect(await within(opencode).findByText('Ready', STATUS)).toBeVisible()
 
-    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('opencode', 'install')
+    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('opencode', 'install', true)
     expect(api.testEngine).not.toHaveBeenCalled()
+  })
+
+  it('opens and closes on the name alone, and Set up then takes the step it describes', async () => {
+    serve(missing)
+    setsUp(installing)
+    renderPanel()
+    await openMore()
+    const opencode = await card('OpenCode')
+    const name = within(opencode).getByRole('button', { name: 'OpenCode' })
+    expect(name).toHaveAttribute('aria-expanded', 'false')
+
+    await userEvent.click(name)
+    expect(name).toHaveAttribute('aria-expanded', 'true')
+    const steps = within(opencode).getByRole('list', { name: 'Setting up OpenCode' })
+    expect(steps.closest(`[id="${name.getAttribute('aria-controls')}"]`)).not.toBeNull()
+    await userEvent.click(name)
+    expect(steps).not.toBeInTheDocument()
+    await userEvent.click(name)
+    expect(api.setUpEngine).not.toHaveBeenCalled()
+
+    const setUp = within(opencode).getByRole('button', { name: 'Set up' })
+    expect(setUp).toHaveAccessibleDescription(/^Not installed\. Set up downloads OpenCode 2\.5\.1/)
+    await userEvent.click(setUp)
+    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('opencode', 'install', true)
+    expect(name).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('says that it looks again before and after the download, and asks for no install then', async () => {
+    const looking = { ...missing, checking: true, set_up_step: null }
+    serve(missing)
+    setsUp(looking)
+    renderPanel()
+    await openMore()
+    const opencode = await card('OpenCode')
+    await press(opencode, 'Set up')
+    expect(
+      await within(opencode).findByText('Looking for OpenCode on this machine', STATUS)
+    ).toBeVisible()
+    expect(within(opencode).getByRole('status')).toHaveTextContent(
+      'OpenAlgo is looking for OpenCode on this machine before it downloads it.'
+    )
+
+    serve({ ...looking, own_copy: { ...OWN, state: 'installed' } })
+    testSocket.push('agent_engines', {})
+    expect(await within(opencode).findByText('Installed, being checked', STATUS)).toBeVisible()
+    expect(within(opencode).getByRole('status')).toHaveTextContent(
+      'OpenAlgo installed OpenCode and is checking it.'
+    )
+    expect(within(opencode).queryByText('npm install -g opencode-ai')).toBeNull()
+    expect(within(opencode).queryByRole('button', { name: /^Install/ })).toBeNull()
+  })
+
+  it.each([
+    ['its own copy does not start', null, 'Install OpenCode 2.5.1 again'],
+    ['the path saved for it is gone', '/gone/opencode', null],
+  ])('says so when %s, and not that it is being checked', async (_why, cli_path, again) => {
+    const reason = 'OpenCode does not run here.'
+    const own_copy = { ...OWN, state: 'installed' as const }
+    serve({ ...missing, own_copy, cli_path, reason, set_up_step: null })
+    renderPanel()
+    await openMore()
+    const opencode = await card('OpenCode')
+    expect(within(opencode).getByText(reason, STATUS)).toBeVisible()
+
+    await press(opencode, 'Set up')
+    expect(within(opencode).getByRole('alert')).toHaveTextContent(reason)
+    expect(within(opencode).getAllByText(reason)).toHaveLength(1)
+    expect(within(opencode).queryByText('npm install -g opencode-ai')).toBeNull()
+    expect(within(opencode).queryByRole('button', { name: /^Install/ })?.textContent ?? null).toBe(
+      again
+    )
+    expect(api.setUpEngine).not.toHaveBeenCalled()
   })
 
   it('keeps the open row where it was opened until it is closed', async () => {
@@ -188,12 +260,13 @@ describe('Set up on an engine OpenAlgo may install', () => {
     await press(opencode, 'Set up')
 
     const status = await within(opencode).findByText(/^Could not be installed/, STATUS)
-    expect(status).toHaveTextContent('Could not be installed. The download failed with HTTP 503.')
+    expect(status).toHaveTextContent(/^Could not be installed\. Set up downloads OpenCode 2\.5\.1/)
+    expect(within(opencode).getByText('The download failed with HTTP 503.')).toBeVisible()
     await press(opencode, 'Try installing OpenCode 2.5.1 again')
-    expect(api.setUpEngine).toHaveBeenLastCalledWith('opencode', 'install')
+    expect(api.setUpEngine).toHaveBeenLastCalledWith('opencode', 'install', true)
     expect(api.installEngine).not.toHaveBeenCalled()
 
-    await press(opencode, 'Close')
+    await press(opencode, 'OpenCode')
     expect(status).toHaveTextContent(/HTTP 503\. Set up downloads OpenCode 2\.5\.1/)
     await press(opencode, 'Set up')
     expect(api.setUpEngine).toHaveBeenCalledTimes(3)
@@ -265,9 +338,27 @@ describe('Set up on an engine that is signed out', () => {
     expect(await within(codex).findByText('ABCD-EFGH')).toBeVisible()
     expect(within(codex).getByText('Waiting for you to sign in', STATUS)).toBeVisible()
     expect(within(codex).queryByRole('button', { name: 'Sign in to Codex' })).toBeNull()
-    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('codex', 'sign_in')
+    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('codex', 'sign_in', true)
     expect(api.startEngineSignIn).not.toHaveBeenCalled()
   })
+
+  it('shows the code of a sign-in that was still starting when the push was lost', async () => {
+    serve(signedOut)
+    api.setUpEngine.mockImplementation(async () => {
+      let asked = 0
+      api.getEngineSignIn.mockImplementation(async () => {
+        asked += 1
+        return asked > 2 ? live : signInFlow({ state: 'starting', user_code: null })
+      })
+      serve({ ...signedOut, signing_in: true, set_up_step: null })
+      return served.engines[0]
+    })
+    renderPanel()
+    const codex = await card('Codex')
+    await press(codex, 'Set up')
+
+    expect(await within(codex).findByText('ABCD-EFGH', {}, { timeout: 8_000 })).toBeVisible()
+  }, 12_000)
 
   it.each([
     ['ran out of time', 'expired' as const, 'The code was not entered in time.'],
@@ -288,7 +379,7 @@ describe('Set up on an engine that is signed out', () => {
 
     expect(await within(codex).findByText(message)).toBeVisible()
     expect(within(codex).getByRole('button', { name: 'Sign in to Codex' })).toBeEnabled()
-    await press(codex, 'Close')
+    await press(codex, 'Codex')
     expect(
       within(codex).getByText(/^Not signed in\. Set up starts its sign-in/, STATUS)
     ).toBeVisible()
@@ -346,7 +437,7 @@ describe('Set up after a step stopped', () => {
 
     await press(claude, 'Set up')
     expect(await within(claude).findByText('Checking safety', STATUS)).toBeVisible()
-    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code', 'test')
+    expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code', 'test', false)
   })
 
   it('says once why a safety test failed, in full in the alert', async () => {

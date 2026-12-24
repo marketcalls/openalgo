@@ -1,4 +1,4 @@
-import type { EngineOwnCopy, EngineSnapshot } from '@/api/agentEngines'
+import type { EngineOwnCopy, EngineSnapshot, EngineTestPayer } from '@/api/agentEngines'
 import { CHAT_ENGINES } from '@/lib/agent/engines'
 import { engineRowState } from './engineRowState'
 
@@ -14,16 +14,21 @@ export function downloaded(engine: EngineSnapshot, copy: EngineOwnCopy): string 
     : `Installing ${name}: checking the download`
 }
 
-/** The one request a safety test sends, and what pays for it. */
-function testCost(engine: EngineSnapshot): string {
-  switch (engine.sign_in_method) {
-    case 'free':
-      return 'one short test request on its free models'
-    case 'api_key':
-      return 'one short test request, billed to its API key'
-    default:
-      return 'one short test request on its account'
-  }
+/**
+ * Why a missing engine is not just missing: the path saved for it, or OpenAlgo's own copy of
+ * it, does not start. Null while that is still being checked.
+ */
+export function whyNotRunning(engine: EngineSnapshot): string | null {
+  if (engine.installed || engine.checking || engine.own_copy?.state === 'installing') return null
+  if (engine.cli_path === null && engine.own_copy?.state !== 'installed') return null
+  return engine.reason?.trim() || `${engine.title} does not start on this machine.`
+}
+
+const TEST_COST: Record<EngineTestPayer, string> = {
+  free: 'one short test request on its free models',
+  account: 'one short test request on its account',
+  api_key: 'one short test request, billed to its API key',
+  either: 'one short test request on the account or API key its model uses',
 }
 
 /** What one press of Set up starts and spends; null when it only opens the row. */
@@ -35,7 +40,7 @@ export function setUpStarts(engine: EngineSnapshot): string | null {
       if (!copy) return null
       const download = `Set up downloads ${engine.title} ${copy.version} (${megabytes(copy.bytes)} MB)`
       return tests
-        ? `${download}, then sends one short test request on its free models, or on an account it is signed in to`
+        ? `${download}, then sends one short test request on its free models, or on the account or API key it is signed in with`
         : download
     }
     case 'sign_in':
@@ -43,18 +48,24 @@ export function setUpStarts(engine: EngineSnapshot): string | null {
         ? 'Set up starts its sign-in, then sends one short test request on that account'
         : 'Set up starts its sign-in'
     case 'test':
-      return `Set up sends ${testCost(engine)}`
+      return `Set up sends ${TEST_COST[engine.test_paid_with]}`
     default:
       return null
   }
 }
 
-/** What runs a safety test that did not start or finish again; in an `open` row, Test does. */
-export function nextTry(engine: EngineSnapshot, open: boolean): string {
-  if (engine.changed_since_test) return 'OpenAlgo tries again within the hour, or press Test.'
-  return engine.set_up_step === 'test' && !open
-    ? `Set up tries again, with ${testCost(engine)}.`
+/** What runs a safety test that did not start or finish again, as the engine's card says it. */
+export function testAgain(engine: EngineSnapshot): string {
+  return engine.changed_since_test
+    ? 'OpenAlgo tries again within the hour, or press Test.'
     : 'Press Test to try again.'
+}
+
+/** The same on the engine's row, where Set up does it and says what it spends. */
+export function setUpAgain(engine: EngineSnapshot): string {
+  return engine.set_up_step === 'test' && !engine.changed_since_test
+    ? `Set up tries again, with ${TEST_COST[engine.test_paid_with]}.`
+    : testAgain(engine)
 }
 
 /** Where a step of setting an engine up stands. */
@@ -72,11 +83,13 @@ function installLine(engine: EngineSnapshot): SetUpLine {
     text,
   })
   if (engine.installed) return line('done', engine.version ? `Version ${engine.version}` : 'Done')
+  if (engine.checking) {
+    return line('now', copy?.state === 'installed' ? 'Installed, being checked' : 'Looking for it')
+  }
+  if (whyNotRunning(engine)) return line('stopped', 'It does not start')
   switch (copy?.state) {
     case 'installing':
       return line('now', 'Under way. It goes on when you close this page')
-    case 'installed':
-      return line('now', 'Installed, being checked')
     case 'failed':
       return line('stopped', 'It could not be installed')
     default:
@@ -96,6 +109,7 @@ function signInLine(engine: EngineSnapshot): SetUpLine {
     return line('done', engine.account ? `As ${engine.account}` : 'Done')
   }
   if (engine.signing_in) return line('now', 'Waiting for you to sign in')
+  if (engine.checking) return line('now', 'Being checked')
   return line('now', engine.signed_in === false ? 'Not signed in yet' : 'Not known')
 }
 

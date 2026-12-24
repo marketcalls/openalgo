@@ -61,7 +61,7 @@ describe('engineStatus', () => {
       }),
       {
         tone: null,
-        text: 'Not installed. Set up downloads OpenCode 2.5.1 (136 MB), then sends one short test request on its free models, or on an account it is signed in to.',
+        text: 'Not installed. Set up downloads OpenCode 2.5.1 (136 MB), then sends one short test request on its free models, or on the account or API key it is signed in with.',
       },
       'Set up',
       false,
@@ -98,11 +98,54 @@ describe('engineStatus', () => {
       false,
     ],
     [
-      'one just installed and not found yet',
-      opencodeSnapshot({ ...MISSING, own_copy: { ...OWN, state: 'installed' } }),
+      'one just installed and being checked',
+      opencodeSnapshot({
+        ...MISSING,
+        checking: true,
+        own_copy: { ...OWN, state: 'installed' },
+      }),
       { tone: null, text: 'Installed, being checked' },
       'Set up',
       false,
+    ],
+    [
+      'one OpenAlgo looks for before it downloads it',
+      opencodeSnapshot({ ...MISSING, checking: true, own_copy: OWN }),
+      { tone: null, text: 'Looking for OpenCode on this machine' },
+      'Set up',
+      false,
+    ],
+    [
+      'one whose own copy does not start',
+      opencodeSnapshot({
+        ...MISSING,
+        own_copy: { ...OWN, state: 'installed' },
+        reason: 'OpenAlgo installed OpenCode, but it does not start on this machine.',
+      }),
+      {
+        tone: 'attention',
+        text: 'OpenAlgo installed OpenCode, but it does not start on this machine.',
+      },
+      'Set up',
+      false,
+    ],
+    [
+      'one whose saved path is gone',
+      codexSnapshot({
+        ...MISSING,
+        cli_path: '/gone/codex',
+        reason: 'The path saved for Codex no longer points at a program.',
+      }),
+      { tone: 'attention', text: 'The path saved for Codex no longer points at a program.' },
+      'Set up',
+      false,
+    ],
+    [
+      'one whose sign-in is being checked',
+      codexSnapshot({ signed_in: false, checking: true, tests_after_sign_in: true }),
+      { tone: null, text: 'Checking its sign-in' },
+      'Set up',
+      true,
     ],
     [
       'one whose install failed',
@@ -175,10 +218,20 @@ describe('engineStatus', () => {
     ],
     [
       'a chat engine whose safety test costs an API key',
-      claudeSnapshot({ set_up_step: 'test', sign_in_method: 'api_key' }),
+      claudeSnapshot({ set_up_step: 'test', test_paid_with: 'api_key' }),
       {
         tone: 'attention',
         text: 'Signed in, not set up yet. Set up sends one short test request, billed to its API key.',
+      },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine with several sign-ins, where the one that pays is not known',
+      opencodeSnapshot({ set_up_step: 'test', test_paid_with: 'either' }),
+      {
+        tone: 'attention',
+        text: 'Signed in, not set up yet. Set up sends one short test request on the account or API key its model uses.',
       },
       'Set up',
       true,
@@ -199,22 +252,6 @@ describe('engineStatus', () => {
       {
         tone: 'attention',
         text: "OpenAlgo stopped while Claude Code's safety check ran, so it did not finish. Set up tries again, with one short test request on its account.",
-      },
-      'Set up',
-      true,
-    ],
-    [
-      'a chat engine whose unfinished safety test already says to try again',
-      claudeSnapshot({
-        set_up_step: 'test',
-        last_test: {
-          ...UNFINISHED,
-          message: 'The safety test of Claude Code took too long and was stopped. Try again.',
-        },
-      }),
-      {
-        tone: 'attention',
-        text: 'The safety test of Claude Code took too long and was stopped. Set up tries again, with one short test request on its account.',
       },
       'Set up',
       true,
@@ -374,6 +411,23 @@ describe('engineStatus', () => {
 
   it.each(vectors)('%s', (_name, engine, status, action, featured) => {
     expect(engineStatus(engine)).toEqual({ status, action, featured })
+  })
+
+  it.each([
+    [
+      claudeSnapshot({ set_up_step: 'test', last_test: UNFINISHED }),
+      'Has not passed the safety test yet. Set up sends one short test request on its account.',
+    ],
+    [
+      claudeSnapshot({ set_up_step: 'test', last_test: REFUSED }),
+      'The safety test could not start. Set up sends one short test request on its account.',
+    ],
+    [
+      codexSnapshot({ ...MISSING, cli_path: '/gone/codex', reason: 'It is gone.' }),
+      'Does not start',
+    ],
+  ])('leaves the reason to the open card, and still says what Set up does', (engine, text) => {
+    expect(engineStatus(engine, true).status).toEqual({ tone: 'attention', text })
   })
 })
 

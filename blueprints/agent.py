@@ -2553,7 +2553,7 @@ def _engine_snapshot(
             or engine_chat.test_unready(spec)
             or engine_retest.no_api_key()
         ),
-        "tests_after_sign_in": engine_retest.follows_sign_in(spec),
+        "tests_after_sign_in": engine_set_up.test_follows(spec),
         "test_paid_with": engine_set_up.paid_with(spec, _sign_in_method(row)),
         "set_up_step": engine_set_up.next_step(spec),
         "signing_in": engine_set_up.signing_in(spec),

@@ -4,13 +4,21 @@
  * default.
  */
 
+import { useQueryClient } from '@tanstack/react-query'
+import { engineQueryKeys } from '@/api/agentEngines'
 import { SettingSwitchRow } from './SettingSwitchRow'
 
 const TITLE = 'Test engines automatically'
 
 export function EngineRetestRow() {
+  const queryClient = useQueryClient()
   return (
-    <SettingSwitchRow setting="engine_retest" title={TITLE} noun="automatic test setting">
+    <SettingSwitchRow
+      setting="engine_retest"
+      title={TITLE}
+      noun="automatic test setting"
+      onSaved={() => void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })}
+    >
       An engine answers no chat until its program passes the safety test, and again after that
       program updates. With this on, OpenAlgo runs the test by itself once after you set an engine
       up, and once after each update, with one short request on the engine's own sign-in, and leaves
