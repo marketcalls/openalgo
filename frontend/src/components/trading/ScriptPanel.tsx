@@ -1,3 +1,4 @@
+import { exportStudy, formulaHeader, formulaStarter, isFormula } from '@/lib/trading/studyFormula'
 /**
  * The OpenScript panel: write a study, save it, put it on the chart.
  *
@@ -70,6 +71,7 @@ import {
   idForScript,
   kindOf,
   listScripts,
+  MAX_SOURCE_BYTES,
   nameProblem,
   readScript,
   type ScriptKind,
@@ -207,6 +209,9 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
   const [saved, setSaved] = useState('')
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<CompileResult | null>(null)
+  const [formula, setFormula] = useState(false)
+  const [imported, setImported] = useState<string | null>(null)
+  const [importError, setImportError] = useState('')
   const [naming, setNaming] = useState(false)
   const [newName, setNewName] = useState('')
   /**
@@ -296,7 +301,12 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
   const pendingSelection = useRef<{ start: number; end: number } | null>(null)
 
   const dirty = open !== null && source !== saved
-  const nameFault = naming ? nameProblem(newName) : null
+  const nameFault = naming
+    ? (nameProblem(newName) ??
+      (scripts?.some((s) => s.file.toLowerCase() === fileNameFor(newName).toLowerCase())
+        ? 'Choose a new name. This file already exists.'
+        : null))
+    : null
   const nameError = nameTouched ? nameFault : null
   const runnable = open !== null && !dirty && result?.ok === true
   const errorCount = result?.diagnostics.filter((one) => one.severity === 'error').length ?? 0
@@ -570,13 +580,16 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
   }, [open, busy, refresh])
 
   const create = useCallback(async () => {
-    if (nameProblem(newName) !== null) return
+    if (!naming || nameFault || busy) return
     const file = fileNameFor(newName)
     setNaming(false)
     setNewName('')
     setBusy(true)
     try {
-      const starter = starterFor(newName, newKind)
+      const starter =
+        imported ?? (formula ? formulaStarter(stemOf(file)) : starterFor(newName, newKind))
+      if ((await listScripts()).some((s) => s.file.toLowerCase() === file.toLowerCase()))
+        throw new Error('A script with this name already exists.')
       await saveScript(file, starter)
       // A draft left under this name by a script deleted from another tab is
       // not about this one, and must not be restored over its starter later.
@@ -598,7 +611,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
     } finally {
       setBusy(false)
     }
-  }, [newName, newKind, refresh])
+  }, [newName, newKind, refresh, imported, formula, busy, naming, nameFault])
 
   /**
    * Throws the unsaved edit away and puts the saved text back.
@@ -623,6 +636,9 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
   }, [])
 
   const startNaming = useCallback(() => {
+    setFormula(false)
+    setImported(null)
+    setImportError('')
     setNewName('')
     setNameTouched(false)
     setNaming(true)
@@ -923,6 +939,13 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
                 <ChromeIcon id="undo" size={14} className="size-3.5" />
                 Discard unsaved changes
               </DropdownMenuItem>
+              <DropdownMenuItem
+                className="text-xs"
+                disabled={!open}
+                onSelect={() => open && exportStudy(open, source)}
+              >
+                Export source
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant="destructive"
@@ -938,6 +961,12 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
         </div>
       </div>
 
+      {open && isFormula(source) && !naming && (
+        <p className="px-3 py-2 text-xs text-text-3">
+          JavaScript formulas · Edit the study title to rename. Use one const or plot per line.
+          Compiled as OpenScript without browser access.
+        </p>
+      )}
       {naming && (
         <div className={cn('shrink-0 space-y-1.5 border-b px-3 py-2', RULE)}>
           <label className={cn(MICRO, 'block')} htmlFor="new-script-name">
@@ -972,27 +1001,92 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               discovered from line two. They are different things: a study
               computes and draws, a strategy does that and also places orders,
               and the starter each one opens with is different because of it. */}
-          <fieldset className="space-y-1">
-            <legend className={cn(MICRO, 'mb-1')}>Kind</legend>
-            <div className="flex gap-1.5">
-              {(['study', 'strategy'] as const).map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  aria-pressed={newKind === kind}
-                  onClick={() => setNewKind(kind)}
-                  className={cn(
-                    CHIP,
-                    'capitalize',
-                    newKind === kind && 'border-brand bg-brand-soft text-brand hover:bg-brand-soft'
-                  )}
-                >
-                  {kind}
-                </button>
-              ))}
-            </div>
-            <p className={HELP}>{KIND_HINT[newKind]}</p>
-          </fieldset>
+          {imported === null && (
+            <fieldset className="space-y-1">
+              <legend className={cn(MICRO, 'mb-1')}>Kind</legend>
+              <div className="flex gap-1.5">
+                {(['study', 'strategy'] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={newKind === kind}
+                    onClick={() => {
+                      setNewKind(kind)
+                      setFormula(false)
+                    }}
+                    className={cn(
+                      CHIP,
+                      'capitalize',
+                      newKind === kind &&
+                        'border-brand bg-brand-soft text-brand hover:bg-brand-soft'
+                    )}
+                  >
+                    {kind}
+                  </button>
+                ))}
+              </div>
+              <p className={HELP}>{KIND_HINT[newKind]}</p>
+              {newKind === 'study' && (
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={formula}
+                    onChange={(e) => setFormula(e.target.checked)}
+                  />
+                  JavaScript formula subset
+                </label>
+              )}
+            </fieldset>
+          )}
+          {imported === null ? (
+            <label className="block text-xs">
+              Import study (.oscript or .js)
+              <input
+                type="file"
+                accept=".oscript,.js"
+                className="block w-full py-1"
+                disabled={busy}
+                onChange={async (e) => {
+                  const input = e.currentTarget
+                  const file = input.files?.[0]
+                  if (!file) return
+                  input.value = ''
+                  setBusy(true)
+                  setImportError('')
+                  try {
+                    if (file.size > MAX_SOURCE_BYTES)
+                      throw new Error('Choose a study under 256 KiB.')
+                    const text = await file.text()
+                    const study =
+                      /\.js$/i.test(file.name) && !isFormula(text)
+                        ? formulaHeader + '\n' + text
+                        : text
+                    const check = await compileSource('import.oscript', study)
+                    if (!check.ok || check.kind !== 'study')
+                      throw new Error(
+                        check.problem ||
+                          check.diagnostics[0]?.message ||
+                          'Only valid studies can be imported.'
+                      )
+                    setImported(study)
+                    setNewName(file.name.replace(/\.(js|oscript)$/i, ''))
+                    setNameTouched(true)
+                  } catch (error) {
+                    setImportError(String(error))
+                  } finally {
+                    setBusy(false)
+                  }
+                }}
+              />
+            </label>
+          ) : (
+            <p className={HELP}>Imported study ready. Create a new file to edit and preview it.</p>
+          )}
+          {importError && (
+            <p role="alert" className="text-xs text-loss">
+              {importError}
+            </p>
+          )}
 
           <div className="flex gap-1.5">
             <button
