@@ -214,16 +214,26 @@ describe('Set up on an engine OpenAlgo may install', () => {
   })
 
   it('goes on from Check again once the trader ran the vendor install', async () => {
-    serve(claudeSnapshot({ ...missing, kind: 'claude_code', title: 'Claude Code', own_copy: null }))
+    serve(
+      claudeSnapshot({
+        installed: false,
+        path: null,
+        candidates: [],
+        version: null,
+        signed_in: null,
+        sign_in_method: null,
+        tests_after_sign_in: true,
+      })
+    )
     renderPanel()
     await openMore()
     const claude = await card('Claude Code')
     await press(claude, 'Set up')
     expect(
-      within(claude).getByText(
-        'Starts by itself once it is signed in, with one short request on that account'
-      )
+      within(claude).getByText('Starts by itself after the steps above, with one short request')
     ).toBeVisible()
+    expect(api.setUpEngine).not.toHaveBeenCalled()
+    expect(within(claude).queryByRole('alert')).toBeNull()
 
     await press(claude, 'Check again')
     expect(api.refreshEngines).toHaveBeenLastCalledWith('claude_code')

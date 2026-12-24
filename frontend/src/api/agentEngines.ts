@@ -147,7 +147,6 @@ export interface EngineModelList {
   options: EngineModel[]
 }
 
-/** One engine as discovery last saw it. */
 /**
  * What one press of Set up does: download OpenAlgo's own copy, whose safety test follows by
  * itself, start the sign-in OpenAlgo may start, or run the safety test.
@@ -156,6 +155,7 @@ export type EngineSetUpStep = 'install' | 'sign_in' | 'test'
 
 const SET_UP_STEPS: ReadonlySet<unknown> = new Set<EngineSetUpStep>(['install', 'sign_in', 'test'])
 
+/** One engine as discovery last saw it. */
 export interface EngineSnapshot {
   kind: EngineKind
   /** Plain-text name, shown as is. */
