@@ -1603,7 +1603,7 @@ describe('cash and derivative quantities are not the same number', () => {
   })
 
   it('lifts the cap to the freeze limit when it sits above the flat 50', () => {
-    // RELIANCE: freeze 25,000 ÷ lot size 250 = 100 lots.
+    // A synthetic underlying whose freeze allows 100 lots: 25,000 ÷ 250.
     expect(batchLotLimit(25000, 250).max).toBe(100)
   })
 

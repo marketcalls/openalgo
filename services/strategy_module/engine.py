@@ -559,15 +559,21 @@ def _freeze_quantity_failures(resolved: list[dict[str, Any]]) -> list[dict[str, 
     for leg in resolved:
         if leg["segment"] == "cash":
             continue
-        # A successful resolution always carries these fields; trusting that
-        # type here is safer than coercing a malformed one into a freeze lookup.
-        underlying = leg["underlying"].upper()
-        exchange = leg["exchange"].upper()
+        # The resolved fields are typed optional because a refusal cannot
+        # carry them, so a resolution that does not name its underlying or
+        # quantity has no freeze answer to enforce: the table is keyed by
+        # underlying name, which is the same "cannot say" as an unknown freeze.
+        underlying_text = leg["underlying"]
+        quantity = leg["quantity"]
+        exchange_text = leg["exchange"]
+        if underlying_text is None or quantity is None or exchange_text is None:
+            continue
+        underlying = underlying_text.upper()
+        exchange = exchange_text.upper()
         key = (exchange, underlying)
         if key not in freeze_by_instrument:
             freeze_by_instrument[key] = get_freeze_qty(underlying, exchange)
         freeze_qty = freeze_by_instrument[key]
-        quantity = leg["quantity"]
         if not freeze_qty or quantity <= freeze_qty:
             continue
 
