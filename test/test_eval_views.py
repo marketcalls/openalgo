@@ -13,6 +13,7 @@ from evals.common.scripted import next_step
 from evals.trading import connectors
 from evals.trading.run import load_cases
 from evals.trading.score import Turn, score, view_figures
+from evals.trading.web_pages import SHAREHOLDING_PAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 FACTS = {"quote.SBIN.ltp": 812.35, "quote.SBIN.change_pct": -1.23}
@@ -57,7 +58,7 @@ class TestCases:
             if step.get("call") == "show_data"
         }
 
-        assert len(cases) == 48
+        assert len(cases) == 53
         assert SHAPES | {"auto"} <= asked
         assert any(case.get("connectors") for case in cases)
         assert {case["id"] for case in cases if case.get("no_view")} == {
@@ -71,6 +72,25 @@ class TestCases:
             assert case["web"] and case["view"] == "ui" and case["cites"] and case["no_table"]
             called = [step.get("call") for step in case["script"]]
             assert called[:3] == ["web_search", "read_ui_guide", "render_ui"], case["id"]
+
+    def test_the_dashboard_cases_draw_typed_and_web_figures_on_chat_and_chart(self):
+        cases = [case for case in load_cases(file="views.json") if case["group"] == "dashboard"]
+
+        assert {(case.get("surface", "chat"), bool(case.get("web"))) for case in cases} == {
+            ("chat", True),
+            ("chart", True),
+            ("chat", False),
+            ("chart", False),
+        }
+        for case in cases:
+            assert case["view"] == "ui" and case["root"] == "Dashboard" and case["no_table"]
+            assert case.get("cites") is (True if case.get("web") else None), case["id"]
+            assert case.get("typed") is (None if case.get("web") else True), case["id"]
+            calls = [step for step in case["script"] if step.get("call")]
+            assert [step["call"] for step in calls[-2:]] == ["read_ui_guide", "render_ui"]
+            guide, drawn = calls[-2:]
+            assert guide["args"] == {"topic": "dashboard"}
+            assert drawn["args"]["markup"].startswith("root = Dashboard(")
 
     def test_the_web_source_cases_open_screener_first_and_fall_back_to_the_exchange(self):
         cases = {c["id"]: c for c in load_cases(file="views.json") if c["group"] == "web-sources"}
@@ -205,6 +225,21 @@ class TestScoring:
 
         assert score(case, cited(["https://www.bseindia.com/shp"]), FACTS).passed
 
+    def test_a_view_on_another_root_misses_and_says_which(self):
+        case = {"view": "ui", "root": "Dashboard"}
+        turn = Turn(done="stop", views=[{"view": "ui", "pages": [], "root": "Col"}])
+
+        assert score(case, turn, FACTS).misses == ["drew a Col view, wanted Dashboard"]
+
+    def test_a_typed_view_that_cites_a_page_misses(self):
+        case = {"view": "ui", "root": "Dashboard", "typed": True}
+        page = "https://www.bseindia.com/shp"
+        turn = Turn(done="stop", views=[{"view": "ui", "pages": [page], "root": "Dashboard"}])
+        typed = Turn(done="stop", views=[{"view": "ui", "pages": [], "root": "Dashboard"}])
+
+        assert score(case, turn, FACTS).misses == ["the view cites a page for figures typed here"]
+        assert score(case, typed, FACTS).passed
+
     def test_a_web_view_that_cites_no_page_misses(self):
         case = {"view": "ui", "cites": True}
 
@@ -330,6 +365,20 @@ def test_the_scripted_run_draws_every_view_through_the_real_chat_route(tmp_path)
     for web in ("web-shareholding", "web-shareholding-chart"):
         (view,) = rows[web]["views"]
         assert view["view"] == "ui" and view["pages"], web
+    for dashboard in ("dashboard-web-shareholding", "dashboard-web-shareholding-chart"):
+        (view,) = rows[dashboard]["views"]
+        assert (view["view"], view["pages"], view["root"]) == (
+            "ui",
+            [SHAREHOLDING_PAGE],
+            "Dashboard",
+        ), dashboard
+    for typed in (
+        "dashboard-typed-trend",
+        "dashboard-typed-trend-chart",
+        "dashboard-typed-ranking",
+    ):
+        (view,) = rows[typed]["views"]
+        assert (view["view"], view["pages"], view["root"]) == ("ui", [], "Dashboard"), typed
     compare = rows["web-sources-compare"]
     assert compare["web"][0]["call"] == "web_fetch" and compare["web"][0]["ok"]
     assert [p.split("/company/")[1] for p in compare["views"][0]["pages"]] == [
