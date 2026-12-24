@@ -34,11 +34,15 @@ def _minute_candles(day, start, count):
     return rows
 
 
+@pytest.fixture(autouse=True)
+def no_pacing(module_sleep):
+    module_sleep(data_api, lambda seconds: None)
+
+
 def _history(monkeypatch, exchange, interval, candles):
     row = SimpleNamespace(exchange=exchange, symbol="SBIN", brsymbol="SBIN-EQ", token="3045")
     monkeypatch.setattr(BrokerData, "_lookup", lambda self, symbol, exch: row)
     monkeypatch.setattr(BrokerData, "_fetch_candles", lambda self, *args, **kwargs: candles)
-    monkeypatch.setattr(data_api.time, "sleep", lambda seconds: None)
     return BrokerData("token").get_history("SBIN", exchange, interval, "2026-11-30", "2026-11-30")
 
 

@@ -18,10 +18,12 @@ lock itself is the subject, and fail the job store's own write where the
 subject is what the scheduler does next.
 """
 
+import runpy
 import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
@@ -165,6 +167,22 @@ def _ticks_due(trigger) -> int:
     return int(elapsed // trigger.interval.total_seconds()) + 1 if elapsed >= 0 else 0
 
 
+def test_a_migration_script_a_test_imports_leaves_the_lock_wait_as_the_app_has_it(
+    tmp_path, monkeypatch
+):
+    """``conftest`` sees to it; a test that holds the lock would otherwise pass alone and
+    run into its time limit after a test of a migration."""
+    from database.engine_factory import create_db_engine
+
+    upgrade = Path(__file__).resolve().parents[1] / "upgrade"
+    monkeypatch.syspath_prepend(str(upgrade))
+    runpy.run_path(str(upgrade / "migrate_agent_commands.py"), run_name="imported_by_a_test")
+
+    with create_db_engine(f"sqlite:///{tmp_path / 'any.db'}").connect() as connection:
+        waits = connection.exec_driver_sql("PRAGMA busy_timeout").scalar()
+    assert waits == database.BUSY_TIMEOUT_MS
+
+
 @pytest.fixture
 def scheduler(tmp_path):
     """A running scheduler on its own database file, built as Flow builds its own."""
@@ -175,19 +193,6 @@ def scheduler(tmp_path):
     url = f"sqlite:///{path}"
     ensure_jobstore_table(TABLE, database_url=url)
     engine = create_db_engine(url)
-
-    @event.listens_for(engine, "connect")
-    def _wait_for_the_lock_as_the_application_does(dbapi_connection, _record):
-        # A test that imports a migration script loads upgrade/_pragmas.py, whose
-        # process-wide listener sets SQLite's own lock wait to 15 seconds on
-        # every connection made afterwards in this process. The application
-        # never loads it. Without this, a case here that holds the lock passes
-        # alone and fails after test_migrate_*.py, waiting inside SQLite for
-        # longer than the case allows. This puts the application's value back
-        # for this engine, so the wait happens in Python as it does in
-        # production.
-        dbapi_connection.execute(f"PRAGMA busy_timeout={database.BUSY_TIMEOUT_MS}")
-
     store = LockTolerantJobStore(engine=engine, tablename=TABLE)
     sched = ResilientBackgroundScheduler(
         jobstores={"default": store},

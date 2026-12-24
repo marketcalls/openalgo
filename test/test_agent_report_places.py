@@ -254,11 +254,11 @@ class TestTheDirectMessage:
 
 @pytest.mark.parametrize("then", ["unpair", "another account"])
 def test_a_discord_report_waiting_out_a_rate_limit_is_not_sent_once_the_pairing_ends(
-    apps: Any, channels: Any, monkeypatch: pytest.MonkeyPatch, then: str
+    apps: Any, channels: Any, monkeypatch: pytest.MonkeyPatch, module_sleep: Any, then: str
 ) -> None:
     pair(apps, "discord")
     options = saved(["discord"])
-    monkeypatch.setattr(discord_chat.time, "sleep", lambda _seconds: end_pairing("discord", then))
+    module_sleep(discord_chat, lambda _seconds: end_pairing("discord", then))
     apps.platform.rate_limited = 1
 
     said = run_reports(options, monkeypatch)

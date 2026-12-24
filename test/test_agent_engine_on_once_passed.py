@@ -57,7 +57,6 @@ def signed_in(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> Iterator[dict[s
 def starts(signed_in, monkeypatch: pytest.MonkeyPatch) -> Any:
     """Start OpenAlgo's agent tables as an update's first start does."""
     monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
-    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
     return agent_db.init_db
 
 
