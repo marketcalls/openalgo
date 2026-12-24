@@ -1,7 +1,12 @@
 # Mapping OpenAlgo API Request https://openalgo.in/docs
 # Mapping Fyers Margin API
 
-from broker.fyers.mapping.transform_data import map_action, map_order_type, map_product_type
+from broker.fyers.mapping.transform_data import (
+    map_action,
+    map_order_type,
+    map_product_type,
+    to_fyers_qty,
+)
 from database.token_db import get_br_symbol
 from utils.logging import get_logger
 
@@ -72,7 +77,7 @@ def transform_margin_positions(positions):
             # Transform the position
             transformed_position = {
                 "symbol": br_symbol_str,
-                "qty": int(position["quantity"]),
+                "qty": to_fyers_qty(position["quantity"], symbol, exchange),
                 "side": map_action(position["action"].upper()),
                 "type": map_order_type(position["pricetype"]),
                 "productType": map_product_type(position["product"]),
