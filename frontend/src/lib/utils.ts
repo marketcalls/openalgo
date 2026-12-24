@@ -25,11 +25,11 @@ export function sanitizeCSV(value: string | number | null | undefined): string {
 
 /**
  * Returns a currency formatter bound to the active broker.
- * - deltaexchange, coindcx → USD ($)
+ * - crypto brokers (deltaexchange, coindcx, xt) → USD ($)
  * - all other brokers  → INR (₹)
  */
 export function makeFormatCurrency(broker?: string | null): (value: number) => string {
-  const isUSD = broker === 'deltaexchange' || broker === 'coindcx'
+  const isUSD = broker === 'deltaexchange' || broker === 'coindcx' || broker === 'xt'
   return (value: number) =>
     isUSD
       ? new Intl.NumberFormat('en-US', {
