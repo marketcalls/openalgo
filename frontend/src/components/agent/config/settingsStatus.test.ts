@@ -204,6 +204,22 @@ describe('engineStatus', () => {
       true,
     ],
     [
+      'a chat engine whose unfinished safety test already says to try again',
+      claudeSnapshot({
+        set_up_step: 'test',
+        last_test: {
+          ...UNFINISHED,
+          message: 'The safety test of Claude Code took too long and was stopped. Try again.',
+        },
+      }),
+      {
+        tone: 'attention',
+        text: 'The safety test of Claude Code took too long and was stopped. Set up tries again, with one short test request on its account.',
+      },
+      'Set up',
+      true,
+    ],
+    [
       'a chat engine whose safety test did not finish, with automatic tests off',
       claudeSnapshot({ last_test: UNFINISHED }),
       { tone: 'attention', text: 'Has not passed the safety test yet' },

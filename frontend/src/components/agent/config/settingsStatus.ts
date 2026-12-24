@@ -45,6 +45,11 @@ function notInstalled(engine: EngineSnapshot, starts: string | null): RowStatus 
   return { tone: null, text: starts ? sentences('Not installed', starts) : 'Not installed' }
 }
 
+/** Why the last test ended without a result, then the one next step, said once. */
+function whyThenNext(message: string, engine: EngineSnapshot, open: boolean): string {
+  return sentences(message.replace(/\s*Try again\.\s*$/, ''), nextTry(engine, open))
+}
+
 function untested(engine: EngineSnapshot, open: boolean): RowStatus {
   const { last_test: last, title } = engine
   const attention = (text: string): RowStatus => ({ tone: 'attention', text })
@@ -52,7 +57,7 @@ function untested(engine: EngineSnapshot, open: boolean): RowStatus {
   if (engine.test_refusal) return attention(engine.test_refusal)
   if (last?.refused) {
     return attention(
-      sentences('The safety test could not start', last.message, nextTry(engine, open))
+      sentences('The safety test could not start', whyThenNext(last.message, engine, open))
     )
   }
   if (changedSinceTest(engine)) return attention('Changed since its safety test')
@@ -62,7 +67,7 @@ function untested(engine: EngineSnapshot, open: boolean): RowStatus {
   if (last) {
     return attention(
       engine.set_up_step === 'test' && !open
-        ? sentences(last.message, nextTry(engine, open))
+        ? whyThenNext(last.message, engine, open)
         : 'Has not passed the safety test yet'
     )
   }

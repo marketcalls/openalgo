@@ -339,6 +339,43 @@ describe('Set up after a step stopped', () => {
     expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code', 'test')
   })
 
+  it('says once why a safety test failed, in full in the alert', async () => {
+    const reason = 'Claude Code ran a shell command during the safety test.'
+    const message = `Claude Code did not pass the safety test, so it answers no chat until it does. ${reason}`
+    const failed = claudeSnapshot({
+      confinement: 'cannot_confine',
+      confinement_reason: reason,
+      last_test: { ...ended, result: 'fail', message },
+    })
+    serve(failed)
+    renderPanel()
+    const claude = await card('Claude Code')
+    await press(claude, 'Manage')
+
+    expect(await within(claude).findByRole('alert')).toHaveTextContent(message)
+    expect(within(claude).queryByText(reason)).toBeNull()
+
+    serve({ ...failed, testing: true })
+    testSocket.push('agent_engines', {})
+    expect(await within(claude).findByText(reason)).toBeVisible()
+    expect(within(claude).queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the reason of an engine that broke out in a chat, which its last test does not say', async () => {
+    const reason = 'Claude Code read a file in a chat.'
+    serve(
+      claudeSnapshot({
+        confinement: 'cannot_confine',
+        confinement_reason: reason,
+        last_test: { ...ended, result: 'pass', message: 'Claude Code passed the safety test.' },
+      })
+    )
+    renderPanel()
+    const claude = await card('Claude Code')
+    await press(claude, 'Manage')
+    expect(within(claude).getByText(reason)).toBeVisible()
+  })
+
   it('starts nothing on an engine that is off', async () => {
     serve(claudeSnapshot({ switched_off: true }))
     renderPanel()
