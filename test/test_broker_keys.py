@@ -3219,13 +3219,10 @@ def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monk
     def no_network(*args, **kwargs):
         raise RuntimeError("no network in this test")
 
-    import utils.httpx_client as httpx_client
+    import httpx
 
-    monkeypatch.setattr(
-        httpx_client,
-        "get_httpx_client",
-        lambda: SimpleNamespace(get=no_network, post=no_network, request=no_network),
-    )
+    # Brokers imported by earlier tests may already hold their own get_httpx_client reference.
+    monkeypatch.setattr(httpx.Client, "send", no_network)
     checked = {}
     for broker, guide in GUIDES.items():
         if guide["sign_in"] not in ("redirect", "form"):
