@@ -90,13 +90,17 @@ def take(spec: EngineSpec, step: Step, cli_paths: Mapping[str, str]) -> bool:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
     pressed_at = time.time()
+
+    def look_again() -> None:
+        discovery.request_refresh(cli_paths)
+
     with _presses:
         if next_step(spec) is not step:
             return False
         match step:
             case Step.INSTALL:
                 retest.ask_for_test(spec, pressed_at)
-                standalone.start_install(spec, lambda: discovery.request_refresh(cli_paths))
+                standalone.start_install(spec, look_again)
             case Step.SIGN_IN:
                 device_login.start(spec.kind, cli_paths=cli_paths)
             case Step.TEST:

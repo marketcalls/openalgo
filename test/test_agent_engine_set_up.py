@@ -160,8 +160,14 @@ def found(monkeypatch, tmp_path: Path, **state: Any) -> None:
     monkeypatch.setattr(discovery, "never_runs_here", lambda _spec, _platform=None: None)
 
 
-NOT_THERE = {"installed": False, "path": None, "argv": (), "version": None, "sign_in": None}
-SIGNED_OUT = {"sign_in": SignInStatus(signed_in=False)}
+NOT_THERE: dict[str, Any] = {
+    "installed": False,
+    "path": None,
+    "argv": (),
+    "version": None,
+    "sign_in": None,
+}
+SIGNED_OUT: dict[str, Any] = {"sign_in": SignInStatus(signed_in=False)}
 
 
 def ask(client, method: str, path: str, body=None) -> tuple[int, Any]:
@@ -223,10 +229,16 @@ def test_a_release_is_not_installed_by_set_up_unless_it_says_so(client, monkeypa
     assert engine_spec.Release("1.0", (), {}).set_up_installs is False
     found(monkeypatch, tmp_path, **NOT_THERE)
     spec = get_spec(OWN)
+    assert spec.release is not None
     heavy = replace(spec, release=replace(spec.release, set_up_installs=False))
     monkeypatch.setattr(opencode, "SPEC", heavy)
     begun: list[str] = []
-    monkeypatch.setattr(standalone, "start_install", lambda *_a: begun.append(OWN) or True)
+
+    def begin(began: engine_spec.EngineSpec, _done: object) -> bool:
+        begun.append(began.kind)
+        return True
+
+    monkeypatch.setattr(standalone, "start_install", begin)
 
     row = listed(client, OWN)
     assert row["own_copy"]["state"] == "absent" and row["set_up_step"] is None
@@ -311,7 +323,7 @@ def test_a_failed_or_ready_engine_has_no_step(client, monkeypatch, tmp_path, kin
 @pytest.mark.parametrize("kind", CHATS)
 def test_a_press_takes_only_the_step_its_row_showed(client, monkeypatch, tmp_path, kind, shown):
     """A page left open while the engine moved on starts nothing its row did not say."""
-    states = {"install": NOT_THERE, "sign_in": SIGNED_OUT, "test": {}}
+    states: dict[str, dict[str, Any]] = {"install": NOT_THERE, "sign_in": SIGNED_OUT, "test": {}}
     monkeypatch.setattr(device_login, "_launch", lambda *_a: None)
     for now, state in states.items():
         if now == shown:
@@ -565,7 +577,7 @@ def test_a_test_that_needs_another_model_leaves_the_choice_to_the_trader(
     client, monkeypatch, tmp_path, kind
 ):
     found(monkeypatch, tmp_path)
-    refused = engine_chat._DefaultRefused(None, "Its free usage limit is reached.")
+    refused = engine_chat._DefaultRefused("Its free usage limit is reached.", None)
     monkeypatch.setitem(engine_chat._default_refused, kind, refused)
 
     row = listed(client, kind)
