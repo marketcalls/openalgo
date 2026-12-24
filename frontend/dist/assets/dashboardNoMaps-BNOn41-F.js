@@ -1,1 +1,0 @@
-var e={type:`Topology`,objects:{},arcs:[]};export{e as default};

@@ -770,7 +770,6 @@ def switched_off_before_the_upgrade(client, monkeypatch, *, confinement_state: s
     if confinement_state == "untested":
         assert agent_engines_db.mark_untested(KIND)
     monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
-    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
     agent_db.init_db()
     row = listed(client)
     assert row["enabled"] is False and row["switched_off"] is True
@@ -783,7 +782,6 @@ def passed_and_never_on_before_the_upgrade(monkeypatch, home: Path) -> None:
     confine()
     assert agent_engines_db.set_enabled(KIND, False) is agent_engines_db.SwitchSaved.SAVED
     monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
-    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
     agent_db.init_db()
 
 

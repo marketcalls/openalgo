@@ -567,7 +567,7 @@ class TestTheMessenger:
         assert platform.calls == []
 
     def test_a_rate_limited_send_waits_as_told_and_goes_once_more(
-        self, platform: Platform, module_sleep
+        self, platform: Platform, module_sleep: Any
     ) -> None:
         waited: list[float] = []
         module_sleep(discord_chat, waited.append)
@@ -579,7 +579,7 @@ class TestTheMessenger:
         assert [call.body["content"] for call in platform.made("/messages")] == ["hello"] * 2
 
     def test_a_disconnect_while_waiting_out_a_rate_limit_sends_nothing_more(
-        self, platform: Platform, monkeypatch: pytest.MonkeyPatch, module_sleep
+        self, platform: Platform, monkeypatch: pytest.MonkeyPatch, module_sleep: Any
     ) -> None:
         connected = {"now": True}
 

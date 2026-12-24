@@ -4361,8 +4361,16 @@ hub under eventlet, to a shared executor otherwise. Nothing new is installed:
   still paired, and sends nothing when it is not or that cannot be read
   (`channels.still_paired`). A report to the direct message is checked the same
   way before each try, and a file on Slack before its bytes are uploaded. A
-  command's own reply, such as the one to `unpair`,
-  is sent without that check.
+  command's own reply, such as the one to `unpair`, is sent without that check.
+- **A card belongs to the account it was sent to**, in every chat app
+  (`Waiting.asked`). Another account the trader paired in its place approves and
+  denies nothing on it, which the Discord channel they picked would let it press:
+  the call stays held, and the press is told to answer it in the Inbox. A
+  WhatsApp pairing is the OpenAlgo user's, whichever phone they link, so there
+  the time the phone was linked is part of the account
+  (`channel_approvals.account_key`): a phone linked again, the same or another,
+  answers no card or question sent before. The phone's own number is not used,
+  since the WhatsApp library does not always give it.
 - Turns from either app book usage source `chat_app`, as Telegram's do.
 
 | method | path | purpose |
@@ -4855,6 +4863,26 @@ OpenAlgo tool through the bridge too; a new engine plugs in with one entry in
   chosen. The app's start adds the three columns empty
   (`agent_start_db.add_approval_levels`), and so does
   `upgrade/migrate_agent_approval_levels.py`, whichever runs first.
+- **A start on a locked store.** Every step of the start
+  (`agent_start_db.STEPS`), the tables, the columns, the usage ledger's source
+  and the saved keys to hide among them, is tried again in the background after
+  `RETRY_SECONDS` until it is done, then at the next start. The log says so once
+  at the start and once at the end. A turn that comes before the saved keys to
+  hide were read reads them itself, and does not start when it cannot
+  (`agent_db.saved_keys_hidden`, 503). Keys a silent key store left closed stop
+  no turn: each turn tries them again until the store answers.
+- **Back from an older release.** Every write here gives both columns one
+  level, or leaves `approval_level` null. A release from before approval levels
+  writes `command_level` alone, so where the two differ the trader last chose
+  there: that level holds for commands, and everything else asks until they
+  choose here again (`approval_levels.resolve`). A chat that release set to
+  follow its bot does so for commands, and asks for the rest. A chat with only a
+  `command_level` asks for the rest too, whatever its bot's level: that release
+  stores just this when one chat of a bot at Full access is lowered.
+- **Saves at the same moment.** A change of a bot's command settings writes only
+  the fields it names (`agent_commands_db.save_commands`), so it never brings
+  back a level lowered meanwhile. In a container the write itself refuses to
+  bring a bot to Full access unconfirmed.
 - **Unattended runs.** A routine's run follows its bot's level. Where its
   level asks, the card goes to the Inbox and expires as before; it never
   hangs.
@@ -5243,8 +5271,9 @@ A run's result is a report into a chat the trader reads, never an Inbox item
   (`channel_approvals.hold_question`), unless the trader switched that chat
   app's link off: then the report goes without that offer, the question is
   pinged as one the channel missed, and no message there answers it. The
-  question is held for the account the report went to: unpairing or Disconnect
-  forgets it, and a message from another account paired since never answers it.
+  question is held for the account the report went to and the chat it was asked
+  in: unpairing or Disconnect forgets it, and a message from another account
+  paired since, or from the Discord channel the trader picked, never answers it.
 
 ### Routines started from outside
 
