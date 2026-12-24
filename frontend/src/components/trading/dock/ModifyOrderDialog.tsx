@@ -5,7 +5,8 @@
  * takes the whole order and those are the parts that make it the same one.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { apiClient } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -17,6 +18,8 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { validQuantity } from '@/lib/trading/quantityStep'
+import { useAuthStore } from '@/stores/authStore'
 import type { DockOrder } from './blotter'
 import { SideTag } from './cells'
 
@@ -62,10 +65,36 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
     }
   }
 
+  const { apiKey } = useAuthStore()
+  const [instrument, setInstrument] = useState<{ order: DockOrder; step: number } | null>(null)
+  useEffect(() => {
+    if (!order || !apiKey || order.exchange !== 'CRYPTO') return
+    const controller = new AbortController()
+    void apiClient
+      .post(
+        '/symbol',
+        { apikey: apiKey, symbol: order.symbol, exchange: order.exchange },
+        { signal: controller.signal }
+      )
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setInstrument({ order, step: Number(data.data?.lotsize) })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setInstrument({ order, step: 0 })
+      })
+    return () => controller.abort()
+  }, [order, apiKey])
+  const loaded = instrument?.order === order
+  const step =
+    order?.exchange === 'CRYPTO'
+      ? loaded && instrument && Number.isFinite(instrument.step) && instrument.step > 0
+        ? instrument.step
+        : 0
+      : 1
   const withPrice = order ? sendsPrice(order.pricetype) : false
   const withTrigger = order ? sendsTrigger(order.pricetype) : false
   const valid =
-    values.quantity > 0 &&
+    validQuantity(values.quantity, step) &&
     (!withPrice || values.price > 0) &&
     (!withTrigger || values.trigger_price > 0)
 
@@ -110,13 +139,23 @@ export function ModifyOrderDialog({ order, onOpenChange, onSubmit }: Props) {
             <Input
               id="dock-modify-qty"
               type="number"
-              min={1}
-              step={1}
+              min={step || undefined}
+              step={step || 'any'}
+              aria-invalid={!validQuantity(values.quantity, step)}
               value={values.quantity}
               onChange={(e) => setValues((v) => ({ ...v, quantity: Number(e.target.value) }))}
               className="h-8 text-right font-mono tabular-nums"
             />
           </div>
+          {order?.exchange === 'CRYPTO' && (
+            <p className="text-xs">
+              {step > 0
+                ? 'Quantity step: ' + step
+                : loaded || !apiKey
+                  ? 'Quantity step unavailable. Reopen the order to retry.'
+                  : 'Loading quantity step…'}
+            </p>
+          )}
           {withPrice && (
             <div className="grid grid-cols-[96px_1fr] items-center gap-2">
               <Label htmlFor="dock-modify-price">Price</Label>

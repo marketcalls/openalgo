@@ -8,7 +8,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { tradingApi } from '@/api/trading'
-import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, waitFor } from '@/test/test-utils'
 import { showToast } from '@/utils/toast'
 import { lotsFor, PlaceOrderDialog } from './PlaceOrderDialog'
 
@@ -173,4 +173,24 @@ describe('PlaceOrderDialog', () => {
       host.remove()
     }
   })
+})
+it('only submits exact multiples of a fractional crypto step', async () => {
+  const place = vi.fn(async () => ({ orderId: 'demo' }))
+  render(
+    <PlaceOrderDialog
+      {...nifty}
+      exchange="CRYPTO"
+      symbol="BTCUSDFUT"
+      quantity={0.001}
+      lotSize={0.001}
+      place={place}
+    />
+  )
+  const field = screen.getByRole('spinbutton')
+  const button = screen.getByRole('button', { name: 'Place BUY Order' })
+  fireEvent.change(field, { target: { value: '0.0015' } })
+  expect(button).toBeDisabled()
+  fireEvent.change(field, { target: { value: '0.005' } })
+  await userEvent.click(button)
+  expect(place).toHaveBeenCalledWith(expect.objectContaining({ quantity: 0.005 }))
 })
