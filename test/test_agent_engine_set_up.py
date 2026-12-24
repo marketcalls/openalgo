@@ -510,6 +510,56 @@ def test_the_row_says_that_openalgo_looks_again_before_and_after_the_download(
     tested(OWN)
 
 
+@pytest.mark.parametrize(
+    ("look", "reason"),
+    [
+        ("late", "The check of the installed programs took too long, so nothing was downloaded."),
+        ("broken", "OpenAlgo could not install OpenCode."),
+    ],
+)
+def test_an_install_whose_look_did_not_end_says_why_and_the_card_downloads_directly(
+    client, engines, downloads, monkeypatch, look, reason
+):
+    held = HeldCheck(monkeypatch)
+    monkeypatch.setattr(confinement, "REFRESH_WAIT_S", 0.2)
+    with monkeypatch.context() as patched:
+        if look == "broken":
+            patched.setattr(set_up, "_look_again", lambda: 1 / 0)
+        press(client, OWN, "install")
+        assert wait_until(lambda: listed(client, OWN)["set_up_step"] == "install", 60)
+    row = listed(client, OWN)
+    assert (row["own_copy"]["state"], row["own_copy"]["reason"]) == ("failed", reason)
+    assert downloads.started == 0 and row["checking"] is False
+
+    assert ask(client, "post", f"{ENGINES}/{OWN}/install")[0] == 202
+    assert wait_until(lambda: downloads.started == 1, 10)
+    assert not held.go_on.is_set()
+
+    held.go_on.set()
+    assert wait_until(lambda: listed(client, OWN)["installed"], 60)
+    nothing_started(OWN)
+
+
+def test_the_test_an_install_announced_follows_a_check_that_ends_late(
+    client, engines, downloads, monkeypatch
+):
+    downloads.go_on.clear()
+    press(client, OWN, "install")
+    assert wait_until(lambda: downloads.started == 1, 60)
+    held = HeldCheck(monkeypatch)
+    monkeypatch.setattr(confinement, "REFRESH_WAIT_S", 0.2)
+    downloads.go_on.set()
+    assert wait_until(lambda: agent_engine_tests_db.kept_request(OWN) is not None, 60)
+    row = listed(client, OWN)
+    assert (row["installed"], row["checking"], row["set_up_step"]) == (False, True, None)
+    assert retest.check() is None
+
+    held.go_on.set()
+    settled()
+    tested(OWN)
+    assert listed(client, OWN)["enabled"] is True
+
+
 @pytest.mark.parametrize("ended", ["failed", "restart"])
 def test_after_an_install_that_did_not_end_well_a_page_load_starts_no_test(
     client, engines, downloads, ended
@@ -646,6 +696,66 @@ def test_after_a_sign_in_no_second_one_starts_before_a_check_has_seen_it(
     tested("codex")
 
 
+def test_no_step_is_taken_while_the_row_says_that_the_engine_is_being_checked(
+    client, engines, monkeypatch
+):
+    set_knobs(engines.home, "codex", status="in")
+    refresh()
+    assert listed(client, "codex")["set_up_step"] == "test"
+    assert ask(client, "post", f"{ENGINES}/codex/sign-in", {"force": True})[0] == 200
+    assert wait_until(lambda: device_login.status("codex").state == "pending", 30)
+    held = HeldCheck(monkeypatch)
+    assert ask(client, "delete", f"{ENGINES}/codex/sign-in")[0] == 200
+    assert wait_until(lambda: not device_login.status("codex").live, 60)
+
+    row = listed(client, "codex")
+    assert (row["signed_in"], row["checking"], row["set_up_step"]) == (True, True, None)
+    press(client, "codex", "test")
+    assert agent_engine_tests_db.kept_request("codex") is None
+
+    held.go_on.set()
+    settled()
+    assert listed(client, "codex")["set_up_step"] == "test"
+
+
+@pytest.mark.parametrize("stopped_by", ["no thread", "no login folder"])
+def test_a_sign_in_that_failed_before_the_program_ran_is_offered_again_at_once(
+    client, engines, monkeypatch, stopped_by
+):
+    before = len(calls(engines.home, "codex"))
+    real = set_up.real_threading.Thread
+    folder = device_login.procs.SCRATCH_REFUSED
+
+    class NoThread(real):  # type: ignore[misc, valid-type]
+        def start(self) -> None:
+            if self.name.startswith("engine-login"):
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    def no_folder(_kind: str) -> None:
+        raise device_login.procs.ScratchRootError("no login folder")
+
+    body = {"step": "sign_in", "test": True}
+    with monkeypatch.context() as patched:
+        if stopped_by == "no thread":
+            patched.setattr(set_up.real_threading, "Thread", NoThread)
+            status, answer = ask(client, "post", f"{ENGINES}/codex/set-up", body)
+            sentence = "OpenAlgo could not start Codex's sign-in. Try again."
+            assert (status, answer["message"]) == (409, sentence)
+        else:
+            patched.setattr(device_login.procs, "login_dirs", no_folder)
+            ask(client, "post", f"{ENGINES}/codex/set-up", body)
+            assert wait_until(lambda: device_login.status("codex").state == "failed", 30)
+            assert device_login.status("codex").message == folder
+
+    row = listed(client, "codex")
+    assert (row["set_up_step"], row["checking"], row["signing_in"]) == ("sign_in", False, False)
+    assert len(calls(engines.home, "codex")) == before
+
+    press(client, "codex", "sign_in")
+    assert wait_until(lambda: device_login.status("codex").state == "pending", 30)
+
+
 def test_one_press_starts_the_sign_in_and_the_test_follows_it(client, engines):
     assert listed(client, "codex")["set_up_step"] == "sign_in"
 
@@ -730,22 +840,73 @@ def test_check_again_after_the_vendor_s_install_runs_the_test_of_one_found_signe
     assert listed(client, kind)["enabled"] is True
 
 
-@pytest.mark.parametrize("still", ["missing", "signed out"])
+@pytest.mark.parametrize(
+    "still",
+    [NOT_THERE, SIGNED_OUT, {"outdated": True}, {"sign_in": SignInStatus(signed_in=None)}],
+    ids=["missing", "signed out", "outdated", "sign-in not known"],
+)
 def test_check_again_that_finds_no_engine_to_test_leaves_nothing_for_a_later_page_load(
     client, monkeypatch, tmp_path, still
 ):
-    state = NOT_THERE if still == "missing" else SIGNED_OUT
-    found(monkeypatch, tmp_path, **state)
+    found(monkeypatch, tmp_path, **SIGNED_OUT)
     monkeypatch.setattr(discovery, "request_refresh", lambda *_a, **_k: True)
     assert ask(client, "post", f"{ENGINES}/refresh", {"signed_in": "codex"})[0] == 202
     assert agent_engine_tests_db.kept_request("codex") is not None
 
-    found(monkeypatch, tmp_path, **state)
+    found(monkeypatch, tmp_path, **still)
     assert retest.check() is None
     found(monkeypatch, tmp_path)
 
     assert listed(client, "codex")["test_waiting"] is False
     nothing_started("codex")
+
+
+def test_a_press_made_while_an_older_request_is_withdrawn_stands(client, monkeypatch, tmp_path):
+    found(monkeypatch, tmp_path, **SIGNED_OUT)
+    assert retest.ask_for_test(get_spec("codex"))
+    older = agent_engine_tests_db.kept_request("codex")
+    found(monkeypatch, tmp_path, **SIGNED_OUT)
+    real = discovery.checked_since
+
+    def pressed_right_after_the_look(at: float) -> bool:
+        if older is not None and at == older.at:
+            assert retest.ask_for_test(get_spec("codex"))
+        return real(at)
+
+    monkeypatch.setattr(discovery, "checked_since", pressed_right_after_the_look)
+    assert retest.check() is None
+
+    kept = agent_engine_tests_db.kept_request("codex")
+    assert older is not None and kept is not None and kept.id != older.id
+
+
+@pytest.mark.parametrize("kind", CHATS)
+@pytest.mark.parametrize(
+    ("last", "follows"), [("pass", False), ("inconclusive", True), (None, True)]
+)
+def test_an_install_promises_a_test_only_where_set_up_asks_for_one(
+    client, monkeypatch, tmp_path, kind, last, follows
+):
+    """One that passed and was turned off since, as by another program path, waits for the
+    trader's own Test. Check again after a vendor's install asks for it on every engine."""
+    found(monkeypatch, tmp_path, **NOT_THERE)
+    if last is not None:
+        ended = agent_engine_tests_db.LastTest(last, "It ended.", time.time(), automatic=False)
+        agent_engine_tests_db.record_last(kind, ended)
+
+    row = listed(client, kind)
+    assert row["set_up_step"] == ("install" if kind == OWN else None)
+    assert row["tests_after_sign_in"] is (follows or kind != OWN)
+
+
+def test_a_passed_engine_installed_again_is_not_tested_unasked(client, engines, downloads):
+    ended = agent_engine_tests_db.LastTest("pass", "It passed.", time.time(), automatic=False)
+    agent_engine_tests_db.record_last(OWN, ended)
+
+    press(client, OWN, "install")
+    assert wait_until(lambda: listed(client, OWN)["installed"], 60)
+    assert wait_until(lambda: not listed(client, OWN)["checking"], 60)
+    nothing_started(OWN)
 
 
 @pytest.mark.parametrize("kind", CHATS)

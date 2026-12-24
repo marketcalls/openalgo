@@ -202,8 +202,8 @@ def tests_after_sign_in(spec: EngineSpec, confinement_state: str) -> bool:
 
 
 def follows_sign_in(spec: EngineSpec) -> bool:
-    """Whether the trader installing or signing in ``spec`` from OpenAlgo now is followed by
-    a Test: its first one, or the one its changed program waits for.
+    """Whether the trader signing in ``spec`` from OpenAlgo now is followed by a Test: its
+    first one, or the one its changed program waits for.
 
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
@@ -215,6 +215,28 @@ def follows_sign_in(spec: EngineSpec) -> bool:
                 return False
     switch = agent_engines_db.engine_switch(spec.kind)
     return tests_after_sign_in(spec, switch.confinement) or _retest_waits(spec, switch)
+
+
+def follows_install(spec: EngineSpec) -> bool:
+    """Whether Set up installing ``spec`` now is followed by a Test: a first one it asks for,
+    or the one its changed program waits for.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    switch = agent_engines_db.engine_switch(spec.kind)
+    first = tests_after_sign_in(spec, switch.confinement) and _set_up_asks(spec.kind)
+    return first or _retest_waits(spec, switch)
+
+
+def _set_up_asks(kind: str) -> bool:
+    """Whether Set up is what asks for the next Test of ``kind``: it was never sent one, or the
+    last did not finish. One that passed was turned off since, as by another program path, and
+    one that ended asking for another model waits for the trader's choice."""
+    last = last_test(kind)
+    if last is not None and last["result"] != confinement.INCONCLUSIVE:
+        return False
+    return engine_chat.safety_test_note(kind, engine_chat.safety_test_model(kind)) is None
 
 
 def _retest_waits(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> bool:
@@ -262,18 +284,15 @@ def ask_for_test(spec: EngineSpec, at: float | None = None) -> bool:
 
 def tests_on_set_up(spec: EngineSpec, confinement_state: str) -> bool:
     """Whether the trader pressing Set up on ``spec``, installed and signed in, starts its
-    Test: found able to run one, with none running or asked for, and never sent one or the
-    last did not finish. One that passed was turned off since, as by another program path,
-    and one that ended asking for another model waits for the trader's choice."""
+    Test: found able to run one, with none running or asked for, and the next one is Set up's
+    to ask for."""
     return (
         tests_after_sign_in(spec, confinement_state)
         and _testable(spec) is not None
         and not confinement.testing(spec.kind)
         and not running(spec.kind)
         and _open_request(spec.kind) is None
-        and ((last := last_test(spec.kind)) is None or last["result"] == confinement.INCONCLUSIVE)
-        and engine_chat.safety_test_note(spec.kind, engine_chat.safety_test_model(spec.kind))
-        is None
+        and _set_up_asks(spec.kind)
     )
 
 
@@ -359,8 +378,9 @@ def _note_sign_ins(*, ask: bool) -> None:
 
 
 def _drop_unmet() -> None:
-    """Withdraw each request whose engine the check that followed it found missing or signed
-    out, so that nothing the trader does later starts a Test no press asked for."""
+    """Withdraw each request whose engine the check that followed it did not find ready for a
+    Test: missing, outdated, or not known to be signed in. So nothing the trader does later
+    starts a Test no press asked for."""
     for kind in ENGINE_KINDS:
         request = _open_request(kind)
         if request is None or not discovery.checked_since(request.at):
@@ -368,9 +388,9 @@ def _drop_unmet() -> None:
         state = discovery.current_state(kind)
         if state is None or device_login.status(kind).live:
             continue
-        signed_out = state.sign_in is not None and state.sign_in.signed_in is False
-        if state.installed is False or signed_out:
-            agent_engine_tests_db.withdraw_request(kind)
+        signed_in = state.sign_in is not None and state.sign_in.signed_in is True
+        if not state.installed or state.outdated or not signed_in:
+            agent_engine_tests_db.withdraw_request(kind, request)
 
 
 def _work(due: _Due, now: datetime, started: list[str]) -> run_queue.Work:

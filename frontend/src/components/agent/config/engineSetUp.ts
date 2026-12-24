@@ -124,9 +124,11 @@ function testLine(engine: EngineSnapshot): SetUpLine {
   if (engine.test_waiting) return line('now', 'Starts by itself in a moment')
   if (engine.confinement === 'confined') return line('done', 'Passed')
   if (!engine.installed) {
+    // Set up asks for the test after its download; the card's own Install, offered then, does not.
+    const follows = engine.tests_after_sign_in && engine.set_up_step !== 'install'
     return line(
       'next',
-      engine.tests_after_sign_in
+      follows
         ? 'Starts by itself after the steps above, with one short request'
         : 'Press Test after the steps above'
     )

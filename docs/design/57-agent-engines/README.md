@@ -1974,8 +1974,14 @@ engines is new work, proven per engine by its batch spike.
          the program again and downloads nothing when it is there by now. Once
          the download is over it checks again, and only when that check finds
          the program signed in does it keep the request for the Test. An
-         install that failed, that a restart cut off, or whose check did not
-         end leaves no request, so no page load starts a Test later.
+         install that failed or that a restart cut off leaves no request, so
+         no page load starts a Test later. A look before the download that
+         does not end in `confinement.REFRESH_WAIT_S` downloads nothing, and
+         `own_copy` is `failed` with that reason. When it is the check after
+         the download that ends late, the announced request is kept, and the
+         clock starts it or withdraws it by what that check finds. The card's
+         own Install (`POST /engines/<kind>/install`) downloads at once,
+         without the look, and no Test follows it.
        - `sign_in`: signed out, with a sign-in OpenAlgo may start and none
          running, on a check that began after the last sign-in ended
          (`discovery.checked_since`): the listing still reads signed out until
@@ -1984,19 +1990,25 @@ engines is new work, proven per engine by its batch spike.
          the last did not finish. Not where that one asks for another model
          (`test_note`), which only the trader chooses.
        - null, and the press only opens the row: ready, failed, needing an
-         update, a vendor's install, a terminal sign-in, or an engine the
-         trader switched off, which only Test turns on again.
+         update, a vendor's install, a terminal sign-in, an engine the
+         trader switched off, which only Test turns on again, or one whose
+         check still runs (`checking`).
 
        The press sends the step its row put into words and whether it said that
        a Test follows (`{step, test}`). The server takes the step only while it
        is still the next one, and lets no Test follow that was not announced, so
        a page left open starts no download, sign-in or Test it did not announce.
+       This holds for Set up only: the card's Sign in and Check again send
+       nothing about the Test, and the server alone decides whether one follows.
+       At the install step `tests_after_sign_in` is true only where Set up asks
+       for the Test: never sent one, or the last did not finish.
        `checking` is true while one of these checks runs, and the row says what
        it looks for. `test_paid_with` names what the Test spends: an account, an
        API key, free models, or `either` where OpenAlgo cannot tell which
        sign-in the model uses. The engine's name opens and closes the card and
-       takes no step. No sign-in
-       follows an install by itself. Two presses at once start one step, and
+       takes no step. The button of an open card reads Close and only closes it:
+       there the card's own buttons (Install, Sign in, Test) take the step. No
+       sign-in follows an install by itself. Two presses at once start one step, and
        both pages show it. The step is worked out from what discovery found and
        what is saved, and is kept nowhere: after a closed page, a failed step or
        a restart, the same button is at the step still to do.
@@ -2013,8 +2025,9 @@ engines is new work, proven per engine by its batch spike.
        `refused` true, the row shows it with the next step, and Set up or Test
        starts another.
      - **Dropped** by signing out in OpenAlgo, by removing the key, when the
-       check that followed it found the engine missing or signed out, or an hour
-       after it was asked for. Never kept for an engine that already passed
+       check that followed it found the engine missing, outdated or not known
+       to be signed in, or an hour after it was asked for. Never kept for an
+       engine that already passed
        with this program or is kept off (`cannot_confine`). An engine found
        signed out just before its Test sends nothing.
      - **Not after an upgrade:** an install from before this has no requests,

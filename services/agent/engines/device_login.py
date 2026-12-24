@@ -142,7 +142,8 @@ class SignInRefused(Exception):
 class LoginStatus:
     """One engine's newest device sign-in. The code and page are only set while
     ``state`` is ``pending``; ``repr`` never shows either. ``ended_at`` is when it
-    reached a final state, in Unix seconds."""
+    reached a final state, in Unix seconds, and None when the CLI never ran, so that
+    no check follows it."""
 
     kind: str
     state: str = "idle"
@@ -640,7 +641,7 @@ def _end(op: _Op, state: str, message: str) -> bool:
     """Move a sign-in to a final state; the first one wins. A pasted line not yet
     written and the link it answers are dropped either way. It ended before the check that
     follows it began, which is how :func:`discovery.checked_since` tells the two apart."""
-    ended_at = time.time()
+    ended_at = time.time() if op.cli_ran else None
     _refresh_discovery(op)
     with _lock:
         op.answer = op.link = op.link_state = None

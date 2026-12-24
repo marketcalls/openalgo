@@ -257,6 +257,23 @@ describe('engineStatus', () => {
       true,
     ],
     [
+      'a chat engine whose unfinished safety test already says to try again',
+      claudeSnapshot({
+        set_up_step: 'test',
+        last_test: {
+          ...UNFINISHED,
+          message:
+            "The safety test of Claude Code did not finish. Claude Code's reply failed in OpenAlgo. Try again.",
+        },
+      }),
+      {
+        tone: 'attention',
+        text: "The safety test of Claude Code did not finish. Claude Code's reply failed in OpenAlgo. Set up tries again, with one short test request on its account.",
+      },
+      'Set up',
+      true,
+    ],
+    [
       'a chat engine whose safety test did not finish, with automatic tests off',
       claudeSnapshot({ last_test: UNFINISHED }),
       { tone: 'attention', text: 'Has not passed the safety test yet' },
@@ -323,6 +340,19 @@ describe('engineStatus', () => {
       {
         tone: 'attention',
         text: 'The safety test could not start. Both engine slots are busy. Set up tries again, with one short test request on its account.',
+      },
+      'Set up',
+      true,
+    ],
+    [
+      'a chat engine whose refused safety test already says to try again',
+      claudeSnapshot({
+        set_up_step: 'test',
+        last_test: { ...REFUSED, message: "OpenAlgo's tools could not start. Try again." },
+      }),
+      {
+        tone: 'attention',
+        text: "The safety test could not start. OpenAlgo's tools could not start. Set up tries again, with one short test request on its account.",
       },
       'Set up',
       true,
@@ -416,17 +446,19 @@ describe('engineStatus', () => {
   it.each([
     [
       claudeSnapshot({ set_up_step: 'test', last_test: UNFINISHED }),
-      'Has not passed the safety test yet. Set up sends one short test request on its account.',
+      'Has not passed the safety test yet',
     ],
     [
       claudeSnapshot({ set_up_step: 'test', last_test: REFUSED }),
-      'The safety test could not start. Set up sends one short test request on its account.',
+      'The safety test could not start',
     ],
+    [claudeSnapshot({ set_up_step: 'test' }), 'Signed in, not set up yet'],
+    [codexSnapshot({ signed_in: false, set_up_step: 'sign_in' }), 'Not signed in'],
     [
       codexSnapshot({ ...MISSING, cli_path: '/gone/codex', reason: 'It is gone.' }),
       'Does not start',
     ],
-  ])('leaves the reason to the open card, and still says what Set up does', (engine, text) => {
+  ])('leaves the reason and the next step to the open card', (engine, text) => {
     expect(engineStatus(engine, true).status).toEqual({ tone: 'attention', text })
   })
 })

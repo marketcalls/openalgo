@@ -80,6 +80,17 @@ describe('setUpLines', () => {
       [2, 'Starts by itself after the steps above, with one short request'],
     ],
     [
+      'not installed, before the Install of the card, which no test follows',
+      opencodeSnapshot({
+        ...MISSING,
+        own_copy: OWN,
+        tests_after_sign_in: true,
+        set_up_step: 'install',
+      }),
+      'now next next',
+      [2, 'Press Test after the steps above'],
+    ],
+    [
       'signed out, with a test that follows',
       antigravitySnapshot({ tests_after_sign_in: true }),
       'done now next',

@@ -56,7 +56,11 @@ export const PASSED_DOT =
 
 export function StatusLine({ status, id }: { status: RowStatus; id?: string }) {
   return (
-    <span id={id} data-settings-status="" className="text-xs leading-[18px] text-text-2">
+    <span
+      id={id}
+      data-settings-status=""
+      className="text-xs leading-[18px] break-words text-text-2"
+    >
       {status.tone ? (
         <span
           aria-hidden="true"
@@ -88,8 +92,8 @@ function Chevron({ open }: { open: boolean }) {
  * One row. With `action`, its button opens `children` under the row and reads
  * Close while they show; `control` (a switch) sits beside it. A `heading` row
  * is a section named by its title, for a list of things such as engines. With
- * `onAction` the title is what opens and closes the row, and the button reads
- * `action` and does that.
+ * `onAction` the title opens and closes the row too, and the button of a closed
+ * row does that instead of only opening it.
  */
 export function SettingsItem({
   title,
@@ -155,10 +159,10 @@ export function SettingsItem({
             className="shrink-0 max-md:ml-auto max-md:h-11 max-md:px-[15px] max-md:text-sm"
             aria-expanded={onAction ? undefined : open}
             aria-controls={onAction ? undefined : foldId}
-            aria-describedby={onAction && status ? statusId : undefined}
-            onClick={onAction ?? onToggle}
+            aria-describedby={onAction && status && !open ? statusId : undefined}
+            onClick={open ? onToggle : (onAction ?? onToggle)}
           >
-            {open && !onAction ? 'Close' : action}
+            {open ? 'Close' : action}
           </Button>
         ) : null}
       </div>

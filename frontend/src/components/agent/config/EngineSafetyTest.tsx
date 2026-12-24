@@ -72,7 +72,9 @@ export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
   const listsModels = (engine.models?.options.length ?? 0) > 0
   const kept = modelValue(engine.test_model)
   const choice = pick?.over === kept ? pick.value : kept
-  const paid = engine.sign_in_per_provider && choice !== kept ? 'either' : engine.test_paid_with
+  const onlyFree = engine.sign_in_method === 'free' && !engine.keys.some((key) => key.saved)
+  const paid =
+    engine.sign_in_per_provider && choice !== kept && !onlyFree ? 'either' : engine.test_paid_with
   const refusal = engine.test_refusal
   const again =
     engine.last_test !== null || engine.confinement !== 'untested' || engine.changed_since_test

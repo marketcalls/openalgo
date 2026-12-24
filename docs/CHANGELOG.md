@@ -117,7 +117,8 @@ one-time code. Neither needs a public address.
     Close the page, restart OpenAlgo or lose the connection, and the same button
     goes on from the step still missing. A step that stopped says why.
   - On an engine you switched off, Set up only opens the card.
-  - The engine's name opens and closes its card and starts nothing.
+  - The engine's name opens and closes its card and starts nothing. While the
+    card is open, its button reads Close and only closes it.
   - The row says whether the check is paid with an account or an API key.
 - **An AI engine tests itself after you set it up.** Its safety check starts by
   itself once, on one short request, and the card shows "Checking safety" and

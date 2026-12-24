@@ -340,11 +340,7 @@ function Reason({ text }: { text: string | undefined }) {
 function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy }) {
   const queryClient = useQueryClient()
   const install = useMutation({
-    mutationFn: async () => {
-      if (engine.set_up_step === 'install') {
-        await setUpEngine(engine.kind, 'install', engine.tests_after_sign_in)
-      } else await installEngine(engine.kind)
-    },
+    mutationFn: () => installEngine(engine.kind),
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
     },
@@ -370,7 +366,7 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
           disabled={install.isPending}
           onClick={() => install.mutate()}
         >
-          Install {name} again ({megabytes(copy.bytes)} MB)
+          Install {name}
         </Button>
       </div>
     )
@@ -411,11 +407,18 @@ function NotInstalled({
   if (why) {
     return (
       <div className="space-y-2">
-        <p role="alert" className="text-sm text-loss">
+        <p role="alert" className="text-sm break-words text-loss">
           {why}
         </p>
-        {engine.cli_path === null && engine.own_copy ? (
-          <OwnCopy engine={engine} copy={engine.own_copy} />
+        {engine.cli_path === null ? (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Run the vendor's command {whereToRun(commandShell, engine, engine.install_command)} on
+              the machine running OpenAlgo, then check again.
+            </p>
+            <InstallHelp engine={engine} />
+            {engine.own_copy ? <OwnCopy engine={engine} copy={engine.own_copy} /> : null}
+          </>
         ) : null}
         <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
       </div>
@@ -626,13 +629,12 @@ function EngineRow({
     },
   })
   const toggle = () => {
-    setStopped(null)
+    if (open) setStopped(null)
     onToggle()
   }
   const act = () => {
-    if (!step) return toggle()
-    if (!setUp.isPending) setUp.mutate(step)
-    if (!open) onToggle()
+    if (step && !setUp.isPending) setUp.mutate(step)
+    onToggle()
   }
   const state = engineRowState(engine)
   const { status, action } = engineStatus(engine, open)
@@ -644,13 +646,13 @@ function EngineRow({
       heading
       title={engine.title}
       status={status}
-      action={open && !step ? 'Close' : action}
+      action={action}
       open={open}
       onToggle={toggle}
       onAction={act}
     >
       {stopped ? (
-        <p role="alert" className="text-sm text-loss">
+        <p role="alert" className="text-sm break-words text-loss">
           {stopped.why}
         </p>
       ) : null}

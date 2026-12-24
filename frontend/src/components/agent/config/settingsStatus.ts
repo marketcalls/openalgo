@@ -35,10 +35,15 @@ function sentences(...parts: (string | null | undefined)[]): string {
     .join(' ')
 }
 
-/** `text`, then what a press of Set up starts and spends, if it starts anything. */
-function thenStarts(text: string, engine: EngineSnapshot): string {
-  const starts = setUpStarts(engine)
+/** `text`, then what a press of Set up starts and spends, if the row shows it and it starts anything. */
+function thenStarts(text: string, engine: EngineSnapshot, open: boolean): string {
+  const starts = open ? null : setUpStarts(engine)
   return starts ? sentences(text, starts) : text
+}
+
+/** Why the last safety test stopped, then what runs it again. Some engines' own sentences end in "Try again." */
+function thenAgain(why: string, engine: EngineSnapshot): string {
+  return sentences(why.replace(/\s*Try again\.\s*$/, ''), setUpAgain(engine))
 }
 
 function notInstalled(engine: EngineSnapshot, open: boolean): RowStatus {
@@ -54,9 +59,9 @@ function notInstalled(engine: EngineSnapshot, open: boolean): RowStatus {
     const failed = open
       ? 'Could not be installed'
       : sentences('Could not be installed', copy.reason)
-    return { tone: 'attention', text: thenStarts(failed, engine) }
+    return { tone: 'attention', text: thenStarts(failed, engine, open) }
   }
-  return { tone: null, text: thenStarts('Not installed', engine) }
+  return { tone: null, text: thenStarts('Not installed', engine, open) }
 }
 
 function untested(engine: EngineSnapshot, open: boolean): RowStatus {
@@ -66,9 +71,7 @@ function untested(engine: EngineSnapshot, open: boolean): RowStatus {
   if (engine.test_refusal) return attention(engine.test_refusal)
   if (last?.refused) {
     const refused = 'The safety test could not start'
-    return attention(
-      open ? thenStarts(refused, engine) : sentences(refused, last.message, setUpAgain(engine))
-    )
+    return attention(open ? refused : sentences(refused, thenAgain(last.message, engine)))
   }
   if (changedSinceTest(engine)) return attention('Changed since its safety test')
   if (last && engine.test_note) {
@@ -77,24 +80,24 @@ function untested(engine: EngineSnapshot, open: boolean): RowStatus {
   if (last) {
     return attention(
       engine.set_up_step === 'test' && !open
-        ? sentences(last.message, setUpAgain(engine))
-        : thenStarts('Has not passed the safety test yet', engine)
+        ? thenAgain(last.message, engine)
+        : 'Has not passed the safety test yet'
     )
   }
   const signedIn = engine.signed_in === true ? 'Signed in' : 'Sign-in not known'
-  return attention(thenStarts(`${signedIn}, not set up yet`, engine))
+  return attention(thenStarts(`${signedIn}, not set up yet`, engine, open))
 }
 
-function signedOut(engine: EngineSnapshot): RowStatus {
+function signedOut(engine: EngineSnapshot, open: boolean): RowStatus {
   if (engine.signing_in) return { tone: 'attention', text: 'Waiting for you to sign in' }
   if (engine.checking) return { tone: null, text: 'Checking its sign-in' }
-  return { tone: 'attention', text: thenStarts('Not signed in', engine) }
+  return { tone: 'attention', text: thenStarts('Not signed in', engine, open) }
 }
 
 /**
  * An engine's line, and whether it belongs among the providers set up on this machine.
- * The line says what a press of Set up starts and spends. Why a step stopped is left to the
- * card while the row is `open`, so it is said once.
+ * The line says what a press of Set up starts and spends. While the row is `open` its button
+ * only closes it, so the card's own buttons say that and why a step stopped.
  */
 export function engineStatus(
   engine: EngineSnapshot,
@@ -123,7 +126,7 @@ export function engineStatus(
         text: engine.needs_update ? 'Needs an update' : 'Needs attention',
       })
     case 'signed_out':
-      return setUp(signedOut(engine))
+      return setUp(signedOut(engine, open))
     case 'cannot_confine':
       return manage({ tone: 'attention', text: 'Did not pass the safety test' })
     case 'untested':

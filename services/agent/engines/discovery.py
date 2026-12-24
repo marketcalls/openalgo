@@ -1114,7 +1114,7 @@ def request_refresh(
 def wait_for_refresh(timeout: float) -> bool:
     """Wait for a refresh already running, and any queued after it, to publish; start none.
 
-    Polls through ``real_threading.wait_for``, so a greenlet may wait.
+    Waits through ``real_threading.wait_for``, so a greenlet may wait.
 
     Returns:
         True once no refresh runs, False when ``timeout`` passed first.

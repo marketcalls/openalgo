@@ -1350,6 +1350,34 @@ describe('EnginesPanel safety test', () => {
     )
   })
 
+  const KEY = {
+    env: 'ANTHROPIC_API_KEY',
+    provider: 'Anthropic',
+    readable: true,
+    fingerprint: null,
+  }
+  it.each([
+    ['still free with no sign-in and no key', [], 'which runs on its free models'],
+    [
+      'not known with a key saved',
+      [{ ...KEY, saved: true }],
+      'which counts against the account or API key its model uses',
+    ],
+  ])('says that a test on another model is %s', async (_paid, keys, says) => {
+    served = listing([
+      opencodeSnapshot({ models: TEST_MODELS, test_model: 'opencode/big-pickle', keys }),
+    ])
+    renderPanel()
+    const opencode = await row('OpenCode')
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'baseten/deepseek-v4.1-flash' }))
+
+    expect(within(opencode).getByRole('button', { name: 'Test' })).toHaveAccessibleDescription(
+      `The test sends OpenCode one short request, ${says}, and can take up to about three minutes.`
+    )
+  })
+
   it('names no model when the test stopped before the engine started its session', async () => {
     const stopped =
       'The safety test of OpenCode did not finish. OpenCode took longer than 8 seconds to report its sign-in. The machine may be busy; check again.'

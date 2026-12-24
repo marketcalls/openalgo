@@ -28,8 +28,10 @@ and closes its card.
 | Off | opens the card only. Press **Test** to use the engine again |
 
 The open card lists the three steps, **Install**, **Sign in** and **Safety
-test**, and where each one stands. OpenAlgo never runs a maker's installer and
-never opens a sign-in page by itself.
+test**, and where each one stands. Its button then reads **Close** and only
+closes it; the card's own buttons take each step. The card's **Install** starts
+no test: press **Test** once it is done. OpenAlgo never runs a maker's
+installer and never opens a sign-in page by itself.
 
 ### The safety test
 
@@ -58,8 +60,10 @@ Press **Set up** again: it goes on from the step still missing.
 | --- | --- | --- |
 | You closed the page | the download, the sign-in and the test go on; the row shows how far they are | nothing |
 | The download failed | "Could not be installed", with why | Set up downloads it again |
+| The look for the program before the download took too long | "Could not be installed", and that nothing was downloaded | Set up tries again, or open the card: its own **Install** button downloads at once |
 | OpenAlgo was restarted during the download | "Not installed" | Set up starts it again; nothing half downloaded is used, and no test starts until you press |
-| The download ended, but the program does not start here | that it does not start | open the card: install it again, or install the maker's own and choose **Check again** |
+| The download ended, but the program does not start here | that it does not start | open the card: install the maker's own with the command shown there, then choose **Check again**. Installing OpenAlgo's copy again does not help: the file is already the right one |
+| The downloaded program ends with an error, or this machine does not let it run | "Needs attention" | open the card: it says why. Put that right, or install the maker's own, then choose **Check again** |
 | The program path you saved is gone | that the path no longer points at a program | open the card, **Details**: clear the path or choose another |
 | The sign-in ran out of time, or OpenAlgo was restarted during it | "Not signed in" | Set up starts a new one |
 | The test did not finish, or OpenAlgo was restarted during it | why it did not finish | Set up runs it again, on one more request |
@@ -78,7 +82,7 @@ used. An engine that is signed out answers no chat, and leaves the model menu:
 | Engine | How to sign it out |
 | --- | --- |
 | Codex, Antigravity | open the card, **Details**, **Sign out** |
-| Claude Code | run its own sign-out, `claude auth logout`, in a terminal on the machine running OpenAlgo, then choose **Check again**. That signs it out for you there too, outside OpenAlgo |
+| Claude Code | run its own sign-out, `claude auth logout`, in a terminal on the machine running OpenAlgo, as the user OpenAlgo runs as (in Docker, inside the container). Then load the Engines page again: it checks the engines when its last check is over a minute old. That signs Claude Code out for you there too, outside OpenAlgo |
 | OpenCode | it answers on its free models without any sign-in, so it cannot be turned off. The card shows the command that removes a provider's sign-in |
 
 An engine you turned off in an earlier version stays off after an update, and

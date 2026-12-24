@@ -4,8 +4,9 @@ A press takes one step, the one the row showed: install OpenAlgo's own copy wher
 pinned release allows it (``Release.set_up_installs``), start the sign-in OpenAlgo may
 start (``SignIn.started_by_openalgo``), or ask for the safety Test. An install looks for
 the program again first, and downloads nothing when it is there by now; the Test is asked
-for once the program was found signed in after it. A sign-in OpenAlgo ran is followed by
-one too (:mod:`services.agent.engines.retest`); no sign-in ever follows by itself.
+for once the program was found signed in after it, or at once when that check ends late. A
+sign-in OpenAlgo ran is followed by one too (:mod:`services.agent.engines.retest`); no
+sign-in ever follows by itself.
 Everything else (a vendor's installer, a sign-in in a terminal, another model to test on)
 is the trader's, and the row only opens.
 
@@ -40,6 +41,8 @@ from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
+LOOK_TOOK_TOO_LONG = "The check of the installed programs took too long, so nothing was downloaded."
+
 _presses = threading.Lock()
 
 _lock = real_threading.Lock()
@@ -64,12 +67,13 @@ class Payer(StrEnum):
 
 
 def next_step(spec: EngineSpec) -> Step | None:
-    """The step a press of Set up on ``spec`` takes now, or None when it only opens the row.
+    """The step a press of Set up on ``spec`` takes now, or None when it only opens the row,
+    as while a check runs that says what comes next.
 
     Raises:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
-    return None if _installing(spec) else _step(spec)
+    return None if _installing(spec) or checking(spec) else _step(spec)
 
 
 def _step(spec: EngineSpec) -> Step | None:
@@ -100,8 +104,10 @@ def test_follows(spec: EngineSpec) -> bool:
         SQLAlchemyError: The engine's saved switch could not be read.
     """
     with _lock:
-        announced = _installs.get(spec.kind, True)
-    return announced and retest.follows_sign_in(spec)
+        announced = _installs.get(spec.kind)
+    if announced is None and next_step(spec) is not Step.INSTALL:
+        return retest.follows_sign_in(spec)
+    return announced is not False and retest.follows_install(spec)
 
 
 def _own_copy(spec: EngineSpec) -> str | None:
@@ -219,6 +225,8 @@ def take(spec: EngineSpec, step: Step, cli_paths: Mapping[str, str], *, test: bo
                 _look_then_install(spec, pressed_at if test else None)
             case Step.SIGN_IN:
                 flow = device_login.start(spec.kind, cli_paths=cli_paths)
+                if flow.state == "failed" and flow.ended_at is None:
+                    raise device_login.SignInRefused("not_started", flow.message)
                 if not test:
                     retest.leave_untested(spec.kind, flow.flow_id)
             case Step.TEST:
@@ -262,6 +270,7 @@ def _look_then_install(spec: EngineSpec, test_from: float | None) -> None:
         try:
             with session_cleanup():
                 if not _look_again():
+                    standalone.install_failed(spec, LOOK_TOOK_TOO_LONG)
                     return
                 step = _step(spec)
                 if step is Step.INSTALL:
@@ -270,6 +279,8 @@ def _look_then_install(spec: EngineSpec, test_from: float | None) -> None:
                     retest.ask_for_test(spec, test_from)
         except Exception:
             logger.exception(f"{spec.title} could not be looked for before its install")
+            if not handed_over:
+                standalone.install_failed(spec, f"OpenAlgo could not install {spec.title}.")
         finally:
             if not handed_over:
                 _over(spec)
@@ -282,14 +293,16 @@ def _look_then_install(spec: EngineSpec, test_from: float | None) -> None:
 
 
 def _after_install(spec: EngineSpec, *, test: bool) -> None:
+    """Check ``spec`` and ask for the Test its press announced. When the check ends too late
+    to wait for, the request is kept: the clock starts it or withdraws it once it has ended."""
     ended_at = time.time()
     if _own_copy(spec) == "failed":
         _over(spec)
         return
     try:
         with session_cleanup():
-            looked = _look_again()
-            if looked and test and _step(spec) is Step.TEST:
+            wanted = _step(spec) is Step.TEST if _look_again() else retest.follows_install(spec)
+            if test and wanted:
                 retest.ask_for_test(spec, ended_at)
     except Exception:
         logger.exception(f"{spec.title} could not be checked after its install")
