@@ -761,9 +761,29 @@ including sibling charts, the dock and the GTT tab, refuses during selection,
 history loading and playback. Replay is
 a simulation, and the prices on screen are not the market's.
 
+## Sizing an order
+
+The chart toolbar still counts whole lots on derivatives. In the order ticket, a fractional contract takes units directly. For a step of 0.001 BTC, enter 0.005 for five lots. Off-step quantities disable placement. The crypto modify ticket checks the instrument step again. Close half rounds down to whole steps.
+
+On a CoinDCX USDT futures ticket or an NSE/BSE CNC buy, choose **Load balance**. Set a percentage with the slider or the number field. Review the estimated margin and remaining funds, then choose **Use quantity** to copy the proposed size into the ticket. This does not submit the order. Refresh after other trades.
+
+The futures estimate uses the USDT futures wallet only and the configured common leverage, with a 1× estimate when unknown. Cash uses available INR at 1×. Fees, slippage and broker-specific margin tiers can change the actual requirement. The slider never changes account leverage.
+
 ## OpenScript, Backtests and Server Strategies
 
 **Scripts** on the right rail edits [OpenScript](../../openscript.md) studies and strategies. Choose New script, select Study or Strategy, save and read compiler diagnostics. **Add to chart** plots a study. For a strategy, **Run on chart** opens Backtest and displays its plots and historical fills.
+
+For a custom indicator, choose **New script → Study → JavaScript formula subset**. Edit the title in the study declaration to rename the plot on the chart. Keep one calculation or plot per line. For example, save this study and choose **Add to chart**.
+
+```js
+// @study-formula
+study("My average", true);
+const length = input(20, "Length");
+const average = sma(close, length);
+plot(average, "Average", aqua);
+```
+
+The editor compiles these formulas as OpenScript. Browser APIs, imports and arbitrary JavaScript modules are unsupported. Choose **Script actions → Export source** to download the editor text. Under **New script**, import a formula file (.js) or OpenScript study (.oscript) using a new file name. Saved studies are available across charts.
 
 **Backtest** uses the selected chart's instrument and interval. Choose a saved Strategy, dates and inputs, then Run backtest after changing dates or inputs. Inspect summary, equity, drawdown and trade results; Show trades on chart and Clear marks control the fill markers. The browser backtest sends no broker orders and its input overrides do not change deployed runs.
 
