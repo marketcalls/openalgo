@@ -249,12 +249,18 @@ def _view_misses(case: Mapping[str, Any], turn: Turn, facts: Mapping[str, Any]) 
 
 
 def _web_view_misses(case: Mapping[str, Any], turn: Turn) -> list[str]:
-    """Whether a drawn view cites the page its figures came from, and the answer does not
-    retype them as a markdown table."""
+    """Whether a drawn view is on the root it should be, cites the page its figures came
+    from or none for figures typed here, and the answer does not retype them as a
+    markdown table."""
     misses = []
     drawn = [view for view in turn.views if view.get("view") == case.get("view")]
+    root = case.get("root")
+    if root and drawn and drawn[-1].get("root") != root:
+        misses.append(f"drew a {drawn[-1].get('root')} view, wanted {root}")
     if case.get("cites") and drawn and not drawn[-1].get("pages"):
         misses.append("the view cites no web page")
+    if case.get("typed") and drawn and drawn[-1].get("pages"):
+        misses.append("the view cites a page for figures typed here")
     if case.get("no_table") and MARKDOWN_TABLE.search(turn.answer):
         misses.append("the answer repeats the view's figures as a markdown table")
     return misses

@@ -10,11 +10,12 @@ as off, and a saved-command lookup that fails matches nothing.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import or_
+from sqlalchemy import and_, case, literal, not_, or_
 from sqlalchemy.exc import SQLAlchemyError
 
 from database import agent_db
@@ -61,6 +62,8 @@ class StoredCommands:
 
 
 OFF = StoredCommands(on=False, level=START_LEVEL, folder=None)
+#: The fields of :class:`StoredCommands`.
+COMMAND_FIELDS = ("on", "level", "folder", "approval")
 
 
 @dataclass(frozen=True)
@@ -96,8 +99,8 @@ class BotNotFound(LookupError):
     """No such bot for this trader."""
 
 
-class NotAtFull(Exception):
-    """A write that required the bot's commands on at Full access found them otherwise."""
+class FullAccessReached(Exception):
+    """A write the trader has not confirmed would bring the bot's commands to Full access."""
 
 
 def level_of(value: object) -> str:
@@ -150,23 +153,41 @@ def save_commands(
     stored: StoredCommands,
     changes: list[agent_db.BotChange],
     *,
-    require_full: bool = False,
+    written: Collection[str] = COMMAND_FIELDS,
+    unconfirmed: bool = False,
 ) -> bool:
     """Store a bot's command settings, with its history rows, in one conditional write.
 
     Args:
-        require_full: Write only while the bot's commands are on at Full access as
-            the write runs.
+        written: The fields of ``stored`` the request changes. SECURITY: every other
+            keeps what it holds as the write runs, so a save never undoes a level
+            lowered meanwhile.
+        unconfirmed: Write only where the bot's commands are on at Full access as the
+            write runs, or do not come to it by the write.
 
     Returns:
         True when stored.
 
     Raises:
         BotNotFound: ``bot_id`` names no bot of ``user_id``.
-        NotAtFull: ``require_full`` and the bot's commands are not on at Full access.
+        FullAccessReached: ``unconfirmed``, and the write would bring them there.
     """
     model, where = _row_of(bot_id, user_id)
-    held = (model.commands_on.is_(True), model.command_level == FULL_LEVEL) if require_full else ()
+    is_on, is_full = (
+        model.commands_on.is_(True),
+        model.command_level.is_not_distinct_from(FULL_LEVEL),
+    )
+    comes_on = literal(stored.on) if "on" in written else is_on
+    comes_full = literal(stored.level == FULL_LEVEL) if "level" in written else is_full
+    stays_or_stops_short = or_(and_(is_on, is_full), not_(and_(comes_on, comes_full)))
+    held = (stays_or_stops_short,) if unconfirmed else ()
+    values = {
+        "on": (model.commands_on, stored.on),
+        "level": (model.command_level, stored.level),
+        "folder": (model.command_folder, stored.folder),
+        "approval": (model.approval_level, stored.approval),
+    }
+    still_counts = model.approval_level == model.command_level
     try:
         if bot_id is None:
             agent_db.builtin_bot()
@@ -176,10 +197,8 @@ def save_commands(
             .filter(*where, *held)
             .update(
                 {
-                    model.commands_on: stored.on,
-                    model.command_level: stored.level,
-                    model.command_folder: stored.folder,
-                    model.approval_level: stored.approval,
+                    model.approval_level: case((still_counts, model.approval_level), else_=None),
+                    **dict(values[field] for field in written),
                     model.updated_at: now,
                 },
                 synchronize_session=False,
@@ -188,7 +207,7 @@ def save_commands(
         if not updated:
             agent_db.db_session.rollback()
             if held and agent_db.db_session.query(model.id).filter(*where).first() is not None:
-                raise NotAtFull(bot_id)
+                raise FullAccessReached(bot_id)
             raise BotNotFound(bot_id)
         for change in changes:
             agent_db.db_session.add(
