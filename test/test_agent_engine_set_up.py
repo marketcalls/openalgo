@@ -779,6 +779,7 @@ ZEN, ANTHROPIC, OPENAI = {"provider": "opencode"}, {"provider": "anthropic"}, {"
         ([{**OPENAI, **OAUTH}, {**ANTHROPIC, **API}], None, False, "either"),
         ([{**OPENAI, **OAUTH}, {**ANTHROPIC, **API}], "openai/gpt", False, "account"),
         ([{**OPENAI, **OAUTH}, {**ANTHROPIC, **API}], "anthropic/claude", False, "api_key"),
+        ([{**OPENAI, **OAUTH}, {**ANTHROPIC, **API}], "typed::openai/gpt", False, "account"),
         ([{**ANTHROPIC, **API}], "opencode/big-pickle", False, "free"),
         ([], None, True, "api_key"),
         ([], "anthropic/claude", True, "api_key"),

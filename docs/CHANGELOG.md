@@ -105,7 +105,8 @@ one-time code. Neither needs a public address.
   step still missing, and the row says what that is and what it costs before
   you press:
   - OpenCode is downloaded for you (the row shows the size and then how far it
-    is), and its safety check follows by itself.
+    is), and its safety check follows by itself. OpenAlgo first looks for it on
+    your machine once more, and downloads nothing when you installed it since.
   - Codex and Antigravity show their sign-in link at once, and the check
     follows once you have signed in.
   - An engine found signed in is checked.
@@ -116,6 +117,8 @@ one-time code. Neither needs a public address.
     Close the page, restart OpenAlgo or lose the connection, and the same button
     goes on from the step still missing. A step that stopped says why.
   - On an engine you switched off, Set up only opens the card.
+  - The engine's name opens and closes its card and starts nothing.
+  - The row says whether the check is paid with an account or an API key.
 - **An AI engine tests itself after you set it up.** Its safety check starts by
   itself once, on one short request, and the card shows "Checking safety" and
   then "Ready". A check that does not pass is not repeated by itself. One that
@@ -126,8 +129,9 @@ one-time code. Neither needs a public address.
   after they update"; if you had that off, it stays off for sign-ins too.
 - **An engine that passed its safety check is ready for chats.** The "Use for
   chats" switch is gone for every engine: its models are in the model menu as
-  soon as it passes. An engine that fails answers no chat until it passes. To
-  stop using one, sign it out.
+  soon as it passes. An engine that fails answers no chat until it passes. An
+  engine is only used where you pick it. Signed out, it leaves the menu; OpenCode
+  answers on its free models without a sign-in, so it stays there.
 - **Every engine's card has a Test button**, with how the last test ended,
   when, and whether you or OpenAlgo started it. When it cannot run yet, the
   card says why. Version, program, models, sign out and the program path are
@@ -138,7 +142,9 @@ one-time code. Neither needs a public address.
   engine that never passed.
   - An engine you had turned on stays on, with its models.
   - An engine you had turned off stays off, also when you deleted its models
-    and chats. No chat, bot or routine set to it
+    and chats, unless you had tested it again after you turned it off and then
+    deleted them: what 2.0.4.4 saved cannot tell that one from an engine that
+    was never on. No chat, bot or routine set to an engine that is off
     runs, and OpenAlgo never tests it by itself, even after its program updates.
     Its row says "Off". Press Test on its card to use it again: once it passes,
     everything set to it runs on it again.

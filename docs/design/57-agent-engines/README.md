@@ -702,7 +702,8 @@ resolve the program, steps 5 and 6 probe it, and step 7 caches the result.
      (true | false | null), account, sign_in_method (subscription | api_key |
      null), confinement (untested | confined | cannot_confine), retesting,
      testing, test_waiting, last_test, test_refusal, tests_after_sign_in,
-     set_up_step (install | sign_in | test | null), signing_in,
+     test_paid_with (free | account | api_key | either),
+     set_up_step (install | sign_in | test | null), signing_in, checking,
      reason, install_command, sign_in_command, sign_out_command,
      sign_in_per_provider, docs_url, checked_at`. "Installed" and "signed in" stay separate fields.
    - Held in memory for 60 s and published as a whole generation under a real
@@ -1969,10 +1970,16 @@ engines is new work, proven per engine by its batch spike.
        - `install`: no program was found, no path is saved, and OpenAlgo's
          own copy may be installed by Set up (`Release.set_up_installs`, off
          unless the release says so: OpenCode today). A heavy download leaves
-         it off and keeps its own Install button. The press also keeps the
-         request for the Test, so the Test follows the install by itself.
+         it off and keeps its own Install button. The press first looks for
+         the program again and downloads nothing when it is there by now. Once
+         the download is over it checks again, and only when that check finds
+         the program signed in does it keep the request for the Test. An
+         install that failed, that a restart cut off, or whose check did not
+         end leaves no request, so no page load starts a Test later.
        - `sign_in`: signed out, with a sign-in OpenAlgo may start and none
-         running. The Test follows it as any sign-in from OpenAlgo.
+         running, on a check that began after the last sign-in ended
+         (`discovery.checked_since`): the listing still reads signed out until
+         then. The Test follows it as any sign-in from OpenAlgo.
        - `test`: signed in, no Test running or asked for, and never sent one or
          the last did not finish. Not where that one asks for another model
          (`test_note`), which only the trader chooses.
@@ -1980,9 +1987,15 @@ engines is new work, proven per engine by its batch spike.
          update, a vendor's install, a terminal sign-in, or an engine the
          trader switched off, which only Test turns on again.
 
-       The press sends the step its row put into words (`{step}`), and the
-       server takes it only while it is still the next one, so a page left open
-       starts no download, sign-in or Test it did not announce. No sign-in
+       The press sends the step its row put into words and whether it said that
+       a Test follows (`{step, test}`). The server takes the step only while it
+       is still the next one, and lets no Test follow that was not announced, so
+       a page left open starts no download, sign-in or Test it did not announce.
+       `checking` is true while one of these checks runs, and the row says what
+       it looks for. `test_paid_with` names what the Test spends: an account, an
+       API key, free models, or `either` where OpenAlgo cannot tell which
+       sign-in the model uses. The engine's name opens and closes the card and
+       takes no step. No sign-in
        follows an install by itself. Two presses at once start one step, and
        both pages show it. The step is worked out from what discovery found and
        what is saved, and is kept nowhere: after a closed page, a failed step or
@@ -1999,7 +2012,8 @@ engines is new work, proven per engine by its batch spike.
        the next tick. Refused again, it ends: `last_test` keeps the reason with
        `refused` true, the row shows it with the next step, and Set up or Test
        starts another.
-     - **Dropped** by signing out in OpenAlgo, by removing the key, or an hour
+     - **Dropped** by signing out in OpenAlgo, by removing the key, when the
+       check that followed it found the engine missing or signed out, or an hour
        after it was asked for. Never kept for an engine that already passed
        with this program or is kept off (`cannot_confine`). An engine found
        signed out just before its Test sends nothing.
@@ -2019,7 +2033,9 @@ engines is new work, proven per engine by its batch spike.
      signed in and passed is in the model picker at once. A failed Test or a
      breach writes it false, and the next pass true again. Signing out takes the
      engine out of the picker (`EngineModels`) while its state is kept. No page
-     has a switch: a trader stops using an engine by signing it out.
+     has a switch: an engine is only used where it is picked, and one that is
+     signed out leaves the picker. OpenCode answers on its free models without
+     a sign-in, so it never does.
      `PUT /engines/<kind> {enabled}` stays for older clients; an engine one of
      them turns off reads "Off. Run its safety test to use it again" and is on
      again once it passes. A default, bot or routine model never changes with
@@ -2036,12 +2052,17 @@ engines is new work, proven per engine by its batch spike.
        routines and the default may still point at it, so nothing but a Test
        the trader starts turns it on: no sign-in, key, Check again, Set up,
        program update or upgrade tests it, and its card says that what is set
-       to it runs again once it passes.
+       to it runs again once it passes. Saving another program path clears the
+       result of the Test, so an engine that was off with no model row and no
+       chat reads as never set up from then on.
      - **Installs from before this** may hold an engine that passed while its
        switch was off. The first start turns on, once, only those that were
        never on, which have neither and whose switch was not used after their
        Test: a pass writes `confined_at` and `updated_at` at once, the switch
-       only `updated_at` (`engine_chat.turn_on_passed_engines`
+       only `updated_at`. A pass in 2.0.4.4 left the switch alone, so one
+       tested again after it was switched off, then left without models and
+       chats, cannot be told from one that was never on, and is turned on too
+       (`engine_chat.turn_on_passed_engines`
        from `agent_db.init_db`, marked by the `engines_on_once_passed`
        setting), and adds each one's default model's row in the same
        transaction. An engine the trader switched off stays off, one that was on
@@ -3149,7 +3170,7 @@ are module constants, as today (`blueprints/agent.py:80-102`).
 | --- | --- |
 | `GET /engines` | snapshots plus `refreshing`; never waits on a probe |
 | `POST /engines/refresh` | `{signed_in?}`; start the single-flight refresh; 202. `signed_in` names a missing or signed-out engine the trader just installed or signed in to, whose first Test then follows |
-| `POST /engines/<kind>/set-up` | `{step: install|sign_in|test}`, the `set_up_step` the row showed; takes it while it is still the next one, else changes nothing; 202 with the snapshot, 400 without a step, 409 for a sign-in that cannot start |
+| `POST /engines/<kind>/set-up` | `{step: install|sign_in|test, test: bool}`, the `set_up_step` and `tests_after_sign_in` the row showed; takes the step while it is still the next one, else changes nothing, and lets no Test follow when `test` is false; 202 with the snapshot, 400 without either, 409 for a sign-in that cannot start |
 | `PUT /engines/<kind>` | `{enabled?, cli_path?, command?}`, one at a time; enabling needs installed, signed in (or not reported) and `confined` for the current fingerprint; no page sends `enabled`, which older clients do; switching on an engine with no model row adds its `<kind>/default` row, once, and so does a passing Test the trader or their sign-in started (never the Test after an update) |
 | `POST /engines/<kind>/models` | `{model}` (null for the engine's default); 201 with the row as `GET /models` lists it; 409 for a model that already has a row, so `{model: null}` is a 409 once the switch-on added the default row; 400 for an engine that is off or not `confined`. The chat's model menu adds through `POST /model-catalog/pick`, which calls the same function and answers with the existing row on that 409 |
 | `POST /engines/<kind>/test` | the confinement Test; 200 `{result: pass|inconclusive|fail, message}` |

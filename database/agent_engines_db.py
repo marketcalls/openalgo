@@ -440,8 +440,12 @@ def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list
     and add ``model_of(kind)`` as its model; a kind it answers None for is left alone.
 
     Security invariant: an engine that is off and was on before was turned off, and bots,
-    routines and the default may still point at its model row, so it stays off, also once
-    its models and its chats are deleted.
+    routines and the default may still point at its model row, so it stays off. Once its
+    models and its chats are deleted, only a switch used after its last pass still tells.
+
+    Known open risk: 2.0.4.4 left the switch alone on a pass, so an engine tested again
+    after it was turned off, and whose models and chats were then all deleted, reads as
+    never on and is turned on. Nothing points at it any more, and it passed its Test.
 
     SQLite gives the highest row's id out again once that row is deleted. The last model
     picked is forgotten when its row is gone, and the rows added here start
