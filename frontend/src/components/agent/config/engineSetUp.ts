@@ -109,6 +109,14 @@ function testLine(engine: EngineSnapshot): SetUpLine {
   if (engine.testing) return line('now', 'Running, usually for a minute or two')
   if (engine.test_waiting) return line('now', 'Starts by itself in a moment')
   if (engine.confinement === 'confined') return line('done', 'Passed')
+  if (!engine.installed) {
+    return line(
+      'next',
+      engine.tests_after_sign_in
+        ? 'Starts by itself after the steps above, with one short request'
+        : 'Press Test after the steps above'
+    )
+  }
   if (engineRowState(engine) !== 'untested') {
     return line(
       'next',

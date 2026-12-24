@@ -343,6 +343,7 @@ def test_one_press_installs_opencode_and_its_test_follows_by_itself(client, engi
 
     row = press(client, OWN, "install")
     assert row["own_copy"]["state"] == "installing" and row["set_up_step"] is None
+    assert row["test_refusal"] == "OpenAlgo is installing OpenCode."
     assert wait_until(lambda: listed(client, OWN)["own_copy"]["done"] == 40_000_000, 10)
     assert retest.check() is None
     downloads.go_on.set()

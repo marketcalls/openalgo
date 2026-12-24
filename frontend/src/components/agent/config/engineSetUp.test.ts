@@ -46,6 +46,12 @@ describe('setUpLines', () => {
       [0, 'It could not be installed'],
     ],
     [
+      'not installed, with a test that follows',
+      opencodeSnapshot({ ...MISSING, own_copy: OWN, tests_after_sign_in: true }),
+      'now next next',
+      [2, 'Starts by itself after the steps above, with one short request'],
+    ],
+    [
       'signed out, with a test that follows',
       antigravitySnapshot({ tests_after_sign_in: true }),
       'done now next',
