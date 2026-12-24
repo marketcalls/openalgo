@@ -83,6 +83,7 @@ def test_live_updates_and_gtts_come_back_in_units():
         adapter.normalize(json.dumps({"s": "ok", "orders": row})),
         postback._normalize_fyers(row),
     ):
+        assert update
         got = [update[key] for key in ("quantity", "filled_quantity", "pending_quantity")]
         assert got == [30, 10, 20]
 
