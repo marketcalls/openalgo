@@ -57,14 +57,20 @@ import sys
 import time
 import uuid
 from collections import Counter, deque
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from services.agent import prompts, routine_trading, viz_sink, web_sources
 from services.agent.builder import DEFAULT_TOOL_CALL_LIMIT
-from services.agent.engines import approvals, bridge_http
+from services.agent.engines import (
+    announced,
+    answer_parts,
+    approvals,
+    bridge_http,
+    file_references,
+)
 from services.agent.engines.approvals import RequestKind, Source
 from services.agent.engines.bridge_tools import (
     ALWAYS_LOAD_META,
@@ -105,6 +111,9 @@ MAX_HTTP_INBOX_BYTES = bridge_http.HEAD_MAX_BYTES + MAX_FRAME_BYTES
 HELLO_MAX_BYTES = 256
 MAX_UNPROVEN = 16
 MAX_CONNECTIONS = 64
+#: The most connections one chat's session may hold, so that one boxed engine
+#: cannot take the bridge from every other chat.
+MAX_SESSION_CONNECTIONS = 8
 MAX_CALLS_IN_FLIGHT = 2
 #: Failed waits in a row after which the loop gives up and the next session
 #: starts a fresh host.
@@ -329,8 +338,13 @@ class BridgeSession:
         defer_tools: bool = False,
         engine_defers: bool = False,
         needs_progress: bool = False,
+        announced_only: bool = False,
+        answer_bytes: int = 0,
     ) -> None:
         self.id = uuid.uuid4().hex
+        self.announced_only = announced_only
+        self._parts = answer_parts.Parts(answer_bytes) if answer_bytes else None
+        self._announcements: announced.Announcements[_Job] = announced.Announcements()
         self._endpoint: _Endpoint | None = None
         self._http_token = secrets.token_urlsafe(32)
         self.name = name
@@ -538,6 +552,51 @@ class BridgeSession:
 
     def __exit__(self, *_exc: object) -> None:
         self.close()
+
+    def announce(self, tool: str, arguments: object) -> None:
+        """The turn's stream announced a call of ``tool`` with ``arguments``: run
+        the call held for it, or let the next such call run. Never blocks."""
+        if not self.announced_only:
+            return
+        try:
+            key = announced.key_of(tool, arguments)
+        except file_references.Unmatchable:
+            return
+        with _lock:
+            if self._closed:
+                return
+            job = self._announcements.heard(key)
+            host = _host
+        if job is not None and host is not None:
+            _admit(host, job)
+
+    def _part_key(self, call: BridgeCall) -> Hashable:
+        try:
+            return announced.key_of(call.tool, call.arguments)
+        except file_references.Unmatchable:
+            return (call.tool, call.seq)
+
+    def next_part(self, call: BridgeCall) -> ToolOutcome | None:
+        """The next part of an answer this same call is being sent in, or None."""
+        if self._parts is None:
+            return None
+        with _lock:
+            text = self._parts.next_part(call.tool, self._part_key(call))
+        return None if text is None else ToolOutcome(text)
+
+    def shaped(self, call: BridgeCall, outcome: ToolOutcome) -> ToolOutcome:
+        """``outcome`` as an engine with ``answer_bytes`` reads it (:mod:`answer_parts`)."""
+        if self._parts is None:
+            return outcome
+        key = self._part_key(call)
+        text = answer_parts.without_local_paths(outcome.text)
+        with _lock:
+            if outcome.is_error:
+                text = self._parts.failed(key, text)
+            else:
+                self._parts.succeeded(key)
+            text = self._parts.first(call.tool, key, text)
+        return replace(outcome, text=text)
 
     def claim_call(self) -> tuple[int, str | None]:
         """Count one ``tools/call``: ``(seq, None)``, or ``(0, refusal)`` past the cap or after close."""
@@ -801,6 +860,8 @@ def open_session(
     tool_prefix: str = "",
     needs_progress: bool = False,
     http: bool = False,
+    announced_only: bool = False,
+    answer_bytes: int = 0,
 ) -> BridgeSession:
     """Open the bridge for one turn, or for the confinement Test.
 
@@ -830,6 +891,10 @@ def open_session(
             (:func:`waits_only_with_progress`).
         http: Also listen for the engine's MCP client over HTTP on a loopback
             port of the session's own (:attr:`BridgeSession.mcp_http`).
+        announced_only: Run a call only once the turn's stream announced it
+            (:mod:`announced`, ``Confinement.calls_announced``).
+        answer_bytes: Send each answer in parts of at most this many UTF-8
+            bytes, without local paths (:mod:`answer_parts`); 0 for whole.
 
     Raises:
         ValueError: Neither ``name_key`` nor a conversation id was given.
@@ -870,6 +935,8 @@ def open_session(
             defer_tools=defer_tools,
             engine_defers=engine_defers,
             needs_progress=needs_progress,
+            announced_only=announced_only,
+            answer_bytes=answer_bytes,
         )
         if http:
             session._endpoint = _listen_for(host, session)
@@ -898,6 +965,7 @@ def _revoke(session: BridgeSession, source: Source = Source.TURN_END) -> None:
         session._closed = True
         _sessions.pop(session.id, None)
         session._waiting.clear()
+        session._announcements.clear()
         untaken = Counter(call.tool for call in session._frames)
         session._frames.clear()
         session._declined.clear()
@@ -935,6 +1003,8 @@ def _bind(conn: _Conn, token: bytes) -> BridgeSession | None:
             if session._matches(token):
                 found = session
         if found is None or found._closed or conn.closed:
+            return None
+        if len(found._connections) >= MAX_SESSION_CONNECTIONS:
             return None
         found._connections.add(conn)
         conn.session = found
@@ -1067,6 +1137,7 @@ def _serve(host: _Host) -> None:
                 _on_event(host, key, mask)
             _apply_requests(host)
             _expire_handshakes(host)
+            _expire_unannounced(host)
             _expire_requests()
     except Exception:
         logger.exception("The engine bridge stopped")
@@ -1140,7 +1211,9 @@ def _accept(host: _Host, endpoint: _Endpoint | None = None) -> None:
         except OSError:
             logger.warning("The engine bridge could not accept a connection")
             return
-        if len(host.conns) >= MAX_CONNECTIONS:
+        if len(host.conns) >= MAX_CONNECTIONS or (
+            endpoint is not None and len(endpoint.conns) >= MAX_SESSION_CONNECTIONS
+        ):
             _warn_peer(host, "The engine bridge refused connections over its limit")
             sock.close()
             continue
@@ -1209,7 +1282,11 @@ def _read_requests(host: _Host, conn: _Conn, endpoint: _Endpoint) -> None:
             if length > MAX_FRAME_BYTES:
                 raise bridge_http.Refused(413)
         except bridge_http.Refused as refused:
-            _warn_peer(host, "The engine bridge refused an HTTP request it does not serve")
+            # Only the session's own client reaches a 405: its host, token and path
+            # matched. The MCP Streamable HTTP client opens its event stream with a
+            # GET and expects 405 from a server that has none (MCP 2025-06-18).
+            if refused.status != 405:
+                _warn_peer(host, "The engine bridge refused an HTTP request it does not serve")
             _answer_http(host, conn, bridge_http.refusal(refused.status), close=True)
             return
         if len(conn.inbox) < head.size + length:
@@ -1225,6 +1302,8 @@ def _read_requests(host: _Host, conn: _Conn, endpoint: _Endpoint) -> None:
 def _bind_http(conn: _Conn, session: BridgeSession) -> bool:
     with _lock:
         if session._closed or conn.closed:
+            return False
+        if len(session._connections) >= MAX_SESSION_CONNECTIONS:
             return False
         session._connections.add(conn)
         conn.session = session
@@ -1302,7 +1381,46 @@ def _on_call(host: _Host, conn: _Conn, session: BridgeSession, message: dict[str
         _send(host, conn, _result_frame(seq, ToolOutcome(text, is_error=True)))
         return
     call = BridgeCall(seq=accepted, tool=name, arguments=arguments)
-    _admit(host, _Job(conn, session, seq, call, progress=message.get("progress") is True))
+    job = _Job(conn, session, seq, call, progress=message.get("progress") is True)
+    if session.announced_only and name in session.tool_names:
+        _admit_announced(host, job)
+    else:
+        _admit(host, job)
+
+
+def _admit_announced(host: _Host, job: _Job) -> None:
+    """Admit ``job`` once the turn's stream announced it (:mod:`announced`)."""
+    call = job.call
+    try:
+        mentioned = file_references.mentioned(call.arguments)
+        key = None if mentioned else announced.key_of(call.tool, call.arguments)
+    except file_references.Unmatchable:
+        mentioned, key = False, None
+    if key is None:
+        text = announced.FILE_TEXT if mentioned else announced.UNANNOUNCED_TEXT
+        refusal = ToolOutcome(text.format(name=call.tool[:80]), is_error=True)
+        _send(host, job.conn, _result_frame(job.seq, refusal))
+        return
+    with _lock:
+        ready = job.session._announcements.take(key, job, time.monotonic())
+    if ready:
+        _admit(host, job)
+
+
+def _expire_unannounced(host: _Host) -> None:
+    now = time.monotonic()
+    with _lock:
+        late = [
+            job
+            for session in _sessions.values()
+            if session.announced_only
+            for job in session._announcements.expired(now)
+        ]
+    for job in late:
+        name = job.call.tool[:80]
+        logger.warning(f"The engine bridge refused a call of {name} its stream never announced")
+        refusal = ToolOutcome(announced.UNANNOUNCED_TEXT.format(name=name), is_error=True)
+        _send(host, job.conn, _result_frame(job.seq, refusal))
 
 
 def _on_cancel(conn: _Conn, session: BridgeSession, seq: int) -> None:
@@ -1310,6 +1428,8 @@ def _on_cancel(conn: _Conn, session: BridgeSession, seq: int) -> None:
     withdraw its request while it waits for the trader. A call already running runs on;
     one being parked is withdrawn as it parks."""
     with _lock:
+        if session._announcements.drop(lambda job: job.conn is conn and job.seq == seq):
+            return
         waiting = next(
             (job for job in session._waiting if job.conn is conn and job.seq == seq), None
         )
@@ -1455,11 +1575,15 @@ def _work(host: _Host) -> None:
         call = job.call
         outcome: ToolOutcome | None
         try:
-            outcome = job.session.refusal_after_asking(call.tool)
+            outcome = job.session.next_part(call)
+            if outcome is None:
+                outcome = job.session.refusal_after_asking(call.tool)
+                if outcome is not None:
+                    outcome = job.session.shaped(call, outcome)
             if outcome is None:
                 kind = job.session.gate(call.tool)
                 if kind is None:
-                    outcome = job.session.run_call(call)
+                    outcome = job.session.shaped(call, job.session.run_call(call))
                 elif job.session.needs_progress and not job.progress:
                     outcome = ToolOutcome(
                         NO_PROGRESS_TEXT.format(name=call.tool[:80]), is_error=True
@@ -1667,7 +1791,7 @@ def _finish_decided(host: _Host, decided: _Decided) -> None:
     finally:
         remove_all_scoped_sessions()
     if outcome is not None and job is not None:
-        _send(host, job.conn, _result_frame(job.seq, outcome))
+        _send(host, job.conn, _result_frame(job.seq, job.session.shaped(job.call, outcome)))
 
 
 def _shut(host: _Host) -> None:

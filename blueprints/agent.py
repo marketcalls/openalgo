@@ -145,6 +145,7 @@ from services.agent.engines import keys as engine_keys
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
 from services.agent.engines import standalone as engine_standalone
+from services.agent.engines import leftovers as engine_leftovers
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
 from services.agent.engines.spec import (
@@ -2667,6 +2668,13 @@ def _sign_in_flow(spec: EngineSpec, raw: Any) -> dict[str, Any]:
     if pasted is not None:
         code = None
         url = pasted.accept_link(raw_url) if state == "pending" else None
+    elif spec.sign_in.kind == "browser":
+        code = None
+        url = (
+            spec.sign_in.accept_link(raw_url)
+            if state == "pending" and isinstance(raw_url, str)
+            else None
+        )
     else:
         code = (
             raw_code
@@ -2824,6 +2832,9 @@ def install_engine(kind: str):
         return refusal
     if engine_standalone.offered(spec) is None:
         return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
+    never = engine_discovery.never_runs_here(spec)
+    if never is not None:
+        return _error(never, 409)
     settings, refusal = _saved_engines()
     if refusal:
         return refusal
@@ -2831,6 +2842,42 @@ def install_engine(kind: str):
     started = engine_standalone.start_install(spec, lambda: engine_discovery.request_refresh(paths))
     if not started:
         return _error(f"OpenAlgo is installing {spec.title} already.", 409)
+    return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>/install", methods=["DELETE"])
+@check_session_validity
+@_test_limit
+def remove_engine(kind: str):
+    """Remove the engine's own copy and what it left on this machine: its chats'
+    working folders and homes, and on Windows their app containers and every
+    grant it made. Its sign-in stays. Returns at once, like Install.
+
+    Returns:
+        202 ``{data: {own_copy}}``; 404 for an engine with no copy of its own;
+        409 while it installs or removes, or while one of its chats answers.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if engine_standalone.offered(spec) is None:
+        return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
+    if any(run.spec.kind == spec.kind for run in engine_run.running()):
+        return _error(
+            f"A {spec.title} chat is answering. Stop it or let it finish, then choose Remove again.",
+            409,
+        )
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    paths = engine_discovery.saved_cli_paths(settings)
+    started = engine_standalone.start_remove(
+        spec,
+        lambda: engine_leftovers.everything(spec),
+        lambda: engine_discovery.request_refresh(paths),
+    )
+    if not started:
+        return _error(f"OpenAlgo is installing or removing {spec.title} now.", 409)
     return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
 
 
@@ -6164,6 +6211,7 @@ def delete_conversation(conversation_id: int):
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
     engine_sessions.tidy(engine, conversation_id)
+    engine_leftovers.after_delete(engine, conversation_id)
     media_store.forget_conversation(conversation_id)
     mcp_app_store.forget_conversation(conversation_id)
     agent_events.inbox_changed()

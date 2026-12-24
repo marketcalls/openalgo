@@ -199,6 +199,44 @@ shows the built-in bot's. The command levels are now this one setting.
     once you come forward, and asks for the rest until you choose "As the bot"
     again in that chat.
 
+### Agent: Grok Build SDK, a new engine
+
+- **The Agent on a paid Grok Build plan.** Grok Build SDK joins Claude Code,
+  Codex, OpenCode, Antigravity and Grok Build in Agent settings, Engines. It
+  runs through Grok Build's own SDK (the `cursor-sdk` package) on Windows,
+  macOS and Linux, Docker included, and everywhere an engine runs, the
+  /trading Assistant panel included. Guide:
+  [userguide/grok-build-sdk.md](userguide/grok-build-sdk.md).
+- **Install from Engines.** OpenAlgo downloads `cursor-sdk` 1.6.1 for your
+  machine from PyPI, checks it against the sha256 it was tested with, and
+  keeps it in its own engines folder, never in its Python environment. The
+  package is proprietary, so it is never in this repository; the Docker
+  image installs it when it is built. Every file of the package is checked
+  again before each sign-in and each turn. If 1.6.1 leaves PyPI, a new
+  install fails while existing installs and images already built keep
+  working; a new `docker build` of this release then fails at its install
+  step.
+- **Sign in from the browser.** OpenAlgo shows Grok Build's sign-in link;
+  signing in makes a key named OpenAlgo, sealed in the Agent's vault. **The
+  key lasts 90 days: sign in again when the row asks** (from 7 days before
+  it ends). Sign out deletes it from OpenAlgo; to end it at Grok Build too,
+  delete it on the dashboard's API keys page, which the Sign out dialog links.
+- **A paid plan is needed.** A Free account, the one SuperGrok includes, reads
+  "Grok Build SDK needs a paid Grok Build plan".
+- **Only OpenAlgo's tools.** The SDK's built-in tools are off, and of its MCP
+  tools only listing and calling OpenAlgo's are on; no Cursor settings are
+  read, every other tool approval is refused, and the safety test fails on any
+  tool the model names beyond OpenAlgo's and those two, except the SDK's MCP
+  sign-in tool listed under OpenAlgo's tools, which is always refused and
+  whose call is a breach. As with
+  Antigravity, its chats get no order tools.
+- **Telemetry.** The SDK reports usage events to Cursor, Grok Build's
+  provider, under your key (runs created and completed, timings, errors).
+  OpenAlgo cannot switch this off.
+- **Existing installs are unaffected.** No migration and no new Python
+  dependency; the Grok Build engine (the `grok` CLI with SuperGrok sign-in)
+  is unchanged.
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest

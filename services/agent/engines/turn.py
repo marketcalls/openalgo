@@ -66,6 +66,11 @@ class BridgeMount(Protocol):
         """Whether the engine has asked this session for its tool list. Never blocks."""
         ...
 
+    def announce(self, tool: str, arguments: object) -> None:
+        """The turn's stream announced a call of ``tool`` with ``arguments``: with
+        ``Confinement.calls_announced``, the bridge runs one such call. Never blocks."""
+        ...
+
     def received(self, tool: str) -> int:
         """How many calls of ``tool`` reached the bridge this turn, refused ones
         included. Never blocks."""
@@ -297,6 +302,11 @@ class TurnProtocol(Protocol):
 
     def on_stderr(self, line: bytes) -> Step:
         """One stderr line, without its newline. The line is logged either way."""
+        ...
+
+    def secrets(self) -> tuple[bytes, ...]:
+        """What the last :meth:`launch` handed the child that its stderr log must
+        never hold."""
         ...
 
     def interrupt(self) -> list[bytes]:

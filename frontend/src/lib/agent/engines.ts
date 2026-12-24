@@ -110,6 +110,7 @@ export const CHAT_ENGINES: ReadonlySet<EngineKind> = new Set<EngineKind>([
   'codex',
   'opencode',
   'antigravity',
+  'grok_build',
 ])
 
 /**

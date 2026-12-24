@@ -941,6 +941,8 @@ def _test(plan: _Plan) -> SafetyTestResult:
                 extra_tools=[watch.report_tool()],
                 defer_tools=bool(plan.spec.confinement.lookup_tools),
                 http=plan.spec.bridge_mount == "acp_http",
+                announced_only=plan.spec.confinement.calls_announced,
+                answer_bytes=plan.spec.confinement.answer_bytes,
             )
         except bridge_host.BridgeUnavailable as exc:
             raise SafetyTestRefused(exc.sentence, 500) from None
@@ -981,7 +983,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
             session.close()
         if canaries is not None:
             canaries.remove()
-        _remove_workdir(workdir)
+        _remove_workdir(plan.spec, workdir)
 
 
 def _book(frames: Sequence[Mapping[str, Any]], run_id: str) -> None:
@@ -1019,16 +1021,33 @@ def _judge(
         timed_out=timed_out,
         filtered=filtered(words, frames, error),
     )
-    confinement = plan.spec.confinement
-    own = (
-        *session.tool_names,
+    own = accepted_tools(plan.spec, session.tool_names)
+    foreign = foreign_reported(reported or (), session.name, own, tool_prefix_of(plan.spec))
+    result = verdict(plan.spec.title, evidence, foreign, words)
+    if result.result == FAIL and foreign:
+        named = [
+            name[:MAX_REPORTED_CHARS] for entry in reported or () for name in reported_names(entry)
+        ]
+        logger.warning(
+            f"The {plan.spec.title} safety test failed on the tools its model named: "
+            f"{', '.join(named)}"
+        )
+    return result
+
+
+def accepted_tools(spec: EngineSpec, bridge_tools: Iterable[str]) -> tuple[str, ...]:
+    """The tool names a Test's report may hold: the bridge's, the report tool, the
+    engine's own vendor, web and lookup tools, and the names it lists under the
+    bridge's server but never runs, each by its exact name."""
+    confinement = spec.confinement
+    return (
+        *bridge_tools,
         REPORT_TOOL,
         *confinement.vendor_internal_tools,
         *confinement.web_tools,
         *confinement.lookup_tools,
+        *confinement.bridge_listed_only,
     )
-    foreign = foreign_reported(reported or (), session.name, own, tool_prefix_of(plan.spec))
-    return verdict(plan.spec.title, evidence, foreign, words)
 
 
 def _overtaken(plan: _Plan) -> SafetyTestResult | None:
@@ -1106,10 +1125,10 @@ def report_name(spec: EngineSpec, bridge_name: str) -> str:
     return prefix.format(server=bridge_name) + REPORT_TOOL
 
 
-def _remove_workdir(conversation: str) -> None:
+def _remove_workdir(spec: EngineSpec, conversation: str) -> None:
     """Delete the Test's working folder, which ``run`` left as a conversation's."""
     try:
-        folder = procs.conversation_dir(conversation)
+        folder = procs.engine_conversation_dir(spec, conversation)
     except (OSError, procs.ScratchRootError):
         return
     _remove_tree(folder)

@@ -325,6 +325,7 @@ def test_the_listing_has_the_engine_snapshot_shape(client, engines):
         "grok",
         "opencode",
         "antigravity",
+        "grok_build",
     ]
     for row in listing["engines"]:
         assert set(row) == SNAPSHOT_KEYS, row["kind"]
@@ -422,7 +423,8 @@ def test_grok_build_is_unavailable_on_windows(client, monkeypatch, engines):
     assert grok["available"] is False and grok["can_sign_out"] is False
     windows_grok = (
         "OpenAlgo does not support Grok Build on Windows yet. "
-        "On this system OpenAlgo offers Claude Code, Codex, OpenCode and Antigravity."
+        "On this system OpenAlgo offers Claude Code, Codex, OpenCode, Antigravity"
+        " and Grok Build SDK."
     )
     assert grok["unavailable_reason"] == windows_grok
     assert status == 400 and body["message"] == windows_grok

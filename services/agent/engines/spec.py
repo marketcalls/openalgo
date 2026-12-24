@@ -22,7 +22,7 @@ import string
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 if TYPE_CHECKING:
@@ -30,7 +30,14 @@ if TYPE_CHECKING:
     from services.agent.engines.status import SignInStatus
 
 #: Every engine kind this release defines, in engines.md section 1 order.
-ENGINE_KINDS: tuple[str, ...] = ("claude_code", "codex", "grok", "opencode", "antigravity")
+ENGINE_KINDS: tuple[str, ...] = (
+    "claude_code",
+    "codex",
+    "grok",
+    "opencode",
+    "antigravity",
+    "grok_build",
+)
 
 _SPEC_MODULES: Mapping[str, str] = {
     "claude_code": "services.agent.engines.claude",
@@ -38,10 +45,11 @@ _SPEC_MODULES: Mapping[str, str] = {
     "grok": "services.agent.engines.acp.grok",
     "opencode": "services.agent.engines.acp.opencode",
     "antigravity": "services.agent.engines.acp.antigravity",
+    "grok_build": "services.agent.engines.acp.grok_build",
 }
 
 PROTOCOLS = ("claude_stream", "codex_app_server", "acp")
-SIGN_IN_KINDS = ("terminal", "device", "acp_browser", "pasted_code", "none")
+SIGN_IN_KINDS = ("terminal", "device", "acp_browser", "pasted_code", "browser", "none")
 BRIDGE_MOUNTS = (
     "claude_mcp_config",
     "codex_overrides",
@@ -77,10 +85,11 @@ class InstallStep:
 
     ``method`` says how the server form is built: ``npm`` installs ``package``
     per user under ``<home>/.local``; ``script`` pipes ``script_url`` into
-    ``shell``. OpenAlgo never runs either.
+    ``shell``. OpenAlgo never runs either. ``pip`` has no command at all: the
+    engine is a package only OpenAlgo installs, from its pinned release.
     """
 
-    method: Literal["npm", "script"]
+    method: Literal["npm", "script", "pip"]
     text: str
     package: str | None = None
     script_url: str | None = None
@@ -100,6 +109,18 @@ def script(url: str, shell: str = "bash") -> InstallStep:
 
 
 @dataclass(frozen=True)
+class Leftovers:
+    """What an engine leaves beside its program: ``conversation`` clears one
+    deleted chat's, ``stale`` those whose chat is gone, at app start, and
+    ``everything`` all of them, before its own copy is removed. Each runs on a
+    real thread and raises nothing."""
+
+    conversation: Callable[[int], None]
+    stale: Callable[[], None]
+    everything: Callable[[], None]
+
+
+@dataclass(frozen=True)
 class Install:
     """How a person installs and updates the CLI themselves.
 
@@ -108,7 +129,11 @@ class Install:
     update subcommand where it has one; otherwise the update is the install step
     again at the latest release. ``native`` is the vendor's self-contained
     installer, which needs no Node.js: OpenAlgo's Docker image has none, so it is
-    the step shown there in place of an ``npm`` one.
+    the step shown there in place of an ``npm`` one. ``refused_here`` says why
+    this machine cannot run the engine at all (no boundary it needs), or None;
+    the row shows it in place of Install and Sign in. ``leftovers`` is what an
+    engine leaves on this machine beside its program, for
+    :mod:`services.agent.engines.leftovers` to clear.
     """
 
     steps: Mapping[str, InstallStep]
@@ -116,6 +141,8 @@ class Install:
     unavailable: str | None = None
     update_args: tuple[str, ...] | None = None
     native: InstallStep | None = None
+    refused_here: Callable[[], str | None] | None = None
+    leftovers: Leftovers | None = None
 
     def step_for(self, platform: str) -> InstallStep | None:
         for key in _platform_keys(platform):
@@ -329,6 +356,23 @@ class PastedCode:
         return text
 
 
+class BrowserSignIn(Protocol):
+    """OpenAlgo's own sign-in for an engine whose program has none to start: the
+    same calls :mod:`services.agent.engines.device_login` answers, by kind.
+
+    Security invariant: what it signs in with is sealed in OpenAlgo's vault and
+    never reaches a log, a file or a reply; a flow carries only its link.
+    """
+
+    def start(self, kind: str, *, force: bool = False) -> object: ...
+
+    def status(self, kind: str) -> object: ...
+
+    def cancel(self, kind: str) -> object: ...
+
+    def sign_out(self, kind: str) -> object: ...
+
+
 @dataclass(frozen=True)
 class SignIn:
     """How a person signs this CLI in, and what OpenAlgo may start for it.
@@ -347,6 +391,9 @@ class SignIn:
     OpenAlgo runs that sign-in or sign-out: with the engine's own home
     (``EngineSpec.private_home``), where its turns look for the sign-in, and
     the engine's ``env_switches`` for it.
+
+    For ``browser``, OpenAlgo's own sign-in (:attr:`browser`) shows one link
+    that must pass ``link``; there is no code and no terminal command.
 
     ``per_provider`` is set for a CLI that keeps one sign-in per provider
     (OpenCode): its sign-in adds a provider or replaces a key, so the panel
@@ -369,6 +416,7 @@ class SignIn:
     pasted: PastedCode | None = None
     terminal_in_own_home: bool = False
     missing: Callable[[str, Collection[str]], str | None] | None = None
+    browser: BrowserSignIn | None = None
 
     def signed_out(self, title: str, then: str) -> str:
         """The sentence for a CLI OpenAlgo finds signed out, ending with ``then``. An
@@ -390,6 +438,8 @@ class SignIn:
 
     @property
     def started_by_openalgo(self) -> bool:
+        if self.kind == "browser":
+            return self.browser is not None
         if self.login_args is None:
             return False
         if self.kind == "pasted_code":
@@ -595,6 +645,23 @@ class Confinement:
     ``tripped_by`` are tools of its own the engine keeps whatever OpenAlgo
     sets, any call of which ends the turn as a breach and keeps the engine off
     until its Test passes again; Agent settings names them.
+
+    ``bridge_listed_only`` are exact names the engine's model is offered under
+    the bridge's own MCP server that the bridge does not serve and the engine
+    must never run. Security invariant: the Test accepts one only as a listing,
+    bare or as ``mcp__<this bridge>__<name>`` (under any other server it fails
+    the Test), and a call of one under the bridge's name is a breach at once.
+
+    ``calls_announced`` is True for an engine whose own runtime may change a
+    call's arguments after its model wrote them. Security invariant: its bridge
+    runs a call only once the stream announced that tool with equal arguments
+    (:mod:`services.agent.engines.announced`), and an announced call with a
+    ``$file:`` reference is a breach.
+
+    ``answer_bytes`` is the most UTF-8 bytes of one tool answer the engine
+    takes in whole; with it, the bridge sends a longer answer in numbered
+    parts and every answer without local paths
+    (:mod:`services.agent.engines.answer_parts`). 0 sends answers whole.
     """
 
     lever: str = ""
@@ -608,6 +675,9 @@ class Confinement:
     tool_prefix: str = ""
     test_wording: SafetyTestWording | None = None
     tripped_by: tuple[str, ...] = ()
+    bridge_listed_only: tuple[str, ...] = ()
+    calls_announced: bool = False
+    answer_bytes: int = 0
 
 
 @dataclass(frozen=True)
@@ -733,13 +803,51 @@ class EngineKey:
 @dataclass(frozen=True)
 class ReleaseAsset:
     """One platform's archive of a :class:`Release`: its https link, its size and
-    sha256, the path of the program inside it and that program's sha256."""
+    sha256, the path of the program inside it and that program's sha256.
+
+    ``unpack`` names the archive's top folders that are put in place whole, for
+    a release that is a package rather than one program (a Python wheel).
+    ``record`` is then the wheel's RECORD, pinned by ``record_sha256``.
+
+    Security invariant: an unpacked package is used only while its RECORD
+    matches the pin and every file under ``unpack`` is one RECORD lists, with
+    the sha256 it lists: a changed, added or linked file refuses the package.
+    """
 
     url: str
     sha256: str
     size: int
     program: str
     program_sha256: str
+    unpack: tuple[str, ...] = ()
+    record: str = ""
+    record_sha256: str = ""
+
+
+@dataclass(frozen=True)
+class ReleasePart:
+    """One more archive a platform's install needs: its https link, size and
+    sha256, and the folder under the extras' folder every member of it goes in."""
+
+    url: str
+    sha256: str
+    size: int
+    into: str = ""
+
+
+@dataclass(frozen=True)
+class ReleaseExtras:
+    """What a platform's install puts in ``folder`` of the version folder beside
+    the program: every member of each part, then pinned whole by
+    ``tree_sha256`` (``standalone.tree_digest``).
+
+    Security invariant: the program is used only while that folder's tree
+    digest is the pinned one: a changed, added, missing or linked file
+    refuses it."""
+
+    folder: str
+    parts: tuple[ReleasePart, ...]
+    tree_sha256: str
 
 
 @dataclass(frozen=True)
@@ -748,7 +856,8 @@ class Release:
     (:mod:`services.agent.engines.standalone`): its version, the only hosts its
     downloads and their redirects may reach, each platform's archive by
     ``standalone.release_platform`` key, and per platform the program sha256 of
-    earlier pinned releases, still used until this one is installed.
+    earlier pinned releases, still used until this one is installed, and per
+    platform what else its install downloads (:class:`ReleaseExtras`).
 
     Security invariant: with ``mac_team_id``, a macOS program is installed and
     used only while ``codesign`` finds it signed with a Developer ID that Apple
@@ -760,6 +869,7 @@ class Release:
     assets: Mapping[str, ReleaseAsset]
     previous: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     mac_team_id: str | None = None
+    extras: Mapping[str, ReleaseExtras] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

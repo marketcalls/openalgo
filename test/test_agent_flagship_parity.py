@@ -82,8 +82,12 @@ from test_agent_engines_antigravity import (  # noqa: E402
 )
 
 USER = "parity-trader"
-MODEL_KINDS = ("api", "claude_code", "codex", "opencode", "antigravity")
+MODEL_KINDS = ("api", "claude_code", "codex", "opencode", "antigravity", "grok_build")
 SURFACES = ("chat", "chart")
+#: The frame of one part of a long answer (``answer_parts.framed``), and its total.
+PART = re.compile(
+    r"^\[Part \d+ of (\d+) of the answer of \w+\.\]\n\n|\n\n\[(?:Call|That was) [^\]]*\]$"
+)
 MARKUP = 'root = Col([title])\ntitle = Title("Funds", "lg")'
 
 #: Each capability: the tool behind it, a call's arguments, and the card it draws.
@@ -508,17 +512,21 @@ class ApiChat:
 class EngineChat:
     """An engine's turn through the bridge, its tools listed and named as its spec says:
     Claude Code defers most by name, and Claude Code, OpenCode and Antigravity put a
-    prefix before each name."""
+    prefix before each name. Grok Build SDK's stream announces each call before it
+    reaches the bridge, and it reads a long answer part by part."""
 
     def __init__(self, chat: int, kind: str, cards: bool = True, surface: str = "chat") -> None:
         spec = get_spec(kind)
         self.own_web = bool(spec.confinement.web_tools)
         self.context = _context(chat, viz_sink.new_sink(), cards, surface)
+        self.announces = spec.confinement.calls_announced
         self.session = bridge_host.open_session(
             self.context,
             ask_trader=True,
             defer_tools=bool(spec.confinement.lookup_tools),
             tool_prefix=tool_prefix_of(spec),
+            announced_only=self.announces,
+            answer_bytes=spec.confinement.answer_bytes,
         )
         self.prefix = tool_prefix_of(spec).format(server=self.session.name)
         self.session.attach("run-parity", kind)
@@ -560,8 +568,28 @@ class EngineChat:
     def descriptions(self) -> dict[str, str]:
         return {entry["name"]: entry["description"] for entry in self.session.listing}
 
-    def said(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str, list[Any]]:
+    def _announce(self, tool: str, arguments: dict[str, Any]) -> None:
+        if self.announces:
+            self.session.announce(tool, arguments)
+
+    def call_tool(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """The call as the engine makes it: announced first where its stream does,
+        and every part of a long answer read and joined."""
+        self._announce(tool, arguments)
         result = self.client.call_tool(tool, arguments)
+        text = str(result["content"][0].get("text", "")) if result.get("content") else ""
+        found = PART.match(text)
+        if found is None:
+            return result
+        bodies = [PART.sub("", text)]
+        for _ in range(int(found.group(1)) - 1):
+            self._announce(tool, arguments)
+            following = self.client.call_tool(tool, arguments)
+            bodies.append(PART.sub("", str(following["content"][0]["text"])))
+        return {**result, "content": [{"type": "text", "text": "".join(bodies)}]}
+
+    def said(self, tool: str, arguments: dict[str, Any]) -> tuple[bool, str, list[Any]]:
+        result = self.call_tool(tool, arguments)
         text = "".join(str(part.get("text", "")) for part in result["content"])
         return not result["isError"], text, self.session.take_frames(tool, arguments)
 
@@ -571,6 +599,7 @@ class EngineChat:
 
     def card(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         """The card the engine's request for ``tool`` shows; the trader then denies it."""
+        self._announce(tool, arguments)
         seq = self.client.send_request("tools/call", {"name": tool, "arguments": arguments})
         frames: list[Any] = []
 
@@ -591,13 +620,13 @@ class EngineChat:
         )
 
     def read(self, tool: str, arguments: dict[str, Any]) -> str:
-        result = self.client.call_tool(tool, arguments)
+        result = self.call_tool(tool, arguments)
         assert not result["isError"], result
         return result["content"][0]["text"]
 
     def ends_turn_on(self, tool: str) -> bool:
         """After the call, the bridge refuses the rest of the turn, so the engine ends it."""
-        refused = self.client.call_tool("routine_manage", {"action": "list"})
+        refused = self.call_tool("routine_manage", {"action": "list"})
         said = refused["content"][0]["text"]
         return refused["isError"] and said == bridge_host.ASKED_TEXT.format(name="routine_manage")
 

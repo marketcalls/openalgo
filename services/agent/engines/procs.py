@@ -245,6 +245,21 @@ def set_for_child(
     return values
 
 
+def _instance(spec: EngineSpec) -> str:
+    from services.agent.engines.instance import InstanceUnknown, instance_id
+
+    try:
+        return instance_id()
+    except InstanceUnknown as exc:
+        raise ScratchRootError(
+            str(exc),
+            sentence=(
+                f"OpenAlgo could not read its own settings to find {spec.title}'s folder. "
+                "Choose Check again in Agent settings."
+            ),
+        ) from None
+
+
 def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None) -> Path:
     """The engine's own folder, ``home-<kind>`` (``home-<kind>-<install>`` for
     ``EngineSpec.private_home_per_instance``), without creating or checking it:
@@ -257,18 +272,7 @@ def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None)
     source = os.environ if source is None else source
     name = f"home-{spec.kind}"
     if spec.private_home_per_instance:
-        from services.agent.engines.instance import InstanceUnknown, instance_id
-
-        try:
-            name = f"{name}-{instance_id()}"
-        except InstanceUnknown as exc:
-            raise ScratchRootError(
-                str(exc),
-                sentence=(
-                    f"OpenAlgo could not read its own settings to find {spec.title}'s folder. "
-                    "Choose Check again in Agent settings."
-                ),
-            ) from None
+        name = f"{name}-{_instance(spec)}"
     if spec.private_home_kept and not IS_WINDOWS:
         kept = user_home(source) / ".local" / "state" / "openalgo" / "engines"
         return kept / name
@@ -618,6 +622,19 @@ def conversation_dir(conversation_id: object) -> Path:
     """A conversation's working folder, ``<root>/c-<sha256(id)[:16]>``."""
     digest = hashlib.sha256(str(conversation_id).encode("utf-8")).hexdigest()[:16]
     return _private_child(f"c-{digest}", check_markers=True)
+
+
+def engine_conversation_dir(spec: EngineSpec, conversation_id: object) -> Path:
+    """``spec``'s working folder for a conversation: for
+    ``EngineSpec.private_home_per_instance`` one of this install's own, since
+    two installs under one account count their conversations alike.
+
+    Raises:
+        ScratchRootError: This install's name could not be read.
+    """
+    if not spec.private_home_per_instance:
+        return conversation_dir(conversation_id)
+    return conversation_dir(f"{_instance(spec)}-{conversation_id}")
 
 
 def run_dir(run_id: str) -> Path:

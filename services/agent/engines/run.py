@@ -628,8 +628,10 @@ HIDDEN = b"[hidden]"
 
 
 def hidden_values(spec: EngineSpec, bridge: BridgeMount | None) -> tuple[bytes, ...]:
-    """What the turn's stderr log must never hold: the token of the bridge's stdio
-    server, and the bearer of an HTTP bridge, which the engine was handed and may print."""
+    """What the turn's stderr log must never hold of the bridge: the token of its
+    stdio server, and the bearer of an HTTP bridge, which the engine was handed
+    and may print. The protocol adds what its launch handed the engine
+    (:meth:`TurnProtocol.secrets`)."""
     if bridge is None:
         return ()
     env = bridge.mcp_server.get("env") or {}
@@ -1030,7 +1032,7 @@ class EngineRun:
 
     def _drive(self) -> None:
         try:
-            cwd = procs.conversation_dir(self.request.conversation_id)
+            cwd = procs.engine_conversation_dir(self.spec, self.request.conversation_id)
             folder = procs.run_dir(self.run_id)
             self._run_folder = folder
             procs.remove_left_behind(folder.parent, older_than_s=LEFT_BEHIND_AFTER_S)
@@ -1163,7 +1165,7 @@ class EngineRun:
         self._start_feeder(proc)
         lines = LineReader(proc.stdout, output_cap=MAX_ENGINE_OUTPUT_BYTES)
         errors = procs.PipeReader(proc.stderr)
-        hider = _Hider(self._hidden)
+        hider = _Hider((*self._hidden, *self._protocol.secrets()))
         error_lines = _StderrLines()
         while True:
             try:

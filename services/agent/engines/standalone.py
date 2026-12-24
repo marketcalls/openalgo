@@ -10,11 +10,22 @@ search path, it puts a program's folder there, after every other folder, only
 when that program matches the pin of this release or of an earlier pinned one
 on this platform, hashed again unless its size, change time and file id are
 those last hashed. A copy the trader installs always comes first.
+
+A release that is a package (``ReleaseAsset.unpack``, a Python wheel) is put in
+place whole, inside its version's folder, and is never put on the search path:
+its spec finds it itself. Every file of it is checked against the wheel's
+pinned RECORD whenever it is looked for, not its program alone. The Docker
+image holds none of them: inside Docker too, Install puts them in the home
+volume.
 """
 
 from __future__ import annotations
 
+import base64
+import csv
+import functools
 import hashlib
+import io
 import os
 import platform as host
 import shutil
@@ -26,14 +37,22 @@ import zipfile
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
 from glob import glob
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import IO, Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from services.agent.engines import procs
-from services.agent.engines.spec import EngineSpec, Release, ReleaseAsset, all_specs
+from services.agent.engines.spec import (
+    EngineSpec,
+    Release,
+    ReleaseAsset,
+    ReleaseExtras,
+    ReleasePart,
+    all_specs,
+    get_spec,
+)
 from utils import real_threading
 from utils.logging import get_logger
 
@@ -46,6 +65,8 @@ MAX_REDIRECTS = 5
 CODESIGN = "/usr/bin/codesign"
 CODESIGN_TIMEOUT_S = 120.0
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
+#: The most an unpacked package may hold, against an archive that would fill the disk.
+MAX_UNPACKED_BYTES = 1 << 30
 
 
 class InstallRefused(Exception):
@@ -67,7 +88,7 @@ def release_platform(
     arch = "arm64" if word in ("arm64", "aarch64") else "x64"
     if system.startswith("linux"):
         if musl is None:
-            musl = bool(glob("/lib/ld-musl-*"))
+            musl = host.libc_ver()[0] != "glibc" and bool(glob("/lib/ld-musl-*"))
         return f"linux-{arch}-musl" if musl else f"linux-{arch}"
     return f"{'win32' if system == 'win32' else system}-{arch}"
 
@@ -88,8 +109,16 @@ def program_name(spec: EngineSpec, platform_key: str) -> str:
 
 def program_path(spec: EngineSpec, version: str, source: Mapping[str, str] | None = None) -> Path:
     """Where ``spec``'s own program of ``version`` sits, checked or not."""
+    asset = offered(spec)
+    if asset is not None and asset.unpack:
+        return programs_root(source) / spec.kind / version / asset.program
     folder = programs_root(source) / spec.kind / version / "bin"
     return folder / program_name(spec, release_platform())
+
+
+def _roots(spec: EngineSpec, source: Mapping[str, str] | None) -> list[Path]:
+    """Where ``spec``'s own copies may be."""
+    return [programs_root(source)]
 
 
 def offered(spec: EngineSpec) -> ReleaseAsset | None:
@@ -98,20 +127,21 @@ def offered(spec: EngineSpec) -> ReleaseAsset | None:
     return None if release is None else release.assets.get(release_platform())
 
 
-_digests: dict[Path, tuple[tuple[int, int, int], str]] = {}
+_digests: dict[Path, tuple[tuple[int, int, int, int], str]] = {}
 _digests_lock = real_threading.Lock()
 
 
 def _digest_of(path: Path) -> str | None:
     """The sha256 of the regular file at ``path``, read again only when its size,
-    change time or file id changes; None for a link, a folder or no file."""
+    modification time, change time or file id changes; None for a link, a
+    folder or no file."""
     try:
         info = os.lstat(path)
     except OSError:
         return None
     if not stat.S_ISREG(info.st_mode):
         return None
-    key = (info.st_size, info.st_mtime_ns, info.st_ino)
+    key = (info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino)
     with _digests_lock:
         known = _digests.get(path)
     if known is not None and known[0] == key:
@@ -126,6 +156,113 @@ def _digest_of(path: Path) -> str | None:
     with _digests_lock:
         _digests[path] = (key, digest.hexdigest())
     return digest.hexdigest()
+
+
+def _record_digests(record: Path) -> dict[str, str] | None:
+    """Each file a wheel's RECORD lists, by its path inside the wheel, with its
+    sha256 in hex; None for a RECORD that cannot be read or names another hash."""
+    try:
+        text = record.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    listed: dict[str, str] = {}
+    for row in csv.reader(io.StringIO(text)):
+        if not row:
+            continue
+        if len(row) != 3:
+            return None
+        name, hashed, _size = row
+        if not hashed:
+            continue
+        algorithm, _sep, encoded = hashed.partition("=")
+        if algorithm != "sha256":
+            return None
+        try:
+            listed[name] = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).hex()
+        except ValueError:
+            return None
+    return listed
+
+
+def _is_link(path: Path) -> bool:
+    """A symbolic link, or on Windows any reparse point (a junction included)."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return True
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & reparse)
+
+
+def package_intact(version: Path, asset: ReleaseAsset) -> bool:
+    """Whether the package unpacked in ``version`` is the wheel's: its RECORD the
+    pinned one, every file under ``asset.unpack`` listed there with that sha256,
+    no listed file missing and no link anywhere. Files are hashed again only
+    when their size, change time or file id changes."""
+    if not asset.record or not asset.record_sha256:
+        return False
+    record = version.joinpath(*PurePosixPath(asset.record).parts)
+    if _digest_of(record) != asset.record_sha256:
+        return False
+    listed = _record_digests(record)
+    if listed is None:
+        return False
+    seen = 0
+    for top in asset.unpack:
+        base = version / top
+        if _is_link(base):
+            return False
+        for folder, folders, files in os.walk(base):
+            here = Path(folder)
+            if any(_is_link(here / name) for name in folders):
+                return False
+            for name in files:
+                path = here / name
+                inside = path.relative_to(version).as_posix()
+                if inside == asset.record:
+                    continue
+                want = listed.get(inside)
+                if want is None or _digest_of(path) != want:
+                    return False
+                seen += 1
+    return seen == len(listed)
+
+
+def tree_digest(folder: Path) -> str | None:
+    """The sha256 over every file under ``folder``, by its path below it and its
+    own sha256, in path order; None when it holds a link or cannot be read."""
+    if _is_link(folder) or not folder.is_dir():
+        return None
+    rows: list[str] = []
+    for here, folders, files in os.walk(folder):
+        place = Path(here)
+        if any(_is_link(place / name) for name in folders):
+            return None
+        for name in files:
+            path = place / name
+            digest = _digest_of(path)
+            if digest is None:
+                return None
+            rows.append(f"{path.relative_to(folder).as_posix()}\0{digest}\n")
+    return hashlib.sha256("".join(sorted(rows)).encode()).hexdigest()
+
+
+def extras_of(release: Release, platform_key: str | None = None) -> ReleaseExtras | None:
+    return release.extras.get(platform_key or release_platform())
+
+
+def extras_intact(release: Release, version: Path, platform_key: str | None = None) -> bool:
+    """Whether ``version`` holds this platform's extras as pinned; true when it needs none."""
+    extras = extras_of(release, platform_key)
+    if extras is None:
+        return True
+    return tree_digest(version.joinpath(*PurePosixPath(extras.folder).parts)) == extras.tree_sha256
+
+
+def download_size(release: Release, asset: ReleaseAsset) -> int:
+    """All an install downloads for this platform, in bytes."""
+    extras = extras_of(release)
+    return asset.size + (sum(part.size for part in extras.parts) if extras else 0)
 
 
 def run_codesign(args: list[str]) -> int | None:
@@ -214,10 +351,30 @@ def verified_program(spec: EngineSpec, source: Mapping[str, str] | None = None) 
         return None
     platform_key = release_platform()
     pinned = _pinned(release, platform_key)
-    for version in _versions(programs_root(source) / spec.kind):
-        program = version / "bin" / program_name(spec, platform_key)
-        if _digest_of(program) in pinned and _signed_by_maker(release, platform_key, program):
-            return program
+    asset = release.assets.get(platform_key)
+    if asset is None and not spec.cli_names:
+        return None
+    inside = (
+        PurePosixPath(asset.program).parts
+        if asset is not None and asset.unpack
+        else ("bin", program_name(spec, platform_key))
+    )
+    for root in _roots(spec, source):
+        for version in _versions(root / spec.kind):
+            program = version.joinpath(*inside)
+            if asset is not None and asset.unpack:
+                if version.name != release.version:
+                    continue
+                if (
+                    _digest_of(program) != asset.program_sha256
+                    or not package_intact(version, asset)
+                    or not extras_intact(release, version, platform_key)
+                ):
+                    continue
+            elif _digest_of(program) not in pinned:
+                continue
+            if _signed_by_maker(release, platform_key, program):
+                return program
     return None
 
 
@@ -228,7 +385,14 @@ def verified_folders(
     pin, for the end of the search path."""
     out = []
     for spec in all_specs() if specs is None else specs:
-        program = verified_program(spec, source)
+        asset = offered(spec)
+        if asset is not None and asset.unpack:
+            continue
+        try:
+            program = verified_program(spec, source)
+        except Exception:
+            logger.exception(f"Looking for {spec.title}'s own program failed")
+            continue
         if program is not None:
             out.append(program.parent)
     return out
@@ -243,7 +407,7 @@ Progress = Callable[[int], None]
 
 
 def _download(
-    asset: ReleaseAsset,
+    asset: ReleaseAsset | ReleasePart,
     hosts: Collection[str],
     into: IO[bytes],
     progress: Progress,
@@ -309,14 +473,139 @@ def _take_program(archive: Path, asset: ReleaseAsset, target: Path) -> None:
         raise InstallRefused("The download holds no program where OpenAlgo checked one.") from None
 
 
+def _unpack(archive: Path, asset: ReleaseAsset, into: Path) -> None:
+    """Put every member of ``archive`` under ``asset.unpack`` in ``into``, then
+    check the program among them.
+
+    Security invariant: a member lands inside ``into`` or nothing is installed:
+    an absolute path, a drive, a backslash, a ``..`` or a link refuses the whole
+    archive, as does more than :data:`MAX_UNPACKED_BYTES`.
+    """
+    refused = "The download holds a file OpenAlgo will not unpack."
+    total = 0
+    try:
+        with zipfile.ZipFile(archive) as zipped:
+            for info in zipped.infolist():
+                parts = PurePosixPath(info.filename).parts
+                mode = info.external_attr >> 16
+                if (
+                    info.filename.startswith("/")
+                    or "\\" in info.filename
+                    or ":" in info.filename
+                    or ".." in parts
+                    or stat.S_ISLNK(mode)
+                ):
+                    raise InstallRefused(refused)
+                if not parts or parts[0] not in asset.unpack:
+                    continue
+                target = into.joinpath(*parts)
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                total += info.file_size
+                if total > MAX_UNPACKED_BYTES:
+                    raise InstallRefused(refused)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zipped.open(info) as member, open(target, "xb") as out:
+                    shutil.copyfileobj(member, out, CHUNK_BYTES)
+                if not procs.IS_WINDOWS and mode & 0o111:
+                    os.chmod(target, 0o755)
+    except (zipfile.BadZipFile, EOFError):
+        raise InstallRefused("The download is not a package OpenAlgo can unpack.") from None
+    if _digest_of(into / asset.program) != asset.program_sha256:
+        raise InstallRefused("The program in the download did not match the one OpenAlgo checked.")
+    if not package_intact(into, asset):
+        raise InstallRefused("The package in the download did not match the one OpenAlgo checked.")
+
+
+def _unpack_all(archive: Path, into: Path) -> int:
+    """Put every member of the zip ``archive`` in ``into`` and return their size.
+
+    Security invariant: as :func:`_unpack`, a member lands inside ``into`` or
+    nothing is installed."""
+    refused = "The download holds a file OpenAlgo will not unpack."
+    total = 0
+    try:
+        with zipfile.ZipFile(archive) as zipped:
+            for info in zipped.infolist():
+                parts = PurePosixPath(info.filename).parts
+                if (
+                    info.filename.startswith("/")
+                    or "\\" in info.filename
+                    or ":" in info.filename
+                    or ".." in parts
+                    or stat.S_ISLNK(info.external_attr >> 16)
+                    or not parts
+                ):
+                    raise InstallRefused(refused)
+                target = into.joinpath(*parts)
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                total += info.file_size
+                if total > MAX_UNPACKED_BYTES:
+                    raise InstallRefused(refused)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zipped.open(info) as member, open(target, "xb") as out:
+                    shutil.copyfileobj(member, out, CHUNK_BYTES)
+    except (zipfile.BadZipFile, EOFError):
+        raise InstallRefused("The download is not a package OpenAlgo can unpack.") from None
+    return total
+
+
+def _after(progress: Progress, done: int, size: int) -> None:
+    progress(done + size)
+
+
+def _put_extras(
+    extras: ReleaseExtras,
+    release: Release,
+    staged: Path,
+    work: Path,
+    done: int,
+    progress: Progress,
+    client: httpx.Client,
+) -> None:
+    """Download and unpack each of ``extras``' parts into ``staged``, then
+    refuse the lot unless its tree is the pinned one. ``done`` is how many
+    bytes the install downloaded before them."""
+    folder = staged.joinpath(*PurePosixPath(extras.folder).parts)
+    for number, part in enumerate(extras.parts):
+        archive = work / f"part-{number}"
+        with open(archive, "wb") as into:
+            _download(part, release.hosts, into, functools.partial(_after, progress, done), client)
+        done += part.size
+        _unpack_all(archive, folder.joinpath(*PurePosixPath(part.into).parts))
+        archive.unlink()
+    if tree_digest(folder) != extras.tree_sha256:
+        raise InstallRefused("The download did not match the release OpenAlgo checked.")
+
+
+def _make_folders(spec: EngineSpec, base: Path, source: Mapping[str, str] | None) -> None:
+    """The folders ``spec``'s copy goes in: private ones under OpenAlgo's own root,
+    plain ones in the image."""
+    kind_folder = base / spec.kind
+    if base != programs_root(source):
+        kind_folder.mkdir(parents=True, exist_ok=True)
+        return
+    if procs.IS_WINDOWS:
+        procs.scratch_root(check_markers=False, source=source)
+    for folder in (base.parent, base, kind_folder):
+        procs.own_folder(folder, parents=True)
+
+
 def install(
     spec: EngineSpec,
     *,
     progress: Progress = lambda _done: None,
     client: httpx.Client | None = None,
     source: Mapping[str, str] | None = None,
+    root: Path | None = None,
 ) -> Path:
     """Install ``spec``'s pinned program for this machine and return its path.
+
+    ``root`` puts it under that folder rather than OpenAlgo's own, as the
+    Docker image does when it is built.
 
     Raises:
         InstallRefused: with the sentence for the trader.
@@ -324,17 +613,23 @@ def install(
     release, asset = spec.release, offered(spec)
     if release is None or asset is None:
         raise InstallRefused(f"OpenAlgo has no {spec.title} of its own for this system.")
-    target = program_path(spec, release.version, source)
-    if _digest_of(target) == asset.program_sha256 and _signed_by_maker(
-        release, release_platform(), target
+    base = programs_root(source) if root is None else root
+    version_folder = base / spec.kind / release.version
+    target = (
+        version_folder.joinpath(*PurePosixPath(asset.program).parts)
+        if asset.unpack
+        else version_folder / "bin" / program_name(spec, release_platform())
+    )
+    if (
+        _digest_of(target) == asset.program_sha256
+        and (not asset.unpack or package_intact(version_folder, asset))
+        and extras_intact(release, version_folder)
+        and _signed_by_maker(release, release_platform(), target)
     ):
         return target
-    kind_folder = programs_root(source) / spec.kind
+    kind_folder = base / spec.kind
     try:
-        if procs.IS_WINDOWS:
-            procs.scratch_root(check_markers=False, source=source)
-        for folder in (programs_root(source).parent, programs_root(source), kind_folder):
-            procs.own_folder(folder, parents=True)
+        _make_folders(spec, base, source)
     except procs.ScratchRootError as exc:
         raise InstallRefused(
             f"OpenAlgo could not make its folder for {spec.title}: {exc}"
@@ -346,21 +641,28 @@ def install(
         with tempfile.TemporaryDirectory(dir=kind_folder, prefix=".install-") as work:
             archive = Path(work) / "archive"
             staged = Path(work) / release.version
-            (staged / "bin").mkdir(parents=True)
             with open(archive, "wb") as into:
                 _download(asset, release.hosts, into, progress, own)
-            program = staged / "bin" / target.name
-            _take_program(archive, asset, program)
-            if not procs.IS_WINDOWS:
-                os.chmod(program, 0o755)
+            if asset.unpack:
+                staged.mkdir()
+                _unpack(archive, asset, staged)
+                program = staged.joinpath(*PurePosixPath(asset.program).parts)
+            else:
+                (staged / "bin").mkdir(parents=True)
+                program = staged / "bin" / target.name
+                _take_program(archive, asset, program)
+                if not procs.IS_WINDOWS:
+                    os.chmod(program, 0o755)
+            extras = extras_of(release)
+            if extras is not None:
+                _put_extras(extras, release, staged, Path(work), asset.size, progress, own)
             if not _signed_by_maker(release, release_platform(), program):
                 raise InstallRefused(
                     f"The downloaded {spec.title} is not signed by its maker, so nothing was installed."
                 )
-            final = target.parent.parent
-            if final.exists():
-                shutil.rmtree(final)
-            os.replace(staged, final)
+            if version_folder.exists():
+                shutil.rmtree(version_folder)
+            os.replace(staged, version_folder)
     except httpx.HTTPError as exc:
         raise InstallRefused(
             f"The download of {spec.title} failed: {type(exc).__name__}."
@@ -402,16 +704,21 @@ _states_lock = real_threading.Lock()
 def state_of(spec: EngineSpec) -> dict[str, Any] | None:
     """What the Engines page shows of ``spec``'s own copy: None when there is no
     pinned release for this machine, else its version, size and install state
-    (``absent``, ``installing``, ``failed`` or ``installed``)."""
+    (``absent``, ``installing``, ``removing``, ``failed`` or ``installed``), and ``only_own``
+    for a package OpenAlgo runs only from its own copy."""
     release, asset = spec.release, offered(spec)
     if release is None or asset is None:
         return None
     with _states_lock:
         known = _states.get(spec.kind)
-    if known is not None and known.state in ("installing", "failed"):
-        return known.as_dict()
-    found = verified_program(spec) is not None
-    return InstallState("installed" if found else "absent", release.version, asset.size).as_dict()
+    if known is not None and known.state in ("installing", "removing", "failed"):
+        shown = known.as_dict()
+    else:
+        found = verified_program(spec) is not None
+        shown = InstallState(
+            "installed" if found else "absent", release.version, download_size(release, asset)
+        ).as_dict()
+    return {**shown, "only_own": not spec.cli_names}
 
 
 def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
@@ -424,7 +731,7 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
         known = _states.get(spec.kind)
         if known is not None and known.state == "installing":
             return False
-        state = InstallState("installing", release.version, asset.size)
+        state = InstallState("installing", release.version, download_size(release, asset))
         _states[spec.kind] = state
 
     def advance(size: int) -> None:
@@ -437,7 +744,7 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
             logger.warning(f"{spec.title} could not be installed for OpenAlgo: {exc.sentence}")
             with _states_lock:
                 _states[spec.kind] = InstallState(
-                    "failed", release.version, asset.size, state.done, exc.sentence
+                    "failed", release.version, state.total, state.done, exc.sentence
                 )
         except Exception:
             logger.exception(f"{spec.title} could not be installed for OpenAlgo")
@@ -445,7 +752,7 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
                 _states[spec.kind] = InstallState(
                     "failed",
                     release.version,
-                    asset.size,
+                    state.total,
                     state.done,
                     f"OpenAlgo could not install {spec.title}.",
                 )
@@ -456,4 +763,47 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
             done()
 
     real_threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
+    return True
+
+
+def start_remove(spec: EngineSpec, before: Callable[[], None], done: Callable[[], None]) -> bool:
+    """Remove ``spec``'s own copy in the background, every version of it, after
+    ``before`` clears what it left, then call ``done``. False while one
+    installs or removes."""
+    release, asset = spec.release, offered(spec)
+    if release is None or asset is None:
+        return False
+    with _states_lock:
+        known = _states.get(spec.kind)
+        if known is not None and known.state in ("installing", "removing"):
+            return False
+        _states[spec.kind] = InstallState(
+            "removing", release.version, download_size(release, asset)
+        )
+
+    def run() -> None:
+        try:
+            before()
+            folder = programs_root() / spec.kind
+            shutil.rmtree(folder, ignore_errors=True)
+            left = folder.exists()
+        except Exception:
+            logger.exception(f"{spec.title} could not be removed")
+            left = True
+        with _states_lock:
+            if left:
+                _states[spec.kind] = InstallState(
+                    "failed",
+                    release.version,
+                    download_size(release, asset),
+                    reason=(
+                        f"OpenAlgo could not remove all of {spec.title}: a file is in use. "
+                        "Close its chats, then choose Remove again."
+                    ),
+                )
+            else:
+                _states.pop(spec.kind, None)
+        done()
+
+    real_threading.Thread(target=run, name=f"remove-{spec.kind}", daemon=True).start()
     return True

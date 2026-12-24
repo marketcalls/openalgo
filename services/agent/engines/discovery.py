@@ -830,6 +830,9 @@ def probe_engine(
     the CLI for its models even when a list is kept; ``refetch_models`` has it
     read its own model catalog again first (``ModelList.refresh``)."""
     source = os.environ if source is None else source
+    own = spec.hooks.get("probe")
+    if own is not None:
+        return own(spec, source=source)
     dirs = list(dirs)
     found = tuple(str(path) for path in find_candidates(spec, dirs, source=source))
     to_try = _paths_to_try(spec, found, cli_path, source)
@@ -960,8 +963,16 @@ def saved_cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]
 
 def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | None:
     """Why ``spec`` cannot run on this platform at all (no vendor installer), or None."""
-    platform = platform or current_platform()
-    if spec.install.step_for(platform) is not None:
+    here = current_platform()
+    platform = platform or here
+    step = spec.install.step_for(platform)
+    if step is not None and platform == here and spec.install.refused_here is not None:
+        refused = spec.install.refused_here()
+        if refused is not None:
+            return refused
+    if step is not None and not (
+        step.method == "pip" and platform == here and standalone.offered(spec) is None
+    ):
         return None
     return _not_offered(spec, platform, f"{spec.title} is not available on this system.")
 
@@ -986,7 +997,11 @@ def never_runs_here(spec: EngineSpec, platform: str | None = None) -> str | None
 
 def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tuple[EngineState, ...]:
     specs = all_specs()
-    dirs = search_path(rebuild=rescan)
+    try:
+        dirs = search_path(rebuild=rescan)
+    except Exception:
+        logger.exception("Building the engine search path failed")
+        dirs = tuple(_split_path(os.environ.get("PATH", "")))
     with _state_lock:
         refetch = frozenset(_refetch_due)
         _refetch_due.clear()
@@ -1172,7 +1187,8 @@ def env_for(spec: EngineSpec, purpose: str, *, tmp_dir: Path | None) -> dict[str
 def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str | None:
     """Why a turn of ``spec`` must not start now, or None. Real threads only.
 
-    ``StatusCheck.refuse`` is asked every time. For a spec whose
+    The spec's own ``turn_refusal`` hook, given ``argv``, and
+    ``StatusCheck.refuse`` are asked every time. For a spec whose
     ``StatusCheck.gates_turns``, the CLI at ``argv`` is asked again unless a
     known answer let a turn start less than :data:`TURN_STATUS_FRESH_S`
     before, and an unknown answer refuses the turn with its sentence. A
@@ -1185,6 +1201,11 @@ def turn_refusal(spec: EngineSpec, argv: Sequence[str], *, tmp_dir: Path) -> str
     unopened = engine_keys.refusal(spec)
     if unopened is not None:
         return unopened
+    own = spec.hooks.get("turn_refusal")
+    if own is not None:
+        refused = own(tuple(argv))
+        if refused is not None:
+            return refused
     check = spec.status
     if check is None:
         return None
@@ -1526,7 +1547,7 @@ def _install_step(spec: EngineSpec, ctx: CommandContext) -> InstallStep | None:
     """The step that installs ``spec`` where ``ctx`` runs it: in a container
     with no Node.js, a script step or the vendor's ``native`` one."""
     step = spec.install.step_for(ctx.platform)
-    if ctx.container is None or (step is not None and step.method == "script"):
+    if ctx.container is None or (step is not None and step.method in ("script", "pip")):
         return step
     return spec.install.native
 
@@ -1546,6 +1567,8 @@ def install_command(spec: EngineSpec, ctx: CommandContext) -> tuple[str | None, 
         )
     if step.method == "npm":
         return _npm_install(step.package or "", ctx), None
+    if step.method == "pip":
+        return None, f"OpenAlgo installs {spec.title} for its own use: choose Install."
     if ctx.container is not None:
         return _join([*_prefix(ctx), step.shell, "-c", step.text], ctx.platform), None
     if ctx.run_as is None:
@@ -1592,7 +1615,7 @@ def sign_in_command(
     turns look for the sign-in, with every variable a sign-in child is set.
     ``spoken`` is for a sentence: on Windows it names both shells' forms when
     there are two."""
-    if not path:
+    if not path or spec.sign_in.kind == "browser":
         return None
     if spec.sign_in.terminal_in_own_home:
         return _own_home_command(spec, "login", ctx, path, spec.sign_in.terminal_args)

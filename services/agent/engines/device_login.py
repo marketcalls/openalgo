@@ -74,7 +74,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from services.agent import clock_bell, events
 from services.agent.engines import discovery, procs
@@ -318,6 +318,8 @@ def link_hosts(kind: str) -> list[str]:
 def can_sign_out(kind: str) -> bool:
     """True when OpenAlgo runs this engine's own sign-out command."""
     sign_in = get_spec(kind).sign_in
+    if sign_in.browser is not None:
+        return True
     return sign_in.started_by_openalgo and bool(sign_in.logout_args)
 
 
@@ -421,6 +423,8 @@ def start(
         SignInRefused: when this engine cannot be signed in from here now.
     """
     spec = get_spec(kind)
+    if spec.sign_in.browser is not None:
+        return cast(LoginStatus, spec.sign_in.browser.start(kind, force=force))
     if not spec.sign_in.started_by_openalgo:
         raise SignInRefused(
             "not_supported",
@@ -529,7 +533,9 @@ def _wait_for_an_ended_sign_in(kind: str) -> None:
 
 def status(kind: str) -> LoginStatus:
     """``kind``'s newest sign-in, ``idle`` when none has run since the server started."""
-    get_spec(kind)
+    browser = get_spec(kind).sign_in.browser
+    if browser is not None:
+        return cast(LoginStatus, browser.status(kind))
     with _lock:
         op = _sign_ins.get(kind)
         return (op.status if op is not None else None) or LoginStatus(kind)
@@ -541,7 +547,9 @@ def cancel(kind: str, *, wait: float = CANCEL_WAIT_S) -> LoginStatus:
     Returns once the tree is gone, or after ``wait`` seconds with the state
     as it then is. A sign-in that already ended is left as it is.
     """
-    get_spec(kind)
+    browser = get_spec(kind).sign_in.browser
+    if browser is not None:
+        return cast(LoginStatus, browser.cancel(kind))
     with _lock:
         op = _sign_ins.get(kind)
     if op is not None and not op.done.is_set():
@@ -564,6 +572,8 @@ def sign_out(
     """
     spec = get_spec(kind)
     title = spec.title
+    if spec.sign_in.browser is not None:
+        return cast(SignOutResult, spec.sign_in.browser.sign_out(kind))
     if not spec.sign_in.started_by_openalgo or not spec.sign_in.logout_args:
         raise SignInRefused(
             "not_supported",

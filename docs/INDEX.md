@@ -29,6 +29,7 @@ need → drill into the specific file. Don't load everything at once.
 | MCP tool reference (Claude Desktop / Cursor / Windsurf) | [mcp-tool-reference.md](mcp-tool-reference.md) |
 | MCP connector integration guide for vendors | [mcp-connector-guide.md](mcp-connector-guide.md) |
 | Connecting hosted AI clients through Remote MCP | [userguide/remote-mcp.md](userguide/remote-mcp.md) |
+| The Agent on a paid Grok Build plan: Grok Build SDK's install, browser sign-in, 90-day key, safety and telemetry | [userguide/grok-build-sdk.md](userguide/grok-build-sdk.md) |
 | Signing in the OpenAlgo mobile and TV apps with a code (turned on in Admin, Device sign-in), and Connected devices | [userguide/device-sign-in.md](userguide/device-sign-in.md) |
 | Saving broker keys and connecting a broker | [userguide/06-broker-connection/README.md](userguide/06-broker-connection/README.md) |
 

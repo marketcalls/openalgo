@@ -19,6 +19,7 @@ services/agent/engines/procs.py::_collect  # benign: only on the engine-probe an
 services/agent/engines/jsonrpc.py::Channel._next_message  # benign: only on the engine-probe real thread, where Codex lists its models; polls the child's stdout every 20 ms until the answer arrives, the child exits, its output passes the cap or the request's deadline passes (15 s for a model listing)
 services/agent/engines/acp/sessions.py::_held_for_turn  # benign: only on an engine-<kind>-out real thread, from an ACP turn's prompt step under EngineRun._watch, polling a non-blocking lock on the session's mark every 50 ms for at most 2 s (MARK_WAIT_S) while another process holds it; a request thread never calls it
 services/agent/engines/run.py::EngineRun._watch  # benign: only on an engine-<kind>-out real thread (at most 2, one per running engine turn), polling the CLI's stdout and stderr every 20 ms while both are quiet until the CLI exits, Stop is pressed, its output passes 64 MiB or the turn passes MAX_ENGINE_TURN_SECONDS (900 s); the stream greenlet only drains the pump's real queue
+services/agent/grok_build_auth.py::_sign_in  # benign: runs on its own grok-build-sign-in thread, never a request thread; one sign-in at a time, polling the login script's output every READ_POLL_S holding no lock, and it ends at the 20-minute LOGIN_LIFETIME_S deadline, on Cancel, or when the script exits
 
 # --- Streams that hold a request thread while they are open ---------------
 services/agent/stream.py::_pump  # benign: under gthread at most 6 agent streams are admitted and a turn ends after 15 minutes; every runtime ends the stream when shutdown begins
@@ -26,3 +27,5 @@ services/agent/live_turns.py::LiveTurn.frames_from  # benign: a page following a
 
 # --- Short bounded waits on a request thread -------------------------------
 services/openscript_commands.py::_across_processes  # benign: polls a non-blocking lock on the OpenScript command file every 10 ms for at most 2 s, holding no other lock; a change holds it for milliseconds, so a Stop waits only behind another process's change
+services/agent/engines/acp/grok_build_box.py::_serve_pipe  # benign: the launcher's own daemon pipe thread, outside the app; 50 ms between tries to make a pipe instance
+services/agent/engines/linux_box.py::end_descendants  # benign: only the Grok Build launcher process calls it, never the app; 10 ms between reaps, at most 5 s

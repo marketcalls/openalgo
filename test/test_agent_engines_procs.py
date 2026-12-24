@@ -31,7 +31,7 @@ from agent_engines_harness import (
     wait_until,
 )
 
-from services.agent.engines import procs, win_access
+from services.agent.engines import instance, procs, win_access
 from services.agent.engines.procs import (
     BASE_ENV_NAMES,
     PENDING_KEYRING_ENV_NAMES,
@@ -51,6 +51,12 @@ from services.agent.engines.spec import PURPOSES, all_specs, get_spec
 
 POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="POSIX scratch root and signals")
 WINDOWS_ONLY = pytest.mark.skipif(os.name != "nt", reason="Windows process tree")
+
+
+@pytest.fixture(autouse=True)
+def install_name(monkeypatch):
+    """The name an install keeps in its database, which these tests run without."""
+    monkeypatch.setattr(instance, "_known", "0123456789ab")
 
 
 def posix_uid() -> int:

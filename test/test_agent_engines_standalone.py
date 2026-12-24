@@ -421,3 +421,75 @@ class TestMacSigner:
 
     def test_opencode_names_its_makers_team(self):
         assert release_of(opencode.SPEC_2).mac_team_id == TEAM
+
+
+MACHINES = (
+    ("win32", "win32-x64"),
+    ("win32", "win32-arm64"),
+    ("darwin", "darwin-arm64"),
+    ("darwin", "darwin-x64"),
+    ("linux", "linux-x64"),
+    ("linux", "linux-arm64"),
+    ("linux", "linux-x64-musl"),
+    ("linux", "linux-arm64-musl"),
+)
+
+
+@pytest.mark.parametrize(("system", "key"), MACHINES)
+def test_every_real_spec_is_checked_on_every_machine(system, key, place, monkeypatch):
+    """The search path and the full engine check finish with every real spec on
+    every machine OpenAlgo knows, and an engine with no build for the machine
+    says so on its row."""
+    monkeypatch.setattr(standalone, "release_platform", lambda *_args, **_kw: key)
+    monkeypatch.setattr(discovery, "current_platform", lambda: system)
+    source = {**place, "PATH": ""}
+    monkeypatch.setattr(
+        discovery,
+        "search_path",
+        lambda rebuild=False: discovery.build_search_path(source, login_shell=False),
+    )
+    checked = []
+
+    def probe(spec, **_kw):
+        checked.append(spec.kind)
+        return discovery.EngineState(spec.kind, installed=False)
+
+    monkeypatch.setattr(discovery, "probe_engine", probe)
+
+    states = {state.kind: state for state in discovery._probe_all({}, False, False)}
+
+    assert set(states) == {spec.kind for spec in standalone.all_specs()}
+    grok = get_spec("grok_build")
+    assert grok.release is not None
+    if key in grok.release.assets:
+        assert "grok_build" in checked
+    else:
+        assert states["grok_build"].available is False
+        assert (states["grok_build"].reason or "").startswith(
+            "Grok Build SDK is not available on this system."
+        )
+
+
+def test_one_spec_that_cannot_be_looked_for_leaves_the_others(place, monkeypatch):
+    real = standalone.verified_program
+    broken = get_spec("grok_build")
+
+    def look(spec, source=None):
+        if spec.kind == broken.kind:
+            raise IndexError("tuple index out of range")
+        return real(spec, source)
+
+    monkeypatch.setattr(standalone, "verified_program", look)
+    monkeypatch.setattr(
+        discovery, "search_path", lambda rebuild=False: (_ for _ in ()).throw(KeyError("x"))
+    )
+    monkeypatch.setattr(
+        discovery,
+        "probe_engine",
+        lambda spec, **_kw: discovery.EngineState(spec.kind, installed=False),
+    )
+
+    assert isinstance(standalone.verified_folders(source=place), list)
+    states = discovery._probe_all({}, False, False)
+
+    assert len(states) == len(standalone.all_specs())
