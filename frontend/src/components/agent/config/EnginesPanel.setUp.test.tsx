@@ -207,7 +207,7 @@ describe('Set up on an engine OpenAlgo may install', () => {
   })
 
   it.each([
-    ['its own copy does not start', null, 'Install OpenCode 2.5.1 again'],
+    ['its own copy does not start', null, 'Install OpenCode 2.5.1 again (136 MB)'],
     ['the path saved for it is gone', '/gone/opencode', null],
   ])('says so when %s, and not that it is being checked', async (_why, cli_path, again) => {
     const reason = 'OpenCode does not run here.'

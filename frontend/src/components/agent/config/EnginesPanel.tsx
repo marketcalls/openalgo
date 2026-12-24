@@ -360,19 +360,30 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
     : copy.state === 'failed'
       ? copy.reason
       : null
-  const again = copy.state === 'installed'
+  if (copy.state === 'installed') {
+    return (
+      <div className="space-y-2">
+        {failed ? <p className="text-sm text-loss">{failed}</p> : null}
+        <Button
+          type="button"
+          size="sm"
+          disabled={install.isPending}
+          onClick={() => install.mutate()}
+        >
+          Install {name} again ({megabytes(copy.bytes)} MB)
+        </Button>
+      </div>
+    )
+  }
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
-        {again ? 'OpenAlgo can install' : 'Or let OpenAlgo install'} {name}{' '}
-        {again ? 'again' : 'for its own use'} ({megabytes(copy.bytes)} MB), checked against the
-        release OpenAlgo was tested on. A copy you install yourself always comes first.
+        Or let OpenAlgo install {name} for its own use ({megabytes(copy.bytes)} MB), checked against
+        the release OpenAlgo was tested on. A copy you install yourself always comes first.
       </p>
       {failed ? <p className="text-sm text-loss">{failed}</p> : null}
       <Button type="button" size="sm" disabled={install.isPending} onClick={() => install.mutate()}>
-        {copy.state === 'failed'
-          ? `Try installing ${name} again`
-          : `Install ${name}${again ? ' again' : ''}`}
+        {copy.state === 'failed' ? `Try installing ${name} again` : `Install ${name}`}
       </Button>
     </div>
   )
