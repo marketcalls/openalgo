@@ -168,8 +168,8 @@ def paid_with(spec: EngineSpec, method: str | None) -> Payer:
         return Payer(method) if method in (Payer.FREE, Payer.API_KEY) else Payer.ACCOUNT
     state = discovery.current_state(spec.kind)
     model = engine_chat.safety_test_model(spec.kind)
-    if spec.typed is not None:
-        model = spec.typed.model_of(model) or model
+    if spec.models.typed is not None:
+        model = spec.models.typed.model_of(model) or model
     if model is None and state is not None and state.models is not None:
         model = state.models.default
     provider = model.partition("/")[0] if model and "/" in model else None

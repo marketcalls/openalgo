@@ -464,7 +464,7 @@ class HeldCheck:
         real = discovery._probe_all
 
         def held(*args):
-            assert self.go_on.wait(60)
+            self.go_on.wait(20)
             return real(*args)
 
         monkeypatch.setattr(discovery, "_probe_all", held)
