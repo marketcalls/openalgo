@@ -667,6 +667,33 @@ class FyersHSMWebSocket:
                 if value != -2147483648 and index < len(self.INDEX_FIELDS):
                     index_data[self.INDEX_FIELDS[index]] = value
 
+            # Skip 2 bytes (similar to scrip snapshot)
+            offset += 2
+
+            # A message cut short here still publishes the prices read above
+            if offset + 3 <= len(data):
+                # Get multiplier and precision (index data also has these)
+                index_data["multiplier"] = struct.unpack(">H", data[offset : offset + 2])[0]
+                offset += 2
+
+                index_data["precision"] = struct.unpack("B", data[offset : offset + 1])[0]
+                offset += 1
+
+                # Parse exchange, token, symbol strings (same as scrip)
+                for field in ("exchange", "exchange_token", "symbol"):
+                    if offset + 1 > len(data):
+                        break
+
+                    string_len = struct.unpack("B", data[offset : offset + 1])[0]
+                    offset += 1
+
+                    if offset + string_len > len(data):
+                        break
+
+                    string_data = data[offset : offset + string_len]
+                    index_data[field] = string_data.decode("utf-8", errors="ignore")
+                    offset += string_len
+
             # Add original symbol mapping and HSM token
             if topic_name in self.symbol_mappings:
                 index_data["original_symbol"] = self.symbol_mappings[topic_name]

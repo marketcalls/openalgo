@@ -126,6 +126,7 @@ jobs:
             test/test_option_symbol_service_validation.py \
             test/test_custom_straddle_service.py \
             test/test_fyers_hsm_price_precision.py \
+            test/test_fyers_hsm_index_first_answer.py \
             test/test_zerodha_currency_price_divisor.py \
             test/test_graceful_shutdown.py \
             test/test_flattrade_data_silence_watchdog.py \
