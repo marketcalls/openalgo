@@ -1536,95 +1536,22 @@ def init_db() -> None:
     again, so a restart loses nothing.
 
     A store from an earlier release gains its approval level columns and the
-    places of its Slack and Discord sends first (``agent_start_db``), the same
-    as ``upgrade/migrate_agent_approval_levels.py`` and
+    places of its Slack and Discord sends, the same as
+    ``upgrade/migrate_agent_approval_levels.py`` and
     ``upgrade/migrate_agent_send_places.py`` give it.
 
     The connector rows are the ones ``upgrade/migrate_agent_mcp_connectors.py``
     adds too, through the same function, so either may run first; the built-in
     bot's row is made the same way with ``upgrade/migrate_agent_builtin_bot.py``.
 
-    Failures are logged and swallowed. The agent is optional, and a platform
-    that will not boot because the agent could not create its tables is worse
-    than one that boots without it. The scoped session is released here because
-    this runs in a startup worker that then goes away.
+    Failures are logged and tried again in the background. The agent is
+    optional, and a platform that will not boot because the agent could not
+    create its tables is worse than one that boots without it. The steps are
+    ``agent_start_db.STEPS``.
     """
-    try:
-        from database.db_init_helper import init_db_with_logging
+    from database import agent_start_db
 
-        init_db_with_logging(Base, engine, "Agent DB", logger)
-    except Exception:
-        logger.exception("Agent DB: failed to initialize")
-        db_session.rollback()
-        db_session.remove()
-        return
-    try:
-        from database.agent_start_db import bring_forward
-
-        bring_forward(engine)
-    except Exception:
-        logger.exception("Agent DB: could not bring the store forward from its last release")
-    try:
-        settle_conversation_id_floor()
-    except SQLAlchemyError:
-        logger.exception("Agent DB: could not keep the highest conversation id")
-    try:
-        from database.agent_usage_db import settle_source_column
-
-        if settle_source_column(engine):
-            logger.info("Agent DB: the usage ledger now keeps who started the work")
-    except Exception:
-        logger.exception("Agent DB: could not add the usage ledger's source column")
-    try:
-        from services.agent.mcp.store import seed_connector_rows
-
-        seed_connector_rows(engine)
-    except Exception:
-        logger.exception("Agent DB: could not add the MCP connector rows")
-    unsteer_all_queued()
-    # Sealed by the app as the user it runs as, never by an upgrade script: an
-    # update may run those as root, and a key file root makes is one the web
-    # server cannot read.
-    try:
-        reseal_secrets()
-    except VaultUnavailable as exc:
-        logger.warning(
-            "Agent DB: %s did not answer, so the saved agent keys stay as they are for now",
-            exc.where,
-        )
-    except Exception:
-        logger.exception("Agent DB: could not seal the saved agent keys")
-        db_session.rollback()
-    try:
-        settle_builtin_bot()
-    except SQLAlchemyError:
-        logger.exception(
-            "Agent DB: could not make the built-in bot's row; its first read tries again"
-        )
-    try:
-        from services.agent.skills.offer import settle_install
-
-        settle_install()
-    except Exception:
-        logger.exception("Agent DB: could not decide whether to ask about skills")
-    try:
-        from services.agent.skills.catalog import settle_uploaded_names
-
-        settle_uploaded_names()
-    except Exception:
-        logger.exception("Agent DB: could not settle the names of the uploaded skills")
-    try:
-        from services.agent.engines.chat import turn_on_passed_engines
-
-        for kind in turn_on_passed_engines():
-            logger.info("Agent DB: engine %s passed its safety test, so it is on now", kind)
-    except Exception:
-        logger.exception("Agent DB: could not turn on the engines that passed their safety test")
-        db_session.rollback()
-    try:
-        hold_secrets_for_masking()
-    finally:
-        db_session.remove()
+    agent_start_db.start(engine)
 
 
 # ---------------------------------------------------------------------------
@@ -2808,8 +2735,8 @@ def reseal_secrets() -> tuple[int, int]:
     """Seal under this install's key every saved secret an older release wrote.
 
     A row that does not open is left as it is, so nothing is lost and the
-    trader can still enter it again. Nothing is read from the key store when
-    every row is already sealed.
+    trader can still enter it again, and so is one they saved again meanwhile.
+    Nothing is read from the key store when every row is already sealed.
 
     Returns:
         ``(resealed, unreadable)``.
@@ -2831,8 +2758,13 @@ def reseal_secrets() -> tuple[int, int]:
                 _note_unreadable(exc)
                 unreadable += 1
                 continue
-            row.ciphertext = seal_secret(row.name, plain)
-            resealed += 1
+            resealed += (
+                db_session.query(AgSecret)
+                .filter(AgSecret.id == row.id, AgSecret.ciphertext == row.ciphertext)
+                .update(
+                    {AgSecret.ciphertext: seal_secret(row.name, plain)}, synchronize_session=False
+                )
+            )
         if resealed:
             db_session.commit()
             logger.info(
@@ -2849,7 +2781,8 @@ def reseal_secrets() -> tuple[int, int]:
 def hold_secrets_for_masking() -> int:
     """Hand every saved value that opens to the mask on tool results and logs.
 
-    Never raises: a mask that could not be refreshed keeps the values it had.
+    Never raises: a mask that could not be refreshed keeps the values it had,
+    and :func:`saved_keys_hidden` tries again before a turn starts.
 
     Returns:
         How many values are held.
@@ -2857,18 +2790,34 @@ def hold_secrets_for_masking() -> int:
     try:
         rows = db_session.query(AgSecret.name, AgSecret.ciphertext).all()
     except Exception as exc:
+        db_session.rollback()
+        agent_vault.note_unread()
         logger.error("Could not list agent secrets to mask: %s", type(exc).__name__)
         return 0
     values: list[str] = []
+    closed = False
     for name, stored in rows:
         if not stored:
             continue
         try:
             values.append(open_secret(name, stored))
-        except SecretUnreadable:
-            continue
-    agent_vault.hold_for_masking(values)
+        except SecretUnreadable as exc:
+            closed |= exc.reason == "unavailable"
+    agent_vault.hold_for_masking(values, closed=closed)
     return len(values)
+
+
+def saved_keys_hidden() -> bool:
+    """Whether the saved keys were read for the mask, read here when they were not.
+
+    SECURITY: a turn that starts while they are unknown could show the model,
+    the chat and the log a key as it is. Keys the key store left closed are read
+    again too, but do not make this False: a store that never answers would
+    then stop every chat.
+    """
+    if agent_vault.masking_unread() or agent_vault.masking_closed():
+        hold_secrets_for_masking()
+    return not agent_vault.masking_unread()
 
 
 def describe_secrets(names: list[str]) -> dict[str, dict]:
@@ -8226,19 +8175,31 @@ def hold_queued(conversation_id: int, queued_ids: Sequence[int], held: str) -> N
 
 
 def unsteer_all_queued() -> int:
-    """At app start: every message steered into a turn that no longer runs waits again."""
-    try:
-        count = (
-            db_session.query(AgQueuedMessage)
-            .filter(AgQueuedMessage.steer_group.is_not(None))
-            .update({AgQueuedMessage.steer_group: None}, synchronize_session=False)
+    """At app start: every message steered into a turn that no longer runs waits again.
+
+    Raises:
+        SQLAlchemyError: They could not be read or put back.
+    """
+    from services.agent import live_turns
+
+    steered = (
+        db_session.query(
+            AgQueuedMessage.conversation_id, AgQueuedMessage.user_id, AgQueuedMessage.steer_group
         )
-        db_session.commit()
-        return int(count or 0)
-    except Exception:
-        db_session.rollback()
-        logger.exception("Could not put back the steered messages")
-        return 0
+        .filter(AgQueuedMessage.steer_group.is_not(None))
+        .distinct()
+        .all()
+    )
+    ended = [group for chat, user, group in steered if live_turns.running(chat, user) is None]
+    count = (
+        db_session.query(AgQueuedMessage)
+        .filter(AgQueuedMessage.steer_group.in_(ended))
+        .update({AgQueuedMessage.steer_group: None}, synchronize_session=False)
+        if ended
+        else 0
+    )
+    db_session.commit()
+    return int(count)
 
 
 def settle_steered(conversation_id: int, content: str) -> list[int]:
@@ -9645,7 +9606,8 @@ def channels_of(user_id: str) -> list[dict] | None:
 
 
 def channel_link(kind: str, external_id: str, chat_id: str) -> dict | None:
-    """The pairing of an account in a chat app, in the chat it paired in, with its trader.
+    """The pairing of an account in a chat app, in the chat it paired in, with its trader
+    and the account itself.
 
     Raises:
         SQLAlchemyError: The read failed.
@@ -9659,7 +9621,10 @@ def channel_link(kind: str, external_id: str, chat_id: str) -> dict | None:
         )
         .first()
     )
-    return None if row is None else {**channel_to_dict(row), "user_id": str(row.user_id)}
+    if row is None:
+        return None
+    account = {"external_id": str(row.external_id), "chat_id": str(row.chat_id)}
+    return {**channel_to_dict(row), "user_id": str(row.user_id), **account}
 
 
 def paired_chat(kind: str, external_id: str) -> str | None:

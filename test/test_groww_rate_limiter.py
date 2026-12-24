@@ -6,6 +6,8 @@ Non Trading 500/min, Authentication 30/min. Calls of one type are spaced by
 that per-minute figure; different types do not wait for each other.
 """
 
+from datetime import UTC
+
 import pytest
 
 import broker.groww.api.rate_limiter as rl
@@ -46,11 +48,11 @@ class Client:
 
 
 @pytest.fixture
-def clock(monkeypatch):
+def clock(monkeypatch, module_sleep):
     c = FakeClock()
+    module_sleep(rl, c.sleep)
     monkeypatch.setattr(rl.time, "monotonic", c.time)
     monkeypatch.setattr(rl.time, "time", c.time)
-    monkeypatch.setattr(rl.time, "sleep", c.sleep)
     monkeypatch.setattr(rl, "_last_call_time", dict.fromkeys(rl.MIN_INTERVAL, 0.0))
     return c
 
@@ -58,7 +60,9 @@ def clock(monkeypatch):
 @pytest.mark.parametrize(
     "category,per_minute", [("order", 250), ("live", 300), ("non_trading", 500), ("auth", 30)]
 )
-def test_calls_of_one_type_are_spaced_by_the_documented_per_minute_limit(clock, category, per_minute):
+def test_calls_of_one_type_are_spaced_by_the_documented_per_minute_limit(
+    clock, category, per_minute
+):
     for _ in range(3):
         rl.apply_rate_limit(category)
     assert clock.sleeps == [round(60 / per_minute, 3)] * 2
@@ -89,10 +93,10 @@ def test_retries_stop_after_max_retries_and_return_the_429(clock):
 
 
 def test_an_http_date_retry_after_is_honoured(clock):
-    from email.utils import format_datetime
     from datetime import datetime, timezone
+    from email.utils import format_datetime
 
-    when = format_datetime(datetime.fromtimestamp(clock.now + 3, tz=timezone.utc), usegmt=True)
+    when = format_datetime(datetime.fromtimestamp(clock.now + 3, tz=UTC), usegmt=True)
     client = Client([429, 200], headers={"Retry-After": when})
     rl.groww_request(client, "GET", "https://api.groww.in/x", "live")
     assert any(2.9 <= s <= 3.1 for s in clock.sleeps)
