@@ -639,6 +639,35 @@ def test_nubra_wire_decoder_and_normalize():
     assert fields["exchange"] == "NSE"
 
 
+def test_nubra_connects_to_the_order_service_with_the_token_in_the_address(monkeypatch):
+    from broker.nubra.streaming import nubra_order_adapter
+
+    env = {"user_ws_url": "wss://old/ws", "order_service_ws_url": "wss://orders/ws"}
+    monkeypatch.setattr(nubra_order_adapter, "get_env_info", lambda token, device: env)
+    adapter = nubra_order_adapter.NubraOrderUpdateAdapter(user_id="u", session_token="a b")
+    sent = []
+
+    class Socket:
+        send = staticmethod(sent.append)
+
+    adapter.on_open_extra(Socket())
+
+    assert adapter.get_ws_url() == "wss://orders/ws?token=a+b"
+    assert sent == ["subscribe a b direct_intent notification"]
+
+
+def test_nubra_sends_its_token_nowhere_when_the_address_is_not_known(monkeypatch):
+    import pytest
+
+    from broker.nubra.streaming import nubra_order_adapter
+
+    monkeypatch.setattr(nubra_order_adapter, "get_env_info", lambda token, device: {})
+    adapter = nubra_order_adapter.NubraOrderUpdateAdapter(user_id="u", session_token="t")
+
+    with pytest.raises(ConnectionError):
+        adapter.get_ws_url()
+
+
 def test_nubra_ignores_text_and_foreign_frames():
     from broker.nubra.streaming.nubra_order_adapter import NubraOrderUpdateAdapter
 

@@ -31,7 +31,7 @@ wait was short. On a loaded runner the timers fire late and the test fails
 though the code is right (2026-12-07, `test_gthread_feed_waits_return_early.py`).
 
 ```python
-socket = _NubraSocket(delay=0.05)            # Timer threads deliver the packets
+socket = FakeSocket(delay=0.05)            # Timer threads deliver the packets
 depth, elapsed = timed(lambda: broker._get_depth_via_websocket(...))
 assert elapsed < 0.4
 ```
@@ -39,8 +39,8 @@ assert elapsed < 0.4
 Right: deliver the data between reads, and assert how the wait ended.
 
 ```python
-socket = _NubraBookOnReads([None, _nubra_book(), {**_nubra_book(), "oi": 4500}])
-ended = _record_waits(monkeypatch)           # wraps nubra._wait_for_feed
+socket = SocketBookOnReads([None, book(), {**book(), "oi": 4500}])
+ended = _record_waits(monkeypatch)           # wraps the broker's _wait_for_feed
 depth = broker._get_depth_via_websocket("NIFTY26SEP25000CE", "NFO")
 assert ended == [True], "the wait ran out instead of ending on the complete book"
 ```

@@ -1,6 +1,6 @@
 """Quote and depth requests that wait on a broker WebSocket, under gthread.
 
-Motilal, Pocketful, Nubra and Tradejini answer quote and depth requests by
+Motilal, Pocketful and Tradejini answer quote and depth requests by
 subscribing on a WebSocket and waiting seconds for the data; mstock opens a
 socket per depth request with a 10 second timeout on every step. Each wait
 holds the request's thread. Under eventlet that thread is a greenlet and costs
@@ -10,8 +10,7 @@ Under gthread only:
 
 * at most ``_FEED_WAITERS_MAX`` requests per broker wait on its feed at once;
   the next waits at most the data ceiling for a place and is then refused with
-  a plain sentence (Nubra falls back to its REST API instead, as it does when
-  its feed is down);
+  a plain sentence;
 * an mstock quote gives up after a deadline instead of 10 seconds per step.
 
 Under eventlet and the dev server nothing is capped. No network: the gated
@@ -173,23 +172,6 @@ def test_concurrent_requests_never_exceed_the_cap(gthread, monkeypatch):
     for thread in threads:
         thread.join(10)
     assert 1 < peak <= module._FEED_WAITERS_MAX
-
-
-# --- Nubra falls back to REST instead of refusing ----------------------------------
-
-
-def test_nubra_uses_rest_when_its_feed_is_full(gthread, monkeypatch):
-    module = _module("broker.nubra.api.data", monkeypatch)
-    data = module.BrokerData("tok")
-    monkeypatch.setattr(
-        module.BrokerData, "get_websocket", lambda *a, **k: pytest.fail("feed used while full")
-    )
-    monkeypatch.setattr(module.BrokerData, "_get_quotes_via_rest", lambda self, s, e: {"ltp": 7.0})
-    monkeypatch.setattr(module.BrokerData, "_get_depth_via_rest", lambda self, s, e: {"ltp": 8.0})
-
-    with AllPlacesTaken(module):
-        assert data.get_quotes("SBIN", "NSE") == {"ltp": 7.0}
-        assert data.get_depth("SBIN", "NSE") == {"ltp": 8.0}
 
 
 # --- mstock: a deadline per quote ------------------------------------------------

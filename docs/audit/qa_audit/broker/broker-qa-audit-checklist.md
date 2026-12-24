@@ -295,7 +295,7 @@ bug the matrix exists to catch.
 | QT-09 | Price de-scaling | Quoted `ltp` matches the depth `ltp` and the last history candle close to within a tick — catches paise-vs-rupee (x100) errors |
 | QT-10 | Unsupported exchange | Fails fast with a clear message |
 | QT-11 | Unknown symbol | Clean 404/400 |
-| QT-12 | Concurrent quote and depth for one instrument (brokers whose REST quote is served from the WebSocket: AliceBlue, Pocketful, Motilal, Nubra, Tradejini; SKIP with reason otherwise) | 8 parallel `/quotes` plus `/depth` for one symbol all return data; none times out because another request unsubscribed it |
+| QT-12 | Concurrent quote and depth for one instrument (brokers whose REST quote is served from the WebSocket: AliceBlue, Pocketful, Motilal, Tradejini; SKIP with reason otherwise) | 8 parallel `/quotes` plus `/depth` for one symbol all return data; none times out because another request unsubscribed it |
 | QT-13 | Early return (same brokers) | A quote for a liquid instrument returns well under the old fixed wait (around 0.2 to 0.5 s, not 2 s); record it under the latency section |
 
 ### 4.2 MultiQuotes
