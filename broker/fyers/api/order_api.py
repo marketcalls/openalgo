@@ -7,6 +7,7 @@ import httpx
 
 from broker.fyers.api.rate_limiter import MAX_RETRIES, apply_rate_limit, retry_delay_from_headers
 from broker.fyers.mapping.transform_data import (
+    from_fyers_qty,
     map_product_type,
     reverse_map_product_type,
     transform_data,
@@ -175,7 +176,7 @@ def _invalidate_position_cache(auth):
 
 def get_open_position(tradingsymbol, exchange, product, auth):
     # Convert Trading Symbol from OpenAlgo Format to Broker Format Before Search in OpenPosition
-    tradingsymbol = get_br_symbol(tradingsymbol, exchange)
+    symbol, tradingsymbol = tradingsymbol, get_br_symbol(tradingsymbol, exchange)
 
     positions_data = _get_cached_positions(auth)
     net_qty = "0"
@@ -183,7 +184,7 @@ def get_open_position(tradingsymbol, exchange, product, auth):
     if positions_data and positions_data.get("s") and positions_data.get("netPositions"):
         for position in positions_data["netPositions"]:
             if position.get("symbol") == tradingsymbol and position.get("productType") == product:
-                net_qty = position.get("netQty", "0")
+                net_qty = from_fyers_qty(position.get("netQty", "0"), symbol, exchange)
                 logger.debug(f"Net Quantity {net_qty}")
                 break  # Assuming you need the first match
 

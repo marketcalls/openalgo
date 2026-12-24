@@ -1,10 +1,31 @@
 # Mapping OpenAlgo API Request https://openalgo.in/docs
 # Mapping Fyers Broking Parameters
 
-from database.token_db import get_br_symbol
+from database.token_db import get_br_symbol, get_symbol_info
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _lot_size(symbol, exchange):
+    """Units in a Fyers quantity of 1: Fyers counts MCX and CDS in lots, the rest in units."""
+    if exchange not in ("MCX", "CDS"):
+        return 1
+    info = get_symbol_info(symbol, exchange)
+    return info.lotsize if info else 0
+
+
+def to_fyers_qty(quantity, symbol, exchange):
+    """OpenAlgo units to Fyers quantity. Refuses a part lot rather than resize the order."""
+    size = _lot_size(symbol, exchange)
+    if not size or int(quantity) % size:
+        raise ValueError(f"Quantity {quantity} is not a whole number of lots of {symbol}")
+    return int(quantity) // size
+
+
+def from_fyers_qty(quantity, symbol, exchange):
+    """Fyers quantity to OpenAlgo units. A contract we do not know keeps Fyers' number."""
+    return int(quantity) * (_lot_size(symbol, exchange) or 1)
 
 
 def transform_data(data):
@@ -13,10 +34,12 @@ def transform_data(data):
     """
     symbol = get_br_symbol(data["symbol"], data["exchange"])
 
-    quantity = int(data["quantity"])
+    quantity = to_fyers_qty(data["quantity"], data["symbol"], data["exchange"])
     price = float(data.get("price", 0))
     trigger_price = float(data.get("trigger_price", 0))
-    disclosed_quantity = int(data.get("disclosed_quantity", 0))
+    disclosed_quantity = to_fyers_qty(
+        data.get("disclosed_quantity", 0), data["symbol"], data["exchange"]
+    )
 
     transformed = {
         "symbol": symbol,
@@ -50,6 +73,7 @@ def transform_modify_order_data(data):
             f"Could not parse quantity for order modification {order_id}. Defaulting to 0. Error: {e}"
         )
         quantity = 0
+    quantity = to_fyers_qty(quantity, data.get("symbol"), data.get("exchange"))
 
     try:
         price = float(data.get("price", 0)) if data.get("price") else 0.0
