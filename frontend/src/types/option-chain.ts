@@ -484,6 +484,8 @@ export interface ModePreferences {
 export interface OptionChainPreferences {
   viewMode: ViewMode
   modes: Record<ViewMode, ModePreferences>
+  /** Absent on preferences saved while the default CE order did not mirror PE */
+  mirroredOrder: true
   strikeCount: number
   selectedUnderlying: string
   barDataSource: BarDataSource
@@ -496,6 +498,11 @@ export interface OptionChainPreferences {
  * displacing the prices.
  */
 const PRICE_MODE_ORDER: ColumnKey[] = [
+  'ce_iv',
+  'ce_vega',
+  'ce_theta',
+  'ce_gamma',
+  'ce_delta',
   'ce_oi',
   'ce_volume',
   'ce_bid_qty',
@@ -504,11 +511,6 @@ const PRICE_MODE_ORDER: ColumnKey[] = [
   'ce_ask',
   'ce_ask_qty',
   'ce_spread',
-  'ce_iv',
-  'ce_vega',
-  'ce_theta',
-  'ce_gamma',
-  'ce_delta',
   'strike',
   'pe_spread',
   'pe_ask_qty',
@@ -530,12 +532,6 @@ const PRICE_MODE_ORDER: ColumnKey[] = [
  * strike, price columns appended outward.
  */
 const GREEKS_MODE_ORDER: ColumnKey[] = [
-  'ce_iv',
-  'ce_vega',
-  'ce_theta',
-  'ce_gamma',
-  'ce_delta',
-  'ce_ltp',
   'ce_oi',
   'ce_volume',
   'ce_bid_qty',
@@ -543,6 +539,12 @@ const GREEKS_MODE_ORDER: ColumnKey[] = [
   'ce_ask',
   'ce_ask_qty',
   'ce_spread',
+  'ce_iv',
+  'ce_vega',
+  'ce_theta',
+  'ce_gamma',
+  'ce_delta',
+  'ce_ltp',
   'strike',
   'pe_ltp',
   'pe_delta',
@@ -587,6 +589,7 @@ export const DEFAULT_MODE_PREFERENCES: Record<ViewMode, ModePreferences> = {
 export const DEFAULT_PREFERENCES: OptionChainPreferences = {
   viewMode: 'price',
   modes: DEFAULT_MODE_PREFERENCES,
+  mirroredOrder: true,
   strikeCount: 10,
   selectedUnderlying: 'NIFTY',
   barDataSource: 'oi',

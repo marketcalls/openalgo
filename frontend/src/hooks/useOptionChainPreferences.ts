@@ -44,9 +44,8 @@ const VALID_COLUMN_KEYS = new Set<ColumnKey>(ALL_COLUMN_KEYS)
  * Normalize one mode's stored columns against the current column set.
  *
  * Columns are added and removed across releases, so stored preferences are
- * treated as a hint: unknown keys are dropped and missing ones are appended in
- * the default order. The page filters this list by side, so appending at the
- * end still places a newly-added column correctly within its own side.
+ * treated as a hint: unknown keys are dropped and missing ones are added in the
+ * default order, at the outer edge of their own side so the two sides mirror.
  */
 function sanitizeMode(raw: unknown, fallback: ModePreferences): ModePreferences {
   const stored = (raw ?? {}) as Partial<ModePreferences>
@@ -65,17 +64,41 @@ function sanitizeMode(raw: unknown, fallback: ModePreferences): ModePreferences 
     : []
 
   const seen = new Set(columnOrder)
-  for (const key of fallback.columnOrder) {
-    if (!seen.has(key)) {
-      columnOrder.push(key)
-      seen.add(key)
-    }
-  }
+  const missing = fallback.columnOrder.filter((key) => !seen.has(key))
+  const isCe = (key: ColumnKey) => key.startsWith('ce_')
 
   return {
     visibleColumns: Array.from(new Set(visibleColumns)),
-    columnOrder: Array.from(new Set(columnOrder)),
+    columnOrder: Array.from(
+      new Set([...missing.filter(isCe), ...columnOrder, ...missing.filter((key) => !isCe(key))])
+    ),
   }
+}
+
+/**
+ * The default CE orders saved in every browser before they mirrored PE. A saved
+ * order is written on the first visit, so matching one means the trader never
+ * rearranged it.
+ */
+const UNMIRRORED_CE_ORDER: Record<ViewMode, string> = {
+  price:
+    'ce_oi ce_volume ce_bid_qty ce_bid ce_ltp ce_ask ce_ask_qty ce_spread ce_iv ce_vega ce_theta ce_gamma ce_delta',
+  greeks:
+    'ce_iv ce_vega ce_theta ce_gamma ce_delta ce_ltp ce_oi ce_volume ce_bid_qty ce_bid ce_ask ce_ask_qty ce_spread',
+}
+
+/** Move a mode still on its unmirrored default to the current one. */
+function mirrorDefaultOrder(mode: ViewMode, prefs: ModePreferences): ModePreferences {
+  const { columnOrder } = DEFAULT_MODE_PREFERENCES[mode]
+  // Compared per side: a layout saved before view modes existed was re-saved with
+  // its CE Greeks after the PE columns, though each side still read as the default.
+  const side = (order: ColumnKey[], prefix: string) =>
+    order.filter((key) => key.startsWith(prefix)).join(' ')
+
+  const isUntouched =
+    side(prefs.columnOrder, 'ce_') === UNMIRRORED_CE_ORDER[mode] &&
+    side(prefs.columnOrder, 'pe_') === side(columnOrder, 'pe_')
+  return isUntouched ? { ...prefs, columnOrder: [...columnOrder] } : prefs
 }
 
 function loadPreferences(): OptionChainPreferences {
@@ -110,9 +133,15 @@ function loadPreferences(): OptionChainPreferences {
       greeks: sanitizeMode(parsed.modes?.greeks, DEFAULT_MODE_PREFERENCES.greeks),
     }
 
+    if (!parsed.mirroredOrder) {
+      modes.price = mirrorDefaultOrder('price', modes.price)
+      modes.greeks = mirrorDefaultOrder('greeks', modes.greeks)
+    }
+
     return {
       viewMode: parsed.viewMode === 'greeks' ? 'greeks' : 'price',
       modes,
+      mirroredOrder: true,
       strikeCount:
         typeof parsed.strikeCount === 'number' && parsed.strikeCount > 0
           ? parsed.strikeCount
