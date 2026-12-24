@@ -548,6 +548,7 @@ def test_the_test_an_install_announced_follows_a_check_that_ends_late(
     assert wait_until(lambda: downloads.started == 1, 60)
     held = HeldCheck(monkeypatch)
     monkeypatch.setattr(confinement, "REFRESH_WAIT_S", 0.2)
+    own_copy_reads(monkeypatch, "installed")
     downloads.go_on.set()
     assert wait_until(lambda: agent_engine_tests_db.kept_request(OWN) is not None, 60)
     row = listed(client, OWN)
@@ -699,7 +700,7 @@ def test_after_a_sign_in_no_second_one_starts_before_a_check_has_seen_it(
 def test_no_step_is_taken_while_the_row_says_that_the_engine_is_being_checked(
     client, engines, monkeypatch
 ):
-    set_knobs(engines.home, "codex", status="in")
+    set_knobs(engines.home, "codex", status="in", login="approve")
     refresh()
     assert listed(client, "codex")["set_up_step"] == "test"
     assert ask(client, "post", f"{ENGINES}/codex/sign-in", {"force": True})[0] == 200

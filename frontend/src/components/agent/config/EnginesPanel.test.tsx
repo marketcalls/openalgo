@@ -1811,8 +1811,10 @@ describe('EnginesPanel automatic safety test', () => {
       await userEvent.click(name)
       expect(within(region).queryByRole('alert')).toBeNull()
 
-      await pressed('Claude Code')
+      await userEvent.click(within(region).getByRole('button', { name: 'Close' }))
+      await userEvent.click(within(region).getByRole('button', { name: 'Set up' }))
       expect(await within(region).findByRole('alert')).toBeVisible()
+      expect(api.setUpEngine).toHaveBeenCalledTimes(2)
       served = listing([claudeSnapshot({ confinement: 'confined', enabled: true })])
       testSocket.push('agent_engines', {})
       expect(await within(region).findByText('Ready', status)).toBeVisible()
