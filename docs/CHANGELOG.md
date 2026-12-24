@@ -45,6 +45,36 @@ your own data or on figures from a web page it opened.
   where they came from, so the line is no longer lost when a long report is
   cut, and names the cards and numbers that only the view in OpenAlgo shows.
 
+### Nubra market data on Market Data V2
+
+Nubra stops its first market data service on 31 December 2026. Quotes, depth,
+charts, history, live prices and the prices behind the option tools now come
+from its replacement.
+
+- An index shows its open, high and low after the close, and a future its open
+  interest. Both read 0 before.
+- An index's depth answers its price, with an empty order book.
+- A symbol Nubra does not know is answered with an error that says what to do,
+  where it was answered with a price of 0 before.
+- Open interest in a quote can be up to 30 seconds old.
+- Minute history reaches back further, at least a year for a listed share.
+- 1 second candles go back about a week and carry no open interest.
+- A history that cannot be read in full is an error, where the missing part was
+  left out silently before.
+- Live prices carry the open interest of futures and options.
+- The MCX indices stream live prices.
+- When Nubra ends the session, live prices wait for your next login instead of
+  reconnecting over and over.
+- Order updates use Nubra's current order feed. They connect to no other address
+  when Nubra cannot be asked for it.
+- **After upgrading:** download the master contract, or log in to Nubra again.
+  Until then 35 less common indices have no quote or chart.
+
+### Nubra holdings
+
+- Holdings on Nubra show the quantity you hold and its last price. Both read 0
+  before, while the invested value and profit were right.
+
 ### Slack and Discord chat apps
 
 Talk to your bots from a Slack or Discord direct message, as on Telegram and
@@ -64,10 +94,22 @@ one-time code. Neither needs a public address.
   still waiting to be sent, and a question a report asked there is no longer
   answered from it, also when you pair another account. The question rule holds
   for Telegram and WhatsApp too.
+- A question is answered only in the chat it was asked in: a message in your
+  Discord server channel never answers one asked in your direct message.
+- An approval card is answered only by the account it was sent to, in every chat
+  app. An account you pair in its place is told to answer it in the Inbox. On
+  WhatsApp the same goes for cards and questions sent before you linked a phone
+  again, the same one or another.
 - **Upgrade from 2.0.4.4:** nothing to do. The first start records that your
   routines, check-backs and watches that already send to Slack or Discord go to
   the alert channel they use now, and they stay there when you pair the app.
-  `upgrade/migrate_all.py` does the same if you run it.
+  `upgrade/migrate_all.py` does the same if you run it. If another program holds
+  the database then, OpenAlgo finishes its start by itself within a few minutes,
+  and chats wait until it can hide your saved keys.
+- **If you go back to 2.0.4.4:** it knows only the alert channel, so a report you
+  chose for your direct message goes there meanwhile. A routine you edit there
+  sends nothing to Slack or Discord once you come forward, until you turn that
+  channel off in Also send to, save, then turn it on again.
 - If it is ever not on record where a routine's Slack or Discord goes, nothing
   is sent there, and the Automations list and the log say so and what to do.
 
@@ -156,6 +198,20 @@ shows the built-in bot's. The command levels are now this one setting.
   existing bot and chat works exactly as before: everything
   but commands asks, and commands keep their level. The bot's Approval level
   page says "Set before approval levels" until you choose a level.
+- A chat you gave its own command level in 2.0.4.4 keeps it for commands and asks
+  for everything else, also when you give its bot Full access here, until you
+  choose a level in that chat.
+- Two changes to a bot's commands saved at the same moment no longer undo each
+  other: changing its folder never brings back a level you just lowered.
+- **If you go back to 2.0.4.4 and change a level there**, that level holds for
+  commands once you come forward, and everything else asks until you choose a
+  level again. Two cases are easy to miss:
+  - Turning commands off and on in 2.0.4.4 sets Ask for approval by itself. A bot
+    you had at Full access then asks again once you come forward, until you
+    choose Full access again on its Approval level page.
+  - A chat you set to "As the bot" in 2.0.4.4 follows its bot for commands only
+    once you come forward, and asks for the rest until you choose "As the bot"
+    again in that chat.
 
 ### Fyers long daily history for futures
 

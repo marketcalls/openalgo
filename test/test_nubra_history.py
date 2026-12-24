@@ -1,11 +1,14 @@
 """Nubra history: no pre-open candles, and open interest on derivatives."""
 
 import datetime as dt
+from typing import Any
 
 import pandas as pd
 import pytest
 
 import broker.nubra.api.data as nubra_data
+from broker.nubra.api import history_v2
+from broker.nubra.api import market_data_v2 as v2
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 DAY = dt.date(2026, 12, 11)
@@ -133,106 +136,224 @@ def test_daily_candles_are_not_touched(nse_calendar):
     assert nubra_data.keep_session_candles(df, "NSE", "D").equals(df)
 
 
-def point(ts, value):
-    return {"ts": ts * 1_000_000_000, "v": value}
+class Timeseries:
+    """Answers V2 timeseries requests from one candle a session and records them."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.candle: list[Any] = [2_600_000, 2_610_000, 2_590_000, 2_605_000, 150]
+        self.at = epoch(9, 15)
+        self.unknown: set[str] = set()
+        self.fail_on: int | None = None
+
+    def respond(self, endpoint: str, auth: str, method: str, body: dict[str, Any]) -> Any:
+        assert (endpoint, method) == ("/marketdata/v2/charts/timeseries", "POST")
+        self.sent.append(body)
+        if self.fail_on == len(self.sent):
+            return {"error": "service unavailable"}
+        start, end = (
+            dt.datetime.fromisoformat(body[k]).timestamp() for k in ("startTime", "endTime")
+        )
+        rows = []
+        if start <= self.at <= end:  # Nubra includes the end time.
+            stamp = self.at * 10**9
+            if body["fields"] == ["openInterest"]:
+                # Open interest also comes for a minute without a trade.
+                rows = [[stamp - 60 * 10**9, 11_561_000], [stamp, 11_561_160]]
+            else:
+                rows = [[stamp, *self.candle[: len(body["fields"])]]]
+        names = [str(r) for r in body.get("refIds", [])] or body["tickers"]
+        return {
+            "series": [
+                {"ticker": n, "values": None, "error": f'unknown index "{n}"'}
+                if n in self.unknown
+                else {"ticker": n, "values": rows}
+                for n in names
+            ]
+        }
 
 
-def history_response(symbol, ts, with_oi):
-    fields = {
-        "open": [point(ts, 2_600_000)],
-        "high": [point(ts, 2_610_000)],
-        "low": [point(ts, 2_590_000)],
-        "close": [point(ts, 2_605_000)],
-        "tick_volume": [point(ts, 150)],
-    }
-    if with_oi:
-        fields["cumulative_oi"] = [point(ts, 11_561_160)]
-    return {"message": "charts", "result": [{"values": [{symbol: fields}]}]}
+TOKENS = {
+    ("NIFTY29DEC26FUT", "NFO"): "1746685",
+    ("RELIANCE", "NSE"): "71878",
+    ("NIFTYMIDCAP100", "NSE_INDEX"): "NIFTYMIDCAP",
+}
 
 
 @pytest.fixture
-def history(monkeypatch, nse_calendar):
-    sent = []
-
-    def fake_response(endpoint, auth, method="GET", payload=""):
-        sent.append(payload)
-        query = payload["query"][0]
-        return history_response(
-            query["values"][0], epoch(9, 15), "cumulative_oi" in query["fields"]
-        )
-
-    monkeypatch.setattr(nubra_data, "get_api_response", fake_response)
-    monkeypatch.setattr(nubra_data, "get_br_symbol", lambda symbol, exchange: "NIFTY26DECFUT")
-    monkeypatch.setattr(nubra_data.time, "sleep", lambda s: None)
-    return nubra_data.BrokerData("token"), sent
+def nubra(monkeypatch, module_sleep, nse_calendar):
+    fake = Timeseries()
+    monkeypatch.setattr(nubra_data, "get_api_response", fake.respond)
+    monkeypatch.setattr(v2, "get_token", lambda symbol, exchange: TOKENS.get((symbol, exchange)))
+    module_sleep(history_v2, lambda s: None)
+    return fake
 
 
-def test_a_future_history_carries_its_open_interest(history):
-    data, sent = history
+@pytest.fixture
+def data(nubra):
+    return nubra_data.BrokerData("token")
 
+
+def test_a_future_history_carries_its_open_interest(data, nubra):
     df = data.get_history("NIFTY29DEC26FUT", "NFO", "1m", "2026-12-11", "2026-12-11")
 
-    assert "cumulative_oi" in sent[0]["query"][0]["fields"]
-    assert df["oi"].tolist() == [11_561_160]
+    assert df.to_dict("records") == [
+        {
+            "close": 26050.0,
+            "high": 26100.0,
+            "low": 25900.0,
+            "open": 26000.0,
+            "timestamp": epoch(9, 15),
+            "volume": 150,
+            "oi": 11_561_160,
+        }
+    ]
+    # Prices and open interest asked for together come back with changed prices.
+    assert [("openInterest" in r["fields"], len(r["fields"])) for r in nubra.sent] == [
+        (False, 5),
+        (True, 1),
+    ]
 
 
-def test_cash_and_index_history_do_not_ask_for_open_interest(history):
-    data, sent = history
-
+def test_a_cash_history_is_one_request_without_open_interest(data, nubra):
     df = data.get_history("RELIANCE", "NSE", "1m", "2026-12-11", "2026-12-11")
 
-    assert "cumulative_oi" not in sent[0]["query"][0]["fields"]
     assert df["oi"].tolist() == [0]
+    assert len(nubra.sent) == 1
+    assert nubra.sent[0]["refIds"] == [71878]
 
 
-NO_CANDLES = {"error": "Field tick_volume not found in data", "nubra_error_code": ""}
+def test_an_index_is_asked_for_by_name_and_without_volume(data, nubra):
+    # Nubra refuses a volume field for an index, and knows this one by the
+    # token's name only.
+    nubra.unknown = {"NIFTYMIDCAP100"}
+
+    df = data.get_history("NIFTYMIDCAP100", "NSE_INDEX", "1m", "2026-12-11", "2026-12-11")
+
+    request = nubra.sent[0]
+    assert (request["type"], request["exchange"]) == ("INDEX", "NSE")
+    assert request["tickers"] == ["NIFTYMIDCAP", "NIFTYMIDCAP100"]
+    assert "bucketVolumeQuantity" not in request["fields"]
+    assert (df["close"].tolist(), df["volume"].tolist()) == ([26050.0], [0])
 
 
-def test_a_window_before_the_contract_listed_is_an_empty_history_not_an_error(history, monkeypatch):
-    # Nubra answers a window with no candles as a rejected field, not an empty series.
-    data, _sent = history
-    monkeypatch.setattr(nubra_data, "get_api_response", lambda *a, **k: NO_CANDLES)
+def test_an_index_nubra_does_not_know_is_an_error(data, nubra):
+    nubra.unknown = {"NIFTYMIDCAP", "NIFTYMIDCAP100"}
 
+    with pytest.raises(v2.NubraMarketDataError, match="no history for NIFTYMIDCAP100"):
+        data.get_history("NIFTYMIDCAP100", "NSE_INDEX", "1m", "2026-12-11", "2026-12-11")
+
+
+def test_a_range_without_candles_is_an_empty_history(data):
     df = data.get_history("NIFTY29DEC26FUT", "NFO", "1h", "2026-06-17", "2026-06-20")
 
     assert df.empty
     assert list(df.columns) == ["close", "high", "low", "open", "timestamp", "volume", "oi"]
 
 
-def test_an_empty_early_window_does_not_hide_the_candles_of_a_later_one(history, monkeypatch):
-    data, _sent = history
+def test_a_window_that_fails_fails_the_history(data, nubra):
+    nubra.fail_on = 2
 
-    def listed_from_december(endpoint, auth, method="GET", payload=""):
-        query = payload["query"][0]
-        if query["startDate"] < "2026-11-30":
-            return NO_CANDLES
-        return history_response(query["values"][0], epoch(9, 15), True)
-
-    monkeypatch.setattr(nubra_data, "get_api_response", listed_from_december)
-
-    df = data.get_history("NIFTY29DEC26FUT", "NFO", "1m", "2026-10-01", "2026-12-11")
-
-    assert df["oi"].tolist() == [11_561_160]
+    with pytest.raises(v2.NubraMarketDataError, match="service unavailable"):
+        data.get_history("RELIANCE", "NSE", "1m", "2026-08-01", "2026-12-11")
 
 
-def test_any_other_rejection_is_still_reported(history, monkeypatch):
-    data, _sent = history
-    monkeypatch.setattr(
-        nubra_data, "get_api_response", lambda *a, **k: {"error": "invalid field cumulative_oi"}
+def test_a_negative_volume_is_zero_and_a_candle_without_a_price_is_left_out(data, nubra):
+    nubra.candle[4] = -1_387_600
+    df = data.get_history("RELIANCE", "NSE", "5m", "2026-12-11", "2026-12-11")
+    assert (df["volume"].tolist(), df["close"].tolist()) == ([0], [26050.0])
+
+    nubra.candle[0] = 0
+    assert data.get_history("RELIANCE", "NSE", "5m", "2026-12-11", "2026-12-11").empty
+
+
+def test_a_symbol_or_interval_that_does_not_exist_is_an_error(data):
+    with pytest.raises(v2.NubraMarketDataError, match="not in the symbol list"):
+        data.get_history("GONE", "NSE", "1m", "2026-12-11", "2026-12-11")
+    with pytest.raises(v2.NubraMarketDataError, match="no 7m candles"):
+        data.get_history("RELIANCE", "NSE", "7m", "2026-12-11", "2026-12-11")
+
+
+def test_windows_join_without_a_gap_and_cover_the_last_day():
+    windows = history_v2.split_range(
+        "1m", dt.date(2026, 6, 1), dt.date(2026, 9, 30), lambda day: None
     )
 
-    with pytest.raises(Exception, match="rejected"):
-        data.get_history("NIFTY29DEC26FUT", "NFO", "1h", "2026-12-10", "2026-12-11")
+    assert windows[0][0] == dt.datetime(2026, 6, 1, tzinfo=dt.UTC)
+    assert windows[-1][1] == dt.datetime(2026, 10, 1, tzinfo=dt.UTC)
+    assert [w[1] for w in windows[:-1]] == [w[0] for w in windows[1:]]
+    assert len(windows) == 3
 
 
-def test_a_negative_tick_volume_is_drawn_as_zero_with_its_prices(history, monkeypatch):
-    data, _sent = history
-    ts = epoch(21, 45)
-    response = history_response("NIFTY26DECFUT", ts, False)
-    response["result"][0]["values"][0]["NIFTY26DECFUT"]["tick_volume"] = [point(ts, -1_387_600)]
-    monkeypatch.setattr(nubra_data, "get_api_response", lambda *a, **k: response)
+def test_a_future_range_asks_for_nothing():
+    ahead = dt.date.today() + dt.timedelta(days=5)
+    session = (int(dt.datetime(2099, 1, 1).timestamp()), int(dt.datetime(2099, 1, 2).timestamp()))
 
-    df = data.get_history("ALUMINI31DEC26FUT", "MCX", "5m", "2026-12-11", "2026-12-11")
+    assert history_v2.split_range("1m", ahead, ahead, lambda day: session) == []
+    assert history_v2.split_range("1s", ahead, ahead, lambda day: session) == []
 
-    assert df["volume"].tolist() == [0]
-    assert df["close"].tolist() == [26050.0]
+
+def test_second_candles_are_read_an_hour_at_a_time_within_the_session(data, nubra):
+    data.get_history("NIFTY29DEC26FUT", "NFO", "1s", "2026-12-11", "2026-12-11")
+    # The calendar here has no NFO row, so there is no session to read.
+    assert nubra.sent == []
+
+    data.get_history("RELIANCE", "NSE", "1s", "2026-12-11", "2026-12-11")
+    spans = [
+        [
+            dt.datetime.fromisoformat(r[k]).astimezone(IST).strftime("%H:%M")
+            for k in ("startTime", "endTime")
+        ]
+        for r in reversed(nubra.sent)
+    ]
+    assert spans == [
+        ["09:15", "10:14"],
+        ["10:15", "11:14"],
+        ["11:15", "12:14"],
+        ["12:15", "13:14"],
+        ["13:15", "14:14"],
+        ["14:15", "15:14"],
+        ["15:15", "15:29"],
+    ]
+
+
+def test_a_daily_history_leaves_out_the_day_after_its_last_one(data, nubra):
+    # A daily candle is stamped at midnight UTC, exactly where the range ends.
+    nubra.at = int(dt.datetime(2026, 12, 12, tzinfo=dt.UTC).timestamp())
+
+    assert data.get_history("RELIANCE", "NSE", "D", "2026-12-01", "2026-12-11").empty
+    assert len(data.get_history("RELIANCE", "NSE", "D", "2026-12-01", "2026-12-12")) == 1
+
+
+def test_a_long_second_history_stops_where_nubras_data_ends(data, nubra, monkeypatch):
+    def every_day(day):
+        hours = {"start_time": epoch(9, 15, day) * 1000, "end_time": epoch(15, 30, day) * 1000}
+        return [{"exchange": "NSE", **hours}]
+
+    monkeypatch.setattr(nubra_data, "get_market_timings_for_date", every_day)
+
+    df = data.get_history("RELIANCE", "NSE", "1s", "2026-01-01", "2026-12-14")
+
+    # The candle on the 11th is found past three empty days, then the days
+    # before it are given up after the sixth empty one, 7 requests a session.
+    assert len(df) == 1
+    days = {dt.datetime.fromisoformat(r["startTime"]).date() for r in nubra.sent}
+    assert (max(days), min(days)) == (dt.date(2026, 12, 14), dt.date(2026, 12, 5))
+
+
+@pytest.mark.parametrize(("count", "pauses"), [(25, 0), (26, 25)])
+def test_a_long_run_is_paced_and_a_short_one_is_not(nubra, module_sleep, count, pauses):
+    slept: list[float] = []
+    module_sleep(history_v2, slept.append)
+    day = dt.datetime(2026, 12, 1, tzinfo=dt.UTC)
+    windows = [(day, day + dt.timedelta(hours=1))] * count
+
+    history_v2.read_candles(
+        lambda e, b: nubra.respond(e, "", "POST", b),
+        v2.Instrument("RELIANCE", "NSE", 71878),
+        "1m",
+        "1m",
+        windows,
+    )
+
+    assert len(slept) == pauses

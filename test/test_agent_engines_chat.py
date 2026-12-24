@@ -25,6 +25,7 @@ from agent_engines_harness import (
     agent_app,
     bound_marker_walk,
     confine,
+    finished_lines,
     isolate,
     its_default_row,
     launcher,
@@ -145,10 +146,7 @@ def saved_engine(kind: str = "claude_code") -> dict[str, Any]:
 
 
 def turn_dumps(home) -> list[dict]:
-    path = home / ".oa-fake" / "claude-turns.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / "claude-turns.jsonl")
 
 
 def switch_on(client) -> dict:
