@@ -12,6 +12,7 @@ import {
 } from '@/api/strategy_module'
 import {
   allowedProductsForLegs,
+  batchLotCapForSave,
   batchLotLimit,
   batchQuantityLabelFor,
   convertLegKind,
@@ -40,6 +41,7 @@ import {
   type QtyMode,
   resolvedQuantity,
   resolveExpiryRank,
+  sameBatchLegsForUpdate,
   SIGNAL_LEG_SEGMENTS,
   SIGNAL_MODE_TABS,
   segmentSuitsExchange,
@@ -975,6 +977,67 @@ describe('legToPayload, batch', () => {
     )
     expect(payload).not.toHaveProperty('expiry')
     expect(Object.keys(payload).sort()).toEqual(['id', 'lots', 'position', 'risk_unit', 'segment'])
+  })
+})
+
+describe('sameBatchLegsForUpdate', () => {
+  it('treats validator-normalized defaults as unchanged', () => {
+    const { risk_unit: _absent, ...storedWithoutDefault } = BATCH_OPTION_LEG
+    void _absent
+
+    expect(sameBatchLegsForUpdate([storedWithoutDefault as Leg], [BATCH_OPTION_LEG])).toBe(true)
+  })
+
+  it('treats a trail as unchanged however its keys were ordered', () => {
+    const reordered = { y: 5, x: 10 }
+
+    expect(
+      sameBatchLegsForUpdate([BATCH_OPTION_LEG], [{ ...BATCH_OPTION_LEG, trail: reordered }])
+    ).toBe(true)
+  })
+
+  it('treats one changed lot count as a legs edit', () => {
+    expect(
+      sameBatchLegsForUpdate(
+        [BATCH_OPTION_LEG],
+        [{ ...BATCH_OPTION_LEG, lots: BATCH_OPTION_LEG.lots + 1 }]
+      )
+    ).toBe(false)
+  })
+})
+
+describe('batchLotCapForSave', () => {
+  const legacy = {
+    underlying: 'BANKNIFTY',
+    underlying_exchange: 'NSE_INDEX',
+    legs: [{ ...BATCH_OPTION_LEG, lots: 40 }],
+  }
+
+  it('uses the flat pre-freeze cap for an unchanged legacy edit', () => {
+    expect(
+      batchLotCapForSave({
+        freezeAwareCap: 30,
+        stored: legacy,
+        underlying: ' banknifty ',
+        underlyingExchange: 'NSE_INDEX',
+        legs: legacy.legs,
+      })
+    ).toBe(MAX_LOTS)
+  })
+
+  it('uses the freeze-aware cap on a create and when a freeze input changed', () => {
+    for (const edit of [
+      { stored: null, underlying: 'BANKNIFTY', underlyingExchange: 'NSE_INDEX', legs: legacy.legs },
+      {
+        stored: legacy,
+        underlying: 'BANKNIFTY',
+        underlyingExchange: 'NSE_INDEX',
+        legs: [{ ...legacy.legs[0], position: 'B' as const }],
+      },
+      { stored: legacy, underlying: 'NIFTY', underlyingExchange: 'NSE_INDEX', legs: legacy.legs },
+    ]) {
+      expect(batchLotCapForSave({ freezeAwareCap: 30, ...edit })).toBe(30)
+    }
   })
 })
 

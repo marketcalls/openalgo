@@ -1072,6 +1072,61 @@ export function legToPayload(leg: Leg, kind: StrategyKind = 'batch'): Leg {
   return clean
 }
 
+/**
+ * Whether the legs in an edit are the ones already stored, in the normalized
+ * shape the server's freeze-cap comparison uses.
+ *
+ * The wizard submits the whole form on every edit, so "legs are present" cannot
+ * mean "legs changed". An unchanged legacy strategy above a freeze cap has to
+ * remain renameable here just as it is through PATCH; one changed field in a
+ * leg makes the cap apply again.
+ */
+export function sameBatchLegsForUpdate(stored: Leg[], current: Leg[]): boolean {
+  if (stored.length !== current.length) return false
+  const normalized = (legs: Leg[]) => canonicalJson(legs.map((leg) => legToPayload(leg, 'batch')))
+  return JSON.stringify(normalized(stored)) === JSON.stringify(normalized(current))
+}
+
+function canonicalJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalJson)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, nested]) => [key, canonicalJson(nested)])
+  )
+}
+
+/**
+ * The batch derivative lot cap to validate a save against.
+ *
+ * This is the client half of the PATCH rule: a create or an edit that touches
+ * the legs, underlying or underlying exchange uses the freeze-aware ceiling;
+ * an unchanged legacy edit is checked against the flat pre-freeze ceiling so a
+ * rename stays possible. The server remains the authority and the engine still
+ * refuses the oversized order at start.
+ */
+export function batchLotCapForSave({
+  freezeAwareCap,
+  stored,
+  underlying,
+  underlyingExchange,
+  legs,
+}: {
+  freezeAwareCap: number
+  stored: Pick<Strategy, 'underlying' | 'underlying_exchange' | 'legs'> | null
+  underlying: string
+  underlyingExchange: string
+  legs: Leg[]
+}): number {
+  const freezeInputsUnchanged =
+    stored != null &&
+    stored.underlying === underlying.trim().toUpperCase() &&
+    stored.underlying_exchange === underlyingExchange &&
+    sameBatchLegsForUpdate(stored.legs, legs)
+  return freezeInputsUnchanged ? MAX_LOTS : freezeAwareCap
+}
+
 // ---------------------------------------------------------------------------
 // Expiry ranks against the listed contracts
 //

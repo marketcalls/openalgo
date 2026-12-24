@@ -41,6 +41,7 @@ import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import {
   allowedProductsForLegs,
+  batchLotCapForSave,
   batchLotLimit,
   convertLegKind,
   DIRECTION_ACCEPTS,
@@ -371,6 +372,13 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
         }
       }
     }
+    const validationLotCap = batchLotCapForSave({
+      freezeAwareCap: lotLimit.max,
+      stored: editing ?? null,
+      underlying,
+      underlyingExchange,
+      legs,
+    })
     for (const leg of legs) {
       if (isSignal) {
         if (!leg.symbol?.trim()) return `Leg ${leg.id}: symbol is required`
@@ -407,7 +415,7 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
       // Shares on cash, lots on a derivative. They are not the same number -
       // and on a derivative the ceiling is the freeze-aware one the server
       // will enforce, not the flat fallback.
-      const cap = maxBatchQuantityFor(leg.segment, lotLimit.max)
+      const cap = maxBatchQuantityFor(leg.segment, validationLotCap)
       if ((leg.lots ?? 1) > cap) {
         const counted = leg.segment === 'cash' ? 'quantity' : 'lots'
         return `Leg ${leg.id}: ${counted} cannot be more than ${cap.toLocaleString('en-IN')}`
