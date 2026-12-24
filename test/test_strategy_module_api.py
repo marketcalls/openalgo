@@ -1191,3 +1191,25 @@ class TestFreezeAwareLotCap:
 
         assert response.status_code == 400
         assert "lots" in response.get_json()["message"]
+
+    def test_a_dropped_zero_trail_is_not_a_leg_change(self, client, freeze_and_lot_sizes):
+        # API and SDK callers save legs with an explicit {"x": 0, "y": 0} trail,
+        # which the engine reads exactly as the absent trail the wizard sends:
+        # a trailing stop that never moves. An edit that only drops those zeros
+        # has not changed the legs, so the freeze cap stays out of it.
+        body = create(client, underlying="BANKNIFTY", legs=[leg(lots=30, trail={"x": 0, "y": 0})])
+        sid = body["data"]["id"]
+        detail = client.get(f"/strategy/api/strategies/{sid}").get_json()["data"]
+        legs = [{**detail["legs"][0], "lots": 40}]
+        updated, error = store.update_strategy(sid, USER, {"legs": legs})
+        assert error is None
+        assert legs[0].get("trail") == {"x": 0, "y": 0}
+        wizard_legs = [{key: value for key, value in legs[0].items() if key != "trail"}]
+
+        response = client.patch(
+            f"/strategy/api/strategies/{sid}",
+            json=payload(name="Renamed", underlying="BANKNIFTY", legs=wizard_legs),
+        )
+
+        assert response.status_code == 200
+        assert response.get_json()["data"]["name"] == "Renamed"

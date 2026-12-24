@@ -951,8 +951,28 @@ def _freeze_cap_inputs_changed(stored: dict, candidate: dict) -> bool:
     return (
         stored_config["underlying"] != candidate["underlying"]
         or stored_config["underlying_exchange"] != candidate["underlying_exchange"]
-        or stored_config["legs"] != candidate["legs"]
+        or _legs_for_freeze_cap_compare(stored_config["legs"])
+        != _legs_for_freeze_cap_compare(candidate["legs"])
     )
+
+
+def _legs_for_freeze_cap_compare(legs: list[dict]) -> list[dict]:
+    """The legs in the shape the freeze-cap comparison reads.
+
+    An ``{"x": 0, "y": 0}`` trail is a trailing stop that never moves, which is
+    what the engine reads an absent trail as too. API and SDK callers save the
+    zeros explicitly while the wizard leaves the key out, so the validator
+    keeps both spellings; treating them as different legs here would reapply
+    the freeze cap to an edit that changed nothing.
+    """
+    canonical = []
+    for leg in legs:
+        copy = dict(leg)
+        trail = copy.get("trail")
+        if trail is not None and not trail.get("x") and not trail.get("y"):
+            del copy["trail"]
+        canonical.append(copy)
+    return canonical
 
 
 def _normalize_strategy_config(payload: Any, *, lot_cap_override: int | None = None) -> dict:
