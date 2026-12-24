@@ -34,6 +34,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     decline_when_asked,
+    finished_lines,
     isolate,
     refusing_toolkit,
     sample_env_names,
@@ -154,10 +155,7 @@ def play(turn: TurnRequest, hooks: TurnHooks | None = None):
 
 
 def turns(home: Path) -> list[dict]:
-    path = home / ".oa-fake" / "claude-turns.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / "claude-turns.jsonl")
 
 
 def process_gone(pid: int | None, timeout: float = 15, *, reaped_here: bool = True) -> bool:

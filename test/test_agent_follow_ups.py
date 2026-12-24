@@ -228,6 +228,20 @@ def test_an_app_restart_puts_every_steered_message_back_to_wait(store):
     assert [item["steering"] for item in agent_db.list_queued(other)] == [False]
 
 
+def test_a_message_steered_into_a_turn_that_runs_now_is_not_put_back(store):
+    chat, ended = conversation(), conversation()
+    agent_db.steer_queued(chat, [queue(chat, "Mid answer")["id"]], "group-1")
+    agent_db.steer_queued(ended, [queue(ended, "Last run")["id"]], "group-2")
+    live_turns.begin(chat, USER, keep_unwatched=True)
+    try:
+        assert agent_db.unsteer_all_queued() == 1
+    finally:
+        live_turns._reset_for_tests()
+
+    assert [item["steering"] for item in agent_db.list_queued(chat)] == [True]
+    assert [item["steering"] for item in agent_db.list_queued(ended)] == [False]
+
+
 def test_the_chat_list_says_how_many_wait_in_each_chat(store):
     chat, other, empty = conversation(), conversation(), conversation()
     queue(chat, "One")
