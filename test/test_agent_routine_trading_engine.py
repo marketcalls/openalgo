@@ -235,7 +235,6 @@ def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
 def starts(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
     """Start OpenAlgo's agent tables as an update's first start does."""
     monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
-    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
     return agent_db.init_db
 
 

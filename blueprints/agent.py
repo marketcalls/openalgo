@@ -7262,6 +7262,12 @@ def _chat_preconditions(*, api_model: bool = True):
 
 def _preconditions_for(username: str, *, api_model: bool = True):
     """``(api_key, error_response)`` for a turn of ``username``'s, with or without a request."""
+    if not agent_db.saved_keys_hidden():
+        return None, _error(
+            "OpenAlgo could not read its saved keys yet, so chats wait until it can. "
+            "Try again in a moment.",
+            503,
+        )
     if api_model and not agent_db.is_configured():
         return None, _not_configured()
     api_key = _openalgo_api_key(username)
