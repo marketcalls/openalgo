@@ -32,14 +32,14 @@ Feature: Strategy module and risk management
     Then a single conditional update claims it
     And only one set of entry orders reaches the broker
 
-  # Source: test/test_strategy_module_engine.py:151
+  # Source: test/test_strategy_module_engine.py:152
   Scenario: Every batch leg resolves before anything is claimed
     Given one configured leg cannot resolve to a listed contract
     When the batch strategy starts
     Then no run row, strategy claim or broker order is created
     And the failure names the leg and reason
 
-  # Source: test/test_strategy_module_api.py:1044, test/test_strategy_module_engine.py:170
+  # Source: test/test_strategy_module_api.py:1044, test/test_strategy_module_engine.py:171
   Scenario: An over-freeze batch entry is stopped before the broker
     Given a derivative leg's exact resolved quantity is above its underlying's freeze quantity
     When its configuration is validated or an older saved strategy starts
@@ -70,7 +70,7 @@ Feature: Strategy module and risk management
     Then subsequent live exits still reach the broker
     And a sandbox run still uses the sandbox book and execution pipe
 
-  # Source: services/strategy_module/engine.py:677, test/test_strategy_module_engine.py:356, test/test_strategy_module_scheduler.py:732
+  # Source: services/strategy_module/engine.py:699, test/test_strategy_module_engine.py:394, test/test_strategy_module_scheduler.py:732
   Scenario: Durable intent and acknowledgement surround every broker call
     Given the engine is about to place an entry or exit
     When it dispatches the order
@@ -94,7 +94,7 @@ Feature: Strategy module and risk management
     Then only the superseded position_ref is reduced
     And the replacement remains open and evaluated for risk
 
-  # Source: test/test_strategy_module_engine.py:755
+  # Source: test/test_strategy_module_engine.py:793
   Scenario: One exact owner cannot be sent two covering exits
     Given an open position owner
     When two risk rules fire before the first exit returns
@@ -185,7 +185,7 @@ Feature: Strategy module and risk management
     Then a weekday square-off is installed at that time
     And no start job is installed
 
-  # Source: test/test_strategy_module_qa_segments.py:1930, test/test_strategy_module_webhook_e2e.py:233
+  # Source: test/test_strategy_module_qa_segments.py:1930, test/test_strategy_module_webhook_e2e.py:234
   Scenario: A signal must name a listed contract and never doubles a held side
     Given a derivatives signal leg names only a base symbol or repeats its held side
     When its entry alert arrives
