@@ -9,19 +9,32 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-ENTRY = "evals.login.proxy:serve" if os.name == "nt" else "websocket_proxy.server:main"
+ENTRY = "evals.login.proxy:serve"
+WARMUP_GRANT = "evals-publisher-warm-up"
 
 
-def serve() -> None:
-    """Match the Windows event loop used by websocket_proxy.app_integration."""
+def serve(ready_file: str) -> None:
+    """Acknowledge the test publisher only after a probe traverses the real bus."""
     import asyncio
 
+    from websocket_proxy import device_auth
     from websocket_proxy.server import main
 
-    # The child starts server.main directly, bypassing the app's loop setup.
-    # ZeroMQ needs add_reader for revocations. A Proactor loop relies on a
-    # separate selector thread to forward these events to the proxy.
-    asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
+    forget = device_auth.forget_grant
+
+    def observe(grant_id: str) -> None:
+        forget(grant_id)
+        if grant_id == WARMUP_GRANT:
+            Path(ready_file).touch()
+
+    # Only the isolated eval child observes the probe. Real sign-outs still
+    # use the proxy's own listener, grant invalidation and socket close.
+    device_auth.forget_grant = observe
+    if os.name == "nt":
+        # As in app_integration, ZeroMQ needs a loop with add_reader.
+        asyncio.run(main(), loop_factory=asyncio.SelectorEventLoop)
+    else:
+        asyncio.run(main())
 
 
 @dataclass
@@ -36,12 +49,24 @@ class FeedProxy:
     def port(self) -> int:
         return int(os.environ["WEBSOCKET_PORT"])
 
+    @property
+    def publisher_ready(self) -> Path:
+        return self.root / "feed-publisher.ready"
+
     def start(self) -> FeedProxy:
         if not self.started:
             from evals.common.child import child_world
 
+            self.publisher_ready.unlink(missing_ok=True)
             self.stack.enter_context(
-                child_world(ENTRY, self.root, name="feed-proxy", port=self.port, timeout_s=90.0)
+                child_world(
+                    ENTRY,
+                    self.root,
+                    name="feed-proxy",
+                    args=(str(self.publisher_ready),),
+                    port=self.port,
+                    timeout_s=90.0,
+                )
             )
             self.started = True
         return self
