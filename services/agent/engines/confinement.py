@@ -175,7 +175,7 @@ def passed_but_off_sentence(title: str) -> str:
 
 
 def inconclusive_sentence(title: str) -> str:
-    return f"The test could not show that {title} keeps its own tools off. Try again."
+    return f"The test could not show that {title} keeps its own tools off."
 
 
 def fail_sentence(title: str) -> str:
@@ -235,7 +235,7 @@ def retest_waits_sentence(title: str) -> str:
 
 
 def timed_out_sentence(title: str) -> str:
-    return f"The safety test of {title} took too long and was stopped. Try again."
+    return f"The safety test of {title} took too long and was stopped."
 
 
 def already_testing_sentence(title: str) -> str:
@@ -245,15 +245,12 @@ def already_testing_sentence(title: str) -> str:
 def tripped_during_sentence(title: str) -> str:
     return (
         f"{title} used one of its own tools in a chat while the safety test ran, so the test "
-        "result was not saved. Run Test again."
+        "result was not saved."
     )
 
 
 def changed_during_sentence(title: str) -> str:
-    return (
-        f"{title} changed while the safety test ran, so the test result was not saved. "
-        "Run Test again."
-    )
+    return f"{title} changed while the safety test ran, so the test result was not saved."
 
 
 def switch_off(kind: str, reason: str) -> bool:
@@ -1092,7 +1089,7 @@ def _save(
     if not saved:
         return SafetyTestResult(
             INCONCLUSIVE,
-            f"OpenAlgo could not save the result of the safety test of {title}. Try again.",
+            f"OpenAlgo could not save the result of the safety test of {title}.",
         )
     return result
 

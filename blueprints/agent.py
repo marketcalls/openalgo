@@ -2548,10 +2548,16 @@ def _engine_snapshot(
         "testing": engine_confinement.testing(spec.kind) or engine_retest.running(spec.kind),
         "test_waiting": engine_retest.waiting(spec.kind),
         "last_test": engine_retest.last_test(spec.kind),
-        "test_refusal": engine_chat.test_unready(spec) or engine_retest.no_api_key(),
-        "tests_after_sign_in": engine_retest.tests_after_sign_in(spec, confinement),
+        "test_refusal": (
+            engine_set_up.under_way(spec)
+            or engine_chat.test_unready(spec)
+            or engine_retest.no_api_key()
+        ),
+        "tests_after_sign_in": engine_retest.follows_sign_in(spec),
+        "test_paid_with": engine_set_up.paid_with(spec, _sign_in_method(row)),
         "set_up_step": engine_set_up.next_step(spec),
         "signing_in": engine_set_up.signing_in(spec),
+        "checking": engine_set_up.checking(spec),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2560,7 +2566,7 @@ def _engine_snapshot(
         "sandbox_blocked": bool(row["sandbox_blocked"]),
         "enabled": bool(saved.get("enabled")),
         "switched_off": engine_chat.switched_off(spec),
-        "reason": row["reason"],
+        "reason": row["reason"] or engine_set_up.does_not_start(spec),
         "install_command": install,
         "sign_in_kind": sign_in.kind,
         "sign_in_account": sign_in.account_label,
@@ -2782,14 +2788,15 @@ def refresh_engines():
 @check_session_validity
 @_test_limit
 def set_up_engine(kind: str):
-    """The trader pressed Set up on the engine's row. The body is ``{step}``, the snapshot's
-    ``set_up_step`` that row showed: ``install`` its own copy, start its ``sign_in``, or run
-    its ``test``, which spends one short request on its account. A step that is no longer the
+    """The trader pressed Set up on the engine's row. The body is ``{step, test}``, the
+    snapshot's ``set_up_step`` and ``tests_after_sign_in`` that row showed: ``install`` its
+    own copy, start its ``sign_in``, or run its ``test``, which spends one short request.
+    ``test`` false lets no safety Test follow the first two. A step that is no longer the
     next one is not taken, and the answer shows how the engine stands. Returns at once.
 
     Returns:
         202 ``{data: EngineSnapshot}``; 404 for an unknown engine; 400 or 409 with the
-        trader's sentence for a body that names no step or a sign-in that cannot start.
+        trader's sentence for a body that lacks either or a sign-in that cannot start.
     """
     spec, refusal = _engine_spec_or_404(kind)
     if refusal:
@@ -2797,15 +2804,22 @@ def set_up_engine(kind: str):
     body, refusal = _json_body(optional=True)
     if refusal:
         return refusal
-    shown = body.get("step")
-    if not isinstance(shown, str) or shown not in list(engine_set_up.Step):
+    shown, test = body.get("step"), body.get("test")
+    if (
+        not isinstance(shown, str)
+        or shown not in list(engine_set_up.Step)
+        or not isinstance(test, bool)
+    ):
         return _error("Load this page again, then press Set up.", 400)
     settings, refusal = _saved_engines()
     if refusal:
         return refusal
     try:
         engine_set_up.take(
-            spec, engine_set_up.Step(shown), engine_discovery.saved_cli_paths(settings)
+            spec,
+            engine_set_up.Step(shown),
+            engine_discovery.saved_cli_paths(settings),
+            test=test,
         )
         return _ok({"data": _one_engine(settings, spec.kind)}, 202)
     except Exception as exc:
@@ -2844,12 +2858,7 @@ def install_engine(kind: str):
         return refusal
     if engine_standalone.offered(spec) is None:
         return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
-    settings, refusal = _saved_engines()
-    if refusal:
-        return refusal
-    paths = engine_discovery.saved_cli_paths(settings)
-    started = engine_standalone.start_install(spec, lambda: engine_discovery.request_refresh(paths))
-    if not started:
+    if not engine_set_up.install(spec):
         return _error(f"OpenAlgo is installing {spec.title} already.", 409)
     return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
 

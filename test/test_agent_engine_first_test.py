@@ -420,7 +420,9 @@ def found(monkeypatch, tmp_path: Path, *, signed_in: bool) -> None:
         )
         for kind in ENGINE_KINDS
     }
-    generation = discovery._Generation(tuple(states.values()), (), time.time(), time.monotonic())
+    generation = discovery._Generation(
+        tuple(states.values()), (), time.time(), time.monotonic(), time.time()
+    )
     monkeypatch.setattr(discovery, "_generation", generation)
     monkeypatch.setattr(discovery, "never_runs_here", lambda _spec, _platform=None: None)
 
@@ -542,7 +544,7 @@ def test_what_is_kept_of_a_test_holds_no_key_or_account(client, engines):
 
 def set_up(client, kind: str = KIND) -> dict[str, Any]:
     """The trader presses Set up on the engine's row; the engine as the answer lists it."""
-    status, body = ask(client, "post", f"{ENGINES}/{kind}/set-up", {"step": "test"})
+    status, body = ask(client, "post", f"{ENGINES}/{kind}/set-up", {"step": "test", "test": True})
     assert status == 202, body
     return body["data"]
 

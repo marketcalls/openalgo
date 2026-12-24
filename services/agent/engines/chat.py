@@ -42,7 +42,7 @@ from services.agent.commands import engine as command_engine
 from services.agent.commands import prompt as command_prompt
 from services.agent.commands.engine import EngineCommands
 from services.agent.commands.levels import CLAUDE_CODE, CODEX, CODEX_POLICIES
-from services.agent.engines import bridge_host, confinement, discovery, retest, standalone
+from services.agent.engines import bridge_host, confinement, discovery, retest
 from services.agent.engines import keys as engine_keys
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import sessions as engine_sessions
@@ -386,11 +386,7 @@ def test_unready(spec: EngineSpec) -> str | None:
     """:func:`test_refusal` from what is known now, changing nothing, for the engine's card."""
     if spec.kind not in CHAT_ENGINES:
         return later_update(spec)
-    refusal = discovery.never_runs_here(spec) or program_refusal(spec)
-    own_copy = standalone.state_of(spec) if refusal else None
-    if own_copy and own_copy["state"] == "installing":
-        return f"OpenAlgo is installing {spec.title}."
-    return refusal
+    return discovery.never_runs_here(spec) or program_refusal(spec)
 
 
 def record_engine_rows(spec: EngineSpec, *, by_trader: bool = False) -> None:

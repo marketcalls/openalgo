@@ -201,6 +201,42 @@ def tests_after_sign_in(spec: EngineSpec, confinement_state: str) -> bool:
     )
 
 
+def follows_sign_in(spec: EngineSpec) -> bool:
+    """Whether the trader installing or signing in ``spec`` from OpenAlgo now is followed by
+    a Test: its first one, or the one its changed program waits for.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    flow = device_login.status(spec.kind)
+    if flow.live:
+        with _lock:
+            if _sign_ins_noted.get(spec.kind) == flow.flow_id:
+                return False
+    switch = agent_engines_db.engine_switch(spec.kind)
+    return tests_after_sign_in(spec, switch.confinement) or _retest_waits(spec, switch)
+
+
+def _retest_waits(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> bool:
+    """Whether the program of ``spec``, which passed, changed since, and the clock tests it
+    once it is signed in."""
+    if not _passed_switch(switch) or _on_unasked(spec.kind) or engine_run.tripped(spec.kind):
+        return False
+    if not confinement.program_changed(spec.kind, switch.confined_fingerprint):
+        return False
+    fingerprint = confinement.current_fingerprint(spec.kind)
+    if fingerprint is not None and _tried(spec.kind, fingerprint):
+        return False
+    return agent_settings.retests_engines_after_update() and _owner() is not None
+
+
+def leave_untested(kind: str, flow_id: str | None) -> None:
+    """Let no Test follow the sign-in ``flow_id`` of ``kind``, whose start announced none."""
+    if flow_id:
+        with _lock:
+            _sign_ins_noted[kind] = flow_id
+
+
 def no_api_key() -> str | None:
     """What to do when there is no OpenAlgo API key for a Test to run with, or None."""
     return NO_API_KEY if _owner() is None else None
@@ -283,6 +319,7 @@ def _works(now: datetime, started: list[str]) -> list[run_queue.Work]:
     """The Tests that are due, each adding its engine to ``started`` when it starts."""
     wanted = agent_settings.retests_engines_after_update()
     _note_sign_ins(ask=wanted)
+    _drop_unmet()
     if not wanted:
         return []
     settings = agent_db.engine_settings()
@@ -319,6 +356,21 @@ def _note_sign_ins(*, ask: bool) -> None:
             _sign_ins_noted[kind] = flow.flow_id
         if ask:
             ask_for_test(get_spec(kind), flow.ended_at)
+
+
+def _drop_unmet() -> None:
+    """Withdraw each request whose engine the check that followed it found missing or signed
+    out, so that nothing the trader does later starts a Test no press asked for."""
+    for kind in ENGINE_KINDS:
+        request = _open_request(kind)
+        if request is None or not discovery.checked_since(request.at):
+            continue
+        state = discovery.current_state(kind)
+        if state is None or device_login.status(kind).live:
+            continue
+        signed_out = state.sign_in is not None and state.sign_in.signed_in is False
+        if state.installed is False or signed_out:
+            agent_engine_tests_db.withdraw_request(kind)
 
 
 def _work(due: _Due, now: datetime, started: list[str]) -> run_queue.Work:

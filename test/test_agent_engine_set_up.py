@@ -39,6 +39,7 @@ from services.agent.engines import (
     device_login,
     discovery,
     retest,
+    set_up,
     standalone,
 )
 from services.agent.engines import chat as engine_chat
@@ -78,6 +79,7 @@ def engines(monkeypatch, tmp_path):
     monkeypatch.setattr(retest, "_look_again", lambda: None)
     monkeypatch.setattr(confinement, "_test", ends("pass"))
     monkeypatch.setattr(standalone, "_states", {})
+    set_up.reset_state()
     engine_run.reset_state()
     engine_chat.reset_state()
     device_login.reset_state()
@@ -155,7 +157,8 @@ def found(monkeypatch, tmp_path: Path, **state: Any) -> None:
         **state,
     }
     states = tuple(discovery.EngineState(kind, **known) for kind in ENGINE_KINDS)
-    generation = discovery._Generation(states, (), time.time(), time.monotonic())
+    now = time.time()
+    generation = discovery._Generation(states, (), now, time.monotonic(), now)
     monkeypatch.setattr(discovery, "_generation", generation)
     monkeypatch.setattr(discovery, "never_runs_here", lambda _spec, _platform=None: None)
 
@@ -180,9 +183,10 @@ def listed(client, kind: str) -> dict[str, Any]:
     return {row["kind"]: row for row in body["data"]["engines"]}[kind]
 
 
-def press(client, kind: str, step: str) -> dict[str, Any]:
-    """The trader presses Set up on the row that showed ``step``; the engine as answered."""
-    status, body = ask(client, "post", f"{ENGINES}/{kind}/set-up", {"step": step})
+def press(client, kind: str, step: str, *, test: bool = True) -> dict[str, Any]:
+    """The trader presses Set up on the row that showed ``step``, and with ``test`` that a
+    safety Test follows; the engine as answered."""
+    status, body = ask(client, "post", f"{ENGINES}/{kind}/set-up", {"step": step, "test": test})
     assert status == 202, body
     return body["data"]
 
@@ -199,6 +203,7 @@ def tested(kind: str) -> None:
 def restart() -> None:
     """OpenAlgo stopped and started: only what is saved is left."""
     standalone._states.clear()
+    set_up.reset_state()
     device_login.reset_state()
     retest.reset_state()
     confinement.reset_tested()
@@ -334,7 +339,17 @@ def test_a_press_takes_only_the_step_its_row_showed(client, monkeypatch, tmp_pat
         assert standalone._states == {}
 
 
-@pytest.mark.parametrize("body", [{}, {"step": None}, {"step": "everything"}, {"step": ["test"]}])
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"step": None, "test": True},
+        {"step": "everything", "test": True},
+        {"step": ["test"], "test": True},
+        {"step": "test"},
+        {"step": "test", "test": "yes"},
+    ],
+)
 def test_a_press_without_a_step_says_to_load_the_page_again(client, monkeypatch, tmp_path, body):
     found(monkeypatch, tmp_path)
 
@@ -354,9 +369,11 @@ def test_one_press_installs_opencode_and_its_test_follows_by_itself(client, engi
     downloads.go_on.clear()
 
     row = press(client, OWN, "install")
+    assert row["set_up_step"] is None
+    assert wait_until(lambda: listed(client, OWN)["own_copy"]["done"] == 40_000_000, 60)
+    row = listed(client, OWN)
     assert row["own_copy"]["state"] == "installing" and row["set_up_step"] is None
-    assert row["test_refusal"] == "OpenAlgo is installing OpenCode."
-    assert wait_until(lambda: listed(client, OWN)["own_copy"]["done"] == 40_000_000, 10)
+    assert row["test_refusal"] == "OpenAlgo is installing OpenCode." and not row["checking"]
     assert retest.check() is None
     downloads.go_on.set()
     assert wait_until(lambda: listed(client, OWN)["test_waiting"], 60)
@@ -439,7 +456,186 @@ def test_a_heavy_or_vendor_install_is_never_started_by_set_up(client, engines, m
     assert begun == [] and engines.foreign == []
 
 
+class HeldCheck:
+    """Discovery's checks, each waiting to begin until the test lets it."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.go_on = threading.Event()
+        real = discovery._probe_all
+
+        def held(*args):
+            assert self.go_on.wait(60)
+            return real(*args)
+
+        monkeypatch.setattr(discovery, "_probe_all", held)
+
+
+def test_a_program_installed_since_the_row_was_read_is_found_and_nothing_is_downloaded(
+    client, engines, downloads
+):
+    assert listed(client, OWN)["set_up_step"] == "install"
+    install_fakes(engines.bin, ("opencode",))
+
+    press(client, OWN, "install")
+
+    assert wait_until(lambda: listed(client, OWN)["test_waiting"], 60)
+    tested(OWN)
+    assert downloads.started == 0 and listed(client, OWN)["enabled"] is True
+
+
+def test_the_row_says_that_openalgo_looks_again_before_and_after_the_download(
+    client, engines, downloads, monkeypatch
+):
+    before = HeldCheck(monkeypatch)
+    row = press(client, OWN, "install")
+    assert (row["checking"], row["set_up_step"]) == (True, None)
+    assert row["own_copy"]["state"] == "absent" and downloads.started == 0
+    assert row["test_refusal"] == "OpenAlgo is checking OpenCode."
+    assert press(client, OWN, "install")["checking"] is True
+
+    downloads.go_on.clear()
+    before.go_on.set()
+    assert wait_until(lambda: downloads.started == 1, 60)
+    assert listed(client, OWN)["checking"] is False
+    after = HeldCheck(monkeypatch)
+    downloads.go_on.set()
+    assert wait_until(lambda: listed(client, OWN)["checking"], 60)
+    row = listed(client, OWN)
+    assert row["installed"] is False and row["set_up_step"] is None
+    assert row["test_refusal"] == "OpenAlgo is checking OpenCode."
+
+    after.go_on.set()
+    assert wait_until(lambda: listed(client, OWN)["test_waiting"], 60)
+    assert listed(client, OWN)["checking"] is False and downloads.started == 1
+    tested(OWN)
+
+
+@pytest.mark.parametrize("ended", ["failed", "restart"])
+def test_after_an_install_that_did_not_end_well_a_page_load_starts_no_test(
+    client, engines, downloads, ended
+):
+    """The trader installs the program in a terminal later, for a use of their own."""
+    if ended == "failed":
+        downloads.fails = UNREACHABLE
+        press(client, OWN, "install")
+        assert wait_until(lambda: listed(client, OWN)["own_copy"]["state"] == "failed", 60)
+    else:
+        downloads.go_on.clear()
+        press(client, OWN, "install")
+        assert wait_until(lambda: downloads.started == 1, 60)
+        assert agent_engine_tests_db.kept_request(OWN) is None
+        downloads.fails = UNREACHABLE
+        downloads.go_on.set()
+        assert wait_until(lambda: listed(client, OWN)["own_copy"]["state"] == "failed", 60)
+        restart()
+    assert agent_engine_tests_db.kept_request(OWN) is None
+
+    install_fakes(engines.bin, ("opencode",))
+    refresh()
+
+    row = listed(client, OWN)
+    assert (row["installed"], row["signed_in"], row["test_waiting"]) == (True, True, False)
+    assert row["set_up_step"] == "test"
+    nothing_started(OWN)
+
+
+@pytest.mark.parametrize("thread", ["set-up", "install"])
+def test_an_install_no_thread_can_start_for_fails_and_the_same_button_goes_on(
+    client, engines, downloads, monkeypatch, thread
+):
+    real = set_up.real_threading.Thread
+
+    class NoThread(real):  # type: ignore[misc, valid-type]
+        def start(self) -> None:
+            if self.name.startswith(thread):
+                raise RuntimeError("can't start new thread")
+            super().start()
+
+    body = {"step": "install", "test": True}
+    with monkeypatch.context() as patched:
+        patched.setattr(set_up.real_threading, "Thread", NoThread)
+        status, answer = ask(client, "post", f"{ENGINES}/{OWN}/set-up", body)
+        if thread == "set-up":
+            message = "OpenAlgo could not set up OpenCode. Try again."
+            assert (status, answer["message"]) == (500, message)
+        else:
+            assert status == 202
+            assert wait_until(lambda: listed(client, OWN)["own_copy"]["state"] == "failed", 60)
+            reason = listed(client, OWN)["own_copy"]["reason"]
+            assert reason == "OpenAlgo could not start the install of OpenCode."
+    assert wait_until(lambda: listed(client, OWN)["set_up_step"] == "install", 60)
+    assert downloads.started == 0 and agent_engine_tests_db.kept_request(OWN) is None
+
+    press(client, OWN, "install")
+    assert wait_until(lambda: listed(client, OWN)["test_waiting"], 60)
+    tested(OWN)
+
+
+def own_copy_reads(monkeypatch, state: str) -> None:
+    copy = {"state": state, "version": "2.5.1", "bytes": 1, "done": 1, "reason": None}
+    monkeypatch.setattr(
+        standalone, "state_of", lambda spec: dict(copy) if spec.kind == OWN else None
+    )
+
+
+@pytest.mark.parametrize("why", ["a saved path that is gone", "a program that does not start"])
+def test_an_installed_copy_that_is_not_used_says_why_and_is_not_being_checked(
+    client, monkeypatch, tmp_path, why
+):
+    gone = "The path saved for OpenCode no longer points at a program."
+    saved = why.startswith("a saved path")
+    path = {"cli_path": "/gone/opencode", "reason": gone} if saved else {}
+    found(monkeypatch, tmp_path, **{**NOT_THERE, **path})
+    own_copy_reads(monkeypatch, "installed")
+
+    row = listed(client, OWN)
+
+    assert (row["checking"], row["set_up_step"]) == (False, None)
+    starts_not = "OpenAlgo installed OpenCode, but it does not start on this machine."
+    assert row["reason"] == (gone if saved else starts_not)
+
+
+def test_a_row_that_announced_no_test_is_followed_by_none(client, engines, downloads):
+    """The switch was off, or no API key was there, when the row was read."""
+    press(client, OWN, "install", test=False)
+    assert wait_until(lambda: listed(client, OWN)["installed"], 60)
+    assert wait_until(lambda: not listed(client, OWN)["checking"], 60)
+    nothing_started(OWN)
+    assert listed(client, OWN)["set_up_step"] == "test"
+
+    row = press(client, "codex", "sign_in", test=False)
+    assert row["signing_in"] is True and row["tests_after_sign_in"] is False
+    assert wait_until(lambda: device_login.status("codex").state == "pending", 30)
+    (engines.home / ".oa-fake" / "codex-approve").write_text("", encoding="utf-8")
+    assert wait_until(lambda: listed(client, "codex")["signed_in"], 60)
+    settled()
+    assert retest.check() is None
+    assert listed(client, "codex")["set_up_step"] == "test"
+
+
 # --- signing in -------------------------------------------------------------------------
+
+
+def test_after_a_sign_in_no_second_one_starts_before_a_check_has_seen_it(
+    client, engines, monkeypatch
+):
+    press(client, "codex", "sign_in")
+    assert wait_until(lambda: device_login.status("codex").state == "pending", 30)
+    first = device_login.status("codex").flow_id
+    held = HeldCheck(monkeypatch)
+    (engines.home / ".oa-fake" / "codex-approve").write_text("", encoding="utf-8")
+    assert wait_until(lambda: device_login.status("codex").state == "signed_in", 60)
+
+    row = listed(client, "codex")
+    assert (row["signed_in"], row["set_up_step"], row["checking"]) == (False, None, True)
+    assert press(client, "codex", "sign_in")["checking"] is True
+    assert device_login.status("codex").flow_id == first
+
+    held.go_on.set()
+    settled()
+    row = listed(client, "codex")
+    assert (row["signed_in"], row["checking"]) == (True, False)
+    tested("codex")
 
 
 def test_one_press_starts_the_sign_in_and_the_test_follows_it(client, engines):
@@ -489,7 +685,7 @@ def test_a_sign_in_that_cannot_start_says_why(client, engines, monkeypatch):
 
     monkeypatch.setattr(device_login, "start", refuse)
 
-    status, body = ask(client, "post", f"{ENGINES}/codex/set-up", {"step": "sign_in"})
+    status, body = ask(client, "post", f"{ENGINES}/codex/set-up", {"step": "sign_in", "test": True})
 
     assert (status, body["message"]) == (409, "Two sign-ins are already running.")
 
@@ -526,7 +722,104 @@ def test_check_again_after_the_vendor_s_install_runs_the_test_of_one_found_signe
     assert listed(client, kind)["enabled"] is True
 
 
+@pytest.mark.parametrize("still", ["missing", "signed out"])
+def test_check_again_that_finds_no_engine_to_test_leaves_nothing_for_a_later_page_load(
+    client, monkeypatch, tmp_path, still
+):
+    state = NOT_THERE if still == "missing" else SIGNED_OUT
+    found(monkeypatch, tmp_path, **state)
+    monkeypatch.setattr(discovery, "request_refresh", lambda *_a, **_k: True)
+    assert ask(client, "post", f"{ENGINES}/refresh", {"signed_in": "codex"})[0] == 202
+    assert agent_engine_tests_db.kept_request("codex") is not None
+
+    found(monkeypatch, tmp_path, **state)
+    assert retest.check() is None
+    found(monkeypatch, tmp_path)
+
+    assert listed(client, "codex")["test_waiting"] is False
+    nothing_started("codex")
+
+
+@pytest.mark.parametrize("kind", CHATS)
+@pytest.mark.parametrize("state", [NOT_THERE, SIGNED_OUT], ids=["missing", "signed out"])
+def test_no_test_is_promised_that_does_not_follow(client, monkeypatch, tmp_path, kind, state):
+    """An engine an update turned on, whose program changed since it passed, waits for the
+    trader's first chat; one the trader uses is tested once it is signed in."""
+    found(monkeypatch, tmp_path)
+    confine(kind)
+    found(monkeypatch, tmp_path, **{**state, "version": "999.0.1"})
+    monkeypatch.setattr(agent_engines_db, "turned_on_by_upgrade", lambda: {kind})
+    assert listed(client, kind)["tests_after_sign_in"] is False
+
+    monkeypatch.setattr(agent_engines_db, "turned_on_by_upgrade", set)
+    assert listed(client, kind)["tests_after_sign_in"] is True
+
+
 # --- the Test ---------------------------------------------------------------------------
+
+
+API, OAUTH = {"type": "api"}, {"type": "oauth"}
+ZEN, ANTHROPIC, OPENAI = {"provider": "opencode"}, {"provider": "anthropic"}, {"provider": "openai"}
+
+
+@pytest.mark.parametrize(
+    ("signed_in_to", "test_model", "key_saved", "payer"),
+    [
+        ([], None, False, "free"),
+        ([{**ANTHROPIC, **API}], None, False, "api_key"),
+        ([{**OPENAI, **OAUTH}], None, False, "account"),
+        ([{**OPENAI, **OAUTH}, {**ANTHROPIC, **API}], None, False, "either"),
+        ([{**OPENAI, **OAUTH}, {**ANTHROPIC, **API}], "openai/gpt", False, "account"),
+        ([{**OPENAI, **OAUTH}, {**ANTHROPIC, **API}], "anthropic/claude", False, "api_key"),
+        ([{**ANTHROPIC, **API}], "opencode/big-pickle", False, "free"),
+        ([], None, True, "api_key"),
+        ([{**OPENAI, **OAUTH}], None, True, "either"),
+        ([{**OPENAI, **OAUTH}], "openai/gpt", True, "account"),
+    ],
+)
+def test_the_row_knows_what_pays_for_a_test_of_an_engine_with_many_sign_ins(
+    client, monkeypatch, tmp_path, signed_in_to, test_model, key_saved, payer
+):
+    spec = replace(get_spec(OWN), sign_ins=lambda: signed_in_to)
+    monkeypatch.setattr(opencode, "SPEC", spec)
+    monkeypatch.setitem(engine_chat._test_models, OWN, test_model)
+    keys = [{"env": "ANTHROPIC_API_KEY", "saved": key_saved}]
+    monkeypatch.setattr(set_up.engine_keys, "states", lambda _spec: keys)
+    found(monkeypatch, tmp_path)
+
+    assert set_up.paid_with(spec, None) == payer
+
+
+@pytest.mark.parametrize(
+    ("method", "payer"),
+    [("api_key", "api_key"), ("subscription", "account"), (None, "account")],
+)
+def test_the_row_knows_what_pays_for_a_test_of_an_engine_with_one_sign_in(
+    client, monkeypatch, tmp_path, method, payer
+):
+    account = {} if method is None else {"method": method}
+    found(monkeypatch, tmp_path, sign_in=SignInStatus(True, account))
+    assert listed(client, "claude_code")["test_paid_with"] == payer
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        confinement.inconclusive_sentence("Codex"),
+        confinement.timed_out_sentence("Codex"),
+        confinement.tripped_during_sentence("Codex"),
+        confinement.changed_during_sentence("Codex"),
+        confinement.stopped_during_sentence("Codex"),
+        *(
+            words.filtered_sentence
+            for kind in ENGINE_KINDS
+            if (words := get_spec(kind).confinement.test_wording) and words.filtered_sentence
+        ),
+    ],
+)
+def test_how_a_test_ended_leaves_what_to_press_to_the_page(sentence):
+    """The row, the card and the inbox line each add their own next step."""
+    assert "again" not in sentence and "press" not in sentence.lower()
 
 
 @pytest.mark.parametrize("kind", CHATS)
@@ -567,7 +860,7 @@ def test_a_press_that_could_not_be_saved_says_to_try_again(client, monkeypatch, 
     found(monkeypatch, tmp_path)
     monkeypatch.setattr(agent_engine_tests_db, "request_test", lambda *_a: False)
 
-    status, body = ask(client, "post", f"{ENGINES}/codex/set-up", {"step": "test"})
+    status, body = ask(client, "post", f"{ENGINES}/codex/set-up", {"step": "test", "test": True})
 
     assert (status, body["message"]) == (500, "OpenAlgo could not set up Codex. Try again.")
 
@@ -615,7 +908,7 @@ def test_two_presses_at_once_install_once_and_both_see_it(client, engines, downl
 
     rows = together(*(lambda page=page: press(page, OWN, "install") for page in pages))
 
-    assert [row["own_copy"]["state"] for row in rows] == ["installing"] * 2
+    assert [row["set_up_step"] for row in rows] == [None] * 2
     downloads.go_on.set()
     assert wait_until(lambda: listed(client, OWN)["test_waiting"], 60)
     tested(OWN)

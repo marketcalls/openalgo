@@ -455,5 +455,12 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
         finally:
             done()
 
-    real_threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
+    try:
+        real_threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
+    except RuntimeError:
+        logger.exception(f"Could not start the thread that installs {spec.title}")
+        reason = f"OpenAlgo could not start the install of {spec.title}."
+        with _states_lock:
+            _states[spec.kind] = InstallState("failed", release.version, asset.size, reason=reason)
+        done()
     return True
