@@ -25,6 +25,7 @@ from agent_engines_harness import (
     agent_app,
     bound_marker_walk,
     confine,
+    finished_lines,
     isolate,
     its_default_row,
     launcher,
@@ -62,9 +63,7 @@ SECRET_NAMES = frozenset(
     {name for name in ENV_NAMES if re.search(r"KEY|SECRET|PEPPER|TOKEN|PASSWORD", name)}
 )
 CHAT_ONLY = "Engines answer in the Agent chat and the trading panel, for now."
-PICK_AN_ENGINE = (
-    "Turn an engine on for chats on the Engines page, then pick it in a chat's model menu."
-)
+PICK_AN_ENGINE = "Set an engine up on the Engines page, then pick it in a chat's model menu."
 
 
 @pytest.fixture
@@ -147,10 +146,7 @@ def saved_engine(kind: str = "claude_code") -> dict[str, Any]:
 
 
 def turn_dumps(home) -> list[dict]:
-    path = home / ".oa-fake" / "claude-turns.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / "claude-turns.jsonl")
 
 
 def switch_on(client) -> dict:
@@ -941,7 +937,11 @@ def _changed(client, engines):
 @pytest.mark.parametrize(
     "make,kind,expected",
     [
-        (_off, "config", "Claude Code is switched off for chats. Turn it on in Agent settings."),
+        (
+            _off,
+            "config",
+            "Claude Code is off. Run Test in Agent settings to use it in chats again.",
+        ),
         (_signed_out, "signed_out", "Claude Code is signed out on the machine running OpenAlgo."),
         (_outdated, "config", "Claude Code 1.0.0 is older than"),
         (
@@ -1018,7 +1018,6 @@ def test_a_program_that_changed_since_its_test_cannot_be_switched_on(client, eng
     assert status == 400 and body["message"] == confinement.changed_sentence("Claude Code")
     assert saved_engine()["confinement"] == "untested"
     assert saved_engine()["confined_fingerprint"] is None
-    assert saved_engine()["enabled"] is False
 
 
 def listed_claude(client) -> dict[str, Any]:
@@ -1115,7 +1114,7 @@ def test_adding_needs_the_engine_on(client):
     status, body = ask(client, "post", f"{ENGINES}/claude_code/models", {"model": None})
 
     assert status == 400
-    assert body["message"] == "Turn Claude Code on for chats on the Engines page first."
+    assert body["message"] == confinement.test_first_sentence("Claude Code")
     assert agent_db.list_models() == []
 
 
@@ -1215,7 +1214,7 @@ def test_the_engine_row_test_runs_the_safety_test(client, engines, ready):
     status, body = ask(client, "post", f"{API}/models/{ready['id']}/test")
     assert status == 200 and body["ok"] is True
     assert body["message"] == (
-        "Claude Code passed the safety test. You can turn it on for chats. "
+        "Claude Code passed the safety test and is ready. Choose it in any chat. "
         "Claude Code is ready to answer in the Agent chat."
     )
     assert turn_dumps(engines.home)[-1]["prompt"]["message"]["content"].startswith(
@@ -1289,9 +1288,9 @@ def test_the_tripwire_switches_the_engine_off_and_audits_it(client, engines, rea
     assert row["conversation_id"] == frames[0]["conversation_id"]
 
     status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
-    assert status == 400 and "keeps it switched off" in body["message"]
+    assert status == 400 and "answers no chat until it passes" in body["message"]
     status, _response, text = send(client, ready["id"])
-    assert status == 400 and "keeps it switched off" in json.loads(text)["message"]
+    assert status == 400 and "answers no chat until it passes" in json.loads(text)["message"]
 
 
 def test_a_breach_saved_after_the_enable_check_keeps_the_engine_off(client, engines, monkeypatch):
@@ -1316,6 +1315,7 @@ def test_a_program_change_saved_after_the_enable_check_keeps_the_engine_off(
     client, engines, monkeypatch
 ):
     confine()
+    agent_engines_db.set_enabled("claude_code", False)
     checked = engine_chat.enable_refusal
 
     def check_then_change(spec):
@@ -1354,7 +1354,7 @@ def test_saving_the_program_path_again_does_not_clear_a_breach(client, engines, 
         assert saved["confinement_reason"] == breach_sentence("Claude Code")
 
     status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
-    assert status == 400 and "keeps it switched off" in body["message"]
+    assert status == 400 and "answers no chat until it passes" in body["message"]
 
 
 def test_a_breach_that_cannot_be_saved_keeps_the_engine_off_until_it_is(
@@ -1368,15 +1368,15 @@ def test_a_breach_that_cannot_be_saved_keeps_the_engine_off_until_it_is(
     assert saved_engine()["enabled"] is True, "the failed write was not simulated"
 
     status, _response, text = send(client, ready["id"])
-    assert status == 400 and "keeps it switched off" in json.loads(text)["message"]
+    assert status == 400 and "answers no chat until it passes" in json.loads(text)["message"]
     status, body = ask(client, "put", f"{ENGINES}/claude_code", {"enabled": True})
-    assert status == 400 and "keeps it switched off" in body["message"]
+    assert status == 400 and "answers no chat until it passes" in body["message"]
     assert len(turn_dumps(engines.home)) == 1
 
     monkeypatch.setattr(agent_engines_db, "switch_off_unconfined", save)
     status, _response, text = send(client, ready["id"])
 
-    assert status == 400 and "keeps it switched off" in json.loads(text)["message"]
+    assert status == 400 and "answers no chat until it passes" in json.loads(text)["message"]
     saved = saved_engine()
     assert saved["enabled"] is False and saved["confinement"] == "cannot_confine"
     assert not engine_run.tripped("claude_code")

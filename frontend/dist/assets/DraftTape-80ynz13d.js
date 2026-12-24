@@ -1,0 +1,1 @@
+import{m as e}from"./react-vendor-DswVLT3R.js";import{t}from"./utils-DvfVCE70.js";var n=e();function r({className:e}){return(0,n.jsx)(`div`,{"aria-hidden":`true`,className:t(`hidden h-1 shrink-0 bg-[repeating-linear-gradient(135deg,var(--brand)_0_1.5px,transparent_1.5px_5px)] [.analyzer_&]:block`,e)})}export{r as t};

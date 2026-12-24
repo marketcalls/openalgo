@@ -509,7 +509,7 @@ class TestUnattendedTurn:
         due = stored(chat, options={"send_to": ["telegram", "slack"]})
         sent: list[tuple[str, str]] = []
 
-        def send_one(name: str, _user: str, text: str) -> str:
+        def send_one(name: str, _user: str, text: str, _place: str | None = None) -> str:
             sent.append((name, text))
             return report_delivery.DELIVERED if name == "telegram" else "Slack refused it."
 
@@ -547,7 +547,9 @@ class TestUnattendedTurn:
         stored(chat, options={"send_to": ["telegram"]})
         headings: list[str] = []
 
-        def deliver_answer(_id: int, _user: str, _to: Any, heading: str, _answer: str) -> None:
+        def deliver_answer(
+            _id: int, _user: str, _to: Any, heading: str, _answer: str, *, places: Any
+        ) -> None:
             headings.append(heading)
 
         def stream_run(*_args: Any, **_kwargs: Any) -> Iterator[str]:

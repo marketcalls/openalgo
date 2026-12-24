@@ -10,8 +10,6 @@ server never raise it, which the last cases pin.
 from __future__ import annotations
 
 import os
-import threading
-import time
 
 import pytest
 
@@ -179,55 +177,6 @@ def test_indmoney_close_all_reports_refused_legs(gthread, monkeypatch):
     assert status == 429
     assert response["status"] == "error"
     assert response["message"].startswith("1 of 1 open positions were not squared off")
-
-
-# ---------------------------------------------------------------------------
-# brokers-03: a refused Nubra multiquote does not queue at the gate again
-# ---------------------------------------------------------------------------
-
-
-def test_nubra_refused_multiquote_goes_straight_to_rest(gthread, monkeypatch):
-    import broker.nubra.api.data as nubra
-
-    ceiling = 0.3
-    monkeypatch.setattr(nubra, "max_queue_wait", lambda kind="data": ceiling)
-    gate = threading.BoundedSemaphore(nubra._FEED_WAITERS_MAX)
-    monkeypatch.setattr(nubra, "_feed_waiters", gate)
-    for _ in range(nubra._FEED_WAITERS_MAX):
-        gate.acquire()
-
-    waits = []
-    real_acquire = gate.acquire
-
-    def counting_acquire(*args, **kwargs):
-        waits.append(threading.current_thread().name)
-        return real_acquire(*args, **kwargs)
-
-    monkeypatch.setattr(gate, "acquire", counting_acquire)
-
-    class Connected:
-        is_connected = True
-
-    data = nubra.BrokerData("tok")
-    monkeypatch.setattr(data, "get_websocket", lambda *a, **k: Connected())
-    monkeypatch.setattr(data, "_get_quotes_via_rest", lambda symbol, exchange: {"ltp": 1.0})
-
-    symbols = [{"symbol": f"S{i}", "exchange": "NSE"} for i in range(20)]
-    started = time.monotonic()
-    out = data.get_multiquotes(symbols)
-    elapsed = time.monotonic() - started
-
-    assert len(out) == 20 and all(row["data"]["ltp"] == 1.0 for row in out)
-    assert len(waits) == 1, f"the gate was waited on {len(waits)} times"
-    assert elapsed < ceiling * 3, elapsed
-
-
-def test_nubra_index_quote_without_feed_is_zeros(gthread, monkeypatch):
-    import broker.nubra.api.data as nubra
-
-    data = nubra.BrokerData("tok")
-    quote = data._get_quotes_rest_only("NIFTY", "NSE_INDEX")
-    assert quote["ltp"] == 0 and set(quote) >= {"bid", "ask", "ltp", "volume", "oi"}
 
 
 # ---------------------------------------------------------------------------

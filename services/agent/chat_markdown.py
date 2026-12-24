@@ -9,9 +9,13 @@ answer into what each app shows, then cuts it into messages:
   becomes ``~strike~``, and code keeps its backticks. A code block becomes a
   monospace block, the three backticks against its first and last lines as
   WhatsApp's help shows them, and without its language name.
+- Slack: the same marks as WhatsApp, which Slack's own formatting shares.
+- Discord: ``**bold**``, ``_italic_`` and ``~~strike~~``, and a monospace
+  block's fences on lines of their own, since Discord reads words right after
+  an opening fence as the block's language.
 - Plain text: the same markers are dropped, and a code block keeps its lines
   without its fences.
-- Both: ``[text](url)`` becomes "text (url)".
+- All: ``[text](url)`` becomes "text (url)".
 
 Neither app draws a table. On WhatsApp a table whose padded rows fit one line
 of a phone becomes an aligned table in a monospace block: its header, a rule of
@@ -79,6 +83,7 @@ class Markup:
     strike_mark: str = ""
     code_mark: str = ""
     fence: str = ""
+    fence_alone: bool = False
 
     def bold(self, words: str) -> str:
         """``words`` in bold."""
@@ -105,6 +110,10 @@ def _marked(words: str, mark: str) -> str:
 
 
 WHATSAPP = Markup(bold_mark="*", italic_mark="_", strike_mark="~", code_mark="`", fence="```")
+SLACK = WHATSAPP
+DISCORD = Markup(
+    bold_mark="**", italic_mark="_", strike_mark="~~", code_mark="`", fence="```", fence_alone=True
+)
 PLAIN = Markup()
 
 
@@ -254,9 +263,12 @@ def _groups(part: Part, markup: Markup, limit: int) -> list[list[str]]:
 
 
 def _monospace(lines: list[str], markup: Markup) -> list[str]:
-    """``lines`` in a monospace block, its fence against the first and the last line."""
+    """``lines`` in a monospace block, its fences against the first and the last line or,
+    with ``fence_alone``, on lines of their own."""
     if not markup.fence or not lines:
         return lines
+    if markup.fence_alone:
+        return [markup.fence, *lines, markup.fence]
     fenced = [f"{markup.fence}{lines[0]}", *lines[1:]]
     fenced[-1] = f"{fenced[-1]}{markup.fence}"
     return fenced

@@ -244,7 +244,7 @@ Test strategies with ₹1 Crore sandbox capital:
 ### WebSocket Streaming
 - Live LTP updates
 - Full quote streaming
-- Market depth (5/20 levels)
+- Market depth (5 levels; 20, 30, 50 or 200 on some brokers)
 - Order status updates
 
 ## What OpenAlgo is NOT

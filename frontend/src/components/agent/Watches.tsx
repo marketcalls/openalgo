@@ -32,7 +32,7 @@ const NO_CHANNELS: readonly ReportChannel[] = []
 
 function WatchRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendTo }: RowProps) {
   const ended = item.status === 'expired'
-  const also = ended ? '' : alsoSentLine(item.send_to)
+  const also = ended ? '' : alsoSentLine(item.send_to, item.send_places)
   return (
     <li className="flex items-center gap-1.5 py-0.5">
       <Eye className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />

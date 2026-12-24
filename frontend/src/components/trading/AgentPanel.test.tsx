@@ -570,7 +570,18 @@ describe('AgentPanel setup gate', () => {
     expect(streams).toHaveLength(0)
   })
 
-  it("gives the Agent page's next step when the bot's engine cannot answer", async () => {
+  it.each<[string, Partial<EngineSnapshot>, string]>([
+    [
+      'changed since its test',
+      { enabled: true, changed_since_test: true },
+      'Claude Code changed since its safety test. Run Test again in Agent settings.',
+    ],
+    [
+      'is switched off',
+      { confinement: 'confined', switched_off: true },
+      'Claude Code is off. Run Test in Agent settings to use it in chats again.',
+    ],
+  ])("gives the Agent page's next step when the bot's engine %s", async (_why, state, said) => {
     configured = false
     defaultModelId = 5
     defaultIsEngine = true
@@ -581,14 +592,10 @@ describe('AgentPanel setup gate', () => {
         is_default: true,
       }),
     ]
-    engines = [claudeSnapshot({ enabled: true, changed_since_test: true })]
+    engines = [claudeSnapshot(state)]
     wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
 
-    expect(
-      await screen.findByText(
-        'Claude Code changed since its safety test. Run Test again in Agent settings.'
-      )
-    ).toBeVisible()
+    expect(await screen.findByText(said)).toBeVisible()
     expect(screen.getByRole('link', { name: /Configure the agent/ })).toHaveAttribute(
       'href',
       '/agent/config'

@@ -77,6 +77,13 @@ beforeEach(() => {
 })
 
 describe('AutomationPanel', () => {
+  it('says at the top that nothing is sent to a Discord whose place is not on record', () => {
+    const options = { web_search: true, trading_enabled: false, send_to: ['discord' as const] }
+    renderPanel(routine(1, { options }))
+
+    expect(screen.getByText(/^Nothing is sent to Discord:/)).toBeInTheDocument()
+  })
+
   it('shows a code routine that places orders: its kind, its code, its last output and orders', async () => {
     server.runs = [ORDERED]
     renderPanel(
