@@ -124,21 +124,25 @@ def get_expiry_dates(
             # All exchanges support FUT along with their specific types
             if exchange in ["NFO", "BFO"]:
                 query = query.filter(SymToken.instrumenttype.in_(["FUTSTK", "FUTIDX", "FUT"]))
-            elif exchange in ["MCX", "NCDEX"]:
+            elif exchange in ["MCX", "NCDEX", "NCO"]:
                 query = query.filter(SymToken.instrumenttype.in_(["FUTCOM", "FUTENR", "FUT"]))
             elif exchange in ["CDS", "BCD"]:
                 query = query.filter(SymToken.instrumenttype.in_(["FUTCUR", "FUTIRC", "FUT"]))
             elif exchange == "CRYPTO":
                 query = query.filter(SymToken.instrumenttype.in_(["FUT", "PERPFUT"]))
+            else:
+                query = query.filter(SymToken.instrumenttype.in_(["FUT"]))
         else:  # options
             # All exchanges support CE/PE along with their specific types
             if exchange in ["NFO", "BFO"]:
                 query = query.filter(SymToken.instrumenttype.in_(["OPTSTK", "OPTIDX", "CE", "PE"]))
-            elif exchange in ["MCX", "NCDEX"]:
+            elif exchange in ["MCX", "NCDEX", "NCO"]:
                 query = query.filter(SymToken.instrumenttype.in_(["OPTFUT", "CE", "PE"]))
             elif exchange in ["CDS", "BCD"]:
                 query = query.filter(SymToken.instrumenttype.in_(["OPTCUR", "OPTIRC", "CE", "PE"]))
             elif exchange == "CRYPTO":
+                query = query.filter(SymToken.instrumenttype.in_(["CE", "PE"]))
+            else:
                 query = query.filter(SymToken.instrumenttype.in_(["CE", "PE"]))
 
         # Execute query and get results
