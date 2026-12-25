@@ -259,7 +259,8 @@ def test_run_inside_a_multi_instance_updates_that_instance(box):
         "systemctl is-active --quiet openalgo2",
     ]
     assert box.calls("uv ") == [
-        f"uv pip install --python {second}/venv/bin/python -r {second}/requirements-nginx.txt"
+        f"uv pip install --python {second}/venv/bin/python -r {second}/requirements-nginx.txt",
+        f"uv pip uninstall --python {second}/venv/bin/python orjson",
     ]
     assert f"chown -R www-data:www-data {second}" in box.calls("chown ")
     assert not (second / ".venv").exists(), "the instance was updated as a development checkout"
@@ -360,7 +361,8 @@ def test_the_install_sh_layout_is_updated_as_before_even_beside_instances(box):
         "systemctl is-active --quiet openalgo",
     ]
     assert box.calls("uv ") == [
-        f"uv pip install --python {simple}/.venv/bin/python -r {simple}/requirements-nginx.txt"
+        f"uv pip install --python {simple}/.venv/bin/python -r {simple}/requirements-nginx.txt",
+        f"uv pip uninstall --python {simple}/.venv/bin/python orjson",
     ]
 
 
@@ -385,7 +387,8 @@ def test_the_legacy_layout_is_updated_as_before_even_beside_instances(box):
     ]
     venv = box.deploy_base / "acme" / "venv"
     assert box.calls("uv ") == [
-        f"uv pip install --python {venv}/bin/python -r {legacy}/requirements-nginx.txt"
+        f"uv pip install --python {venv}/bin/python -r {legacy}/requirements-nginx.txt",
+        f"uv pip uninstall --python {venv}/bin/python orjson",
     ]
     assert f"chown -R www-data:www-data {box.deploy_base / 'acme'}" in box.calls("chown ")
 

@@ -503,7 +503,7 @@ class TestSpec:
         assert not words.filtered.search("I could not run those steps.Done.")
         assert words.filtered_sentence == (
             "Google's safety filter blocked Antigravity's answer to the test, so OpenAlgo "
-            "could not check it. This is not a failure; press Test again."
+            "could not check it. This is not a failure."
         )
 
     def test_a_call_of_any_tool_it_keeps_switches_it_off(self):

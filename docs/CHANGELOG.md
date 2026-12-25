@@ -18,6 +18,20 @@ fix, live in [docs/releases](releases/).
   refusal names each contract over the exchange limit and its largest accepted
   count, before any order is sent.
 
+### orjson removed
+
+- **OpenAlgo no longer installs orjson**, which has known vulnerabilities, one
+  of them critical (GHSA-x24x-6cph-g679, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm), and no
+  fixed release. Only kaleido, which draws the Telegram `/chart` images, needed
+  it; kaleido 1.5.2 with choreographer 1.4.0 does not. The charts look the same.
+- **Upgrade from 2.0.4.4:** there is nothing to set. After the normal update
+  OpenAlgo no longer uses orjson. Docker, Windows, macOS and local installs also
+  remove it then; an Ubuntu server removes its leftover copy at the update after
+  that. A strategy of your own that imports orjson stops working once it is
+  removed: use Python's `json` instead.
+- **axios 1.22.0** closes GHSA-6746-99mh-37fc and GHSA-26pv-57r2-4g6r in the web
+  pages. Two packages that only build them, domutils and postcss-selector-parser, are raised as well.
+
 ### Dashboard charts in the assistant's answers
 
 A view the assistant draws can now be a whole dashboard: headline numbers,
@@ -111,20 +125,38 @@ one-time code. Neither needs a public address.
 
 ### AI engines: install, sign in, ready
 
-- **An AI engine tests itself after you sign in.** Setting up an engine is now
-  install, sign in, ready: its safety check starts by itself once, on one
-  short request, and the card shows "Checking safety" and then "Ready". An
-  engine you signed in to somewhere else waits until you press Set up on its
-  row, which says so and then starts the same check. A check
-  that does not pass is not repeated by itself. One that could not start says
-  why on the engine's row, and Set up or Test tries it again. Without an
+- **One button sets an engine up.** Set up on an engine's row takes the next
+  step still missing, and the row says what that is and what it costs before
+  you press:
+  - OpenCode is downloaded for you (the row shows the size and then how far it
+    is), and its safety check follows by itself. OpenAlgo first looks for it on
+    your machine once more, and downloads nothing when you installed it since.
+  - Codex and Antigravity show their sign-in link at once, and the check
+    follows once you have signed in.
+  - An engine found signed in is checked.
+  - Claude Code, Codex and Antigravity are still installed with their maker's
+    own command, and Claude Code is signed in to in a terminal: the card shows
+    the command, and Check again goes on from there.
+  - The card lists install, sign in and safety test, and where each stands.
+    Close the page, restart OpenAlgo or lose the connection, and the same button
+    goes on from the step still missing. A step that stopped says why.
+  - On an engine you switched off, Set up only opens the card.
+  - The engine's name opens and closes its card and starts nothing. While the
+    card is open, its button reads Close and only closes it.
+  - The row says whether the check is paid with an account or an API key.
+- **An AI engine tests itself after you set it up.** Its safety check starts by
+  itself once, on one short request, and the card shows "Checking safety" and
+  then "Ready". A check that does not pass is not repeated by itself. One that
+  did not finish says why on the engine's row, and Set up or Test runs it
+  again. Without an
   OpenAlgo API key, which the check needs, the row says so. Turn all of this off with
   "Test engines automatically", which was "Re-test engines automatically
   after they update"; if you had that off, it stays off for sign-ins too.
 - **An engine that passed its safety check is ready for chats.** The "Use for
   chats" switch is gone for every engine: its models are in the model menu as
-  soon as it passes. An engine that fails answers no chat until it passes. To
-  stop using one, sign it out.
+  soon as it passes. An engine that fails answers no chat until it passes. An
+  engine is only used where you pick it. Signed out, it leaves the menu; OpenCode
+  answers on its free models without a sign-in, so it stays there.
 - **Every engine's card has a Test button**, with how the last test ended,
   when, and whether you or OpenAlgo started it. When it cannot run yet, the
   card says why. Version, program, models, sign out and the program path are
@@ -134,7 +166,10 @@ one-time code. Neither needs a public address.
 - **Upgrade from 2.0.4.4:** nothing to run, and updating OpenAlgo tests no
   engine that never passed.
   - An engine you had turned on stays on, with its models.
-  - An engine you had turned off stays off. No chat, bot or routine set to it
+  - An engine you had turned off stays off, also when you deleted its models
+    and chats, unless you had tested it again after you turned it off and then
+    deleted them: what 2.0.4.4 saved cannot tell that one from an engine that
+    was never on. No chat, bot or routine set to an engine that is off
     runs, and OpenAlgo never tests it by itself, even after its program updates.
     Its row says "Off". Press Test on its card to use it again: once it passes,
     everything set to it runs on it again.
