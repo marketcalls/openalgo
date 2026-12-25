@@ -27,6 +27,7 @@ first can be rejected for margin it would have had once the long leg existed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from database import strategy_module_db as store
@@ -122,7 +123,9 @@ def _emit(strategy_id: int, user_id: str, kind: str, message: str, **fields: Any
     a bookkeeping problem into an open position.
     """
     try:
-        row = store.record_event(strategy_id, user_id, kind, message, **fields)
+        once_per_run = fields.pop("once_per_run", False)
+        record = store.record_event_once_per_run if once_per_run else store.record_event
+        row = record(strategy_id, user_id, kind, message, **fields)
     except Exception:
         logger.exception("Could not record event %s for strategy %s", kind, strategy_id)
         return
@@ -1276,6 +1279,31 @@ def _apply_fill(
 # ---------------------------------------------------------------------------
 
 
+def _known_expired_index_option(symbol: str, exchange: str) -> bool:
+    """Do not confuse missing master/calendar data with a verified closed contract."""
+    from services.contract_session import IST, contract_terms, terms_session_window
+
+    if exchange not in {"NFO", "BFO"}:
+        return False
+    try:
+        terms = contract_terms(symbol, exchange)
+        if (
+            terms is None
+            or terms.expiry is None
+            or terms.instrument_type not in {"CE", "PE", "OPTIDX", "OPTSTK"}
+            or not terms.is_index_derivative
+        ):
+            return False
+        now = datetime.now(IST)
+        if now.date() != terms.expiry:
+            return now.date() > terms.expiry
+        window = terms_session_window(exchange, terms, terms.expiry)
+        return window is not None and now.timestamp() * 1000 >= window["end_ms"]
+    except Exception:
+        logger.warning("Could not verify the expiry session for a paper exit", exc_info=True)
+        return False
+
+
 def _exit_legs(
     run_id: int,
     strategy: dict[str, Any],
@@ -1284,6 +1312,8 @@ def _exit_legs(
     mode: str,
     api_key: str,
     user_id: str,
+    *,
+    scheduled_stop: bool = False,
 ) -> list[dict[str, Any]]:
     """Exit the named legs at market.
 
@@ -1350,6 +1380,37 @@ def _exit_legs(
     # Dispatch outside the lock. See the module docstring.
     outcomes: list[dict[str, Any]] = []
     for leg, exit_owner in targets:
+        if (
+            scheduled_stop
+            and mode == "sandbox"
+            and _known_expired_index_option(leg["symbol"], leg["exchange"])
+        ):
+            if exit_owner == "superseded":
+                state.release_superseded_exit(run_id, leg["leg_id"], leg["claim_token"])
+            else:
+                state.release_leg_exit(run_id, leg["leg_id"], leg["exit_claim_token"])
+            _emit(
+                strategy["id"],
+                user_id,
+                "expired_paper_exit_pending",
+                "A paper contract expired. No new exit order will be sent for an expired "
+                "leg; the run remains pending until its settlement is reconciled.",
+                run_id=run_id,
+                severity="critical",
+                once_per_run=True,
+            )
+            outcomes.append(
+                {
+                    "leg_id": leg["leg_id"],
+                    "ok": False,
+                    "awaiting_expiry_reconciliation": True,
+                    "position_ref": leg.get("position_ref"),
+                    "exit_owner": exit_owner,
+                    "error": "Expired paper contract requires settlement reconciliation",
+                }
+            )
+            continue
+
         quantity = leg.get("qty") or leg.get("quantity")
         action = order_dispatch.exit_action(leg["position"])
         order = order_dispatch.build_order(
@@ -1795,7 +1856,16 @@ def stop_run(run_id: int, user_id: str, reason: str = "manual") -> dict[str, Any
     if kind not in store.ORDER_KINDS:
         kind = "exit_close_all"
 
-    exits = _exit_legs(run_id, strategy, managed_ids, kind, run_mode, api_key, user_id)
+    exits = _exit_legs(
+        run_id,
+        strategy,
+        managed_ids,
+        kind,
+        run_mode,
+        api_key,
+        user_id,
+        scheduled_stop=reason == "scheduler",
+    )
 
     # A synchronous sandbox fill can finish the run from replay_for() before
     # dispatch returns. That fill owns terminal completion; do not emit a
@@ -1830,7 +1900,11 @@ def stop_run(run_id: int, user_id: str, reason: str = "manual") -> dict[str, Any
     # the rest of the session with nothing evaluating its stop while the
     # dashboard read "stopped". A broker rate limit or a momentary auth failure
     # at 15:20 is enough to reach this, so it stays open and says why.
-    refused = [outcome for outcome in exits if not outcome.get("ok")]
+    refused = [
+        outcome
+        for outcome in exits
+        if not outcome.get("ok") and not outcome.get("awaiting_expiry_reconciliation")
+    ]
     if refused and still_held:
         _emit(
             strategy_id,
