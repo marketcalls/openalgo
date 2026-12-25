@@ -2,6 +2,7 @@ import importlib
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from database.auth_db import get_auth_token_broker
+from services import hybrid_data
 from utils.constants import SUPPORTED_INTERVALS
 from utils.logging import get_logger
 
@@ -20,7 +21,9 @@ def import_broker_module(broker_name: str) -> Any | None:
         The imported module or None if import fails
     """
     try:
-        module_path = f"broker.{broker_name}.api.data"
+        module_path = hybrid_data.module_path(broker_name)
+        if module_path is None:
+            return None
         broker_module = importlib.import_module(module_path)
         return broker_module
     except ImportError as error:

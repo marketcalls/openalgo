@@ -124,6 +124,14 @@ def create_broker_adapter(
     """
     broker_name = broker_name.lower()
 
+    # The independent feed instance owns its plugin, keys and connection pool.
+    from services.hybrid_data import enabled
+
+    if enabled():
+        from .hybrid_adapter import HybridAdapter
+
+        return HybridAdapter()
+
     # Determine if pooling should be used
     pooling_enabled = use_pooling if use_pooling is not None else ENABLE_CONNECTION_POOLING
 

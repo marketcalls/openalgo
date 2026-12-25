@@ -752,7 +752,7 @@ class WebSocketClient:
 
             authenticated_here = False
             try:
-                async with websockets.connect(self.ws_url) as websocket:
+                async with self._open_socket() as websocket:
                     self.ws = websocket
                     self.connected = True
                     logger.info(f"Connected to WebSocket server at {self.ws_url}")
@@ -843,6 +843,9 @@ class WebSocketClient:
     def _app_stopping() -> bool:
         """Whether OpenAlgo has begun to stop, so a lost proxy is expected."""
         return stream_registry.should_stop()
+
+    def _open_socket(self):
+        return websockets.connect(self.ws_url)
 
     async def _authenticate(self):
         """Send authentication message"""

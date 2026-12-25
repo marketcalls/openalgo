@@ -3,6 +3,7 @@ from typing import Any
 
 from database.auth_db import Auth, db_session, get_auth_token_broker, verify_api_key
 from database.token_db import get_token
+from services import hybrid_data
 from services.broker_busy import BrokerBusyError, broker_busy_result
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
@@ -49,7 +50,9 @@ def import_broker_module(broker_name: str) -> Any | None:
         The imported module or None if import fails
     """
     try:
-        module_path = f"broker.{broker_name}.api.data"
+        module_path = hybrid_data.module_path(broker_name)
+        if module_path is None:
+            return None
         broker_module = importlib.import_module(module_path)
         return broker_module
     except ImportError as error:
