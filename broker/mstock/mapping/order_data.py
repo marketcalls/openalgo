@@ -190,7 +190,7 @@ def transform_order_data(orders):
     - List of orders in OpenAlgo format
     """
     if isinstance(orders, dict):
-        orders = [orders]
+        orders = [orders] if orders else []
 
     transformed_orders = []
 

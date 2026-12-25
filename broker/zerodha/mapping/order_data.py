@@ -111,12 +111,9 @@ def map_order_data(order_data):
     - The modified order_data with updated 'tradingsymbol' and 'product' fields.
     """
     # Check if 'data' is None
-    if order_data["data"] is None:
-        # Handle the case where there is no data
-        # For example, you might want to display a message to the user
-        # or pass an empty list or dictionary to the template.
+    if not isinstance(order_data, dict) or order_data.get("data") is None:
         logger.info("No data available.")
-        order_data = {}  # or set it to an empty list if it's supposed to be a list
+        order_data = []
     else:
         order_data = order_data["data"]
 
@@ -195,8 +192,8 @@ def calculate_order_statistics(order_data):
 def transform_order_data(orders):
     # Directly handling a dictionary assuming it's the structure we expect
     if isinstance(orders, dict):
-        # Convert the single dictionary into a list of one dictionary
-        orders = [orders]
+        # Convert a non-empty single dictionary into a list; treat {} as empty.
+        orders = [orders] if orders else []
 
     transformed_orders = []
 
@@ -310,14 +307,16 @@ def map_position_data(position_data):
     - The modified order_data with updated 'tradingsymbol'
     """
     # Check if 'data' is None
-    if position_data["data"]["net"] is None:
-        # Handle the case where there is no data
-        # For example, you might want to display a message to the user
-        # or pass an empty list or dictionary to the template.
+    net = (
+        position_data.get("data", {}).get("net")
+        if isinstance(position_data, dict) and isinstance(position_data.get("data"), dict)
+        else None
+    )
+    if net is None:
         logger.info("No data available.")
-        position_data = {}  # or set it to an empty list if it's supposed to be a list
+        position_data = []
     else:
-        position_data = position_data["data"]["net"]
+        position_data = net
 
     # logger.info(f"{order_data}")
 

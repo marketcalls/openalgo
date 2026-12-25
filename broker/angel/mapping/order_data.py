@@ -119,8 +119,8 @@ def calculate_order_statistics(order_data):
 def transform_order_data(orders):
     # Directly handling a dictionary assuming it's the structure we expect
     if isinstance(orders, dict):
-        # Convert the single dictionary into a list of one dictionary
-        orders = [orders]
+        # Convert a non-empty single dictionary into a list; treat {} as empty.
+        orders = [orders] if orders else []
 
     transformed_orders = []
 

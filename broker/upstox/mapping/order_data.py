@@ -59,12 +59,9 @@ def map_order_data(order_data):
     - The modified order_data with updated 'tradingsymbol' and 'product' fields.
     """
     # Check if 'data' is None
-    if order_data["data"] is None:
-        # Handle the case where there is no data
-        # For example, you might want to display a message to the user
-        # or pass an empty list or dictionary to the template.
+    if not isinstance(order_data, dict) or order_data.get("data") is None:
         logger.debug("No order data available to map.")
-        order_data = {}  # or set it to an empty list if it's supposed to be a list
+        order_data = []
     else:
         order_data = order_data["data"]
 
@@ -143,8 +140,8 @@ def calculate_order_statistics(order_data):
 def transform_order_data(orders):
     # Directly handling a dictionary assuming it's the structure we expect
     if isinstance(orders, dict):
-        # Convert the single dictionary into a list of one dictionary
-        orders = [orders]
+        # Convert a non-empty single dictionary into a list; treat {} as empty.
+        orders = [orders] if orders else []
 
     transformed_orders = []
 
@@ -297,12 +294,9 @@ def map_portfolio_data(portfolio_data):
     - The modified portfolio_data with  'product' fields.
     """
     # Check if 'data' is None
-    if portfolio_data["data"] is None:
-        # Handle the case where there is no data
-        # For example, you might want to display a message to the user
-        # or pass an empty list or dictionary to the template.
+    if not isinstance(portfolio_data, dict) or portfolio_data.get("data") is None:
         logger.debug("No portfolio data available to map.")
-        portfolio_data = {}  # or set it to an empty list if it's supposed to be a list
+        portfolio_data = []
     else:
         portfolio_data = portfolio_data["data"]
 

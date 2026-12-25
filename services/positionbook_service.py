@@ -3,6 +3,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from database.auth_db import get_auth_token_broker
 from services.broker_busy import BrokerBusyError, broker_busy_result
+from services.broker_response import broker_error_message
 from utils.logging import get_logger
 
 # Initialize logger
@@ -123,12 +124,13 @@ def get_positionbook_with_auth(
         # Get positions data using broker's implementation
         positions_data = broker_funcs["get_positions"](auth_token)
 
-        if "status" in positions_data and positions_data["status"] == "error":
+        error_message = broker_error_message(positions_data, "Error fetching positions data")
+        if error_message is not None:
             return (
                 False,
                 {
                     "status": "error",
-                    "message": positions_data.get("message", "Error fetching positions data"),
+                    "message": error_message,
                 },
                 500,
             )
