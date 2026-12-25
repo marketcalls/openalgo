@@ -287,7 +287,9 @@ def _free_the_broker_login_slot():
 # pytest run must never start them. The others call whatever answers on
 # 127.0.0.1:5000 with a placeholder key, often the trader's own app, where it
 # can trip the invalid-key IP ban, or a broker's real API;
-# test_manual_scripts_not_collected.py finds new ones.
+# test_manual_scripts_not_collected.py finds new ones. test_telegram_bot.py
+# starts the stored bot and polls until interrupted, and the ``test_*`` helpers
+# of test_rate_limits_mock.py take ordinary arguments rather than fixtures.
 #
 # Keep the scripts runnable directly while preventing collection from starting
 # external services or misclassifying their function parameters as fixtures.
@@ -309,7 +311,9 @@ collect_ignore = [
     "test_options_multiorder_api.py",
     "test_options_order_api.py",
     "test_python_editor.py",
+    "test_rate_limits_mock.py",
     "test_telegram_alert_api.py",
+    "test_telegram_bot.py",
     "test_telegram_charts.py",
     "test_websocket.py",
     "test_websocket_service.py",
