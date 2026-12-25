@@ -85,6 +85,50 @@ def test_bfo_market_is_still_a_protected_limit(monkeypatch):
     assert data["pricetype"] == "LIMIT" and data["price"] == 102.0
 
 
+def test_oco_book_pairs_each_leg_with_its_trigger(monkeypatch):
+    monkeypatch.setattr(gtt_data, "get_exchange", lambda exchange, segment: "NSE")
+    monkeypatch.setattr(gtt_data, "get_oa_symbol", lambda brsymbol, exchange: "SBIN")
+    # Fyers stores the target leg (trigger 1100, limit 1099) first and the
+    # stoploss leg (trigger 900, limit 899) second, for a sell OCO.
+    row = {
+        "id": "2",
+        "ord_status": 6,
+        "gtt_oco_ind": 2,
+        "symbol": "NSE:SBIN-EQ",
+        "tran_side": -1,
+        "product_type": "CNC",
+        "ltp": 1000,
+        "price_limit": 1099,
+        "price_trigger": 1100,
+        "qty": 3,
+        "ord_type": 1,
+        "price2_limit": 899,
+        "price2_trigger": 900,
+        "qty2": 3,
+        "ord_type2": 1,
+    }
+    book = gtt_data.map_gtt_book({"orderBook": [row]})[0]
+
+    assert book["trigger_prices"] == [900.0, 1100.0]
+    assert [leg["price"] for leg in book["legs"]] == [899.0, 1099.0]
+
+    # Saving the book unchanged sends the same limits back to the right triggers.
+    body = gtt_data.transform_modify_gtt(
+        {
+            "trigger_id": book["trigger_id"],
+            "trigger_type": "OCO",
+            "pricetype": "LIMIT",
+            "quantity": 3,
+            "triggerprice_sl": book["trigger_prices"][0],
+            "triggerprice_tg": book["trigger_prices"][1],
+            "stoploss": book["legs"][0]["price"],
+            "target": book["legs"][1]["price"],
+        }
+    )["orderInfo"]
+    assert body["leg1"]["triggerPrice"] == 1100.0 and body["leg1"]["price"] == 1099.0
+    assert body["leg2"]["triggerPrice"] == 900.0 and body["leg2"]["price"] == 899.0
+
+
 def test_the_book_reads_each_legs_order_type(monkeypatch):
     monkeypatch.setattr(gtt_data, "get_exchange", lambda exchange, segment: "NSE")
     monkeypatch.setattr(gtt_data, "get_oa_symbol", lambda brsymbol, exchange: "SBIN")
