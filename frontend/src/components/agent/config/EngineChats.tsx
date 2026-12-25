@@ -15,6 +15,13 @@ function SwitchedOff({ title }: { title: string }) {
   )
 }
 
+/** Why an engine is kept off chats, unless its last test's own message, shown below, says it. */
+function reasonToShow(engine: EngineSnapshot): string | null {
+  const reason = engine.confinement_reason
+  const said = !engine.testing && reason !== null && engine.last_test?.message.includes(reason)
+  return said ? null : reason
+}
+
 function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowState }) {
   const { title } = engine
   switch (state) {
@@ -50,18 +57,18 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
           worked.
         </p>
       )
-    case 'cannot_confine':
+    case 'cannot_confine': {
+      const reason = reasonToShow(engine)
       return (
         <div className="space-y-1">
           <p className="text-sm text-muted-foreground">
             OpenAlgo cannot yet keep {title}'s own file and shell tools switched off, so it answers
             no chat.
           </p>
-          {engine.confinement_reason ? (
-            <p className="text-sm text-loss">{engine.confinement_reason}</p>
-          ) : null}
+          {reason ? <p className="text-sm text-loss">{reason}</p> : null}
         </div>
       )
+    }
     case 'ready':
       if (engine.switched_off) return <SwitchedOff title={title} />
       if (engine.changed_since_test) {
