@@ -183,17 +183,35 @@ def update_strategy_times(strategy_id, start_time=None, end_time=None, squareoff
         return None
 
 
+def _find_symbol_mapping(strategy_id, chartink_symbol):
+    """Return the stored mapping for this strategy and symbol, if there is one."""
+    return ChartinkSymbolMapping.query.filter_by(
+        strategy_id=strategy_id, chartink_symbol=chartink_symbol
+    ).first()
+
+
 def add_symbol_mapping(strategy_id, chartink_symbol, exchange, quantity, product_type):
-    """Add symbol mapping to strategy"""
+    """Add symbol mapping to strategy, updating the stored row instead of duplicating it.
+
+    A strategy can be saved more than once with the same symbols (editing it in the
+    UI, re-adding a symbol that is already mapped), and an insert-only path left one
+    row per save, so the Symbols mapping showed the same symbol several times.
+    """
     try:
-        mapping = ChartinkSymbolMapping(
-            strategy_id=strategy_id,
-            chartink_symbol=chartink_symbol,
-            exchange=exchange,
-            quantity=quantity,
-            product_type=product_type,
-        )
-        db_session.add(mapping)
+        mapping = _find_symbol_mapping(strategy_id, chartink_symbol)
+        if mapping is not None:
+            mapping.exchange = exchange
+            mapping.quantity = quantity
+            mapping.product_type = product_type
+        else:
+            mapping = ChartinkSymbolMapping(
+                strategy_id=strategy_id,
+                chartink_symbol=chartink_symbol,
+                exchange=exchange,
+                quantity=quantity,
+                product_type=product_type,
+            )
+            db_session.add(mapping)
         db_session.commit()
         return mapping
     except Exception as e:
@@ -203,17 +221,31 @@ def add_symbol_mapping(strategy_id, chartink_symbol, exchange, quantity, product
 
 
 def bulk_add_symbol_mappings(strategy_id, mappings):
-    """Add multiple symbol mappings at once"""
+    """Add multiple symbol mappings at once, one row per symbol.
+
+    Symbols already mapped for the strategy are updated, and a symbol repeated inside
+    the batch is written once (the last entry wins), so a save cannot leave duplicates.
+    """
     try:
         for mapping_data in mappings:
-            mapping = ChartinkSymbolMapping(
-                strategy_id=strategy_id,
-                chartink_symbol=mapping_data["chartink_symbol"],
-                exchange=mapping_data["exchange"],
-                quantity=mapping_data["quantity"],
-                product_type=mapping_data["product_type"],
+            chartink_symbol = mapping_data["chartink_symbol"]
+            mapping = _find_symbol_mapping(strategy_id, chartink_symbol)
+            if mapping is not None:
+                mapping.exchange = mapping_data["exchange"]
+                mapping.quantity = mapping_data["quantity"]
+                mapping.product_type = mapping_data["product_type"]
+                continue
+            db_session.add(
+                ChartinkSymbolMapping(
+                    strategy_id=strategy_id,
+                    chartink_symbol=chartink_symbol,
+                    exchange=mapping_data["exchange"],
+                    quantity=mapping_data["quantity"],
+                    product_type=mapping_data["product_type"],
+                )
             )
-            db_session.add(mapping)
+            # Flush so a symbol repeated later in the same batch finds this row.
+            db_session.flush()
         db_session.commit()
         return True
     except Exception as e:
