@@ -12,6 +12,7 @@ from broker.zerodha.mapping.gtt_data import (
 from broker.zerodha.mapping.mcx_contract_size import McxQuantityError
 from database.token_db_enhanced import get_symbol_info
 from utils.httpx_client import get_httpx_client
+from broker.zerodha.api.read_request import get_read
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
 from utils.thread_safe_cache import LockedTTLCache
@@ -288,7 +289,7 @@ def cancel_gtt_order(trigger_id, auth):
 def _fetch_trigger(client, trigger_id, auth):
     """Kite's raw trigger by id (it still answers for a cancelled one), or None."""
     try:
-        response = client.get(f"{_BASE}/gtt/triggers/{trigger_id}", headers=_headers(auth))
+        response = get_read(f"{_BASE}/gtt/triggers/{trigger_id}", _headers(auth), "gtt")
         data = response.json()
     except Exception:
         logger.exception(f"Zerodha GTT {trigger_id}: could not read it back")
@@ -323,7 +324,7 @@ def get_gtt_book(auth, include_history=False):
     OpenAlgo-normalised GTT objects (see ``map_gtt_book``).
     """
     client = get_httpx_client()
-    response = client.get(f"{_BASE}/gtt/triggers", headers=_headers(auth))
+    response = get_read(f"{_BASE}/gtt/triggers", _headers(auth), "gtt")
     logger.info(f"Zerodha gtt_book raw: status={response.status_code}")
 
     try:

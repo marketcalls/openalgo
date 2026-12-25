@@ -8,6 +8,7 @@ GET /gtt/triggers/{id} still answers with ``"status": "deleted"``.
 import pytest
 
 import broker.zerodha.api.gtt_api as gtt_api
+from broker.zerodha.api import read_request
 import broker.zerodha.mapping.gtt_data as gtt_data
 
 SYMBOL = "NIFTY01DEC2625750CE"
@@ -87,7 +88,7 @@ class FakeKite:
 
         return R()
 
-    def get(self, url, headers=None):
+    def get(self, url, headers=None, **kwargs):
         tid = url.rsplit("/", 1)[-1]
         if tid == "triggers":
             listed = [g for g in self.gtts.values() if g["status"] != "deleted"]
@@ -110,6 +111,7 @@ class FakeKite:
 def kite(monkeypatch):
     fake = FakeKite([_kite_gtt(346576505)])
     monkeypatch.setattr(gtt_api, "get_httpx_client", lambda: fake)
+    monkeypatch.setattr(read_request, "get_read_httpx_client", lambda: fake)
     return fake
 
 

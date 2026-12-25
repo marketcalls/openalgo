@@ -185,10 +185,16 @@ class TestValuationUsesKiteMultiplier:
                         }
                     )
                 if "quote/ltp" in url:
-                    return Resp({"status": "success", "data": {f"MCX:{tradingsymbol}": {"last_price": ltp}}})
+                    return Resp(
+                        {"status": "success", "data": {f"MCX:{tradingsymbol}": {"last_price": ltp}}}
+                    )
                 raise AssertionError(f"unexpected url {url}")
 
             monkeypatch.setattr(funds, "get_httpx_client", lambda: SimpleNamespace(get=get))
+            fake_client = funds.get_httpx_client()
+            from broker.zerodha.api import read_request
+
+            monkeypatch.setattr(read_request, "get_read_httpx_client", lambda: fake_client)
             return float(funds.get_margin_data("k:t")["m2munrealized"])
 
         return run
@@ -203,9 +209,7 @@ class TestValuationUsesKiteMultiplier:
             ("SILVER26SEPFUT", 30, 30.0, "30 kg quoted per kg"),
         ],
     )
-    def test_one_rupee_move_on_one_contract(
-        self, margin_data, symbol, multiplier, expected, why
-    ):
+    def test_one_rupee_move_on_one_contract(self, margin_data, symbol, multiplier, expected, why):
         """A one rupee move on a single contract is worth Kite's multiplier.
 
         Scaling by physical contract size instead reports GOLDGUINEA as 8 and
@@ -317,9 +321,7 @@ class TestQuantityErrorsReachTheCallerAs400:
     def test_a_bad_disclosed_quantity_names_itself(self):
         from broker.zerodha.api.order_api import place_order_api
 
-        _, data, _ = place_order_api(
-            self._order(quantity="300", disclosed_quantity="50"), "token"
-        )
+        _, data, _ = place_order_api(self._order(quantity="300", disclosed_quantity="50"), "token")
         assert "Disclosed quantity" in data["message"]
 
     def test_modify_order_returns_400_with_the_reason(self):
@@ -431,9 +433,7 @@ class TestTradeValuation:
             ("ZINC26SEPFUT", 300.0, 1500000.0, "5 MT quoted per kg"),
         ],
     )
-    def test_one_contract_is_valued_by_its_quotation_basis(
-        self, symbol, price, expected, why
-    ):
+    def test_one_contract_is_valued_by_its_quotation_basis(self, symbol, price, expected, why):
         assert self._value(symbol, "MCX", 1, price) == pytest.approx(expected), why
 
     def test_non_mcx_is_quantity_times_price_exactly_as_before(self):
@@ -706,15 +706,16 @@ class TestMultiplierCommentsMatchTheirValues:
         import re
 
         count, unit = re.match(r"([\d,]+(?:\.\d+)?)?\s*(g|kg|MT)", text.strip()).groups()
-        return float((count or "1").replace(",", "")) * TestMultiplierCommentsMatchTheirValues._UNITS[unit]
+        return (
+            float((count or "1").replace(",", ""))
+            * TestMultiplierCommentsMatchTheirValues._UNITS[unit]
+        )
 
     def _annotations(self):
         import pathlib
         import re
 
-        src = pathlib.Path(
-            "utils/mcx_contracts.py"
-        ).read_text(encoding="utf-8")
+        src = pathlib.Path("utils/mcx_contracts.py").read_text(encoding="utf-8")
         block = src.split("MCX_QUOTATION_MULTIPLIERS: dict[str, int] = {")[1].split("}")[0]
         rows = []
         for line in block.strip().splitlines():
@@ -732,6 +733,5 @@ class TestMultiplierCommentsMatchTheirValues:
         for root, value, size, unit in self._annotations():
             derived = self._grams(size) / self._grams(unit)
             assert derived == pytest.approx(value), (
-                f"{root}: comment says {size} / {unit} = {derived:g}, "
-                f"but the table says {value}"
+                f"{root}: comment says {size} / {unit} = {derived:g}, but the table says {value}"
             )

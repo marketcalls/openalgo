@@ -284,6 +284,10 @@ def _build_client() -> httpx.Client:
 # Two cold threads used to be able to build one each, and the loser's pool was
 # discarded without being closed.
 _client = LazyInit(_build_client, name="httpx-client")
+# Zerodha's small reads use their own pool so their short socket-read timeout
+# cannot fail an order stream or wait on a write stream's HTTP/2 read lock.
+# _create_http_client applies the same HTTP/2, proxy, limits and gthread config.
+_read_client = LazyInit(_build_client, name="httpx-read-client")
 
 
 def get_httpx_client() -> httpx.Client:
@@ -296,6 +300,15 @@ def get_httpx_client() -> httpx.Client:
         httpx.Client: A configured HTTP client with protocol auto-negotiation
     """
     return _client.get()
+
+
+def get_read_httpx_client() -> httpx.Client:
+    """Return the isolated pool for bounded, read-only broker requests.
+
+    Like the shared client, httpx.Client is safe for concurrent threads. Its
+    separate pool also gives its HTTP/2 streams an independent read lock.
+    """
+    return _read_client.get()
 
 
 def get_pool_stats() -> dict | None:
@@ -530,5 +543,6 @@ def cleanup_httpx_client() -> None:
     # Under the same lock as creation, so no caller is handed the client while
     # it is being closed.
     _client.reset(close=_close)
+    _read_client.reset(close=_close)
     if closed:
         logger.info("Closed HTTP client")
