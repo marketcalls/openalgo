@@ -108,13 +108,16 @@ def get_api_response(endpoint, auth, method="GET", payload=""):
 
     # Handle empty response
     if not response.text:
-        return {}
+        return {"status": "error", "message": f"Empty response (HTTP {response.status_code})"}
 
     try:
         return json.loads(response.text)
     except json.JSONDecodeError:
         logger.error(f"Failed to parse JSON response from {endpoint}: {response.text}")
-        return {}
+        return {
+            "status": "error",
+            "message": f"Invalid JSON response (HTTP {response.status_code})",
+        }
 
 
 def get_order_book(auth):

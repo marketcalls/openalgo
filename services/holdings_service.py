@@ -3,6 +3,7 @@ from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from services.broker_busy import BrokerBusyError, broker_busy_result
+from services.broker_response import broker_error_message
 from utils.logging import get_logger
 
 # Initialize logger
@@ -108,12 +109,13 @@ def get_holdings_with_auth(
         # Get holdings using broker functions
         holdings = broker_funcs["get_holdings"](auth_token)
 
-        if "status" in holdings and holdings["status"] == "error":
+        error_message = broker_error_message(holdings, "Error fetching holdings data")
+        if error_message is not None:
             return (
                 False,
                 {
                     "status": "error",
-                    "message": holdings.get("message", "Error fetching holdings data"),
+                    "message": error_message,
                 },
                 500,
             )

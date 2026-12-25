@@ -48,17 +48,13 @@ def map_order_data(order_data):
     # Check if 'data' is None
     # if order_data has key 'data' and its value is None
 
-    if order_data["stat"] == "Not_Ok":
+    if not isinstance(order_data, dict) or order_data.get("stat") == "Not_Ok":
         logger.debug("No data available.")
-        order_data = {}  # or set it to an empty list if it's supposed to be a list
-        return order_data
+        return []
 
-    if order_data["data"] is None:
-        # Handle the case where there is no data
-        # For example, you might want to display a message to the user
-        # or pass an empty list or dictionary to the template.
+    if order_data.get("data") is None:
         logger.debug("No data available.")
-        order_data = {}  # or set it to an empty list if it's supposed to be a list
+        order_data = []
     else:
         order_data = order_data["data"]
 
@@ -123,8 +119,8 @@ def calculate_order_statistics(order_data):
 def transform_order_data(orders):
     # Directly handling a dictionary assuming it's the structure we expect
     if isinstance(orders, dict):
-        # Convert the single dictionary into a list of one dictionary
-        orders = [orders]
+        # Convert a non-empty single dictionary into a list; treat {} as empty.
+        orders = [orders] if orders else []
 
     transformed_orders = []
 
@@ -182,17 +178,12 @@ def map_trade_data(trade_data):
     Returns:
     - The modified order_data with updated 'tradingsymbol' and 'product' fields.
     """
-    if trade_data["stat"] == "Not_Ok":
+    if not isinstance(trade_data, dict) or trade_data.get("stat") == "Not_Ok":
         logger.debug("No data available.")
-        trade_data = {}  # or set it to an empty list if it's supposed to be a list
-        return trade_data
-        # Check if 'data' is None
-    if trade_data["data"] is None:
-        # Handle the case where there is no data
-        # For example, you might want to display a message to the user
-        # or pass an empty list or dictionary to the template.
+        return []
+    if trade_data.get("data") is None:
         logger.debug("No data available.")
-        trade_data = {}  # or set it to an empty list if it's supposed to be a list
+        trade_data = []
     else:
         trade_data = trade_data["data"]
 
@@ -553,10 +544,13 @@ def map_portfolio_data(portfolio_data):
     - The modified portfolio_data with 'product' fields changed for 'holdings' and 'totalholding' included.
     """
     # Check if 'data' is None or doesn't contain 'holdings'
-    if portfolio_data.get("data") is None:
+    if (
+        not isinstance(portfolio_data, dict)
+        or portfolio_data.get("stat") == "Not_Ok"
+        or portfolio_data.get("data") is None
+    ):
         logger.debug("No data available.")
-        # Return an empty structure or handle this scenario as needed
-        return {}
+        return []
 
     # Directly work with 'data' for clarity and simplicity
     holdings = portfolio_data["data"]

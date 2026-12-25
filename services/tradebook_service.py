@@ -3,6 +3,7 @@ from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from services.broker_busy import BrokerBusyError, broker_busy_result
+from services.broker_response import broker_error_message
 from utils.logging import get_logger
 
 # Initialize logger
@@ -112,12 +113,13 @@ def get_tradebook_with_auth(
         # Get tradebook data using broker's implementation
         trade_data = broker_funcs["get_trade_book"](auth_token)
 
-        if "status" in trade_data and trade_data["status"] == "error":
+        error_message = broker_error_message(trade_data, "Error fetching trade data")
+        if error_message is not None:
             return (
                 False,
                 {
                     "status": "error",
-                    "message": trade_data.get("message", "Error fetching trade data"),
+                    "message": error_message,
                 },
                 500,
             )
