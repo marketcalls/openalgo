@@ -231,6 +231,15 @@ shows the built-in bot's. The command levels are now this one setting.
   requests a minute, so loading many symbols at once can still wait, and
   AmiBroker may give up before the wait ends.
 
+### Fyers live prices beside an index
+
+- **A symbol subscribed together with an index gets its live prices on Fyers.**
+  When an index and other symbols were subscribed at the same moment, such as
+  NIFTY with its options, some of the others could stay without any live price
+  while OpenAlgo reported the subscription as successful. They now get their
+  first price and every change after it.
+- The live price of an index is unchanged.
+
 ### Nubra prices after the market closes
 
 - An index (NIFTY, BANKNIFTY, SENSEX and the others Nubra quotes) keeps its
