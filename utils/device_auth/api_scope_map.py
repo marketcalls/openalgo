@@ -116,11 +116,19 @@ RESTX_OWN_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {(f"{_P}/swagger.json", "GET"), (_P, "GET")}
 )
 
-#: Refused whatever the token holds: the 17 endpoints and restx's own routes.
+#: Refused whatever the token holds: the 24 endpoints and restx's own routes.
 NOT_FOR_DEVICES: frozenset[tuple[str, str]] = frozenset(
     {
         # Switches every surface between Sandbox and Live at once (M-3).
         (f"{_P}/analyzer/toggle", "POST"),
+        # Historify shares one watchlist and scheduler across the installation.
+        (f"{_P}/historify/watchlist/add", "POST"),
+        (f"{_P}/historify/watchlist/bulk", "POST"),
+        (f"{_P}/historify/watchlist/list", "POST"),
+        (f"{_P}/historify/watchlist/remove", "POST"),
+        (f"{_P}/historify/download", "POST"),
+        (f"{_P}/historify/jobs/status", "POST"),
+        (f"{_P}/historify/schedules/create", "POST"),
         # Bot administration.
         (f"{_P}/telegram/config", "GET"),
         (f"{_P}/telegram/config", "POST"),
