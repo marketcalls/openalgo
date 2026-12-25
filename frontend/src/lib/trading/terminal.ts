@@ -105,7 +105,13 @@ import {
   isComparisonScale,
   storedComparisonMode,
 } from './comparisonScale'
-import { ExpressionFeed, isChartExpression, resolveLeg } from './expressionFeed'
+import {
+  createChartFormulaProvider,
+  ExpressionFeed,
+  isChartExpression,
+  isChartFormulaRequest,
+  resolveLeg,
+} from './expressionFeed'
 import {
   type IndicatorTemplateMode,
   planIndicatorTemplate,
@@ -2917,11 +2923,38 @@ export class TradingTerminal {
     // broker session, the same bar cache, and the same rule about never
     // serving a forming bar from it. Nothing about the key reaches a chart
     // setting, so a saved layout carries the study's symbol and no credential.
-    if (this.timeframes) this.chart.setBarsProvider(this.timeframes.provider)
-    else
+    // A study on its own timeframe asks for the chart's formula by the
+    // synthetic symbol, which no single-instrument history call knows: the
+    // whole formula went to /api/v1/history as one symbol and was refused.
+    // Route exactly that request through the expression fold; the symbol
+    // test is in expressionFeed, where BAJAJ-AUTO is pinned.
+    const timeframes = this.timeframes
+    if (timeframes) {
+      if (!this.exprFeed)
+        this.exprFeed = new ExpressionFeed(timeframes.feed, () => this.exprLegExchange)
+      this.chart.setBarsProvider(
+        createChartFormulaProvider(
+          timeframes.provider,
+          this.exprFeed,
+          () => (this.sym?.synthetic ? this.sym.symbol : undefined),
+          nowSec
+        )
+      )
+    } else
       this.chart.setBarsProvider(async (request) => {
         const feed = this.timeframes?.feed ?? this.cachedBars ?? this.rest
         if (!feed) return []
+        if (isChartFormulaRequest(request, this.sym?.synthetic ? this.sym.symbol : undefined)) {
+          const expressions = this.exprFeed ?? new ExpressionFeed(feed, () => this.exprLegExchange)
+          return expressions.getBars({
+            symbol: request.symbol,
+            exchange: '',
+            interval: request.interval,
+            from: request.from,
+            to: request.to,
+            ...(request.signal ? { signal: request.signal } : {}),
+          })
+        }
         const bars = await feed.getBars({
           symbol: request.symbol,
           // An indicator naming only a symbol means "on this chart's exchange",

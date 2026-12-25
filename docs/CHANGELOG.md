@@ -367,6 +367,14 @@ accent.
   which it could not read. Broker Configuration reads its answers the same
   way and is fixed with it. An answer the broker pages cannot read now says
   so and asks you to reload, rather than failing with a script error.
+- **A study with its own Timeframe now draws on a formula chart.** On a
+  computed chart such as `NIFTY/RELIANCE`, a study set to another interval
+  (KAMA or EMA on 5m over a 1m chart) asked for the whole formula as one
+  symbol and never loaded. It now gets bars folded from the formula's legs
+  at the study's interval. A replay asking for the formula as it was known
+  at an earlier time is refused instead: a formula records no point-in-time
+  versions, so nothing is guessed. Studies on ordinary symbols, BAJAJ-AUTO
+  included, are unchanged.
 
 ### Still not done
 
