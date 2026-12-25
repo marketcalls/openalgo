@@ -8,7 +8,7 @@ Availability depends on the plugin's supported exchanges, broker response fields
 
 ## Accessing the Tools Page
 
-Navigate to **Tools** in the navigation bar (or **More > Tools**), or go directly to `http://127.0.0.1:5000/tools`.
+Choose **Tools** in the side rail (in the top bar style, **Tools** or **More > Tools**; on a phone, **Menu**), or go directly to `http://127.0.0.1:5000/tools`.
 
 You will see a grid of tool cards. Click any card to open that tool.
 

@@ -33,7 +33,7 @@ from database import agent_db, agent_engines_db
 from services.agent import catalog, chatgpt_models, chatgpt_oauth
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import discovery
-from services.agent.engines.spec import all_specs
+from services.agent.engines.spec import EngineSpec, all_specs
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -108,6 +108,11 @@ class Ai:
         default: The name of the model the AI uses when none is chosen.
         adder: Adds a row for one of its models; None for an AI known only
             from its rows, which lists those rows and adds nothing.
+        typed: Reads a model name the trader typed by hand into one of its
+            models, for an engine that runs models its list lacks
+            (``ModelList.typed``); None for any other AI.
+        typed_providers: The providers it lists a model of now, under which a
+            model typed by hand can run.
     """
 
     key: str
@@ -118,6 +123,8 @@ class Ai:
     models: tuple[CatalogModel, ...] = ()
     default: str | None = None
     adder: Callable[[Ai, CatalogModel], int] | None = field(default=None, compare=False)
+    typed: Callable[[str], CatalogModel | None] | None = field(default=None, compare=False)
+    typed_providers: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -127,6 +134,12 @@ class Ai:
             "addable": self.adder is not None,
             "default": self.default,
             "models": [model.as_dict() for model in self.models],
+            "typed": None
+            if self.typed is None
+            else {
+                "name_prefix": TYPED_NAME.format(kind=self.key.removeprefix("engine:")),
+                "providers": list(self.typed_providers),
+            },
         }
 
 
@@ -225,8 +238,34 @@ def _catalog_models(provider: str, *, qualified: bool) -> tuple[CatalogModel, ..
     return tuple(sorted(listed.values(), key=_listing_order))
 
 
+#: A model typed by hand on an engine is named by this prefix and its
+#: ``provider/model`` id.
+TYPED_NAME = "{kind}/typed::"
+
+
+def _typed_reader(spec: EngineSpec) -> Callable[[str], CatalogModel | None] | None:
+    typed = spec.models.typed
+    if typed is None:
+        return None
+
+    def read(name: str) -> CatalogModel | None:
+        parsed = engine_chat.parse_model_name(name)
+        if parsed is None or parsed.engine_kind != spec.kind or parsed.model is None:
+            return None
+        if typed.model_of(parsed.model) is None:
+            return None
+        return CatalogModel(
+            name=name,
+            label=typed.label(parsed.model),
+            reasoning=engine_chat.takes_effort(spec, parsed.model),
+            source_id=parsed.model,
+        )
+
+    return read
+
+
 class EngineModels:
-    """Engines on this computer that are on for chats and passed their safety Test.
+    """Engines on this computer that passed their safety Test, are on and not signed out.
 
     Each offers its own default model first, as the engine picks it, then every
     model it lists.
@@ -247,6 +286,8 @@ class EngineModels:
                 logger.exception("Could not read whether %s is on for chats", spec.title)
                 continue
             if not switch.enabled or switch.confinement != "confined":
+                continue
+            if engine_chat.signed_out(spec) is not None:
                 continue
             state = discovery.current_state(spec.kind)
             listed = state.models if state is not None else None
@@ -278,6 +319,12 @@ class EngineModels:
                     ),
                     default=its_default,
                     adder=_add_engine_model,
+                    typed=_typed_reader(spec),
+                    typed_providers=tuple(
+                        sorted({option.id.partition("/")[0] for option in options})
+                    )
+                    if spec.models.typed is not None
+                    else (),
                 )
             )
         return ais
@@ -493,6 +540,8 @@ def pick(ai_key: str, model_name: str) -> int:
             "That AI is not connected. Connect it in Agent settings, then pick again."
         )
     model = next((entry for entry in ai.models if entry.name == model_name), None)
+    if model is None and ai.typed is not None:
+        model = ai.typed(model_name)
     if model is None:
         raise CatalogRefusal(f"{ai.title} does not list that model. Pick one from the menu.")
     if model.row_id is not None:

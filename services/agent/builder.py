@@ -55,7 +55,14 @@ from zoneinfo import ZoneInfo
 from database import agent_db
 from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.engine_factory import create_db_engine
-from services.agent import chatgpt_oauth, chatgpt_plan, litellm_model, prompts, settings
+from services.agent import (
+    approval_levels,
+    chatgpt_oauth,
+    chatgpt_plan,
+    litellm_model,
+    prompts,
+    settings,
+)
 from services.agent import tools as agent_tools
 from services.agent.commands import levels as command_levels
 from services.agent.commands import prompt as command_prompt
@@ -1008,7 +1015,7 @@ def _mcp_section(
 
 
 def tool_prompt_sections(
-    context: ToolContext, *, approvals: bool = True
+    context: ToolContext, *, approvals: bool = True, own_web: bool = False
 ) -> list[prompts.PromptSection]:
     """The skills, connector and web source sections an engine turn with these tools
     is taught.
@@ -1017,6 +1024,8 @@ def tool_prompt_sections(
         context: The run's tool context, as the session asked.
         approvals: The run can ask the operator to approve a call; an engine
             turn cannot yet, so it is not taught ``request_mcp_action``.
+        own_web: The engine's own web search and page reading are on, in place of
+            OpenAlgo's web tools: it is taught the same sources, read with its own.
 
     Returns:
         The sections for the toolkits the run is offered, in prompt order.
@@ -1029,7 +1038,28 @@ def tool_prompt_sections(
             approvals=approvals,
             connectors=context.connectors,
         ),
+        *_own_web_sections(own_web),
+        *_read_as_text_sections(context),
     ]
+
+
+def _own_web_sections(own_web: bool) -> list[prompts.PromptSection]:
+    """The web sources section of an engine turn with its own web tools on."""
+    if not own_web:
+        return []
+    from services.agent.web_prompt import web_prompt_section
+
+    section = web_prompt_section(settings.get_preferred_sources(), own_web_tools=True)
+    return [section] if section is not None else []
+
+
+def _read_as_text_sections(context: ToolContext) -> list[prompts.PromptSection]:
+    """What a turn whose answer is read as text is told: a chat app started it, or its
+    answer is also sent to chat apps."""
+    told = [prompts.CHAT_APP_SECTION] if context.in_chat_app else []
+    if context.sent_as_text:
+        told.append(prompts.SENT_AS_TEXT_SECTION)
+    return told
 
 
 @dataclass(frozen=True)
@@ -1166,7 +1196,12 @@ def tool_hooks(context: ToolContext) -> list[Callable[..., Any]]:
 
     results = data_results.results_of(context)
     recorder = [] if results is None else [data_results.recorder(results)]
-    return [*recorder, tool_guard.argument_guard, tool_guard.asking_guard]
+    return [
+        *recorder,
+        tool_guard.argument_guard,
+        tool_guard.asking_guard,
+        approval_levels.level_guard,
+    ]
 
 
 def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
@@ -1227,6 +1262,7 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             bot_id=context.bot_id,
             bot_setup=context.bot_setup,
             commands=context.commands,
+            approval_level=context.approval_level,
             turn_origin=context.turn_origin,
             switches_off=context.switches_off,
             skills=context.skills,
@@ -1235,7 +1271,8 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
         )
         from services.agent import tool_directory
 
-        return tool_directory.as_sent(asked.surface, run_toolkits(asked))
+        sent = tool_directory.as_sent(asked.surface, run_toolkits(asked))
+        return approval_levels.for_api_run(sent, asked)
 
     return build_tools
 
@@ -1354,6 +1391,7 @@ def build_agent(
     taught = command_prompt.section(context.commands, command_levels.API)
     if taught is not None:
         tool_sections.append(taught)
+    tool_sections.extend(_read_as_text_sections(context))
 
     told = switches_told(context)
     system_prompt = prompts.build_system_prompt(
@@ -1364,7 +1402,7 @@ def build_agent(
         override=settings.get_system_prompt_override(),
         extra_sections=[*skill_sections, *tool_sections, *extra_sections],
         max_chars=max_prompt_chars,
-        toolkits=context.toolkits,
+        toolkits=context.offered_toolkits,
         switch_lines=told.lines,
         orders_named=told.orders_named,
     )

@@ -20,11 +20,11 @@ def _ok(ts):
 
 
 @pytest.fixture
-def fyers(monkeypatch):
+def fyers(monkeypatch, module_sleep):
     """Return (run, calls, sleeps): run(replies, start, end) fetches 5m history."""
     calls, sleeps = [], []
     monkeypatch.setattr(fyers_data, "get_br_symbol", lambda symbol, exchange: "NSE:SBIN-EQ")
-    monkeypatch.setattr(fyers_data.time, "sleep", sleeps.append)
+    module_sleep(fyers_data, sleeps.append)
 
     def run(replies, start="2026-11-07", end="2026-11-08"):
         queue = list(replies)
@@ -72,3 +72,38 @@ def test_failure_after_data_is_not_returned_as_partial_success(fyers):
     with pytest.raises(Exception, match="Invalid symbol"):
         run([_ok(1762400000), BAD_SYMBOL], start="2026-08-01", end="2026-11-08")
     assert len(calls) == 2
+
+
+# A ten-year daily request for a future failed whole with "6 columns passed,
+# passed data had 7 columns": some candles carry open interest and some do not.
+@pytest.mark.parametrize(
+    "candles, oi",
+    [
+        ([[1, 1, 2, 0.5, 1.5, 100], [2, 1, 2, 0.5, 1.5, 100, 900]], [0, 900]),
+        ([[1, 1, 2, 0.5, 1.5, 100, 900], [2, 1, 2, 0.5, 1.5, 100]], [900, 0]),
+        ([[1, 1, 2, 0.5, 1.5, 100, None], [2, 1, 2, 0.5, 1.5, 100, 900]], [0, 900]),
+    ],
+)
+def test_candles_with_and_without_open_interest_share_a_chunk(monkeypatch, candles, oi):
+    monkeypatch.setattr(fyers_data, "get_br_symbol", lambda s, e: "NSE:NIFTY26DECFUT")
+    monkeypatch.setattr(
+        fyers_data, "get_api_response", lambda *a, **k: {"s": "ok", "candles": candles}
+    )
+    df = fyers_data.BrokerData("token").get_history(
+        "NIFTY29DEC26FUT", "NFO", "D", "2026-01-01", "2026-02-01"
+    )
+    assert df["oi"].tolist() == oi
+    assert df["volume"].tolist() == [100, 100]
+
+
+def test_ten_years_of_daily_data_takes_ten_requests(monkeypatch):
+    calls = []
+    monkeypatch.setattr(fyers_data, "get_br_symbol", lambda s, e: "NSE:SBIN-EQ")
+    monkeypatch.setattr(
+        fyers_data, "get_api_response", lambda endpoint, auth: calls.append(endpoint) or NO_DATA
+    )
+    # 3650 days back, the first load the AmiBroker plugin asks for.
+    fyers_data.BrokerData("token").get_history("SBIN", "NSE", "D", "2016-12-24", "2026-12-22")
+    assert len(calls) == 10
+    assert "range_from=2016-12-24&range_to=2017-12-24&" in calls[0]
+    assert "range_from=2017-12-25&" in calls[1]

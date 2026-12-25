@@ -19,6 +19,7 @@ export type PanelPage =
   | 'tools'
   | 'connectors'
   | 'commands'
+  | 'approvals'
   | 'skills'
   | 'history'
 
@@ -28,6 +29,7 @@ export const PAGE_TITLES: Record<PanelPage, string> = {
   tools: 'Tools',
   connectors: 'Connectors',
   commands: 'Commands',
+  approvals: 'Approval level',
   skills: 'Skills',
   history: 'History',
 }
@@ -41,7 +43,13 @@ export const PAGE_TITLES: Record<PanelPage, string> = {
  */
 export function viewForSettings(value: string | null): PanelView | null {
   if (value === 'details') return { tab: 'details', pages: [] }
-  if (value === 'tools' || value === 'connectors' || value === 'skills' || value === 'commands')
+  if (
+    value === 'tools' ||
+    value === 'connectors' ||
+    value === 'skills' ||
+    value === 'commands' ||
+    value === 'approvals'
+  )
     return { tab: 'details', pages: [value] }
   return null
 }

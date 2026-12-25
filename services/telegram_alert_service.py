@@ -302,9 +302,10 @@ class TelegramAlertService:
 
         The persisted bot config (`is_active`) is the source of truth — it is set
         True on start_bot() and False on stop_bot(). Automatic alerts (order
-        events, Flow alerts) are sent through a separate HTTP path that does not
-        depend on the polling bot, so without this gate they would keep firing
-        while the bot is stopped (GitHub issue #1577). Explicit, human-initiated
+        events, Flow alerts) and the agent's replies in Telegram are sent
+        through a separate HTTP path that does not depend on the polling bot,
+        so without this gate they would keep firing while the bot is stopped
+        (GitHub issue #1577). Explicit, human-initiated
         sends (the /telegram admin test/broadcast buttons, the /notify API) do
         not use this gate.
         """

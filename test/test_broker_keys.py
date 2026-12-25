@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import pytz
 from flask import Flask
@@ -308,11 +309,58 @@ def test_the_broker_list_names_each_broker_once_env_first(stores, environment, m
     assert [(b["broker"], b["source"]) for b in listed] == [("zerodha", "env"), ("fyers", "saved")]
 
 
-def test_key_layouts_are_checked():
-    assert broker_keys.key_format_error("dhan", "only-one-part")
+def test_a_joined_key_is_checked_part_by_part():
     assert broker_keys.key_format_error("dhan", "client:::key") is None
-    assert broker_keys.key_format_error("fivepaisa", "a:::b") is not None
+    assert broker_keys.key_format_error("fivepaisa", "ukey:::uid:::code") is None
     assert broker_keys.key_format_error("zerodha", "anything") is None
+    assert (
+        broker_keys.key_format_error("dhan", "only-one-part")
+        == "Dhan needs the Client ID and API Key, each in its own box."
+    )
+    assert (
+        broker_keys.key_format_error("fivepaisa", "ukey::::::code")
+        == "Enter the User ID to save 5 Paisa."
+    )
+    # Shoonya, TradeSmart and Zebu read joined keys too, so theirs are checked as well.
+    for broker in ("flattrade", "shoonya", "tradesmart", "zebu"):
+        assert broker_keys.key_format_error(broker, "one-part") is not None
+
+
+def test_each_joined_key_is_asked_for_one_box_per_part():
+    """No trader types the ::: a broker reads between the values of one key."""
+    from utils.broker_setup_guide import GUIDES
+
+    parted = {
+        broker: [part["label"] for part in field["parts"]]
+        for broker, entry in GUIDES.items()
+        for field in entry["fields"]
+        if field.get("parts")
+    }
+    assert parted == {
+        "dhan": ["Client ID", "API Key"],
+        "fivepaisa": ["User Key", "User ID", "Client Code"],
+        "flattrade": ["Client ID", "API Key"],
+        "shoonya": ["User ID", "Client ID"],
+        "tradesmart": ["User ID", "App ID"],
+        "zebu": ["User ID", "Client ID"],
+    }
+    for entry in GUIDES.values():
+        for field in entry["fields"]:
+            parts = field.get("parts", ())
+            texts = [field["label"], field["hint"], *(p["label"] + p["hint"] for p in parts)]
+            assert not any(":::" in text for text in texts), entry["name"]
+            assert all(p["label"] and p["hint"] for p in parts)
+
+
+def test_each_broker_links_to_its_own_setup_guide():
+    from utils.broker_setup_guide import GUIDES, docs_url
+
+    assert docs_url("fivepaisa") == "https://docs.openalgo.in/connect-brokers/brokers/5paisa"
+    assert docs_url("kotak") == "https://docs.openalgo.in/connect-brokers/brokers/kotak-securities"
+    # The crypto brokers have no page on docs.openalgo.in yet.
+    assert {broker for broker in GUIDES if docs_url(broker) is None} == {"coindcx", "deltaexchange"}
+    pages = [docs_url(broker) for broker in GUIDES if docs_url(broker)]
+    assert len(set(pages)) == len(pages)
 
 
 # --------------------------------------------------------------------------
@@ -595,6 +643,30 @@ def test_every_broker_is_listed_before_any_broker_login(stores, environment):
     assert brokers["angel"]["redirect_url"] is None
 
 
+def test_the_list_gives_each_part_of_a_joined_key_and_the_brokers_guide(stores, environment):
+    _, brokers = _listed(_signed_in(_app()))
+
+    fivepaisa = brokers["fivepaisa"]
+    key = fivepaisa["fields"][0]
+    assert key["key"] == "api_key"
+    assert [p["label"] for p in key["parts"]] == ["User Key", "User ID", "Client Code"]
+    assert fivepaisa["docs_url"] == "https://docs.openalgo.in/connect-brokers/brokers/5paisa"
+    assert "parts" not in brokers["zerodha"]["fields"][0]
+
+
+def test_a_joined_key_with_an_empty_part_is_not_saved(stores, environment):
+    client = _signed_in(_app())
+
+    reply = _put(client, "fivepaisa", api_key="ukey::::::code", api_secret="enc-key")
+
+    assert reply.status_code == 400
+    assert reply.get_json()["message"] == "Enter the User ID to save 5 Paisa."
+    assert broker_keys.resolve("fivepaisa") is None
+    saved = _put(client, "fivepaisa", api_key="ukey:::uid:::code", api_secret="enc-key")
+    assert saved.status_code == 200
+    assert broker_keys.resolve("fivepaisa").api_key == "ukey:::uid:::code"
+
+
 def test_the_list_never_returns_a_secret(stores, environment):
     environment.write(ENV_ZERODHA)
     _save_fyers()
@@ -633,7 +705,12 @@ def test_the_list_names_the_logged_in_broker_and_why_it_cannot_switch(
     [
         ("fyers", {"api_key": "k\nREDIRECT_URL=x", "api_secret": "s"}, "line break", 400),
         ("fyers", {"api_key": "k" * 2000, "api_secret": "s"}, "longer than", 400),
-        ("dhan", {"api_key": "plain", "api_secret": "s"}, "client_id:::api_key", 400),
+        (
+            "dhan",
+            {"api_key": "plain", "api_secret": "s"},
+            "Dhan needs the Client ID and API Key, each in its own box.",
+            400,
+        ),
         (
             "fyers",
             {
@@ -2476,29 +2553,41 @@ def test_an_iifl_capital_answer_without_its_state_never_completes(
     assert completed == []
 
 
-def test_an_rmoney_login_still_starts_at_the_callback(stores, environment, monkeypatch):
-    """RMoney's callback builds its sign-in address when opened with no answer,
-    which carries no state yet: the browser that pressed Connect gets in, with
-    its own state on the return address, and any other browser does not."""
-    from urllib.parse import parse_qs, unquote, urlparse
-
+def test_an_rmoney_login_starts_at_the_callback_with_saved_keys(
+    stores, environment, completed, monkeypatch
+):
+    """RMoney has no OAuth redirect: the callback signs in with the saved key and
+    secret, for the browser that pressed Connect and no other."""
     monkeypatch.setenv("VALID_BROKERS", "rmoney")
     keys_db.save_broker_keys("rmoney", {"api_key": "rm-app", "api_secret": "rm-sec"}, None)
     app = _app()
-    app.broker_auth_functions = {"rmoney_auth": lambda *args: (None, None)}
+    app.broker_auth_functions = {"rmoney_auth": lambda *args: ("tok", "feed", "AB1", None)}
     client = _signed_in(app)
     client.post("/auth/broker/login", json={"broker": "rmoney"})
 
     other = _signed_in(app).get("/rmoney/callback")
     start = client.get("/rmoney/callback")
 
-    return_url = unquote(parse_qs(urlparse(start.headers["Location"]).query)["returnURL"][0])
-    with client.session_transaction() as sess:
-        state = sess["broker_login"]["state"]
-    assert return_url.endswith(f"/rmoney/callback?state={state}")
+    assert start.get_data(as_text=True) == "logged in"
+    assert completed == [("tok", USER, "rmoney")]
     assert (
         other.headers["Location"].split("&broker=")[0].endswith("/broker?error=login_not_started")
     )
+
+
+def test_a_refused_rmoney_login_is_reported(stores, environment, completed, monkeypatch):
+    monkeypatch.setenv("VALID_BROKERS", "rmoney")
+    keys_db.save_broker_keys("rmoney", {"api_key": "rm-app", "api_secret": "rm-sec"}, None)
+    app = _app()
+    app.broker_auth_functions = {
+        "rmoney_auth": lambda *args: (None, None, None, "API error: Invalid appKey")
+    }
+    client = _signed_in(app)
+    client.post("/auth/broker/login", json={"broker": "rmoney"})
+
+    client.get("/rmoney/callback")
+
+    assert completed == []
 
 
 # --------------------------------------------------------------------------
@@ -3122,7 +3211,7 @@ def test_a_logged_in_browser_can_start_the_switch_it_confirmed(stores, environme
     assert completed == [("fy-token", USER, "fyers")]
 
 
-def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monkeypatch):
+def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monkeypatch, offline):
     """AUDIT R12. Shoonya and Zebu were described as a form in OpenAlgo while
     their login redirects to the broker's site. Every listed broker's login is
     started here and followed to where it goes."""
@@ -3131,13 +3220,7 @@ def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monk
     def no_network(*args, **kwargs):
         raise RuntimeError("no network in this test")
 
-    import utils.httpx_client as httpx_client
-
-    monkeypatch.setattr(
-        httpx_client,
-        "get_httpx_client",
-        lambda: SimpleNamespace(get=no_network, post=no_network, request=no_network),
-    )
+    monkeypatch.setattr(httpx.Client, "send", no_network)
     checked = {}
     for broker, guide in GUIDES.items():
         if guide["sign_in"] not in ("redirect", "form"):
@@ -3540,71 +3623,6 @@ def test_a_dhan_login_whose_account_dhan_did_not_confirm_is_refused(dhan, comple
         answer = dhan.client.post("/dhan/callback", data={"access_token": "x" * 200}, headers=JSON)
         assert answer.get_json()["code"] == "account_unverified"
     assert completed == []
-
-
-def _rmoney_login(monkeypatch, profile, feed_user, label):
-    import broker.rmoney.api.auth_api as rmoney
-
-    monkeypatch.setenv("VALID_BROKERS", "rmoney")
-    keys_db.save_broker_keys(
-        "rmoney",
-        {"api_key": "app", "api_secret": "s", "api_key_market": "m", "api_secret_market": "ms"},
-        None,
-    )
-    asked = []
-
-    def get(url, headers=None, **kwargs):
-        asked.append((url, headers.get("authorization")))
-        return SimpleNamespace(status_code=200, json=lambda: profile)
-
-    monkeypatch.setattr(rmoney, "get_httpx_client", lambda: SimpleNamespace(get=get))
-    monkeypatch.setattr(rmoney, "get_feed_token", lambda: ("feed-token", feed_user, None))
-    app = _app()
-    app.broker_auth_functions = {"rmoney_auth": rmoney.authenticate_broker}
-    client = _signed_in(app)
-    client.post("/auth/broker/login", json={"broker": "rmoney"})
-    answer = client.post(
-        f"/rmoney/callback?state={_state_of(client)}",
-        data="session=" + json.dumps({"token": "token-for-A", "userID": label}),
-        content_type="application/x-www-form-urlencoded",
-    )
-    return answer, asked
-
-
-def test_an_rmoney_token_is_held_to_the_account_rmoney_names_for_it(
-    stores, environment, completed, monkeypatch
-):
-    """AUDIT N05. The account compared with the market data keys was the label
-    posted beside the token: a token of account A labelled B passed."""
-    profile = {"type": "success", "result": {"ClientId": "A"}}
-
-    forged, asked = _rmoney_login(monkeypatch, profile, feed_user="B", label="B")
-
-    assert asked and asked[0][0].endswith("/user/profile") and asked[0][1] == "token-for-A"
-    assert forged.headers["Location"] == "/broker?error=account_mismatch&broker=rmoney"
-    assert completed == []
-
-
-def test_an_rmoney_token_whose_account_is_not_named_is_refused(
-    stores, environment, completed, monkeypatch
-):
-    answer, _ = _rmoney_login(
-        monkeypatch, {"type": "error", "description": "Invalid token"}, feed_user="A", label="A"
-    )
-
-    assert answer.headers["Location"] == "/broker?error=account_unverified&broker=rmoney"
-    assert completed == []
-
-
-def test_an_rmoney_login_for_the_market_data_account_completes(
-    stores, environment, completed, monkeypatch
-):
-    answer, _ = _rmoney_login(
-        monkeypatch, {"type": "success", "result": {"ClientId": "A"}}, feed_user="A", label=""
-    )
-
-    assert answer.get_data(as_text=True) == "logged in"
-    assert completed == [("token-for-A", USER, "rmoney")]
 
 
 def test_the_session_identity_comes_from_one_read_of_the_stored_row(stores, commit):

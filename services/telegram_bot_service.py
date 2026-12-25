@@ -304,6 +304,15 @@ class TelegramBotService:
         self._active_flag_lock = real_threading.Lock()
 
     @property
+    def stopping(self) -> bool:
+        """Whether Stop was asked of the bot in this process. Stop saves the
+        stopped state only once the bot thread has ended, up to
+        ``BOT_STOP_JOIN_SECONDS`` later, so a send that must end at the Stop
+        asks this too."""
+        with self._lifecycle_lock:
+            return self._gen_stop.is_set()
+
+    @property
     def _stop_event(self):
         """The current generation's stop signal, set to ask the bot to stop."""
         return self._gen_stop
@@ -1035,6 +1044,7 @@ class TelegramBotService:
             "new": self.cmd_new,
             "stop": self.cmd_stop,
             "bots": self.cmd_bots,
+            "usage": self.cmd_usage,
             "status": self.cmd_status,
             "orderbook": self.cmd_orderbook,
             "tradebook": self.cmd_tradebook,
@@ -1610,6 +1620,7 @@ class TelegramBotService:
 /bots - Choose which bot to talk to
 /new - Start a new chat with the bot
 /stop - Stop the bot's answer
+/usage - This week's tokens and spend, by source and by bot
 Once paired, any other message goes to your bot.
 
 *Trading Information:*
@@ -1846,6 +1857,12 @@ Once paired, any other message goes to your bot.
         from services.agent import telegram_chat
 
         await self._agent_reply(update, telegram_chat.stop_reply)
+
+    async def cmd_usage(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /usage: this week's agent usage report."""
+        from services.agent import telegram_chat
+
+        await self._agent_reply(update, telegram_chat.usage_reply)
 
     async def cmd_bots(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle /bots: one button per bot the trader can talk to."""

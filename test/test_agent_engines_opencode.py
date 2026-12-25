@@ -8,6 +8,7 @@ then its safety Test and a chat turn through the real routes, runner and bridge.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import logging
 import os
@@ -30,6 +31,7 @@ from agent_engines_harness import (
     calls,
     confine,
     engine_sign_in_script,
+    install_fakes,
     isolate,
     its_default_row,
     launcher,
@@ -38,6 +40,7 @@ from agent_engines_harness import (
     signed_in,
     wait_until,
 )
+from sqlalchemy.exc import SQLAlchemyError
 
 import blueprints.agent as agent_routes
 from database import agent_db, agent_engines_db
@@ -45,6 +48,7 @@ from limiter import limiter
 from services.agent import bot_history
 from services.agent.engines import (
     bridge_host,
+    catalogs,
     confinement,
     discovery,
     instance,
@@ -52,6 +56,7 @@ from services.agent.engines import (
     standalone,
 )
 from services.agent.engines import chat as engine_chat
+from services.agent.engines import keys as engine_keys
 from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
 from services.agent.engines.acp import opencode
@@ -1294,7 +1299,13 @@ class TestSpec:
 
     def test_opencode_2_names_the_sign_in_a_model_misses_on_the_traders_machine(self):
         assert SPEC.sign_in.missing is None
-        assert SPEC_2.sign_in.missing is signins.missing
+        assert SPEC_2.sign_in.missing is opencode.missing_sign_in
+        signins.remember_providers([])
+        try:
+            assert opencode.missing_sign_in(GO, [ZEN_FREE]) == signins.missing(GO, [ZEN_FREE])
+            assert opencode.missing_sign_in(GO, [ZEN_FREE]) == "OpenCode Go"
+        finally:
+            signins.forget()
         assert SPEC_2.sign_in.missing_sentence("OpenCode Go") == GO_SIGN_IN
 
 
@@ -3124,3 +3135,586 @@ def test_a_tool_of_its_own_on_a_turns_session_ends_the_turn_as_a_breach_and_drop
         message.get("method") == "session/fork" and message["params"]["sessionId"] == prompted
         for message in sent_to_opencode(engines.home)
     )
+
+
+OC_KEY = "oc-test-key-0123456789abcdef"
+KEYS_PATH = f"{ENGINES}/opencode/keys"
+OC_KEY_SENTENCE = (
+    "Paste the whole OpenCode Zen and Go key: one line of 8 to 1024 characters, with no spaces."
+)
+
+
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def key_state(body_or_row: dict[str, Any], env: str = "OPENCODE_API_KEY") -> dict[str, Any]:
+    keys = body_or_row["data"]["keys"] if "data" in body_or_row else body_or_row["keys"]
+    (state,) = [key for key in keys if key["env"] == env]
+    return state
+
+
+def files_holding(folder: Path, text: str) -> list[Path]:
+    return [
+        path for path in folder.rglob("*") if path.is_file() and text.encode() in path.read_bytes()
+    ]
+
+
+class TestSavedKeys:
+    def test_a_saved_key_reaches_every_child_but_the_version_probe_and_no_file(
+        self, client, engines, tmp_path, caplog
+    ):
+        caplog.set_level(logging.DEBUG)
+        second_release(engines.home)
+        before = len(calls(engines.home, "opencode"))
+
+        status, body = ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})
+        assert status == 200, body
+        assert body["message"] == (
+            "The OpenCode Zen and Go key is saved for OpenCode. OpenAlgo is checking OpenCode again."
+        )
+        assert discovery.wait_for_refresh(60)
+
+        state = key_state(body)
+        assert state["saved"] is True and state["readable"] is True
+        assert state["provider"] == "OpenCode Zen and Go" and "cdef" in state["fingerprint"]
+        later = calls(engines.home, "opencode")[before:]
+        versions = [call for call in later if call["argv"] == ["--version"]]
+        others = [call for call in later if call["argv"] != ["--version"]]
+        assert versions and all("OPENCODE_API_KEY" not in call["env_names"] for call in versions)
+        assert others and all(
+            call["key_digests"].get("OPENCODE_API_KEY") == digest(OC_KEY) for call in others
+        )
+        assert files_holding(tmp_path, OC_KEY) == []
+        assert OC_KEY not in caplog.text
+        row = opencode_row(client)
+        assert OC_KEY not in json.dumps(row) and OC_KEY not in (row["sign_in_command"] or "")
+
+    def test_a_removed_key_reaches_no_child(self, client, engines):
+        second_release(engines.home)
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+        before = len(calls(engines.home, "opencode"))
+
+        status, body = ask(client, "delete", f"{KEYS_PATH}/OPENCODE_API_KEY")
+        assert status == 200, body
+        assert body["message"] == "The OpenCode Zen and Go key is removed from OpenCode."
+        assert discovery.wait_for_refresh(60)
+
+        assert key_state(body) == {
+            "env": "OPENCODE_API_KEY",
+            "provider": "OpenCode Zen and Go",
+            "saved": False,
+            "readable": None,
+            "fingerprint": None,
+        }
+        later = calls(engines.home, "opencode")[before:]
+        assert later and all("OPENCODE_API_KEY" not in call["env_names"] for call in later)
+
+    def test_a_key_the_engine_does_not_take_is_refused(self, client):
+        status, body = ask(client, "put", f"{KEYS_PATH}/AWS_SECRET_ACCESS_KEY", {"key": OC_KEY})
+        assert status == 404
+        assert body["message"] == "OpenCode takes no key named AWS_SECRET_ACCESS_KEY in OpenAlgo."
+        codex = get_spec("codex").title
+        status, body = ask(client, "put", f"{ENGINES}/codex/keys/OPENAI_API_KEY", {"key": OC_KEY})
+        assert status == 404
+        assert body["message"] == f"{codex} takes no key named OPENAI_API_KEY in OpenAlgo."
+
+    @pytest.mark.parametrize(
+        "value", ["", "short", "two words-0123456789", "line\nbreak-0123456789", 42, None]
+    )
+    def test_a_value_that_is_not_one_key_is_refused_and_nothing_is_saved(self, client, value):
+        status, body = ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": value})
+
+        assert status == 400 and body["message"] == OC_KEY_SENTENCE
+        assert key_state(opencode_row(client))["saved"] is False
+
+    def test_a_vault_that_does_not_answer_saves_nothing(self, client, monkeypatch):
+        monkeypatch.setattr(
+            agent_db, "set_secret", lambda _name, _value: (False, agent_db.VAULT_DOWN)
+        )
+
+        status, body = ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})
+
+        assert status == 500 and body["message"] == agent_db.VAULT_DOWN
+
+    def test_a_saved_key_that_does_not_open_refuses_turns(self, client, engines, store):
+        ready_model(client)
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+        assert engine_chat.turn_refusal(SPEC) is None
+        name = agent_db.engine_secret_name("opencode", "OPENCODE_API_KEY")
+        store.query(agent_db.AgSecret).filter_by(name=name).update({"ciphertext": "not sealed"})
+        store.commit()
+        engine_keys.forget()
+
+        sentence = (
+            "The OpenCode Zen and Go key saved for OpenCode does not open on this install. "
+            "Save it again in Agent settings, or remove it."
+        )
+        assert engine_chat.turn_refusal(SPEC) == sentence
+        state = key_state(opencode_row(client))
+        assert state["saved"] is True and state["readable"] is False
+        assert state["fingerprint"] is None
+
+
+CACHE_ONLY = "OPENCODE_DISABLE_MODELS_FETCH"
+FETCHED = [ZEN_FREE, GO]
+
+
+def listed_ids(client) -> list[str]:
+    return [model["id"] for model in opencode_row(client)["models"]["options"]]
+
+
+def refetched() -> None:
+    discovery.request_refresh(rescan=False, refetch={"opencode"}, forced=False)
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+
+def runs_of(home: Path, argv: list[str]) -> list[dict[str, Any]]:
+    return [call for call in calls(home, "opencode") if call["argv"] == argv]
+
+
+@pytest.fixture
+def quick_settle(monkeypatch):
+    """OpenCode 2's refetch settles for 3 s: past the fake's start on a slow runner
+    plus the 0.3 s its fetch takes after its first session."""
+    refresh = dataclasses.replace(opencode.CATALOG_REFRESH_2, settle_s=3.0)
+    models = dataclasses.replace(opencode.SPEC_2.models, refresh=refresh)
+    monkeypatch.setattr(opencode, "SPEC_2", dataclasses.replace(opencode.SPEC_2, models=models))
+
+
+class TestModelCatalog:
+    def test_an_ordinary_listing_answers_from_opencodes_cache(self, client, engines):
+        second_release(engines.home, models=[ZEN_FREE], fetched_models=FETCHED)
+
+        assert listed_ids(client) == [ZEN_FREE]
+        listed = runs_of(engines.home, ["acp"])
+        assert listed and all(CACHE_ONLY in call["env_names"] for call in listed)
+
+    def test_a_refetch_lists_what_opencode_2_fetched_once_it_settled(
+        self, client, engines, quick_settle
+    ):
+        second_release(engines.home, models=[ZEN_FREE], fetched_models=FETCHED)
+        before = len(runs_of(engines.home, ["acp"]))
+        opened = len([m for m in sent_to_opencode(engines.home) if m["method"] == "session/new"])
+
+        refetched()
+
+        assert listed_ids(client) == FETCHED
+        (refetch,) = runs_of(engines.home, ["acp"])[before:]
+        assert CACHE_ONLY not in refetch["env_names"]
+        sent = sent_to_opencode(engines.home)
+        assert len([m for m in sent if m["method"] == "session/new"]) == opened + 2
+        assert len([m for m in sent if m["method"] == "session/delete"]) == opened + 2
+        assert acp_sessions.made(opencode.SPEC_2) == set()
+        assert runs_of(engines.home, ["models", "--refresh"]) == []
+
+    def test_a_refetch_that_fetched_nothing_keeps_the_first_sessions_models(
+        self, client, engines, quick_settle
+    ):
+        second_release(engines.home, models=[ZEN_FREE, GO], fetched_models=[], fetch_s=60)
+
+        refetched()
+
+        assert listed_ids(client) == [ZEN_FREE, GO]
+
+    def test_opencode_1_refetches_with_models_refresh_then_reads_its_cache(self, client, engines):
+        set_knobs(engines.home, "opencode", models=[ZEN_FREE], fetched_models=FETCHED)
+        discovery.request_refresh()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+        assert listed_ids(client) == [ZEN_FREE]
+        assert runs_of(engines.home, ["models", "--refresh"]) == []
+
+        refetched()
+
+        assert listed_ids(client) == FETCHED
+        (refresh,) = runs_of(engines.home, ["models", "--refresh"])
+        assert CACHE_ONLY not in refresh["env_names"]
+        printed = runs_of(engines.home, ["models"])
+        assert printed and all(CACHE_ONLY in call["env_names"] for call in printed)
+
+    def test_a_refetch_asks_no_other_engine_again(self, client, engines):
+        second_release(engines.home)
+        others = {kind: len(calls(engines.home, kind)) for kind in ("codex", "claude") if kind}
+
+        refetched()
+
+        assert {kind: len(calls(engines.home, kind)) for kind in others} == others
+
+    def test_a_changed_sign_in_lists_the_models_again_at_the_next_check(self, client, engines):
+        second_release(engines.home, status="free", models=[ZEN_FREE])
+        assert listed_ids(client) == [ZEN_FREE]
+        before = len(runs_of(engines.home, ["acp"]))
+        discovery.invalidate()
+        discovery.snapshot()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+        assert len(runs_of(engines.home, ["acp"])) == before
+
+        set_knobs(engines.home, "opencode", version=SECOND, status="oauth", models=FETCHED)
+        discovery.invalidate()
+        discovery.snapshot()
+        assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+        assert len(runs_of(engines.home, ["acp"])) == before + 1
+        assert listed_ids(client) == FETCHED
+
+    def test_a_saved_key_lists_the_models_again(self, client, engines):
+        second_release(engines.home, models=[ZEN_FREE])
+        before = len(runs_of(engines.home, ["acp"]))
+        set_knobs(engines.home, "opencode", version=SECOND, models=FETCHED)
+
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+
+        assert len(runs_of(engines.home, ["acp"])) > before
+        assert listed_ids(client) == FETCHED
+
+    def test_a_saved_or_removed_key_lists_no_other_engines_models_again(self, client, engines):
+        second_release(engines.home, models=[ZEN_FREE])
+        install_fakes(engines.bin, ("codex",))
+        discovery.request_refresh()
+        assert discovery.wait_for_refresh(60)
+        codex_listings = len(codex_app_servers(engines.home))
+        opencode_listings = len(runs_of(engines.home, ["acp"]))
+
+        assert ask(client, "put", f"{KEYS_PATH}/OPENCODE_API_KEY", {"key": OC_KEY})[0] == 200
+        assert discovery.wait_for_refresh(60)
+        assert ask(client, "delete", f"{KEYS_PATH}/OPENCODE_API_KEY")[0] == 200
+        assert discovery.wait_for_refresh(60)
+
+        assert codex_listings > 0
+        assert len(codex_app_servers(engines.home)) == codex_listings
+        assert len(runs_of(engines.home, ["acp"])) >= opencode_listings + 2
+
+
+def codex_app_servers(home: Path) -> list[dict[str, Any]]:
+    return [call for call in calls(home, "codex") if call["argv"][:1] == ["app-server"]]
+
+
+class TestCatalogSchedule:
+    HOURS_3 = 3 * 60 * 60.0
+
+    @pytest.fixture
+    def asked(self, client, engines, monkeypatch):
+        second_release(engines.home)
+        catalogs.forget()
+        asked: list[dict[str, Any]] = []
+        monkeypatch.setattr(
+            discovery, "request_refresh", lambda *args, **kwargs: asked.append(kwargs) or True
+        )
+        monkeypatch.setattr(agent_engines_db, "engine_switch", lambda _kind: self.switch(True))
+        yield asked
+        catalogs.forget()
+
+    @staticmethod
+    def switch(enabled: bool) -> agent_engines_db.EngineSwitch:
+        return agent_engines_db.EngineSwitch(
+            enabled=enabled, confinement="confined", confinement_reason=None
+        )
+
+    def test_an_engine_never_refetched_is_refetched_at_the_first_look(self, asked):
+        assert catalogs.check(now=1_000_000.0) == ["opencode"]
+        assert asked == [{"rescan": False, "refetch": ["opencode"], "forced": False}]
+        assert catalogs.read_at() == {"opencode": 1_000_000.0}
+
+    def test_it_looks_once_every_ten_minutes_and_refetches_every_three_hours(self, asked):
+        start = 1_000_000.0
+        assert catalogs.check(now=start) == ["opencode"]
+        assert catalogs.check(now=start + 9 * 60) == []
+        assert catalogs.check(now=start + 10 * 60) == []
+        assert catalogs.check(now=start + self.HOURS_3 - 1) == []
+        catalogs.forget()
+        assert catalogs.check(now=start + self.HOURS_3) == ["opencode"]
+        assert len(asked) == 2
+
+    def test_the_last_refetch_outlives_a_restart(self, asked):
+        agent_db.set_setting(agent_db.SETTING_ENGINE_CATALOGS_READ, json.dumps({"opencode": 5.0}))
+        catalogs.forget()
+
+        assert catalogs.check(now=5.0 + 60) == []
+        catalogs.forget()
+        assert catalogs.check(now=5.0 + self.HOURS_3) == ["opencode"]
+
+    @pytest.mark.parametrize("stored", ["not json", "[1, 2]", '{"opencode": "soon"}'])
+    def test_an_unreadable_record_refetches(self, asked, stored):
+        agent_db.set_setting(agent_db.SETTING_ENGINE_CATALOGS_READ, stored)
+
+        assert catalogs.check(now=1_000_000.0) == ["opencode"]
+
+    def test_a_record_from_the_future_counts_as_due(self, asked):
+        agent_db.set_setting(
+            agent_db.SETTING_ENGINE_CATALOGS_READ, json.dumps({"opencode": 1_000_000.0 + 60})
+        )
+
+        assert catalogs.check(now=1_000_000.0) == ["opencode"]
+        assert catalogs.read_at() == {"opencode": 1_000_000.0}
+
+    def test_an_engine_switched_off_is_not_refetched_until_it_is_on(self, asked, monkeypatch):
+        monkeypatch.setattr(agent_engines_db, "engine_switch", lambda _kind: self.switch(False))
+
+        assert catalogs.check(now=1_000_000.0) == []
+        assert catalogs.read_at() == {}
+        monkeypatch.setattr(agent_engines_db, "engine_switch", lambda _kind: self.switch(True))
+        catalogs.forget()
+        assert catalogs.check(now=1_000_000.0 + 60) == ["opencode"]
+
+    def test_a_switch_that_cannot_be_read_skips_the_engine(self, asked, monkeypatch):
+        def unreadable(_kind):
+            raise SQLAlchemyError("locked")
+
+        monkeypatch.setattr(agent_engines_db, "engine_switch", unreadable)
+
+        assert catalogs.check(now=1_000_000.0) == []
+        assert asked == []
+
+    def test_an_engine_not_installed_is_never_refetched(self, client, engines, monkeypatch):
+        set_knobs(engines.home, "opencode", missing=True)
+        monkeypatch.setattr(discovery, "current_state", lambda _kind: None)
+        catalogs.forget()
+
+        assert catalogs.check(now=1_000_000.0) == []
+        assert catalogs.read_at() == {}
+
+
+TYPED_GO = "opencode-go/brand-new-model-1"
+
+
+class TestTypedModelRules:
+    @pytest.mark.parametrize(
+        ("typed", "saved"),
+        [
+            ("opencode-go/brand-new-model-1", "typed::opencode-go/brand-new-model-1"),
+            ("  openrouter/vendor/model:free  ", "typed::openrouter/vendor/model:free"),
+            ("openai/gpt-7.1+fast", "typed::openai/gpt-7.1+fast"),
+        ],
+    )
+    def test_a_provider_and_model_id_is_kept_as_typed_by_hand(self, typed, saved):
+        assert opencode.typed_saved_id(typed) == saved
+        assert opencode.typed_model(saved) == typed.strip()
+        assert opencode.option_value(saved) == typed.strip()
+
+    @pytest.mark.parametrize(
+        "typed",
+        [
+            "",
+            "gpt-7",
+            "openai/",
+            "/gpt-7",
+            "-openai/gpt-7",
+            "open ai/gpt-7",
+            "openai/gpt 7",
+            "openai/gpt\n7",
+            "openai/--model",
+            "openai/gpt@7",
+            "openai/gpt-7é",
+            f"{'p' * 65}/gpt-7",
+            f"openai/{'m' * 130}",
+        ],
+    )
+    def test_anything_else_is_no_model_typed_by_hand(self, typed):
+        assert opencode.typed_saved_id(typed) is None
+        assert opencode.typed_model(f"typed::{typed}") is None
+
+    def test_a_listed_id_is_never_read_as_typed(self):
+        assert opencode.typed_model(GO) is None
+        assert opencode.option_value(GO) == GO
+
+    def test_it_runs_only_under_a_provider_opencode_lists_a_model_of(self):
+        saved = opencode.typed_saved_id(TYPED_GO)
+        assert saved is not None
+        assert opencode.runs_typed(saved, [ZEN_FREE, GO]) is True
+        assert opencode.runs_typed(saved, [ZEN_FREE]) is False
+        assert opencode.runs_typed(saved, ["opencode-gold/x"]) is False
+
+    def test_opencode_2_is_told_the_model_under_its_provider_and_nothing_else(self):
+        config = json.loads(
+            opencode.launch_config_2("oa_1", {"opencode-go": {"models": {"brand-new": {}}}})
+        )
+
+        assert config["provider"] == {"opencode-go": {"models": {"brand-new": {}}}}
+        assert config["policies"] == opencode.policies_2("oa_1")
+        assert "provider" not in json.loads(opencode.launch_config_2("oa_1"))
+
+    def test_opencode_1_runs_the_model_by_its_own_id(self):
+        config = json.loads(
+            opencode.launch_config("openai/gpt-7", None, {"openai": {"models": {"gpt-7": {}}}})
+        )
+
+        assert config["model"] == config["small_model"] == "openai/gpt-7"
+        assert config["provider"] == {"openai": {"models": {"gpt-7": {}}}}
+
+    def test_opencode_1_adds_the_model_to_the_traders_own_provider_settings(self):
+        carried = {
+            "provider": {
+                "openai": {
+                    "options": {"baseURL": "https://proxy.example/v1"},
+                    "models": {"gpt-6": {"name": "GPT 6"}, "gpt-7": {"name": "Mine"}},
+                },
+                "scripted": {"models": {"scripted": {}}},
+            }
+        }
+
+        typed = json.loads(
+            opencode.launch_config(
+                "openai/gpt-7", json.dumps(carried), {"openai": {"models": {"gpt-7": {}}}}
+            )
+        )
+        new_one = json.loads(
+            opencode.launch_config(
+                "openai/gpt-8", json.dumps(carried), {"openai": {"models": {"gpt-8": {}}}}
+            )
+        )
+        unread = json.loads(
+            opencode.launch_config(
+                "openai/gpt-8",
+                json.dumps({"provider": ["not", "a", "map"]}),
+                {"openai": {"models": {"gpt-8": {}}}},
+            )
+        )
+
+        assert typed["provider"] == carried["provider"]
+        assert new_one["provider"]["scripted"] == carried["provider"]["scripted"]
+        assert new_one["provider"]["openai"] == {
+            "options": {"baseURL": "https://proxy.example/v1"},
+            "models": {"gpt-6": {"name": "GPT 6"}, "gpt-7": {"name": "Mine"}, "gpt-8": {}},
+        }
+        assert unread["provider"] == {"openai": {"models": {"gpt-8": {}}}}
+
+    def test_its_row_says_it_was_typed_by_hand(self):
+        saved = opencode.typed_saved_id(TYPED_GO)
+
+        assert opencode.typed_row_name(saved).endswith("(typed by hand)")
+        assert opencode.typed_label(saved) == f"{TYPED_GO} (typed by hand)"
+        assert opencode.typed_row_name(GO) == signins.row_name(GO)
+
+
+def catalog_opencode(client) -> dict[str, Any]:
+    status, body = ask(client, "get", "/agent/api/model-catalog")
+    assert status == 200, body
+    (found,) = [ai for ai in body["data"] if ai["key"] == "engine:opencode"]
+    return found
+
+
+class TestTypedModels:
+    @pytest.fixture
+    def ready(self, client, engines):
+        second_release(engines.home, status="oauth", models=[ZEN_FREE, GO])
+        ready_model(client)
+        yield
+        signins.forget()
+
+    def test_the_catalog_says_how_to_name_one_and_under_which_providers(self, client, ready):
+        typed = catalog_opencode(client)["typed"]
+
+        assert typed == {
+            "name_prefix": "opencode/typed::",
+            "providers": ["opencode", "opencode-go"],
+        }
+
+    def test_no_other_engine_takes_one(self, client, ready):
+        status, body = ask(client, "get", "/agent/api/model-catalog")
+
+        assert status == 200
+        assert all(ai["typed"] is None for ai in body["data"] if ai["key"] != "engine:opencode")
+
+    @requires_agno
+    def test_one_under_a_listed_provider_is_added_and_its_turn_declares_it(
+        self, client, engines, ready
+    ):
+        name = f"opencode/typed::{TYPED_GO}"
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+        assert status == 200, body
+        row = agent_db.get_model(body["data"]["id"])
+        assert row.model_name == name and row.display_name.endswith("(typed by hand)")
+        set_knobs(engines.home, "opencode", version=SECOND, status="oauth", models=[ZEN_FREE, GO])
+
+        frames = turn_frames(client, row.id)
+
+        assert frames[-1] == {"type": "done", "reason": "stop"}, frames
+        assert models_asked(engines.home)[-1] == TYPED_GO
+        turns = [
+            json.loads(line)
+            for line in (engines.home / ".oa-fake" / "opencode-config-calls.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        config = json.loads(turns[-1]["switches"]["OPENCODE_CONFIG_CONTENT"])
+        assert config["provider"] == {"opencode-go": {"models": {"brand-new-model-1": {}}}}
+
+    def test_one_under_a_provider_opencode_does_not_list_is_refused(self, client, ready):
+        name = "opencode/typed::someone-else/model-2"
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+
+        assert status == 400
+        assert body["message"] == (
+            "OpenCode lists no model of someone-else on this machine, so it cannot run "
+            "someone-else/model-2. Type a model of a provider OpenCode lists, as provider/model."
+        )
+        assert agent_db.enabled_model_id(agent_db.ENGINE_PROVIDER_KIND, name, None) is None
+
+    @pytest.mark.parametrize("name", ["opencode/typed::not a model", "opencode/typed::gpt-7"])
+    def test_a_name_that_is_no_model_is_refused(self, client, ready, name):
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+
+        assert status == 400
+        assert body["message"] == "OpenCode does not list that model. Pick one from the menu."
+
+    @requires_agno
+    def test_a_turn_whose_provider_is_no_longer_listed_is_refused_and_declares_nothing(
+        self, client, engines, ready
+    ):
+        name = f"opencode/typed::{TYPED_GO}"
+        status, body = ask(
+            client,
+            "post",
+            "/agent/api/model-catalog/pick",
+            {"ai": "engine:opencode", "model": name},
+        )
+        assert status == 200, body
+        second_release(engines.home, status="oauth", models=[ZEN_FREE])
+
+        frames = turn_frames(client, body["data"]["id"])
+
+        assert any(
+            frame.get("message") == model_not_offered("OpenCode", TYPED_GO) for frame in frames
+        ), frames
+        assert "session/prompt" not in [m.get("method") for m in sent_to_opencode(engines.home)]
+
+
+def test_a_model_typed_by_hand_needs_the_sign_in_of_its_provider():
+    saved = opencode.typed_saved_id(TYPED_GO)
+    assert saved is not None
+    signins.remember_providers([("opencode-go", "OpenCode Go", "api")])
+    try:
+        assert opencode.missing_sign_in(saved, [ZEN_FREE]) is None
+        signins.remember_providers([])
+        assert opencode.missing_sign_in(saved, [ZEN_FREE]) == "OpenCode Go"
+    finally:
+        signins.forget()
+
+
+def test_a_typed_model_under_a_provider_listed_through_a_saved_key_needs_no_sign_in():
+    saved = opencode.typed_saved_id("opencode-go/new-model")
+    assert saved is not None
+    signins.remember_providers([])
+    try:
+        assert opencode.missing_sign_in(saved, ["opencode-go/old-model"]) is None
+        assert opencode.missing_sign_in(saved, [ZEN_FREE]) == "OpenCode Go"
+    finally:
+        signins.forget()

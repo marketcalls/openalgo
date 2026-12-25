@@ -32,6 +32,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     engine_sign_in_script,
+    finished_lines,
     isolate,
     scratch_agent_db,
     set_knobs,
@@ -192,11 +193,24 @@ def play(turn: TurnRequest, hooks: TurnHooks | None = None):
     return frames, run
 
 
+def play_telling(turn: TurnRequest, home: Path) -> list[dict]:
+    """``play``, telling a fake with the ``after_notice`` knob of each notice as
+    the stream sends it."""
+    run = engine_run.claim_turn(turn)
+    told = home / ".oa-fake" / f"{CLI}-told.jsonl"
+    frames: list[dict] = []
+    for chunk in agent_stream.stream_engine_turn(run):
+        for frame in parse([chunk]):
+            frames.append(frame)
+            if frame["type"] == "notice":
+                with told.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(frame["message"]) + "\n")
+    assert run.released.is_set(), "the stream ended before the claim was released"
+    return frames
+
+
 def rpc(home: Path) -> list[dict]:
-    path = home / ".oa-fake" / f"{CLI}-rpc.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-rpc.jsonl")
 
 
 def methods(home: Path) -> list[str]:
@@ -204,10 +218,7 @@ def methods(home: Path) -> list[str]:
 
 
 def answers(home: Path) -> list[dict]:
-    path = home / ".oa-fake" / f"{CLI}-answers.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-answers.jsonl")
 
 
 def sent(home: Path, method: str) -> list[dict]:
@@ -491,6 +502,25 @@ class TestTurns:
 
 
 GO = "opencode-go/deepseek-v4.1-flash"
+BUSY = (
+    b'timestamp=x level=ERROR message="stream error" providerID=opencode-go '
+    b"modelID=deepseek-v4.1-flash session.id=ses_1 small=false "
+    b'error.error="AI_APICallError: The inference service is overloaded"'
+)
+ANSWERED = json.dumps(
+    {
+        "jsonrpc": "2.0",
+        "method": "session/update",
+        "params": {
+            "sessionId": "ses_1",
+            "update": {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "Reading INFY"},
+            },
+        },
+    }
+).encode()
+BUSY_NOTICE = "OpenCode Go is busy, retrying (attempt 1)."
 ZEN_FREE = "opencode/muse-ember-1.1-free"
 
 
@@ -531,9 +561,11 @@ class TestQuietTurns:
         self, engines, monkeypatch
     ):
         monkeypatch.setattr(acp_core, "RETRY_LIMIT_S", 4.0)
-        set_knobs(engines.home, CLI, status="four", turn="retry-busy", models=[GO])
+        set_knobs(
+            engines.home, CLI, status="four", turn="retry-busy", models=[GO], after_notice=True
+        )
 
-        frames, _ = play(request(model=GO))
+        frames = play_telling(request(model=GO), engines.home)
 
         assert notices(frames) == [
             "OpenCode Go is busy, retrying (attempt 1).",
@@ -613,11 +645,13 @@ class TestQuietTurns:
             assert piece.encode() not in logged
 
     def test_a_try_that_works_answers_after_its_notice(self, engines):
-        set_knobs(engines.home, CLI, status="four", turn="retry-recovers", models=[GO])
+        set_knobs(
+            engines.home, CLI, status="four", turn="retry-recovers", models=[GO], after_notice=True
+        )
 
-        frames, _ = play(request(model=GO))
+        frames = play_telling(request(model=GO), engines.home)
 
-        assert notices(frames) == ["OpenCode Go is busy, retrying (attempt 1)."]
+        assert notices(frames) == [BUSY_NOTICE]
         assert frames[-1] == {"type": "done", "reason": "stop"}
         assert text(frames)
 
@@ -636,37 +670,57 @@ class TestQuietTurns:
         assert "session/cancel" in methods(engines.home)
 
     def test_a_model_that_answered_counts_its_next_failure_from_one(self):
-        busy = (
-            b'timestamp=x level=ERROR message="stream error" providerID=opencode-go '
-            b"modelID=deepseek-v4.1-flash session.id=ses_1 small=false "
-            b'error.error="AI_APICallError: The inference service is overloaded"'
-        )
-        answer = json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "method": "session/update",
-                "params": {
-                    "sessionId": "ses_1",
-                    "update": {
-                        "sessionUpdate": "agent_message_chunk",
-                        "content": {"type": "text", "text": "Reading INFY"},
-                    },
-                },
-            }
-        ).encode()
         stream = AcpStream(get_spec(CLI), request(model=GO))
         stream._session_id, stream._prompt_sent = "ses_1", True
 
         told = []
         for _ in range(2):
-            stream.on_stderr(busy)
+            stream.on_stderr(BUSY)
             told += stream.on_tick(time.monotonic() + 5).frames
-            stream.on_line(answer)
+            stream.on_line(ANSWERED)
 
-        assert [frame.message for frame in told] == [
-            "OpenCode Go is busy, retrying (attempt 1).",
-            "OpenCode Go is busy, retrying (attempt 1).",
+        assert [frame.message for frame in told] == [BUSY_NOTICE, BUSY_NOTICE]
+
+    def test_a_notice_that_fell_due_is_told_before_the_line_read_ahead_of_the_tick(self):
+        answered = AcpStream(get_spec(CLI), request(model=GO))
+        failed_again = AcpStream(get_spec(CLI), request(model=GO))
+        for stream in (answered, failed_again):
+            stream._session_id, stream._prompt_sent = "ses_1", True
+            stream.on_stderr(BUSY)
+            stream._failed_at -= acp_core.RETRY_NOTICE_WAIT_S
+
+        said = answered.on_line(ANSWERED).frames
+        again = failed_again.on_stderr(BUSY).frames
+
+        assert [type(frame).__name__ for frame in said] == ["Notice", "Token"]
+        assert said[0].message == BUSY_NOTICE
+        assert [frame.message for frame in again] == [BUSY_NOTICE]
+        assert [frame.message for frame in failed_again.on_tick(time.monotonic() + 5).frames] == [
+            "OpenCode Go is busy, retrying (attempt 2)."
         ]
+
+    def test_a_notice_that_fell_due_before_the_bound_is_told_ahead_of_the_end(self):
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent = "ses_1", True
+        stream.on_stderr(BUSY)
+        stream._failed_at -= acp_core.RETRY_LIMIT_S
+        stream._failing_since -= acp_core.RETRY_LIMIT_S
+
+        ended = stream.on_tick(time.monotonic() + 5)
+
+        assert ended.finished
+        assert [type(frame).__name__ for frame in ended.frames][:2] == ["Notice", "Error"]
+        assert ended.frames[0].message == BUSY_NOTICE
+
+    def test_an_answer_before_the_notice_falls_due_tells_none(self):
+        stream = AcpStream(get_spec(CLI), request(model=GO))
+        stream._session_id, stream._prompt_sent = "ses_1", True
+        stream.on_stderr(BUSY)
+
+        said = stream.on_line(ANSWERED).frames
+
+        assert [type(frame).__name__ for frame in said] == ["Token"]
+        assert stream.on_tick(time.monotonic() + 5).frames == []
 
     def test_a_model_thinking_for_minutes_without_a_word_is_not_stopped(self):
         stream = AcpStream(get_spec(CLI), request(model=GO))

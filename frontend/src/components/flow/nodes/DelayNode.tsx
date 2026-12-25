@@ -41,25 +41,22 @@ function formatDelay(data: DelayNodeData): string {
 
 export const DelayNode = memo(({ data, selected }: DelayNodeProps) => {
   return (
-    <div
-      className={cn(
-        'workflow-node min-w-[100px] border-l-muted-foreground',
-        selected && 'selected'
-      )}
-    >
+    <div className={cn('workflow-node', selected && 'selected')}>
       <Handle type="target" position={Position.Top} className="!top-0 !-translate-y-1/2" />
-      <div className="p-2">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className="flex h-5 w-5 items-center justify-center rounded bg-muted text-muted-foreground">
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
             <Timer className="h-3 w-3" />
           </div>
           <div>
-            <div className="text-xs font-medium leading-tight">Wait Duration</div>
-            <div className="text-[9px] text-muted-foreground">Delay</div>
+            <div className="text-sm leading-5 font-medium">Wait Duration</div>
+            <div className="text-xs text-text-2">Delay</div>
           </div>
         </div>
-        <div className="rounded bg-muted/50 px-1.5 py-1 text-center">
-          <span className="mono-data text-sm font-semibold text-primary">{formatDelay(data)}</span>
+        <div className="text-center">
+          <span className="mono-data text-sm font-semibold text-foreground">
+            {formatDelay(data)}
+          </span>
         </div>
       </div>
       <Handle type="source" position={Position.Bottom} className="!bottom-0 !translate-y-1/2" />

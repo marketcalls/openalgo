@@ -53,7 +53,7 @@ import re
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -474,6 +474,11 @@ class AcpStream:
         self._spec = spec
         self._launch: AcpLaunch = spec.launch
         self._request = request
+        self._wanted_model = (
+            self._launch.option_value(request.model)
+            if request.model and self._launch.option_value is not None
+            else request.model
+        )
         self._bridge = request.bridge
         self._prefix = tool_prefix_of(spec)
         self._instructions = hashlib.sha256(request.system_prompt.encode("utf-8")).hexdigest()
@@ -598,7 +603,7 @@ class AcpStream:
         if hook is None or not self._reading_failures():
             return Step()
         return self._model_failed(
-            hook(line.decode("utf-8", "replace"), self._model or self._request.model)
+            hook(line.decode("utf-8", "replace"), self._model or self._wanted_model)
         )
 
     def _reading_failures(self) -> bool:
@@ -619,12 +624,13 @@ class AcpStream:
             kind, sentence = failure.final
             return self._give_up(kind, sentence, words)
         now = time.monotonic()
+        told = self._due_notice(now)
         self._failure = failure
         self._failures += 1
         self._failed_at = now
         if self._failing_since is None:
             self._failing_since = now
-        return Step()
+        return Step(told)
 
     def on_tick(self, now: float) -> Step:
         return self._settled(self._on_tick(now))
@@ -676,22 +682,39 @@ class AcpStream:
         silent; tell the trader about each try. None while the turn is fine."""
         failure = self._failure
         if failure is not None and self._failing_since is not None:
-            if now - self._failing_since >= RETRY_LIMIT_S:
+            ends_at = self._failing_since + RETRY_LIMIT_S
+            if now >= ends_at:
+                told = self._due_notice(ends_at)
                 kind, sentence = failure.gave_up
-                return self._give_up(kind, sentence, masked(failure.words))
-            if self._told < self._failures and now - self._failed_at >= RETRY_NOTICE_WAIT_S:
-                self._told = self._failures
-                notice = f"{failure.retrying} (attempt {self._failures})."
-                return Step([Notice(level=NoticeLevel.WARNING, message=notice)])
+                ended = self._give_up(kind, sentence, masked(failure.words))
+                return replace(ended, frames=[*told, *ended.frames])
+            told = self._due_notice(now)
+            if told:
+                return Step(told)
         heard = self._heard_at
         if heard is not None and not self._calls and now - heard >= NO_PROGRESS_S:
             logger.warning(f"{self._spec.title} sent nothing for {NO_PROGRESS_S:.0f} s")
             return self._give_up(ErrorKind.PROVIDER, self._silent_sentence(), self._last_said)
         return None
 
-    def _model_answered(self) -> None:
+    def _due_notice(self, now: float) -> list[Frame]:
+        """The notice of the try under way once it has failed for
+        :data:`RETRY_NOTICE_WAIT_S`, told once."""
+        failure = self._failure
+        if failure is None or self._told >= self._failures:
+            return []
+        if now - self._failed_at < RETRY_NOTICE_WAIT_S:
+            return []
+        self._told = self._failures
+        notice = f"{failure.retrying} (attempt {self._failures})."
+        return [Notice(level=NoticeLevel.WARNING, message=notice)]
+
+    def _model_answered(self) -> list[Frame]:
+        """Clear the failure a working call ends; the notice that fell due before it."""
+        told = self._due_notice(time.monotonic())
         self._failure = self._failing_since = None
         self._failures = self._told = 0
+        return told
 
     def _silent_sentence(self) -> str:
         span = (
@@ -721,7 +744,7 @@ class AcpStream:
         if hook is None:
             return
         try:
-            hook(model or self._model or self._request.model, reason)
+            hook(model or self._model or self._wanted_model, reason)
         except Exception:
             logger.exception(f"{self._spec.title}: recording how the turn ended failed")
 
@@ -1022,7 +1045,7 @@ class AcpStream:
         found = _model_option(result.get("configOptions"), option) if option else None
         if found is not None and isinstance(found.get("currentValue"), str):
             self._model = bounded_text(found["currentValue"], MAX_MODEL_CHARS)
-        wanted = self._request.model
+        wanted = self._wanted_model
         if wanted and option:
             if found is None or wanted not in _offered(found):
                 return merge([step, self._refuse(model_not_offered(title, wanted))])
@@ -1070,9 +1093,9 @@ class AcpStream:
         to set when it is gone or no longer offers it; None when nothing did. The
         option the echo answers is checked by :meth:`_held_or_prompt`."""
         option_id = self._launch.model_option
-        if self._request.model and option_id:
+        if self._wanted_model and option_id:
             found = _model_option(options, option_id)
-            if found is None or found.get("currentValue") != self._request.model:
+            if found is None or found.get("currentValue") != self._wanted_model:
                 return "model"
         for option_id, wanted in (self._wanted or {}).items():
             if option_id == self._setting:
@@ -1121,10 +1144,10 @@ class AcpStream:
         option = self._launch.model_option or ""
         found = _model_option(result.get("configOptions"), option)
         current = found.get("currentValue") if found is not None else None
-        if current != self._request.model:
+        if current != self._wanted_model:
             logger.warning(f"{self._spec.title} did not switch to the chosen model")
-            return self._refuse(model_not_offered(self._spec.title, self._request.model or ""))
-        self._model = self._request.model
+            return self._refuse(model_not_offered(self._spec.title, self._wanted_model or ""))
+        self._model = self._wanted_model
         return self._held_or_prompt(result.get("configOptions"))
 
     def _prompt_text(self) -> str:
@@ -1179,7 +1202,7 @@ class AcpStream:
         if method == "session/set_config_option" and self._setting is not None:
             return self._refuse(options_not_held(title))
         if method == "session/set_config_option":
-            return self._refuse(model_not_offered(title, self._request.model or ""))
+            return self._refuse(model_not_offered(title, self._wanted_model or ""))
         if method == "session/prompt" and self._stopping:
             unfinished = self.unfinished()
             if unfinished is not None:
@@ -1189,7 +1212,7 @@ class AcpStream:
             return self._fork_failed(method, text)
         self._ended = self._explained = True
         if method == "session/prompt" and self._launch.failure_of is not None:
-            reason = self._launch.failure_of(error, self._model or self._request.model)
+            reason = self._launch.failure_of(error, self._model or self._wanted_model)
             if reason is not None:
                 self._tell_outcome(reason)
         return Step(
@@ -1222,7 +1245,7 @@ class AcpStream:
         return Error(message=sentence, kind=ErrorKind.PROVIDER)
 
     def _said(self, error: Mapping[str, Any]) -> tuple[str, str] | None:
-        model = self._model or self._request.model
+        model = self._model or self._wanted_model
         for hook in self._error_sentences():
             said = hook(error, model) if hook is not None else None
             if said is not None:
@@ -1248,18 +1271,19 @@ class AcpStream:
         if self._loading:
             return Step()
         if kind in ("tool_call", "tool_call_update"):
-            self._model_answered()
+            told = self._model_answered()
             title = update.get("title")
             if kind == "tool_call" and isinstance(title, str) and title:
                 self._last_said = f"The last thing it did was call {bounded_text(title, 64)}"
-            return self._tool(update) if self._agent_named() else self._call_before_commands(update)
+            step = self._tool(update) if self._agent_named() else self._call_before_commands(update)
+            return replace(step, frames=[*told, *step.frames])
         if kind in ("agent_message_chunk", "agent_thought_chunk"):
             return self._chunk(kind, update.get("content"))
         if kind == "session_info_update":
             hook = self._launch.info_failure
             if hook is None or not self._reading_failures():
                 return Step()
-            return self._model_failed(hook(update, self._model or self._request.model))
+            return self._model_failed(hook(update, self._model or self._wanted_model))
         if kind == "usage_update":
             used, size = _count(update.get("used")), _count(update.get("size"))
             if used or size:
@@ -1270,14 +1294,14 @@ class AcpStream:
         text = content.get("text") if isinstance(content, dict) else None
         if not isinstance(text, str) or not text:
             return Step()
-        self._model_answered()
+        told = self._model_answered()
         if kind == "agent_thought_chunk":
-            return Step([Reasoning(delta=text)])
+            return Step([*told, Reasoning(delta=text)])
         if self._first_token_at is None:
             self._first_token_at = time.monotonic()
         self._reply_tail = (self._reply_tail + text)[-LAST_WORDS_CHARS:]
         self._last_said = f'The last thing it said was "{masked(self._reply_tail.strip())}"'
-        return Step([Token(delta=text)])
+        return Step([*told, Token(delta=text)])
 
     def _agent_named(self) -> bool:
         return self._launch.agent_commands is None or self._commands is not None
@@ -1509,7 +1533,7 @@ class AcpStream:
             reasoning_tokens=_count(usage.get("thoughtTokens")),
             cost_usd=None,
             billing=BILLING_ENGINE,
-            model=self._model or self._request.model,
+            model=self._model or self._wanted_model,
             ttft_ms=ttft,
             context_tokens=context or None,
             context_window=window or None,

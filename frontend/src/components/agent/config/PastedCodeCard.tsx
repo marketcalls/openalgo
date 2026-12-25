@@ -89,7 +89,7 @@ export function PastedCodeCard({
   const expiry = expiryTime(flow.expires_at)
 
   return (
-    <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-4">
+    <div className="space-y-3 rounded-md border border-line bg-raised p-4">
       <p className="text-sm font-medium">
         Sign in to {title} with {account}
       </p>
@@ -102,7 +102,7 @@ export function PastedCodeCard({
       ) : null}
 
       {refused ? (
-        <p className="text-sm text-destructive">
+        <p className="text-sm text-loss">
           {title} printed a sign-in link that is not on {account}'s own site, so OpenAlgo is not
           showing it. Cancel this sign-in and try again.
         </p>
@@ -124,7 +124,7 @@ export function PastedCodeCard({
           </p>
           <CodeForm account={account} sending={sending} cancelling={cancelling} onSend={onSend} />
           {sendError ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-loss">
               {sendError}
             </p>
           ) : null}

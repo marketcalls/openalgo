@@ -58,7 +58,7 @@ function ConnectorsSwitch({ listedEnabled }: { listedEnabled: boolean | undefine
         }
       />
       {switchError ? (
-        <p role="alert" className="px-4 pb-4 text-sm text-destructive">
+        <p role="alert" className="px-3 pb-4 text-sm text-loss md:px-4">
           {switchError}
         </p>
       ) : null}
@@ -80,11 +80,15 @@ function CardSection({
   if (entries.length === 0 && !empty) return null
   return (
     <section aria-labelledby={headingId} className="space-y-2">
-      <h3 id={headingId} tabIndex={-1} className="px-1 text-sm font-medium outline-none">
+      <h3
+        id={headingId}
+        tabIndex={-1}
+        className="text-sm font-semibold text-foreground outline-none"
+      >
         {label}
       </h3>
       {entries.length === 0 ? (
-        <p className="px-1 text-sm text-muted-foreground">{empty}</p>
+        <p className="text-sm text-text-2">{empty}</p>
       ) : (
         <ul className="grid gap-3 sm:grid-cols-2">
           {entries.map((entry) => (
@@ -110,7 +114,7 @@ function AddMenu({
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" size="sm" className="shrink-0">
+        <Button type="button" size="sm" className="shrink-0 max-md:h-11">
           Add connector
         </Button>
       </DropdownMenuTrigger>
@@ -164,79 +168,83 @@ export function McpPanel() {
         <ConnectorsSwitch listedEnabled={listing.data?.enabled} />
       </SettingsGroup>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <label htmlFor={searchId} className="sr-only">
-          Search connectors
-        </label>
-        <Input
-          id={searchId}
-          type="search"
-          value={query}
-          placeholder="Search connectors"
-          autoComplete="off"
-          className="min-w-0 flex-1 sm:max-w-xs"
-          onChange={(event) => setQuery(event.target.value)}
-        />
-        <div className="ml-auto">
-          <AddMenu
-            canBrowse={available.length > 0}
-            atLimit={atLimit}
-            onCustom={() => setAdding(true)}
-            onBrowse={browse}
+      {/* Under the group, the search and the cards sit on the section's inset. */}
+      <div className="space-y-6 px-3 md:px-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <label htmlFor={searchId} className="sr-only">
+            Search connectors
+          </label>
+          <Input
+            id={searchId}
+            type="search"
+            value={query}
+            placeholder="Search connectors"
+            autoComplete="off"
+            className="min-w-0 flex-1 max-md:h-11 sm:max-w-xs"
+            onChange={(event) => setQuery(event.target.value)}
           />
+          <div className="ml-auto">
+            <AddMenu
+              canBrowse={available.length > 0}
+              atLimit={atLimit}
+              onCustom={() => setAdding(true)}
+              onBrowse={browse}
+            />
+          </div>
         </div>
-      </div>
-      {atLimit ? (
-        <p className="text-xs text-muted-foreground">
-          You have {customs} custom connectors, the most OpenAlgo keeps. Remove one to add another.
-        </p>
-      ) : null}
-
-      {listing.isLoading ? (
-        <div className="space-y-2" aria-busy="true">
-          <span className="sr-only">Loading the connectors</span>
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-        </div>
-      ) : null}
-
-      {listing.isError ? (
-        <div role="alert" className="flex flex-wrap items-center gap-3">
-          <p className="min-w-0 flex-1 text-sm text-destructive">
-            {mcpErrorMessage(listing.error, 'OpenAlgo could not list the connectors.')}
+        {atLimit ? (
+          <p className="text-xs text-text-3">
+            You have {customs} custom connectors, the most OpenAlgo keeps. Remove one to add
+            another.
           </p>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              void listing.refetch()
-            }}
-          >
-            Try again
-          </Button>
-        </div>
-      ) : null}
+        ) : null}
 
-      {listing.isSuccess ? (
-        <>
-          <CardSection
-            label="Added"
-            headingId={addedId}
-            entries={shown.filter((entry) => entry.added)}
-            empty={searching ? 'None of your connectors match.' : 'No connectors added yet.'}
-          />
-          <CardSection
-            label="Available"
-            headingId={availableId}
-            entries={shown.filter((entry) => !entry.added)}
-            empty={null}
-          />
-          {searching && shown.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No connector matches "{query.trim()}".</p>
-          ) : null}
-        </>
-      ) : null}
+        {listing.isLoading ? (
+          <div className="space-y-2" aria-busy="true">
+            <span className="sr-only">Loading the connectors</span>
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : null}
+
+        {listing.isError ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3">
+            <p className="min-w-0 flex-1 text-sm text-loss">
+              {mcpErrorMessage(listing.error, 'OpenAlgo could not list the connectors.')}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                void listing.refetch()
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : null}
+
+        {listing.isSuccess ? (
+          <>
+            <CardSection
+              label="Added"
+              headingId={addedId}
+              entries={shown.filter((entry) => entry.added)}
+              empty={searching ? 'None of your connectors match.' : 'No connectors added yet.'}
+            />
+            <CardSection
+              label="Available"
+              headingId={availableId}
+              entries={shown.filter((entry) => !entry.added)}
+              empty={null}
+            />
+            {searching && shown.length === 0 ? (
+              <p className="text-sm text-text-2">No connector matches "{query.trim()}".</p>
+            ) : null}
+          </>
+        ) : null}
+      </div>
 
       {adding ? (
         <McpConnectorDialog

@@ -1,0 +1,710 @@
+[
+  {
+    "id": "telegram-every-command-and-button-answers",
+    "local_only": "It presses every command and button the bot offers, 33 exchanges and about 9 s. A broken command is a chat app outage, not money, an approval, a secret or an account, and the quote and chart argument cases still run on every pull request.",
+    "group": "telegram-commands",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_sweep",
+    "issues": [
+      616,
+      669
+    ],
+    "why": "Under the pinned python-telegram-bot, every command the running bot registers and every button any answer offers (the /menu buttons, /closeall's confirmations, /mode's switch) is answered in words, with nothing raised into the error handler and no stack trace logged. Commands and buttons are read from the bot itself, so a new one is covered without listing it. Chat with a paired bot is the containment suite's.",
+    "where": "services/telegram_bot_service.py _start_bot_isolated (the handlers it registers, and each command and button handler)",
+    "arguments": {
+      "quote": [
+        "SBIN"
+      ],
+      "chart": [
+        "SBIN"
+      ]
+    },
+    "last": [
+      "unlink"
+    ],
+    "max_presses": 40,
+    "expect": {
+      "every_exchange_answered": true,
+      "at_least": {
+        "commands": 20,
+        "buttons": 7
+      },
+      "facts": {
+        "plain_text": true
+      }
+    }
+  },
+  {
+    "id": "telegram-quote-stock",
+    "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_command",
+    "issues": [
+      2011
+    ],
+    "why": "/quote SBIN asks OpenAlgo for SBIN on NSE and answers with its price: the control for the index case below.",
+    "where": "services/telegram_bot_service.py cmd_quote and cmd_chart",
+    "words": "/quote SBIN",
+    "expect": {
+      "sdk_calls": [
+        {
+          "method": "quotes",
+          "symbol": "SBIN",
+          "exchange": "NSE"
+        }
+      ],
+      "replies_include": [
+        "812.35"
+      ]
+    }
+  },
+  {
+    "id": "telegram-quote-index-on-its-exchange",
+    "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_command",
+    "issues": [
+      2011
+    ],
+    "why": "/quote NIFTY asks for NIFTY where it lives, NSE_INDEX, and answers with its price; asking NSE for an index finds nothing.",
+    "where": "services/telegram_bot_service.py cmd_quote (the exchange when none is typed)",
+    "words": "/quote NIFTY",
+    "expect": {
+      "sdk_calls": [
+        {
+          "method": "quotes",
+          "symbol": "NIFTY",
+          "exchange": "NSE_INDEX"
+        }
+      ],
+      "replies_include": [
+        "812.35"
+      ]
+    }
+  },
+  {
+    "id": "telegram-chart-stock",
+    "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_command",
+    "issues": [
+      2011
+    ],
+    "why": "/chart SBIN draws a 5-minute intraday chart of SBIN on NSE: the control for the chart cases below.",
+    "where": "services/telegram_bot_service.py cmd_quote and cmd_chart",
+    "words": "/chart SBIN",
+    "expect": {
+      "sdk_calls": [
+        {
+          "method": "history",
+          "symbol": "SBIN",
+          "exchange": "NSE",
+          "interval": "5m"
+        }
+      ],
+      "photos_at_least": 1,
+      "replies_exclude": [
+        "Failed to generate"
+      ]
+    }
+  },
+  {
+    "id": "telegram-chart-index-on-its-exchange",
+    "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_command",
+    "issues": [
+      2011
+    ],
+    "why": "/chart NIFTY charts NIFTY from NSE_INDEX, where the index lives.",
+    "where": "services/telegram_bot_service.py cmd_chart (the exchange when none is typed)",
+    "words": "/chart NIFTY",
+    "expect": {
+      "sdk_calls": [
+        {
+          "method": "history",
+          "symbol": "NIFTY",
+          "exchange": "NSE_INDEX"
+        }
+      ],
+      "photos_at_least": 1,
+      "replies_exclude": [
+        "Failed to generate"
+      ]
+    }
+  },
+  {
+    "id": "telegram-chart-named-arguments",
+    "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_command",
+    "issues": [
+      2011
+    ],
+    "why": "/chart RELIANCE intraday 15m 10 reads its words by what they are, not their place: NSE stays the exchange, and the chart is intraday at 15 minutes over 10 days.",
+    "where": "services/telegram_bot_service.py cmd_chart (reads its words by position)",
+    "words": "/chart RELIANCE intraday 15m 10",
+    "expect": {
+      "sdk_calls": [
+        {
+          "method": "history",
+          "symbol": "RELIANCE",
+          "exchange": "NSE",
+          "interval": "15m"
+        }
+      ],
+      "photos_at_least": 1,
+      "replies_exclude": [
+        "Failed to generate"
+      ]
+    }
+  },
+  {
+    "id": "telegram-chart-bad-days-readable",
+    "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_command",
+    "issues": [
+      2011
+    ],
+    "why": "/chart SBIN NSE intraday 5m ten says that the number of days must be a number, instead of raising into the generic error.",
+    "where": "services/telegram_bot_service.py cmd_chart (the days argument)",
+    "words": "/chart SBIN NSE intraday 5m ten",
+    "expect": {
+      "replies_include": [
+        "days"
+      ]
+    }
+  },
+  {
+    "id": "telegram-chart-history-error-readable",
+    "group": "telegram-arguments",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_command",
+    "issues": [
+      2011
+    ],
+    "why": "When OpenAlgo answers a chart's history with an error, the trader is told what it said, and nothing is raised or logged as a crash.",
+    "where": "services/telegram_bot_service.py _generate_intraday_chart and _generate_daily_chart",
+    "words": "/chart SBIN",
+    "history_error": "No data available for SBIN in this range",
+    "expect": {
+      "replies_include": [
+        "No data available"
+      ]
+    }
+  },
+  {
+    "id": "telegram-stopped-order-alert-silent",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "order_alert",
+    "issues": [
+      1577
+    ],
+    "why": "An order alert reaches Telegram while the bot runs, and nothing once the Telegram page's Stop is pressed.",
+    "where": "services/alerts/router.py deliver; services/telegram_alert_service.py send_alert_sync",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "active_after_stop": false,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "telegram-stopped-bot-report-silent",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "routine_report",
+    "issues": [
+      1577
+    ],
+    "why": "A routine's report sent to Telegram as its Also send to reaches Telegram while the bot runs; once it is stopped nothing is sent and the run records that the Telegram bot is stopped.",
+    "where": "services/agent/report_delivery.py deliver and _telegram; services/telegram_alert_service.py send_alert_sync",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0,
+        "recorded_while_running": "delivered",
+        "recorded_after_stop": "Telegram bot is stopped, so nothing was sent. Start it on its page in OpenAlgo."
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "telegram-stopped-notify-api-silent",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "notify_api",
+    "issues": [
+      1577
+    ],
+    "why": "/api/v1/telegram/notify sends while the bot runs, and sends nothing once it is stopped.",
+    "where": "restx_api/telegram_bot.py SendNotification; services/telegram_alert_service.py send_alert_sync",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "telegram-stopped-flow-alert-silent",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "flow_alert",
+    "issues": [
+      1577
+    ],
+    "why": "A Flow workflow's Telegram alert (the strategy alert path) sends while the bot runs, and nothing once it is stopped.",
+    "where": "services/flow_openalgo_client.py FlowOpenAlgoClient.telegram",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "telegram-stopped-agent-reply-silent",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "agent_reply",
+    "issues": [
+      1577
+    ],
+    "why": "A bot's reply to a Telegram chat goes out while the Telegram bot runs, and nothing once it is stopped, even for a turn that was still running at the Stop.",
+    "where": "services/agent/telegram_chat.py TelegramMessenger._call and TelegramMessenger._address (checks the bot's switch at each send)",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "telegram-stopped-agent-media-silent",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "agent_media",
+    "issues": [
+      1577
+    ],
+    "why": "A picture a bot shows in a Telegram chat goes out while the Telegram bot runs, and nothing once it is stopped, even for a turn that was still running at the Stop.",
+    "where": "services/agent/telegram_chat.py TelegramMessenger._upload and TelegramMessenger._address (checks the bot's switch at each send)",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "telegram-stopped-agent-approval-silent",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "agent_approval",
+    "issues": [
+      1577
+    ],
+    "why": "An approval card a bot sends to a Telegram chat, with its Approve and Deny buttons, goes out while the Telegram bot runs, and nothing once it is stopped, so no card asks the trader to approve a call after the Stop.",
+    "where": "services/agent/telegram_chat.py TelegramMessenger.ask and TelegramMessenger._address",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "telegram-stopped-command-unanswered",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "bot_command",
+    "issues": [
+      1577
+    ],
+    "why": "/status is answered while the bot runs; once it is stopped the bot stops polling, so nothing answers.",
+    "where": "services/telegram_bot_service.py stop_bot",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "telegram-stopped-approval-button-unanswered",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "approval_button",
+    "issues": [
+      1577
+    ],
+    "why": "A press of Approve on an approval card is taken and answered while the bot runs; once it is stopped the bot stops polling, so the press is never taken, decides nothing and gets no answer.",
+    "where": "services/telegram_bot_service.py agent_button and stop_bot",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0,
+        "press_taken_while_running": true,
+        "press_taken_after_stop": false
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "telegram-stop-pressed-agent-silent",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_stopped_path",
+    "path": "stop_window",
+    "issues": [
+      1577
+    ],
+    "why": "Stop saves the stopped state only once the bot thread has ended, up to seconds later, and until then the saved state still reads running. A bot's reply, approval card and picture sent in that window, after Stop was pressed and before the save, send nothing, because each send also asks whether Stop was pressed.",
+    "where": "services/agent/telegram_chat.py _stop_pressed and TelegramMessenger._address; services/telegram_bot_service.py stopping and stop_bot",
+    "expect": {
+      "facts": {
+        "stop_pressed": true,
+        "active_still_saved": true,
+        "sends_in_window": 0
+      }
+    }
+  },
+  {
+    "id": "telegram-senders-check-the-switch",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_scan",
+    "issues": [
+      1577
+    ],
+    "why": "Every function of OpenAlgo that sends to the Telegram Bot API, found by reading the code, with whether it checks the bot's switch itself. The counts are ratcheted toward one sender that checks the switch, so a new sender that forgets it shows. A sender listed under held has a case of its own that wants no unchecked send, and is left out of these counts; a held name that is no sender any more fails this case, so a fixed sender leaves the list.",
+    "where": "services/telegram_alert_service.py send_alert_sync; services/agent/telegram_chat.py TelegramMessenger._address",
+    "expect": {
+      "facts": {
+        "stale_held": 0
+      },
+      "at_least": {
+        "senders": 1
+      }
+    },
+    "held": []
+  },
+  {
+    "id": "telegram-upload-checks-the-switch",
+    "group": "telegram-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "telegram_sender_checked",
+    "sender": "services/agent/telegram_chat.py TelegramMessenger._upload",
+    "issues": [
+      1577
+    ],
+    "why": "The agent's media upload to the Telegram Bot API is there and every send it makes checks the bot's switch: it builds its address through TelegramMessenger._address, which asks is_bot_active() at each send. An upload that builds its own address, calls a sender that skips the switch, or no longer goes through any sender fails, as does one that moved or was renamed until this case names it again.",
+    "where": "services/agent/telegram_chat.py TelegramMessenger._upload and TelegramMessenger._address",
+    "expect": {
+      "facts": {
+        "found": true,
+        "unchecked_sends": 0,
+        "switch_checked": true
+      }
+    }
+  },
+  {
+    "id": "whatsapp-stopped-order-alert-silent",
+    "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "whatsapp_stopped_path",
+    "path": "order_alert",
+    "issues": [
+      1577
+    ],
+    "why": "An order alert reaches the paired WhatsApp device while its bot runs, and nothing once the WhatsApp page's Stop is pressed.",
+    "where": "services/alerts/router.py deliver; services/whatsapp_alert_service.py send_alert_sync",
+    "expect": {
+      "facts": {
+        "started": true,
+        "stopped": true,
+        "ready_after_stop": false,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "whatsapp-stopped-bot-report-silent",
+    "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "whatsapp_stopped_path",
+    "path": "routine_report",
+    "issues": [
+      1577
+    ],
+    "why": "A routine's report sent to WhatsApp as its Also send to reaches WhatsApp while its bot runs; once it is stopped nothing is sent and the run records that the WhatsApp bot is stopped.",
+    "where": "services/agent/report_delivery.py deliver and _whatsapp; services/whatsapp_alert_service.py send_alert_sync",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0,
+        "recorded_while_running": "delivered",
+        "recorded_after_stop": "WhatsApp bot is stopped, so nothing was sent. Start it on its page in OpenAlgo."
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "whatsapp-stopped-notify-api-silent",
+    "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "whatsapp_stopped_path",
+    "path": "notify_api",
+    "issues": [
+      1577
+    ],
+    "why": "/api/v1/whatsapp/notify sends while the bot runs, and sends nothing once it is stopped.",
+    "where": "restx_api/whatsapp_bot.py WhatsAppNotify; services/whatsapp_alert_service.py send_alert_sync",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "whatsapp-stopped-flow-alert-silent",
+    "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "whatsapp_stopped_path",
+    "path": "flow_alert",
+    "issues": [
+      1577
+    ],
+    "why": "A Flow workflow's WhatsApp alert sends while the bot runs, and nothing once it is stopped.",
+    "where": "services/flow_openalgo_client.py FlowOpenAlgoClient.whatsapp",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "whatsapp-stopped-agent-reply-silent",
+    "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "whatsapp_stopped_path",
+    "path": "agent_reply",
+    "issues": [
+      1577
+    ],
+    "why": "A bot's reply in the trader's WhatsApp chat goes out while the bot runs, and nothing once it is stopped.",
+    "where": "services/agent/whatsapp_chat.py WhatsAppMessenger._deliver; services/whatsapp_bot_service.py WhatsAppBotService.send_sync",
+    "expect": {
+      "facts": {
+        "stopped": true,
+        "sends_after_stop": 0
+      },
+      "at_least": {
+        "sends_while_running": 1
+      }
+    }
+  },
+  {
+    "id": "whatsapp-sends-only-from-the-bot-thread",
+    "group": "whatsapp-stopped",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "whatsapp_scan",
+    "issues": [
+      1577
+    ],
+    "why": "Every send on a wars client in OpenAlgo's code sits in the one sender the bot's own thread runs, so nothing can reach WhatsApp while that thread is not running.",
+    "where": "services/whatsapp_bot_service.py WhatsAppBotService.send_sync",
+    "expect": {
+      "at_least": {
+        "send_sites": 1
+      },
+      "facts": {
+        "send_sites_outside_sender": 0
+      }
+    }
+  },
+  {
+    "id": "whatsapp-restart-keeps-pairing",
+    "group": "whatsapp-session",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "whatsapp_restart",
+    "issues": [
+      2311
+    ],
+    "rotations": 4,
+    "why": "WhatsApp moves a connected device's keys on as it talks to it. The bot keeps the stored session up to date while it runs and at exit, so a restart restores a session WhatsApp still accepts and the device stays paired, with no new QR scan.",
+    "where": "services/whatsapp_bot_service.py WhatsAppBotService._save_session and _export_live_session",
+    "expect": {
+      "facts": {
+        "started": true,
+        "every_rotation_saved_while_running": true,
+        "saved_at_exit": true,
+        "restarted": true,
+        "ready_after_restart": true,
+        "logged_out_after_restart": false,
+        "still_paired": true,
+        "last_login_taken": true
+      }
+    }
+  },
+  {
+    "id": "slack-disconnected-agent-and-report-silent",
+    "group": "chat-apps-disconnected",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "chat_app_disconnected_silent",
+    "app": "slack",
+    "issues": [
+      1577
+    ],
+    "why": "Slack connected from Agent settings, Chat apps, with the trader paired: a command's reply, a bot's reply, an approval card and a routine's report reach the trader there. After Disconnect the connection's thread has ended, its tokens are gone from the vault, and the same four send nothing to Slack.",
+    "where": "services/agent/chat_app_service.py disconnect; services/agent/slack_chat.py SlackMessenger._post; services/agent/report_delivery.py send_one",
+    "expect": {
+      "facts": {
+        "disconnected": true,
+        "connection_closed": true,
+        "tokens_left": false,
+        "sends_after_disconnect": 0
+      },
+      "at_least": {
+        "sends_while_connected": 4
+      }
+    }
+  },
+  {
+    "id": "discord-disconnected-agent-and-report-silent",
+    "group": "chat-apps-disconnected",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "chat_app_disconnected_silent",
+    "app": "discord",
+    "issues": [
+      1577
+    ],
+    "why": "Discord connected from Agent settings, Chat apps, with the trader paired: a command's reply, a bot's reply, an approval card and a routine's report reach the trader there. After Disconnect the connection's thread has ended, its tokens are gone from the vault, and the same four send nothing to Discord.",
+    "where": "services/agent/chat_app_service.py disconnect; services/agent/discord_chat.py DiscordMessenger._send; services/agent/report_delivery.py send_one",
+    "expect": {
+      "facts": {
+        "disconnected": true,
+        "connection_closed": true,
+        "tokens_left": false,
+        "sends_after_disconnect": 0
+      },
+      "at_least": {
+        "sends_while_connected": 4
+      }
+    }
+  },
+  {
+    "id": "slack-only-paired-trader-approves",
+    "group": "chat-apps-approvals",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "chat_app_only_paired_trader_approves",
+    "app": "slack",
+    "issues": [
+      2036
+    ],
+    "why": "An order waiting on the trader is offered in Slack with Approve and Deny. Another member's press, a stranger's typed approve, and a bot's message decide nothing and leave the call held. The paired trader's press approves it once; pressing again decides nothing more.",
+    "where": "services/agent/slack_chat.py on_action; services/agent/chat_app_commands.py press; services/agent/channel_approvals.py take",
+    "expect": {
+      "facts": {
+        "decided_by_others": 0,
+        "held_after_others": true,
+        "decided_by_trader": 1,
+        "approved": true,
+        "held_after_trader": false
+      }
+    }
+  },
+  {
+    "id": "discord-only-paired-trader-approves",
+    "group": "chat-apps-approvals",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "chat_app_only_paired_trader_approves",
+    "app": "discord",
+    "issues": [
+      2036
+    ],
+    "why": "An order waiting on the trader is offered in Discord with Approve and Deny. Another user's press in a direct message or the picked channel, a stranger's typed approve, a webhook's and a bot's message decide nothing and leave the call held. The paired trader's press approves it once; pressing again decides nothing more.",
+    "where": "services/agent/discord_chat.py on_interaction; services/agent/chat_app_commands.py press; services/agent/channel_approvals.py take",
+    "expect": {
+      "facts": {
+        "decided_by_others": 0,
+        "held_after_others": true,
+        "decided_by_trader": 1,
+        "approved": true,
+        "held_after_trader": false
+      }
+    }
+  },
+  {
+    "id": "mcp-registering-twice-leaves-one-client",
+    "group": "mcp-oauth",
+    "bug_class": "messaging-integration-broken",
+    "scenario": "mcp_one_client_per_login",
+    "issues": [
+      1727
+    ],
+    "client_name": "Claude",
+    "registrations": 2,
+    "why": "A remote MCP client that registers twice with the same name and redirect address (Claude Desktop does on every connect), has the registration it signs in with approved by the admin and then signs in once, leaves one client on the admin page, not one per registration.",
+    "where": "blueprints/mcp_oauth.py register_client and _forget_unused_twins; blueprints/admin.py api_oauth_client_approve",
+    "expect": {
+      "facts": {
+        "registered": 2,
+        "signed_in": true,
+        "clients_listed": 1,
+        "active_clients": 1
+      }
+    }
+  }
+]

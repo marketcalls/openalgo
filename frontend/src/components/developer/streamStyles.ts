@@ -1,0 +1,36 @@
+/*
+ * Class strings and tone maps the developer pages share: the WebSocket
+ * console, the order stream and the chart test. They live apart from the
+ * components so those files export components only.
+ */
+import { MICRO, RULE } from '@/lib/classes'
+
+// Panel hairlines turn dashed in Analyzer; row lines inside a table stay solid.
+export { MICRO, RULE }
+
+/**
+ * A larger touch target for the shared 16 x 28 Switch below 768, drawn by an
+ * invisible ::after over the control itself (44 x 44).
+ */
+export const SWITCH_TOUCH =
+  'relative max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-3.5'
+
+/** A panel header: title at the left, actions at the right, on the panel's hairline. */
+export const PANEL_HEAD = `flex h-9 shrink-0 items-center gap-2 border-b border-line px-4 ${RULE} max-xl:px-3`
+
+/**
+ * A plate around a status pill. The dot carries the tone (Badge's status
+ * variants), so the word stays in text colour in every look.
+ */
+export const PILL_PLATE = 'rounded-full bg-raised px-2 py-0.5'
+
+export type ConsoleTone = 'info' | 'success' | 'error' | 'data' | 'warn'
+
+/** No green where nothing was made: a success line reads in text colour. */
+export const CONSOLE_TONE: Record<ConsoleTone, string> = {
+  success: 'text-foreground',
+  error: 'text-loss',
+  warn: 'text-warning',
+  data: 'text-info',
+  info: 'text-text-2',
+}

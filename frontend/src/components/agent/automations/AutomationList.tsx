@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Switch } from '@/components/ui/switch'
-import { problemOf, ruleLine, stateOf, statusLine } from '@/lib/agent/automations'
+import { problemOf, ruleLine, stateOf, statusLine, unplacedLine } from '@/lib/agent/automations'
 import { cn } from '@/lib/utils'
 import { DeleteAutomationDialog, QueuedLine, StatusMark } from './parts'
 
@@ -51,18 +51,26 @@ export function AutomationList({
   ...actions
 }: AutomationListProps) {
   return (
-    <ul aria-label={label} className="divide-y overflow-hidden rounded-xl border bg-card">
+    // Rows on hairlines, edge to edge in the list tile.
+    <ul
+      aria-label={label}
+      // The rule style is set on each row too: the dividers are the rows' own
+      // borders, and --tw-border-style does not inherit.
+      className="divide-y divide-line border-b border-line [--tw-border-style:var(--rule-style)] *:[--tw-border-style:var(--rule-style)]"
+    >
       {routines.map((routine) => {
         const state = stateOf(routine)
-        const problem = problemOf(routine)
+        const problems = [problemOf(routine), unplacedLine(routine)].filter((line) => line !== null)
         const refusal = refusals[routine.id]
         return (
           <li
             key={routine.id}
             data-automation-state={state}
             className={cn(
-              'relative flex items-start gap-3 px-4 py-3',
-              openId === routine.id && 'bg-muted'
+              'relative flex items-start gap-3 px-3 py-3 transition-colors duration-120 hover:bg-raised motion-reduce:transition-none xl:px-4',
+              // The open row reads as the rail's current item: pressed ground and an accent rule.
+              openId === routine.id &&
+                'bg-pressed before:absolute before:inset-y-0 before:left-0 before:w-0.5 before:bg-brand hover:bg-pressed'
             )}
           >
             <StatusMark state={state} className="mt-0.5 shrink-0" />
@@ -72,18 +80,23 @@ export function AutomationList({
                 variant="link"
                 aria-label={`Open ${routine.name}`}
                 onClick={() => onOpen(routine)}
-                className="h-auto max-w-full justify-start p-0 text-left text-sm font-medium text-foreground after:absolute after:inset-0"
+                className="h-auto max-w-full justify-start p-0 text-left text-sm font-semibold text-foreground no-underline after:absolute after:inset-0 hover:underline"
               >
                 <span className="truncate" title={routine.name}>
                   {routine.name}
                 </span>
               </Button>
               <p className="text-sm text-foreground">{ruleLine(routine)}</p>
-              <p className="text-xs text-muted-foreground">{statusLine(routine)}</p>
+              {/* text-2, not text-3: the next run is the line a trader comes for. */}
+              <p className="text-xs text-text-2">{statusLine(routine)}</p>
               <QueuedLine routine={routine} className="text-xs" />
-              {problem ? <p className="mt-1 text-xs text-destructive">{problem}</p> : null}
+              {problems.map((problem) => (
+                <p key={problem} className="mt-1 text-xs text-loss">
+                  {problem}
+                </p>
+              ))}
               {refusal ? (
-                <p role="alert" className="relative z-10 mt-1 text-xs text-destructive">
+                <p role="alert" className="relative z-10 mt-1 text-xs text-loss">
                   {refusal}
                 </p>
               ) : null}
@@ -128,7 +141,7 @@ function RowMenu({ routine, on, switching, onToggle, onRun, onEdit, onDelete }: 
         <DropdownMenuTrigger
           aria-label={label}
           title={label}
-          className="relative z-10 -my-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground"
+          className="relative z-10 -my-1 flex size-7 shrink-0 items-center justify-center rounded-md text-text-2 hover:bg-pressed hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-pressed data-[state=open]:text-foreground pointer-coarse:size-11 pointer-coarse:-my-2.5"
         >
           <MoreHorizontal className="size-4" aria-hidden />
         </DropdownMenuTrigger>

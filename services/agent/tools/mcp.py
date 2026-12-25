@@ -147,8 +147,13 @@ MAX_PAGES = 20
 RESULT_CACHE_TTL_S = 300
 RESULT_CACHE_CHARS = 1_000_000
 
-#: Ceiling on the serialised arguments the model may send.
-MAX_ARGUMENT_CHARS = 4000
+#: Ceiling on the serialised arguments the model may send. A diagram connector
+#: takes about 190 characters an element (Excalidraw's own examples, 2026-12),
+#: so this holds a thousand-element drawing in one call.
+MAX_ARGUMENT_CHARS = 200_000
+
+#: Most characters of arguments that cannot be sent an approval card shows.
+MAX_REFUSED_SHOWN_CHARS = 4000
 
 #: Longest tool name a call may carry.
 MAX_TOOL_NAME_CHARS = 128
@@ -245,8 +250,8 @@ def parse_arguments(arguments: Any) -> dict[str, Any]:
         ) from None
     if size > MAX_ARGUMENT_CHARS:
         raise ArgumentsRefused(
-            f"they exceed {MAX_ARGUMENT_CHARS} characters.",
-            "Pass only the arguments the tool lists.",
+            f"they are {size:,} characters, and one call may send at most {MAX_ARGUMENT_CHARS:,}.",
+            "Send the work in parts the tool can take one at a time, each under the limit.",
         )
     return args
 
@@ -289,7 +294,7 @@ def approval_arguments(tool_args: Any) -> tuple[dict[str, Any], list[str]]:
         arguments: Any = parse_arguments(raw.get("arguments"))
     except ArgumentsRefused:
         given = raw.get("arguments")
-        arguments = given[:MAX_ARGUMENT_CHARS] if isinstance(given, str) else {}
+        arguments = given[:MAX_REFUSED_SHOWN_CHARS] if isinstance(given, str) else {}
         missing.append("arguments")
     shown = {
         "server": server[:MAX_TOOL_NAME_CHARS],

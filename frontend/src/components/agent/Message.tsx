@@ -448,6 +448,11 @@ function PendingConfirm({
         ))}
       </ul>
       <MissingDetails missing={missing} />
+      {pending.level ? (
+        <p className="text-xs text-muted-foreground" data-approval-level>
+          Approval level: {pending.level}
+        </p>
+      ) : null}
       <div className="flex gap-2">
         <Button type="button" size="sm" onClick={() => decide(true)} disabled={incomplete}>
           Approve
@@ -690,9 +695,19 @@ export const Message = memo(function Message({
       {message.compaction?.by === 'engine' && <EngineCompactionNote />}
       {showToolCalls && message.reasoning && <Reasoning text={message.reasoning} />}
       {showToolCalls && message.tools.length > 0 && (
-        <ToolTimeline tools={message.tools} live={message.streaming} />
+        <ToolTimeline
+          tools={message.tools}
+          live={message.streaming}
+          textLength={message.content.length}
+        />
       )}
-      {!showToolCalls && <McpAppCards tools={message.tools} />}
+      {!showToolCalls && (
+        <McpAppCards
+          tools={message.tools}
+          live={message.streaming}
+          textLength={message.content.length}
+        />
+      )}
       {/* Fragments, not wrappers: the turn's `space-y-3` spaces DOM children,
           so a div per part would move every gap one level down. */}
       {parts.map((part) => (

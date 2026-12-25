@@ -34,6 +34,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     decline_when_asked,
+    finished_lines,
     isolate,
     refusing_toolkit,
     sample_env_names,
@@ -154,10 +155,7 @@ def play(turn: TurnRequest, hooks: TurnHooks | None = None):
 
 
 def turns(home: Path) -> list[dict]:
-    path = home / ".oa-fake" / "claude-turns.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / "claude-turns.jsonl")
 
 
 def process_gone(pid: int | None, timeout: float = 15, *, reaped_here: bool = True) -> bool:
@@ -1649,11 +1647,14 @@ class TestPrompt:
 
         assert text_.startswith(prompts.DATA_NOT_INSTRUCTIONS.title)
         assert "you have no tools at all" in text_
+        taught = (
+            *prompts.BASE_SECTIONS,
+            prompts.OPENUI_LANG_SECTION,
+            prompts.DRAW_DELIBERATELY_SECTION,
+        )
         for key in prompts.ENGINE_EXCLUDED_KEYS:
-            section = next(
-                s for s in (*prompts.BASE_SECTIONS, prompts.OPENUI_LANG_SECTION) if s.key == key
-            )
-            assert section.title not in text_, key
+            section = next(s for s in taught if s.key == key)
+            assert (section.title or section.body.strip()) not in text_, key
         assert prompts.CHAT_SURFACE_SECTION.body.strip() not in text_
         assert "RIGHT NOW" not in text_ and "Trading is" not in text_
         assert chr(0x2014) not in text_ and chr(0x2013) not in text_
@@ -1677,6 +1678,7 @@ class TestPrompt:
         pinned = (
             prompts.DATA_NOT_INSTRUCTIONS,
             prompts.engine_runtime_section(read_tools=read_tools),
+            *((prompts.ENGINE_OPENUI_SECTION,) if read_tools else ()),
         )
         room = budget - sum(len(section.render()) + len(separator) for section in pinned)
 

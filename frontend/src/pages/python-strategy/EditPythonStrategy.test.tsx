@@ -49,6 +49,17 @@ function renderEditor() {
 beforeEach(() => {
   // Reset, not clear: a queued mockResolvedValueOnce must not leak into the next test.
   vi.resetAllMocks()
+  // The reset also empties the matchMedia stub from test/setup.ts, which the page reads to
+  // place its actions for the screen width. Give it back: no query matches, so a phone.
+  vi.mocked(window.matchMedia).mockImplementation(
+    (query: string) =>
+      ({
+        matches: false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }) as unknown as MediaQueryList
+  )
   api.getStrategyContent.mockResolvedValue({
     content: 'print(1)',
     file_name: 'bot.py',

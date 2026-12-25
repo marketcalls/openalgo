@@ -70,8 +70,8 @@ export function KindChoice({
             <label
               key={kind}
               className={cn(
-                'flex cursor-pointer items-start gap-3 rounded-xl border px-3.5 py-3 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none',
-                chosen ? 'border-primary bg-primary/10' : 'hover:bg-accent'
+                'flex cursor-pointer items-start gap-3 rounded-md border border-line px-3.5 py-3 transition-colors has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none',
+                chosen ? 'border-brand bg-brand-soft' : 'hover:bg-raised'
               )}
             >
               <input

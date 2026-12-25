@@ -137,10 +137,18 @@ RUNS_BARE = {
     "get_positions": "reads every open position, with its card",
     "get_holdings": "reads every holding, with its card",
     "get_orderbook": "reads the day's order book, with its card",
+    "usage_report": "reads this week's agent usage, read-only",
 }
 #: Of those, the ones an engine is offered: the chart tools stay on the chart.
 RUNS_BARE_ON_ENGINES = frozenset(
-    {"list_indicators", "get_funds", "get_positions", "get_holdings", "get_orderbook"}
+    {
+        "list_indicators",
+        "get_funds",
+        "get_positions",
+        "get_holdings",
+        "get_orderbook",
+        "usage_report",
+    }
 )
 
 
@@ -713,6 +721,29 @@ class TestFirstCall:
         )
         assert bare == []
 
+    @pytest.mark.parametrize("surface", [SURFACE_CHAT, SURFACE_CHART])
+    def test_claude_code_is_told_to_draw_by_the_names_in_its_tool_list(
+        self, chat: int, surface: str
+    ) -> None:
+        """A bare render_ui in the prompt was called bare, refused, and the chart dropped."""
+        from services.agent.engines import chat as engine_chat
+
+        tools = engine_chat.open_tools(_context(chat, surface), CLAUDE_SPEC)
+        try:
+            prompt = engine_chat.system_prompt(tools=tools)
+            listed = set(tools.bridge.allowed_tools)
+        finally:
+            tools.bridge.close()
+
+        for tool in ("render_ui", "show_data"):
+            assert f"{tools.tool_prefix}{tool}" in listed
+            assert f"{tools.tool_prefix}{tool}" in prompt, tool
+            bare = [
+                prompt[max(0, at.start() - 60) : at.end()]
+                for at in re.finditer(rf"(?<!\w){tool}(?!\w)", prompt)
+            ]
+            assert bare == [], tool
+
     def test_a_skill_page_names_the_next_call_as_the_model_calls_it(
         self, chat: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1086,6 +1117,7 @@ class TestTheToolFactoryKeepsTheTurn:
             skill_toolkits=frozenset({"market"}),
             skills_off=(("flow-builder", "Flow"),),
             commands=CommandGrant(level="ask", folder="/work", bot_id=7, bot_name="Desk"),
+            approval_level="full",
         )
         carried = [field.name for field in fields(ToolContext) if field.name != "session_state"]
         unset = ToolContext(api_key="unset")

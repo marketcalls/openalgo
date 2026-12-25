@@ -1,4 +1,4 @@
-# Partly ported from OpenMausBot (server/drivers/acp/opencode-go.ts, server/drivers/acp/opencode-unreached.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (server/drivers/acp/opencode-go.ts, server/drivers/acp/opencode-unreached.ts, server/drivers/acp/opencode-typed-model.ts, server/drivers/acp/opencode-model-refresh.ts, shared/opencode-model-id.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """OpenCode: its spec. Its turn protocol is the ACP core (``acp/core.py``).
 
 OpenCode runs its free models with no sign-in, and the models of every
@@ -62,11 +62,14 @@ from pathlib import Path
 from typing import Any
 
 from services.agent.engines import discovery
+from services.agent.engines import models as engine_models
 from services.agent.engines.acp import opencode_signins as signins
 from services.agent.engines.acp.launch import AcpLaunch, ModelFailure
 from services.agent.engines.procs import ProbeOutput, user_home
 from services.agent.engines.spec import (
+    CatalogRefresh,
     Confinement,
+    EngineKey,
     EngineModel,
     EngineSpec,
     Install,
@@ -75,6 +78,7 @@ from services.agent.engines.spec import (
     ReleaseAsset,
     SignIn,
     StatusCheck,
+    TypedModels,
     npm,
     script,
     version_triple,
@@ -85,6 +89,31 @@ from services.agent.frames import ErrorKind
 
 TITLE = "OpenCode"
 MEMORY_CAP_MB = 4096
+#: The keys a trader may save for OpenCode, by the variable opencode reads each
+#: from: OpenCode Zen's and Go's (opencode 2.5.1 reads ``OPENCODE_API_KEY``
+#: for both), then each provider's, as models.dev names them.
+KEYS: tuple[EngineKey, ...] = (
+    EngineKey("OPENCODE_API_KEY", "OpenCode Zen and Go"),
+    EngineKey("ANTHROPIC_API_KEY", "Anthropic"),
+    EngineKey("OPENAI_API_KEY", "OpenAI"),
+    EngineKey("GEMINI_API_KEY", "Google Gemini"),
+    EngineKey("GOOGLE_API_KEY", "Google"),
+    EngineKey("DEEPSEEK_API_KEY", "DeepSeek"),
+    EngineKey("GROQ_API_KEY", "Groq"),
+    EngineKey("KIMI_API_KEY", "Kimi"),
+    EngineKey("MOONSHOT_API_KEY", "Moonshot AI"),
+    EngineKey("MINIMAX_API_KEY", "MiniMax"),
+    EngineKey("CLINE_API_KEY", "Cline"),
+)
+#: opencode 1.19.4 and 2.5.1 answer from their models.dev cache with
+#: OPENCODE_DISABLE_MODELS_FETCH=1; without it each starts a refetch in the
+#: background, which on 1.19.4 holds a lock across processes that one ended
+#: mid-fetch leaves held for a minute. opencode 1.19.4 refetches with ``models
+#: --refresh``; 2.5.1 refuses that flag and offers a refetched catalog to a
+#: session opened after its own refetch ends.
+_CACHE_ONLY = {"OPENCODE_DISABLE_MODELS_FETCH": "1"}
+CATALOG_REFRESH = CatalogRefresh(cache_only=_CACHE_ONLY, args=("models", "--refresh"))
+CATALOG_REFRESH_2 = CatalogRefresh(cache_only=_CACHE_ONLY, settle_s=10.0)
 _PROGRAM_DATA = "C:\\ProgramData"
 _MANAGED_PLIST = "ai.opencode.managed.plist"
 MAX_MODELS = 500
@@ -223,11 +252,82 @@ CARRIED_KEYS = frozenset(
 )
 
 
-def launch_config(model: str | None, carried: str | None = None) -> str:
+TYPED_PREFIX = "typed::"
+_TYPED_MODEL = re.compile(r"[A-Za-z0-9][\w.-]{0,63}/[A-Za-z0-9][\w.:@+/-]{0,199}", re.ASCII)
+
+
+def typed_saved_id(text: str) -> str | None:
+    """The id a row keeps for a ``provider/model`` id the trader typed by hand,
+    or None when ``text`` cannot be an OpenCode model a turn takes."""
+    model = text.strip()
+    if not _TYPED_MODEL.fullmatch(model) or model.endswith("/"):
+        return None
+    saved = f"{TYPED_PREFIX}{model}"
+    return saved if model_id_ok(saved) else None
+
+
+def typed_model(saved: str | None) -> str | None:
+    """The ``provider/model`` id inside a row's id typed by hand, or None."""
+    if not saved or not saved.startswith(TYPED_PREFIX):
+        return None
+    model = saved.removeprefix(TYPED_PREFIX)
+    return model if typed_saved_id(model) == saved else None
+
+
+def runs_typed(saved: str, listed: Collection[str]) -> bool:
+    """Whether OpenCode can run a model typed by hand: only under a provider it
+    lists a model of now. opencode 2.2.5 offers a model declared under a
+    provider it has no record of, then refuses every prompt to it
+    (``provider.no-route``)."""
+    model = typed_model(saved)
+    if model is None:
+        return False
+    provider = model[: model.index("/") + 1]
+    return any(listed_id.startswith(provider) for listed_id in listed)
+
+
+def typed_label(saved: str) -> str:
+    return f"{typed_model(saved) or saved} (typed by hand)"
+
+
+def option_value(model: str) -> str:
+    """The model option's value for a turn's model id."""
+    return typed_model(model) or model
+
+
+def _declared(model: str | None, spec: EngineSpec) -> dict[str, Any]:
+    """The provider section that declares a model typed by hand to OpenCode for
+    one child, when it can run it: opencode 1.19.4 and 2.5.1 add a model named
+    under a provider's ``models`` to that provider's catalog."""
+    typed = typed_model(model)
+    listed = [known.id for known in engine_models.known_models(spec)]
+    if typed is None or model is None or not runs_typed(model, listed):
+        return {}
+    provider, _, name = typed.partition("/")
+    return {provider: {"models": {name: {}}}}
+
+
+def missing_sign_in(model: str, listed: Collection[str]) -> str | None:
+    """The sign-in ``model`` lacks, as :func:`signins.missing` reads it; a model
+    typed by hand lacks none while ``listed`` offers its provider, which a
+    sign-in or a key saved on the OpenCode card can both bring."""
+    if runs_typed(model, listed):
+        return None
+    return signins.missing(option_value(model), listed)
+
+
+def typed_row_name(model: str | None) -> str:
+    typed = typed_model(model)
+    return f"{signins.row_name(typed)} (typed by hand)" if typed else signins.row_name(model)
+
+
+def launch_config(
+    model: str | None, carried: str | None = None, declared: Mapping[str, Any] | None = None
+) -> str:
     """``OPENCODE_CONFIG_CONTENT`` for a child: the :data:`CARRIED_KEYS` of
     ``carried``, the inline configuration its environment holds already, with
     the title agent off and, with ``model``, that model as both the session's
-    and the small one.
+    and the small one, and the ``declared`` providers' models.
 
     opencode 1.19.6 titles each new session with a model call of its own, the
     hidden ``title`` agent's, on a small model of the session's provider that
@@ -246,7 +346,25 @@ def launch_config(model: str | None, carried: str | None = None) -> str:
     config["agent"] = {"title": {"disable": True}}
     if model:
         config |= {"model": model, "small_model": model}
+    if declared:
+        config["provider"] = _with_declared(config.get("provider"), declared)
     return json.dumps(config)
+
+
+def _with_declared(carried: object, declared: Mapping[str, Any]) -> dict[str, Any]:
+    providers = dict(carried) if isinstance(carried, dict) else {}
+    for name, section in declared.items():
+        own = providers.get(name)
+        if not isinstance(own, dict):
+            providers[name] = section
+            continue
+        own_models = own.get("models")
+        models = {
+            **section.get("models", {}),
+            **(own_models if isinstance(own_models, dict) else {}),
+        }
+        providers[name] = {**own, "models": models}
+    return providers
 
 
 CONFIG_CONTENT = launch_config(None)
@@ -257,7 +375,11 @@ def turn_env(
 ) -> dict[str, str]:
     return {
         "OPENCODE_PERMISSION": json.dumps(permission_policy(bridge_name)),
-        "OPENCODE_CONFIG_CONTENT": launch_config(model, env.get("OPENCODE_CONFIG_CONTENT")),
+        "OPENCODE_CONFIG_CONTENT": launch_config(
+            option_value(model) if model else None,
+            env.get("OPENCODE_CONFIG_CONTENT"),
+            _declared(model, SPEC),
+        ),
     }
 
 
@@ -896,7 +1018,7 @@ def policies_2(bridge_name: str | None) -> list[dict[str, str]]:
     return rules
 
 
-def launch_config_2(bridge_name: str | None) -> str:
+def launch_config_2(bridge_name: str | None, declared: Mapping[str, Any] | None = None) -> str:
     """``OPENCODE_CONFIG_CONTENT`` for an opencode 2.5.1 child.
 
     Security invariant: opencode 2.5.1 reads this document after the global,
@@ -906,24 +1028,26 @@ def launch_config_2(bridge_name: str | None) -> str:
     ``title`` agent's model call are off. Its policies keep every MCP server
     but the bridge from starting, a Console workspace's remote ones included,
     unless an earlier document's policy allows one by name (opencode 2.5.1
-    takes the earliest document's matching policy).
+    takes the earliest document's matching policy). ``declared``: the
+    providers' models typed by hand that this child may run.
     """
     rules = permissions_2(bridge_name)
-    return json.dumps(
-        {
-            "automations": False,
-            "default_agent": "build",
-            "permissions": rules,
-            "agents": {"build": {"permissions": rules}, "title": {"disabled": True}},
-            "policies": policies_2(bridge_name),
-        }
-    )
+    config: dict[str, Any] = {
+        "automations": False,
+        "default_agent": "build",
+        "permissions": rules,
+        "agents": {"build": {"permissions": rules}, "title": {"disabled": True}},
+        "policies": policies_2(bridge_name),
+    }
+    if declared:
+        config["provider"] = dict(declared)
+    return json.dumps(config)
 
 
 def turn_env_2(
-    _env: Mapping[str, str], bridge_name: str | None, _web: bool, _model: str | None
+    _env: Mapping[str, str], bridge_name: str | None, _web: bool, model: str | None
 ) -> dict[str, str]:
-    return {"OPENCODE_CONFIG_CONTENT": launch_config_2(bridge_name)}
+    return {"OPENCODE_CONFIG_CONTENT": launch_config_2(bridge_name, _declared(model, SPEC_2))}
 
 
 def system_folder() -> Path:
@@ -1048,6 +1172,10 @@ _RELEASE_URL = "https://github.com/anomalyco/opencode/releases/download/v2.5.1/"
 #: as GitHub's release lists it and its program's as read from that archive.
 RELEASE = Release(
     version="2.5.1",
+    # Anomaly Innovations signs opencode's macOS programs with its Developer ID,
+    # team 5NZ4Q7NXJ4 (opencode 2.3.2 checked with codesign; 2.5.1 checked by
+    # CI's macOS install of this release).
+    mac_team_id="5NZ4Q7NXJ4",
     hosts=("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"),
     assets={
         "win32-x64": ReleaseAsset(
@@ -1115,6 +1243,10 @@ def _for_version(version: str | None) -> EngineSpec:
     return SPEC_2 if triple is not None and triple[0] >= 2 else SPEC
 
 
+TYPED = TypedModels(
+    saved_id=typed_saved_id, model_of=typed_model, runs=runs_typed, label=typed_label
+)
+
 SPEC = EngineSpec(
     kind="opencode",
     title=TITLE,
@@ -1167,6 +1299,7 @@ SPEC = EngineSpec(
         args=("acp", "--print-logs", "--log-level", "ERROR"),
         turn_env=turn_env,
         model_option="model",
+        option_value=option_value,
         own_calls_end_first=True,
         refusal=refusal_tools,
         error_sentence=error_sentence,
@@ -1175,10 +1308,11 @@ SPEC = EngineSpec(
         failure_of=failure_of,
         outcome=signins.record,
     ),
-    row_name=signins.row_name,
+    row_name=typed_row_name,
     hooks={"stderr_logged": logged_stderr},
     sign_ins=signins.snapshot,
     bridge_mount="acp_stdio",
+    keys=KEYS,
     confinement=Confinement(
         lever=(
             "OPENCODE_PERMISSION denies every permission by name and by *, and allows only "
@@ -1192,6 +1326,8 @@ SPEC = EngineSpec(
         parse=parse_models,
         default_named=True,
         default_unlisted=recent_model,
+        refresh=CATALOG_REFRESH,
+        typed=TYPED,
     ),
     # opencode 1.19.0 calls an MCP tool with resetTimeoutOnProgress and no total
     # limit, and the bridge reports progress while a call waits for the trader.
@@ -1240,7 +1376,7 @@ SPEC = EngineSpec(
 SPEC_2 = replace(
     SPEC,
     min_version=MIN_VERSION_2,
-    sign_in=replace(SPEC.sign_in, missing=signins.missing),
+    sign_in=replace(SPEC.sign_in, missing=missing_sign_in),
     status=StatusCheck(
         args=("auth", "list", "--standalone", "--format", "json"),
         parse=parse_integrations,
@@ -1289,6 +1425,8 @@ SPEC_2 = replace(
         signs_in=True,
         default_named=True,
         default_unlisted=recent_model,
+        refresh=CATALOG_REFRESH_2,
+        typed=TYPED,
     ),
     private_paths={
         "OPENCODE_CONFIG_DIR": "config",

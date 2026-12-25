@@ -1,4 +1,4 @@
-# Partly ported from OpenMausBot (server/drivers/codex-catalog.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
+# Partly ported from OpenMausBot (server/drivers/codex-catalog.ts, server/drivers/acp/opencode-probe.ts), Copyright 2026 Milind Soni and OpenMausBot contributors, Apache License 2.0; changed: ported to Python and adapted.
 """The models each engine can run, as Agent settings shows them.
 
 A CLI that can list its models is asked: Codex's app-server answers
@@ -8,8 +8,10 @@ its own whose ``configOptions`` offer them, read by the spec's
 or, held and prepared as a turn's, by :func:`parse_session_models`. For
 the others OpenAlgo shows the list in the engine's spec. Asking starts the CLI
 and takes a second or two, so an answer is kept for :data:`MODELS_TTL_S` per
-program, and a forced refresh ("Check again", a sign-in, a sign-out) asks
-afresh. Nothing is read from a CLI's own files.
+program and for the sign-ins and saved keys it was listed under, and a forced
+refresh ("Check again", a sign-in, a sign-out) asks afresh. A program with a
+catalog of its own (``ModelList.refresh``) answers from it, except when a
+refetch reads it again. Nothing is read from a CLI's own files.
 
 An ACP engine without ``acp_models`` starts as a turn starts it: the same
 program, arguments and environment, in a working folder checked for project
@@ -38,6 +40,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
+from services.agent.engines import keys as engine_keys
 from services.agent.engines import procs
 from services.agent.engines.acp import sessions as acp_sessions
 from services.agent.engines.acp.launch import AcpLaunch
@@ -53,7 +56,7 @@ from services.agent.engines.procs import (
     kill_tree,
     run_probe,
 )
-from services.agent.engines.spec import EngineModel, EngineSpec, ModelParser
+from services.agent.engines.spec import CatalogRefresh, EngineModel, EngineSpec, ModelParser
 from services.agent.engines.status import bounded_text
 from utils import real_threading
 from utils.logging import get_logger
@@ -180,10 +183,12 @@ def acp_model_pairs(option: Mapping[str, Any]) -> list[tuple[str, str]]:
 
 
 def _acp_models(
-    spec: EngineSpec, channel: Channel, deadline: float, cwd: Path
+    spec: EngineSpec, channel: Channel, deadline: float, cwd: Path, settle_until: float | None
 ) -> tuple[tuple[EngineModel, ...], str | None]:
     """An ACP agent's models: the model option of a session it opens in ``cwd``
-    with no MCP server, which is deleted again when the agent offers that."""
+    with no MCP server, which is deleted again when the agent offers that. With
+    ``settle_until``, the option of a second session opened then, when it
+    offers any."""
     reader = spec.models.acp_models
     if reader is None:
         raise ValueError(f"{spec.kind} has no ACP model reader")
@@ -202,6 +207,19 @@ def _acp_models(
     capabilities = started.get("agentCapabilities") if isinstance(started, dict) else None
     sessions = capabilities.get("sessionCapabilities") if isinstance(capabilities, dict) else None
     deletes = isinstance(sessions, dict) and isinstance(sessions.get("delete"), dict)
+    listed = _models_in_new_session(spec, channel, deadline, cwd, deletes=deletes)
+    if settle_until is None:
+        return listed
+    procs.probe_worker.wait_serving_urgent(max(0.0, settle_until - time.monotonic()))
+    later = _models_in_new_session(spec, channel, deadline, cwd, deletes=deletes)
+    return later if later[0] else listed
+
+
+def _models_in_new_session(
+    spec: EngineSpec, channel: Channel, deadline: float, cwd: Path, *, deletes: bool
+) -> tuple[tuple[EngineModel, ...], str | None]:
+    reader = spec.models.acp_models
+    assert reader is not None
     opened = channel.request("session/new", {"cwd": str(cwd), "mcpServers": []}, deadline=deadline)
     opened = opened if isinstance(opened, dict) else {}
     session_id = opened.get("sessionId")
@@ -231,7 +249,7 @@ def _delete_session(spec: EngineSpec, channel: Channel, session_id: str) -> None
 
 
 def _codex_reader(
-    _spec: EngineSpec, channel: Channel, deadline: float, _cwd: Path
+    _spec: EngineSpec, channel: Channel, deadline: float, _cwd: Path, _settle_until: float | None
 ) -> tuple[tuple[EngineModel, ...], str | None]:
     return _codex_models(channel, deadline)
 
@@ -400,7 +418,8 @@ def _session_models(
 #: Reads the models of a program started for the listing, over its channel, by a deadline.
 ChannelReader = Callable[[Channel, float], tuple[tuple[EngineModel, ...], str | None]]
 LiveReader = Callable[
-    [EngineSpec, Channel, float, Path], tuple[tuple[EngineModel, ...], str | None]
+    [EngineSpec, Channel, float, Path, float | None],
+    tuple[tuple[EngineModel, ...], str | None],
 ]
 
 #: How each protocol lists models, for a spec whose ``ModelList`` has ``live_args``.
@@ -461,18 +480,26 @@ def _read_printed(
 
 
 def _read_live(
-    spec: EngineSpec, argv: Sequence[str], *, env: Mapping[str, str], cwd: Path
+    spec: EngineSpec,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
+    settle_s: float = 0.0,
 ) -> EngineModels:
-    """Start the CLI with the spec's ``live_args`` and ask it. Call from a real thread."""
+    """Start the CLI with the spec's ``live_args`` and ask it, after ``settle_s``
+    again in a second session. Call from a real thread."""
     if spec.models.parse is not None:
         return _read_printed(spec, spec.models.parse, argv, env=env, cwd=cwd)
-    deadline = time.monotonic() + MODELS_TIMEOUT_S
+    started_at = time.monotonic()
+    deadline = started_at + MODELS_TIMEOUT_S + settle_s
+    settle_until = started_at + settle_s if settle_s else None
     if lists_from_session(spec) and isinstance(spec.launch, AcpLaunch):
         return _read_session(spec, spec.launch, argv, env=env, deadline=deadline)
     live = LIVE_READERS[spec.protocol]
 
     def reader(channel: Channel, until: float) -> tuple[tuple[EngineModel, ...], str | None]:
-        return live(spec, channel, until, cwd)
+        return live(spec, channel, until, cwd, settle_until)
 
     return _ask(spec, reader, argv, env=env, cwd=cwd, deadline=deadline)
 
@@ -627,6 +654,7 @@ class _Kept:
     argv: tuple[str, ...]
     version: str | None
     sign_in: object
+    listed_under: str
     models: EngineModels
     kept_at: float
     lasting: bool
@@ -640,20 +668,32 @@ _kept: dict[str, _Kept] = {}
 _listed_last: dict[str, tuple[EngineSpec, tuple[EngineModel, ...]]] = {}
 
 
+def _listed_under(spec: EngineSpec) -> str:
+    """The sign-ins and saved keys a listing of ``spec`` answers for, by
+    provider, type and digest only."""
+    signed = sorted(
+        (str(row.get("provider")), str(row.get("type")))
+        for row in (spec.sign_ins() if spec.sign_ins is not None else [])
+        if row.get("type") is not None
+    )
+    return f"{signed}#{engine_keys.signature(spec)}"
+
+
 def _kept_answer(
     spec: EngineSpec,
     argv: tuple[str, ...],
     version: str | None,
     sign_in: object,
+    listed_under: str,
     *,
     any_age: bool = False,
 ) -> EngineModels | None:
-    """The answer kept for this program at this version and sign-in; one older than
-    :data:`MODELS_TTL_S` only when it lasts (a session listing's list) or for
-    ``any_age``."""
+    """The answer kept for this program at this version, sign-in and these saved
+    keys; one older than :data:`MODELS_TTL_S` only when it lasts (a session
+    listing's list) or for ``any_age``."""
     with _kept_lock:
         kept = _kept.get(spec.kind)
-    if kept is None or kept.spec != spec:
+    if kept is None or kept.spec != spec or kept.listed_under != listed_under:
         return None
     if (kept.argv, kept.version, kept.sign_in) != (argv, version, sign_in):
         return None
@@ -666,11 +706,14 @@ def _keep(
     argv: tuple[str, ...],
     version: str | None,
     sign_in: object,
+    listed_under: str,
     models: EngineModels,
     lasting: bool,
 ) -> None:
     with _kept_lock:
-        _kept[spec.kind] = _Kept(spec, argv, version, sign_in, models, time.monotonic(), lasting)
+        _kept[spec.kind] = _Kept(
+            spec, argv, version, sign_in, listed_under, models, time.monotonic(), lasting
+        )
         if models.source == "cli":
             _listed_last[spec.kind] = (spec, models.options)
 
@@ -733,6 +776,7 @@ def engine_models(
     cwd: Path,
     fresh: bool = False,
     version: str | None = None,
+    refetch: bool = False,
 ) -> EngineModels:
     """The models ``spec`` can run, for an installed program. Call from a real thread.
 
@@ -745,6 +789,8 @@ def engine_models(
         cwd: The probe folder.
         fresh: Ask the program even when an answer is kept.
         version: The program's version; an answer is kept for one version.
+        refetch: Have a program with a catalog of its own read it again past
+            its cache (``ModelList.refresh``) before it answers.
     """
     if not spec.models.live_args:
         return _listed(spec)
@@ -759,14 +805,46 @@ def engine_models(
     program = tuple(argv)
     sign_in = _sign_in_stamp(spec)
     _forget_other_sign_in(spec.kind, sign_in)
-    if not fresh:
-        kept = _kept_answer(spec, program, version, sign_in)
+    listed_under = _listed_under(spec)
+    if not (fresh or refetch):
+        kept = _kept_answer(spec, program, version, sign_in, listed_under)
         if kept is not None:
             return kept
+    refresh = spec.models.refresh
     try:
-        found = _read_live(spec, argv, env=env, cwd=cwd)
+        if refresh is None:
+            found = _read_live(spec, argv, env=env, cwd=cwd)
+        elif refetch:
+            found = _refetched(spec, refresh, argv, env=env, cwd=cwd)
+        else:
+            found = _read_live(spec, argv, env={**env, **refresh.cache_only}, cwd=cwd)
     except HomeWanted:
-        return _kept_answer(spec, program, version, sign_in, any_age=True) or _busy(spec)
+        kept = _kept_answer(spec, program, version, sign_in, listed_under, any_age=True)
+        return kept or _busy(spec)
     lasting = lists_from_session(spec) and found.source == "cli"
-    _keep(spec, program, version, sign_in, found, lasting)
+    _keep(spec, program, version, sign_in, listed_under, found, lasting)
     return found
+
+
+def _refetched(
+    spec: EngineSpec,
+    refresh: CatalogRefresh,
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    cwd: Path,
+) -> EngineModels:
+    if refresh.args:
+        out = run_probe(
+            [*argv, *refresh.args],
+            env=env,
+            cwd=cwd,
+            timeout=refresh.args_timeout_s,
+            purpose="models",
+            capture=ProbeCapture(cap=MODELS_OUTPUT_CAP, stderr=False),
+        )
+        if out.timed_out or out.error is not None or out.returncode != 0:
+            logger.warning(f"{spec.title} did not read its model catalog again")
+    if not refresh.settle_s:
+        return _read_live(spec, argv, env={**env, **refresh.cache_only}, cwd=cwd)
+    return _read_live(spec, argv, env=env, cwd=cwd, settle_s=refresh.settle_s)

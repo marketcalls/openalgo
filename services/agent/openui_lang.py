@@ -7,8 +7,10 @@ member access and the program model (entry, references, orphans) as
 ``spec/language.md`` of OpenUI 1.0 defines them, and is tested for parity on
 that spec's own conformance fixtures (``test/fixtures/openui_spec``).
 
-It does not evaluate a program against data or validate props against a
-library schema; the browser runs lang-core for both.
+It does not evaluate a program against data; the browser runs lang-core for
+that. Checking each call's arguments against the library's parameters is
+``render_ui``'s job (:mod:`services.agent.tools.openui`), on the tree read
+here.
 
 A program nested or chained deeper than :data:`MAX_DEPTH` is not read: its
 ``errors`` carry ``too-deep``, so a crafted program costs a refusal and never
@@ -18,14 +20,16 @@ a ``RecursionError`` or a walk that grows with every shared reference.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 __all__ = [
     "ACTIONS",
     "BUILTIN_FUNCTIONS",
+    "LITERAL_CHAIN",
     "MAX_DEPTH",
     "RESERVED_CALLS",
     "Arr",
@@ -45,7 +49,10 @@ __all__ = [
     "Unary",
     "constant",
     "free_names",
+    "loop_variable",
     "parse",
+    "rebuilt",
+    "truthy",
     "walk",
 ]
 
@@ -190,6 +197,30 @@ def children(node: Node) -> Iterator[Node]:
         yield node.otherwise
     elif isinstance(node, Assign):
         yield node.value
+
+
+def rebuilt(node: Node, change: Callable[[Node], Node]) -> Node:
+    """``node`` with ``change`` applied to each node directly under it, or itself when none changed."""
+    before = list(children(node))
+    after = [change(child) for child in before]
+    if all(new is old for new, old in zip(after, before, strict=True)):
+        return node
+    if isinstance(node, Arr):
+        return Arr(tuple(after))
+    if isinstance(node, Obj):
+        names = (name for name, _value in node.entries)
+        return Obj(tuple(zip(names, after, strict=True)))
+    if isinstance(node, Call):
+        return replace(node, args=tuple(after))
+    if isinstance(node, Member):
+        return Member(after[0], node.field)
+    if isinstance(node, Unary):
+        return Unary(node.op, after[0])
+    if isinstance(node, Binary):
+        return Binary(node.op, *after)
+    if isinstance(node, Assign):
+        return Assign(node.name, after[0])
+    return type(node)(*after)
 
 
 def walk(node: Node) -> Iterator[Node]:
@@ -866,10 +897,13 @@ def _resolves_to_component(program: Program, node: Node) -> bool:
     return False
 
 
-def _loop_variable(node: Call) -> str | None:
+def loop_variable(node: Call) -> str | None:
+    """The name an ``@Each`` call gives each item of its list, or None for any other call."""
     if not (node.at and node.name == "Each" and len(node.args) >= 3):
         return None
     name = node.args[1]
+    if isinstance(name, Ref):
+        return name.name
     return name.value if isinstance(name, Lit) and isinstance(name.value, str) else None
 
 
@@ -879,7 +913,7 @@ def free_names(node: Node, bound: frozenset[str] = frozenset()) -> Iterator[str]
         if node.name not in bound:
             yield node.name
         return
-    if isinstance(node, Call) and (variable := _loop_variable(node)) is not None:
+    if isinstance(node, Call) and (variable := loop_variable(node)) is not None:
         yield from free_names(node.args[0], bound)
         for arg in node.args[2:]:
             yield from free_names(arg, bound | {variable})
@@ -1025,31 +1059,99 @@ class NotConstant(ValueError):
     """The expression reads state, a reference, a query or a call."""
 
 
-def constant(node: Node) -> Any:
+#: How long a chain of names, each holding the next, :func:`constant` follows.
+LITERAL_CHAIN = 8
+
+
+def constant(
+    node: Node, statements: Mapping[str, Statement] | None = None, *, fields: bool = False
+) -> Any:
     """The value of an expression made of literals and operators only.
 
+    Args:
+        node: The expression.
+        statements: A program's statements. With them, a name bound to a value
+            statement reads as that statement's value, through at most
+            :data:`LITERAL_CHAIN` names and :data:`MAX_FOLLOWS` reads.
+        fields: Read a field or an entry of a written value too, as the
+            language does: a field of a list is that field of every item.
+
     Raises:
-        NotConstant: It reads anything else.
+        NotConstant: It reads anything else: state, a Query, a call, or a name
+            that is missing, part of a cycle or past those limits; or it works
+            out a number too large for a float.
     """
-    if isinstance(node, Lit):
-        return node.value
-    if isinstance(node, Arr):
-        return [constant(item) for item in node.items]
-    if isinstance(node, Obj):
-        return {key: constant(value) for key, value in node.entries}
-    if isinstance(node, Unary):
-        value = constant(node.operand)
-        return (not _truthy(value)) if node.op == "!" else -_num(value)
-    if isinstance(node, Binary):
-        return _binary(node.op, constant(node.left), constant(node.right))
-    if isinstance(node, Ternary):
-        return (
-            constant(node.then) if _truthy(constant(node.condition)) else constant(node.otherwise)
-        )
-    raise NotConstant(type(node).__name__)
+    return _Literals(statements or {}, fields).value(node, ())
 
 
-def _truthy(value: Any) -> bool:
+@dataclass
+class _Literals:
+    statements: Mapping[str, Statement]
+    fields: bool = False
+    follows: int = 0
+
+    def value(self, node: Node, path: tuple[str, ...]) -> Any:
+        if isinstance(node, Lit):
+            return node.value
+        if isinstance(node, Ref):
+            return self.named(node.name, path)
+        if isinstance(node, Arr):
+            return [self.value(item, path) for item in node.items]
+        if isinstance(node, Obj):
+            return {key: self.value(value, path) for key, value in node.entries}
+        if isinstance(node, Unary):
+            value = self.value(node.operand, path)
+            return (not truthy(value)) if node.op == "!" else -_num(value)
+        if isinstance(node, Binary):
+            left, right = self.value(node.left, path), self.value(node.right, path)
+            try:
+                return _binary(node.op, left, right)
+            except OverflowError as too_large:
+                raise NotConstant("too large to work out") from too_large
+        if isinstance(node, Ternary):
+            chosen = node.then if truthy(self.value(node.condition, path)) else node.otherwise
+            return self.value(chosen, path)
+        if self.fields and isinstance(node, Member):
+            return _field(self.value(node.target, path), node.field)
+        if self.fields and isinstance(node, Index):
+            return _entry(self.value(node.target, path), self.value(node.index, path))
+        raise NotConstant(type(node).__name__)
+
+    def named(self, name: str, path: tuple[str, ...]) -> Any:
+        statement = self.statements.get(name)
+        self.follows += 1
+        if (
+            statement is None
+            or statement.kind != "value"
+            or name in path
+            or len(path) >= LITERAL_CHAIN
+            or self.follows > MAX_FOLLOWS
+        ):
+            raise NotConstant(name)
+        return self.value(statement.value, (*path, name))
+
+
+def _field(holder: Any, name: str) -> Any:
+    if isinstance(holder, dict) and name in holder:
+        return holder[name]
+    if isinstance(holder, list) and name == "length":
+        return len(holder)
+    if isinstance(holder, list) and all(isinstance(item, dict) for item in holder):
+        return [item.get(name) for item in holder]
+    raise NotConstant(name)
+
+
+def _entry(holder: Any, key: Any) -> Any:
+    if isinstance(holder, dict):
+        return _field(holder, _text(key))
+    at = _num(key)
+    if isinstance(holder, list) and isinstance(at, int) and 0 <= at < len(holder):
+        return holder[at]
+    raise NotConstant("entry")
+
+
+def truthy(value: Any) -> bool:
+    """Whether a value counts as true where the language tests one."""
     return value not in (None, False, 0, "") and value == value
 
 
@@ -1063,15 +1165,17 @@ def _num(value: Any) -> float | int:
     try:
         number = float(str(value))
     except ValueError:
-        return float("nan")
+        return 0
+    if not math.isfinite(number):
+        return 0
     return int(number) if number.is_integer() else number
 
 
 def _binary(op: str, left: Any, right: Any) -> Any:
     if op == "&&":
-        return right if _truthy(left) else left
+        return right if truthy(left) else left
     if op == "||":
-        return left if _truthy(left) else right
+        return left if truthy(left) else right
     if op == "==":
         return left == right
     if op == "!=":
@@ -1086,9 +1190,9 @@ def _binary(op: str, left: Any, right: Any) -> Any:
     if op == "*":
         return a * b
     if op == "/":
-        return a / b if b else None
+        return a / b if b else 0
     if op == "%":
-        return a % b if b else None
+        return math.fmod(a, b) if b else 0
     return {">": a > b, "<": a < b, ">=": a >= b, "<=": a <= b}[op]
 
 

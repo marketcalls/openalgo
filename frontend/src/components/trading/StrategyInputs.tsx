@@ -30,7 +30,13 @@
  */
 
 import { Fragment, useId } from 'react'
-import { type InputDeclaration, defaultValueOf } from '@/lib/trading/backtestInputs'
+import { defaultValueOf, type InputDeclaration } from '@/lib/trading/backtestInputs'
+import { cn } from '@/lib/utils'
+import { FIELD_SM, HELP, MICRO } from './panels/panelStyles'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
+
+/** Every control in a row is the same box, so a column of them lines up. */
+const CONTROL = cn(FIELD_SM, 'w-28 font-mono')
 
 interface Props {
   declarations: readonly InputDeclaration[]
@@ -65,13 +71,11 @@ export function StrategyInputs({ declarations, edited, onChange, note }: Props) 
 
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-[10px] uppercase tracking-wide text-muted-foreground">Inputs</span>
+      <span className={MICRO}>Inputs</span>
 
       {groupsOf(declarations).map(([heading, group]) => (
         <Fragment key={heading}>
-          {heading !== '' && (
-            <h4 className="pt-1 text-[11px] font-medium text-muted-foreground">{heading}</h4>
-          )}
+          {heading !== '' && <h4 className="pt-1 text-xs font-medium text-text-2">{heading}</h4>}
           {group.map((one) => {
             const fallback = defaultValueOf(one)
             const helpId = one.tooltip ? `${idBase}-${one.key}-help` : undefined
@@ -85,7 +89,7 @@ export function StrategyInputs({ declarations, edited, onChange, note }: Props) 
                   helpId={helpId}
                 />
                 {one.tooltip && (
-                  <p id={helpId} className="text-[10px] leading-snug text-muted-foreground">
+                  <p id={helpId} className={HELP}>
                     {one.tooltip}
                   </p>
                 )}
@@ -95,9 +99,7 @@ export function StrategyInputs({ declarations, edited, onChange, note }: Props) 
         </Fragment>
       ))}
 
-      <p className="text-[10px] text-muted-foreground">
-        {note ?? "A box left empty uses the script's own default."}
-      </p>
+      <p className={HELP}>{note ?? "A box left empty uses the script's own default."}</p>
     </div>
   )
 }
@@ -117,38 +119,42 @@ function InputRow({
   helpId: string | undefined
 }) {
   return (
-    <label className="flex items-center gap-1.5">
-      <span className="flex-1 truncate text-[11px]" title={one.label}>
+    <label className="flex items-center gap-2">
+      <span className="flex-1 truncate text-xs text-foreground" title={one.label}>
         {one.label}
       </span>
 
       {one.kind === 'bool' ? (
-        <select
-          className="h-7 w-28 rounded border border-border bg-background px-1 text-[11px]"
-          value={edited[one.key] ?? String(fallback ?? 'false')}
-          onChange={(e) => onChange(one.key, e.target.value)}
-          aria-describedby={helpId}
-        >
-          <option value="true">true</option>
-          <option value="false">false</option>
-        </select>
+        <SelectFrame className="w-28 shrink-0">
+          <select
+            className={cn(CONTROL, FRAMED_SELECT)}
+            value={edited[one.key] ?? String(fallback ?? 'false')}
+            onChange={(e) => onChange(one.key, e.target.value)}
+            aria-describedby={helpId}
+          >
+            <option value="true">true</option>
+            <option value="false">false</option>
+          </select>
+        </SelectFrame>
       ) : one.options && one.options.length > 0 ? (
-        <select
-          className="h-7 w-28 rounded border border-border bg-background px-1 text-[11px]"
-          value={edited[one.key] ?? String(fallback ?? '')}
-          onChange={(e) => onChange(one.key, e.target.value)}
-          aria-describedby={helpId}
-        >
-          {one.options.map((option) => (
-            <option key={String(option)} value={String(option)}>
-              {String(option)}
-            </option>
-          ))}
-        </select>
+        <SelectFrame className="w-28 shrink-0">
+          <select
+            className={cn(CONTROL, FRAMED_SELECT)}
+            value={edited[one.key] ?? String(fallback ?? '')}
+            onChange={(e) => onChange(one.key, e.target.value)}
+            aria-describedby={helpId}
+          >
+            {one.options.map((option) => (
+              <option key={String(option)} value={String(option)}>
+                {String(option)}
+              </option>
+            ))}
+          </select>
+        </SelectFrame>
       ) : (
         <input
           type={one.kind === 'number' ? 'number' : 'text'}
-          className="h-7 w-28 rounded border border-border bg-background px-1.5 text-[11px]"
+          className={cn(CONTROL, 'shrink-0 text-right')}
           placeholder={fallback === null ? '' : String(fallback)}
           value={edited[one.key] ?? ''}
           min={one.min ?? undefined}

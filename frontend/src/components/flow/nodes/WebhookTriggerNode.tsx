@@ -21,20 +21,20 @@ interface WebhookTriggerNodeProps {
 
 export const WebhookTriggerNode = memo(({ data, selected }: WebhookTriggerNodeProps) => {
   return (
-    <div className={cn('workflow-node node-trigger min-w-[120px]', selected && 'selected')}>
-      <div className="p-2">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className="node-icon flex h-5 w-5 items-center justify-center rounded bg-node-trigger/20">
-            <Webhook className="h-3 w-3 text-node-trigger" />
+    <div className={cn('workflow-node node-trigger', selected && 'selected')}>
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
+            <Webhook className="h-3 w-3" />
           </div>
           <div>
-            <div className="text-xs font-medium leading-tight">Webhook</div>
-            <div className="text-[9px] text-muted-foreground">External Trigger</div>
+            <div className="text-sm leading-5 font-medium">Webhook</div>
+            <div className="text-xs text-text-2">External Trigger</div>
           </div>
         </div>
         {data.label && (
-          <div className="rounded bg-muted/50 px-1.5 py-1 text-center">
-            <span className="text-[10px] text-muted-foreground">{data.label}</span>
+          <div className="text-center">
+            <span className="text-xs text-text-2">{data.label}</span>
           </div>
         )}
       </div>

@@ -13,6 +13,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import socket
 import struct
 import sys
@@ -493,6 +494,19 @@ def test_beside_the_chart_the_chart_tools_are_sent_whole_and_the_option_tools_by
     assert {"get_option_chain", "plot_payoff", "draw_trendline", "clear_drawings"} <= named
 
 
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_every_tool_that_draws_figures_is_sent_whole_on_both_surfaces(bridge, switches, surface):
+    """A view tool sent by name is never opened, so the model never reads which figures it
+    draws: the chat 106 refusal of a web shareholding chart on Claude Code."""
+    switches["mcp"] = True
+    with bridge.open_session(_context(surface=surface), defer_tools=True) as session:
+        marks = {tool["name"]: tool.get("_meta") for tool in session.listing}
+
+    for name in ("show_data", "render_ui", prompts.UI_GUIDE_TOOL):
+        assert name in marks, name
+        assert marks[name] is None, f"{name} is sent by name on {surface}"
+
+
 def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge, switches):
     from services.agent.tools.orders import MUTATING_TOOLS
 
@@ -761,28 +775,50 @@ def test_the_guide_tool_answers_the_openui_reference_and_the_live_guidance(bridg
         try:
             client.initialize()
             openui = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+            dashboard = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "dashboard"})
             live = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "live"})
             unknown = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "sdk"})
         finally:
             client.close()
 
-    assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui", "live"]
+    assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui", "dashboard", "live"]
     assert "render_ui" in guide["description"] and "stream_quotes" in guide["description"]
     assert openui["isError"] is False
     assert openui["content"][0]["text"] == prompts.UI_GUIDES["openui"]
     assert prompts.OPENUI_LANG_SECTION.body in prompts.UI_GUIDES["openui"]
     assert "root = " in prompts.UI_GUIDES["openui"]
+    assert dashboard["isError"] is False
+    assert dashboard["content"][0]["text"] == prompts.UI_GUIDES["dashboard"]
+    assert "root = Dashboard(" in prompts.UI_GUIDES["dashboard"]
     assert live["isError"] is False
     assert live["content"][0]["text"] == prompts.UI_GUIDES["live"]
     assert prompts.LIVE_SECTION.body.strip() in prompts.UI_GUIDES["live"]
-    assert unknown["isError"] is True and "openui, live" in unknown["content"][0]["text"]
+    assert unknown["isError"] is True
+    assert "openui, dashboard, live" in unknown["content"][0]["text"]
 
 
-def test_a_bot_without_the_live_toolkit_is_offered_only_the_openui_guide(bridge):
+def test_the_guide_names_the_drawing_tools_as_an_engine_that_prefixes_them_calls_them(bridge):
+    """Claude Code read a bare render_ui in the guide, called it bare and was refused."""
+    with bridge.open_session(_context(), tool_prefix="mcp__{server}__") as session:
+        prefix = f"mcp__{session.name}__"
+        client = _client(session)
+        try:
+            client.initialize()
+            openui = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+        finally:
+            client.close()
+
+    text = openui["content"][0]["text"]
+    assert f"{prefix}render_ui" in text
+    assert re.findall(r"(?<!\w)(?:render_ui|show_data|read_ui_guide)(?!\w)", text) == []
+    assert "root = " in text
+
+
+def test_a_bot_without_the_live_toolkit_is_offered_only_the_view_guides(bridge):
     bot_toolkits = frozenset({"market", "openui"})
     with bridge.open_session(_context(toolkits=bot_toolkits)) as session:
         (guide,) = [tool for tool in session.listing if tool["name"] == prompts.UI_GUIDE_TOOL]
-        assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui"]
+        assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui", "dashboard"]
         assert "stream_quotes" not in guide["description"]
     with bridge.open_session(_context(toolkits=frozenset({"market"}))) as session:
         assert prompts.UI_GUIDE_TOOL not in session.tool_names

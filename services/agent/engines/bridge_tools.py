@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from services.agent.engines.approvals import Ask, RequestKind
-from services.agent.prompts import SKILL_SETTING_TOOL
+from services.agent.prompts import SKILL_SETTING_TOOL, TOOL_PREFIX_KEY
 from services.agent.switches import SETTING_TOOL
 from services.agent.tools import SURFACE_CHART
 from utils.logging import get_logger
@@ -84,9 +84,11 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "indicator_help",
     }
 )
-OPENING_TOOLS: frozenset[str] = frozenset(
+#: The tools that draw a chart or view of figures, sent whole on every surface:
+#: a model that sees one by name only never learns which figures it draws.
+VIEW_TOOLS: frozenset[str] = frozenset({"show_data", "render_ui"})
+OPENING_TOOLS: frozenset[str] = VIEW_TOOLS | frozenset(
     {
-        "show_data",
         "get_option_chain",
         "get_option_greeks",
         "plot_payoff",
@@ -105,7 +107,7 @@ SETTING_CARD_TOOLS: frozenset[str] = frozenset({SETTING_TOOL, SKILL_SETTING_TOOL
 ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | SETTING_CARD_TOOLS
 #: Sent whole beside the chart, where a question calls the chart tools first:
 #: the option and skill tools go by name there.
-LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | SETTING_CARD_TOOLS
+LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | VIEW_TOOLS | SETTING_CARD_TOOLS
 
 
 def always_loaded(surface: str) -> frozenset[str]:
@@ -465,32 +467,41 @@ def run_hooks(toolkit: Any, gated: Iterable[str] = ()) -> list[Callable[..., Any
     return [data_results.recorder(results, changing), tool_guard.argument_guard]
 
 
-def guide_tool(toolkits: Iterable[Any], topics: Iterable[str] | None = None) -> ExtraTool | None:
+def guide_tool(
+    toolkits: Iterable[Any], topics: Iterable[str] | None = None, tool_prefix: str = ""
+) -> ExtraTool | None:
     """The guide to the drawing tools among ``toolkits``, or None when none is offered.
 
-    ``topics`` limits the guides offered; None offers every one.
+    ``topics`` limits the guides offered; None offers every one. ``tool_prefix``
+    is what the engine's tool list puts before each tool's name: the guide names
+    the tools it covers that way.
 
     Security invariant: every guide is a constant of ``services.agent.prompts``,
     written in this repository like the system prompt and never built from
     anything a person, a page or a tool sent, so it is returned as it is, not
     wrapped as data.
     """
-    from services.agent.prompts import UI_GUIDE_TOOL, UI_GUIDES
+    from services.agent.prompts import UI_GUIDE_TOOL, UI_GUIDE_TOOLKITS, UI_GUIDES, tools_in_full
 
     built = {getattr(toolkit, "name", "") for toolkit in toolkits}
     wanted = set(UI_GUIDES if topics is None else topics)
-    offered = [topic for topic in UI_GUIDES if topic in built and topic in wanted]
+    offered = [
+        topic for topic in UI_GUIDES if UI_GUIDE_TOOLKITS[topic] in built and topic in wanted
+    ]
     if not offered:
         return None
     about = {
-        "openui": "openui, the OpenUI Lang that render_ui takes and the reads a view can make",
+        "openui": "openui, the OpenUI Lang that render_ui takes for a root = Col( view and the "
+        "reads a view can make",
+        "dashboard": "dashboard, the charts, KPIs and tables render_ui takes for a "
+        "root = Dashboard( view",
         "live": "live, when to open a live card with stream_quotes or stream_combo",
     }
 
     def read(arguments: dict[str, Any]) -> ToolOutcome:
         topic = arguments.get("topic")
         if topic in offered:
-            return ToolOutcome(UI_GUIDES[topic])
+            return ToolOutcome(tools_in_full(UI_GUIDES[topic], tool_prefix))
         return ToolOutcome(
             f"There is no guide named {str(topic)[:40]!r} here. The guides are: "
             f"{', '.join(offered)}.",
@@ -554,6 +565,7 @@ def tools_of(
     *,
     approvals: bool = False,
     confirmations: bool = True,
+    tool_prefix: str = "",
 ) -> BridgeTools:
     """The bridge's tools for ``toolkits``: their functions, the guide to the drawing
     tools among them, and ``extra_tools``."""
@@ -561,7 +573,7 @@ def tools_of(
     functions, gated = prepared_functions(
         toolkits, approvals=approvals, confirmations=confirmations
     )
-    guide = guide_tool(toolkits)
+    guide = guide_tool(toolkits, tool_prefix=tool_prefix)
     extras = (guide, *extra_tools) if guide is not None else tuple(extra_tools)
     return BridgeTools(functions, extras, gated, toolkits)
 
@@ -593,4 +605,5 @@ def engine_tools(
         extra_tools,
         approvals=approvals,
         confirmations=context.turn_origin is None,
+        tool_prefix=context.extras.get(TOOL_PREFIX_KEY) or "",
     )

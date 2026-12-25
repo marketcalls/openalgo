@@ -34,29 +34,6 @@ interface BaseNodeProps {
   minWidth?: number
 }
 
-const categoryStyles: Record<NodeCategory, { border: string; iconBg: string }> = {
-  trigger: {
-    border: 'border-l-node-trigger',
-    iconBg: 'bg-node-trigger/20 text-node-trigger',
-  },
-  action: {
-    border: 'border-l-node-action',
-    iconBg: 'bg-node-action/20 text-node-action',
-  },
-  condition: {
-    border: 'border-l-node-condition',
-    iconBg: 'bg-node-condition/20 text-node-condition',
-  },
-  data: {
-    border: 'border-l-[hsl(var(--primary))]',
-    iconBg: 'bg-primary/20 text-primary',
-  },
-  utility: {
-    border: 'border-l-muted-foreground',
-    iconBg: 'bg-muted text-muted-foreground',
-  },
-}
-
 export const BaseNode = memo(function BaseNode({
   category,
   selected,
@@ -70,40 +47,27 @@ export const BaseNode = memo(function BaseNode({
   className,
   minWidth = 120,
 }: BaseNodeProps) {
-  const styles = categoryStyles[category]
-
   return (
     <div
-      className={cn(
-        'workflow-node rounded-lg border border-border bg-card',
-        'border-l-2',
-        styles.border,
-        selected && 'ring-2 ring-primary ring-offset-2 ring-offset-background',
-        className
-      )}
+      // The frame, width floor and selected outline come from flowCanvas.css; the category
+      // takes no colour, because every hue means a side, an outcome or a mode.
+      data-category={category}
+      className={cn('workflow-node', selected && 'selected', className)}
       style={{ minWidth }}
     >
       {/* Input Handle */}
       {hasInput && (
-        <Handle
-          type="target"
-          position={Position.Top}
-          className="!top-0 !h-3 !w-3 !-translate-y-1/2 !rounded-full !border-2 !border-background !bg-muted-foreground"
-        />
+        <Handle type="target" position={Position.Top} className="!top-0 !-translate-y-1/2" />
       )}
 
       {/* Node Content */}
-      <div className="p-2">
+      <div className="p-3">
         {/* Header */}
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className={cn('flex h-5 w-5 items-center justify-center rounded', styles.iconBg)}>
-            {icon}
-          </div>
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">{icon}</div>
           <div className="min-w-0 flex-1">
-            <div className="truncate text-xs font-medium leading-tight">{title}</div>
-            {subtitle && (
-              <div className="truncate text-[9px] text-muted-foreground">{subtitle}</div>
-            )}
+            <div className="truncate text-sm leading-5 font-medium">{title}</div>
+            {subtitle && <div className="text-text-3 truncate text-xs">{subtitle}</div>}
           </div>
         </div>
 
@@ -114,27 +78,23 @@ export const BaseNode = memo(function BaseNode({
       {/* Output Handle(s) */}
       {hasConditionalOutputs ? (
         <>
-          {/* True output (left) */}
+          {/* True output (left): a filled disc */}
           <Handle
             type="source"
             position={Position.Bottom}
             id="true"
-            className="!bottom-0 !left-1/4 !h-3 !w-3 !translate-y-1/2 !rounded-full !border-2 !border-background !bg-buy"
+            className="!bottom-0 !left-1/4 !translate-y-1/2"
           />
-          {/* False output (right) */}
+          {/* False output (right): a hollow ring */}
           <Handle
             type="source"
             position={Position.Bottom}
             id="false"
-            className="!bottom-0 !left-3/4 !h-3 !w-3 !translate-y-1/2 !rounded-full !border-2 !border-background !bg-sell"
+            className="!bottom-0 !left-3/4 !translate-y-1/2 !bg-surface !border-edge"
           />
         </>
       ) : hasOutput ? (
-        <Handle
-          type="source"
-          position={Position.Bottom}
-          className="!bottom-0 !h-3 !w-3 !translate-y-1/2 !rounded-full !border-2 !border-background !bg-muted-foreground"
-        />
+        <Handle type="source" position={Position.Bottom} className="!bottom-0 !translate-y-1/2" />
       ) : null}
     </div>
   )
@@ -151,9 +111,9 @@ interface NodeDataRowProps {
 
 export function NodeDataRow({ label, value, mono = true }: NodeDataRowProps) {
   return (
-    <div className="flex items-center justify-between rounded bg-muted/50 px-1.5 py-1">
-      <span className="text-[10px] text-muted-foreground">{label}</span>
-      <span className={cn('text-[10px] font-medium', mono && 'font-mono')}>{value ?? '-'}</span>
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-text-2 text-xs">{label}</span>
+      <span className={cn('text-xs font-medium', mono && 'font-mono')}>{value ?? '--'}</span>
     </div>
   )
 }
@@ -170,10 +130,10 @@ export function NodeBadge({ variant, children }: NodeBadgeProps) {
   return (
     <span
       className={cn(
-        'rounded px-1 py-0.5 text-[9px] font-semibold',
-        variant === 'buy' && 'bg-buy/20 text-buy',
-        variant === 'sell' && 'bg-sell/20 text-sell',
-        variant === 'default' && 'bg-muted text-muted-foreground'
+        'rounded-sm px-1.5 py-px font-mono text-xs font-medium',
+        variant === 'buy' && 'bg-buy-soft text-buy',
+        variant === 'sell' && 'bg-sell-soft text-sell',
+        variant === 'default' && 'bg-pressed text-text-2'
       )}
     >
       {children}
@@ -190,11 +150,11 @@ interface NodeInfoRowProps {
 
 export function NodeInfoRow({ items }: NodeInfoRowProps) {
   return (
-    <div className="flex items-center justify-between text-[9px] text-muted-foreground">
+    <div className="text-text-2 flex items-center justify-between text-xs">
       {items.map((item, i) => (
         <span key={i}>
           {item.label && `${item.label}: `}
-          {item.value ?? '-'}
+          {item.value ?? '--'}
         </span>
       ))}
     </div>

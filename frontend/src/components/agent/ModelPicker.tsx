@@ -480,7 +480,15 @@ function AiPage({
   )
 }
 
-function SearchField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+function SearchField({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string
+  onChange: (value: string) => void
+  placeholder: string
+}) {
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -503,7 +511,7 @@ function SearchField({ value, onChange }: { value: string; onChange: (value: str
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={onKeyDown}
-        placeholder="Search models"
+        placeholder={placeholder}
         aria-label="Search models"
         className="min-w-0 flex-1 bg-transparent text-[13px] leading-[18px] outline-none placeholder:text-muted-foreground"
       />
@@ -619,7 +627,7 @@ function ModelPage({ ai, currentKey, botRowId, pending, failure, onPick, onBack 
   const [expanded, setExpanded] = useState(false)
   const labelId = useId()
   const listing = modelListing(ai, query, expanded, currentKey)
-  const byKey = new Map(ai.models.map((model) => [model.key, model]))
+  const byKey = new Map(listing.shown.map((model) => [model.key, model]))
   const yours = listing.shown.filter((model) => model.row !== null)
   const others = listing.shown.filter((model) => model.row === null)
   const groups: Array<{ title: string; models: MenuModel[] }> = [
@@ -632,7 +640,13 @@ function ModelPage({ ai, currentKey, botRowId, pending, failure, onPick, onBack 
   return (
     <div data-model-page className="flex min-h-0 flex-1 flex-col">
       <PageHead title={ai.title} onBack={onBack} />
-      {ai.models.length > SEARCH_ABOVE ? <SearchField value={query} onChange={setQuery} /> : null}
+      {ai.models.length > SEARCH_ABOVE || ai.typed ? (
+        <SearchField
+          value={query}
+          onChange={setQuery}
+          placeholder={ai.typed ? 'Search, or type provider/model' : 'Search models'}
+        />
+      ) : null}
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1.5">
         {ai.refusal ? (
           <p className="px-2 pb-1 text-[12px] leading-4 text-muted-foreground">{ai.refusal}</p>

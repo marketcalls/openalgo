@@ -14,13 +14,19 @@
  *   in OpenAlgo's light or dark mode, never to `body`.
  */
 
-import { defaultDarkTheme, defaultLightTheme } from '@openuidev/react-components'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import {
+  ThemeProvider as DashboardThemeProvider,
+  library as dashboardLibrary,
+} from '@openuidev/dashboard-library'
 import { Renderer } from '@openuidev/react-lang'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DASHBOARD_THEME } from '@/lib/agent/dashboardTheme'
 import { SourceBook } from '@/lib/agent/viewData'
 import { ViewHostContext, ViewScopeContext } from '@/lib/agent/viewScope'
 import { viewTokens } from '@/lib/agent/viewTokens'
@@ -30,7 +36,14 @@ import { contrast } from '@/test/contrast'
 import { feed } from '@/test/marketDataHarness'
 import { BUDGET } from './live'
 import { OpenUiBoundary, OpenUiViz } from './OpenUiViz'
-import { agentViewLibrary, candleArgs, ViewSources } from './viewComponents'
+import { agentViewLibrary, candleArgs, readAgentView, ViewSources } from './viewComponents'
+
+/**
+ * The Intelligent UI library's six chart colours (intelligentChart1 to 6), the
+ * same in light and dark. @openuidev/intelligent-ui-library 0.0.6 does not
+ * export its themes, so they are written out here.
+ */
+const INTELLIGENT_CHART = ['#0285ff', '#00a67d', '#8b5cf6', '#f4a340', '#e46d91', '#4b9ca6']
 
 const client = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }))
 const composer = vi.hoisted(() => ({ prefillComposer: vi.fn(() => true) }))
@@ -114,11 +127,31 @@ function resolve(value: string, vars: Record<string, string>): string {
   return comma < 0 ? '' : resolve(text.slice(comma + 1, end), vars)
 }
 
-/** The `fill` of the first value tick label of a chart. */
+/** The `fill` react-components gives a chart's value tick labels, once one is drawn. */
 function tickFill(container: HTMLElement): string {
-  const fill = container.querySelector('[data-axis="y"]')?.getAttribute('fill')
-  if (!fill) throw new Error('no chart tick')
+  if (!container.querySelector('[class*="-chart-y-tick"]')) throw new Error('no chart tick')
+  const rules = [...document.head.querySelectorAll('style')].map((node) => node.textContent ?? '')
+  const fill = /fill:\s*(var\(--openui-text-neutral-secondary[^;]*\));/.exec(rules.join('\n'))?.[1]
+  if (!fill) throw new Error('no tick fill')
   return fill
+}
+
+/** OpenAlgo's theme variables as `src/index.css` sets them for a selector, the last one winning. */
+function appTheme(selector: string): Record<string, string> {
+  const css = readFileSync(path.join(process.cwd(), 'src', 'index.css'), 'utf-8')
+  const blocks = [...css.matchAll(/^(:root|\.dark|\.analyzer) \{([^}]*)\}/gm)]
+  const vars: Record<string, string> = {}
+  for (const [, name, body] of blocks) {
+    if (name !== selector) continue
+    for (const match of body.matchAll(/(--[\w-]+):\s*([^;]+);/g)) vars[match[1]] = match[2].trim()
+  }
+  return vars
+}
+
+const APP = {
+  light: appTheme(':root'),
+  dark: { ...appTheme(':root'), ...appTheme('.dark') },
+  analyzer: { ...appTheme(':root'), ...appTheme('.analyzer') },
 }
 
 /** OpenAlgo's page background in each theme (`src/index.css`). */
@@ -178,29 +211,29 @@ describe('OpenUiViz', () => {
         expect(selector.trim()).toMatch(/^\.openui-(intelligent-theme|theme-portal)-/)
       }
     }
-    expect(themeOf(container).vars['--openui-text-neutral-primary']).toBe(
-      defaultLightTheme.textNeutralPrimary
-    )
+    expect(themeOf(container).vars['--openui-text-neutral-primary']).toBe('var(--foreground)')
+    expect(themeOf(container).vars['--openui-intelligent-canvas']).toBe('var(--card)')
   })
 })
 
 describe('the theme of a view', () => {
-  it('draws text and chart axes in the dark theme when OpenAlgo is dark, readable on its background', () => {
+  it('sits on OpenAlgo card and text in the dark theme, readable on its background', () => {
     useThemeStore.setState({ mode: 'dark', appMode: 'live' })
     const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
     const theme = themeOf(container)
+    const vars = { ...APP.dark, ...theme.vars }
 
     expect(theme.mode).toBe('dark')
     expect(theme.rules).toContain('color-scheme: dark')
     expect(theme.rules).toContain('color: var(--openui-text-neutral-primary)')
-    const body = resolve('var(--openui-text-neutral-primary)', theme.vars)
-    const muted = resolve(viewTokens.muted, theme.vars)
-    const axis = resolve(tickFill(container), theme.vars)
-    const card = resolve(viewTokens.canvas, theme.vars)
-    expect(body).toBe(defaultDarkTheme.textNeutralPrimary)
-    expect(muted).toBe(defaultDarkTheme.textNeutralSecondary)
-    expect(axis).toBe(defaultDarkTheme.textNeutralSecondary)
-    expect(card).toBe(defaultDarkTheme.foreground)
+    const body = resolve('var(--openui-text-neutral-primary)', vars)
+    const muted = resolve(viewTokens.muted, vars)
+    const axis = resolve(tickFill(container), vars)
+    const card = resolve(viewTokens.canvas, vars)
+    expect(body).toBe(APP.dark['--foreground'])
+    expect(muted).toBe(APP.dark['--muted-foreground'])
+    expect(axis).toBe(APP.dark['--muted-foreground'])
+    expect(card).toBe(APP.dark['--card'])
 
     for (const ground of [PAGE.dark, card]) {
       expect(contrast(body, ground)).toBeGreaterThanOrEqual(4.5)
@@ -212,40 +245,181 @@ describe('the theme of a view', () => {
   it('draws a light view readable on the light page', () => {
     const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
     const theme = themeOf(container)
+    const vars = { ...APP.light, ...theme.vars }
 
     expect(theme.mode).toBe('light')
-    const body = resolve('var(--openui-text-neutral-primary)', theme.vars)
-    const axis = resolve(tickFill(container), theme.vars)
-    const card = resolve(viewTokens.canvas, theme.vars)
-    expect(body).toBe(defaultLightTheme.textNeutralPrimary)
+    const body = resolve('var(--openui-text-neutral-primary)', vars)
+    const axis = resolve(tickFill(container), vars)
+    const card = resolve(viewTokens.canvas, vars)
+    expect(body).toBe(APP.light['--foreground'])
+    expect(card).toBe(APP.light['--card'])
     for (const ground of [PAGE.light, card]) {
       expect(contrast(body, ground)).toBeGreaterThanOrEqual(4.5)
       expect(contrast(axis, ground)).toBeGreaterThanOrEqual(4.5)
     }
   })
 
-  it('switches live when the trader toggles the theme, and the analyzer is dark', () => {
+  it('switches live when the trader toggles the theme, and sits on the Analyzer card', () => {
     const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
     expect(themeOf(container).mode).toBe('light')
 
     act(() => useThemeStore.setState({ mode: 'dark' }))
     const dark = themeOf(container)
     expect(dark.mode).toBe('dark')
-    expect(resolve('var(--openui-text-neutral-primary)', dark.vars)).toBe(
-      defaultDarkTheme.textNeutralPrimary
+    expect(resolve('var(--openui-text-neutral-primary)', { ...APP.dark, ...dark.vars })).toBe(
+      APP.dark['--foreground']
     )
 
     act(() => useThemeStore.setState({ mode: 'light', appMode: 'analyzer' }))
     const analyzer = themeOf(container)
+    const vars = { ...APP.analyzer, ...analyzer.vars }
     expect(analyzer.mode).toBe('dark')
-    const body = resolve('var(--openui-text-neutral-primary)', analyzer.vars)
+    const body = resolve('var(--openui-text-neutral-primary)', vars)
+    const card = resolve(viewTokens.canvas, vars)
+    expect(card).toBe(APP.analyzer['--card'])
     expect(contrast(body, PAGE.analyzer)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(body, card)).toBeGreaterThanOrEqual(4.5)
 
     act(() => useThemeStore.setState({ mode: 'dark', appMode: 'analyzer' }))
     expect(themeOf(container).mode).toBe('dark')
 
     act(() => useThemeStore.setState({ mode: 'light', appMode: 'live' }))
     expect(themeOf(container).mode).toBe('light')
+  })
+})
+
+describe("a view's Chart is the Intelligent UI library's own", () => {
+  const QUARTERS =
+    '[{quarter: "Q1", revenue: 41200000, profit: 96}, {quarter: "Q2", revenue: 45500000, profit: 104}]'
+
+  it.each([
+    [
+      'donut',
+      'Chart("donut", [{h: "Promoters", s: 50.3}, {h: "FIIs", s: 22.1}], "h", ["s"], "percent")',
+      'openui-pie-chart',
+    ],
+    ['line', `Chart("line", ${QUARTERS}, "quarter", ["profit"])`, 'openui-line-chart'],
+    ['bar', `Chart("bar", ${QUARTERS}, "quarter", ["revenue", "profit"])`, 'openui-bar-chart'],
+  ])('draws a %s with react-components', (_type, chart, root) => {
+    const { container } = render(<OpenUiViz markup={`root = Col([c])\nc = ${chart}`} />)
+    expect(container.querySelector(`.${root}`)).not.toBeNull()
+    expect(container.querySelector('.openui-default-legend, .openui-stacked-legend')).not.toBeNull()
+  })
+
+  it('hides a series when its legend item is clicked', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <OpenUiViz
+        markup={`root = Col([c])\nc = Chart("bar", ${QUARTERS}, "quarter", ["revenue", "profit"])`}
+      />
+    )
+    const profit = () => container.querySelectorAll(`path[fill="${INTELLIGENT_CHART[1]}"]`)
+    expect(profit()).toHaveLength(2)
+
+    await user.click(screen.getByText('Profit'))
+
+    expect(profit()).toHaveLength(0)
+    expect(container.querySelectorAll(`path[fill="${INTELLIGENT_CHART[0]}"]`)).toHaveLength(2)
+  })
+
+  it('writes value ticks in lakh and crore, never K or M', () => {
+    const { container } = render(
+      <OpenUiViz
+        markup={`root = Col([c])\nc = Chart("bar", ${QUARTERS}, "quarter", ["revenue"])`}
+      />
+    )
+    const ticks = [...container.querySelectorAll('.openui-bar-chart-y-tick')].map(
+      (tick) => tick.textContent ?? ''
+    )
+    expect(ticks.length).toBeGreaterThan(1)
+    expect(ticks.some((tick) => tick.endsWith('Cr'))).toBe(true)
+    for (const tick of ticks) expect(tick).not.toMatch(/[KMBT]$/)
+  })
+
+  it.each([
+    [
+      'epoch seconds',
+      '[{time: 1765424700, close: 1}, {time: 1765428300, close: 2}]',
+      'time',
+      ['09:15', '10:15'],
+    ],
+    [
+      'epoch milliseconds',
+      '[{ts: 1765424700000, close: 1}, {ts: 1765511100000, close: 2}]',
+      'ts',
+      ['11 Dec', '12 Dec'],
+    ],
+    [
+      'ISO dates',
+      '[{date: "2026-12-07", close: 1}, {date: "2026-12-08", close: 2}]',
+      'date',
+      ['07 Dec', '08 Dec'],
+    ],
+  ])('names x moments given as %s on the Indian clock', (_kind, rows, x, labels) => {
+    const { container } = render(
+      <OpenUiViz markup={`root = Col([c])\nc = Chart("line", ${rows}, "${x}", ["close"])`} />
+    )
+    const ticks = [...container.querySelectorAll('.openui-line-chart-x-tick')].map(
+      (tick) => tick.textContent ?? ''
+    )
+    expect(ticks).toEqual(labels)
+  })
+
+  it('names a series by its label, or by its field in words', () => {
+    render(
+      <OpenUiViz
+        markup={
+          'root = Col([c])\nc = Chart("bar", [{s: "NIFTY", call_oi: 4, pe_oi: 3}], "s", ["call_oi", "pe_oi"], null, null, null, ["Calls"])'
+        }
+      />
+    )
+    expect(screen.getByText('Calls')).toBeInTheDocument()
+    expect(screen.getByText('PE OI')).toBeInTheDocument()
+  })
+
+  it('breaks a line and draws no point where a figure is missing', () => {
+    const rows =
+      '[{strike: "24000", oi: 1200}, {strike: "24100", oi: 1300}, {strike: "24200", oi: null}, {strike: "24300", oi: 900}, {strike: "24400", oi: 950}]'
+    const line = render(
+      <OpenUiViz markup={`root = Col([c])\nc = Chart("line", ${rows}, "strike", ["oi"])`} />
+    )
+    const drawn = line.container.querySelector('.openui-line-chart-line')?.getAttribute('d') ?? ''
+    expect(drawn.match(/M/g)).toHaveLength(2)
+    line.unmount()
+
+    const points = render(
+      <OpenUiViz
+        markup={`root = Col([c])\nc = Chart("scatter", [{iv: 14, oi: 1200}, {iv: null, oi: 900}, {iv: 16, oi: null}], "iv", ["oi"])`}
+      />
+    )
+    expect(points.container.querySelectorAll('.openui-scatter-chart-dot')).toHaveLength(1)
+  })
+
+  it("draws series in the Intelligent UI library's six chart colours, in order", () => {
+    const rows = '[{k: "a", s1: 1, s2: 2, s3: 3, s4: 4, s5: 5, s6: 6}]'
+    const { container } = render(
+      <OpenUiViz
+        markup={`root = Col([c])\nc = Chart("bar", ${rows}, "k", ["s1", "s2", "s3", "s4", "s5", "s6"])`}
+      />
+    )
+    const fills = [...container.querySelectorAll('.openui-bar-chart-bar')].map((bar) =>
+      bar.getAttribute('fill')
+    )
+    expect(fills).toEqual([...INTELLIGENT_CHART])
+  })
+
+  it.each([
+    ['light', 'light', 'live'],
+    ['dark', 'dark', 'live'],
+    ['analyzer', 'light', 'analyzer'],
+  ] as const)('sits a view and a data view on the same card in %s', (theme, mode, appMode) => {
+    useThemeStore.setState({ mode, appMode })
+    const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
+    const vars = { ...APP[theme], ...themeOf(container).vars }
+    const card = DASHBOARD_THEME.surface ?? ''
+
+    expect(resolve(viewTokens.canvas, vars)).toBe(APP[theme]['--card'])
+    expect(resolve(card, vars)).toBe(APP[theme]['--card'])
   })
 })
 
@@ -265,7 +439,8 @@ function reads(tool: string): unknown[] {
 
 function answer(by: Record<string, (args: Record<string, unknown>) => unknown>) {
   client.post.mockImplementation(
-    async (_url: string, body: { tool: string; args: Record<string, unknown> }) => {
+    async (_url: string, body?: { tool: string; args: Record<string, unknown> }) => {
+      if (!body) return { data: {} }
       const reply = by[body.tool]
       if (!reply) throw new Error(`no answer for ${body.tool}`)
       const data = reply(body.args)
@@ -404,6 +579,126 @@ describe('a view on real data', () => {
     expect(container.textContent).not.toMatch(/\d/)
   })
 
+  it('dims under the spinner while a picker reads something new, not while a live field ticks', async () => {
+    let release = () => {}
+    client.post.mockImplementation(
+      async (_url: string, body: { tool: string; args: Record<string, unknown> }) => {
+        if (body.args.interval === '5m')
+          await new Promise<void>((done) => {
+            release = done
+          })
+        return {
+          data: {
+            status: 'success',
+            data: { candles: [{ timestamp: `t-${body.args.interval}`, close: 1 }] },
+            source: 'history read',
+            as_of: 1,
+            cached: false,
+          },
+        }
+      }
+    )
+    const user = userEvent.setup()
+    const { container } = view(
+      [
+        'root = Col([tfs, t, s])',
+        '$tf = "15m"',
+        'tfs = SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}])',
+        'h = Query("history", {symbol: "INFY", exchange: "NSE", interval: $tf}, {})',
+        'q = Query("live_ltp", {symbol: "SBIN", exchange: "NSE"}, {}, 1)',
+        't = Table(["Time"], @Each(h.candles, "c", [c.timestamp]))',
+        's = Title(@Format(q.ltp, "number", 2), "2xl")',
+      ].join('\n')
+    )
+    const content = () => container.querySelector<HTMLElement>('[aria-busy]')
+    expect(await screen.findByText('t-15m')).toBeInTheDocument()
+    await waitFor(() => expect(feed.live()).toEqual(['NSE:SBIN:LTP']))
+    await waitFor(() => expect(content()?.style.opacity).toBe('1'))
+
+    const seen: string[] = []
+    const watcher = new MutationObserver(() => seen.push(content()?.style.opacity ?? ''))
+    const node = content()
+    if (node) watcher.observe(node, { attributes: true, attributeFilter: ['style'] })
+    for (const ltp of [801, 802, 803]) {
+      act(() => feed.push('SBIN', 'NSE', { ltp }))
+      await new Promise((done) => setTimeout(done, 1100))
+    }
+    expect(await screen.findByText('803.00')).toBeInTheDocument()
+    expect(seen).not.toContain('0.7')
+    watcher.disconnect()
+
+    await user.click(screen.getByRole('radio', { name: '5 min' }))
+    await waitFor(() => expect(content()?.style.opacity).toBe('0.7'))
+    expect(screen.getByRole('status', { name: 'Loading data' })).toBeInTheDocument()
+
+    act(() => release())
+    expect(await screen.findByText('t-5m')).toBeInTheDocument()
+    await waitFor(() => expect(content()?.style.opacity).toBe('1'))
+    expect(screen.queryByRole('status', { name: 'Loading data' })).toBeNull()
+  }, 15_000)
+
+  it('offers Retry beside the Sources line when a read failed, and reads it again', async () => {
+    let fail = true
+    client.post.mockImplementation(async () => {
+      if (fail) {
+        throw Object.assign(new Error('down'), {
+          isAxiosError: true,
+          response: {
+            status: 502,
+            data: { message: 'OpenAlgo could not reach the broker.', state: 'failed' },
+          },
+        })
+      }
+      return {
+        data: {
+          status: 'success',
+          data: { availablecash: 1234.5 },
+          source: 'Funds',
+          as_of: 1,
+          cached: false,
+        },
+      }
+    })
+    const user = userEvent.setup()
+    view(
+      [
+        'root = Col([cash])',
+        'f = Query("funds", {}, {})',
+        'cash = Title(@Format(f.availablecash, "number", 2), "2xl")',
+      ].join('\n')
+    )
+    expect(await screen.findByText(/could not reach the broker/)).toBeInTheDocument()
+
+    fail = false
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByText('1,234.50')).toBeInTheDocument()
+    expect(reads('funds')).toHaveLength(2)
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull())
+  })
+
+  it('offers no Retry for a read that was refused, since reading again cannot help', async () => {
+    client.post.mockImplementation(async () => {
+      throw Object.assign(new Error('refused'), {
+        isAxiosError: true,
+        response: {
+          status: 403,
+          data: { message: 'This bot may not read funds.', state: 'refused' },
+        },
+      })
+    })
+    view(
+      [
+        'root = Col([cash])',
+        'f = Query("funds", {}, {})',
+        'cash = Title(@Format(f.availablecash, "number", 2), "2xl")',
+      ].join('\n')
+    )
+
+    expect(await screen.findByText(/may not read funds/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+
   it('leaves the implied volatility of a settled leg empty, and still shows its delta', async () => {
     answer({
       option_greeks: () => ({
@@ -482,6 +777,48 @@ describe('a view on real data', () => {
     expect(await screen.findByText(/Numbers typed by the assistant/)).toBeInTheDocument()
   })
 
+  it.each([
+    ['a $variable in a Title', 'root = Col([t])\n$p = 24500\nt = Title("LTP " + $p, "2xl")'],
+    [
+      'a $variable that reads another',
+      'root = Col([t])\n$a = 24500\n$b = $a\nt = Table(["LTP"], [[$b]])',
+    ],
+    [
+      'a $variable in a Chart',
+      'root = Col([c])\n$d = [{k: "A", v: 24500}]\nc = Chart("bar", $d, "k", ["v"])',
+    ],
+    ['short text', 'root = Col([t])\nt = Text("LTP 24k")'],
+    [
+      'a $variable in a dashboard Kpi',
+      'root = Dashboard([s])\n$p = 24500\ns = Section("", [Kpis([Kpi("LTP", $p)])])',
+    ],
+    [
+      'short text in a dashboard Kpi',
+      'root = Dashboard([s])\ns = Section("", [Kpis([Kpi("LTP", "24k")])])',
+    ],
+  ])('labels %s as typed, and still draws it', async (_name, markup) => {
+    const { container } = view(markup)
+
+    expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
+    expect(container.querySelector('[data-view]')).not.toHaveTextContent('could not be drawn')
+  })
+
+  it('does not call a figure typed for the $variable its read was asked with', async () => {
+    answer({ history: () => ({ candles: [{ close: 1 }, { close: 2 }] }) })
+    view(
+      [
+        'root = Col([p, t])',
+        '$n = 50',
+        'p = Slider($n, 10, 90, 10, "Bars")',
+        'h = Query("history", {symbol: "INFY", exchange: "NSE", interval: "D", bars: $n}, {candles: []})',
+        't = Table(["Close"], @Each(h.candles, "r", [r.close]))',
+      ].join('\n')
+    )
+
+    expect(await screen.findByText(/^Sources:/)).toBeInTheDocument()
+    expect(screen.queryByText(/Numbers typed by the assistant/)).toBeNull()
+  })
+
   it('names on the Sources line only the reads a drawn prop shows', async () => {
     answer({ quotes: () => ({ quote: { ltp: 1 } }), funds: () => ({ availablecash: 5 }) })
     view(
@@ -542,7 +879,7 @@ describe('a view on real data', () => {
         'chart = Chart("line", h.candles, "timestamp", ["close"])',
       ].join('\n')
     )
-    await waitFor(() => expect(container.querySelector('[data-chart="line"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('.openui-line-chart')).not.toBeNull())
     expect(reads('history')).toHaveLength(1)
 
     await user.click(screen.getByRole('combobox'))
@@ -554,7 +891,7 @@ describe('a view on real data', () => {
         { symbol: 'NIFTY', exchange: 'NSE_INDEX', interval: '1h' },
       ])
     )
-    expect(container.querySelector('[data-chart="line"]')).not.toBeNull()
+    expect(container.querySelector('.openui-line-chart')).not.toBeNull()
   })
 
   it('switches the chart type through a $variable without a new read', async () => {
@@ -577,12 +914,12 @@ describe('a view on real data', () => {
         'chart = Chart($kind, h.candles, "timestamp", ["close"])',
       ].join('\n')
     )
-    await waitFor(() => expect(container.querySelector('[data-chart="line"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('.openui-line-chart')).not.toBeNull())
 
     await user.click(screen.getByRole('radio', { name: 'bar' }))
 
-    await waitFor(() => expect(container.querySelector('[data-chart="bar"]')).not.toBeNull())
-    expect(container.querySelector('[data-chart="line"]')).toBeNull()
+    await waitFor(() => expect(container.querySelector('.openui-bar-chart')).not.toBeNull())
+    expect(container.querySelector('.openui-line-chart')).toBeNull()
     expect(reads('history')).toHaveLength(1)
   })
 
@@ -650,9 +987,9 @@ describe('a view on real data', () => {
     for (const name of ['--foreground', '--muted-foreground', '--card', '--border']) {
       expect(frame?.style.getPropertyValue(name)).toContain('--openui-intelligent-')
     }
-    expect(resolve(frame?.style.getPropertyValue('--foreground') ?? '', vars)).toBe(
-      defaultDarkTheme.textNeutralPrimary
-    )
+    expect(
+      resolve(frame?.style.getPropertyValue('--foreground') ?? '', { ...APP.dark, ...vars })
+    ).toBe(APP.dark['--foreground'])
     expect(reads('live_quotes')).toEqual([
       { symbols: [{ symbol: 'SBIN', exchange: 'NSE' }], mode: 'LTP' },
     ])
@@ -867,7 +1204,7 @@ describe('a view on figures from the web', () => {
       <ViewScopeContext.Provider value={{ conversationId: CHAT, sources }}>
         <Renderer response={CITING} library={agentViewLibrary} onAction={onAction}>
           <Renderer.Content />
-          <ViewSources />
+          <ViewSources program={readAgentView(CITING)} />
         </Renderer>
       </ViewScopeContext.Provider>
     )
@@ -1045,5 +1382,210 @@ describe('a view that fails to draw', () => {
     )
     expect(screen.getByText(/This view could not be drawn/)).toBeInTheDocument()
     quiet.mockRestore()
+  })
+
+  it('says part of it could not be drawn in the Sources note when the renderer drops a part', async () => {
+    const { container } = render(
+      <OpenUiViz
+        markup={[
+          'root = Col([t, c])',
+          't = Text("Gold and silver.")',
+          'c = Chart("doughnut", [{k: "Gold", v: 20}, {k: "Silver", v: 80}], "k", ["v"])',
+        ].join('\n')}
+      />
+    )
+
+    expect(screen.getByText('Gold and silver.')).toBeInTheDocument()
+    const note = await waitFor(() => {
+      const found = container.querySelector('[data-view-sources]')
+      if (!found) throw new Error('no Sources note')
+      return found
+    })
+    expect(note).toHaveTextContent('Part of this view could not be drawn')
+  })
+
+  it('says so when a part throws while it draws', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const chart = agentViewLibrary.components.Chart
+    vi.spyOn(chart, 'component').mockImplementation(() => {
+      throw new Error('bad rows')
+    })
+    const { container } = render(<OpenUiViz markup={CARD_WITH_CHART} />)
+
+    expect(
+      await within(container).findByText(/Part of this view could not be drawn/)
+    ).toBeInTheDocument()
+    quiet.mockRestore()
+  })
+
+  it('keeps saying so when the renderer checks the view again and the part is still missing', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(agentViewLibrary.components.Chart, 'component').mockImplementation(() => {
+      throw new Error('bad rows')
+    })
+    const user = userEvent.setup()
+    const { container } = render(
+      <OpenUiViz
+        markup={[
+          'root = Col([tfs, picked, c])',
+          '$tf = "15m"',
+          'tfs = SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}])',
+          'picked = Text("Picked " + $tf)',
+          'c = Chart("line", [{t: "a", v: 1}, {t: "b", v: 2}], "t", ["v"])',
+        ].join('\n')}
+      />
+    )
+    expect(
+      await within(container).findByText(/Part of this view could not be drawn/)
+    ).toBeInTheDocument()
+    const removed: string[] = []
+    const watch = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.removedNodes) removed.push(node.textContent ?? '')
+    })
+    watch.observe(container, { childList: true, subtree: true })
+
+    await user.click(screen.getByRole('radio', { name: '5 min' }))
+    expect(await screen.findByText('Picked 5m')).toBeInTheDocument()
+    await act(async () => {})
+    watch.disconnect()
+
+    expect(removed.filter((text) => text.includes('could not be drawn'))).toEqual([])
+    expect(container).toHaveTextContent('Part of this view could not be drawn')
+    quiet.mockRestore()
+  })
+
+  it.each([
+    [
+      'an argument past the last one',
+      'root = Col([t, b])\nt = Text("Gold.")\nb = Badge("Open", "success", "check", "extra")',
+    ],
+    ['a program with no root line, drawn from its first view', 'main = Col([Text("Gold.")])'],
+    [
+      'an optional argument it drops',
+      'root = Col([t, c])\nt = Text("Gold.")\nc = Chart("bar", [{k: "a", v: 1}], "k", ["v"], null, "yes")',
+    ],
+  ])('adds no note for %s, which still draws', async (_case, markup) => {
+    const { container } = render(<OpenUiViz markup={markup} />)
+
+    expect(screen.getByText('Gold.')).toBeInTheDocument()
+    await act(async () => {})
+    expect(container).not.toHaveTextContent('Part of this view could not be drawn')
+  })
+
+  it('adds no such note to a view that drew whole', async () => {
+    const { container } = render(<OpenUiViz markup={FINISHED} />)
+
+    expect(screen.getByText('Three open positions.')).toBeInTheDocument()
+    await act(async () => {})
+    expect(container).not.toHaveTextContent('Part of this view could not be drawn')
+  })
+})
+
+const SHAREHOLDING = 'https://www.bseindia.com/corporates/shpSecurities.aspx?scripcd=500325'
+const DASHBOARD = [
+  'root = Dashboard([lead, detail, src])',
+  'lead = Section("", [Kpis([Kpi("Promoters", 50.1, "percent"), Kpi("Public", 11.2, "percent")]), Row([holders, movers])])',
+  'holders = Card("RELIANCE shareholding", [Donut(["Promoters", "FIIs", "DIIs", "Public"], [50.1, 19.2, 19.5, 11.2], "percent")], "half")',
+  'movers = Card("Largest holders", [Leaderboard(["LIC", "SBI MF", "Vanguard"], [6.4, 2.1, 1.8], "percent")], "half")',
+  'detail = Section("Detail", [Row([Card("Holders", [Table([Column("Holder", ["Promoters", "FIIs"], "primary"), Column("Share", [50.1, 19.2], "number", "percent")])], "full")])])',
+  `src = WebSources([{url: "${SHAREHOLDING}", title: "Shareholding pattern"}])`,
+].join('\n')
+
+/** The dashboard library's class names in a drawn tree, sorted, once each. */
+function dashboardClasses(root: HTMLElement): string[] {
+  const names = new Set<string>()
+  for (const element of root.querySelectorAll('[class]')) {
+    for (const name of element.classList) {
+      if (name.startsWith('openui-dashboard-')) names.add(name)
+    }
+  }
+  return [...names].sort()
+}
+
+describe('a view rooted at Dashboard', () => {
+  beforeEach(() => client.post.mockReset())
+
+  it('is drawn by the dashboard library: the same parts the reference draws for Donut, Leaderboard, Kpis and Table', async () => {
+    const reference = render(
+      <DashboardThemeProvider mode="light">
+        <Renderer
+          response={DASHBOARD.split('\nsrc = ')[0].replace(', src])', '])')}
+          library={dashboardLibrary}
+        />
+      </DashboardThemeProvider>
+    )
+    const expected = dashboardClasses(reference.container)
+    reference.unmount()
+    const { container } = view(DASHBOARD, { pages: [SHAREHOLDING] })
+
+    await waitFor(() => expect(container.querySelector('.openui-dashboard-kpis')).not.toBeNull())
+    expect(expected).toContain('openui-dashboard-kpis')
+    expect(dashboardClasses(container)).toEqual(expected)
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    expect(screen.getByText('RELIANCE shareholding')).toHaveClass('openui-dashboard-card-title')
+    expect(screen.getByText('Largest holders')).toHaveClass('openui-dashboard-card-title')
+  })
+
+  it('takes Card, Row and Table from the dashboard library under Dashboard and from Intelligent UI under Col', async () => {
+    const dashboard = view(
+      'root = Dashboard([s])\ns = Section("", [Row([Card("Funds", [Table([Column("Fund", ["A"])])])])])'
+    )
+    expect(await screen.findByText('Funds')).toHaveClass('openui-dashboard-card-title')
+    expect(dashboard.container.querySelector('.openui-dashboard-card')).not.toBeNull()
+    expect(dashboard.container.querySelector('.openui-dashboard-row')).not.toBeNull()
+    expect(dashboard.container.querySelector('.openui-intelligent-card')).toBeNull()
+    dashboard.unmount()
+
+    const col = view('root = Col([Card([Row([Text("A")]), Table(["Fund"], [["A"]])])])')
+    expect(col.container.querySelector('.openui-intelligent-card')).not.toBeNull()
+    expect(col.container.querySelector('.openui-intelligent-row')).not.toBeNull()
+    expect(col.container.querySelector('.openui-dashboard-card')).toBeNull()
+    expect(col.container.querySelector('.openui-dashboard-row')).toBeNull()
+  })
+
+  it('draws under the dashboard theme on OpenAlgo surfaces', async () => {
+    const { container } = view(DASHBOARD)
+    await screen.findByText('RELIANCE shareholding')
+    const holder = container.querySelector<HTMLElement>('[data-dashboard-mode]')
+
+    expect(holder?.getAttribute('data-dashboard-mode')).toBe('light')
+    expect(holder?.style.getPropertyValue('--openui-dashboard-surface').trim()).toBe(
+      DASHBOARD_THEME.surface
+    )
+  })
+
+  it('labels written figures with the cited site, and as typed without a page', async () => {
+    const cited = view(DASHBOARD, { pages: [SHAREHOLDING] })
+    expect(await screen.findByText('From the web (bseindia.com)')).toBeInTheDocument()
+    expect(screen.queryByText('Numbers typed by the assistant')).toBeNull()
+    cited.unmount()
+
+    view(DASHBOARD.replace(', src])', '])').split('\nsrc = ')[0])
+    expect(await screen.findByText('Numbers typed by the assistant')).toBeInTheDocument()
+  })
+
+  it('reads a Query through the view route and draws its rows in the library Table', async () => {
+    answer({
+      positions: () => ({
+        positions: [
+          { symbol: 'SBIN', pnl: 1250.5 },
+          { symbol: 'INFY', pnl: -320 },
+        ],
+      }),
+    })
+    view(
+      [
+        'root = Dashboard([s])',
+        'pos = Query("positions", {}, {positions: []})',
+        's = Section("", [Row([Card("Open positions", [Table([Column("Symbol", pos.positions.symbol, "primary"), Column("P&L", pos.positions.pnl, "number", "currency")])])])])',
+      ].join('\n')
+    )
+
+    const table = await screen.findByRole('table')
+    await waitFor(() => expect(within(table).getByText('SBIN')).toBeInTheDocument())
+    expect(await screen.findByText('Sources: positions read')).toBeInTheDocument()
+    expect(screen.queryByText(/Numbers typed by the assistant/)).toBeNull()
+    expect(reads('positions')).toEqual([{}])
   })
 })

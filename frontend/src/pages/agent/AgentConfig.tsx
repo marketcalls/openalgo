@@ -5,7 +5,7 @@
  * becomes a strip of tabs above the section.
  *
  * The route sits under `FullWidthLayout`, which renders no navigation of its
- * own, so this page renders `Navbar` itself exactly as /agent and /trading do.
+ * own, so this page renders the app frame (`AppChrome`) itself, as /agent does.
  * The layout gives it an `h-screen` flex column with `overflow-hidden`, so the
  * header bar is a `shrink-0` row and everything below it is one
  * `flex-1 min-h-0` scroll region. `min-h-0` is load-bearing: a flex item's
@@ -30,9 +30,9 @@ import {
   listModels,
 } from '@/api/agent'
 import { BackupModelRow } from '@/components/agent/config/BackupModelRow'
-import { ColorUserBubblesRow } from '@/components/agent/config/ColorUserBubblesRow'
 import { ChatAppsGroup } from '@/components/agent/config/ChatAppsGroup'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
+import { ColorUserBubblesRow } from '@/components/agent/config/ColorUserBubblesRow'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
 import { EngineRetestRow } from '@/components/agent/config/EngineRetestRow'
 import { EngineRows } from '@/components/agent/config/EnginesPanel'
@@ -61,11 +61,12 @@ import {
   webSearchStatus,
 } from '@/components/agent/config/settingsStatus'
 import { TradingRow } from '@/components/agent/config/TradingRow'
+import { UsagePanel } from '@/components/agent/config/UsagePanel'
 import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
 import { MoveAgentSection } from '@/components/agent/transfer/MoveAgentSection'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
-import { Navbar } from '@/components/layout/Navbar'
+import { AppChrome } from '@/components/layout/AppChrome'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -74,7 +75,7 @@ function Section({ name, children }: { name: string; children: ReactNode }) {
   return (
     <ErrorBoundary
       fallback={
-        <Alert variant="destructive">
+        <Alert variant="destructive" className="m-3 w-auto md:m-4">
           <AlertDescription>
             {name} could not be shown. The error has been logged; reload the page to try again. The
             other sections still work.
@@ -114,9 +115,12 @@ function ModelsSection() {
 
   return (
     <>
-      <section aria-labelledby={headingId} className="space-y-2">
-        <div className="flex min-h-8 flex-col justify-center gap-0.5 px-1">
-          <h2 id={headingId} className="text-sm font-medium">
+      <section
+        aria-labelledby={headingId}
+        className="border-b border-line [--tw-border-style:var(--rule-style)]"
+      >
+        <div className="flex min-h-12 flex-col justify-center gap-0.5 border-b border-line px-3 py-1.5 [--tw-border-style:var(--rule-style)] md:px-4">
+          <h2 id={headingId} className="text-sm font-semibold text-foreground">
             Your models
           </h2>
           <StatusLine status={yours.status} />
@@ -133,7 +137,9 @@ function ModelsSection() {
           <ChatGptSubscriptionPanel />
         </SettingsItem>
       </SettingsGroup>
-      <ProviderCatalogPanel />
+      <div className="p-3 md:p-4">
+        <ProviderCatalogPanel />
+      </div>
     </>
   )
 }
@@ -209,6 +215,8 @@ function SectionBody({
           <SpendLimitRow />
         </SettingsGroup>
       )
+    case 'usage':
+      return <UsagePanel />
     case 'trading':
       return (
         <SettingsGroup label="Trading">
@@ -219,7 +227,9 @@ function SectionBody({
       return <ChatAppsGroup />
     case 'connectors':
       return connector ? (
-        <McpConnectorPage kind={connector.kind} name={connector.name} />
+        <div className="p-3 md:p-4">
+          <McpConnectorPage kind={connector.kind} name={connector.name} />
+        </div>
       ) : (
         <McpPanel />
       )
@@ -236,7 +246,8 @@ function SectionList({ open }: { open: ConfigSection }) {
   return (
     <nav
       aria-label="Settings sections"
-      className="no-scrollbar flex shrink-0 gap-1 overflow-x-auto border-b px-3 py-2 lg:w-64 lg:flex-col lg:overflow-x-visible lg:overflow-y-auto lg:border-r lg:border-b-0 lg:p-3"
+      // Below 1024 a scrolling strip of tabs; from 1024 a 240 column with hints.
+      className="no-scrollbar flex shrink-0 overflow-x-auto border-b border-line px-1 [--tw-border-style:var(--rule-style)] lg:w-60 lg:flex-col lg:gap-0.5 lg:overflow-x-visible lg:overflow-y-auto lg:border-r lg:border-b-0 lg:p-2"
     >
       {CONFIG_SECTIONS.map((section) => {
         const current = section.slug === open.slug
@@ -246,14 +257,22 @@ function SectionList({ open }: { open: ConfigSection }) {
             to={sectionPath(section.slug)}
             aria-current={current ? 'page' : undefined}
             className={cn(
-              'flex shrink-0 flex-col gap-0.5 rounded-lg px-3 py-2 text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none lg:whitespace-normal',
+              'relative flex min-h-11 shrink-0 flex-col justify-center gap-0.5 border-b-2 border-transparent px-3 py-2 text-sm whitespace-nowrap transition-colors duration-120 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none lg:rounded-md lg:border-b-0 lg:whitespace-normal',
+              // The current section reads as the rail's current item: pressed
+              // ground and a 2 px accent rule; as a tab below 1024, the rule underlines it.
               current
-                ? 'bg-muted font-medium text-foreground'
-                : 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+                ? 'border-brand font-medium text-foreground lg:bg-pressed lg:before:absolute lg:before:inset-y-0 lg:before:left-0 lg:before:w-0.5 lg:before:bg-brand'
+                : 'text-text-2 hover:text-foreground lg:hover:bg-raised'
             )}
           >
             {section.title}
-            <span className="hidden text-xs font-normal text-muted-foreground lg:block">
+            {/* text-3 on the current item's pressed ground is under 4.5:1 at 12 px. */}
+            <span
+              className={cn(
+                'hidden text-xs font-normal lg:block',
+                current ? 'text-text-2' : 'text-text-3'
+              )}
+            >
               {section.hint}
             </span>
           </Link>
@@ -270,25 +289,23 @@ export default function AgentConfig() {
   if (open === null) return <Navigate to="/agent/config" replace />
 
   return (
-    <>
-      {/* Full-bleed page: the nav spans the viewport rather than Layout's
-          centred container. See NavbarProps.fluid. */}
-      <Navbar fluid />
+    <AppChrome fill>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <header className="flex shrink-0 items-center gap-3 border-b px-4 py-3 sm:px-6">
-          <Button asChild variant="ghost" size="sm">
+        <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-1.5 [--tw-border-style:var(--rule-style)] xl:px-2.5">
+          <Button asChild variant="ghost" size="sm" className="max-md:h-11">
             <Link to="/agent">
               <ArrowLeft className="h-4 w-4" aria-hidden />
               Back to chat
             </Link>
           </Button>
-          <h1 className="text-base leading-none font-semibold">Agent settings</h1>
+          <h1 className="text-base leading-none font-semibold text-foreground">Agent settings</h1>
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           <SectionList open={open} />
           <div key={open.slug} className="min-h-0 flex-1 overflow-y-auto">
-            <div className={cn('w-full space-y-8 px-4 py-6 sm:px-8', !open.wide && 'max-w-5xl')}>
+            {/* Full width: groups are panels on hairlines, edge to edge. */}
+            <div className={cn('w-full pb-8', !open.wide && 'space-y-6')}>
               <Section name={open.title}>
                 <SectionBody slug={open.slug} connector={connector} />
               </Section>
@@ -296,6 +313,6 @@ export default function AgentConfig() {
           </div>
         </div>
       </div>
-    </>
+    </AppChrome>
   )
 }

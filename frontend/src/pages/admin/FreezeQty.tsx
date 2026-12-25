@@ -1,6 +1,5 @@
-import { ArrowLeft, Pencil, Plus, Save, Search, Snowflake, Trash2, Upload, X } from 'lucide-react'
+import { Inbox, Pencil, Plus, Save, Search, Trash2, Upload, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
 import { adminApi } from '@/api/admin'
 import {
   AlertDialog,
@@ -12,8 +11,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { CodeTag, SkeletonRows } from '@/components/ui/data-parts'
 import {
   Dialog,
   DialogContent,
@@ -39,10 +38,138 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
 import type { FreezeQty } from '@/types/admin'
 import { showToast } from '@/utils/toast'
+import {
+  AdminBand,
+  AdminPage,
+  AdminPanel,
+  AdminSummaryStrip,
+  BAND_BUTTON,
+  BackArrow,
+  FIELD,
+  ROW_ICON,
+  TABLE_INSET,
+} from './AdminParts'
 
 const EXCHANGES = ['NFO', 'BFO', 'CDS', 'MCX']
+
+type FreezeRowProps = {
+  entry: FreezeQty
+  editing: boolean
+  editValue: string
+  isSaving: boolean
+  onEditValue: (value: string) => void
+  onEdit: () => void
+  onSave: () => void
+  onCancel: () => void
+  onDelete: () => void
+}
+
+/** One symbol's freeze quantity; while edited, the quantity becomes an input on a raised row. */
+function FreezeRow({
+  entry,
+  editing,
+  editValue,
+  isSaving,
+  onEditValue,
+  onEdit,
+  onSave,
+  onCancel,
+  onDelete,
+}: FreezeRowProps) {
+  return (
+    <TableRow className={cn('md:[&>td]:py-1', editing && 'bg-raised hover:bg-raised')}>
+      <TableCell className="max-md:pr-1 max-md:py-1">
+        <CodeTag>{entry.exchange}</CodeTag>
+      </TableCell>
+      <TableCell className="truncate font-mono font-medium max-md:w-full max-md:py-1">
+        {entry.symbol}
+      </TableCell>
+      <TableCell className="text-right font-mono max-md:py-1">
+        {editing ? (
+          <Input
+            type="number"
+            value={editValue}
+            onChange={(e) => onEditValue(e.target.value)}
+            className="ml-auto h-11 w-28 text-right font-mono md:h-7"
+            min={1}
+            aria-label={`Freeze quantity for ${entry.symbol}`}
+          />
+        ) : (
+          entry.freeze_qty.toLocaleString()
+        )}
+      </TableCell>
+      <TableCell className="max-md:py-1 md:pl-6">
+        {editing ? (
+          <div className="flex items-center md:gap-1">
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className={ROW_ICON}
+              onClick={onSave}
+              disabled={isSaving}
+              title="Save changes"
+              aria-label={`Save freeze quantity for ${entry.symbol}`}
+            >
+              <Save />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className={ROW_ICON}
+              onClick={onCancel}
+              title="Cancel editing"
+              aria-label={`Cancel editing ${entry.symbol}`}
+            >
+              <X />
+            </Button>
+          </div>
+        ) : (
+          <div className="flex items-center md:gap-1">
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className={ROW_ICON}
+              onClick={onEdit}
+              title="Edit freeze quantity"
+              aria-label={`Edit freeze quantity for ${entry.symbol}`}
+            >
+              <Pencil />
+            </Button>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              className={cn(ROW_ICON, 'text-loss hover:text-loss')}
+              onClick={onDelete}
+              title="Delete entry"
+              aria-label={`Delete freeze quantity for ${entry.symbol}`}
+            >
+              <Trash2 />
+            </Button>
+          </div>
+        )}
+      </TableCell>
+    </TableRow>
+  )
+}
+
+function EmptyRow({ searching }: { searching: boolean }) {
+  const Icon = searching ? Search : Inbox
+  return (
+    <TableRow className="hover:bg-transparent">
+      <TableCell colSpan={4} className="py-12">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Icon aria-hidden="true" className="text-text-3 size-6" />
+          <p className="text-foreground text-sm leading-5 font-medium">
+            {searching ? 'No matching entries found' : 'No freeze quantities configured'}
+          </p>
+        </div>
+      </TableCell>
+    </TableRow>
+  )
+}
 
 export default function FreezeQtyPage() {
   const [freezeData, setFreezeData] = useState<FreezeQty[]>([])
@@ -211,190 +338,106 @@ export default function FreezeQtyPage() {
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      </div>
-    )
-  }
-
   return (
-    <div className="py-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-2">
-            <Link to="/admin" className="text-muted-foreground hover:text-foreground">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Snowflake className="h-6 w-6" />
-              Freeze Quantities
-            </h1>
-          </div>
-          <p className="text-muted-foreground">
-            Manage F&O freeze quantity limits for automatic order splitting
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => setShowUploadDialog(true)}>
-            <Upload className="h-4 w-4 mr-2" />
-            Upload CSV
-          </Button>
-          <Button onClick={() => setShowAddDialog(true)}>
-            <Plus className="h-4 w-4 mr-2" />
-            Add Entry
-          </Button>
-        </div>
-      </div>
+    <AdminPage
+      title="Freeze Quantities"
+      aria-busy={isLoading || undefined}
+      // The first load blocks the page, so nothing is acted on before the data arrives.
+      inert={isLoading || undefined}
+    >
+      <AdminBand
+        back={<BackArrow />}
+        description="Manage F&O freeze quantity limits for automatic order splitting"
+        actions={
+          <>
+            <Button
+              variant="outline"
+              className={BAND_BUTTON}
+              onClick={() => setShowUploadDialog(true)}
+            >
+              <Upload />
+              Upload CSV
+            </Button>
+            <Button className={BAND_BUTTON} onClick={() => setShowAddDialog(true)}>
+              <Plus />
+              Add Entry
+            </Button>
+          </>
+        }
+      />
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">{freezeData.length}</p>
-            <p className="text-sm text-muted-foreground">Total Symbols</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">
-              {freezeData.filter((f) => f.exchange === 'NFO').length}
-            </p>
-            <p className="text-sm text-muted-foreground">NFO Symbols</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4 text-center">
-            <p className="text-2xl font-bold">
-              {freezeData.filter((f) => f.exchange !== 'NFO').length}
-            </p>
-            <p className="text-sm text-muted-foreground">Other Exchanges</p>
-          </CardContent>
-        </Card>
-      </div>
+      <AdminSummaryStrip
+        loading={isLoading}
+        items={[
+          { label: 'Total Symbols', value: freezeData.length },
+          {
+            label: 'NFO Symbols',
+            value: freezeData.filter((f) => f.exchange === 'NFO').length,
+          },
+          {
+            label: 'Other Exchanges',
+            value: freezeData.filter((f) => f.exchange !== 'NFO').length,
+          },
+        ]}
+      />
 
-      {/* Search and Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Freeze Quantity List</CardTitle>
-          <CardDescription>{filteredData.length} entries total</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {/* Search */}
-          <div className="flex items-center gap-2 mb-4">
-            <div className="relative flex-1 max-w-sm">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search by symbol or exchange..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-9"
-              />
-            </div>
+      <AdminPanel
+        title="Freeze Quantity List"
+        meta={isLoading ? null : `${filteredData.length} entries total`}
+        actions={
+          <div className="relative w-full md:w-[280px]">
+            <Search
+              aria-hidden="true"
+              className="text-text-3 pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2"
+            />
+            <Input
+              placeholder="Search by symbol or exchange..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="h-11 pl-8 md:h-7 md:text-xs"
+            />
           </div>
-
-          {/* Table */}
-          <div className="border rounded-md">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Exchange</TableHead>
-                  <TableHead>Symbol</TableHead>
-                  <TableHead>Freeze Qty</TableHead>
-                  <TableHead className="w-[100px]">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredData.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
-                      {searchQuery
-                        ? 'No matching entries found'
-                        : 'No freeze quantities configured'}
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredData.map((entry) => (
-                    <TableRow key={entry.id}>
-                      <TableCell className="font-medium">{entry.exchange}</TableCell>
-                      <TableCell>{entry.symbol}</TableCell>
-                      <TableCell>
-                        {editingId === entry.id ? (
-                          <div className="flex items-center gap-2">
-                            <Input
-                              type="number"
-                              value={editValue}
-                              onChange={(e) => setEditValue(e.target.value)}
-                              className="w-24 h-8"
-                              min={1}
-                              aria-label={`Freeze quantity for ${entry.symbol}`}
-                            />
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-8 w-8"
-                              onClick={() => handleSaveEdit(entry.id)}
-                              disabled={isSaving}
-                              title="Save changes"
-                              aria-label={`Save freeze quantity for ${entry.symbol}`}
-                            >
-                              <Save className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-8 w-8"
-                              onClick={() => setEditingId(null)}
-                              title="Cancel editing"
-                              aria-label={`Cancel editing ${entry.symbol}`}
-                            >
-                              <X className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        ) : (
-                          entry.freeze_qty.toLocaleString()
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        {editingId !== entry.id && (
-                          <div className="flex items-center gap-1">
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-8 w-8"
-                              onClick={() => handleEdit(entry)}
-                              title="Edit freeze quantity"
-                              aria-label={`Edit freeze quantity for ${entry.symbol}`}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="h-8 w-8 text-destructive hover:text-destructive"
-                              onClick={() => setDeleteEntry(entry)}
-                              title="Delete entry"
-                              aria-label={`Delete freeze quantity for ${entry.symbol}`}
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </Button>
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </CardContent>
-      </Card>
+        }
+        stackActions
+        className="md:flex-1"
+      >
+        <Table className={cn('md:table-fixed', TABLE_INSET)}>
+          <TableHeader className="max-md:sr-only">
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-22 xl:w-24">Exchange</TableHead>
+              <TableHead className="w-60 xl:w-[280px]">Symbol</TableHead>
+              <TableHead className="w-36 text-right xl:w-40">Freeze Qty</TableHead>
+              <TableHead className="pl-6">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <SkeletonRows rows={10} widths={['w-10', 'w-24', 'ml-auto w-14', 'w-12']} />
+            ) : filteredData.length === 0 ? (
+              <EmptyRow searching={!!searchQuery} />
+            ) : (
+              filteredData.map((entry) => (
+                <FreezeRow
+                  key={entry.id}
+                  entry={entry}
+                  editing={editingId === entry.id}
+                  editValue={editValue}
+                  isSaving={isSaving}
+                  onEditValue={setEditValue}
+                  onEdit={() => handleEdit(entry)}
+                  onSave={() => handleSaveEdit(entry.id)}
+                  onCancel={() => setEditingId(null)}
+                  onDelete={() => setDeleteEntry(entry)}
+                />
+              ))
+            )}
+          </TableBody>
+        </Table>
+      </AdminPanel>
 
       {/* Add Dialog */}
       <Dialog open={showAddDialog} onOpenChange={setShowAddDialog}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-[400px]">
           <DialogHeader>
             <DialogTitle>Add Freeze Quantity</DialogTitle>
             <DialogDescription>
@@ -402,33 +445,34 @@ export default function FreezeQtyPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Exchange</Label>
               <Select
                 value={newEntry.exchange}
                 onValueChange={(value) => setNewEntry({ ...newEntry, exchange: value })}
               >
-                <SelectTrigger>
+                <SelectTrigger className={cn('font-mono', FIELD)}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {EXCHANGES.map((ex) => (
-                    <SelectItem key={ex} value={ex}>
+                    <SelectItem key={ex} value={ex} className="font-mono">
                       {ex}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Symbol</Label>
               <Input
                 placeholder="e.g., NIFTY, RELIANCE"
                 value={newEntry.symbol}
                 onChange={(e) => setNewEntry({ ...newEntry, symbol: e.target.value })}
+                className={cn('font-mono placeholder:font-sans', FIELD)}
               />
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Freeze Quantity</Label>
               <Input
                 type="number"
@@ -436,14 +480,15 @@ export default function FreezeQtyPage() {
                 value={newEntry.freeze_qty}
                 onChange={(e) => setNewEntry({ ...newEntry, freeze_qty: e.target.value })}
                 min={1}
+                className={cn('font-mono placeholder:font-sans', FIELD)}
               />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowAddDialog(false)}>
+            <Button variant="outline" className={FIELD} onClick={() => setShowAddDialog(false)}>
               Cancel
             </Button>
-            <Button onClick={handleAdd} disabled={isAdding}>
+            <Button className={FIELD} onClick={handleAdd} disabled={isAdding}>
               {isAdding ? 'Adding...' : 'Add Entry'}
             </Button>
           </DialogFooter>
@@ -452,7 +497,7 @@ export default function FreezeQtyPage() {
 
       {/* Upload Dialog */}
       <Dialog open={showUploadDialog} onOpenChange={setShowUploadDialog}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-[400px]">
           <DialogHeader>
             <DialogTitle>Upload Freeze Quantities CSV</DialogTitle>
             <DialogDescription>
@@ -461,38 +506,40 @@ export default function FreezeQtyPage() {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4">
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>Exchange</Label>
               <Select value={uploadExchange} onValueChange={setUploadExchange}>
-                <SelectTrigger>
+                <SelectTrigger className={cn('font-mono', FIELD)}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {EXCHANGES.map((ex) => (
-                    <SelectItem key={ex} value={ex}>
+                    <SelectItem key={ex} value={ex} className="font-mono">
                       {ex}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               <Label>CSV File</Label>
+              {/* The browser draws the chooser and its own words; only its look is set here. */}
               <Input
                 type="file"
                 accept=".csv"
                 onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                className="text-text-2 h-auto cursor-pointer rounded-none border-0 bg-transparent px-0 py-0 font-mono text-xs file:mr-3 file:h-11 file:cursor-pointer file:rounded-md file:border file:border-solid file:border-edge file:px-3 file:font-sans file:text-sm file:text-foreground hover:file:bg-raised focus-visible:outline-offset-4 md:file:h-8 md:text-xs"
               />
-              <p className="text-xs text-muted-foreground">
+              <p className="text-text-2 text-xs leading-4">
                 CSV should have columns: SYMBOL, VOL_FRZ_QTY (or FRZ_QTY)
               </p>
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowUploadDialog(false)}>
+            <Button variant="outline" className={FIELD} onClick={() => setShowUploadDialog(false)}>
               Cancel
             </Button>
-            <Button onClick={handleUpload} disabled={isUploading || !uploadFile}>
+            <Button className={FIELD} onClick={handleUpload} disabled={isUploading || !uploadFile}>
               {isUploading ? 'Uploading...' : 'Upload'}
             </Button>
           </DialogFooter>
@@ -510,13 +557,17 @@ export default function FreezeQtyPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} disabled={isDeleting}>
+            <AlertDialogCancel className={FIELD}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDelete}
+              disabled={isDeleting}
+              className={cn(buttonVariants({ variant: 'destructive' }), FIELD)}
+            >
               {isDeleting ? 'Deleting...' : 'Delete'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </AdminPage>
   )
 }

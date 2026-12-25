@@ -56,7 +56,7 @@ def sse(payload: dict[str, Any]) -> str:
 
 
 def booked_at(moment: datetime, **fields: Any) -> None:
-    usage_ledger.book(usage(**fields), kind=usage_ledger.TURN, conversation_id=None)
+    usage_ledger.book(usage(**fields), kind=usage_ledger.TURN, conversation_id=None, source="you")
     newest = rows()[-1]
     newest.ts = moment.astimezone(UTC).replace(tzinfo=None)
     agent_db.db_session.commit()
@@ -70,6 +70,7 @@ class TestBook:
             usage(cached_tokens=200, reasoning_tokens=40, cost_usd=0.0042, model="gpt-4o-mini"),
             kind=usage_ledger.TURN,
             conversation_id=chat,
+            source="you",
             run_id="run-1",
         )
 
@@ -91,15 +92,23 @@ class TestBook:
         assert row.cost_usd == pytest.approx(0.0042)
 
     def test_nothing_is_booked_for_a_stream_that_reported_nothing(self, store):
-        assert not usage_ledger.book(None, kind=usage_ledger.TURN, conversation_id=None)
         assert not usage_ledger.book(
-            usage(input_tokens=0, output_tokens=0), kind=usage_ledger.TURN, conversation_id=None
+            None, kind=usage_ledger.TURN, conversation_id=None, source="you"
+        )
+        assert not usage_ledger.book(
+            usage(input_tokens=0, output_tokens=0),
+            kind=usage_ledger.TURN,
+            conversation_id=None,
+            source="you",
         )
         assert rows() == []
 
     def test_an_unknown_billing_kind_counts_as_money_spent(self, store):
         usage_ledger.book(
-            usage(billing="mystery", cost_usd=0.5), kind=usage_ledger.TURN, conversation_id=None
+            usage(billing="mystery", cost_usd=0.5),
+            kind=usage_ledger.TURN,
+            conversation_id=None,
+            source="you",
         )
 
         assert rows()[0].billing == "metered"
@@ -108,7 +117,9 @@ class TestBook:
 
     @pytest.mark.parametrize("cost", [float("nan"), float("inf"), -1.0, True, "cheap"])
     def test_a_cost_that_is_not_a_price_is_booked_as_unknown(self, store, cost):
-        usage_ledger.book(usage(cost_usd=cost), kind=usage_ledger.TURN, conversation_id=None)
+        usage_ledger.book(
+            usage(cost_usd=cost), kind=usage_ledger.TURN, conversation_id=None, source="you"
+        )
 
         assert rows()[0].cost_usd is None
 
@@ -117,6 +128,7 @@ class TestBook:
             usage(input_tokens=-5, output_tokens="many", cost_usd=0.1),
             kind=usage_ledger.TURN,
             conversation_id=None,
+            source="you",
         )
 
         row = rows()[0]
@@ -126,12 +138,12 @@ class TestBook:
         "kind", [usage_ledger.TURN, usage_ledger.COMPACTION, usage_ledger.MEMORY]
     )
     def test_every_kind_the_ledger_names_is_booked(self, store, kind):
-        assert usage_ledger.book(usage(), kind=kind, conversation_id=None)
+        assert usage_ledger.book(usage(), kind=kind, conversation_id=None, source="you")
 
         assert [row.kind for row in rows()] == [kind]
 
     def test_an_unknown_kind_is_refused(self, store):
-        assert not usage_ledger.book(usage(), kind="guess", conversation_id=None)
+        assert not usage_ledger.book(usage(), kind="guess", conversation_id=None, source="you")
         assert rows() == []
 
 
@@ -157,17 +169,21 @@ class TestMonth:
         assert month.spent_usd == pytest.approx(2.0)
 
     def test_only_metered_usage_is_money_spent(self, store):
-        usage_ledger.book(usage(cost_usd=0.3), kind=usage_ledger.TURN, conversation_id=None)
-        usage_ledger.book(usage(), kind=usage_ledger.TURN, conversation_id=None)
+        usage_ledger.book(
+            usage(cost_usd=0.3), kind=usage_ledger.TURN, conversation_id=None, source="you"
+        )
+        usage_ledger.book(usage(), kind=usage_ledger.TURN, conversation_id=None, source="you")
         usage_ledger.book(
             usage(billing="subscription", input_tokens=9000),
             kind=usage_ledger.TURN,
             conversation_id=None,
+            source="you",
         )
         usage_ledger.book(
             usage(billing="engine", input_tokens=7000),
             kind=usage_ledger.TURN,
             conversation_id=None,
+            source="you",
         )
 
         month = usage_ledger.this_month()
@@ -181,7 +197,9 @@ class TestMonth:
 
     def test_deleting_a_chat_leaves_what_it_spent_in_the_month(self, store):
         chat = conversation()
-        usage_ledger.book(usage(cost_usd=0.9), kind=usage_ledger.TURN, conversation_id=chat)
+        usage_ledger.book(
+            usage(cost_usd=0.9), kind=usage_ledger.TURN, conversation_id=chat, source="you"
+        )
 
         assert agent_db.delete_conversation(chat, USER)
 
@@ -200,7 +218,7 @@ class TestStreams:
         recorder = agent_routes._TurnRecorder()
         return list(
             agent_routes._record_stream(
-                iter([sse(frame) for frame in frames]), recorder, chat, USER
+                iter([sse(frame) for frame in frames]), recorder, chat, USER, source="you"
             )
         )
 
@@ -250,7 +268,7 @@ class TestStreams:
         recorder = agent_routes._TurnRecorder()
         frames = [usage(input_tokens=640, cost_usd=0.002), {"type": "token", "delta": "x"}]
         stream = agent_routes._record_stream(
-            iter([sse(frame) for frame in frames]), recorder, chat, USER
+            iter([sse(frame) for frame in frames]), recorder, chat, USER, source="you"
         )
 
         next(stream)
@@ -339,7 +357,9 @@ class TestSummaries:
 
         monkeypatch.setattr(catalog, "estimate_cost", price)
 
-        text = compaction._ask(SummaryModel("gpt-4o-mini"), "summarise", chat)
+        text = compaction._ask(
+            SummaryModel("gpt-4o-mini"), "summarise", chat, by=compaction.BY_AUTO
+        )
 
         assert text == "The trader asked about NIFTY."
         [row] = rows()
@@ -358,7 +378,12 @@ class TestSummaries:
     def test_a_summary_on_a_plan_model_is_booked_without_a_price(self, store, monkeypatch):
         monkeypatch.setattr(catalog, "estimate_cost", lambda *_args, **_kwargs: 0.0)
 
-        compaction._ask(SummaryModel("chatgpt/gpt-5.3-instant"), "summarise", conversation())
+        compaction._ask(
+            SummaryModel("chatgpt/gpt-5.3-instant"),
+            "summarise",
+            conversation(),
+            by=compaction.BY_AUTO,
+        )
 
         [row] = rows()
         assert (row.billing, row.cost_usd) == ("subscription", None)
@@ -367,7 +392,12 @@ class TestSummaries:
         monkeypatch.setattr(catalog, "estimate_cost", lambda *_args, **_kwargs: 0.002)
 
         with pytest.raises(RuntimeError):
-            compaction._ask(SummaryModel("gpt-4o-mini", fail=True), "summarise", conversation())
+            compaction._ask(
+                SummaryModel("gpt-4o-mini", fail=True),
+                "summarise",
+                conversation(),
+                by=compaction.BY_AUTO,
+            )
 
         assert rows()[0].input_tokens == 4000
 
@@ -377,7 +407,9 @@ class TestSummaries:
 
         monkeypatch.setattr(catalog, "estimate_cost", broken)
 
-        compaction._ask(SummaryModel("gpt-4o-mini"), "summarise", conversation())
+        compaction._ask(
+            SummaryModel("gpt-4o-mini"), "summarise", conversation(), by=compaction.BY_AUTO
+        )
 
         [row] = rows()
         assert (row.input_tokens, row.cost_usd) == (4000, None)
@@ -385,7 +417,9 @@ class TestSummaries:
 
 def test_the_usage_route_reports_this_month(store, monkeypatch):
     monkeypatch.setattr(limiter, "enabled", False)
-    usage_ledger.book(usage(cost_usd=1.5), kind=usage_ledger.TURN, conversation_id=None)
+    usage_ledger.book(
+        usage(cost_usd=1.5), kind=usage_ledger.TURN, conversation_id=None, source="you"
+    )
     client = signed_in(agent_app(), USER)
 
     response = client.get("/agent/api/usage")

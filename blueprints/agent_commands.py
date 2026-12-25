@@ -1,14 +1,15 @@
-"""The routes behind a bot's Commands page and a chat's own command level.
+"""The routes behind a bot's Commands and Approvals pages and a chat's own approval level.
 
 ``/agent/api/commands``:
 
-- ``GET|PUT /bots/<bot>``: the switch, level and working folder (``builtin``
-  for the built-in bot, which the /trading panel runs).
+- ``GET|PUT /bots/<bot>``: the command switch, the bot's approval level and its
+  working folder (``builtin`` for the built-in bot, which the /trading panel
+  runs).
 - ``GET|POST /bots/<bot>/rules``, ``DELETE /bots/<bot>/rules/<id>``: saved
   commands.
 - ``GET /bots/<bot>/runs``: the record of every command the bot ran.
-- ``GET|PUT /conversations/<id>/level``: a chat's own level, ``null`` to
-  follow its bot.
+- ``GET|PUT /conversations/<id>/level``: a chat's own approval level, ``null``
+  to follow its bot.
 
 Security invariants
 -------------------
@@ -18,8 +19,9 @@ Security invariants
 * **Exact JSON types.** ``on`` is a JSON boolean, ``level`` one of the level
   names, ``folder`` a string or null; anything else is a 400, so a string
   ``"false"`` cannot turn commands on.
-* **No command setting travels any other way.** A bot file or the bot PATCH
-  route cannot carry these fields.
+* **No command setting or approval level travels any other way.** A bot file,
+  the bot PATCH route and every tool cannot carry these fields, so only the
+  signed-in trader raises a level, never text a bot read or relayed.
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from database import agent_commands_db
 from database.agent_db import COMMAND_LEVELS
 from limiter import limiter
-from services.agent import bots, memory, turn_context
+from services.agent import approval_levels, bots, memory, turn_context
 from services.agent import events as agent_events
 from services.agent.commands import rules, settings
 from utils.logging import get_logger
@@ -221,7 +223,7 @@ def get_runs(bot_ref: str) -> ResponseReturnValue:
 @check_session_validity
 @_limit
 def get_conversation_level(conversation_id: int) -> ResponseReturnValue:
-    """A chat's own level, and its bot's switch and level that it follows when it has none."""
+    """A chat's own approval level, and its bot's that it follows when it has none."""
     username = session.get("user")
     if not username:
         return _error("Not authenticated", 401)
@@ -233,12 +235,16 @@ def get_conversation_level(conversation_id: int) -> ResponseReturnValue:
     except (SQLAlchemyError, agent_commands_db.BotNotFound):
         logger.exception("Could not read the command level of chat %s", conversation_id)
         return _error("Could not read the chat's command level", 500)
+    chat = approval_levels.resolve(bot.approval, bot.level, found.approval, found.level)
     return _ok(
         {
             "conversation_id": conversation_id,
+            "level": approval_levels.shown_level(found.approval, found.level),
+            "label": chat.label,
             "command_level": found.level,
             "bot_on": bot.on,
-            "bot_level": bot.level,
+            "bot_level": approval_levels.resolve(bot.approval, bot.level).level,
+            "bot_label": approval_levels.resolve(bot.approval, bot.level).label,
             "full_access_confirmation": settings.full_access_confirmation(),
         }
     )
@@ -248,7 +254,11 @@ def get_conversation_level(conversation_id: int) -> ResponseReturnValue:
 @check_session_validity
 @_limit
 def put_conversation_level(conversation_id: int) -> ResponseReturnValue:
-    """A chat's own level, ``{"level": null}`` to follow its bot."""
+    """A chat's own approval level, ``{"level": null}`` to follow its bot.
+
+    It applies from the chat's next approval decision, a turn already working
+    included.
+    """
     username = session.get("user")
     if not username:
         return _error("Not authenticated", 401)
@@ -277,4 +287,4 @@ def put_conversation_level(conversation_id: int) -> ResponseReturnValue:
         return _error("Could not save the chat's command level", 500)
     if not found:
         return _error(CHAT_NOT_FOUND, 404)
-    return _ok({"conversation_id": conversation_id, "command_level": level})
+    return _ok({"conversation_id": conversation_id, "level": level, "command_level": level})

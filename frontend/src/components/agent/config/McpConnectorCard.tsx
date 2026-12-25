@@ -5,16 +5,14 @@ import { ConnectorLogo } from './ConnectorLogo'
 import { type ConnectorBadge, type ConnectorEntry, entryBadge } from './mcpConnectors'
 
 const TONE: Record<ConnectorBadge['tone'], string> = {
-  ready: 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300',
-  attention: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
-  muted: 'bg-muted text-muted-foreground',
+  ready: 'bg-profit-soft text-profit',
+  attention: 'bg-warning-soft text-warning',
+  muted: 'bg-raised text-text-2',
 }
 
 export function ConnectorBadgeView({ badge }: { badge: ConnectorBadge }) {
   return (
-    <span
-      className={cn('shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium', TONE[badge.tone])}
-    >
+    <span className={cn('shrink-0 rounded px-1.5 py-0.5 text-xs font-medium', TONE[badge.tone])}>
       {badge.text}
     </span>
   )
@@ -22,7 +20,7 @@ export function ConnectorBadgeView({ badge }: { badge: ConnectorBadge }) {
 
 export function ReviewedBadge() {
   return (
-    <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground">
+    <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground">
       Reviewed by OpenAlgo
     </span>
   )
@@ -35,7 +33,7 @@ export function McpConnectorCard({ entry }: { entry: ConnectorEntry }) {
     <li>
       <Link
         to={entry.path}
-        className="flex h-full items-start gap-3 rounded-lg border border-border px-4 py-3 transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+        className="flex h-full items-start gap-3 rounded-md border border-line px-4 py-3 transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
       >
         <ConnectorLogo connector={first} />
         <span className="flex min-w-0 flex-1 flex-col gap-1">

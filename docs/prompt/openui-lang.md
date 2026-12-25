@@ -79,7 +79,7 @@ Form(children: Node[]) - Groups fields; their values go with any @ToAssistant in
 ### Media and data
 Icon(name: string, size?: "sm" | "md" | "lg" | "xl", color?: Color) - Icon by name, one of: activity, arrow-down, arrow-down-right, arrow-left, arrow-left-right, arrow-right, arrow-up, arrow-up-down, arrow-up-right, award, banknote, bell, bookmark, briefcase, building-2, calculator, calendar, chart-area, chart-candlestick, chart-column, chart-line, chart-pie, check, chevron-down, chevron-left, chevron-right, chevron-up, circle, circle-alert, circle-check, circle-dot, circle-help, circle-x, clock, coins, eye, file-text, flag, flame, funnel, gauge, globe, hourglass, indian-rupee, info, landmark, layers, lightbulb, list, lock, map-pin, minus, moon, newspaper, pause, percent, play, plus, refresh-cw, repeat, rotate-ccw, scale, search, settings, shield, shield-check, sigma, sparkles, star, sun, target, thumbs-down, thumbs-up, timer, trending-down, trending-up, triangle-alert, trophy, user, users, wallet, x, zap. Any other name draws a dot.
 Table(columns: string[], rows: any[][]) - Each row lists its cells in column order; a cell may be a component. Number columns align right.
-Chart(type: "bar" | "line" | "area" | "pie" | "donut" | "scatter", data: Record<string, string | number>[], x?: string, series?: string[], format?: "number" | "percent", stacked?: boolean, height?: number, labels?: string[]) - Rows of data; x is the category key (a number key for scatter), series the value keys (default: every number key). format applies to pie and donut only: "percent" shows each slice as a share of the total, "number" its value. stacked stacks bar and area series. height sets the plot height in px; pie and donut ignore it and size themselves. labels names the series, in order, in the legend and the hover; without it a field is named in words, e.g. call_oi as Call OI. One series has no legend.
+Chart(type: "bar" | "line" | "area" | "pie" | "donut" | "scatter", data: Record<string, string | number>[], x?: string, series?: string[], format?: "number" | "percent", stacked?: boolean, height?: number, labels?: string[]) - Rows of data; x is the category key (a number key for scatter), series the value keys (default: every number key). format applies to pie and donut only: "percent" shows each slice as a share of the total, "number" its value. stacked stacks bar and area series. height sets the plot height in px; pie and donut ignore it and size themselves. labels names the series, in order, in the legend and the hover; without it a field is named in words, e.g. call_oi as Call OI.
 
 ### Play
 Flashcard(front: string | Node[], back: string | Node[], hint?: string) - Card that flips between front and back when tapped. Put several in a Carousel or Grid.
@@ -215,7 +215,7 @@ metrics = Query("tool_name", {arg1: value, arg2: $binding}, {}, refreshInterval?
 
 - First arg: tool name (string)
 - Second arg: arguments object (may reference $bindings - re-fetches automatically on change)
-- Third arg: defaults, always empty: {} or [] or null
+- Third arg: defaults, the result's shape with empty lists and no figures: see Default values for Query results
 - Fourth arg (optional): refresh in seconds: 0, or 5 and more; 1 for live_quote, live_ltp and live_depth
 - Use dot access on results: metrics.totalEvents, metrics.data.day (array pluck)
 - Query results must use regular identifiers: `metrics = Query(...)`, NOT `$metrics = Query(...)`
@@ -235,17 +235,17 @@ Button, IconButton and Pressable run one @step, or Action([@steps...]) for sever
 
 1. Declare a $variable with a default: `$tf = "15m"`
 2. Bind it to an input: `SegmentedControl($tf, [{value: "5m", label: "5 min"}, {value: "15m", label: "15 min"}])` or `Select($tf, ["5m", "15m", "1h"], "Candle size")`
-3. Pass it to a Query or a market component: `Query("history", {symbol: "INFY", exchange: "NSE", interval: $tf}, {})` or `Candlestick("INFY", "NSE", $tf)`
+3. Pass it to a Query or a market component: `Query("history", {symbol: "INFY", exchange: "NSE", interval: $tf}, {candles: []})` or `Candlestick("INFY", "NSE", $tf)`
 
 If a picker is shown, every Query and component it is about reads its $variable, and the view reloads with no new answer from you.
 
 ## Data in a view
 
 1. Read with Query on the tools below, or draw with a market component. Never type their numbers into the view.
-2. Query defaults are always empty ({} or [] or null), and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
+2. A Query's default has its result's shape with empty lists and no figures, as Default values for Query results lists it, and the fourth argument is the refresh in seconds: 0 or 5 and more for a server read, 1 for live_quote, live_ltp and live_depth.
 3. Derive figures with the @functions (@Sum, @Format, @Each, @Filter, @Top, @Change) on Query results, and chart rows with Chart(type, q.rows, "x", ["y"]). A price over time is a Candlestick, never a Chart.
-4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {}). Its fields are the ones it returned to you.
-5. Literal numbers are only for figures the operator gave you, a tool result you received, or a page you opened this turn; cite that page in WebSources at the address you opened and the card names it, else it says "Numbers typed by the assistant".
+4. A connector tool the operator set to Allow is read with Query("mcp:<connector>/<tool>", {args}, {rows: []}), its default shaped like what it returned to you, whose fields it reads.
+5. A figure a read here can bring is bound with Query, never copied. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working, such as a company's shareholding or other fundamentals from the web: cite that page in WebSources at the address you opened and the card names it, else it says "Numbers typed by the assistant". Numbers stay raw (5.25, not "5.25%"): show them with @Format, or a Chart's format.
 
 ## Available Tools
 
@@ -290,6 +290,29 @@ Read these with Query(). Use ONLY these, or mcp:<connector>/<tool> for a connect
 - live_depth(symbol: string, exchange: string) -> {symbol?: string, exchange?: string, ltp?: number, bids?: any[], asks?: any[], totalbuyqty?: number, totalsellqty?: number, as_of?: number}
   Live five-level depth from the market data socket. Live from the browser; Query it with refresh 1.
 
+### Default values for Query results
+
+Pass each read's default as the third argument of its Query: the result's shape with empty lists and no figures. Never put a number or text in a default.
+- quotes: {}
+- multi_quotes: {results: []}
+- depth: {}
+- history: {candles: []}
+- intervals: {}
+- expiries: {expiries: []}
+- symbol_search: {matches: []}
+- option_chain: {chain: []}
+- option_greeks: {}
+- oi_by_strike: {rows: []}
+- combined_premium: {rows: []}
+- positions: {positions: []}
+- holdings: {holdings: []}
+- order_book: {orders: []}
+- trade_book: {trades: []}
+- funds: {}
+- live_quote: {}
+- live_ltp: {}
+- live_depth: {bids: [], asks: []}
+
 ## Examples
 
 Candles with a timeframe picker and a live quote:
@@ -314,14 +337,14 @@ chart = Candlestick("NIFTY", "NSE_INDEX", "D", $period, $kind)
 A trend table: one history read per row, each line against its reference:
 
 root = Col([Title("Banks today", "lg"), table])
-a = Query("history", {symbol: "HDFCBANK", exchange: "NSE", interval: "5m", sessions: 1}, {})
-b = Query("history", {symbol: "ICICIBANK", exchange: "NSE", interval: "5m", sessions: 1}, {})
+a = Query("history", {symbol: "HDFCBANK", exchange: "NSE", interval: "5m", sessions: 1}, {candles: []})
+b = Query("history", {symbol: "ICICIBANK", exchange: "NSE", interval: "5m", sessions: 1}, {candles: []})
 table = Table(["Symbol", "Today"], [["HDFCBANK", Sparkline(a.candles.close, a.reference_close)], ["ICICIBANK", Sparkline(b.candles.close, b.reference_close)]])
 
 Open positions with a total and a table:
 
 root = Col([title, total, Card([table])])
-pos = Query("positions", {}, {}, 30)
+pos = Query("positions", {}, {positions: []}, 30)
 title = Title("Open positions", "lg")
 total = Card([Caption("Total P&L"), Title(@Format(@Sum(pos.positions.pnl), "number", 2), "2xl", @Sum(pos.positions.pnl) < 0 ? "danger" : "success")], "soft")
 table = Table(["Symbol", "Qty", "P&L"], @Each(pos.positions, "p", [p.symbol, p.quantity, p.pnl]))
@@ -333,21 +356,28 @@ $part = "live"
 title = Title("NIFTY straddle", "lg")
 pick = SegmentedControl($part, [{value: "live", label: "Live"}, {value: "chain", label: "Chain"}])
 body = $part == "live" ? LiveCombo("NIFTY", "straddle") : chainTable
-chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expiry_date: "30-DEC-26", strike_count: 5}, {})
+chain = Query("option_chain", {underlying: "NIFTY", exchange: "NSE_INDEX", expiry_date: "30-DEC-26", strike_count: 5}, {chain: []})
 chainTable = Table(["Strike", "Call OI", "Put OI"], @Each(chain.chain, "r", [r.strike, r.ce.oi, r.pe.oi]))
-call = Query("symbol_search", {query: "NIFTY30DEC2624000CE", exchange: "NFO"}, {})
+call = Query("symbol_search", {query: "NIFTY30DEC2624000CE", exchange: "NFO"}, {matches: []})
 buy = Button("Buy 1 lot of the call", @FillOrderTicket("NIFTY30DEC2624000CE", "NFO", "BUY", call.matches[0].lotsize), "outline")
 
-A connector tool set to Allow:
+A connector tool set to Allow, charted and listed from the same read:
 
-root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), table])
-g = Query("mcp:screener/top_gainers", {}, {})
+root = Col([Title("Top gainers", "lg"), Caption("From the screener connector"), chart, table])
+g = Query("mcp:screener/top_gainers", {}, {rows: []})
+chart = Chart("bar", g.rows, "symbol", ["change"])
 table = Table(["Symbol", "Change %"], @Each(g.rows, "r", [r.symbol, r.change]))
 
-Figures from a page you opened this turn, cited at the address you opened:
+Shareholding from a page you opened this turn, as a donut cited at the address you opened:
+
+root = Col([Title("RELIANCE shareholding", "lg"), Caption("Percent of shares, latest quarter"), chart, src])
+chart = Chart("donut", [{holder: "Promoters", pct: 50.1}, {holder: "FIIs", pct: 19.2}, {holder: "DIIs", pct: 19.5}, {holder: "Public", pct: 11.2}], "holder", ["pct"], "percent")
+src = WebSources([{url: "https://example.com/reliance-shareholding", title: "Shareholding pattern"}])
+
+Figures from a page you opened this turn, raw numbers shown with @Format:
 
 root = Col([Title("RBI policy decision", "lg"), table, src])
-table = Table(["Rate", "Now", "Before"], [["Repo", "5.25%", "5.50%"], ["CRR", "3.0%", "3.0%"]])
+table = Table(["Rate", "Now", "Before"], [["Repo", @Format(5.25, "percent"), @Format(5.5, "percent")], ["CRR", @Format(3, "percent"), @Format(3, "percent")]])
 src = WebSources([{url: "https://example.com/rbi-policy", title: "Monetary policy statement"}])
 
 ## Important Rules
@@ -378,6 +408,6 @@ Before finishing, walk your output and verify:
 - To change a page from an earlier answer, keep its $variable names and start them from that answer's "context and form values", so what the user typed, added or ticked carries over.
 - Read a number input for a count or amount through @Default and @Clamp with a sensible minimum, e.g. @Clamp(@Default($people, 1), 1, 50), so 0, empty or negative cannot divide by zero or zero out the page.
 - Answer a plain knowledge or safety question with Markdown text, adding a Quote only where it helps.
-- Every market or account figure in a view comes from a Query, a market component, a tool result you received, or a figure the operator gave you. Never type a price, a candle, open interest or a Greek: read it with a Query or draw it with a market component.
-- Query defaults are always empty: {} or [] or null. The card shows defaults as if they were read, so a default holding data is a typed number in disguise and is refused.
+- A figure a Query can read is bound with Query, never copied into the view, and prices come from a market component. Literal numbers are only for figures from a page you opened this turn, the operator, or your own working. Never type a price, a candle or anything worked out from them (change, % change, 52-week high or low, VWAP), traded volume, open interest, a Greek, or an account figure (your P&L, funds, holdings, positions): read it with a Query or draw it with a market component.
+- A Query's default has its result's shape with empty lists and no figures, as Default values for Query results lists it: {positions: []} for positions. The card shows defaults as if they were read, so a default holding a number or text is a typed figure in disguise and is refused.
 - No URLs, links or images anywhere but the page addresses in WebSources. Title a card with literal figures for what it is, e.g. "Example allocation".

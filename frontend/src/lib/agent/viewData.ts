@@ -27,8 +27,8 @@ import {
 } from '@/lib/MarketDataManager'
 import type { ViewRegistry, ViewToolEntry } from './openuiViews'
 import { AGENT_API_BASE } from './stream'
-import { type WebPage, webPage } from './webSources'
 import registryJson from './viewTools.generated.json'
+import { type WebPage, webPage } from './webSources'
 
 export const VIEW_REGISTRY = registryJson as ViewRegistry
 
@@ -364,6 +364,7 @@ export class SourceBook {
   private readonly entries = new Map<string, SourceEntry>()
   private readonly pages = new Map<string, readonly WebPage[]>()
   private allowed: ReadonlySet<string> = new Set()
+  private undrawn = false
   private readonly listeners = new Set<() => void>()
   private version = 0
 
@@ -430,6 +431,18 @@ export class SourceBook {
   citedPage(url: unknown): WebPage | null {
     const page = this.webPages().find((cited) => cited.url === url)
     return page ? webPage({ url: page.cited, title: page.title }) : null
+  }
+
+  /** Record whether the renderer left part of the view undrawn. */
+  setUndrawn(undrawn: boolean): void {
+    if (undrawn === this.undrawn) return
+    this.undrawn = undrawn
+    this.changed()
+  }
+
+  /** True when the renderer left part of the view undrawn. */
+  partUndrawn(): boolean {
+    return this.undrawn
   }
 
   /** What market components recorded with `cardKey`, in the order they drew. */
@@ -515,6 +528,11 @@ export class ViewVisibility {
 
 /** Failures where the last figures are still the latest the trader can have. */
 const TRANSIENT: ReadonlySet<ViewReadState> = new Set(['rate_limited', 'failed', 'waiting'])
+
+/** Whether a read that went this way may answer if it is read again. */
+export function passingFailure(state: ViewReadState | undefined): boolean {
+  return state !== undefined && TRANSIENT.has(state)
+}
 
 /**
  * A view's tool provider: what its `Query` statements call.

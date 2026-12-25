@@ -1,4 +1,12 @@
-import { CheckCircle2, Loader2, ShieldAlert, Smartphone, XCircle } from 'lucide-react'
+import {
+  CircleAlert,
+  CircleCheck,
+  CircleX,
+  Info,
+  ShieldAlert,
+  Smartphone,
+  TriangleAlert,
+} from 'lucide-react'
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
@@ -14,13 +22,15 @@ import {
   TRADING_SCOPE,
 } from '@/api/devices'
 import { SignInUnavailableText } from '@/components/devices/SignInOff'
+import { MarkTile, PlateTitle, SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import { ACTION, FIELD, FIELD_STACK, FORM_STACK, RULE } from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { CodeBoxes } from '@/components/ui/code-boxes'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
 import {
   formatUserCode,
   normalizeUserCode,
@@ -28,6 +38,7 @@ import {
   USER_CODE_LENGTH,
   userCodeCharacters,
 } from '@/lib/deviceReturn'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 
 /**
@@ -112,10 +123,50 @@ function errorOf(error: unknown): DevicesApiError {
   return error instanceof DevicesApiError ? error : new DevicesApiError(FAILED, 0)
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
+/**
+ * The split every phase shares: the device mark and the title on the plate,
+ * the work in the panel. Only the request has a heading of its own; every
+ * other phase shows the plain title.
+ */
+function Shell({
+  children,
+  title,
+  plate,
+}: {
+  children: React.ReactNode
+  title?: React.ReactNode
+  plate?: React.ReactNode
+}) {
   return (
-    <div className="min-h-screen bg-background flex items-start sm:items-center justify-center px-4 py-8">
-      <Card className="w-full max-w-lg shadow-lg">{children}</Card>
+    <SignInFrame>
+      <SignInSplit
+        head={
+          <div className="flex flex-col gap-4 lg:gap-6">
+            <div className="flex items-center gap-3 lg:flex-col lg:items-start lg:gap-6">
+              <MarkTile icon={Smartphone} />
+              {title ?? <PlateTitle as="div">Sign in a device</PlateTitle>}
+            </div>
+            {plate}
+          </div>
+        }
+        panel={children}
+      />
+    </SignInFrame>
+  )
+}
+
+/** A round 48 mark over the sentence that ends the request. */
+function OutcomeMark({ done }: { done: boolean }) {
+  const Icon = done ? CircleCheck : CircleX
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        'flex size-12 items-center justify-center rounded-full',
+        done ? 'bg-profit-soft text-profit' : 'border border-line bg-raised text-text-2'
+      )}
+    >
+      <Icon className="size-5" />
     </div>
   )
 }
@@ -211,10 +262,10 @@ export default function DeviceApprove() {
   if (phase.kind === 'loading') {
     return (
       <Shell>
-        <CardContent className="py-12 flex justify-center">
-          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden="true" />
+        <div className="flex justify-center py-12">
+          <Spinner size={24} className="text-text-2" />
           <span className="sr-only">Loading</span>
-        </CardContent>
+        </div>
       </Shell>
     )
   }
@@ -222,45 +273,34 @@ export default function DeviceApprove() {
   if (phase.kind === 'notice' || phase.kind === 'unavailable') {
     return (
       <Shell>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-xl">
-            <Smartphone className="h-5 w-5" aria-hidden="true" />
-            Sign in a device
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Alert
-            variant={phase.kind === 'notice' && phase.tone === 'error' ? 'destructive' : 'default'}
-          >
-            <AlertDescription>
-              {phase.kind === 'notice' ? (
-                phase.message
-              ) : (
-                <span>
-                  <SignInUnavailableText reason={phase.reason} />
-                </span>
-              )}
-            </AlertDescription>
-          </Alert>
-        </CardContent>
+        <Alert
+          variant={phase.kind === 'notice' && phase.tone === 'error' ? 'destructive' : 'default'}
+        >
+          {phase.kind === 'notice' && phase.tone === 'error' ? <CircleAlert /> : <Info />}
+          <AlertDescription>
+            {phase.kind === 'notice' ? (
+              phase.message
+            ) : (
+              <span>
+                <SignInUnavailableText reason={phase.reason} />
+              </span>
+            )}
+          </AlertDescription>
+        </Alert>
       </Shell>
     )
   }
 
   if (phase.kind === 'done' || phase.kind === 'denied') {
-    const Icon = phase.kind === 'done' ? CheckCircle2 : XCircle
     return (
       <Shell>
-        <CardContent className="py-8 space-y-4 text-center">
-          <Icon
-            className={`mx-auto h-10 w-10 ${phase.kind === 'done' ? 'text-green-600' : 'text-muted-foreground'}`}
-            aria-hidden="true"
-          />
-          <p className="text-base">{phase.message}</p>
-          <Button variant="outline" asChild>
+        <div className="flex flex-col items-start gap-4">
+          <OutcomeMark done={phase.kind === 'done'} />
+          <p className="text-base leading-6 text-foreground">{phase.message}</p>
+          <Button variant="outline" className={ACTION} asChild>
             <Link to="/devices">Connected devices</Link>
           </Button>
-        </CardContent>
+        </div>
       </Shell>
     )
   }
@@ -310,30 +350,23 @@ function EnterCode({
 
   return (
     <Shell>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-xl">
-          <Smartphone className="h-5 w-5" aria-hidden="true" />
-          Sign in a device
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={submit} className="space-y-4">
-          <div className="space-y-2">
-            <Label id="device-code-label" htmlFor="device-code">
-              Code shown on your device
-            </Label>
-            <DeviceCodeBoxes id="device-code" value={value} onChange={setValue} />
-          </div>
-          {error && (
-            <Alert variant="destructive">
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-          <Button type="submit" className="w-full" disabled={!code || busy}>
-            Continue
-          </Button>
-        </form>
-      </CardContent>
+      <form onSubmit={submit} className={FORM_STACK}>
+        <div className={FIELD_STACK}>
+          <Label id="device-code-label" htmlFor="device-code">
+            Code shown on your device
+          </Label>
+          <DeviceCodeBoxes id="device-code" value={value} onChange={setValue} />
+        </div>
+        {error && (
+          <Alert variant="destructive">
+            <CircleAlert />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        <Button type="submit" className={cn(ACTION, 'w-full')} disabled={!code || busy}>
+          Continue
+        </Button>
+      </form>
     </Shell>
   )
 }
@@ -508,50 +541,51 @@ function RequestView({
   }
 
   return (
-    <Shell>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-xl">
-          <Smartphone className="h-5 w-5" aria-hidden="true" />
-          <h1>Sign in a device?</h1>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-5">
-        <div className="space-y-2 text-sm">
-          <p>
-            {`This request says it is ${request.client_name}, and the device calls itself '${request.device_name}'.`}
-          </p>
-          {request.same_network ? (
-            <p className="text-muted-foreground">
-              {`Requested ${ago(request.age_seconds)} from ${request.request_ip}, ${networkPhrase(request.request_network)}, the same network as this browser.`}
+    <Shell
+      title={<PlateTitle>Sign in a device?</PlateTitle>}
+      plate={
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-2 text-base leading-6">
+            <p className="text-foreground">
+              {`This request says it is ${request.client_name}, and the device calls itself '${request.device_name}'.`}
             </p>
-          ) : (
-            <p className="text-muted-foreground">{`Requested ${ago(request.age_seconds)}.`}</p>
+            {request.same_network ? (
+              <p className="text-text-2">
+                {`Requested ${ago(request.age_seconds)} from ${request.request_ip}, ${networkPhrase(request.request_network)}, the same network as this browser.`}
+              </p>
+            ) : (
+              <p className="text-text-2">{`Requested ${ago(request.age_seconds)}.`}</p>
+            )}
+            <p className="text-text-2">
+              {request.request_host
+                ? `The device used ${request.request_host}.`
+                : 'The device used an address this server does not recognise.'}
+            </p>
+          </div>
+
+          {!request.same_network && (
+            <Alert variant="destructive">
+              <ShieldAlert aria-hidden="true" />
+              <AlertDescription>
+                {`This request came from a different network than this browser (${request.request_ip}, ${networkPhrase(request.request_network)}). If you did not start it yourself on a device in front of you, press Deny.`}
+              </AlertDescription>
+            </Alert>
           )}
-          <p className="text-muted-foreground">
-            {request.request_host
-              ? `The device used ${request.request_host}.`
-              : 'The device used an address this server does not recognise.'}
-          </p>
         </div>
-
-        {!request.same_network && (
-          <Alert variant="destructive">
-            <ShieldAlert className="h-4 w-4" aria-hidden="true" />
-            <AlertDescription>
-              {`This request came from a different network than this browser (${request.request_ip}, ${networkPhrase(request.request_network)}). If you did not start it yourself on a device in front of you, press Deny.`}
-            </AlertDescription>
-          </Alert>
-        )}
-
+      }
+    >
+      <div className="flex flex-col gap-5">
         {request.same_network && request.user_code ? (
-          <div className="rounded-lg bg-muted p-4 text-center space-y-1">
-            <p className="font-mono text-3xl font-semibold tracking-widest">{request.user_code}</p>
-            <p className="text-sm text-muted-foreground">Check that your device shows this code.</p>
+          <div className="flex flex-col items-center gap-1 rounded-md border border-line bg-raised px-4 py-4 text-center">
+            <p className="font-mono text-[1.875rem] leading-9 font-medium tracking-[0.12em] text-foreground">
+              {request.user_code}
+            </p>
+            <p className="text-sm leading-5 text-text-2">Check that your device shows this code.</p>
           </div>
         ) : null}
 
         {needsTypedCode && (
-          <div className="space-y-2">
+          <div className={FIELD_STACK}>
             <Label id="typed-code-label" htmlFor="typed-code">
               Type the code your device shows
             </Label>
@@ -559,35 +593,50 @@ function RequestView({
           </div>
         )}
 
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-medium mb-2">What this device may do</legend>
-          {offered.map((scope) => (
-            <div key={scope.name} className="flex items-start gap-3">
-              <Checkbox
-                id={`scope-${scope.name}`}
-                checked={ticked.has(scope.name)}
-                onCheckedChange={(value) => toggle(scope.name, value === true)}
-                aria-describedby={`scope-${scope.name}-description`}
-                className="mt-0.5"
-              />
-              <div className="space-y-0.5">
-                <Label htmlFor={`scope-${scope.name}`}>{scope.label}</Label>
-                <p id={`scope-${scope.name}-description`} className="text-sm text-muted-foreground">
-                  {scope.description}
-                </p>
+        <fieldset className="flex flex-col">
+          <legend className="mb-2 text-sm leading-5 font-medium text-foreground">
+            What this device may do
+          </legend>
+          <div className="flex flex-col gap-3 max-md:gap-0">
+            {offered.map((scope) => (
+              // On a phone each permission sits on its own hairline row.
+              <div
+                key={scope.name}
+                className={cn(
+                  'flex items-start gap-3 border-line max-md:border-b max-md:py-3 max-md:last:border-b-0',
+                  RULE
+                )}
+              >
+                <Checkbox
+                  id={`scope-${scope.name}`}
+                  checked={ticked.has(scope.name)}
+                  onCheckedChange={(value) => toggle(scope.name, value === true)}
+                  aria-describedby={`scope-${scope.name}-description`}
+                  className="mt-0.5"
+                />
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <Label htmlFor={`scope-${scope.name}`}>{scope.label}</Label>
+                  <p
+                    id={`scope-${scope.name}-description`}
+                    className="text-xs leading-4 text-text-2"
+                  >
+                    {scope.description}
+                  </p>
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
           {ticked.size === 0 && (
-            <p className="text-sm text-destructive">Tick at least one permission.</p>
+            <p className="mt-2 text-sm leading-5 text-loss">Tick at least one permission.</p>
           )}
         </fieldset>
 
         {!hasApiKey && (
           <Alert variant="warning">
+            <TriangleAlert />
             <AlertDescription>
               Create your API key on the{' '}
-              <Link to="/apikey" className="font-medium underline">
+              <Link to="/apikey" className="font-medium underline underline-offset-2">
                 API Key page
               </Link>{' '}
               first. Your devices use it on the server and never see it.
@@ -597,73 +646,112 @@ function RequestView({
 
         {locked && (
           <Alert variant="destructive">
+            <CircleAlert />
             <AlertDescription>{LOCKED}</AlertDescription>
           </Alert>
         )}
 
         {!fresh && !locked && (
-          <form onSubmit={confirm} className="space-y-3 rounded-lg border p-4">
-            <p className="text-sm font-medium">Confirm your password to approve</p>
-            <div className="space-y-2">
-              <Label htmlFor="confirm-password">Password</Label>
-              <Input
-                id="confirm-password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="current-password"
-                required
-              />
-            </div>
-            {needsTotp && (
-              <div className="space-y-2">
-                <Label id="confirm-totp-label" htmlFor="confirm-totp">
-                  Authenticator code
-                </Label>
-                <CodeBoxes
-                  id="confirm-totp"
-                  labelledBy="confirm-totp-label"
-                  length={TOTP_LENGTH}
-                  value={totp}
-                  onChange={setTotp}
-                  keep={digits}
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
+          <form
+            onSubmit={confirm}
+            className="flex flex-col gap-3 rounded-md border border-line p-4"
+          >
+            <p className="text-sm leading-5 font-medium text-foreground">
+              Confirm your password to approve
+            </p>
+            {/* Without the code boxes the button sits beside the field from 768; with them it
+                stays last, so the order a keyboard reaches them matches what the eye sees. */}
+            <div
+              className={cn(
+                'flex flex-col gap-3',
+                !needsTotp && 'md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-end'
+              )}
+            >
+              <div className={FIELD_STACK}>
+                <Label htmlFor="confirm-password">Password</Label>
+                <Input
+                  id="confirm-password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
                   required
+                  className={FIELD}
                 />
               </div>
-            )}
-            {confirmError && (
-              <Alert variant="destructive">
-                <AlertDescription>{confirmError}</AlertDescription>
-              </Alert>
-            )}
-            <Button type="submit" variant="secondary" disabled={busy || !password}>
-              Confirm password
-            </Button>
+              {needsTotp && (
+                <div className={FIELD_STACK}>
+                  <Label id="confirm-totp-label" htmlFor="confirm-totp">
+                    Authenticator code
+                  </Label>
+                  <CodeBoxes
+                    id="confirm-totp"
+                    labelledBy="confirm-totp-label"
+                    length={TOTP_LENGTH}
+                    value={totp}
+                    onChange={setTotp}
+                    keep={digits}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    required
+                  />
+                </div>
+              )}
+              {confirmError && (
+                <Alert variant="destructive" className="md:col-span-2 md:row-start-2">
+                  <CircleAlert />
+                  <AlertDescription>{confirmError}</AlertDescription>
+                </Alert>
+              )}
+              <Button
+                type="submit"
+                variant="secondary"
+                className={cn(ACTION, 'max-md:w-full', needsTotp && 'self-start')}
+                disabled={busy || !password}
+              >
+                Confirm password
+              </Button>
+            </div>
           </form>
         )}
 
         {error && (
           <Alert variant="destructive">
+            <CircleAlert />
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
 
-        <p className="text-sm text-muted-foreground">
-          Only approve a sign-in you started yourself, just now. Never approve a code someone sent
-          you.
-        </p>
+        {/* On a phone the caution and the decision stay pinned to the foot of the screen,
+            so the warning is in view while the trader decides. While the bar is on the
+            page, the page keeps its height clear when it scrolls a control into view, so
+            the bar never covers the control that has focus (WCAG 2.4.11). */}
+        <div
+          className={cn(
+            'flex flex-col gap-3 border-line max-md:sticky max-md:bottom-0 max-md:-mx-4 max-md:border-t max-md:bg-surface max-md:px-4 max-md:pt-3 max-md:pb-[calc(0.75rem+env(safe-area-inset-bottom))] max-md:[html:has(&)]:scroll-pb-[calc(9rem+env(safe-area-inset-bottom))]',
+            RULE
+          )}
+        >
+          <p className="text-sm leading-5 text-text-2 max-md:text-xs max-md:leading-4">
+            Only approve a sign-in you started yourself, just now. Never approve a code someone sent
+            you.
+          </p>
 
-        <div className="flex gap-2">
-          <Button className="flex-1" onClick={approve} disabled={!canApprove}>
-            Approve
-          </Button>
-          <Button variant="outline" className="flex-1" onClick={deny} disabled={busy}>
-            Deny
-          </Button>
+          <div className="flex gap-2">
+            <Button className={cn(ACTION, 'flex-1')} onClick={approve} disabled={!canApprove}>
+              Approve
+            </Button>
+            <Button
+              variant="outline"
+              className={cn(ACTION, 'flex-1')}
+              onClick={deny}
+              disabled={busy}
+            >
+              Deny
+            </Button>
+          </div>
         </div>
-      </CardContent>
+      </div>
     </Shell>
   )
 }

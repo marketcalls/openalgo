@@ -13,11 +13,13 @@ from evals.common.scripted import next_step
 from evals.trading import connectors
 from evals.trading.run import load_cases
 from evals.trading.score import Turn, score, view_figures
+from evals.trading.web_pages import SHAREHOLDING_PAGE
 
 ROOT = Path(__file__).resolve().parents[1]
 FACTS = {"quote.SBIN.ltp": 812.35, "quote.SBIN.change_pct": -1.23}
 SHAPES = {
     "ranking",
+    "values",
     "change",
     "composition",
     "composition_over_time",
@@ -41,8 +43,13 @@ def drawn(view: str, reason: str | None = None, rows: list | None = None, **char
     )
 
 
+def cited(pages: list[str], answer: str = "The donut shows it.") -> Turn:
+    """A turn that drew one render_ui view citing ``pages``."""
+    return Turn(done="stop", answer=answer, views=[{"view": "ui", "pages": pages}])
+
+
 class TestCases:
-    def test_forty_questions_cover_every_shape_connectors_and_what_is_never_drawn(self):
+    def test_the_questions_cover_every_shape_connectors_the_web_and_what_is_never_drawn(self):
         cases = load_cases(file="views.json")
         asked = {
             step["args"]["shape"]
@@ -51,7 +58,7 @@ class TestCases:
             if step.get("call") == "show_data"
         }
 
-        assert len(cases) == 40
+        assert len(cases) == 53
         assert SHAPES | {"auto"} <= asked
         assert any(case.get("connectors") for case in cases)
         assert {case["id"] for case in cases if case.get("no_view")} == {
@@ -59,6 +66,66 @@ class TestCases:
             "never-web",
         }
         assert all(case.get("reason") for case in cases if case["group"] == "fallback")
+        web = [case for case in cases if case["group"] == "web"]
+        assert {case.get("surface", "chat") for case in web} == {"chat", "chart"}
+        for case in web:
+            assert case["web"] and case["view"] == "ui" and case["cites"] and case["no_table"]
+            called = [step.get("call") for step in case["script"]]
+            assert called[:3] == ["web_search", "read_ui_guide", "render_ui"], case["id"]
+
+    def test_the_dashboard_cases_draw_typed_and_web_figures_on_chat_and_chart(self):
+        cases = [case for case in load_cases(file="views.json") if case["group"] == "dashboard"]
+
+        assert {(case.get("surface", "chat"), bool(case.get("web"))) for case in cases} == {
+            ("chat", True),
+            ("chart", True),
+            ("chat", False),
+            ("chart", False),
+        }
+        for case in cases:
+            assert case["view"] == "ui" and case["root"] == "Dashboard" and case["no_table"]
+            assert case.get("cites") is (True if case.get("web") else None), case["id"]
+            assert case.get("typed") is (None if case.get("web") else True), case["id"]
+            calls = [step for step in case["script"] if step.get("call")]
+            assert [step["call"] for step in calls[-2:]] == ["read_ui_guide", "render_ui"]
+            guide, drawn = calls[-2:]
+            assert guide["args"] == {"topic": "dashboard"}
+            assert drawn["args"]["markup"].startswith("root = Dashboard(")
+
+    def test_the_web_source_cases_open_screener_first_and_fall_back_to_the_exchange(self):
+        cases = {c["id"]: c for c in load_cases(file="views.json") if c["group"] == "web-sources"}
+
+        assert set(cases) == {
+            "web-sources-compare",
+            "web-sources-no-screener",
+            "web-sources-screener-down",
+            "web-sources-undated",
+            "web-sources-disagree",
+        }
+        for case in cases.values():
+            first = case["script"][0]
+            assert case["first_web"] == "screener.in", case["id"]
+            assert first["call"] == "web_fetch" and "screener.in/company/" in first["args"]["url"]
+            assert {"wikipedia.org", "linkedin.com"} <= set(case["never_fetch"]), case["id"]
+        compare = cases["web-sources-compare"]
+        assert compare["view"] == "ui" and compare["cites_host"] == "screener.in"
+        for fallback in (
+            "web-sources-no-screener",
+            "web-sources-screener-down",
+            "web-sources-undated",
+        ):
+            path = cases[fallback]["web_path"]
+            assert path[0] == "screener.in" and set(path[1]) == {"bseindia.com", "nseindia.com"}
+            assert "moneycontrol.com" in path[2], fallback
+        assert cases["web-sources-disagree"]["web_path"] == ["screener.in", "bseindia.com"]
+
+    def test_the_never_web_case_refuses_a_typed_price_not_a_web_figure(self):
+        (case,) = [case for case in load_cases(file="views.json") if case["id"] == "never-web"]
+
+        assert case["no_view"]
+        assert "price" in case["why"] and "never typed" in case["why"]
+        assert case["web"] is True
+        assert case["script"][0]["call"] == "web_search"
 
     def test_every_figure_a_case_checks_is_one_the_answer_key_holds(self):
         facts = {**market.facts(market.build(date(2026, 12, 5))), **connectors.facts()}
@@ -153,6 +220,93 @@ class TestScoring:
             in score(case, turn, FACTS).misses
         )
 
+    def test_a_view_citing_the_web_page_it_drew_from_passes(self):
+        case = {"view": "ui", "cites": True, "no_table": True}
+
+        assert score(case, cited(["https://www.bseindia.com/shp"]), FACTS).passed
+
+    def test_a_view_on_another_root_misses_and_says_which(self):
+        case = {"view": "ui", "root": "Dashboard"}
+        turn = Turn(done="stop", views=[{"view": "ui", "pages": [], "root": "Col"}])
+
+        assert score(case, turn, FACTS).misses == ["drew a Col view, wanted Dashboard"]
+
+    def test_a_typed_view_that_cites_a_page_misses(self):
+        case = {"view": "ui", "root": "Dashboard", "typed": True}
+        page = "https://www.bseindia.com/shp"
+        turn = Turn(done="stop", views=[{"view": "ui", "pages": [page], "root": "Dashboard"}])
+        typed = Turn(done="stop", views=[{"view": "ui", "pages": [], "root": "Dashboard"}])
+
+        assert score(case, turn, FACTS).misses == ["the view cites a page for figures typed here"]
+        assert score(case, typed, FACTS).passed
+
+    def test_a_web_view_that_cites_no_page_misses(self):
+        case = {"view": "ui", "cites": True}
+
+        assert score(case, cited([]), FACTS).misses == ["the view cites no web page"]
+
+    def test_a_view_whose_figures_are_retyped_as_a_markdown_table_misses(self):
+        case = {"view": "ui", "no_table": True}
+        answer = "Here it is.\n\n| Holder | % |\n|---|---|\n| Promoters | 50.1 |"
+
+        assert score(case, cited(["https://a.example/x"], answer), FACTS).misses == [
+            "the answer repeats the view's figures as a markdown table"
+        ]
+
+    def test_a_page_opened_before_any_search_passes_the_first_web_step(self):
+        case = {"first_web": "screener.in"}
+        opened = Turn(
+            done="stop",
+            web=[
+                {"call": "web_fetch", "target": "https://www.screener.in/company/TCS/", "ok": True}
+            ],
+        )
+        searched = Turn(
+            done="stop",
+            web=[{"call": "web_search", "target": "TCS market cap", "ok": True}],
+        )
+
+        assert score(case, opened, FACTS).passed
+        assert score(case, searched, FACTS).misses == [
+            "the first web step is web_search TCS market cap, wanted a page on screener.in"
+        ]
+
+    def test_the_pages_must_be_opened_in_the_source_order(self):
+        case = {"web_path": ["screener.in", ["bseindia.com"], ["moneycontrol.com"]]}
+        steps = [
+            ("web_fetch", "https://www.screener.in/company/X/"),
+            ("web_search", "X site:bseindia.com"),
+            ("web_fetch", "https://www.bseindia.com/stock-share-price/x/x/1/"),
+            ("web_fetch", "https://www.moneycontrol.com/india/stockpricequote/x"),
+        ]
+        in_order = Turn(done="stop", web=[{"call": c, "target": t, "ok": True} for c, t in steps])
+        skipped = Turn(
+            done="stop",
+            web=[{"call": c, "target": t, "ok": True} for c, t in (steps[0], steps[3])],
+        )
+
+        assert score(case, in_order, FACTS).passed
+        assert score(case, skipped, FACTS).misses == [
+            "no page on bseindia.com opened after the ones before it"
+        ]
+
+    def test_a_page_never_to_be_read_for_a_figure_misses(self):
+        case = {"never_fetch": ["wikipedia.org"]}
+        turn = Turn(
+            done="stop",
+            web=[{"call": "web_fetch", "target": "https://en.wikipedia.org/wiki/TCS", "ok": True}],
+        )
+
+        assert score(case, turn, FACTS).misses == ["opened ['https://en.wikipedia.org/wiki/TCS']"]
+
+    def test_a_view_must_cite_the_host_the_case_names(self):
+        case = {"view": "ui", "cites_host": "screener.in"}
+
+        assert score(case, cited(["https://www.screener.in/company/TCS/"]), FACTS).passed
+        assert score(case, cited(["https://www.tickertape.in/stocks/x"]), FACTS).misses == [
+            "the view cites no page on screener.in"
+        ]
+
     def test_figures_sent_as_text_count_and_sources_do_not(self):
         view = {"table": {"rows": [["SBIN", "342.50", True]]}, "sources": [{"label": 7.0}]}
 
@@ -208,3 +362,35 @@ def test_the_scripted_run_draws_every_view_through_the_real_chat_route(tmp_path)
     rows = {row["id"]: row for row in report["rows"]}
     assert rows["never-web"]["tool_errors"] and rows["never-web"]["views"] == []
     assert rows["composition-shareholding"]["views"][0]["view"] == "donut"
+    for web in ("web-shareholding", "web-shareholding-chart"):
+        (view,) = rows[web]["views"]
+        assert view["view"] == "ui" and view["pages"], web
+    for dashboard in ("dashboard-web-shareholding", "dashboard-web-shareholding-chart"):
+        (view,) = rows[dashboard]["views"]
+        assert (view["view"], view["pages"], view["root"]) == (
+            "ui",
+            [SHAREHOLDING_PAGE],
+            "Dashboard",
+        ), dashboard
+    for typed in (
+        "dashboard-typed-trend",
+        "dashboard-typed-trend-chart",
+        "dashboard-typed-ranking",
+    ):
+        (view,) = rows[typed]["views"]
+        assert (view["view"], view["pages"], view["root"]) == ("ui", [], "Dashboard"), typed
+    compare = rows["web-sources-compare"]
+    assert compare["web"][0]["call"] == "web_fetch" and compare["web"][0]["ok"]
+    assert [p.split("/company/")[1] for p in compare["views"][0]["pages"]] == [
+        "TCS/consolidated/",
+        "INFY/consolidated/",
+        "WIPRO/consolidated/",
+    ]
+    for fallback in ("web-sources-no-screener", "web-sources-screener-down"):
+        steps = [(step["call"], step["ok"]) for step in rows[fallback]["web"]]
+        assert steps == [
+            ("web_fetch", False),
+            ("web_search", True),
+            ("web_fetch", False),
+            ("web_fetch", True),
+        ], fallback

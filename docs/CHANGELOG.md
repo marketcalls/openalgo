@@ -6,7 +6,600 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [2.0.4.3] - not yet released
+## [Unreleased]
+
+### Dashboard charts in the assistant's answers
+
+A view the assistant draws can now be a whole dashboard: headline numbers,
+donuts, rankings, time series, maps, heatmaps and before-and-after charts, on
+your own data or on figures from a web page it opened.
+
+- **A number nobody read is always labelled.** Only a figure read by OpenAlgo
+  or a connector counts as read. One the assistant wrote, also as text ("24k"),
+  as a fallback, through a picker's value or worked into a read one, says
+  "Numbers typed by the assistant" or names the page it came from, in new and in
+  saved chats.
+- **Market figures are never typed into a dashboard**: a price, a candle,
+  volume, open interest, a Greek or P&L must be read. Price-to-book, an issue
+  price, inflation, a volume in tonnes or a company's P&L statement may come
+  from the web, labelled.
+- Before-and-after, interval and distribution charts stay readable on a phone
+  and in the /trading panel: each row's name and value stand above its plot.
+- A report sent to Telegram, WhatsApp, Slack or Discord carries the figures the
+  assistant wrote into a dashboard as its cards show them: the same totals,
+  units, order and rows, with a count of the rows a card hides. It says first
+  where they came from, so the line is no longer lost when a long report is
+  cut, and names the cards and numbers that only the view in OpenAlgo shows.
+
+### Nubra market data on Market Data V2
+
+Nubra stops its first market data service on 31 December 2026. Quotes, depth,
+charts, history, live prices and the prices behind the option tools now come
+from its replacement.
+
+- An index shows its open, high and low after the close, and a future its open
+  interest. Both read 0 before.
+- An index's depth answers its price, with an empty order book.
+- A symbol Nubra does not know is answered with an error that says what to do,
+  where it was answered with a price of 0 before.
+- Open interest in a quote can be up to 30 seconds old.
+- Minute history reaches back further, at least a year for a listed share.
+- 1 second candles go back about a week and carry no open interest.
+- A history that cannot be read in full is an error, where the missing part was
+  left out silently before.
+- Live prices carry the open interest of futures and options.
+- The MCX indices stream live prices.
+- When Nubra ends the session, live prices wait for your next login instead of
+  reconnecting over and over.
+- Order updates use Nubra's current order feed. They connect to no other address
+  when Nubra cannot be asked for it.
+- **After upgrading:** download the master contract, or log in to Nubra again.
+  Until then 35 less common indices have no quote or chart.
+
+### Nubra holdings
+
+- Holdings on Nubra show the quantity you hold and its last price. Both read 0
+  before, while the invested value and profit were right.
+
+### Slack and Discord chat apps
+
+Talk to your bots from a Slack or Discord direct message, as on Telegram and
+WhatsApp: connect your own app in Agent settings, Chat apps, then pair with a
+one-time code. Neither needs a public address.
+
+- Approve or deny a call from its buttons, start and stop chats, pick a bot,
+  and on Discord also use one server channel, where only you are answered but
+  everyone who can open the channel reads the answers, positions included.
+- An approval card shows every character of the call, hidden ones included,
+  and no message makes Slack or Discord open a link a bot wrote.
+- **Also send to** Slack or Discord says where it goes: your direct message
+  when you had paired one, otherwise the alert channel. A report for your
+  direct message is never sent to the alert channel instead.
+- Disconnect or unpair while a bot is still answering, and nothing more of that
+  answer is sent. It stays in the chat in OpenAlgo. The same goes for a report
+  still waiting to be sent, and a question a report asked there is no longer
+  answered from it, also when you pair another account. The question rule holds
+  for Telegram and WhatsApp too.
+- A question is answered only in the chat it was asked in: a message in your
+  Discord server channel never answers one asked in your direct message.
+- An approval card is answered only by the account it was sent to, in every chat
+  app. An account you pair in its place is told to answer it in the Inbox. On
+  WhatsApp the same goes for cards and questions sent before you linked a phone
+  again, the same one or another.
+- **Upgrade from 2.0.4.4:** nothing to do. The first start records that your
+  routines, check-backs and watches that already send to Slack or Discord go to
+  the alert channel they use now, and they stay there when you pair the app.
+  `upgrade/migrate_all.py` does the same if you run it. If another program holds
+  the database then, OpenAlgo finishes its start by itself within a few minutes,
+  and chats wait until it can hide your saved keys.
+- **If you go back to 2.0.4.4:** it knows only the alert channel, so a report you
+  chose for your direct message goes there meanwhile. A routine you edit there
+  sends nothing to Slack or Discord once you come forward, until you turn that
+  channel off in Also send to, save, then turn it on again.
+- If it is ever not on record where a routine's Slack or Discord goes, nothing
+  is sent there, and the Automations list and the log say so and what to do.
+
+### AI engines: install, sign in, ready
+
+- **An AI engine tests itself after you sign in.** Setting up an engine is now
+  install, sign in, ready: its safety check starts by itself once, on one
+  short request, and the card shows "Checking safety" and then "Ready". An
+  engine you signed in to somewhere else waits until you press Set up on its
+  row, which says so and then starts the same check. A check
+  that does not pass is not repeated by itself. One that could not start says
+  why on the engine's row, and Set up or Test tries it again. Without an
+  OpenAlgo API key, which the check needs, the row says so. Turn all of this off with
+  "Test engines automatically", which was "Re-test engines automatically
+  after they update"; if you had that off, it stays off for sign-ins too.
+- **An engine that passed its safety check is ready for chats.** The "Use for
+  chats" switch is gone for every engine: its models are in the model menu as
+  soon as it passes. An engine that fails answers no chat until it passes. To
+  stop using one, sign it out.
+- **Every engine's card has a Test button**, with how the last test ended,
+  when, and whether you or OpenAlgo started it. When it cannot run yet, the
+  card says why. Version, program, models, sign out and the program path are
+  under Details.
+- **An engine another OpenAlgo version saved no longer stops the Agent.** Going
+  back a version skips an engine that version does not know and keeps its row.
+- **Upgrade from 2.0.4.4:** nothing to run, and updating OpenAlgo tests no
+  engine that never passed.
+  - An engine you had turned on stays on, with its models.
+  - An engine you had turned off stays off. No chat, bot or routine set to it
+    runs, and OpenAlgo never tests it by itself, even after its program updates.
+    Its row says "Off". Press Test on its card to use it again: once it passes,
+    everything set to it runs on it again.
+  - An engine that passed its safety test and was never turned on is in the
+    model menu after the update, and nothing is set to it until you choose it.
+    If its program changed since that test, it is tested again only once you
+    chat on it or press Test.
+  - Your default model and the models your bots and routines use do not change.
+
+### 200-level market depth on Dhan
+
+- With Dhan's **Data APIs Pro** plan, a WebSocket depth subscription with
+  `"depth": 200` now streams 200 levels for NSE and NFO symbols. Dhan allows
+  one symbol per connection, so up to 3 symbols can have 200 levels at once.
+- A symbol past the third gets 20 levels, and so does one whose 200-level feed
+  is refused or sends nothing for 30 seconds. Other exchanges stay at 5.
+- `/websocket/test/200` shows the 200-level book, and the API Playground has
+  200-level subscribe and unsubscribe requests.
+- From the Python SDK, add `:200` to the symbol (`TCS:200`); see
+  `examples/python/depth_200_example.py`. `TCS:200` streams beside LTP or Quote
+  of `TCS`, in any order. Unsubscribing a `:20` symbol now works as well.
+- Dhan's 5, 20 and 200-level feeds are separate endpoints, and each is now
+  connected only when a subscription needs it and closed when nothing uses
+  it. The 5-level one used to be opened every time.
+- The 20-level unsubscribe request now uses code 25. The old code, 24, left the
+  feed running.
+
+### 30-level market depth on Upstox
+
+- With an **Upstox Plus** account, a request for 30-level depth (such as
+  `/websocket/test/30`) now streams 30 levels for NSE and NFO symbols, for up
+  to 50 symbols per connection. It used to stream 5.
+- Upstox sends 5 levels on BSE, BFO, MCX and CDS, so those stay at 5, as does
+  any symbol past the 50th. The subscribe reply says 5 in those cases.
+- Ordinary 5-level depth is unchanged. The fallback to 5 levels on an account
+  without Plus has not been checked on a real account.
+
+### Approval levels for every tool
+
+Each bot has one approval level, Ask for approval, Approve for me or Full
+access, that decides when any of its tools asks you: OpenAlgo's own tools,
+connector tools and commands. A chat can choose its own level from its
+composer, also while the bot is working, and the /trading Assistant panel
+shows the built-in bot's. The command levels are now this one setting.
+
+- **Full access** runs strategy, OpenScript and flow saves and commands
+  without a card. A routine's code, deleting a routine and a connector tool
+  that changes something still ask, and your Allow, Ask first and Blocked
+  choices hold at every level.
+- **Orders keep their own approval at every level**: May place orders, the
+  order checks, the holds and the card, or a trading routine's own allowance.
+- Every approval card, and the Telegram and WhatsApp approval texts, show the
+  chat's level. Text from another bot, a webhook or a web page that claims an
+  approval or a level change approves nothing.
+- **Upgrade from 2.0.4.4:** nothing to do. The first start adds three empty
+  columns, and `upgrade/migrate_all.py` does the same if you run it. Every
+  existing bot and chat works exactly as before: everything
+  but commands asks, and commands keep their level. The bot's Approval level
+  page says "Set before approval levels" until you choose a level.
+- A chat you gave its own command level in 2.0.4.4 keeps it for commands and asks
+  for everything else, also when you give its bot Full access here, until you
+  choose a level in that chat.
+- Two changes to a bot's commands saved at the same moment no longer undo each
+  other: changing its folder never brings back a level you just lowered.
+- **If you go back to 2.0.4.4 and change a level there**, that level holds for
+  commands once you come forward, and everything else asks until you choose a
+  level again. Two cases are easy to miss:
+  - Turning commands off and on in 2.0.4.4 sets Ask for approval by itself. A bot
+    you had at Full access then asks again once you come forward, until you
+    choose Full access again on its Approval level page.
+  - A chat you set to "As the bot" in 2.0.4.4 follows its bot for commands only
+    once you come forward, and asks for the rest until you choose "As the bot"
+    again in that chat.
+
+### Fyers long daily history for futures
+
+- **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
+  only with candles from about January 2024. A request that covered both sides
+  of that date failed whole, so AmiBroker and /trading showed no chart. Older
+  candles now show an open interest of zero.
+- **Long daily history takes fewer Fyers requests**, because each one now asks
+  for the 366 days Fyers allows. The Standard plan still allows 50 market data
+  requests a minute, so loading many symbols at once can still wait, and
+  AmiBroker may give up before the wait ends.
+
+### Nubra prices after the market closes
+
+- An index (NIFTY, BANKNIFTY, SENSEX and the others Nubra quotes) keeps its
+  closing value after the close instead of going to 0, so the option chain
+  centres on the right strike and Option Greeks, IV Smile and the other option
+  tools work.
+- NFO and BFO options show their closing open interest instead of 0.
+- Still 0 after the close: an index's open, high and low, and a future's open
+  interest, which Nubra's quote service does not send then.
+
+## [2.0.4.4] - 2026-12-20
+
+### v3 Look Release
+
+15 commits since 2.0.4.3, excluding automated frontend build commits and
+including this release; one of them is the v3 look (#2864), squashed from 188.
+Full notes:
+[version-2.0.4.4-released.md](releases/version-2.0.4.4-released.md).
+A new look for every screen, and new wording on the home, download, sign-in
+and FAQ pages. There is no migration to run, and no Python dependency changed;
+three frontend development tools move for security advisories (Dependencies
+below). The app now ships its own typefaces, Mona Sans and Geist Mono (SIL
+Open Font License, about 380 KB), served by your install. The v3 look is skin
+only, apart from each new page now opening at its top: no route, socket event
+or server behaviour changed with it. The one server change is Broker
+Configuration's, which now joins a key's parts for you and checks Shoonya,
+TradeSmart and Zebu keys on save. The toasts keep their words, though a few on
+a strategy's page and in the Strategy Builder now take a colon or a full stop
+where they had a dash. The theme store gains the navigation style and the rail
+fold, and Profile confirms a navigation choice with a toast, as it does an
+accent.
+
+### Highlights
+
+- **One frame for the signed-in pages.** A side rail lists the pages in
+  groups (Home, Books, Terminals, Tools, Automate, Data and System); it folds
+  to icons and stays as you left it. Prefer the menu across the top? Choose
+  **Top bar** under Profile, Theme, Navigation. A thin status strip under the
+  page shows the broker, the signed-in sessions and, except on the
+  full-screen Agent and Historify chart pages, the version. On a phone the
+  bottom bar holds Dashboard, Orderbook, Positions, Trading and Menu. The
+  /trading terminal, the Flow editor's canvas, the Historify page and the
+  Playground keep full-screen layouts of their own.
+- **Three looks:** Live light, Live dark, and Analyzer, a petrol blueprint
+  with a cyan accent, dashed hairlines, a dotted chart grid and the draft
+  tape, a hatched accent strip along the top edge of every page, so a
+  sandbox screen never passes for a live one.
+- **Accents:** Magenta (the default), Violet or Ink, on Profile, Theme.
+- **Colour means one thing.** Buy is blue and sell is orange everywhere;
+  green and red mean profit and loss only. Exchange and product tags are
+  neutral, and Flow nodes carry no category colour.
+- **Type:** Mona Sans for words, Geist Mono for figures, symbols and IDs.
+- **A value the server did not send reads `--`.**
+- **Destructive actions** on a page (Stop, Delete, Cancel all, Close all and
+  the like) use the outline style; the solid button appears only in the
+  dialog that confirms them.
+- **Words follow the market.** On a crypto broker the order ticket names the
+  coin a fractional lot counts in, and the OI Profile's open interest axes
+  read in lakh and crore (L, Cr) on Indian exchanges.
+- **Every page is restyled**, the /trading terminal with its panels and
+  dialogs included, and so are the toasts. The sign-in and setup pages keep
+  their welcome and form side by side, and Select Broker keeps its broker
+  cards in a centred column. The home, download, sign-in and FAQ
+  pages also get new wording: the home page keeps its centred sections, one
+  after another, with its integrations grouped as on openalgo.in, the download
+  page keeps its cards, one after another, and lists every way to use
+  OpenAlgo, the sign-in page calls OpenAlgo a complete trading ecosystem, and
+  the FAQ calls it a self-hosted
+  trading ecosystem, lists every broker plugin, crypto exchanges included,
+  says how to use it with AI agents (the Agent, the MCP server and the REST
+  API), and answers licensing in one question that links to
+  openalgo.in/licensing.
+- **/trading on a phone and a tablet.** Below 768 px the terminal has a tab
+  bar for Chart, Watchlist, Orders, Positions and More, and the order ticket
+  opens as a bottom sheet with 44 px rows. From 768 to 1279 px a side panel
+  opens as a drawer over the chart, so the chart keeps its width. From
+  1280 px the layout is unchanged.
+
+### Action needed
+
+- **If you installed Agent engines with npm on your own server** (Claude
+  Code, Codex or OpenCode through `npm install -g`), update that server's
+  Node.js to 22.24.0, 24.24.0 or 26.15.1 or later: Claude Code installed
+  that way runs on it, and Codex and OpenCode start from it. The December Node.js security releases fix 17 issues, and Node.js
+  26 before 26.15.1 can be made to crash or run code by malformed JSON
+  (CVE-2026-143945, critical). Node.js 22 and 24 do not have that one. On
+  Ubuntu with NodeSource, `sudo apt update && sudo apt install nodejs`; with
+  nvm, `nvm install 22` (or your line) and reinstall the engines. OpenAlgo
+  itself needs no Node.js, and the Docker image has none: there, engines
+  use their makers' own installers.
+
+### What changes for traders
+
+- **Your saved accent is mapped** to the three on offer: violet stays Violet,
+  the greys become Ink, and any other becomes Magenta.
+- **On a phone**, Tradebook moves from the bottom bar into Menu to make room
+  for Trading, and the Live/Analyze switch and the theme toggle move to the
+  top of Menu.
+- **Buttons** are a step smaller on desktop (32 px by default, from 36 px),
+  while controls on a phone are 44 px touch targets.
+- **A new page opens at its top.** Following a link from far down one page,
+  from the home page to the FAQ for instance, used to open the next page part
+  way down. Back and forward still return you to where you were.
+- **One footer before the app opens.** Sign-in, download, set-up, reset
+  password, the broker pages (Select Broker, Broker Configuration, the
+  two-factor and Samco pages), the device approval page and the error pages
+  now end with the footer the home page and the FAQ end with, version
+  included. Signed-in pages keep the status strip in its place.
+- **The download page offers the latest apps**: OpenAlgo Desktop 1.0.13, now
+  with an installer for Windows 11 on ARM, FastScalper 0.1.1, with separate
+  Apple Silicon and Intel builds and ARM Linux packages, and the Chrome Plugin
+  2.0.1, with options orders, live prices and a toolbar panel. It offered
+  1.0.5, 0.1.0 and 1.0. The Excel Add-in stays at 1.0.7, its latest.
+- **The download page has the header** the home page and the FAQ open with:
+  their links, Download and the theme button, and the menu on a phone. It had
+  no header, so the only way back was the browser.
+- **Broker Configuration asks for each part of a joined key in its own box.**
+  5paisa, Dhan, Flattrade, Shoonya, TradeSmart and Zebu read one key made of
+  two or three values joined by `:::`, which the page asked you to type that
+  way. It now has a box for each value (for 5paisa: User Key, User ID and
+  Client Code) and joins them for you. A new key is saved only with every
+  box filled; leave them all blank to keep the saved one. Shoonya, TradeSmart
+  and Zebu keys are now checked on save as the other three were. Keys in
+  `.env` keep the joined form.
+- **Broker Configuration links to each broker's setup page** on
+  docs.openalgo.in, which shows where the broker lists each key. CoinDCX
+  and Delta Exchange have no page there yet, so they show no link.
+
+### Fixes
+
+- **Select Broker after your OpenAlgo sign-in ends** takes you to sign in.
+  It showed "Cannot read properties of null (reading 'data')" instead: the
+  page did not ask for a JSON answer, so the server sent it the login page,
+  which it could not read. Broker Configuration reads its answers the same
+  way and is fixed with it. An answer the broker pages cannot read now says
+  so and asks you to reload, rather than failing with a script error.
+
+### Still not done
+
+These wait for after this release.
+
+- On a phone, /trading shows no symbol with its last price and change in its
+  first band, and no trade bar with bid and ask: each needs a new data path
+  to the page.
+- The /trading toolbar's layout and link buttons keep the app's own icons
+  rather than the chart engine's glyphs.
+- **Jump to**, a field in the top bar that opens a list of pages. It is new
+  navigation, so it waits to be approved as a feature.
+- A connection entry in the status strip: nothing in the app keeps the live
+  feed's state where the strip can read it.
+- One stroke weight for every icon.
+- On a crypto broker the /trading toolbar's quantity box counts lots and says
+  Lots, as it did before: naming the coin or contracts there means changing
+  how the order is sized. The order ticket already names the coin.
+- On a crypto broker the /trading toolbar row is about 75 px wider than for
+  an Indian symbol, so at 1366 px its last buttons sit under the row's fade
+  and scroll into view. Dashboard and the account controls stay in view.
+
+### Dependencies
+
+- No Python dependency changed, and no package is added. Mona Sans and Geist
+  Mono are bundled with the frontend, each under the SIL Open Font License
+  1.1 with its licence file beside it.
+- Three security advisories cleared, all in the frontend's development
+  tools. A production install serves the frontend already built and never
+  runs them, so nothing changes for a running install:
+  - vite to **8.1.7** (GHSA-p4f5-76q4-ffq7, critical): the development
+    server, when reachable from the network, let a caller run code on the
+    machine.
+  - css-what to **8.1.0** (GHSA-4x64-245j-54h4, moderate), through an npm
+    override, because svgo 4.1.0, the newest, still asks for 7. Its exports
+    and parsing are unchanged for svgo's calls.
+  - semver to **7.8.6** (GHSA-rfgr-cjwv-66j6, moderate), under the test
+    coverage tool.
+
+  `npm audit` reports no known vulnerabilities.
+- Building the frontend yourself needs a Node.js from the December security
+  releases: 22.24.0 or later on 22, 24.24.0 or later on 24, or 26.15.1 or
+  later (`engines` in `frontend/package.json`, and `.nvmrc` to 24.24.0). CI
+  and the Docker build already use 22.24.0. Installed servers do not need
+  Node.js; the frontend arrives prebuilt.
+- Known and not yet fixable: orjson 3.12.0 carries four advisories
+  published on 8 to 10 December (PYSEC-2026-4403 to 4406: hash collisions
+  and a use-after-free in loads, heap overflows in dumps), and no release
+  fixes them yet; 3.13.0, the newest, is affected too. OpenAlgo's own code
+  does not call orjson; kaleido needs it and plotly uses it to serialise
+  OpenAlgo's own chart data. It moves when a fixed release appears.
+
+### For contributors
+
+- The Claude Code quick check and its Stop hook run on macOS and Windows,
+  and the building-with-Claude-Code page covers Docker and what protects
+  main (#2858, #2859).
+- The login eval names the cases it failed, and the CoinDCX tests fake the
+  rate limiter's clock for their module alone.
+
+### Contributors
+
+- **@marketcalls**: the v3 look, Setup and Select Broker in their familiar
+  layout, the broker key boxes and setup links, the Select Broker fix, the
+  security updates, the Node.js floor, the Claude Code check and the
+  release.
+
+## [2.0.4.3] - 2026-12-18
+
+### Agent Engines, Charts and Bots Release
+
+69 commits since 2.0.4.2, excluding automated frontend build commits and
+including this release. Full notes:
+[version-2.0.4.3-released.md](releases/version-2.0.4.3-released.md).
+Run `cd upgrade && uv run migrate_all.py`: it runs four new migrations, for
+skills per bot, the built-in bot's settings, bot commands and the OpenAlgo
+updates alert group. One frontend package is added; no Python dependency
+changed. Skills now start off for every bot, and Docker installs gain a
+volume for the engines (Action needed below).
+
+### Highlights
+
+- Two more engines: OpenCode (1.x and 2.x, on your own OpenCode sign-ins and
+  any plan, with keys in OpenAlgo's vault and a model list that refreshes
+  itself) and Google Antigravity, beside Claude Code and Codex (#2794,
+  #2800, #2803, #2811, #2812, #2815, #2819, #2822, #2823).
+- One model menu asks the AI, the model and Thinking, over every connected
+  AI's models (#2814).
+- Figures a tool read show as the chart their shape calls for, drawn from
+  the stored result, with a Table side (#2786).
+- A connector's own view in the chat (MCP Apps), shown once per drawing, and
+  connector calls up to 200,000 characters (#2816, #2835).
+- Connectors built on the MCP Python SDK sign in, and a failed sign-in names
+  the step that failed (#2834).
+- Send messages while the bot works, on every model: steer, queue, stop and
+  send (#2759).
+- Bots run commands, off until you turn them on, in a sandbox OpenAlgo checks
+  (#2760, #2820).
+- Skills, automations, alerts and chat links switch on and off per bot, and
+  skills start off (#2756). A backtesting skill: describe a strategy and the
+  agent writes, backtests and explains it on your data (#2755).
+- The built-in bot is a bot like any other, and wears the green hexagon
+  (#2757).
+- See what the bot is doing: a live line, tool calls hidden by default, and
+  the time on every chat (#2779). A context ring, Start fresh and dictation
+  in the composer (#2783). Search, Inbox, Automations and New chat as one row
+  of icons (#2795).
+- Move your agent: export and import everything (#2758).
+- A newer OpenAlgo release shows in the dashboard header and on the chat
+  apps, with the update steps for this install (#2778).
+- Claude Code, Codex, Grok Build, Antigravity and OpenCode in the Docker
+  install (#2787, #2799, #2817).
+- A chat deleted mid-answer stays deleted (#2821).
+- Cleanup fixes: IST timings, currency expiry, Inbox resume and Run now
+  (#2792); the Telegram bot comes back after a restart even when Telegram
+  was unreachable at boot (#2789); when WhatsApp logs OpenAlgo out, you are
+  told once in the Inbox and on your other alert channels (#2781).
+- CoinDCX joins as a crypto broker: spot and USDT perpetual futures orders,
+  quotes, depth, history and streaming, option market data, and funds in
+  rupees (#2843).
+- Nubra fixes: the master contract, history, quotes, margin in rupees, and
+  NIFTY and SENSEX streaming again (#2798, #2810).
+- RMoney signs in with one click from your saved keys, with steadier
+  streaming, longer history, margin and live order updates (#2849).
+- Charts drawn exactly as OpenUI draws them, in lakh, crore and IST, and
+  company figures from the web charted again with their source
+  (#2825, #2826, #2827, #2828).
+- Agent fixes: account cards show an order made a moment ago (#2845), an
+  approval card reaches Telegram and WhatsApp only once it is kept (#2846),
+  Stop on the Telegram page silences the agent at once (#2848), and an
+  engine key you save or remove is never undone by a read in flight
+  (#2844).
+- The Straddle PnL Simulator shows its chart again (#2852).
+
+### Action needed
+
+- **Skills:** every skill now starts off, for every bot. An install that was
+  in use gets one Inbox item offering to turn on OpenScript and Flow for a
+  bot. Until you turn a skill on, no bot uses it.
+- **Docker:** `docker-compose.yaml` and the docker-run scripts add the
+  `openalgo_home` volume for `/home/appuser`, where the engines you install
+  in the container and their sign-ins live, so an image update keeps them.
+  Pull the new compose file before `docker compose up`.
+- **Update check:** OpenAlgo now asks GitHub for its latest release at start
+  and every 12 hours. The request sends nothing about your install, and
+  OpenAlgo never downloads or installs anything. To turn it off, set
+  `OPENALGO_UPDATE_CHECK = 'False'` in `.env`.
+- **CoinDCX:** to log in to CoinDCX on an existing install, add `coindcx` to
+  `VALID_BROKERS` in `.env`. An install that leaves the list as it is works
+  as before.
+- **RMoney:** the login now uses your Interactive API secret, which RMoney
+  did not need before. Save it as the Interactive Secret Key on the broker
+  page, or set `BROKER_API_SECRET` in `.env`, before you log in. The
+  redirect URL is no longer used.
+
+### Brokers
+
+- **CoinDCX (new)**: crypto spot and USDT perpetual futures on the CRYPTO
+  exchange, logged in with an API key and secret. Market, limit and stop
+  orders, quotes, depth, history and streaming; perpetuals are named
+  `{base}USDFUT`, and options use the Indian option format, so the option
+  chain and Greeks tools work. Funds show in rupees, with USDT at the live
+  rate. Option orders are refused, as CoinDCX has no API for them (#2843).
+- **Nubra**: a failed master contract refresh keeps the previous symbols; history
+  leaves out pre-open and closing-session candles and carries open interest;
+  quotes fill a missing previous close; indices stream under Nubra's short
+  names, so NIFTY and SENSEX stream again; margin is returned in rupees, not
+  paise; the websocket no longer leaks subscriptions or stops for good after
+  50 drops; and the session token stays out of the logs (#2798, #2810).
+- **RMoney**: logs in with the saved Interactive key and secret in place of
+  the XTS redirect, at RMoney's hosts without the old `:4000` and `:3000`
+  ports. The REST calls and the live feed share one market-data session, so
+  they no longer log each other out with "Invalid Token". History fetches a
+  long range in one request and keeps after-close bars in the session's last
+  bar; the master contract drops calendar-spread rows that duplicated
+  futures; margin calls are spaced and retried once on HTTP 429; and order
+  updates now stream from RMoney's Interactive socket (#2849).
+- **Flattrade**: an order book is treated as empty only when the broker says
+  exactly that, so a real failure is no longer logged out of sight on the
+  order-book poll (#2250).
+- **Zerodha**: currency ticks on the live feed show the right price. Every
+  price was divided by 100, so a USDINR tick at 83.2575 showed as 8325750;
+  prices are now scaled by the contract's segment as Kite sends them (CDS,
+  BCD and NCO), and NSE, NFO, BSE, BFO, MCX and index ticks are unchanged
+  (#2829).
+
+### Security
+
+- Bot commands are off for every bot until you turn them on, and each one
+  asks first unless you allow it. A command that names one of OpenAlgo's
+  secrets is refused (#2760, #2820).
+- Codex runs commands in its sandbox, and OpenAlgo checks that the sandbox
+  holds before the first command turn (#2820).
+- A chat deleted mid-answer keeps its answer out of every chat, and a deleted
+  chat's id is never given to a new one (#2821).
+- A connector view runs in a sandboxed frame with no origin of its own and
+  reaches only its own connector (#2816).
+- MCP sign-in failures log the step, the HTTP status and the OAuth error
+  code, never a token, secret or code (#2834).
+
+### Development
+
+- CI: every test file runs in a job or is listed as not run (#2796); the
+  gthread platform jobs run in four parts balanced by measured time (#2836);
+  the image check installs the pinned OpenCode 1.19.0 from npm (#2838); the
+  Nubra and market timing test files run (#2801, #2813, #2824).
+- Test fixes: hermetic agent tests and order and timing flakes (#2791,
+  #2818); Flattrade order tests never reach the network (#2790); engine turn
+  and discovery timing (#2831, #2832); Telegram's flood wait bounds (#2830,
+  #2837).
+- Production-grade rules and a self-review skill for agent-written code
+  (#2793).
+- Login evals: 42 cases over every way into an account (password, second
+  factor, sessions, API keys, broker and device sign-in) and 4 on what a
+  sign-in costs (#2720); its XTS post-back cases run on CompositEdge since
+  RMoney's key login (#2853).
+- Agent, security and cache evals: containment, reliability, behaviour,
+  messaging and agent performance (#2715); secrets, injection, SSRF,
+  redirects, identity and hygiene (#2717); cache correctness, freshness,
+  inventory and performance (#2721). Each known failure names an open bug,
+  and one that starts passing fails the run until it leaves the list.
+- The Grok Bot setup skill gains notes on Historify, analytics recipes and
+  SDK operations (#2241), and its daily login, weekly upgrade and box setup
+  match practice (#2254).
+- CI runs the CoinDCX plugin tests (#2847).
+- Claude Code setup: a shorter `CLAUDE.md` that keeps only what the code
+  cannot show, deny rules for what cannot be undone, `scripts/check.sh` run
+  by a Stop hook, `REVIEW.md`, `CODEOWNERS`, and a page on how OpenAlgo is
+  built with Claude Code (#2856).
+- The views evals: 48 scripted cases, the web sources group among them
+  (#2826, #2828).
+
+### Dependencies
+
+- No Python dependency changed; the SDK pin stays at 2.4.1. Frontend:
+  `@openuidev/dashboard-library` 1.1.1 is added for the data cards.
+- The Dockerfile is unchanged. `docker-compose.yaml`, `docker-build.sh`,
+  `install/docker-run.sh` and `install/docker-run.bat` add the
+  `openalgo_home` volume, and `install/install.sh` offers bubblewrap, which
+  boxes a bot's commands away from OpenAlgo's folder, `.env` and database
+  (#2760, #2787, #2799, #2817).
+
+### Contributors
+
+- **@marketcalls**: the OpenCode and Antigravity engines, the model menu,
+  charts and data cards, web figures and sources, connector views and MCP
+  sign-in, messages while the bot works, bot commands and the Codex
+  sandbox, skills per bot and the backtesting skill, the built-in bot,
+  export and import, the composer and live status, the update check,
+  engines in Docker, CI and the release.
+- **@Kalaiviswa**: the CoinDCX broker (#2843), the RMoney login, feed,
+  history, margin and order updates (#2849), and the Nubra master contract,
+  history, quotes, websocket and margin fixes (#2798, #2810).
+- **@Abhinav25625**: Zerodha currency prices on the live feed (#2829).
 
 ### Agent: a connector's own view in the chat (MCP Apps)
 
@@ -388,13 +981,52 @@ fix, live in [docs/releases](releases/).
   while the answer is spoken. Telegram and WhatsApp get the view's table as
   text, and a routine's report and a check-back's answer carry it after their
   text.
-- **What is not drawn.** Figures from a web search or a web page, and a
-  result from an earlier turn or another chat. A read that left rows out (a
+- **What is not drawn here.** Figures from a web search or a web page, which
+  are drawn as a view that cites the page instead (see the next stanza), and
+  a result from an earlier turn or another chat. A read that left rows out (a
   long history, a page of a connector's answer, a query that matched more)
   is shown as a table that says what it left out, never ranked or totalled.
   A before and after whose two marks would overlap, such as five stocks' day
   lows and highs at very different prices, is a table that says so. A saved
   view or page is not a source yet.
+
+### Agent: charts of figures from the web draw again, on every model
+
+- **Ask for a chart of figures from the web and get one.** "Get the
+  shareholding pattern of RELIANCE and visualise it" draws a donut again,
+  with a Sources line naming the site the figures came from. From 14 December
+  the assistant refused this with "Charts here only work from broker or
+  exchange data".
+- **Every model and surface.** API models, Claude Code, Codex, Antigravity
+  and OpenCode, on the chat page and in the /trading Assistant panel. Claude
+  Code now gets the chart tools whole on both surfaces, so it never has to
+  look one up first, and the panel beside the chart draws one compact view
+  instead of saying it cannot.
+- **Labelled, always.** Figures from a page opened this turn are cited with
+  that page; figures you gave or the assistant worked out say "Numbers typed
+  by the assistant". Market and account figures are still read from data,
+  never typed: a price or anything worked out from one (change, 52-week high
+  or low, VWAP), traded volume, open interest, Greeks, and account figures
+  (your P&L, funds, holdings, positions). Figures a tool read are still drawn by the tool from its stored
+  result, never retyped.
+- **Telegram and WhatsApp get the figures as text.** A turn a chat app
+  started is not offered render_ui or its guide, so it never writes a view the
+  trader cannot see. A show_data view of figures a tool read goes out as a
+  table of the stored figures, and the assistant is told it is sent, so it
+  types no second one.
+- **Company figures from the right pages.** Asked for a listed company's
+  market cap, P/E, results, ratios, shareholding or peers, every model opens
+  its screener.in page first, with no search. When that page is missing,
+  cannot be read, shows no date or holds a price-based figure that is not
+  today's, it moves to BSE or NSE, then the company's own investor pages, then
+  Trendlyne, Tickertape, Moneycontrol or Value Research, and says in one line
+  which source it used and why. Sources that disagree are named as disagreeing
+  and the exchange's figure is given. News, blogs, LinkedIn and Wikipedia are
+  never the source of a figure. Your preferred sources in the web settings
+  still lead: screener.in stays first only while it is one of them, and your
+  other sites come first among the aggregators.
+- **Comparisons are drawn unasked.** A figure compared across three or more
+  companies or periods comes with a chart in the first answer.
 
 ### Agent: Claude Code and Codex in the Docker install
 
@@ -554,8 +1186,6 @@ fix, live in [docs/releases](releases/).
   once per Codex version and sandbox; its result is kept as a setting, and
   no stored data changes. A command that names one of OpenAlgo's secrets, which ran
   before, is now refused.
-
-## [Unreleased]
 
 ### Telegram: the bot comes back after a restart even when Telegram is unreachable at boot
 
@@ -1033,6 +1663,121 @@ left it stopped until you pressed Start Bot.
   reply there answers it. An Approve or Deny pressed there gets
   one line saying the app is off for that bot and the request waits in
   OpenAlgo, with a link to it.
+
+### Agent: connectors built on the MCP Python SDK sign in
+
+- **Drishti and other SDK servers sign in.** OpenAlgo registers to send its
+  client secret in the form wherever the server offers that, and always puts
+  its client id in the form, Basic included, as OAuth allows.
+- **A failed sign-in names the step**: finding the sign-in details,
+  registering, coming back from the service, the token exchange, checking the
+  token or saving it, with the HTTP status and the OAuth error code, on the
+  page and in the log. Tokens, secrets and codes are never logged.
+- **Upgrade from 2.0.4.2.** Connectors already signed in keep their client
+  and stay signed in. No migration (#2834).
+
+### Agent: OpenCode keys, a model list that refreshes itself, typed models
+
+- A key saved in OpenAlgo's vault on the OpenCode card, the model list read
+  again every 3 hours, models typed by hand, and the macOS signature check on
+  OpenAlgo's own copy of OpenCode (#2822).
+
+### Agent: a connector's drawing in steps shows once
+
+- A connector that draws in steps (Excalidraw carrying on from a checkpoint)
+  shows one card, the final drawing, with the earlier steps on its "Used"
+  line. While it draws, the chat shows "Drawing in Excalidraw, step 2".
+- One connector call may send up to 200,000 characters (was 4,000), and a
+  call past that is told its size and the limit.
+- Prose that resumes after a tool call starts a new paragraph.
+- **Upgrade from 2.0.4.2.** Saved chats that showed two or three cards for
+  one drawing show one. No migration (#2835).
+
+### Agent: a chat deleted mid-answer stays deleted
+
+- A chat deleted while the bot was still answering keeps that answer out of
+  every chat, and a new chat never reuses its id.
+- **Upgrade from 2.0.4.2.** One table, `ag_conversation_id_floor`, is added
+  at start and by `upgrade/migrate_agent.py`. No existing row changes (#2821).
+
+### Agent: OpenCode turns never wait silently, and OpenCode 2.5.1 works
+
+- An OpenCode turn says when a free limit or a busy provider stops it, and
+  models are named and grouped by the sign-in they run on (#2803).
+- Chats, the safety Test and Stop work on OpenCode 2.5.1, with OpenCode 1.x
+  unchanged (#2812).
+
+### Brokers: CoinDCX, crypto spot and perpetual futures
+
+- CoinDCX is a new crypto broker on the CRYPTO exchange. It logs in with the
+  API key and secret saved in Broker Configuration; there is no browser
+  login or daily token.
+- Spot and USDT margined perpetual futures orders: market and limit on spot,
+  market, limit, stop limit and stop market on futures, with modify, cancel,
+  cancel all, close all, smart orders and positions. Futures orders take the
+  leverage you set.
+- Quotes, depth, multiquotes, history and live streaming for spot, futures
+  and options. Perpetuals are named `{base}USDFUT` (for example
+  `BTCUSDFUT`), spot pairs keep CoinDCX's market name (`BTCINR`,
+  `BTCUSDT`), and options use the Indian option format
+  (`BTC17DEC2644250CE`), so the option chain, expiry and Greeks tools work
+  on CoinDCX underlyings.
+- Funds show in rupees: the INR and USDT wallets, spot and futures, added
+  together with USDT valued at the live USDTINR rate.
+- Option orders are refused, because CoinDCX has no API for them. Option
+  candles are mark prices without volume. Spot history comes in 1 minute,
+  15 minute, 1 hour and daily candles from CoinDCX; the other intraday
+  intervals are built from those.
+- **Upgrade from 2.0.4.2.** No migration. A new install lists `coindcx` in
+  `VALID_BROKERS`; an existing `.env` keeps its own list, so add `coindcx`
+  to it to log in to CoinDCX. Nothing changes for an install that does not
+  (#2843).
+
+### Agent: charts drawn exactly as OpenUI draws them
+
+- **OpenUI's own chart.** A chart the assistant draws is OpenUI's own
+  Chart: the thin donut band with its gaps, slices largest first beside a
+  legend that hides a slice on click, the floating tooltip, the gliding
+  crosshair, and value axes from 0 (#2825).
+- **The dashboard library's Card, Stat and Table.** A data card is the
+  library's Card with one title and a subtitle naming the view and its
+  span; a headline is a Stat; side by side and the stored rows are a
+  sortable Table that pages 10 rows at a time; up to eight series colours
+  (#2827).
+- **The library's own chooser rules.** Parts of a whole take up to 8 slices
+  in the order given, the rest as a grey Other; volume is an area, counts per
+  period are bars, prices and levels are lines; a period still running is
+  dashed; more than 8 series split into small charts (#2828).
+- **Indian numbers.** Money from a broker read carries the rupee sign with
+  lakh and crore grouping, and every date reads in IST whatever the
+  browser's time zone (#2825, #2828).
+- **Company figures from the web, charted again.** "Shareholding of
+  RELIANCE" or "compare the market cap of TCS, Infosys and Wipro" draws the
+  chart with a Sources line naming the page. screener.in is read first, then
+  BSE or NSE, the company's investor pages and the other aggregators; news,
+  blogs, LinkedIn and Wikipedia are never the source of a figure. This holds
+  on every model and in the /trading Assistant panel (#2826).
+- **Upgrade from 2.0.4.2:** nothing stored changes; the frontend ships
+  already built.
+
+### Agent: fixes from testing
+
+- **Account cards after an order.** Positions, holdings, funds, the order
+  and trade books and a payoff on your open positions read the account
+  again after any order, from the agent, the trading pages, the API or a
+  broker fill, so a card asked for straight after an order shows it (#2845).
+- **Approvals kept before they show.** An approval card reaches Telegram or
+  WhatsApp only once it is saved and its Inbox item is open, so the first
+  tap always finds it (#2846).
+- **Telegram Stop.** Pressing Stop for the Telegram bot ends every send from
+  the agent at once: a running answer, picture or approval card sends
+  nothing more (#2848).
+- **Engine keys.** A key saved or removed while a turn was reading the keys
+  is no longer undone by that read (#2844).
+- **Straddle PnL Simulator.** Simulate shows the chart again; it had failed
+  since 2.0.4.2 with a TypeError once the history was fetched (#2852).
+- **Upgrade from 2.0.4.2:** nothing stored changes and no migration is
+  needed.
 
 ## [2.0.4.2] - 2026-12-13
 

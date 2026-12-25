@@ -295,7 +295,7 @@ bug the matrix exists to catch.
 | QT-09 | Price de-scaling | Quoted `ltp` matches the depth `ltp` and the last history candle close to within a tick — catches paise-vs-rupee (x100) errors |
 | QT-10 | Unsupported exchange | Fails fast with a clear message |
 | QT-11 | Unknown symbol | Clean 404/400 |
-| QT-12 | Concurrent quote and depth for one instrument (brokers whose REST quote is served from the WebSocket: AliceBlue, Pocketful, Motilal, Nubra, Tradejini; SKIP with reason otherwise) | 8 parallel `/quotes` plus `/depth` for one symbol all return data; none times out because another request unsubscribed it |
+| QT-12 | Concurrent quote and depth for one instrument (brokers whose REST quote is served from the WebSocket: AliceBlue, Pocketful, Motilal, Tradejini; SKIP with reason otherwise) | 8 parallel `/quotes` plus `/depth` for one symbol all return data; none times out because another request unsubscribed it |
 | QT-13 | Early return (same brokers) | A quote for a liquid instrument returns well under the old fixed wait (around 0.2 to 0.5 s, not 2 s); record it under the latency section |
 
 ### 4.2 MultiQuotes
@@ -719,7 +719,7 @@ capability gate returns **501** and that 501 is itself the assertion.
 | WS-07 | **Subscribe LTP, multiple symbols in one message** | Frames for every symbol |
 | WS-08 | **Subscribe Quote, single and multiple** | `mode: 2` frames with `ltp` and, where the broker's feed carries them, `open`, `high`, `low`, `close`, `volume`, `timestamp`. A field the feed lacks is absent (see `websockets-format.md`, Field availability); a field sent as 0 is a fail |
 | WS-09 | **Subscribe Depth, single and multiple**, `depth: 5` | `mode: 3` frames with 5 buy + 5 sell levels, `totalbuyqty`, `totalsellqty` |
-| WS-10 | Depth levels 20 / 30 / 50 | Only for levels `get_supported_depth_levels()` claims. An over-declared level surfaces as a client-side `UNSUPPORTED_DEPTH_LEVEL`; an under-declared one means a working feature is unreachable. Both are findings |
+| WS-10 | Depth levels 20 / 30 / 50 / 200 | Only for levels `get_supported_depth_levels()` claims. An over-declared level surfaces as a client-side `UNSUPPORTED_DEPTH_LEVEL`; an under-declared one means a working feature is unreachable. Both are findings |
 | WS-11 | **Every exchange in `supported_exchanges`** | LTP, Quote and Depth each verified per exchange |
 | WS-12 | **Indices — `NSE_INDEX` and `BSE_INDEX`** | Subscribe succeeds and frames arrive. Index streaming frequently uses a separate broker exchange code from index REST quotes |
 | WS-13 | **Quote frame sanity — no zero values** | Every field present in the frame is non-zero for a liquid instrument; absent is a pass when the feed lacks the field, 0 is a fail. A `close` of `0.02` or similar is the classic binary-offset bug |

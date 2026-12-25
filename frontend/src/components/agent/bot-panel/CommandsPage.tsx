@@ -18,10 +18,10 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { FullAccessConfirm } from '../FullAccessConfirm'
 import { approverLabel, durationLabel, engineLabel, levelLabel } from '@/lib/agent/commands'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { cn } from '@/lib/utils'
+import { FullAccessConfirm } from '../FullAccessConfirm'
 import { Card, ROW, RowText, SectionLabel, SwitchRow } from './rows'
 
 const OUTCOMES: Record<string, string> = {
@@ -87,6 +87,8 @@ export function CommandsPage({ bot, color }: CommandsPageProps) {
         <>
           <LevelPicker
             settings={shown}
+            title="Approval level"
+            note="The bot's approval level for every tool. Here is what each one means for a command."
             disabled={save.isPending}
             onPick={(change) => save.mutate(change)}
           />
@@ -111,11 +113,22 @@ export function CommandsPage({ bot, color }: CommandsPageProps) {
 
 interface LevelPickerProps {
   settings: CommandSettings
+  title: string
+  note?: string
+  /** Show what each level means for every tool, instead of for a command. */
+  everyTool?: boolean
   disabled: boolean
   onPick: (change: Pick<CommandSettingsChange, 'level' | 'full_access_confirmed'>) => void
 }
 
-function LevelPicker({ settings, disabled, onPick }: LevelPickerProps) {
+export function LevelPicker({
+  settings,
+  title,
+  note,
+  everyTool = false,
+  disabled,
+  onPick,
+}: LevelPickerProps) {
   const id = useId()
   const [confirming, setConfirming] = useState(false)
   const pick = (level: CommandSettings['level']) =>
@@ -128,15 +141,20 @@ function LevelPicker({ settings, disabled, onPick }: LevelPickerProps) {
         onCancel={() => setConfirming(false)}
       />
       <SectionLabel>
-        <span id={id}>Level</span>
+        <span id={id}>{title}</span>
       </SectionLabel>
+      {note ? (
+        <p className="mx-1 mb-2 text-[13px] leading-[1.45] text-muted-foreground">{note}</p>
+      ) : null}
       <div
         role="radiogroup"
         aria-labelledby={id}
         className="divide-y divide-foreground/[0.05] overflow-hidden rounded-xl bg-card ring-1 ring-inset ring-foreground/[0.06]"
       >
         {settings.levels.map((choice) => {
-          const picked = choice.level === settings.level
+          const picked =
+            choice.level === (everyTool ? settings.approval_level : settings.level) &&
+            !(everyTool && settings.set_before_levels)
           return (
             <label
               key={choice.level}
@@ -172,7 +190,7 @@ function LevelPicker({ settings, disabled, onPick }: LevelPickerProps) {
                       : 'text-muted-foreground'
                   )}
                 >
-                  {choice.hint}
+                  {everyTool ? choice.approval_hint : choice.hint}
                 </span>
               </span>
             </label>

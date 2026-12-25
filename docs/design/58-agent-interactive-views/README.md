@@ -215,16 +215,15 @@ chart again. openalgo-charts 2.7.5 colours the last-price tag by the last
 bar's own move, so the tag takes the tone too; otherwise a down day ending on
 an up bar shows a green tag on a red line.
 
-The colours are the chart theme's buy and sell pair (`CANDLE_PAIRS` in
+The colours are the candle pair (`CANDLE_PAIRS` in
 `frontend/src/lib/trading/chartTheme.ts`, which is `RETURN_COLORS`): the
 candles' own green and red, chosen per ground, dark in dark mode and in the
 analyzer, light otherwise. Every up and down price colour in a view reads
 that one pair through `returnColors(dark)`, so candles, lines, areas and
 sparklines agree in light, dark and analyzer mode. The `--buy` and `--sell`
-CSS variables in `index.css` were not used: they are blue (217 91% 60%) and
-orange (25 95% 53%), the order buttons' colours, and the analyzer does not
-redefine them, so they would draw the light values on the analyzer's dark
-ground.
+tokens are not used: they are the order sides' blue and orange, which the
+chart theme gives the engine's Buy and Sell, and an up day is an outcome,
+not a side.
 
 react-components 0.0.6 draws a mini chart at 100px at least, keeps only the
 latest points that fit (one per 20px), and scales from zero. A `Sparkline`
@@ -384,7 +383,17 @@ what the checks need (statements, calls, literals, member access), tested for
 parity on OpenUI's own spec fixtures (`spec/fixtures/1.0`, less its editing
 cases: a view is always a whole program). It refuses markup nested past 64
 levels or with more than 10,000 references to follow, rather than running out
-of stack. The browser runs the same checks through lang-core as a second line.
+of stack. Each component call is also checked against the library's
+parameters, which the generator writes from `library.toJSONSchema()` into
+`docs/prompt/openui-components.json`: more arguments than the component takes,
+a required one missing or `null`, or a literal outside the words a parameter
+takes (`Chart("doughnut", ...)`) is refused, naming the statement, with the
+signature and the allowed words. The browser runs the same checks through
+lang-core as a second line, and a part it still cannot draw is said on the
+view's Sources line until the program changes: "Part of this view could not be
+drawn. Ask again to redraw it." A warning, an argument past the last one and
+an optional argument the renderer drops leave the part drawn, so they add no
+such line.
 
 ## Actions
 
@@ -660,7 +669,16 @@ way, times as dates, with rows of every result. A routine run draws in a chat
 of its own, so its report, written into the bot's chat and sent to its
 channels, and a check-back's answer sent on carry each view's table in
 Markdown after the text (`data_text.tables_drawn`), escaped so a connector's
-label cannot become a link.
+label cannot become a link. A data tool's card goes the same way as its read's
+rows (a depth card as its last price and totals, then a Bids and an Asks
+table), its title naming when it was read and, in Analyzer mode, saying so. A
+`render_ui` view goes as the `Table` and `Chart` rows its program writes out,
+labelled as typed or with the sites it cites; a view that reads its figures
+with a Query adds nothing. A frame that cannot be read is left out and logged,
+so the turn still reports and sends what waits. A turn sent as text is told,
+in a prompt section of its own on every model kind
+(`prompts.SENT_AS_TEXT_SECTION`), to write those figures out in its answer;
+its opening, the heading of what is sent, stays its own.
 
 **Limits.**
 
@@ -670,14 +688,16 @@ label cannot become a link.
 - A view or page id is not a source: a saved view stores no data, it queries
   in the browser.
 - Figures from web search, the engines' own web search included, are text, not
-  a stored result, and are never drawn: they would be figures the model typed.
-  A read whose answer is text is refused the same way. A table in the answer
-  may still be styled when its cells come from a stored result.
+  a stored result, so `show_data` refuses them and points to `render_ui`,
+  which draws them cited with `WebSources` (or labelled "Numbers typed by the
+  assistant"). A read whose answer is text is refused the same way. A table in
+  the answer may still be styled when its cells come from a stored result.
 
 **Evals.** The `views` suite (hermetic) and `views-live` (each model kind) ask
-40 view questions on the fixed market, NSE's connector and a custom server, and
-score the view drawn, its figures against the answer key, the fallback's reason
-and what is never drawn (`evals/trading/README.md`).
+42 view questions on the fixed market, NSE's connector, a custom server and a
+recorded web page, and score the view drawn, its figures against the answer
+key, the fallback's reason, the web view's citation and what is never drawn
+(`evals/trading/README.md`).
 
 ## Chat apps
 

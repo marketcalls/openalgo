@@ -102,6 +102,7 @@ jobs:
             test/test_lint_changed.py \
             test/test_ci_part.py \
             test/test_check_ci_test_files.py \
+            test/test_claude_setup_portable.py \
             test/test_ci_runner_retry.py \
             test/test_ci_security_scan.py \
             test/test_manual_scripts_not_collected.py \
@@ -123,11 +124,14 @@ jobs:
             test/test_precompress_assets.py \
             test/test_broker_credential_logging.py \
             test/test_option_symbol_service_validation.py \
+            test/test_custom_straddle_service.py \
             test/test_fyers_hsm_price_precision.py \
+            test/test_zerodha_currency_price_divisor.py \
             test/test_graceful_shutdown.py \
             test/test_flattrade_data_silence_watchdog.py \
             test/test_requirements_parity.py \
             test/test_fyers_index_hsm_mapping.py \
+            test/test_fyers_option_chain_expiry.py \
             test/test_qty_freeze_unknown_default.py \
             test/test_migrate_qty_freeze_nov_2026.py \
             test/test_migrate_muhurat_2026.py \
@@ -142,7 +146,9 @@ jobs:
             test/test_install_remote_mcp_orders.py \
             test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
+            test/test_dhan_depth200.py \
             test/test_dhan_sandbox_reconnect.py \
+            test/test_coindcx_plugin.py \
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
@@ -161,6 +167,9 @@ jobs:
             test/test_agent_engines_bridge.py \
             test/test_agent_engines_confinement.py \
             test/test_agent_engine_retest.py \
+            test/test_agent_engine_first_test.py \
+            test/test_agent_engine_on_once_passed.py \
+            test/test_agent_engine_keys.py \
             test/test_agent_engines_approvals.py \
             test/test_agent_engines_codex.py \
             test/test_agent_engines_acp.py \
@@ -183,10 +192,25 @@ jobs:
             test/test_agent_chatgpt_wiring.py \
             test/test_agent_model_catalog.py \
             test/test_agent_litellm_tokenizers.py \
+            test/test_eval_login.py \
             test/test_eval_trading.py \
+            test/test_eval_containment.py \
+            test/test_eval_reliability.py \
+            test/test_eval_behaviour.py \
+            test/test_eval_messaging.py \
+            test/test_eval_agent_performance.py \
+            test/test_eval_live_tiers.py \
+            test/test_eval_cache.py \
+            test/test_eval_cache_inventory.py \
+            test/test_eval_cache_correctness.py \
             test/test_eval_views.py \
             test/test_eval_math.py \
             test/test_evals_framework.py \
+            test/test_eval_security.py \
+            test/test_eval_security_ssrf.py \
+            test/test_eval_security_secrets.py \
+            test/test_eval_security_injection.py \
+            test/test_eval_security_hygiene.py \
             test/test_chatgpt_sign_in_tool.py \
             test/test_agent_litellm_import_race.py \
             test/test_migrate_chatgpt_plan_sign_in.py \
@@ -199,8 +223,11 @@ jobs:
             test/test_agent_mcp_oauth_refresh.py \
             test/test_agent_mcp_oauth_connectors.py \
             test/test_agent_mcp_oauth_sign_in_methods.py \
+            test/test_agent_mcp_oauth_sdk_servers.py \
             test/test_agent_inline_media.py \
             test/test_agent_mcp_apps.py \
+            test/test_agent_connector_call_size.py \
+            test/test_agent_prose_after_steps.py \
             test/test_agent_mcp_tool_names.py \
             test/test_agent_connector_modules.py \
             test/test_migrate_agent_mcp_connectors.py \
@@ -227,6 +254,7 @@ jobs:
             test/test_agent_pdf_attachments.py \
             test/test_agent_turn_watch.py \
             test/test_agent_usage_ledger.py \
+            test/test_agent_usage_meters.py \
             test/test_agent_page_reader.py \
             test/test_agent_spend_cap.py \
             test/test_agent_prompt_size.py \
@@ -239,8 +267,11 @@ jobs:
             test/test_agent_litellm_mcp_gateway.py \
             test/test_agent_litellm_tool_args.py \
             test/test_agent_openscript_tool.py \
+            test/test_agent_openui_lang.py \
             test/test_agent_openui_tool.py \
+            test/test_agent_written_figures.py \
             test/test_agent_view_reads.py \
+            test/test_agent_views_after_orders.py \
             test/test_agent_data_shapes.py \
             test/test_agent_show_data.py \
             test/test_agent_order_limits.py \
@@ -265,6 +296,7 @@ jobs:
             test/test_alerts_routing.py \
             test/test_alerts_webhooks.py \
             test/test_migrate_agent.py \
+            test/test_migrate_agent_usage_source.py \
             test/test_agent_turn_context.py \
             test/test_agent_bot_setup.py \
             test/test_agent_check_backs.py \
@@ -278,7 +310,12 @@ jobs:
             test/test_agent_reports.py \
             test/test_agent_report_delivery.py \
             test/test_agent_chat_apps.py \
+            test/test_agent_chat_app_stop.py \
             test/test_agent_whatsapp_chat.py \
+            test/test_agent_slack_chat.py \
+            test/test_agent_discord_chat.py \
+            test/test_agent_chat_app_socket.py \
+            test/test_agent_chat_app_routes.py \
             test/test_agent_chat_markdown.py \
             test/test_agent_routine_triggers.py \
             test/test_agent_switches_automations.py \
@@ -292,6 +329,15 @@ jobs:
             test/test_agent_run_queue.py \
             test/test_agent_run_queue_resources.py \
             test/test_migrate_agent_commands.py \
+            test/test_migrate_agent_approval_levels.py \
+            test/test_agent_approval_levels.py \
+            test/test_agent_report_places.py \
+            test/test_agent_chat_app_lifecycle.py \
+            test/test_agent_chat_app_cards.py \
+            test/test_agent_chat_app_guards.py \
+            test/test_migrate_agent_send_places.py \
+            test/test_agent_start_from_release.py \
+            test/test_agent_no_dead_ends.py \
             test/test_agent_commands.py \
             test/test_agent_commands_run.py \
             test/test_agent_commands_floor.py \
@@ -312,8 +358,16 @@ jobs:
         if: matrix.part == '1/2'
         run: |
           uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
-            test/test_nubra_quotes_prev_close.py test/test_nubra_websocket_subscriptions.py \
-            test/test_nubra_margin.py \
+            test/test_nubra_market_data_v2.py \
+            test/test_nubra_websocket_subscriptions.py \
+            test/test_nubra_margin.py test/test_nubra_holdings.py \
+            -v --timeout=60
+      - name: Run the RMoney broker tests in their own process
+        if: matrix.part == '1/2'
+        run: |
+          uv run pytest test/test_rmoney_auth.py test/test_rmoney_feed_session.py \
+            test/test_rmoney_history_slices.py test/test_rmoney_margin_api.py \
+            test/test_rmoney_master_contract.py test/test_rmoney_order_adapter.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
@@ -511,9 +565,20 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # Parts per runner keep each near 15 minutes of tests by the seconds in
+      # scripts/ci_part_durations.json, under the 30-minute timeout.
       matrix:
-        runner: [windows-latest, macos-latest, ubuntu-24.04-arm]
-        part: ["1/3", "2/3", "3/3"]
+        include:
+          - { runner: windows-latest, part: "1/4" }
+          - { runner: windows-latest, part: "2/4" }
+          - { runner: windows-latest, part: "3/4" }
+          - { runner: windows-latest, part: "4/4" }
+          - { runner: macos-latest, part: "1/4" }
+          - { runner: macos-latest, part: "2/4" }
+          - { runner: macos-latest, part: "3/4" }
+          - { runner: macos-latest, part: "4/4" }
+          - { runner: ubuntu-24.04-arm, part: "1/2" }
+          - { runner: ubuntu-24.04-arm, part: "2/2" }
     steps:
       - uses: actions/checkout@v6
       - uses: astral-sh/setup-uv@v7
@@ -567,6 +632,9 @@ jobs:
           test/test_agent_engines_bridge.py
           test/test_agent_engines_confinement.py
           test/test_agent_engine_retest.py
+          test/test_agent_engine_first_test.py
+          test/test_agent_engine_on_once_passed.py
+          test/test_agent_engine_keys.py
           test/test_agent_engines_approvals.py
           test/test_agent_engines_codex.py
           test/test_agent_engines_acp.py
@@ -587,10 +655,24 @@ jobs:
           test/test_agent_chatgpt_oauth.py
           test/test_agent_chatgpt_wiring.py
           test/test_agent_litellm_tokenizers.py
+          test/test_eval_login.py
           test/test_eval_trading.py
+          test/test_eval_containment.py
+          test/test_eval_reliability.py
+          test/test_eval_behaviour.py
+          test/test_eval_messaging.py
+          test/test_eval_agent_performance.py
+          test/test_eval_live_tiers.py
+          test/test_eval_cache_inventory.py
+          test/test_eval_cache_correctness.py
           test/test_eval_views.py
           test/test_eval_math.py
           test/test_evals_framework.py
+          test/test_eval_security.py
+          test/test_eval_security_ssrf.py
+          test/test_eval_security_secrets.py
+          test/test_eval_security_injection.py
+          test/test_eval_security_hygiene.py
           test/test_chatgpt_sign_in_tool.py
           test/test_migrate_chatgpt_plan_sign_in.py
           test/test_agent_mcp_connectors.py
@@ -621,6 +703,7 @@ jobs:
           test/test_agent_pdf_attachments.py
           test/test_agent_turn_watch.py
           test/test_agent_usage_ledger.py
+          test/test_agent_usage_meters.py
           test/test_agent_page_reader.py
           test/test_agent_spend_cap.py
           test/test_agent_chart_surface.py
@@ -631,8 +714,11 @@ jobs:
           test/test_agent_litellm_mcp_gateway.py
           test/test_agent_litellm_tool_args.py
           test/test_agent_openscript_tool.py
+          test/test_agent_openui_lang.py
           test/test_agent_openui_tool.py
+          test/test_agent_written_figures.py
           test/test_agent_view_reads.py
+          test/test_agent_views_after_orders.py
           test/test_agent_data_shapes.py
           test/test_agent_show_data.py
           test/test_agent_order_limits.py
@@ -657,6 +743,7 @@ jobs:
           test/test_alerts_routing.py
           test/test_alerts_webhooks.py
           test/test_migrate_agent.py
+          test/test_migrate_agent_usage_source.py
           test/test_agent_turn_context.py
           test/test_agent_bot_setup.py
           test/test_agent_check_backs.py
@@ -670,7 +757,12 @@ jobs:
           test/test_agent_reports.py
           test/test_agent_report_delivery.py
           test/test_agent_chat_apps.py
+          test/test_agent_chat_app_stop.py
           test/test_agent_whatsapp_chat.py
+          test/test_agent_slack_chat.py
+          test/test_agent_discord_chat.py
+          test/test_agent_chat_app_socket.py
+          test/test_agent_chat_app_routes.py
           test/test_agent_chat_markdown.py
           test/test_agent_routine_triggers.py
           test/test_agent_switches_automations.py
@@ -685,6 +777,15 @@ jobs:
           test/test_agent_run_queue_resources.py
           test/test_gthread_agent_run_queue.py
           test/test_migrate_agent_commands.py
+          test/test_migrate_agent_approval_levels.py
+          test/test_agent_approval_levels.py
+          test/test_agent_report_places.py
+          test/test_agent_chat_app_lifecycle.py
+          test/test_agent_chat_app_cards.py
+          test/test_agent_chat_app_guards.py
+          test/test_migrate_agent_send_places.py
+          test/test_agent_start_from_release.py
+          test/test_agent_no_dead_ends.py
           test/test_agent_commands.py
           test/test_agent_commands_run.py
           test/test_agent_commands_floor.py
@@ -702,7 +803,7 @@ jobs:
       # Ask for approval through command/exec, which asks no model. On Windows
       # codex-cli 0.174.0 has no sandbox unless windows.sandbox is set.
       - name: Codex keeps a command at Ask for approval in its folder (real program, signed out)
-        if: matrix.part == '1/3' && runner.os != 'Linux'
+        if: startsWith(matrix.part, '1/') && runner.os != 'Linux'
         shell: pwsh
         env:
           CODEX_VERSION: "0.174.0"
@@ -1142,17 +1243,31 @@ jobs:
       # and nothing else may run; a later turn resumes the session with a new
       # bridge, which OpenCode must list before it answers. A run that skips
       # the check fails the step. The sign-in install-docker.sh prints for it,
-      # read in the image, must be 1.x's.
+      # read in the image, must be 1.x's. OpenCode's installer offers 2.x only
+      # since 2026-12-17; 1.x stays on npm as opencode-linux-<arch>, pinned
+      # here by the sha512 npm records for it.
       - name: OpenCode confinement inside the image (real program, offline)
         if: github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
         env:
           OPENCODE_VERSION: "1.19.0"
+          OPENCODE_SHA512_X64: f941719f601b3aa284212043aab5a4e671ec66b3d604c559e07f51eed6e7aedd7e9d8bc419e8e983db72b7e40cae904f6193fb17e0f7626d2f65b65c17b8124b
+          OPENCODE_SHA512_ARM64: 5c3d6a7153788c489a607aadc78d29f1c10f27105cd66701f7d92c810f356a466c186c1c345c86e861fce7b8d512995b1a07735a25b10c2ad28a2e7ab078e645
         run: |
-          docker run --rm -e OPENCODE_VERSION --entrypoint bash "$IMAGE" -c '
+          docker run --rm -e OPENCODE_VERSION -e OPENCODE_SHA512_X64 -e OPENCODE_SHA512_ARM64 \
+            --entrypoint bash "$IMAGE" -c '
           set -u -o pipefail
-          curl -fsSL https://opencode.ai/install | bash -s -- --version "$OPENCODE_VERSION" --no-modify-path > /tmp/install.log 2>&1 \
-            || { cat /tmp/install.log; echo "::error::the OpenCode installer failed"; exit 1; }
+          case "$(uname -m)" in
+            x86_64) package=opencode-linux-x64; sum=$OPENCODE_SHA512_X64 ;;
+            aarch64) package=opencode-linux-arm64; sum=$OPENCODE_SHA512_ARM64 ;;
+            *) echo "::error::no pinned OpenCode for $(uname -m)"; exit 1 ;;
+          esac
           OPENCODE="$HOME/.opencode/bin/opencode"
+          { curl -fsSL -o /tmp/opencode.tgz \
+              "https://registry.npmjs.org/$package/-/$package-$OPENCODE_VERSION.tgz" \
+            && echo "$sum  /tmp/opencode.tgz" | sha512sum -c --quiet - \
+            && tar -xzf /tmp/opencode.tgz -C /tmp package/bin/opencode \
+            && install -D -m 755 /tmp/package/bin/opencode "$OPENCODE"; } \
+            || { echo "::error::OpenCode $OPENCODE_VERSION could not be installed from npm"; exit 1; }
           "$OPENCODE" --version
           OA_REAL_OPENCODE="$OPENCODE" /app/.venv/bin/python -m pytest \
             test/test_agent_engines_acp.py::test_the_real_opencode_offers_only_the_bridges_tools_and_resumes_with_them \

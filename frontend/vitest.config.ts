@@ -1,10 +1,11 @@
 import path from 'path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
+import { chartNumbersInIndia } from './vite/chartNumbers'
 import { dashboardNumbersInIndia } from './vite/dashboardNumbers'
 
 export default defineConfig({
-  plugins: [react(), dashboardNumbersInIndia()],
+  plugins: [react(), dashboardNumbersInIndia(), chartNumbersInIndia()],
   oxc: {
     jsx: {
       runtime: 'automatic',
@@ -31,7 +32,7 @@ export default defineConfig({
     css: true,
     server: {
       deps: {
-        inline: [/@openuidev[\\/]dashboard-library/],
+        inline: [/@openuidev[\\/](dashboard-library|react-components|intelligent-ui-library)/],
       },
     },
   },
@@ -42,11 +43,6 @@ export default defineConfig({
       'lucide-react/dynamicIconImports.mjs': path.resolve(
         __dirname,
         './src/lib/agent/viewIcons.ts'
-      ),
-      'us-atlas/states-10m.json': path.resolve(__dirname, './src/lib/agent/dashboardNoMaps.ts'),
-      'world-atlas/countries-110m.json': path.resolve(
-        __dirname,
-        './src/lib/agent/dashboardNoMaps.ts'
       ),
     },
   },

@@ -125,12 +125,15 @@ __all__ = [
     "CAPABILITY_TRADING",
     "CAPABILITY_WEB_SEARCH",
     "CHART_ONLY",
+    "CHAT_APP_KEY",
     "CHAT_SURFACES",
     "NOT_ON_CHART",
+    "SENT_AS_TEXT_KEY",
     "SURFACE_VOICE",
     "SURFACE_CHART",
     "SURFACE_CHAT",
     "TOOLKITS",
+    "NOT_IN_CHAT_APPS",
     "NotForEngines",
     "ToolContext",
     "ToolkitSpec",
@@ -143,6 +146,19 @@ __all__ = [
     "registered_specs",
     "select_specs",
 ]
+
+
+#: Set True in a run's ``extras`` when a paired chat app started the turn. Its
+#: answer is read as text in Telegram or WhatsApp, which shows no view or card.
+CHAT_APP_KEY = "chat_app"
+
+#: Set True in a run's ``extras`` when a server-started turn's answer or report
+#: also goes to the trader's chat apps as text.
+SENT_AS_TEXT_KEY = "sent_as_text"
+
+#: The toolkits a chat app's turn is not offered: a view the model writes shows
+#: only in OpenAlgo's chat. show_data stays, its table sent as text.
+NOT_IN_CHAT_APPS = frozenset({"openui"})
 
 
 def _normalise_surface(value: Any) -> str:
@@ -222,6 +238,8 @@ class ToolContext:
             run's bot, ``(name, title)`` each, so it can say which to turn on.
         commands: The commands this turn may run on this computer, None for
             none. SECURITY: None in a run that may place orders without asking.
+        approval_level: The chat's approval level for every tool but a command, as
+            the turn read it when it started; None when it was not read.
     """
 
     api_key: str
@@ -247,6 +265,26 @@ class ToolContext:
     skill_toolkits: frozenset[str] = frozenset()
     skills_off: tuple[tuple[str, str], ...] = ()
     commands: CommandGrant | None = None
+    approval_level: str | None = None
+
+    @property
+    def in_chat_app(self) -> bool:
+        """Whether a paired chat app started the turn (:data:`CHAT_APP_KEY`)."""
+        return self.extras.get(CHAT_APP_KEY) is True
+
+    @property
+    def sent_as_text(self) -> bool:
+        """Whether the turn's answer also goes to chat apps as text (:data:`SENT_AS_TEXT_KEY`)."""
+        return self.extras.get(SENT_AS_TEXT_KEY) is True
+
+    @property
+    def offered_toolkits(self) -> frozenset[str] | None:
+        """The toolkit keys this run is offered and taught: :attr:`toolkits`, less
+        :data:`NOT_IN_CHAT_APPS` in a chat app's turn. None for every one."""
+        if not self.in_chat_app:
+            return self.toolkits
+        every = self.toolkits if self.toolkits is not None else {s.key for s in TOOLKITS}
+        return frozenset(every) - NOT_IN_CHAT_APPS
 
     @property
     def commands_enabled(self) -> bool:
@@ -780,6 +818,15 @@ TOOLKITS: list[ToolkitSpec] = [
         description="Watch a price and come back to a chat when it gets there.",
     ),
     ToolkitSpec(
+        key="usage",
+        engines=True,
+        module="services.agent.tools.usage",
+        attr="UsageToolkit",
+        surfaces=CHAT_SURFACES,
+        order=79,
+        description="Read the agent's weekly usage report: tokens and spend by source and bot.",
+    ),
+    ToolkitSpec(
         key="websearch",
         engines=True,
         module="services.agent.tools.websearch",
@@ -958,7 +1005,7 @@ def select_specs(context: Any, *, only: Collection[str] | None = None) -> list[T
             "Agent tool registry asked for unknown surface %r; no toolkit selected", surface
         )
         return []
-    allowed = getattr(context, "toolkits", None)
+    allowed = getattr(context, "offered_toolkits", getattr(context, "toolkits", None))
     from services.agent.skills.registry import brought_toolkits
 
     brought: Collection[str] = getattr(context, "skill_toolkits", frozenset())

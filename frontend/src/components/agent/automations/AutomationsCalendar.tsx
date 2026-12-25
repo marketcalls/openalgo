@@ -99,8 +99,10 @@ export function AutomationsCalendar({
         >
           <ChevronRight aria-hidden />
         </Button>
-        <h2 className="text-sm font-medium">{rangeLabel(start, addDays(start, WEEK - 1))}</h2>
-        <p className="ml-auto text-xs text-muted-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
+          {rangeLabel(start, addDays(start, WEEK - 1))}
+        </h2>
+        <p className="ml-auto text-xs text-text-3">
           IST. Runs past an automation's daily AI limit show as skipped. Webhook and event
           automations run when called, so they are not shown.
         </p>
@@ -137,18 +139,27 @@ export function AutomationsCalendar({
       ) : calendar.loading ? (
         <Skeleton className="h-96 w-full" />
       ) : (
-        <div className="overflow-hidden rounded-xl border bg-card">
-          <div className="hidden grid-cols-[48px_repeat(7,1fr)] border-b md:grid">
+        // A solid frame in every look; in Analyzer the rules inside it are dashed.
+        <div className="overflow-hidden rounded-md border border-line bg-surface">
+          <div className="hidden grid-cols-[48px_repeat(7,1fr)] border-b border-line [--tw-border-style:var(--rule-style)] md:grid">
             <span />
             {dates.map((date) => {
               const { weekday, day } = dayLabel(date)
               return (
                 <div
                   key={date}
-                  className={cn('border-l px-2 py-2 text-center', date === today && 'bg-muted')}
+                  className={cn(
+                    'border-l border-grid px-2 py-2 text-center [--tw-border-style:var(--rule-style)]',
+                    date === today && 'bg-raised'
+                  )}
                 >
                   <span className="block text-xs text-muted-foreground">{weekday}</span>
-                  <span className={cn('text-sm tabular-nums', date === today && 'font-semibold')}>
+                  <span
+                    className={cn(
+                      'font-mono text-sm tabular-nums',
+                      date === today && 'font-semibold'
+                    )}
+                  >
                     {day}
                   </span>
                 </div>
@@ -164,7 +175,7 @@ export function AutomationsCalendar({
                 {hours.map((hour, index) => (
                   <span
                     key={hour}
-                    className="absolute right-2 text-xs text-muted-foreground tabular-nums"
+                    className="absolute right-2 font-mono text-xs text-text-3 tabular-nums"
                     style={{ top: index * HOUR_HEIGHT }}
                   >
                     {`${String(hour).padStart(2, '0')}:00`}
@@ -219,19 +230,24 @@ function DayColumn({
   const top = (minutes: number) => ((minutes - firstHour * 60) / 60) * HOUR_HEIGHT
   const shownNow = nowMinutes !== null && nowMinutes >= firstHour * 60
   return (
-    <div className={cn('relative border-l', hidden && 'hidden md:block')}>
+    <div
+      className={cn(
+        'relative border-l border-grid [--tw-border-style:var(--rule-style)]',
+        hidden && 'hidden md:block'
+      )}
+    >
       {Array.from({ length: hours }, (_, index) => (
         <div
           key={`line-${firstHour + index}`}
           aria-hidden
-          className="absolute inset-x-0 border-t border-dashed"
+          className="absolute inset-x-0 border-t border-dashed border-grid"
           style={{ top: index * HOUR_HEIGHT }}
         />
       ))}
       {shownNow ? (
         <div
           aria-hidden
-          className="absolute inset-x-0 z-10 border-t-2 border-primary"
+          className="absolute inset-x-0 z-10 border-t-2 border-brand"
           style={{ top: top(nowMinutes) }}
         />
       ) : null}

@@ -402,7 +402,9 @@ class RoutinesToolkit(OpenAlgoToolkit):
         if time_limit:
             wanted["time_limit"] = time_limit
         try:
-            values = routines.checked(wanted, creating=False, stored=owned)
+            values = routines.checked(
+                wanted, creating=False, stored=owned, user_id=str(self.user_id)
+            )
         except routines.RoutineRefusal as refusal:
             return self._refusal(f"Not saved. {refusal}", CODE_TOOL)
         changed, error = agent_db.update_routine(
@@ -489,7 +491,7 @@ class RoutinesToolkit(OpenAlgoToolkit):
             wanted["ai_runs_per_day"] = asked.ai_runs_per_day
         typed = "\n".join((operator_message(self.context), operator_history(self.context)))
         try:
-            values = routines.checked(wanted, creating=True, typed=typed)
+            values = routines.checked(wanted, creating=True, typed=typed, user_id=str(self.user_id))
         except routines.RoutineRefusal as refusal:
             return self._refusal(f"Not made. {refusal}", tool)
         made, error = agent_db.create_routine(
@@ -526,7 +528,9 @@ class RoutinesToolkit(OpenAlgoToolkit):
                 "Nothing to change: give a name, a task, a schedule or an event.", tool
             )
         try:
-            values = routines.checked(wanted, creating=False, stored=owned)
+            values = routines.checked(
+                wanted, creating=False, stored=owned, user_id=str(self.user_id)
+            )
         except routines.RoutineRefusal as refusal:
             return self._refusal(f"Not changed. {refusal}", tool)
         stopped = bool((owned.get("options") or {}).get("may_trade")) and any(

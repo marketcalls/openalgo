@@ -12,8 +12,8 @@ and never counts toward the failure streak: the bot did its job.
 A check-back's or a watch's answer goes the same way to the channels it
 chose (:func:`deliver_answer`), and the check-back keeps how each took it.
 
-A report that asks the trader something says, in Telegram and WhatsApp, that
-the next message there answers it (``channel_approvals.hold_question``). A
+A report that asks the trader something says, in a chat app, that the next
+message there answers it (``channel_approvals.hold_question``). A
 channel the report did not reach is pinged as "Needs you" instead, as any
 channel that did not carry the report is, and so is a chat app whose pairing
 is switched off: it gets the report without the question's offer, and nothing
@@ -22,8 +22,18 @@ it sends answers the question.
 A channel switched off on the Alerts page, or no longer set up, is a delivery
 failure saying so, and so is a Telegram or WhatsApp bot the trader stopped:
 stopping the bot stops what it sends. Telegram goes to the Telegram account linked to the trader
-with alerts on, WhatsApp to the paired number of the trader who paired it,
-Slack and Discord to their saved webhook.
+with alerts on, WhatsApp to the paired number of the trader who paired it.
+Slack and Discord go where they reached the trader when chosen
+(``options.send_places``): their direct message with the bot, when they had
+paired one in Agent settings, Chat apps, which is then a chat app like the
+other two; otherwise the saved webhook, which nothing answers. A report for
+Slack or Discord is laid out in that app's own formatting, so a table of
+figures reads as an aligned table where it fits a phone.
+
+SECURITY: a webhook posts where others may read. A report chosen for the direct
+message is refused, never sent to the webhook, when the pairing is gone or
+cannot be read, and so is one with no place on record. Its question is not
+pinged to that app's webhook either.
 
 SECURITY: every text passes :func:`services.agent.outbound.redacted` whole,
 before it is laid out and cut, so a secret split by the cut is still masked.
@@ -33,10 +43,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from database import agent_db
+from database.agent_db import ChannelAccount
 from services.agent import channel_approvals, chat_markdown, events, inbox
 from services.agent.outbound import redacted
 from utils import real_threading
@@ -47,7 +58,9 @@ from utils.shared_executors import get_executor
 logger = get_logger(__name__)
 
 CHANNELS = ("telegram", "whatsapp", "slack", "discord")
-CHAT_APPS = ("telegram", "whatsapp")
+CHAT_APPS = ("telegram", "whatsapp", "slack", "discord")
+#: The chat apps that are one only once the trader paired them; a webhook otherwise.
+PAIRED_APPS = ("slack", "discord")
 DELIVERED = "delivered"
 POOL = "agent-report-delivery"
 #: Reports one channel may have waiting before a new one is dropped.
@@ -65,6 +78,30 @@ NO_TELEGRAM_ACCOUNT = (
 )
 NOT_YOUR_WHATSAPP = "The WhatsApp device was paired by someone else, so nothing was sent."
 BOT_STOPPED = "{label} bot is stopped, so nothing was sent. Start it on its page in OpenAlgo."
+DISCONNECTED = (
+    "{label} is disconnected, so nothing was sent. Connect it again in OpenAlgo: "
+    "Agent settings, Chat apps."
+)
+DIRECT = "direct"
+WEBHOOK = "webhook"
+CHOOSE_AGAIN = (
+    "Pair it again in Agent settings, Chat apps. To use its alert channel instead, turn "
+    "{label} off in Also send to, save, then turn it on again."
+)
+NOT_PAIRED = (
+    f"Your direct message with the {{label}} bot is not paired, so nothing was sent. {CHOOSE_AGAIN}"
+)
+NOT_CHOSEN = (
+    "It is not on record whether this goes to your {label} direct message or to its alert "
+    "channel, so nothing was sent. Turn {label} off in Also send to, save, then turn it on "
+    "again."
+)
+PAIRING_UNREAD = (
+    "OpenAlgo could not read whether your {label} direct message is paired, so nothing was sent."
+)
+PAIRING_UNREAD_NOW = (
+    "OpenAlgo could not read whether your {label} direct message is paired. Try again in a moment."
+)
 NOT_ACCEPTED = "{label} did not accept the message. Check it on its page in OpenAlgo."
 BROKE = "The send broke inside OpenAlgo; its log says why."
 QUEUE_FULL = "Too many reports are waiting for {label}, so this one was not sent."
@@ -105,12 +142,49 @@ def set_up(name: str) -> bool:
         return False
 
 
-def channels_set_up() -> list[str]:
-    """The channels a routine may send to now, in the Alerts page's order."""
-    return [name for name in CHANNELS if set_up(name)]
+def ready_for(name: str, user_id: str) -> bool:
+    """Whether the trader ``user_id`` may send to a channel: set up, or their
+    paired Slack or Discord direct message."""
+    if user_id and name in PAIRED_APPS:
+        try:
+            if agent_db.account_of_trader(user_id, name) is not None:
+                return True
+        except Exception:
+            logger.exception("Could not read whether %s is paired", name)
+    return set_up(name)
 
 
-def checked(raw: Any, stored: Sequence[str] = ()) -> list[str]:
+def direct_places(names: Sequence[str]) -> dict[str, str]:
+    """The place of each Slack or Discord in ``names`` when all are the trader's paired apps."""
+    return {name: DIRECT for name in names if name in PAIRED_APPS}
+
+
+def places_for(names: Sequence[str], user_id: str) -> dict[str, str]:
+    """Where each Slack or Discord in ``names`` reaches the trader now: their paired direct
+    message, else the webhook.
+
+    Raises:
+        SendToRefused: Whether one is paired could not be read.
+    """
+    places: dict[str, str] = {}
+    for name in names:
+        if name not in PAIRED_APPS:
+            continue
+        try:
+            paired = bool(user_id) and agent_db.account_of_trader(user_id, name) is not None
+        except Exception:
+            logger.exception("Could not read whether %s is paired", name)
+            raise SendToRefused(PAIRING_UNREAD_NOW.format(label=_label(name))) from None
+        places[name] = DIRECT if paired else WEBHOOK
+    return places
+
+
+def channels_set_up(user_id: str = "") -> list[str]:
+    """The channels a routine of ``user_id`` may send to now, in the Alerts page's order."""
+    return [name for name in CHANNELS if ready_for(name, user_id)]
+
+
+def checked(raw: Any, stored: Sequence[str] = (), user_id: str = "") -> list[str]:
     """``raw`` as a routine's ``send_to``: known channels, each once, in a fixed order.
 
     A channel the routine already sends to may stay when it stops being set up,
@@ -130,7 +204,7 @@ def checked(raw: Any, stored: Sequence[str] = ()) -> list[str]:
             f"Unknown channel: {', '.join(unknown)}. Choose from {', '.join(CHANNELS)}."
         )
     chosen = [name for name in CHANNELS if name in raw]
-    missing = [name for name in chosen if name not in stored and not set_up(name)]
+    missing = [name for name in chosen if name not in stored and not ready_for(name, user_id)]
     if missing:
         labels = ", ".join(_label(name) for name in missing)
         raise SendToRefused(f"{labels} is not set up. Set it up first, then choose it here.")
@@ -142,20 +216,28 @@ def _label(name: str) -> str:
     return channel.label if channel is not None else name
 
 
-def message(heading: str, text: str, limit: int) -> str:
+#: How a report is laid out in each channel; plain text where none is named.
+MARKUP = {"slack": chat_markdown.SLACK, "discord": chat_markdown.DISCORD}
+
+
+def message(
+    heading: str, text: str, limit: int, markup: chat_markdown.Markup = chat_markdown.PLAIN
+) -> str:
     """A report as one message for a phone: its heading, then the text, cut between lines."""
     room = limit - len(heading) - 2
-    whole = chat_markdown.messages(text, room, chat_markdown.PLAIN) or [""]
+    whole = chat_markdown.messages(text, room, markup) or [""]
     if len(whole) == 1:
         return f"{heading}\n\n{whole[0]}".strip()
-    (first, *_rest) = chat_markdown.messages(
-        text, room - len(REST_IN_OPENALGO) - 2, chat_markdown.PLAIN
-    )
+    (first, *_rest) = chat_markdown.messages(text, room - len(REST_IN_OPENALGO) - 2, markup)
     return f"{heading}\n\n{first}\n\n{REST_IN_OPENALGO}"
 
 
-def send_one(name: str, user_id: str, text: str) -> str:
-    """Send ``text`` to one channel now and wait: :data:`DELIVERED` or why it was not."""
+def send_one(name: str, user_id: str, text: str, place: str | None = DIRECT) -> str:
+    """Send ``text`` to one channel now and wait: :data:`DELIVERED` or why it was not.
+
+    ``place`` is where Slack or Discord was chosen to reach the trader; None is
+    not on record, and nothing is sent there.
+    """
     channel = _channel(name)
     if channel is None:
         return f"Unknown channel {name}."
@@ -163,6 +245,11 @@ def send_one(name: str, user_id: str, text: str) -> str:
     try:
         from services.alerts.settings import settings_for
 
+        if name in PAIRED_APPS and place is None:
+            logger.warning("A report was not sent to %s: where it goes is not on record", label)
+            return NOT_CHOSEN.format(label=label)
+        if name in PAIRED_APPS and place != WEBHOOK:
+            return _direct(name, user_id, text, label)
         if not channel.status().configured:
             return NOT_SET_UP.format(label=label)
         if not settings_for(channel).enabled:
@@ -206,6 +293,37 @@ def _whatsapp(user_id: str, text: str, label: str) -> str:
     return NOT_ACCEPTED.format(label=label)
 
 
+def _direct(name: str, user_id: str, text: str, label: str) -> str:
+    """Send to the trader's direct message with the Slack or Discord bot, or nowhere: the
+    account paired now, checked again before each try, so a report waiting out a rate limit
+    is not sent once it is unpaired."""
+    from services.agent import channels, chat_app_service
+    from services.agent.discord_chat import DiscordMessenger
+    from services.agent.slack_chat import SlackMessenger
+
+    try:
+        account = agent_db.account_of_trader(user_id, name)
+    except Exception:
+        logger.exception("Could not read whether %s is paired", name)
+        return PAIRING_UNREAD.format(label=label)
+    if account is None:
+        return NOT_PAIRED.format(label=label)
+    if not chat_app_service.active(name):
+        return DISCONNECTED.format(label=label)
+    messenger = (
+        SlackMessenger(account.chat_id, account=account)
+        if name == "slack"
+        else DiscordMessenger(account.chat_id, account=account)
+    )
+    if messenger.post(text):
+        return DELIVERED
+    if not chat_app_service.active(name):
+        return DISCONNECTED.format(label=label)
+    if not channels.still_paired(account):
+        return NOT_PAIRED.format(label=label)
+    return NOT_ACCEPTED.format(label=label)
+
+
 def laid_out(name: str, heading: str, text: str, *, asks: bool = False) -> str:
     """A report as channel ``name`` gets it: redacted whole first, then laid out and cut.
 
@@ -217,7 +335,7 @@ def laid_out(name: str, heading: str, text: str, *, asks: bool = False) -> str:
     heading, text = redacted(heading), redacted(text)
     ending = f"\n\n{ANSWER_HERE}" if asks and name in CHAT_APPS else ""
     limit = LIMITS.get(name, 1800) - len(ending)
-    said = message(heading, text, limit) + ending
+    said = message(heading, text, limit, MARKUP.get(name, chat_markdown.PLAIN)) + ending
     if name != "telegram":
         return said
     for _attempt in range(3):
@@ -265,7 +383,8 @@ class Outgoing:
     """A report on its way to the channels: a routine run's, or a check-back's answer.
 
     ``question`` is what a run's report asks, if anything; ``send_to`` every
-    channel the report goes to.
+    channel the report goes to, and ``places`` where Slack and Discord were
+    chosen to reach the trader.
     """
 
     run_id: int | None
@@ -277,41 +396,71 @@ class Outgoing:
     bot_id: int | None = None
     check_back_id: int | None = None
     send_to: tuple[str, ...] = ()
+    places: Mapping[str, str] = field(default_factory=dict)
+
+    def to_webhook(self, name: str) -> bool:
+        """Whether ``name`` is a webhook for this report, not a chat app."""
+        return name in PAIRED_APPS and self.places.get(name) == WEBHOOK
 
 
-def _asks_here(name: str, report: Outgoing) -> bool:
-    """Whether chat app ``name`` may answer the report's question: none of the trader's
-    pairings there is switched off, and their switches could be read."""
-    if not report.question or name not in CHAT_APPS:
-        return False
+@dataclass(frozen=True)
+class AskedHere:
+    """A chat app that may answer a report's question, and the account that is asked there:
+    None for a Telegram or WhatsApp account not paired yet."""
+
+    account: ChannelAccount | None
+
+
+def _asks_here(name: str, report: Outgoing) -> AskedHere | None:
+    """Who may answer the report's question in chat app ``name``; None when nobody may: the
+    trader's pairing there is switched off, or could not be read."""
+    if not report.question or name not in CHAT_APPS or report.to_webhook(name):
+        return None
+    try:
+        account = agent_db.account_of_trader(report.user_id, name)
+    except Exception:
+        logger.exception("Could not read whether %s is paired", name)
+        return None
+    if account is None and name in PAIRED_APPS:
+        return None
     links = agent_db.channels_of(report.user_id)
     if links is None:
-        return False
-    return all(channel_approvals.answers(link) for link in links if link.get("kind") == name)
+        return None
+    pairings = [link for link in links if link.get("kind") == name]
+    if not all(channel_approvals.answers(link) for link in pairings):
+        return None
+    return AskedHere(account)
 
 
-def _send(name: str, report: Outgoing, asks_here: bool) -> str:
-    text = laid_out(name, report.heading, report.text, asks=asks_here)
-    return send_one(name, report.user_id, text)
+def _send(name: str, report: Outgoing, asked: AskedHere | None) -> str:
+    text = laid_out(name, report.heading, report.text, asks=asked is not None)
+    return send_one(name, report.user_id, text, report.places.get(name))
 
 
-def _after(name: str, outcome: str, report: Outgoing, asks_here: bool = False) -> None:
+def _after(name: str, outcome: str, report: Outgoing, asked: AskedHere | None = None) -> None:
     """Let a chat app that carried the question answer it, or ping the trader when one missed it.
 
     The ping goes to every "Needs you" channel but the report's other ones, which
     carry the question themselves, so a stopped Telegram bot still reaches the
     trader through WhatsApp, Slack or Discord. A chat app switched off carries
-    the report but not the question, so it is pinged for.
+    the report but not the question, so it is pinged for. A question meant for
+    the Slack or Discord direct message is not pinged to that app, whose ping
+    would go to its webhook.
     """
     if not report.question:
         return
-    if outcome == DELIVERED and asks_here:
+    if outcome == DELIVERED and asked is not None:
         request_id = f"{inbox.REPORT_REQUEST}{report.run_id}"
-        channel_approvals.hold_question(name, report.user_id, request_id)
+        account = None if asked.account is None else channel_approvals.written_in(asked.account)
+        channel_approvals.hold_question(name, report.user_id, request_id, asked=account)
         return
-    if outcome == DELIVERED and name not in CHAT_APPS:
+    webhook = report.to_webhook(name)
+    if outcome == DELIVERED and (webhook or name not in CHAT_APPS):
         return
+    private = name in PAIRED_APPS and not webhook
     carrying = tuple(channel for channel in report.send_to if channel != name)
+    if private:
+        carrying = (*carrying, name)
     inbox.ping_question(report.user_id, report.bot_id, report.heading, report.question, carrying)
 
 
@@ -336,6 +485,7 @@ def deliver(
         question,
         None if bot_id is None else int(bot_id),
         send_to=tuple(channels),
+        places=agent_db.send_places_of(routine.get("options")),
     )
     for name in channels:
         _queue(name, report)
@@ -365,8 +515,8 @@ def _queue(name: str, report: Outgoing) -> None:
             if generation != _generation[0]:
                 return
             with session_cleanup():
-                asks_here = _asks_here(name, report)
-                _ended(name, _send(name, report, asks_here), report, asks_here)
+                asked = _asks_here(name, report)
+                _ended(name, _send(name, report, asked), report, asked)
         finally:
             _done(name)
 
@@ -378,10 +528,10 @@ def _queue(name: str, report: Outgoing) -> None:
         _ended(name, STOPPING, report)
 
 
-def _ended(name: str, outcome: str, report: Outgoing, asks_here: bool = False) -> None:
+def _ended(name: str, outcome: str, report: Outgoing, asked: AskedHere | None = None) -> None:
     if report.run_id is not None and report.routine_id is not None:
         _record(report.run_id, report.routine_id, {name: outcome})
-        _after(name, outcome, report, asks_here)
+        _after(name, outcome, report, asked)
     elif report.check_back_id is not None:
         with _recording.hold(("check_back", report.check_back_id)):
             agent_db.record_check_back_sent(report.check_back_id, {name: outcome})
@@ -393,14 +543,16 @@ CHECK_BACK_OPTION = "check_back"
 
 @dataclass(frozen=True)
 class AlsoSend:
-    """A check-back's turn, whose answer also goes to ``send_to``."""
+    """A check-back's turn, whose answer also goes to ``send_to``, at ``places``."""
 
     check_back_id: int
     send_to: tuple[str, ...]
+    places: Mapping[str, str] = field(default_factory=dict)
 
 
 #: A server-started turn's option, set when its answer or report also goes out
-#: as text: a connector's view is not shown in it, since the text cannot carry it.
+#: as text: a connector's view is not shown in it, since the text cannot carry it,
+#: and the model is told which figures it must write out.
 SENT_AS_TEXT = "sent_as_text"
 
 
@@ -410,15 +562,23 @@ def also_send_of(options: Mapping[str, Any]) -> AlsoSend | None:
     send_to = tuple(agent_db.send_to_of(options))
     if type(check_back_id) is not int or not send_to:
         return None
-    return AlsoSend(check_back_id, send_to)
+    return AlsoSend(check_back_id, send_to, agent_db.send_places_of(options))
 
 
 def deliver_answer(
-    check_back_id: int, user_id: str, send_to: Sequence[str], heading: str, text: str
+    check_back_id: int,
+    user_id: str,
+    send_to: Sequence[str],
+    heading: str,
+    text: str,
+    *,
+    places: Mapping[str, str],
 ) -> bool:
     """Send a check-back's or a watch's answer to the channels it chose; False for none."""
     channels = [name for name in send_to if name in CHANNELS]
-    report = Outgoing(None, None, user_id, heading, text, check_back_id=check_back_id)
+    report = Outgoing(
+        None, None, user_id, heading, text, check_back_id=check_back_id, places=places
+    )
     for name in channels:
         _queue(name, report)
     return bool(channels)

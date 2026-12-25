@@ -9,6 +9,7 @@
  * them the same 1.3px, so the toolbar, both rails and their menus read as one
  * set rather than three.
  */
+import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import {
   CHROME_ICON_ACCENT_PATHS,
@@ -21,8 +22,11 @@ import {
   TOOL_ICON_STROKE,
 } from './chromeIcons'
 
-/** The engine's line, in CSS pixels, at the size each set is drawn for. */
-const LINE_PX = (CHROME_ICON_STROKE * CHROME_ICON_SIZE) / 16
+/**
+ * The engine's line, in CSS pixels, at the size each set is drawn for. A glyph
+ * drawn on a grid of one unit to the pixel takes it as its stroke as it is.
+ */
+export const LINE_PX = (CHROME_ICON_STROKE * CHROME_ICON_SIZE) / 16
 
 /** Stroke, in viewBox units, that keeps a chrome glyph at the engine's line when shown at `size`. */
 export function chromeStroke(size: number): number {
@@ -112,5 +116,24 @@ export function toolGlyph(
       <path d={path} />
       {accent && <path d={accent} fill="currentColor" stroke="none" />}
     </svg>
+  )
+}
+
+/**
+ * A panel's or a view's glyph on the terminal's edges, the right rail and the
+ * phone's tab bar and More sheet: a string names the engine's chrome glyph, and
+ * an app icon stands in only where the engine has none, at the engine's line.
+ */
+export function TerminalGlyph({ icon, size }: { icon: string | LucideIcon; size: number }) {
+  if (typeof icon === 'string') return <ChromeIcon id={icon} size={size} className="shrink-0" />
+  const Icon = icon
+  return (
+    <Icon
+      width={size}
+      height={size}
+      strokeWidth={lineStroke24(size)}
+      aria-hidden="true"
+      className="shrink-0"
+    />
   )
 }

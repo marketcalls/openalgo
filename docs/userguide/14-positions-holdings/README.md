@@ -10,7 +10,7 @@ Quantity is units, with positive net quantity long, negative short and zero flat
 
 ## Positions Page
 
-Open **Positions** in the navigation bar or `/positions`. Read symbol, exchange, product, net quantity, average price, LTP and P&L. Use the page's filters, sorting, Refresh and export controls to inspect the book. Price updates depend on feed availability; use broker books when reconciling a discrepancy.
+Open **Positions** in the side rail (or the top bar; on a phone, the bottom bar) or `/positions`. Read symbol, exchange, product, net quantity, average price, LTP and P&L. Use the page's filters, sorting, Refresh and export controls to inspect the book. Price updates depend on feed availability; use broker books when reconciling a discrepancy.
 
 - **Chart** opens the instrument in `/trading`.
 - **Close** on a nonzero row requests a market exit for that symbol, exchange and product. A squared-off row has no Close button.

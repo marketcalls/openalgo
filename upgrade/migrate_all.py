@@ -113,6 +113,8 @@ MIGRATIONS = [
     ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
     ("migrate_fo_close_dec_2026.py", "NFO and BFO Close at 15:45 (7 December 2026)"),
     ("migrate_alert_openalgo_updates.py", "OpenAlgo Updates Alert Group on Saved Channels"),
+    ("migrate_agent_approval_levels.py", "Agent Approval Levels for Every Tool"),
+    ("migrate_agent_send_places.py", "Agent Also Send To Slack or Discord Keeps Its Alert Channel"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,
@@ -134,6 +136,10 @@ REQUIRED_MIGRATIONS = frozenset(
         "migrate_device_auth.py",
         # Without its columns every read of a bot or a chat fails.
         "migrate_agent_commands.py",
+        # Without its columns every read of a bot or a chat fails.
+        "migrate_agent_approval_levels.py",
+        # Without it every report to a Slack or Discord alert channel is refused.
+        "migrate_agent_send_places.py",
         # Not migrate_chart_sync.py: the app creates its tables at startup, and
         # a feature traders without a device never use must not stop an
         # upgrade or a Docker start when its script fails.

@@ -9,7 +9,8 @@ Production runs one gunicorn worker. **eventlet is the default** and every chang
 must leave it behaving exactly as before. **gthread is opt-in**: 64 real threads,
 so two requests really do run at once and the interpreter can switch threads
 between any two bytecodes. The dev server is the third runtime. CLAUDE.md
-rules 7 to 10 and "Runtime Constraints" hold the reasons.
+rules 7 to 10, "Runtime Constraints" and the eventlet boundary invariant hold
+the reasons.
 
 Server code in this repo is written and reviewed with this skill. Follow it
 while writing, not after CI fails.
@@ -89,6 +90,34 @@ The full guide, with the fixtures to reuse, is
   env with `monkeypatch`. No test reaches the network (agno telemetry is off for
   the session in `test/conftest.py`).
 
+## Tests for a race land the competing writer at the write
+
+A race lives between the last check and the write. A test that changes the
+state before the check only proves that the check refuses, which is how a suite
+of 150 tests on the broker-keys work missed four races. Stage it at the write:
+
+- **Patch the function that writes** (`utils.auth_utils.upsert_auth`, a
+  plugin's HTTP client) to run the competing action first and then the
+  original. A test that interleaves anywhere earlier proves only the check.
+- **Run a competing request in a context of its own:**
+  `contextvars.Context().run(lambda: client.get(...))`. The Flask test client
+  runs a request made inside a request on the outer one's app context, so the
+  two share `g` and every `ContextVar`; production requests never do, and the
+  inner request's teardown then undoes the outer one's state.
+- **Assert what reached the transport**: the endpoint and the header, not only
+  that the token and keys agree, because a coherent pair sent to the wrong
+  broker's endpoint passes the weaker check.
+- **Clear module-level caches between tests** (`auth_db.auth_cache` and the
+  like), because a token cached by one test answers the next one's read and the
+  race under test never happens.
+- **Read repository files with `encoding="utf-8"`**, because the Windows CI
+  runner decodes in cp1252 and the installers hold UTF-8. Mode-bit checks skip
+  on Windows, which only simulates them.
+
+New shared mutable state (a registry, a cache, a claim, a reconnect) ships such
+a test, barrier-synchronised where the race needs two threads, and it fails on
+the old code.
+
 ## What has failed in CI, and why
 
 Every gthread-related CI failure GitHub still had logs for (102 failed jobs and
@@ -114,12 +143,20 @@ uv run python scripts/lint_changed.py --base origin/main
 uv run python scripts/gthread_portable.py
 
 # The gthread-migration job's command, on Linux or WSL (most files skip on
-# Windows, so a Windows run proves nothing about them):
+# Windows, so a Windows run proves nothing about them). In WSL, run it in a
+# copy on the Linux filesystem, not under /mnt/c.
+uv sync
 uv pip install "gunicorn>=25.0,<26" "eventlet==0.41.2"
 .venv/bin/python -m pytest test/test_gthread_*.py -o addopts="" --timeout=120 -rs
 ```
 
-`-rs` lists skips only; add `-rf` to list the failing tests by name.
+`-rs` lists skips only, so no `FAILED` line is printed and a grep for failures
+compares two empty lists; add `-rf` (`-rfs`) to list the failing tests by name,
+or read the `____ test_name ____` headers.
+
+Main stays green: check `gh run list --workflow CI --branch main` before
+starting. A red `gthread-migration` on main is fixed first, in its own pull
+request, before new work lands on top of it.
 
 Install the hook once with `pre-commit install`; it runs the gates on staged
 Python files and on edits to the reviewed lists. In CI a finding fails

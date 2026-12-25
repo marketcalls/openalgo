@@ -2,6 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
+import { chartNumbersInIndia } from './vite/chartNumbers'
 import { dashboardNumbersInIndia } from './vite/dashboardNumbers'
 
 // https://vite.dev/config/
@@ -10,6 +11,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     dashboardNumbersInIndia(),
+    chartNumbersInIndia(),
     // No build-time compression plugin. The .br/.gz variants it used to emit
     // were force-committed with frontend/dist/ by CI, and because compressed
     // output can be neither deflated nor delta-compressed by git, they grew
@@ -25,9 +27,16 @@ export default defineConfig({
     global: 'globalThis',
   },
   // Vite 8 pre-bundles dependencies for its dev server without running plugin
-  // transforms on them, so the dashboard library would skip its locale switch.
+  // transforms on them, so the dashboard library would skip its locale switch,
+  // and react-components' charts get theirs from the pre-bundling plugins. An
+  // excluded package's own dependencies are not discovered, so recharts is
+  // named, else react-redux inside it loads a CommonJS shim the browser cannot.
   optimizeDeps: {
     exclude: ['@openuidev/dashboard-library'],
+    include: ['@openuidev/dashboard-library > recharts'],
+    rolldownOptions: {
+      plugins: [chartNumbersInIndia()],
+    },
   },
   resolve: {
     alias: {
@@ -36,11 +45,6 @@ export default defineConfig({
       'lucide-react/dynamicIconImports.mjs': path.resolve(
         __dirname,
         './src/lib/agent/viewIcons.ts'
-      ),
-      'us-atlas/states-10m.json': path.resolve(__dirname, './src/lib/agent/dashboardNoMaps.ts'),
-      'world-atlas/countries-110m.json': path.resolve(
-        __dirname,
-        './src/lib/agent/dashboardNoMaps.ts'
       ),
     },
   },
@@ -84,13 +88,18 @@ export default defineConfig({
         // so an app-code change doesn't bust react/router/query for returning
         // users, and the browser can fetch vendor + page chunks in parallel.
         // Vite already splits the heavy charting libs (plotly, openalgo-charts)
-        // automatically, so we only carve out the framework core here.
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return
-          if (/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) {
-            return 'react-vendor'
-          }
-          if (id.includes('tanstack/react-query')) return 'tanstack'
+        // automatically. An icon that several pages use would be a chunk of its
+        // own, over a hundred of a few hundred bytes each, so those share one.
+        // The first group to match a module keeps it, with what it imports.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/,
+            },
+            { name: 'tanstack', test: /tanstack[\\/]react-query/ },
+            { name: 'icons', test: /[\\/]node_modules[\\/]lucide-react[\\/]/, minShareCount: 2 },
+          ],
         },
       },
     },

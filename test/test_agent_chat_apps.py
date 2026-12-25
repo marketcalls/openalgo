@@ -36,6 +36,7 @@ from services.agent import (
 )
 from services.agent import stream as agent_stream
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
+from services.telegram_alert_service import telegram_alert_service
 
 USER = bot_tests.USER
 OTHER = bot_tests.OTHER
@@ -1006,7 +1007,7 @@ class TestReportQuestions:
         assert item_id is not None
         said = [] if sent is None else sent
 
-        def send_one(_name: str, _user_id: str, text: str) -> str:
+        def send_one(_name: str, _user_id: str, text: str, _place: str | None) -> str:
             said.append(text)
             return report_delivery.DELIVERED
 
@@ -1757,6 +1758,7 @@ class TestTelegramMessages:
     ) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
 
         sender = telegram_chat.TelegramMessenger("42", telegram_api(posted))
         sender.say("Hello *there*")
@@ -1809,6 +1811,7 @@ class TestTelegramMessages:
     ) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
         calls = "\n".join(f"Send this to a connector: {n} " + "z" * 1361 for n in range(4))
         offer = chat_bridge.ASKS.format(what=calls)
 
@@ -1831,6 +1834,7 @@ class TestTelegramMessages:
             return httpx.Response(429 if len(posted) == 1 else 200, json={"ok": len(posted) > 1})
 
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
         sender = telegram_chat.TelegramMessenger(
             "42", httpx.Client(transport=httpx.MockTransport(busy_first))
         )
@@ -1846,6 +1850,7 @@ class TestTelegramMessages:
     def test_the_messenger_offers_approve_and_deny(self, monkeypatch: pytest.MonkeyPatch) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
         sender = telegram_chat.TelegramMessenger("42", telegram_api(posted))
 
         sender.ask("Buy 10 SBIN?", "tok", True)

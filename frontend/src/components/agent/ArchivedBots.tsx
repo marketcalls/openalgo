@@ -31,7 +31,7 @@ export function ArchivedBots({ bots, busy = false, onDeleteBot }: ArchivedBotsPr
         type="button"
         variant="ghost"
         size="sm"
-        className="w-full justify-start text-muted-foreground"
+        className="justify-start max-md:h-11 md:pointer-coarse:h-9"
         onClick={() => setOpen(true)}
       >
         <Archive className="h-4 w-4" aria-hidden />
@@ -45,7 +45,7 @@ export function ArchivedBots({ bots, busy = false, onDeleteBot }: ArchivedBotsPr
           </DialogHeader>
           <ul className="-mx-1 space-y-0.5">
             {archived.map((bot) => (
-              <li key={bot.id} className="flex items-center gap-2.5 rounded-lg px-1 py-1.5">
+              <li key={bot.id} className="flex items-center gap-2.5 rounded-md px-1 py-1.5">
                 <BotAvatar
                   color={bot.color}
                   faceColor={bot.face_color}
@@ -58,7 +58,6 @@ export function ArchivedBots({ bots, busy = false, onDeleteBot }: ArchivedBotsPr
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="h-7"
                   aria-label={`Restore ${bot.name}`}
                   disabled={busy || restore.isPending}
                   onClick={() => restore.mutate({ id: bot.id, archived: false })}
@@ -70,7 +69,7 @@ export function ArchivedBots({ bots, busy = false, onDeleteBot }: ArchivedBotsPr
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="size-7 text-muted-foreground hover:text-destructive"
+                    className="text-text-3 hover:text-loss"
                     aria-label={`Delete ${bot.name}`}
                     title="Delete"
                     disabled={busy}
@@ -86,10 +85,7 @@ export function ArchivedBots({ bots, busy = false, onDeleteBot }: ArchivedBotsPr
             ))}
           </ul>
           {restore.error ? (
-            <p
-              role="alert"
-              className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive"
-            >
+            <p role="alert" className="flex items-start gap-1.5 text-sm leading-relaxed text-loss">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>{agentErrorMessage(restore.error, 'Could not restore the bot')}</span>
             </p>

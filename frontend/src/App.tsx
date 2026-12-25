@@ -4,6 +4,7 @@ import { Providers } from '@/app/providers'
 import { AuthSync } from '@/components/auth/AuthSync'
 import { FullWidthLayout } from '@/components/layout/FullWidthLayout'
 import { Layout } from '@/components/layout/Layout'
+import { ScrollToTop } from '@/components/layout/ScrollToTop'
 import { PageLoader } from '@/components/ui/page-loader'
 import { usePageTitle } from '@/hooks/usePageTitle'
 import { useBrokerStore } from '@/stores/brokerStore'
@@ -177,6 +178,7 @@ function App() {
     <Providers>
       <BrowserRouter>
         <PageTitleUpdater />
+        <ScrollToTop />
         <AuthSync>
           <Suspense fallback={<PageLoader />}>
             <Routes>
@@ -272,6 +274,7 @@ function App() {
                 <Route path="/websocket/test/20" element={<WebSocketTest depthLevel={20} />} />
                 <Route path="/websocket/test/30" element={<WebSocketTest depthLevel={30} />} />
                 <Route path="/websocket/test/50" element={<WebSocketTest depthLevel={50} />} />
+                <Route path="/websocket/test/200" element={<WebSocketTest depthLevel={200} />} />
                 {/* Phase 6: Python Strategies */}
                 <Route path="/python" element={<PythonStrategyIndex />} />
                 <Route path="/python/new" element={<NewPythonStrategy />} />
@@ -339,8 +342,9 @@ function App() {
                 {/* The agent is an application surface, not a document: the
                     thread scrolls inside a fixed viewport with the composer
                     pinned under it, and a conversation sidebar sits beside it.
-                    Layout's centred, page-scrolling container cannot hold that,
-                    so it renders its own Navbar like /trading does. */}
+                    Layout's page-scrolling body cannot hold that, so it draws the
+                    app frame itself (AppChrome in fill mode) around a fixed
+                    viewport. */}
                 <Route path="/agent" element={<AgentIndex />} />
                 <Route path="/agent/c/:conversationId" element={<AgentIndex />} />
                 <Route path="/agent/inbox" element={<AgentIndex />} />

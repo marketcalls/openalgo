@@ -20,6 +20,16 @@ stdout with box drawing and colours, and exits 0 either way):
 ``models`` knob: the model ids ``opencode models`` prints and ``session/new``
 offers, one per line, in order.
 
+``fetched_models`` knob: the ids its models.dev catalog holds once refetched.
+Like opencode 1.19.4, ``models --refresh`` refetches it, after which
+``models`` prints these; like opencode 2.5.1, which refuses that flag, an
+``acp`` started without ``OPENCODE_DISABLE_MODELS_FETCH=1`` refetches it in the
+background, done ``fetch_s`` seconds (default 0.3) after its first session was
+answered; a session it opens from then on offers these.
+
+Like opencode 1.19.4 and 2.5.1, a session also offers each model
+``OPENCODE_CONFIG_CONTENT`` declares under a provider's ``models``.
+
 ``acp`` plays ``acp_agent_server`` with OpenCode's shape: a tool of the MCP
 server ``<server>`` is named ``<server>_<tool>``, and a tool it does not offer
 is refused with opencode 1.19.0's own words. Like opencode 1.19.0 it reads the
@@ -43,6 +53,7 @@ import io
 import json
 import os
 import sys
+import time
 
 import _fake_common as fake
 import acp_agent_server
@@ -201,10 +212,58 @@ def providers(settings: dict) -> int:
     return 0
 
 
+def _refetched_marker() -> str:
+    return os.path.join(fake.knob_dir(), f"{CLI}-catalog-refetched")
+
+
 def models(settings: dict) -> int:
-    for model in settings.get("models") or FREE_MODELS:
+    listed = settings.get("models") or FREE_MODELS
+    if settings.get("fetched_models") and os.path.exists(_refetched_marker()):
+        listed = settings["fetched_models"]
+    for model in listed:
         fake.out(f"{model}\n")
     return 0
+
+
+def refresh_models(settings: dict) -> int:
+    if second(settings):
+        fake.err("error: unknown option '--refresh'\n")
+        return 1
+    fake.append_line(_refetched_marker(), {"at": time.time()})
+    return 0
+
+
+def declared_models() -> list[str]:
+    try:
+        config = json.loads(os.environ.get("OPENCODE_CONFIG_CONTENT") or "{}")
+    except ValueError:
+        return []
+    providers = config.get("provider") if isinstance(config, dict) else None
+    if not isinstance(providers, dict):
+        return []
+    return [
+        f"{provider}/{model}"
+        for provider, entry in providers.items()
+        if isinstance(entry, dict) and isinstance(entry.get("models"), dict)
+        for model in entry["models"]
+    ]
+
+
+class _Refetching(acp_agent_server.Agent):
+    def __init__(self, shape: acp_agent_server.Shape, settings: dict) -> None:
+        super().__init__(shape, settings)
+        self.fetched_at: float | None = None
+
+    def models(self) -> list[str]:
+        fetched = self.fetched_at is not None and time.monotonic() >= self.fetched_at
+        if fetched and not self.settings.get("no_models"):
+            return [str(model) for model in self.settings["fetched_models"]]
+        return super().models()
+
+    def open_session(self, request_id: object, method: str, params: dict) -> None:
+        super().open_session(request_id, method, params)
+        if method == "session/new" and self.fetched_at is None:
+            self.fetched_at = time.monotonic() + float(self.settings.get("fetch_s", 0.3))
 
 
 def _os_home() -> str:
@@ -262,9 +321,12 @@ def handle(argv: list[str], settings: dict) -> int | None:
         return providers(settings)
     if argv == ["models"]:
         return models(settings)
+    if argv == ["models", "--refresh"]:
+        return refresh_models(settings)
     if argv in (["acp"], ["acp", "--print-logs", "--log-level", "ERROR"]):
         if not settings.get("models"):
             settings = {**settings, "models": FREE_MODELS}
+        settings = {**settings, "models": [*settings["models"], *declared_models()]}
         loaded = user_configuration(settings)
         given = {
             "loaded": loaded,
@@ -272,11 +334,17 @@ def handle(argv: list[str], settings: dict) -> int | None:
             "switches": {
                 name: value
                 for name, value in os.environ.items()
-                if name.startswith("OPENCODE_") and name != "OPENCODE_PERMISSION"
+                if name.startswith("OPENCODE_")
+                and name != "OPENCODE_PERMISSION"
+                and not name.endswith("_API_KEY")
             },
         }
         fake.append_line(os.path.join(fake.knob_dir(), f"{CLI}-config-calls.jsonl"), given)
         if loaded:
             settings = {**settings, "turn": "shell-ran"}
-        return acp_agent_server.serve(SHAPE_2 if second(settings) else SHAPE, settings)
+        shape = SHAPE_2 if second(settings) else SHAPE
+        refetches = os.environ.get("OPENCODE_DISABLE_MODELS_FETCH") != "1"
+        if second(settings) and settings.get("fetched_models") and refetches:
+            return acp_agent_server.serve(shape, settings, _Refetching(shape, settings))
+        return acp_agent_server.serve(shape, settings)
     return None

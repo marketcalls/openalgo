@@ -498,7 +498,9 @@ open http://127.0.0.1:5000
 |------|-------|----------|--------|
 | Light theme | Select light | Light colors | [ ] |
 | Dark theme | Select dark | Dark colors | [ ] |
-| System theme | Set system | Matches OS | [ ] |
+| Accent | Profile > Theme, choose Magenta, Violet or Ink | Accent changes on every page | [ ] |
+| Navigation | Profile > Theme, choose Side rail, then Top bar | Menu moves; choice kept after reload | [ ] |
+| Analyzer look | Switch to Analyze | Petrol ground, cyan accent, dashed hairlines; theme toggle disabled | [ ] |
 | Persist theme | Refresh page | Theme retained | [ ] |
 
 ### 11.3 Form Validation

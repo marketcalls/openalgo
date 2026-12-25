@@ -523,3 +523,18 @@ describe('useAgentStream steer', () => {
     ])
   })
 })
+
+describe('prose on either side of a tool call', () => {
+  it('reads as two paragraphs where the model wrote no space between them', async () => {
+    const answer = await answerWith([
+      { type: 'token', delta: ', on guesses.' },
+      { type: 'tool_start', id: 't1', name: 'web_search', args: {} },
+      { type: 'tool_end', id: 't1', name: 'web_search', ok: true, result: 'found' },
+      { type: 'token', delta: "I've" },
+      { type: 'token', delta: ' drawn it.' },
+    ])
+
+    expect(answer?.content).toBe("Hello, on guesses.\n\nI've drawn it.")
+    expect(answer?.tools[0].at).toBe('Hello, on guesses.'.length)
+  })
+})

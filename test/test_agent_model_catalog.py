@@ -134,7 +134,7 @@ def turn_engine_on(monkeypatch, kind: str, models: EngineModels) -> None:
     monkeypatch.setattr(
         discovery,
         "current_state",
-        lambda asked: SimpleNamespace(models=models) if asked == kind else None,
+        lambda asked: SimpleNamespace(models=models, sign_in=None) if asked == kind else None,
     )
 
 
@@ -570,6 +570,7 @@ class TestRoutes:
                     "row_id": None,
                 },
             ],
+            "typed": None,
         }
 
     def test_a_pick_answers_with_the_row_as_the_model_list_shows_it(self, client):

@@ -128,10 +128,15 @@ YourNewNode.displayName = 'YourNewNode'
 
 ### Manual Implementation (Full Control)
 
+The node's frame, width, selected outline, icon tile and handles are drawn by
+`frontend/src/components/flow/flowCanvas.css` (scoped to `.flow-canvas`), so a
+node's own classes only lay out its content and place each handle on its edge.
+
 ```typescript
 import { memo } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import { YourIcon } from 'lucide-react'
+import { cn } from '@/lib/utils'
 import type { YourNewNodeData } from '@/types/flow'
 
 interface YourNewNodeProps extends NodeProps {
@@ -140,46 +145,36 @@ interface YourNewNodeProps extends NodeProps {
 
 export const YourNewNode = memo(({ data, selected }: YourNewNodeProps) => {
   return (
-    <div className={`workflow-node ${selected ? 'selected' : ''}`}>
-      {/* Input handle */}
-      <Handle
-        type="target"
-        position={Position.Top}
-        className="!bg-primary !w-2 !h-2"
-      />
+    <div data-category="action" className={cn('workflow-node', selected && 'selected')}>
+      {/* Input handle: placement only, its look comes from flowCanvas.css */}
+      <Handle type="target" position={Position.Top} className="!top-0 !-translate-y-1/2" />
 
       {/* Node content */}
-      <div className="p-2 min-w-[140px]">
+      <div className="p-3">
         {/* Header */}
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className="node-icon bg-blue-500/10 text-blue-500">
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
             <YourIcon className="h-3 w-3" />
           </div>
           <div>
-            <div className="text-xs font-medium">Your Node</div>
-            <div className="text-[9px] text-muted-foreground">
-              {data.symbol || 'Configure'}
-            </div>
+            <div className="text-sm leading-5 font-medium">Your Node</div>
+            <div className="text-xs text-text-2">{data.symbol || 'Configure'}</div>
           </div>
         </div>
 
         {/* Data display */}
-        <div className="space-y-0.5 text-[10px]">
+        <div className="space-y-1">
           {data.symbol && (
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Symbol</span>
-              <span className="font-mono">{data.symbol}</span>
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-text-2">Symbol</span>
+              <span className="mono-data text-xs font-medium">{data.symbol}</span>
             </div>
           )}
         </div>
       </div>
 
       {/* Output handle */}
-      <Handle
-        type="source"
-        position={Position.Bottom}
-        className="!bg-primary !w-2 !h-2"
-      />
+      <Handle type="source" position={Position.Bottom} className="!bottom-0 !translate-y-1/2" />
     </div>
   )
 })
@@ -265,16 +260,19 @@ export const DEFAULT_NODE_DATA: Record<string, unknown> = {
 
 **File:** `frontend/src/components/flow/panels/ConfigPanel.tsx`
 
-Add a section for your node type:
+Add a section for your node type. Field labels and controls take the shared
+looks in `panels/inspectorStyles.ts` (`FIELD_LABEL`, `FIELD_INPUT`,
+`FIELD_SELECT`), and a BUY or SELL choice uses `ActionField` from
+`panels/OrderFields.tsx`, which draws the sides in their buy and sell tones:
 
 ```typescript
 {nodeType === 'yourNewNode' && (
   <>
     {/* Symbol input */}
     <div className="space-y-2">
-      <Label className="text-xs">Symbol</Label>
+      <Label className={FIELD_LABEL}>Symbol</Label>
       <Input
-        className="h-8"
+        className={FIELD_INPUT}
         placeholder="RELIANCE"
         value={(nodeData.symbol as string) || ''}
         onChange={(e) => handleDataChange('symbol', e.target.value)}
@@ -283,12 +281,12 @@ Add a section for your node type:
 
     {/* Exchange dropdown */}
     <div className="space-y-2">
-      <Label className="text-xs">Exchange</Label>
+      <Label className={FIELD_LABEL}>Exchange</Label>
       <Select
         value={(nodeData.exchange as string) || 'NSE'}
         onValueChange={(value) => handleDataChange('exchange', value)}
       >
-        <SelectTrigger className="h-8">
+        <SelectTrigger className={FIELD_SELECT}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -299,31 +297,18 @@ Add a section for your node type:
       </Select>
     </div>
 
-    {/* Action radio buttons */}
-    <div className="space-y-2">
-      <Label className="text-xs">Action</Label>
-      <RadioGroup
-        value={(nodeData.action as string) || 'BUY'}
-        onValueChange={(value) => handleDataChange('action', value)}
-        className="flex gap-4"
-      >
-        <div className="flex items-center space-x-2">
-          <RadioGroupItem value="BUY" id="buy" />
-          <Label htmlFor="buy" className="text-xs">BUY</Label>
-        </div>
-        <div className="flex items-center space-x-2">
-          <RadioGroupItem value="SELL" id="sell" />
-          <Label htmlFor="sell" className="text-xs">SELL</Label>
-        </div>
-      </RadioGroup>
-    </div>
+    {/* Action: BUY or SELL */}
+    <ActionField
+      value={nodeData.action}
+      onChange={(v) => handleDataChange('action', v)}
+    />
 
     {/* Number input */}
     <div className="space-y-2">
-      <Label className="text-xs">Threshold</Label>
+      <Label className={FIELD_LABEL}>Threshold</Label>
       <Input
         type="number"
-        className="h-8"
+        className={FIELD_INPUT}
         placeholder="100"
         value={(nodeData.threshold as number) || ''}
         onChange={(e) => handleDataChange('threshold', parseFloat(e.target.value) || 0)}
@@ -332,14 +317,14 @@ Add a section for your node type:
 
     {/* Output variable */}
     <div className="space-y-2">
-      <Label className="text-xs">Store Result In</Label>
+      <Label className={FIELD_LABEL}>Store Result In</Label>
       <Input
-        className="h-8"
+        className={FIELD_INPUT}
         placeholder="result"
         value={(nodeData.outputVariable as string) || ''}
         onChange={(e) => handleDataChange('outputVariable', e.target.value)}
       />
-      <p className="text-[10px] text-muted-foreground">
+      <p className="text-xs text-text-2">
         Access with {'{{result}}'} in other nodes
       </p>
     </div>
@@ -352,7 +337,7 @@ Add a section for your node type:
 ```typescript
 // Text input
 <Input
-  className="h-8"
+  className={FIELD_INPUT}
   placeholder="Example"
   value={(nodeData.field as string) || ''}
   onChange={(e) => handleDataChange('field', e.target.value)}
@@ -362,7 +347,7 @@ Add a section for your node type:
 <Input
   type="number"
   step="0.01"
-  className="h-8"
+  className={FIELD_INPUT}
   value={(nodeData.field as number) || ''}
   onChange={(e) => handleDataChange('field', parseFloat(e.target.value))}
 />
@@ -372,7 +357,7 @@ Add a section for your node type:
   value={(nodeData.field as string) || 'default'}
   onValueChange={(value) => handleDataChange('field', value)}
 >
-  <SelectTrigger className="h-8">
+  <SelectTrigger className={FIELD_SELECT}>
     <SelectValue />
   </SelectTrigger>
   <SelectContent>
@@ -680,3 +665,6 @@ def execute_atr_stop_loss(self, node_data: dict) -> dict:
 6. **Handle errors gracefully** with try/catch
 7. **Support interpolation** for dynamic values
 8. **Add helpful placeholders** in config panel
+9. **Give a node no category colour**: blue, orange, green and red mean buy,
+   sell, profit and loss, so only a side (a `NodeBadge` buy or sell tag) or
+   a profit or loss figure takes a tone

@@ -1,10 +1,26 @@
-# UI audit: today against the standard
+# UI audit before v3: the design of 9 Dec 2026 against the standard
 
-This is the difference between OpenAlgo's design as it is
+This is the difference between OpenAlgo's design before v3
 ([`current-design.md`](current-design.md)) and the standard it is held to
-([`DESIGN.md`](../../DESIGN.md)), counted page by page. It fixes nothing. It is
-the baseline the design suite's ratchets start from, and each later pull
-request that closes a gap lowers a number here.
+([`DESIGN.md`](../../DESIGN.md)), counted page by page at commit `0c6cc1da9`.
+It fixes nothing. Its counts are the pre-v3 baseline the design suite's
+ratchets start from, and they stay as measured rather than being lowered
+here.
+
+**The token gaps under v3.** The v3 look closes token gaps 1 (the trading
+colours have utilities), 6 (radius), 7 (cards cast no shadow) and the accent
+list in 8 (the store offers Magenta, Violet and Ink, and the stylesheet
+defines all three), and closes 3 in part (`warning` and `info` exist; there
+is no `success` token, and a completed action uses `profit`). The values
+named in 4 and 5 now clear their bars: on white `profit` 5.4:1, `loss` 5.6,
+`buy` 6.2 and `sell` 4.9, `muted-foreground` on `muted` 7.2, `ring` drawn at
+full opacity on focus, `input` 3.9, the dark destructive Button 6.6, and
+Analyzer's primary Button 15.9 and `input` 4.1. The pairs v3 adds
+that fall short are listed in `DESIGN.md` under Values and contrast. Gap 2
+(the layered HSL block and the `hsl(var(...))` rules for React Flow), the
+unused `.sandbox` palette in 8, and 9 (the Analyzer `!important` overrides)
+remain. The shared component table and the per-page counts below are the
+baseline's and are not remeasured here.
 
 ## Method
 
@@ -76,7 +92,7 @@ loop's third step means: each lands on every page at once.
    an invalid colour.
 3. **No success, warning or info tokens.** Amber (362 uses), yellow (82) and
    the Alert `warning` variant are raw palette.
-4. **Light-theme contrast** of today's values, against white:
+4. **Light-theme contrast** of the values at that commit, against white:
    - `profit` 3.4:1, `loss` 3.8:1, `buy` 3.6:1, `sell` 2.8:1, all below 4.5:1
      for text;
    - the raw classes standing in for them: `text-green-600` 3.2:1,
@@ -111,7 +127,7 @@ loop's third step means: each lands on every page at once.
 | DropdownMenu, Select items | `py-1.5` (6px) padding |
 | Tabs | `p-[3px]` list padding |
 | Sheet | opens in 500ms (standard: 300) |
-| Dialog | `rounded-lg` (10px today), standard `rounded-xl` at 12px |
+| Dialog | `rounded-lg` (10px at that commit), standard `rounded-xl` at 12px |
 | EmptyState | used in 5 files; most pages write their own "No ..." line |
 | Missing | ErrorState, PageHeader, StatTile, and Money, Price and Pnl formatters do not exist; pages build each by hand |
 | Unused | Sidebar, Resizable, Avatar are not imported anywhere |
@@ -173,8 +189,8 @@ values.
 
 By class name, 15 radii (`rounded-2xl` 4, `rounded-xs` 3, eight arbitrary)
 and 35 shadows (`shadow-2xl` 8, `shadow-xl` 7, 20 arbitrary glows and inset
-indicators). By value, today's 10px base also puts every `rounded-lg` (314)
-and `rounded-xl` (39) off the scale (see Tokens 6).
+indicators). By value, the 10px base of that commit also puts every
+`rounded-lg` (314) and `rounded-xl` (39) off the scale (see Tokens 6).
 
 ### Clickable elements not built from the shared Button: 373
 

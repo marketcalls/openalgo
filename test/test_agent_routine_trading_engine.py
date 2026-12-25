@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,7 +37,7 @@ import blueprints.agent as agent_routes
 from database import agent_db
 from limiter import limiter
 from services.agent import builder, inbox, live_turns, routine_trading, routines
-from services.agent.engines import approvals, bridge_host, discovery
+from services.agent.engines import approvals, bridge_host, confinement, discovery
 from services.agent.engines import chat as engine_chat
 from services.agent.engines import run as engine_run
 from services.agent.tools import TOOLKITS, ToolContext, agno_available
@@ -229,6 +229,58 @@ def test_a_trading_routine_s_engine_turn_places_its_order_once_and_finishes(
         "routine",
     )
     assert inbox_kinds() == []
+
+
+@pytest.fixture
+def starts(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
+    """Start OpenAlgo's agent tables as an update's first start does."""
+    monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
+    return agent_db.init_db
+
+
+def turns_sent(home: Path) -> int:
+    path = home / ".oa-fake" / "claude-turns.jsonl"
+    return len(path.read_text(encoding="utf-8").splitlines()) if path.exists() else 0
+
+
+def test_an_upgrade_runs_nothing_on_an_engine_the_trader_switched_off(
+    engines: Path, orders: SimpleNamespace, chat: int, starts: Callable[[], None]
+) -> None:
+    """The default, a bot and a routine that may trade all still name the engine."""
+    set_knobs(engines, "claude", turn="bridge-call", tool="place_order", args=ORDER)
+    pin = its_default_row()["id"]
+    assert agent_db.set_default_model(pin)[0]
+    bot, failure = agent_db.create_bot(USER, {"name": "Scanner", "model_id": pin})
+    assert bot is not None, failure
+    client = signed_in(agent_app(), USER)
+    off = client.put(f"{ENGINES}/claude_code", json={"enabled": False})
+    assert off.status_code == 200, off.get_json()
+
+    starts()
+
+    alone = agent_routes.start_unattended_turn(USER, chat, MESSAGE, ALONE, routines.ORIGIN)
+    assert alone.started is False
+    for named in (
+        {"surface": "chat"},
+        {"surface": "chart"},
+        {"surface": "chat", "bot_id": bot["id"]},
+    ):
+        asked = client.post("/agent/api/chat/stream", json={"message": "Buy SBIN", **named})
+        assert asked.status_code == 400, asked.get_data(as_text=True)
+        assert asked.get_json()["message"] == confinement.off_sentence("Claude Code")
+    assert orders.placed == [] and turns_sent(engines) == 0
+    assert its_default_row()["is_default"] is True
+
+
+def test_an_upgrade_leaves_a_trading_routine_on_an_engine_that_was_on(
+    engines: Path, orders: SimpleNamespace, chat: int, starts: Callable[[], None]
+) -> None:
+    set_knobs(engines, "claude", turn="bridge-call", tool="place_order", args=ORDER)
+
+    starts()
+    run_alone(chat)
+
+    assert orders.placed == [{"symbol": "SBIN", "action": "BUY", "quantity": 1}]
 
 
 def test_an_order_past_the_allowance_waits_for_the_trader_in_the_inbox(
