@@ -52,6 +52,7 @@ from utils.constants import CRYPTO_EXCHANGES
 from utils.db_sessions import releases_scoped_sessions
 from utils.session import check_session_validity, is_session_expiry_disabled
 from utils.shutdown import register_shutdown_hook
+from utils.strategy_parameters import validate_parameters
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -791,6 +792,12 @@ def start_strategy_process(strategy_id):
         if not config:
             return False, "Strategy configuration not found"
 
+        # Validate saved data again on every manual, scheduled or restored launch.
+        try:
+            parameters = validate_parameters(config.get("parameters", {}))
+        except ValueError as exc:
+            return False, f"Invalid strategy parameters: {exc}"
+
         file_path = Path(config["file_path"])
         if not file_path.exists():
             return False, f"Strategy file not found: {file_path}"
@@ -867,6 +874,8 @@ def start_strategy_process(strategy_id):
             # Inject documented strategy environment variables
             # (per strategies/README.md: STRATEGY_ID, STRATEGY_NAME, OPENALGO_API_KEY, OPENALGO_HOST)
             strategy_env = os.environ.copy()
+            for key, value in parameters.items():
+                strategy_env[key.upper() if IS_WINDOWS else key] = value
             strategy_env["STRATEGY_ID"] = strategy_id
             strategy_env["STRATEGY_NAME"] = config.get("name", strategy_id)
             strategy_env["OPENALGO_STRATEGY_EXCHANGE"] = normalize_exchange(config.get("exchange"))
@@ -2184,14 +2193,22 @@ def new_strategy():
                 flash("Invalid filename", "error")
                 return redirect(request.url)
 
-            # Generate unique ID with IST timestamp from sanitized filename
+            # Reject invalid overrides before saving a file or scheduling a run.
+            try:
+                parameters = validate_parameters(json.loads(request.form.get("parameters", "{}")))
+            except (json.JSONDecodeError, RecursionError):
+                return jsonify(status="error", message="Invalid parameters JSON."), 400
+            except ValueError as exc:
+                return jsonify(status="error", message=str(exc)), 400
+
+            # Two presets of one file can be uploaded within the same second.
             ist_now = get_ist_time()
             safe_stem = Path(safe_filename).stem
             # Further sanitize: only allow alphanumeric, underscore, and hyphen
             safe_stem = "".join(c for c in safe_stem if c.isalnum() or c in "_-")
             if not safe_stem:
                 safe_stem = "strategy"
-            strategy_id = f"{safe_stem}_{ist_now.strftime('%Y%m%d%H%M%S')}"
+            strategy_id = f"{safe_stem}_{ist_now.strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:12]}"
 
             # Save file with sanitized path
             file_path = STRATEGIES_DIR / f"{strategy_id}.py"
@@ -2263,6 +2280,7 @@ def new_strategy():
                     "file_path": str(file_path),
                     "file_name": f"{strategy_id}.py",
                     "exchange": exchange,
+                    "parameters": parameters,
                     "is_running": False,
                     "is_scheduled": True,  # Always enabled by default
                     "created_at": ist_now.isoformat(),
@@ -2271,7 +2289,10 @@ def new_strategy():
                     "schedule_stop": schedule_stop,
                     "schedule_days": schedule_days,
                 }
-            save_configs()
+                if not save_configs():
+                    del STRATEGY_CONFIGS[strategy_id]
+                    file_path.unlink(missing_ok=True)
+                    return jsonify(status="error", message="Could not save strategy."), 500
 
             # Setup scheduler jobs for the new strategy
             schedule_strategy(
@@ -2473,6 +2494,51 @@ def stop_strategy(strategy_id):
             f"Strategy {strategy_id} schedule cancelled - will not auto-start until manually started"
         )
         return jsonify({"status": "success", "message": "Scheduled auto-start cancelled"})
+
+
+@python_strategy_bp.route("/env/<strategy_id>", methods=["GET", "POST"])
+@check_session_validity
+def strategy_parameters(strategy_id):
+    """Read or replace only the card's overrides. Running children keep their own copy."""
+    user = session.get("user")
+    if not user:
+        return jsonify(status="error", message="Session expired"), 401
+
+    if request.method == "POST":
+        data = request.get_json(silent=True)
+        try:
+            parameters = validate_parameters(
+                data.get("parameters") if isinstance(data, dict) else None
+            )
+        except ValueError as exc:
+            return jsonify(status="error", message=str(exc)), 400
+
+    with PROCESS_LOCK:
+        owned, config = verify_strategy_ownership(strategy_id, user, return_config=True)
+        if not owned:
+            return config
+        if request.method != "POST":
+            try:
+                saved = validate_parameters(config.get("parameters", {}))
+            except ValueError as exc:
+                return jsonify(status="error", message=f"Invalid saved parameters: {exc}"), 422
+            response = jsonify(parameters=saved)
+            response.cache_control.no_store = True
+            return response
+        if strategy_id in DELETING_STRATEGIES:
+            return jsonify(status="error", message=DELETING_MESSAGE), 409
+
+        # Hold the same lock as start_strategy_process through persistence so a
+        # failed write cannot supply temporary values to a scheduled start.
+        previous = config.get("parameters", _NOT_SET)
+        config["parameters"] = parameters
+        if not save_configs():
+            if previous is _NOT_SET:
+                config.pop("parameters")
+            else:
+                config["parameters"] = previous
+            return jsonify(status="error", message="Could not save parameters."), 500
+    return jsonify(status="success", message="Parameters saved for the next start.")
 
 
 @python_strategy_bp.route("/schedule/<strategy_id>", methods=["POST"])
@@ -3025,6 +3091,12 @@ def api_get_exchanges():
     return jsonify({"exchanges": exchanges, "default": default})
 
 
+def _parameter_count(config: dict) -> int:
+    # A malformed entry on disk must not prevent listing the other cards.
+    parameters = config.get("parameters")
+    return len(parameters) if isinstance(parameters, dict) else 0
+
+
 @python_strategy_bp.route("/api/strategies")
 @check_session_validity
 def api_get_strategies():
@@ -3050,6 +3122,7 @@ def api_get_strategies():
                 "id": strategy_id,
                 "name": config.get("name", ""),
                 "file_name": config.get("file_name", ""),
+                "parameter_count": _parameter_count(config),
                 "exchange": normalize_exchange(config.get("exchange")),
                 "status": status,
                 "status_message": status_message,
@@ -3194,6 +3267,7 @@ def api_get_strategy(strategy_id):
                 "manually_stopped": config.get("manually_stopped", False),
                 "name": config.get("name", ""),
                 "file_name": config.get("file_name", ""),
+                "parameter_count": _parameter_count(config),
                 "exchange": normalize_exchange(config.get("exchange")),
                 "status": status,
                 "is_running": config.get("is_running", False),

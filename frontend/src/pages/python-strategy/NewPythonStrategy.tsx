@@ -12,7 +12,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
 import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
-import { CRYPTO_EXCHANGE_VALUE } from '@/types/python-strategy'
+import { CRYPTO_EXCHANGE_VALUE, type ParameterRow, toParameters } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
 import { DayChips } from './parts/DayChips'
 import { PyBand } from './parts/PyBand'
@@ -26,6 +26,7 @@ import {
   SUBMIT_BAR,
 } from './parts/styles'
 import { ALL_DAY_START, ALL_DAYS, RunAllDaySwitch } from './RunAllDaySwitch'
+import { ParameterFields } from './StrategyParameters'
 
 const EXAMPLE_STRATEGY = `"""
 Example OpenAlgo Strategy
@@ -70,6 +71,7 @@ export default function NewPythonStrategy() {
   // From 768 the buttons sit above the template; on a phone they are pinned below it.
   const tabletUp = useMediaQuery(TABLET_UP_QUERY)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [parameters, setParameters] = useState<ParameterRow[]>([])
   const [name, setName] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [loading, setLoading] = useState(false)
@@ -213,6 +215,7 @@ export default function NewPythonStrategy() {
         stop_time: allDay ? null : stopTime,
         days: allDay ? ALL_DAYS : selectedDays,
         exchange,
+        ...(parameters.length ? { parameters: toParameters(parameters) } : {}),
       })
 
       if (response.status === 'success') {
@@ -345,6 +348,13 @@ export default function NewPythonStrategy() {
               </button>
               {errors.file && <p className={FIELD_ERROR}>{errors.file}</p>}
             </div>
+
+            <fieldset className="min-w-0" disabled={loading}>
+              <legend className="mb-2 text-sm font-medium">
+                Environment / Parameters (optional)
+              </legend>
+              <ParameterFields rows={parameters} onChange={setParameters} />
+            </fieldset>
 
             {/* Exchange Section */}
             <div className="flex flex-col gap-2">

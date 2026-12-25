@@ -607,6 +607,7 @@
     "python_strategy_bp.start_strategy /python/start/<strategy_id>": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
     "python_strategy_bp.status /python/status": {"methods": ["GET"], "auth": "session"},
     "python_strategy_bp.stop_strategy /python/stop/<strategy_id>": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
+    "python_strategy_bp.strategy_parameters /python/env/<strategy_id>": {"methods": ["GET", "POST"], "auth": "session", "csrf": "protected"},
     "python_strategy_bp.unschedule_strategy_route /python/unschedule/<strategy_id>": {"methods": ["POST"], "auth": "session", "csrf": "protected"},
     "python_strategy_bp.view_logs /python/logs/<strategy_id>": {"methods": ["GET"], "auth": "session"},
     "react.react_action_center /action-center": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
