@@ -293,6 +293,7 @@
     "api_v1.ping_ping /api/v1/ping/": {"methods": ["POST"], "auth": "api_key", "csrf": "exempt", "csrf_why": "api-key-not-cookie", "limits": {"POST": ["100 per 1 second"]}, "sensitive": true},
     "api_v1.place_gtt_order_place_gtt_order /api/v1/placegttorder/": {"methods": ["POST"], "auth": "api_key", "csrf": "exempt", "csrf_why": "api-key-not-cookie", "limits": {"POST": ["10 per 1 second"]}, "sensitive": true},
     "api_v1.place_order_place_order /api/v1/placeorder/": {"methods": ["POST"], "auth": "api_key", "csrf": "exempt", "csrf_why": "api-key-not-cookie", "limits": {"POST": ["10 per 1 second"]}, "sensitive": true},
+    "api_v1.place_order_protected_order /api/v1/placeorder/protected": {"methods": ["POST"], "auth": "api_key", "csrf": "exempt", "csrf_why": "api-key-not-cookie", "limits": {"POST": ["10 per 1 second"]}, "sensitive": true},
     "api_v1.place_smart_order_smart_order /api/v1/placesmartorder/": {"methods": ["POST"], "auth": "api_key", "csrf": "exempt", "csrf_why": "api-key-not-cookie", "limits": {"POST": ["10 per 1 second"]}, "sensitive": true},
     "api_v1.pnl_pn_l_symbols /api/v1/pnl/symbols": {"methods": ["POST"], "auth": "api_key", "csrf": "exempt", "csrf_why": "api-key-not-cookie", "limits": {"POST": ["100 per 1 second"]}, "sensitive": true, "probe": {"analyzer": true}},
     "api_v1.portfolio_portfolio_backtest /api/v1/portfolio/backtest": {"methods": ["POST"], "auth": "api_key", "csrf": "exempt", "csrf_why": "api-key-not-cookie", "limits": {"POST": ["10 per 1 minute"]}, "sensitive": true},

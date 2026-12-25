@@ -229,6 +229,21 @@ Base = declarative_base()
 Base.query = db_session.query_property()
 
 
+class CoinDCXProtection(Base):
+    """One durable intent per account and signal. No account credentials."""
+
+    __tablename__ = "coindcx_protection"
+    intent = Column(String(64), primary_key=True)
+    fingerprint = Column(String(64), nullable=False)
+    # Only one outstanding workflow per broker account and pair, even across workers.
+    active_slot = Column(String(64), unique=True, nullable=True)
+    phase = Column(String(24), nullable=False)
+    entry_id = Column(String(128))
+    position_id = Column(String(128))
+    stop_id = Column(String(128))
+    target_id = Column(String(128))
+
+
 class Auth(Base):
     __tablename__ = "auth"
     id = Column(Integer, primary_key=True)
