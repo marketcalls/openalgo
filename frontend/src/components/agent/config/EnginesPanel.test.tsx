@@ -96,7 +96,7 @@ async function closedDetailsRow(name: string) {
     fireEvent.click(more)
   }
   const region = await screen.findByRole('region', { name })
-  const toggle = within(region).queryByRole('button', { name: /^(Set up|Manage)$/ })
+  const toggle = within(region).queryByRole('button', { name })
   if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
   return region
 }
@@ -194,7 +194,7 @@ describe('EnginesPanel', () => {
       within(grok)
         .getAllByRole('button')
         .map((button) => button.textContent)
-    ).toEqual(['Close'])
+    ).toEqual(['Grok Build', 'Close'])
     expect(grok.textContent).not.toContain('install.sh')
   })
 
@@ -245,7 +245,7 @@ describe('EnginesPanel', () => {
 
     expect(api.installEngine).toHaveBeenCalledWith('opencode')
     expect(await within(opencode).findByRole('status')).toHaveTextContent(
-      'Installing OpenCode 2.5.1 for OpenAlgo: 40 of 136 MB.'
+      'Installing OpenCode 2.5.1: 40 of 136 MB.'
     )
   })
 
@@ -1350,6 +1350,34 @@ describe('EnginesPanel safety test', () => {
     )
   })
 
+  const KEY = {
+    env: 'ANTHROPIC_API_KEY',
+    provider: 'Anthropic',
+    readable: true,
+    fingerprint: null,
+  }
+  it.each([
+    ['still free with no sign-in and no key', [], 'which runs on its free models'],
+    [
+      'not known with a key saved',
+      [{ ...KEY, saved: true }],
+      'which counts against the account or API key its model uses',
+    ],
+  ])('says that a test on another model is %s', async (_paid, keys, says) => {
+    served = listing([
+      opencodeSnapshot({ models: TEST_MODELS, test_model: 'opencode/big-pickle', keys }),
+    ])
+    renderPanel()
+    const opencode = await row('OpenCode')
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'baseten/deepseek-v4.1-flash' }))
+
+    expect(within(opencode).getByRole('button', { name: 'Test' })).toHaveAccessibleDescription(
+      `The test sends OpenCode one short request, ${says}, and can take up to about three minutes.`
+    )
+  })
+
   it('names no model when the test stopped before the engine started its session', async () => {
     const stopped =
       'The safety test of OpenCode did not finish. OpenCode took longer than 8 seconds to report its sign-in. The machine may be busy; check again.'
@@ -1386,7 +1414,7 @@ describe('EnginesPanel safety test', () => {
 
     const alert = await within(claude).findByRole('alert')
     expect(alert).toHaveTextContent(
-      'The test could not show that Claude Code keeps its own tools off. Try again.'
+      'The test could not show that Claude Code keeps its own tools off.'
     )
     expect(
       within(claude).getByText('Signed in, not set up yet', { selector: '[data-settings-status]' })
@@ -1652,7 +1680,7 @@ describe('EnginesPanel automatic safety test', () => {
       [
         { last_test: { ...last, result: 'inconclusive' } },
         'Test again',
-        'Last test did not finish, just now (manual, version 1.2.3). If it happens again, check the sign-in and the model to test on.',
+        'Last test did not finish, just now (manual, version 1.2.3). Press Test to try again. If it happens again, check the sign-in and the model to test on.',
       ],
       [
         { confinement: 'cannot_confine', last_test: { ...last, result: 'fail' } },
@@ -1690,12 +1718,12 @@ describe('EnginesPanel automatic safety test', () => {
       )
 
     it.each([
-      claudeSnapshot({ tests_on_set_up: true }),
-      codexSnapshot({ tests_on_set_up: true }),
-      opencodeSnapshot({ tests_on_set_up: true }),
-      antigravitySnapshot({ signed_in: true, tests_on_set_up: true }),
+      claudeSnapshot({ set_up_step: 'test' }),
+      codexSnapshot({ set_up_step: 'test' }),
+      opencodeSnapshot({ set_up_step: 'test' }),
+      antigravitySnapshot({ signed_in: true, set_up_step: 'test' }),
     ])('starts the first test of $title once and shows it running', async (engine) => {
-      const waiting = { ...engine, test_waiting: true, tests_on_set_up: false }
+      const waiting = { ...engine, test_waiting: true, set_up_step: null }
       api.setUpEngine.mockImplementation(async () => {
         served = listing([waiting])
         return waiting
@@ -1710,10 +1738,10 @@ describe('EnginesPanel automatic safety test', () => {
       await pressed(engine.title)
 
       expect(await within(region).findByText('Checking safety', status)).toBeVisible()
-      expect(within(region).getByText(/one short request, which counts against/)).toBeVisible()
+      expect(within(region).getByText(/^The test sends .* one short request, which/)).toBeVisible()
       await pressed(engine.title)
       await client.refetchQueries()
-      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith(engine.kind)
+      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith(engine.kind, 'test', false)
       expect(api.testEngine).not.toHaveBeenCalled()
     })
 
@@ -1721,7 +1749,7 @@ describe('EnginesPanel automatic safety test', () => {
       ['with the setting off', claudeSnapshot()],
       ['signed out', claudeSnapshot({ signed_in: false })],
       [
-        'after a test that did not finish',
+        'after a test that did not finish, with automatic tests off',
         claudeSnapshot({
           last_test: {
             result: 'inconclusive',
@@ -1749,8 +1777,8 @@ describe('EnginesPanel automatic safety test', () => {
         version: null,
         refused: true,
       }
-      const engine = claudeSnapshot({ tests_on_set_up: true, last_test: refused })
-      api.setUpEngine.mockResolvedValue({ ...engine, test_waiting: true, tests_on_set_up: false })
+      const engine = claudeSnapshot({ set_up_step: 'test', last_test: refused })
+      api.setUpEngine.mockResolvedValue({ ...engine, test_waiting: true, set_up_step: null })
       served = listing([engine])
       renderPanel()
       const region = await screen.findByRole('region', { name: 'Claude Code' })
@@ -1763,12 +1791,12 @@ describe('EnginesPanel automatic safety test', () => {
 
       await pressed('Claude Code')
 
-      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code')
+      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code', 'test', false)
     })
 
-    it('does not start one on Close, and says when it could not be asked for', async () => {
+    it('says when it could not be asked for, until the row is closed or the step is done', async () => {
       api.setUpEngine.mockRejectedValue(serverRefusal('OpenAlgo could not start the test.'))
-      served = listing([claudeSnapshot({ tests_on_set_up: true })])
+      served = listing([claudeSnapshot({ set_up_step: 'test' })])
       renderPanel()
       await pressed('Claude Code')
       const region = screen.getByRole('region', { name: 'Claude Code' })
@@ -1776,8 +1804,42 @@ describe('EnginesPanel automatic safety test', () => {
         'OpenAlgo could not start the test.'
       )
       expect(within(region).getByRole('button', { name: 'Test' })).toBeEnabled()
-      await pressed('Claude Code')
+
+      const name = within(region).getByRole('button', { name: 'Claude Code' })
+      await userEvent.click(name)
       expect(api.setUpEngine).toHaveBeenCalledOnce()
+      await userEvent.click(name)
+      expect(within(region).queryByRole('alert')).toBeNull()
+
+      await userEvent.click(within(region).getByRole('button', { name: 'Close' }))
+      await userEvent.click(within(region).getByRole('button', { name: 'Set up' }))
+      expect(await within(region).findByRole('alert')).toBeVisible()
+      expect(api.setUpEngine).toHaveBeenCalledTimes(2)
+      served = listing([claudeSnapshot({ confinement: 'confined', enabled: true })])
+      testSocket.push('agent_engines', {})
+      expect(await within(region).findByText('Ready', status)).toBeVisible()
+      expect(within(region).queryByRole('alert')).toBeNull()
+    })
+
+    it.each([
+      ['its free models', opencodeSnapshot(), 'which runs on its free models'],
+      [
+        'an API key',
+        opencodeSnapshot({ test_paid_with: 'api_key' }),
+        'which is billed to its API key',
+      ],
+      [
+        'one of several sign-ins',
+        opencodeSnapshot({ test_paid_with: 'either' }),
+        'which counts against the account or API key its model uses',
+      ],
+    ])('says before Test that it is paid with %s', async (_what, engine, paid) => {
+      served = listing([engine])
+      renderPanel()
+      const region = await row('OpenCode')
+      expect(within(region).getByRole('button', { name: 'Test' })).toHaveAccessibleDescription(
+        `The test sends OpenCode one short request, ${paid}, and can take up to about three minutes.`
+      )
     })
   })
 
@@ -1796,14 +1858,21 @@ describe('EnginesPanel automatic safety test', () => {
     expect(api.testEngine).not.toHaveBeenCalled()
   })
 
-  it('reads the end of a test again by itself when the push that says so never came', async () => {
-    served = listing([codexSnapshot({ testing: true })])
-    renderPanel()
-    const codex = await row('Codex')
-    served = listing([codexSnapshot({ confinement: 'confined', enabled: true })])
+  it.each([
+    ['a test', codexSnapshot({ testing: true })],
+    ['a check', codexSnapshot({ signed_in: false, checking: true })],
+  ])(
+    'reads the end of %s by itself when the push that says so never came',
+    async (_of, engine) => {
+      served = listing([engine])
+      renderPanel()
+      const codex = await row('Codex')
+      served = listing([codexSnapshot({ confinement: 'confined', enabled: true })])
 
-    expect(await within(codex).findByText(/Codex is ready/, {}, { timeout: 7_000 })).toBeVisible()
-  }, 10_000)
+      expect(await within(codex).findByText(/Codex is ready/, {}, { timeout: 7_000 })).toBeVisible()
+    },
+    10_000
+  )
 
   it('says at the sign-in step that a check follows, only when one does', async () => {
     served = listing([
@@ -1927,7 +1996,7 @@ describe('EnginesPanel chats', () => {
     const shown = within(codex)
       .getAllByRole('button')
       .map((button) => button.textContent)
-    expect(shown).toEqual(['Close', 'Test again', 'Details'])
+    expect(shown).toEqual(['Codex', 'Close', 'Test again', 'Details'])
 
     await userEvent.click(within(codex).getByRole('button', { name: 'Details' }))
     for (const name of ['Sign in again', 'Sign out', 'Change program path']) {

@@ -9,9 +9,11 @@ its scoped session and its release in ``utils/db_sessions.py``.
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -39,6 +41,10 @@ _switch_lock = real_threading.Lock()
 #: Set once the engines that passed their safety Test and were never on were turned on,
 #: to a list of them.
 PASSED_ENGINES_ON_KEY = "engines_on_once_passed"
+#: How far apart one save of a passed Test may write its row's two times.
+SAME_SAVE = timedelta(seconds=1)
+#: How far above the highest model id an upgrade's own rows start.
+UNUSED_IDS = 1000
 
 
 @dataclass(frozen=True)
@@ -422,15 +428,28 @@ def was_on(kind: str) -> bool:
     return model.first() is not None or has_run_chats(kind)
 
 
+def _switched_since_its_test(row: AgEngine) -> bool:
+    """Whether the switch of ``row``, which passed its safety Test, was used after it. A
+    pass writes both times at once, and the switch, in every release that shows one, only
+    ``updated_at``. A row without the time of its pass counts as switched."""
+    return row.confined_at is None or row.updated_at - row.confined_at > SAME_SAVE
+
+
 def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list[str]:
     """Once per install, turn on each engine that passed its safety Test but was never on,
     and add ``model_of(kind)`` as its model; a kind it answers None for is left alone.
 
     Security invariant: an engine that is off and was on before was turned off, and bots,
-    routines and the default may still point at its model row, so it stays off.
+    routines and the default may still point at its model row, so it stays off. Once its
+    models and its chats are deleted, only a switch used after its last pass still tells.
 
-    The last model picked is forgotten when its row is gone: SQLite gives the highest row's
-    id out again once that row is deleted, so a new row would take its place.
+    Known open risk: 2.0.4.4 left the switch alone on a pass, so an engine tested again
+    after it was turned off, and whose models and chats were then all deleted, reads as
+    never on and is turned on. Nothing points at it any more, and it passed its Test.
+
+    SQLite gives the highest row's id out again once that row is deleted. The last model
+    picked is forgotten when its row is gone, and the rows added here start
+    :data:`UNUSED_IDS` above the highest, past any deleted id a browser still remembers.
 
     Everything is one transaction, so a start cut short leaves all of it to the next.
 
@@ -451,18 +470,24 @@ def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list
             .order_by(AgEngine.kind)
             .all()
         )
-        ids = {str(model_id) for (model_id,) in session.query(AgProviderModel.id)}
+        ids = {model_id for (model_id,) in session.query(AgProviderModel.id)}
         pick = session.get(AgSetting, agent_db.SETTING_LAST_PICKED_MODEL)
-        if pick is not None and pick.value not in ids:
+        if pick is not None and pick.value not in {str(model_id) for model_id in ids}:
             session.delete(pick)
+        new_ids = itertools.count(max(ids, default=0) + UNUSED_IDS)
         for row in passed:
-            model = None if was_on(row.kind) else model_of(row.kind)
+            used = _switched_since_its_test(row) or was_on(row.kind)
+            model = None if used else model_of(row.kind)
             if model is None:
                 continue
             row.enabled = True
             session.add(
                 AgProviderModel(
-                    **model, is_default=False, last_test_ok=True, last_tested_at=agent_db.utcnow()
+                    **model,
+                    id=next(new_ids),
+                    is_default=False,
+                    last_test_ok=True,
+                    last_tested_at=agent_db.utcnow(),
                 )
             )
             turned_on.append(row.kind)

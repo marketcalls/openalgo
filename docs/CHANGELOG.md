@@ -99,6 +99,20 @@ For the stops you set on `/scalping`, with every broker.
   starts. Your saved stops stay as they are, and they fire even where that table
   cannot be added.
 
+### orjson removed
+
+- **OpenAlgo no longer installs orjson**, which has known vulnerabilities, one
+  of them critical (GHSA-x24x-6cph-g679, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm), and no
+  fixed release. Only kaleido, which draws the Telegram `/chart` images, needed
+  it; kaleido 1.5.2 with choreographer 1.4.0 does not. The charts look the same.
+- **Upgrade from 2.0.4.4:** there is nothing to set. After the normal update
+  OpenAlgo no longer uses orjson. Docker, Windows, macOS and local installs also
+  remove it then; an Ubuntu server removes its leftover copy at the update after
+  that. A strategy of your own that imports orjson stops working once it is
+  removed: use Python's `json` instead.
+- **axios 1.22.0** closes GHSA-6746-99mh-37fc and GHSA-26pv-57r2-4g6r in the web
+  pages. Two packages that only build them, domutils and postcss-selector-parser, are raised as well.
+
 ### Dashboard charts in the assistant's answers
 
 A view the assistant draws can now be a whole dashboard: headline numbers,
@@ -121,6 +135,36 @@ your own data or on figures from a web page it opened.
   units, order and rows, with a count of the rows a card hides. It says first
   where they came from, so the line is no longer lost when a long report is
   cut, and names the cards and numbers that only the view in OpenAlgo shows.
+
+### Nubra market data on Market Data V2
+
+Nubra stops its first market data service on 31 December 2026. Quotes, depth,
+charts, history, live prices and the prices behind the option tools now come
+from its replacement.
+
+- An index shows its open, high and low after the close, and a future its open
+  interest. Both read 0 before.
+- An index's depth answers its price, with an empty order book.
+- A symbol Nubra does not know is answered with an error that says what to do,
+  where it was answered with a price of 0 before.
+- Open interest in a quote can be up to 30 seconds old.
+- Minute history reaches back further, at least a year for a listed share.
+- 1 second candles go back about a week and carry no open interest.
+- A history that cannot be read in full is an error, where the missing part was
+  left out silently before.
+- Live prices carry the open interest of futures and options.
+- The MCX indices stream live prices.
+- When Nubra ends the session, live prices wait for your next login instead of
+  reconnecting over and over.
+- Order updates use Nubra's current order feed. They connect to no other address
+  when Nubra cannot be asked for it.
+- **After upgrading:** download the master contract, or log in to Nubra again.
+  Until then 35 less common indices have no quote or chart.
+
+### Nubra holdings
+
+- Holdings on Nubra show the quantity you hold and its last price. Both read 0
+  before, while the invested value and profit were right.
 
 ### Slack and Discord chat apps
 
@@ -162,20 +206,38 @@ one-time code. Neither needs a public address.
 
 ### AI engines: install, sign in, ready
 
-- **An AI engine tests itself after you sign in.** Setting up an engine is now
-  install, sign in, ready: its safety check starts by itself once, on one
-  short request, and the card shows "Checking safety" and then "Ready". An
-  engine you signed in to somewhere else waits until you press Set up on its
-  row, which says so and then starts the same check. A check
-  that does not pass is not repeated by itself. One that could not start says
-  why on the engine's row, and Set up or Test tries it again. Without an
+- **One button sets an engine up.** Set up on an engine's row takes the next
+  step still missing, and the row says what that is and what it costs before
+  you press:
+  - OpenCode is downloaded for you (the row shows the size and then how far it
+    is), and its safety check follows by itself. OpenAlgo first looks for it on
+    your machine once more, and downloads nothing when you installed it since.
+  - Codex and Antigravity show their sign-in link at once, and the check
+    follows once you have signed in.
+  - An engine found signed in is checked.
+  - Claude Code, Codex and Antigravity are still installed with their maker's
+    own command, and Claude Code is signed in to in a terminal: the card shows
+    the command, and Check again goes on from there.
+  - The card lists install, sign in and safety test, and where each stands.
+    Close the page, restart OpenAlgo or lose the connection, and the same button
+    goes on from the step still missing. A step that stopped says why.
+  - On an engine you switched off, Set up only opens the card.
+  - The engine's name opens and closes its card and starts nothing. While the
+    card is open, its button reads Close and only closes it.
+  - The row says whether the check is paid with an account or an API key.
+- **An AI engine tests itself after you set it up.** Its safety check starts by
+  itself once, on one short request, and the card shows "Checking safety" and
+  then "Ready". A check that does not pass is not repeated by itself. One that
+  did not finish says why on the engine's row, and Set up or Test runs it
+  again. Without an
   OpenAlgo API key, which the check needs, the row says so. Turn all of this off with
   "Test engines automatically", which was "Re-test engines automatically
   after they update"; if you had that off, it stays off for sign-ins too.
 - **An engine that passed its safety check is ready for chats.** The "Use for
   chats" switch is gone for every engine: its models are in the model menu as
-  soon as it passes. An engine that fails answers no chat until it passes. To
-  stop using one, sign it out.
+  soon as it passes. An engine that fails answers no chat until it passes. An
+  engine is only used where you pick it. Signed out, it leaves the menu; OpenCode
+  answers on its free models without a sign-in, so it stays there.
 - **Every engine's card has a Test button**, with how the last test ended,
   when, and whether you or OpenAlgo started it. When it cannot run yet, the
   card says why. Version, program, models, sign out and the program path are
@@ -185,7 +247,10 @@ one-time code. Neither needs a public address.
 - **Upgrade from 2.0.4.4:** nothing to run, and updating OpenAlgo tests no
   engine that never passed.
   - An engine you had turned on stays on, with its models.
-  - An engine you had turned off stays off. No chat, bot or routine set to it
+  - An engine you had turned off stays off, also when you deleted its models
+    and chats, unless you had tested it again after you turned it off and then
+    deleted them: what 2.0.4.4 saved cannot tell that one from an engine that
+    was never on. No chat, bot or routine set to an engine that is off
     runs, and OpenAlgo never tests it by itself, even after its program updates.
     Its row says "Off". Press Test on its card to use it again: once it passes,
     everything set to it runs on it again.

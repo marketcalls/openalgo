@@ -71,3 +71,10 @@ def test_listed_versions_satisfy_pyproject(filename):
         elif have.specifier != wanted.specifier:
             wrong.append(f"{have.name}{have.specifier} (pyproject.toml wants {wanted.specifier})")
     assert not wrong, f"{filename} disagrees with pyproject.toml: {'; '.join(wrong)}"
+
+
+@pytest.mark.parametrize("filename", ["pyproject.toml", "uv.lock", *REQUIREMENT_FILES])
+def test_orjson_stays_out_until_a_release_fixes_its_vulnerabilities(filename):
+    """GHSA-x24x-6cph-g679, GHSA-8w9h-qcf8-jg86 and GHSA-xx49-6mph-j9xm."""
+    text = (ROOT / filename).read_text(encoding="utf-8")
+    assert not re.search(r"(?m)^\W*(name = \")?orjson\b", text)

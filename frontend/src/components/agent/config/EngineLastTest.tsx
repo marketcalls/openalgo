@@ -5,7 +5,7 @@ import type {
 } from '@/api/agentEngines'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { OutcomeLine } from './EngineOutcome'
-import { refusedNextStep } from './settingsStatus'
+import { testAgain } from './engineSetUp'
 
 const RESULT_WORD: Record<EngineTestResult, string> = {
   pass: 'passed',
@@ -14,12 +14,12 @@ const RESULT_WORD: Record<EngineTestResult, string> = {
 }
 
 function nextStep(last: LastTest, engine: EngineSnapshot): string {
-  if (last.refused) return ` ${refusedNextStep(engine)}`
+  if (last.refused) return ` ${testAgain(engine)}`
   switch (last.result) {
     case 'pass':
       return ''
     case 'inconclusive':
-      return ' If it happens again, check the sign-in and the model to test on.'
+      return ` ${testAgain(engine)} If it happens again, check the sign-in and the model to test on.`
     case 'fail':
       return ` Update ${engine.title} once a newer version is out, then test again.`
   }

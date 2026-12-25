@@ -147,6 +147,7 @@ jobs:
             test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_depth200.py \
+            test/test_dhan_history_candles.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_coindcx_plugin.py \
             test/test_flow_scheduler_resilience.py \
@@ -168,6 +169,7 @@ jobs:
             test/test_agent_engines_confinement.py \
             test/test_agent_engine_retest.py \
             test/test_agent_engine_first_test.py \
+            test/test_agent_engine_set_up.py \
             test/test_agent_engine_on_once_passed.py \
             test/test_agent_engine_keys.py \
             test/test_agent_engines_approvals.py \
@@ -367,9 +369,9 @@ jobs:
         if: matrix.part == '1/2'
         run: |
           uv run pytest test/test_nubra_history.py test/test_nubra_master_contract.py \
-            test/test_nubra_quotes_prev_close.py test/test_nubra_after_close_quotes.py \
+            test/test_nubra_market_data_v2.py \
             test/test_nubra_websocket_subscriptions.py \
-            test/test_nubra_margin.py \
+            test/test_nubra_margin.py test/test_nubra_holdings.py \
             -v --timeout=60
       - name: Run the RMoney broker tests in their own process
         if: matrix.part == '1/2'
@@ -643,6 +645,7 @@ jobs:
           test/test_agent_engines_confinement.py
           test/test_agent_engine_retest.py
           test/test_agent_engine_first_test.py
+          test/test_agent_engine_set_up.py
           test/test_agent_engine_on_once_passed.py
           test/test_agent_engine_keys.py
           test/test_agent_engines_approvals.py
