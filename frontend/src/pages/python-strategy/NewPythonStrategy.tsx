@@ -12,8 +12,9 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useStrategyExchanges } from '@/hooks/useStrategyExchanges'
 import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
-import { CRYPTO_EXCHANGE_VALUE } from '@/types/python-strategy'
+import { CRYPTO_EXCHANGE_VALUE, type ExecutionMode } from '@/types/python-strategy'
 import { showToast } from '@/utils/toast'
+import { ExecutionModeSelect } from './ExecutionModeSelect'
 import { DayChips } from './parts/DayChips'
 import { PyBand } from './parts/PyBand'
 import {
@@ -72,6 +73,7 @@ export default function NewPythonStrategy() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [name, setName] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  const [mode, setMode] = useState<ExecutionMode>('default')
   const [loading, setLoading] = useState(false)
   const [showExample, setShowExample] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -212,6 +214,7 @@ export default function NewPythonStrategy() {
         start_time: allDay ? ALL_DAY_START : startTime,
         stop_time: allDay ? null : stopTime,
         days: allDay ? ALL_DAYS : selectedDays,
+        execution_mode: mode,
         exchange,
       })
 
@@ -345,6 +348,8 @@ export default function NewPythonStrategy() {
               </button>
               {errors.file && <p className={FIELD_ERROR}>{errors.file}</p>}
             </div>
+
+            <ExecutionModeSelect value={mode} onChange={setMode} disabled={loading} />
 
             {/* Exchange Section */}
             <div className="flex flex-col gap-2">
