@@ -1,49 +1,22 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { type ReactNode, useState } from 'react'
+import { useId, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { agentErrorMessage, agentQueryKeys, getSettings, updateSettings } from '@/api/agent'
-import { getMcpConnectors, type McpConnector, mcpErrorMessage, mcpQueryKeys } from '@/api/agentMcp'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { connectorPagePath, getMcpConnectors, mcpErrorMessage, mcpQueryKeys } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { McpConnectorCard } from './McpConnectorCard'
 import { McpConnectorDialog } from './McpConnectorDialog'
-import { BuiltinConnectorRow, CustomConnectorRow, ModuleConnectorRow } from './McpConnectorRows'
-
-type DialogState = { mode: 'closed' } | { mode: 'add' } | { mode: 'edit'; key: string }
-
-function Group({
-  id,
-  title,
-  note,
-  action,
-  children,
-}: {
-  id: string
-  title: string
-  note: string
-  action?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <section aria-labelledby={id} className="space-y-2">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <h3 id={id} className="text-sm font-semibold">
-            {title}
-          </h3>
-          <p className="text-xs text-muted-foreground">{note}</p>
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  )
-}
-
-function Rows({ children }: { children: ReactNode }) {
-  return <div className="divide-y divide-border rounded-lg border border-border">{children}</div>
-}
+import { type ConnectorEntry, connectorEntries, matchesSearch } from './mcpConnectors'
+import { SettingsGroup, SettingsItem } from './SettingsList'
 
 function ConnectorsSwitch({ listedEnabled }: { listedEnabled: boolean | undefined }) {
   const queryClient = useQueryClient()
@@ -67,191 +40,221 @@ function ConnectorsSwitch({ listedEnabled }: { listedEnabled: boolean | undefine
     : (settings.data?.data.mcp_enabled ?? listedEnabled ?? false)
 
   return (
-    <>
-      <div className="flex items-start gap-3 rounded-lg border border-border p-4">
-        <Switch
-          id="agent-mcp-enabled"
-          checked={enabled}
-          disabled={settings.isLoading || save.isPending}
-          onCheckedChange={(next) => save.mutate(next)}
-          aria-describedby="agent-mcp-help"
-        />
-        <div className="min-w-0 flex-1">
-          <Label htmlFor="agent-mcp-enabled" className="text-sm font-medium">
-            Let the agent use connectors
-          </Label>
-          <p id="agent-mcp-help" className="mt-1 text-sm text-muted-foreground">
-            {enabled
-              ? 'The agent can use the connectors switched on below. Takes effect on the next message.'
-              : 'Connectors are off, so the agent answers from your broker alone. The switches below are kept for when you turn this back on.'}
-          </p>
-        </div>
-      </div>
+    <div>
+      <SettingsItem
+        title="Let the agent use connectors"
+        status={
+          enabled
+            ? { tone: 'ready', text: 'On · The ones switched on below' }
+            : { tone: null, text: 'Off · The agent answers from your broker alone' }
+        }
+        control={
+          <Switch
+            checked={enabled}
+            disabled={settings.isLoading || save.isPending}
+            onCheckedChange={(next) => save.mutate(next)}
+            aria-label="Let the agent use connectors"
+          />
+        }
+      />
       {switchError ? (
-        <Alert variant="destructive">
-          <AlertDescription>{switchError}</AlertDescription>
-        </Alert>
+        <p role="alert" className="px-3 pb-4 text-sm text-loss md:px-4">
+          {switchError}
+        </p>
       ) : null}
-    </>
+    </div>
   )
 }
 
-function ListingProblem({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  return (
-    <Alert variant="destructive">
-      <AlertDescription className="space-y-2">
-        <p>{mcpErrorMessage(error, 'OpenAlgo could not list the connectors.')}</p>
-        <Button type="button" size="sm" variant="outline" onClick={onRetry}>
-          Try again
-        </Button>
-      </AlertDescription>
-    </Alert>
-  )
-}
-
-function CustomConnectors({
-  customs,
-  maxCustom,
-  onAdd,
-  onEdit,
+function CardSection({
+  label,
+  entries,
+  empty,
+  headingId,
 }: {
-  customs: McpConnector[]
-  maxCustom: number
-  onAdd: () => void
-  onEdit: (connector: McpConnector) => void
+  label: string
+  entries: ConnectorEntry[]
+  empty: string | null
+  headingId: string
 }) {
-  const atLimit = customs.length >= maxCustom
-  const addButton = (
-    <Button type="button" size="sm" disabled={atLimit} onClick={onAdd}>
-      Add connector
-    </Button>
-  )
+  if (entries.length === 0 && !empty) return null
   return (
-    <Group
-      id="agent-mcp-custom"
-      title="Added by you"
-      note={
-        atLimit
-          ? `You have ${customs.length} connectors, the most OpenAlgo keeps. Delete one to add another.`
-          : 'Saved off. Each one must pass a test before it can be switched on, and none of its tools is trusted until you tick it.'
-      }
-      action={customs.length > 0 ? addButton : undefined}
-    >
-      {customs.length > 0 ? (
-        <Rows>
-          {customs.map((connector) => (
-            <CustomConnectorRow key={connector.key} connector={connector} onEdit={onEdit} />
-          ))}
-        </Rows>
+    <section aria-labelledby={headingId} className="space-y-2">
+      <h3
+        id={headingId}
+        tabIndex={-1}
+        className="text-sm font-semibold text-foreground outline-none"
+      >
+        {label}
+      </h3>
+      {entries.length === 0 ? (
+        <p className="text-sm text-text-2">{empty}</p>
       ) : (
-        <div className="space-y-3 rounded-lg border border-dashed border-border p-4">
-          <p className="text-sm text-muted-foreground">
-            No connectors added yet. Add one from its https address, a claude mcp add line, an
-            mcpServers block or a vendor's connector.json.
-          </p>
-          {addButton}
-        </div>
+        <ul className="grid gap-3 sm:grid-cols-2">
+          {entries.map((entry) => (
+            <McpConnectorCard key={`${entry.kind}/${entry.name}`} entry={entry} />
+          ))}
+        </ul>
       )}
-    </Group>
+    </section>
   )
 }
 
+function AddMenu({
+  canBrowse,
+  atLimit,
+  onCustom,
+  onBrowse,
+}: {
+  canBrowse: boolean
+  atLimit: boolean
+  onCustom: () => void
+  onBrowse: () => void
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" size="sm" className="shrink-0 max-md:h-11">
+          Add connector
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem disabled={atLimit} onSelect={onCustom}>
+          Add custom connector
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!canBrowse} onSelect={onBrowse}>
+          Browse built-in connectors
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** The Connectors section: the switch, then every connector as a card that opens its page. */
 export function McpPanel() {
-  const [dialog, setDialog] = useState<DialogState>({ mode: 'closed' })
+  const navigate = useNavigate()
+  const searchId = useId()
+  const addedId = useId()
+  const availableId = useId()
+  const [adding, setAdding] = useState(false)
+  const [query, setQuery] = useState('')
   const listing = useQuery({
     queryKey: mcpQueryKeys.list(),
     queryFn: getMcpConnectors,
     retry: false,
   })
 
-  const servers = listing.data?.servers ?? []
-  const builtins = servers.filter((server) => server.source === 'builtin')
-  const modules = servers.filter((server) => server.source === 'module')
-  const customs = servers.filter((server) => server.source === 'custom')
-  const takenKeys = servers.map((server) => server.key)
-  const editing =
-    dialog.mode === 'edit' ? customs.find((server) => server.key === dialog.key) : undefined
-  const close = () => setDialog({ mode: 'closed' })
+  const entries = listing.data ? connectorEntries(listing.data) : []
+  const shown = entries.filter((entry) => matchesSearch(entry, query))
+  const customs = entries.filter((entry) => entry.kind === 'custom').length
+  const atLimit = listing.isSuccess && customs >= listing.data.max_custom
+  const available = entries.filter((entry) => !entry.added)
+  const searching = query.trim() !== ''
+  const browse = () => {
+    setQuery('')
+    requestAnimationFrame(() => {
+      const heading = document.getElementById(availableId)
+      heading?.scrollIntoView({ block: 'start' })
+      heading?.focus()
+    })
+  }
 
   return (
-    <section aria-labelledby="agent-mcp-heading" className="space-y-4">
-      <div>
-        <h2 id="agent-mcp-heading" className="text-base font-semibold">
-          Connectors
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Data services the agent can ask beside your broker, over MCP. A tool runs without asking
-          you only if it is a built-in or reviewed read-only tool, or one you ticked as trusted.
-          Every other call stops and shows you the exact request first. Orders are placed only by
-          OpenAlgo's own order tools, with your approval.
-        </p>
+    <>
+      <SettingsGroup
+        label="Connectors (MCP)"
+        footnote="Each connector's Permissions tab sets which tools run without asking, which ask you first and which are blocked. Orders are placed only by OpenAlgo's own order tools, with your approval."
+      >
+        <ConnectorsSwitch listedEnabled={listing.data?.enabled} />
+      </SettingsGroup>
+
+      {/* Under the group, the search and the cards sit on the section's inset. */}
+      <div className="space-y-6 px-3 md:px-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <label htmlFor={searchId} className="sr-only">
+            Search connectors
+          </label>
+          <Input
+            id={searchId}
+            type="search"
+            value={query}
+            placeholder="Search connectors"
+            autoComplete="off"
+            className="min-w-0 flex-1 max-md:h-11 sm:max-w-xs"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+          <div className="ml-auto">
+            <AddMenu
+              canBrowse={available.length > 0}
+              atLimit={atLimit}
+              onCustom={() => setAdding(true)}
+              onBrowse={browse}
+            />
+          </div>
+        </div>
+        {atLimit ? (
+          <p className="text-xs text-text-3">
+            You have {customs} custom connectors, the most OpenAlgo keeps. Remove one to add
+            another.
+          </p>
+        ) : null}
+
+        {listing.isLoading ? (
+          <div className="space-y-2" aria-busy="true">
+            <span className="sr-only">Loading the connectors</span>
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-16 w-full" />
+          </div>
+        ) : null}
+
+        {listing.isError ? (
+          <div role="alert" className="flex flex-wrap items-center gap-3">
+            <p className="min-w-0 flex-1 text-sm text-loss">
+              {mcpErrorMessage(listing.error, 'OpenAlgo could not list the connectors.')}
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                void listing.refetch()
+              }}
+            >
+              Try again
+            </Button>
+          </div>
+        ) : null}
+
+        {listing.isSuccess ? (
+          <>
+            <CardSection
+              label="Added"
+              headingId={addedId}
+              entries={shown.filter((entry) => entry.added)}
+              empty={searching ? 'None of your connectors match.' : 'No connectors added yet.'}
+            />
+            <CardSection
+              label="Available"
+              headingId={availableId}
+              entries={shown.filter((entry) => !entry.added)}
+              empty={null}
+            />
+            {searching && shown.length === 0 ? (
+              <p className="text-sm text-text-2">No connector matches "{query.trim()}".</p>
+            ) : null}
+          </>
+        ) : null}
       </div>
 
-      <ConnectorsSwitch listedEnabled={listing.data?.enabled} />
-
-      {listing.isLoading ? (
-        <div className="space-y-2" aria-busy="true">
-          <span className="sr-only">Loading the connectors</span>
-          <Skeleton className="h-4 w-48" />
-          <Skeleton className="h-16 w-full" />
-        </div>
-      ) : null}
-
-      {listing.isError ? (
-        <ListingProblem
-          error={listing.error}
-          onRetry={() => {
-            void listing.refetch()
+      {adding ? (
+        <McpConnectorDialog
+          onClose={() => setAdding(false)}
+          onAdded={(connector) => {
+            setAdding(false)
+            navigate(`${connectorPagePath(connector)}?tab=permissions`)
           }}
         />
       ) : null}
-
-      {builtins.length > 0 ? (
-        <Group
-          id="agent-mcp-builtin"
-          title="Built in"
-          note="Part of OpenAlgo, on from the first run, and read only."
-        >
-          <Rows>
-            {builtins.map((connector) => (
-              <BuiltinConnectorRow key={connector.key} connector={connector} />
-            ))}
-          </Rows>
-        </Group>
-      ) : null}
-
-      {modules.length > 0 ? (
-        <Group
-          id="agent-mcp-modules"
-          title="From vendors"
-          note="Reviewed modules that ship with OpenAlgo. Each is off until you switch it on."
-        >
-          <Rows>
-            {modules.map((connector) => (
-              <ModuleConnectorRow key={connector.key} connector={connector} />
-            ))}
-          </Rows>
-        </Group>
-      ) : null}
-
-      {listing.isSuccess ? (
-        <CustomConnectors
-          customs={customs}
-          maxCustom={listing.data.max_custom}
-          onAdd={() => setDialog({ mode: 'add' })}
-          onEdit={(row) => setDialog({ mode: 'edit', key: row.key })}
-        />
-      ) : null}
-
-      {dialog.mode === 'add' ? <McpConnectorDialog takenKeys={takenKeys} onClose={close} /> : null}
-      {editing ? (
-        <McpConnectorDialog
-          key={editing.key}
-          connector={editing}
-          takenKeys={takenKeys}
-          onClose={close}
-        />
-      ) : null}
-    </section>
+    </>
   )
 }

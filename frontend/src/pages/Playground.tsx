@@ -1,25 +1,14 @@
 import {
   BarChart3,
   BookOpen,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  Copy,
-  Download,
-  Eye,
-  EyeOff,
-  Globe,
   Home,
   Key,
   LogOut,
-  Menu,
   Moon,
+  PanelLeft,
   Plus,
-  RefreshCw,
-  Search,
   Send,
   Sun,
-  Terminal,
   X,
   Zap,
 } from 'lucide-react'
@@ -28,6 +17,10 @@ import { Link, useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
 import { fetchCSRFToken } from '@/api/client'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
+import { PlaygroundResponse } from '@/components/developer/PlaygroundResponse'
+import { PlaygroundSidebar } from '@/components/developer/PlaygroundSidebar'
+import { MODE_PLATE } from '@/components/layout/AccountControls'
+import { DraftTape } from '@/components/layout/DraftTape'
 import { WebSocketTesterPanel } from '@/components/playground/WebSocketTesterPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -38,11 +31,12 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Input } from '@/components/ui/input'
 import { JsonEditor } from '@/components/ui/json-editor'
-import { ScrollArea } from '@/components/ui/scroll-area'
+import { Spinner } from '@/components/ui/page-loader'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -66,70 +60,6 @@ interface OpenTab {
   endpoint: Endpoint
   requestBody: string
   modified: boolean
-}
-
-interface SyntaxToken {
-  text: string
-  type: 'key' | 'string' | 'number' | 'boolean' | 'null' | 'plain'
-}
-
-function tokenizeJson(json: string): SyntaxToken[] {
-  // For very large JSON, return as plain text for performance
-  if (json.length > 100 * 1024) {
-    return [{ text: json, type: 'plain' }]
-  }
-
-  const tokens: SyntaxToken[] = []
-  const regex =
-    /("(\\u[a-zA-Z0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g
-  let lastIndex = 0
-  let match = regex.exec(json)
-
-  while (match !== null) {
-    // Add plain text before this match
-    if (match.index > lastIndex) {
-      tokens.push({ text: json.slice(lastIndex, match.index), type: 'plain' })
-    }
-
-    const text = match[0]
-    let type: SyntaxToken['type'] = 'number'
-
-    if (/^"/.test(text)) {
-      type = /:$/.test(text) ? 'key' : 'string'
-    } else if (/true|false/.test(text)) {
-      type = 'boolean'
-    } else if (/null/.test(text)) {
-      type = 'null'
-    }
-
-    tokens.push({ text, type })
-    lastIndex = regex.lastIndex
-    match = regex.exec(json)
-  }
-
-  // Add remaining plain text
-  if (lastIndex < json.length) {
-    tokens.push({ text: json.slice(lastIndex), type: 'plain' })
-  }
-
-  return tokens
-}
-
-function getTokenClassName(type: SyntaxToken['type']): string {
-  switch (type) {
-    case 'key':
-      return 'text-sky-400'
-    case 'string':
-      return 'text-emerald-400'
-    case 'number':
-      return 'text-orange-400'
-    case 'boolean':
-      return 'text-purple-400'
-    case 'null':
-      return 'text-red-400'
-    default:
-      return ''
-  }
 }
 
 function isValidApiUrl(url: string, method?: string): { valid: boolean; error?: string } {
@@ -210,6 +140,7 @@ export default function Playground() {
 
   // Mobile sidebar
   const [isSidebarOpen, setIsSidebarOpen] = useState(true)
+  const wide = useMediaQuery(TABLET_UP_QUERY)
 
   // Host server URL for display
   const [hostServer, setHostServer] = useState(window.location.origin)
@@ -584,224 +515,241 @@ export default function Playground() {
     return acc
   }, {} as EndpointsByCategory)
 
-  const getStatusColor = (status: number | null) => {
-    if (!status) return 'text-muted-foreground'
-    if (status >= 200 && status < 300) return 'text-emerald-500 dark:text-emerald-400'
-    if (status >= 400) return 'text-red-500 dark:text-red-400'
-    return 'text-yellow-500 dark:text-yellow-400'
-  }
-
-  const getStatusBg = (status: number | null) => {
-    if (!status) return 'bg-muted/50'
-    if (status >= 200 && status < 300) return 'bg-emerald-500/10'
-    if (status >= 400) return 'bg-red-500/10'
-    return 'bg-yellow-500/10'
-  }
-
-  const formatSize = (bytes: number) => {
-    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)}KB`
-    return `${bytes}B`
-  }
-
   const activeTab = openTabs.find((t) => t.id === activeTabId)
 
-  return (
-    <div className="h-full flex flex-col bg-background text-foreground">
-      {/* Top Header Bar */}
-      <div className="h-12 border-b border-border flex items-center px-2 bg-card/50">
-        {/* Left: Logo and Menu */}
-        <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent"
-            onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-            aria-label={isSidebarOpen ? 'Close sidebar' : 'Open sidebar'}
-          >
-            <Menu className="h-4 w-4" />
-          </Button>
-          <div className="flex items-center gap-2 px-2">
-            <img src="/images/android-chrome-192x192.png" alt="OpenAlgo" className="w-6 h-6" />
-            <span className="font-semibold text-sm">openalgo</span>
-          </div>
-        </div>
+  // The top band's parts. From 768 they sit in one row: left, tabs, mode,
+  // account. A phone draws three rows (left and account; mode; tabs), and
+  // the band renders them in that order there, so focus follows the rows.
+  const bandLeft = (
+    <div key="left" className="flex items-center gap-1 max-md:h-14 max-md:pl-1.5">
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className={cn(
+          'max-md:size-11 max-md:[&_svg:not([class*=size-])]:size-5',
+          // On a phone the toggle shows its on state while the endpoint sheet is open.
+          isSidebarOpen &&
+            playgroundMode === 'rest' &&
+            'max-md:bg-brand-soft max-md:text-brand max-md:hover:bg-brand-soft'
+        )}
+        onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+        aria-label={isSidebarOpen ? 'Close sidebar' : 'Open sidebar'}
+      >
+        <PanelLeft />
+      </Button>
+      <div className="flex items-center gap-2 px-1.5 max-md:hidden">
+        <img src="/images/android-chrome-192x192.png" alt="OpenAlgo" className="size-5" />
+        <span className="text-sm font-semibold">openalgo</span>
+      </div>
+      {/* Below 1280 the label collapses to the house icon; it stays the link's name. */}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="max-xl:size-7 max-xl:px-0 max-md:size-11 max-md:[&_svg:not([class*=size-])]:size-5"
+        asChild
+      >
+        <Link to="/dashboard" title="Dashboard">
+          <Home />
+          <span className="max-xl:sr-only">Dashboard</span>
+        </Link>
+      </Button>
+    </div>
+  )
 
-        {/* Center: Tabs */}
-        <div className="flex-1 flex items-center gap-1 px-4 overflow-x-auto">
-          {openTabs.map((tab) => (
-            <div
-              key={tab.id}
-              className={cn(
-                'flex items-center gap-2 px-3 py-1.5 rounded-md text-xs cursor-pointer group',
-                'hover:bg-accent',
-                tab.id === activeTabId ? 'bg-accent text-foreground' : 'text-muted-foreground'
-              )}
-              onClick={() => switchTab(tab)}
-            >
-              <Badge
-                variant="outline"
-                className={cn(
-                  'text-[9px] px-1 py-0 h-4 border-0 font-semibold',
-                  tab.endpoint.method === 'GET'
-                    ? 'bg-sky-500/20 text-sky-400'
-                    : tab.endpoint.method === 'WS'
-                      ? 'bg-purple-500/20 text-purple-400'
-                      : 'bg-emerald-500/20 text-emerald-400'
-                )}
-              >
-                {tab.endpoint.method}
-              </Badge>
-              <span className="truncate max-w-[100px]">{tab.endpoint.name}</span>
-              {tab.modified && <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />}
-              <button
-                type="button"
-                className="opacity-0 group-hover:opacity-100 hover:text-foreground p-0.5 -mr-1"
-                onClick={(e) => closeTab(tab.id, e)}
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          ))}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-6 w-6 text-muted-foreground hover:text-foreground hover:bg-accent"
-            onClick={() => {
-              // Select first available endpoint
-              const firstCat = Object.keys(endpoints)[0]
-              if (firstCat && endpoints[firstCat]?.[0]) {
-                selectEndpoint(endpoints[firstCat][0])
-              }
-            }}
-            aria-label="New request tab"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </Button>
-        </div>
-
-        {/* Right: Actions */}
-        <div className="flex items-center gap-2 px-2">
-          {/* Playground Mode Toggle */}
-          <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-secondary/50">
-            <Button
-              variant={playgroundMode === 'rest' ? 'default' : 'ghost'}
-              size="sm"
-              className="h-6 px-2 text-xs"
-              onClick={() => setPlaygroundMode('rest')}
-            >
-              REST API
-            </Button>
-            <Button
-              variant={playgroundMode === 'websocket' ? 'default' : 'ghost'}
-              size="sm"
-              className="h-6 px-2 text-xs"
-              onClick={() => setPlaygroundMode('websocket')}
-            >
-              <Globe className="h-3 w-3 mr-1" />
-              WebSocket
-            </Button>
-          </div>
-
-          {/* Mode Badge */}
-          <Badge
-            variant={appMode === 'live' ? 'default' : 'secondary'}
+  // Center: Tabs
+  const bandTabs = (
+    <div
+      key="tabs"
+      className="flex min-w-0 flex-1 items-stretch self-stretch overflow-x-auto [--tw-border-style:var(--rule-style)] max-md:h-12 max-md:basis-full max-md:border-t max-md:border-line md:ml-1 md:border-l md:border-line"
+    >
+      {openTabs.map((tab) => {
+        const isActive = tab.id === activeTabId
+        return (
+          <div
+            key={tab.id}
             className={cn(
-              'text-xs',
-              appMode === 'analyzer' && 'bg-purple-500 hover:bg-purple-600 text-white'
+              'group relative flex shrink-0 cursor-pointer items-center gap-2 border-r border-line pr-1.5 pl-3 text-xs transition-colors [--tw-border-style:var(--rule-style)] hover:bg-raised',
+              'after:pointer-events-none after:absolute after:inset-x-0 after:-bottom-px after:h-0.5',
+              isActive ? 'text-foreground after:bg-brand' : 'text-text-2'
             )}
+            onClick={() => switchTab(tab)}
           >
-            <span className="hidden sm:inline">
-              {appMode === 'live' ? 'Live Mode' : 'Analyze Mode'}
+            <Badge variant="secondary" className="font-mono">
+              {tab.endpoint.method}
+            </Badge>
+            <span className="max-w-[100px] truncate">{tab.endpoint.name}</span>
+            {tab.modified && <span className="size-1.5 shrink-0 rounded-full bg-warning" />}
+            <button
+              type="button"
+              className={cn(
+                'flex size-5 items-center justify-center rounded-sm text-text-2 outline-ring transition-[opacity,color] hover:bg-pressed hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 max-md:size-11',
+                isActive
+                  ? 'opacity-100'
+                  : 'opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100'
+              )}
+              onClick={(e) => closeTab(tab.id, e)}
+            >
+              <X className="size-3.5 max-md:size-4" />
+            </button>
+          </div>
+        )
+      })}
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className="mx-1 self-center max-md:size-11"
+        onClick={() => {
+          // Select first available endpoint
+          const firstCat = Object.keys(endpoints)[0]
+          if (firstCat && endpoints[firstCat]?.[0]) {
+            selectEndpoint(endpoints[firstCat][0])
+          }
+        }}
+        aria-label="New request tab"
+      >
+        <Plus />
+      </Button>
+    </div>
+  )
+
+  // REST API or WebSocket
+  const bandMode = (
+    <div
+      key="mode"
+      className="flex shrink-0 items-stretch rounded-md bg-raised p-0.5 max-md:mx-3 max-md:mb-2 max-md:h-12 max-md:basis-[calc(100%-1.5rem)] md:h-7"
+    >
+      {(
+        [
+          ['rest', 'REST API'],
+          ['websocket', 'WebSocket'],
+        ] as const
+      ).map(([value, label]) => (
+        <Button
+          key={value}
+          variant="ghost"
+          size="xs"
+          className={cn(
+            'h-full rounded-sm border px-[11px] max-md:flex-1 max-md:text-base',
+            playgroundMode === value
+              ? 'border-line bg-surface text-foreground hover:bg-surface'
+              : 'border-transparent hover:bg-transparent'
+          )}
+          onClick={() => setPlaygroundMode(value)}
+        >
+          {label}
+        </Button>
+      ))}
+    </div>
+  )
+
+  // Right: account controls
+  const bandAccount = (
+    <div
+      key="account"
+      className="ml-auto flex shrink-0 items-center gap-1 max-md:h-14 max-md:pr-1.5 md:pl-2"
+    >
+      {/* Broker: shown from 1024, as in the app's top bar */}
+      {user?.broker && (
+        <Badge variant="outline" className="mr-1 hidden font-mono lg:flex">
+          {user.broker}
+        </Badge>
+      )}
+
+      {/* Mode Badge */}
+      <span
+        className={cn(MODE_PLATE, 'h-6 px-2 max-md:mr-1 max-md:h-8 max-md:px-2.5 max-md:text-sm')}
+      >
+        <span className="hidden 2xl:inline">
+          {appMode === 'live' ? 'Live Mode' : 'Analyze Mode'}
+        </span>
+        <span className="2xl:hidden">{appMode === 'live' ? 'Live' : 'Analyze'}</span>
+      </span>
+
+      {/* Mode Toggle */}
+      <Button
+        variant="ghost"
+        size="icon"
+        className="max-md:size-11 max-md:[&_svg:not([class*=size-])]:size-5"
+        onClick={handleModeToggle}
+        disabled={isTogglingMode}
+        title={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
+        aria-label={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
+      >
+        {isTogglingMode ? <Spinner /> : appMode === 'live' ? <Zap /> : <BarChart3 />}
+      </Button>
+
+      {/* Theme Toggle */}
+      <Button
+        variant="ghost"
+        size="icon"
+        className="max-md:size-11 max-md:[&_svg:not([class*=size-])]:size-5"
+        onClick={toggleMode}
+        disabled={appMode !== 'live'}
+        title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+        aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+      >
+        {mode === 'light' ? <Sun /> : <Moon />}
+      </Button>
+
+      {/* Profile Dropdown */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="group rounded-full hover:bg-transparent active:bg-transparent data-[state=open]:bg-transparent max-md:size-11"
+            aria-label="Open profile menu"
+          >
+            <span className="flex size-7 items-center justify-center rounded-full bg-ink text-xs leading-4 font-semibold text-on-ink uppercase outline-brand outline-offset-2 group-hover:bg-ink/88 group-data-[state=open]:outline-2 max-md:size-9 max-md:text-sm">
+              {user?.username?.[0]?.toUpperCase() || 'O'}
             </span>
-            <span className="sm:hidden">{appMode === 'live' ? 'Live' : 'Analyze'}</span>
-          </Badge>
-
-          {/* Mode Toggle */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={handleModeToggle}
-            disabled={isTogglingMode}
-            title={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
-            aria-label={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
-          >
-            {isTogglingMode ? (
-              <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-            ) : appMode === 'live' ? (
-              <Zap className="h-4 w-4" />
-            ) : (
-              <BarChart3 className="h-4 w-4" />
-            )}
           </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          {profileMenuItems.map((item) => (
+            <DropdownMenuItem
+              key={item.href}
+              onSelect={() => navigate(item.href)}
+              className="cursor-pointer"
+            >
+              <item.icon />
+              {item.label}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuItem asChild>
+            <a
+              href="https://docs.openalgo.in"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-2"
+            >
+              <BookOpen />
+              Docs
+            </a>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" onClick={() => setShowLogoutDialog(true)}>
+            <LogOut />
+            Logout
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
 
-          {/* Theme Toggle */}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            onClick={toggleMode}
-            disabled={appMode !== 'live'}
-            title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-            aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-          >
-            {mode === 'light' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-          </Button>
-
-          <Button variant="ghost" size="sm" className="h-7 text-xs" asChild>
-            <Link to="/dashboard">
-              <Home className="h-3.5 w-3.5 mr-1.5" />
-              Dashboard
-            </Link>
-          </Button>
-
-          {/* Profile Dropdown */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8 rounded-full bg-primary text-primary-foreground"
-                aria-label="Open profile menu"
-              >
-                <span className="text-sm font-medium">
-                  {user?.username?.[0]?.toUpperCase() || 'O'}
-                </span>
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-56">
-              {profileMenuItems.map((item) => (
-                <DropdownMenuItem
-                  key={item.href}
-                  onSelect={() => navigate(item.href)}
-                  className="cursor-pointer"
-                >
-                  <item.icon className="h-4 w-4 mr-2" />
-                  {item.label}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuItem asChild>
-                <a
-                  href="https://docs.openalgo.in"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-2"
-                >
-                  <BookOpen className="h-4 w-4" />
-                  Docs
-                </a>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={() => setShowLogoutDialog(true)}
-                className="text-destructive focus:text-destructive"
-              >
-                <LogOut className="h-4 w-4 mr-2" />
-                Logout
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+  return (
+    <div className="flex h-full flex-col bg-canvas text-foreground">
+      {/* The page draws no app frame, so it draws the Analyzer tape itself. */}
+      <DraftTape />
+      {/* Top band. From 768 it is one 40 row: the sidebar toggle, the logo,
+          Dashboard, the request tabs, REST API or WebSocket and the account
+          controls. On a phone the same items wrap into three rows: the
+          toggle, Dashboard and the account controls; then REST API or
+          WebSocket; then the tabs. Each width renders its own order. */}
+      <div className="flex shrink-0 flex-wrap items-center border-b border-line bg-surface [--tw-border-style:var(--rule-style)] md:h-10 md:flex-nowrap md:gap-1 md:px-2">
+        {wide
+          ? [bandLeft, bandTabs, bandMode, bandAccount]
+          : [bandLeft, bandAccount, bandMode, bandTabs]}
       </div>
 
       <LogoutConfirmDialog
@@ -811,193 +759,104 @@ export default function Playground() {
       />
 
       {/* Main Content */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {playgroundMode === 'websocket' ? (
           /* WebSocket Mode */
           <WebSocketTesterPanel apiKey={apiKey} initialMessage={wsInitialMessage} />
         ) : (
           <>
-            {/* Sidebar */}
-            <div
-              className={cn(
-                'w-56 border-r border-border bg-card/30 flex flex-col overflow-hidden',
-                'transition-all duration-200',
-                isSidebarOpen ? 'translate-x-0' : '-translate-x-full absolute h-full z-50'
-              )}
-            >
-              {/* Search */}
-              <div className="p-2 border-b border-border shrink-0">
-                <div className="relative">
-                  <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    placeholder="search here"
-                    className="h-7 pl-8 text-xs bg-secondary/50 border-border text-foreground placeholder:text-muted-foreground"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {/* Endpoints List */}
-              <div className="flex-1 overflow-y-auto min-h-0">
-                <div className="p-2">
-                  {Object.entries(filteredEndpoints).map(([category, eps]) => (
-                    <div key={category} className="mb-2">
-                      <button
-                        type="button"
-                        className="flex items-center gap-1.5 w-full px-2 py-1 rounded text-[11px] font-medium uppercase tracking-wider text-muted-foreground hover:text-foreground hover:bg-accent/50"
-                        onClick={() => toggleCategory(category)}
-                      >
-                        {collapsedCategories.has(category) ? (
-                          <ChevronRight className="h-3 w-3" />
-                        ) : (
-                          <ChevronDown className="h-3 w-3" />
-                        )}
-                        {category}
-                      </button>
-
-                      {!collapsedCategories.has(category) && (
-                        <div className="mt-0.5 space-y-0.5">
-                          {eps.map((endpoint) => (
-                            <button
-                              type="button"
-                              key={`${endpoint.method} ${endpoint.path} ${endpoint.name}`}
-                              className={cn(
-                                'w-full flex items-center gap-2 px-2 py-1 rounded text-left text-xs hover:bg-accent/50',
-                                activeTab?.endpoint.path === endpoint.path &&
-                                  'bg-accent text-foreground'
-                              )}
-                              onClick={() => selectEndpoint(endpoint)}
-                            >
-                              <Badge
-                                variant="outline"
-                                className={cn(
-                                  'text-[9px] px-1 py-0 h-4 border-0 font-semibold shrink-0',
-                                  endpoint.method === 'GET'
-                                    ? 'bg-sky-500/20 text-sky-400'
-                                    : endpoint.method === 'WS'
-                                      ? 'bg-purple-500/20 text-purple-400'
-                                      : 'bg-emerald-500/20 text-emerald-400'
-                                )}
-                              >
-                                {endpoint.method}
-                              </Badge>
-                              <span className="truncate text-foreground/80">{endpoint.name}</span>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* API Key Section */}
-              <div className="p-2 border-t border-border shrink-0">
-                <div className="flex items-center gap-2 px-2 py-1.5 rounded bg-secondary/50">
-                  <Key className="h-3 w-3 text-muted-foreground" />
-                  <Input
-                    type={showApiKey ? 'text' : 'password'}
-                    value={apiKey}
-                    readOnly
-                    className="flex-1 h-5 text-[10px] font-mono bg-transparent border-none p-0 text-muted-foreground"
-                    placeholder="No API key"
-                  />
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-5 w-5 text-muted-foreground hover:text-foreground"
-                    onClick={() => setShowApiKey(!showApiKey)}
-                    aria-label={showApiKey ? 'Hide API key' : 'Show API key'}
-                  >
-                    {showApiKey ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-5 w-5 text-muted-foreground hover:text-foreground"
-                    onClick={copyApiKey}
-                    aria-label="Copy API key"
-                  >
-                    <Copy className="h-3 w-3" />
-                  </Button>
-                </div>
-              </div>
-            </div>
+            {/* Sidebar: a 224 column from 768; on a phone a 320 sheet over the page */}
+            <PlaygroundSidebar
+              isSidebarOpen={isSidebarOpen}
+              searchQuery={searchQuery}
+              onSearchQueryChange={setSearchQuery}
+              filteredEndpoints={filteredEndpoints}
+              collapsedCategories={collapsedCategories}
+              onToggleCategory={toggleCategory}
+              activePath={activeTab?.endpoint.path}
+              onSelectEndpoint={selectEndpoint}
+              apiKey={apiKey}
+              showApiKey={showApiKey}
+              onToggleApiKey={() => setShowApiKey(!showApiKey)}
+              onCopyApiKey={copyApiKey}
+            />
 
             {/* Main Panels */}
-            <div className="flex-1 flex flex-col overflow-hidden">
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden max-md:overflow-y-auto">
               {activeTab ? (
                 <>
                   {/* URL Bar */}
-                  <div className="flex items-center gap-2 px-4 py-2 border-b border-border bg-card/30">
-                    <Badge
-                      variant="outline"
-                      className={cn(
-                        'text-xs px-2 py-0.5 border-0 font-semibold',
-                        method === 'GET'
-                          ? 'bg-sky-500/20 text-sky-400'
-                          : method === 'WS'
-                            ? 'bg-purple-500/20 text-purple-400'
-                            : 'bg-emerald-500/20 text-emerald-400'
-                      )}
-                    >
+                  <div className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 [--tw-border-style:var(--rule-style)] max-md:h-auto max-md:min-h-16 max-md:py-2">
+                    <Badge variant="secondary" className="shrink-0 font-mono">
                       {method}
                     </Badge>
-                    <div className="flex-1 flex items-center gap-1 px-3 py-1.5 rounded bg-secondary/50 font-mono text-sm">
+                    {/* From 768 the URL keeps one line and the path is cut; a phone wraps it,
+                        the path under the host when both do not fit, so none of it is lost.
+                        The full URL also stays in the field's title. */}
+                    <div
+                      className="relative flex h-8 min-w-0 flex-1 items-center overflow-hidden rounded-md bg-raised px-3 font-mono text-sm whitespace-nowrap max-md:h-auto max-md:min-h-11 max-md:flex-wrap max-md:py-1.5 max-md:whitespace-normal"
+                      title={method === 'WS' ? url : `${hostServer}${url}`}
+                    >
                       {method === 'WS' ? (
-                        <span className="text-foreground">{url}</span>
+                        <span className="text-foreground max-md:min-w-0 max-md:[overflow-wrap:anywhere] md:truncate">
+                          {url}
+                        </span>
                       ) : (
                         <>
-                          <span className="text-muted-foreground">{hostServer}</span>
-                          <span className="text-foreground">{url}</span>
+                          <span className="text-text-3 max-md:min-w-0 max-md:[overflow-wrap:anywhere] md:shrink-0">
+                            {hostServer}
+                          </span>
+                          <span className="text-foreground max-md:min-w-0 max-md:[overflow-wrap:anywhere] md:truncate">
+                            {url}
+                          </span>
                         </>
                       )}
                     </div>
                     <Button
-                      size="sm"
-                      className="h-8 px-4 bg-emerald-600 hover:bg-emerald-700 text-white"
+                      className="shrink-0 max-md:h-11 max-md:px-[15px] max-md:text-base"
                       onClick={sendRequest}
                       disabled={isLoading}
                     >
                       {isLoading ? (
-                        <RefreshCw className="h-4 w-4 animate-spin" />
+                        <Spinner />
                       ) : (
                         <>
-                          <Send className="h-3.5 w-3.5 mr-1.5" />
+                          <Send />
                           Send
                         </>
                       )}
                     </Button>
                   </div>
 
-                  {/* Request/Response Panels */}
-                  <div className="flex-1 flex overflow-hidden">
+                  {/* Request/Response Panels: side by side from 768, stacked on a phone */}
+                  <div className="flex min-h-0 flex-1 overflow-hidden max-md:flex-none max-md:flex-col max-md:overflow-visible">
                     {/* Request Panel */}
-                    <div className="flex-1 flex flex-col border-r border-border min-w-0">
+                    <div className="flex min-w-0 flex-1 flex-col border-line [--tw-border-style:var(--rule-style)] max-md:h-[300px] max-md:flex-none max-md:border-b md:border-r">
                       {/* Request Tabs */}
-                      <Tabs defaultValue="body" className="flex-1 flex flex-col min-h-0">
-                        <div className="flex items-center justify-between px-4 py-1.5 border-b border-border bg-card/30">
-                          <TabsList className="h-7 bg-transparent p-0 gap-2">
+                      <Tabs defaultValue="body" className="flex min-h-0 flex-1 flex-col gap-0">
+                        <div className="flex h-9 shrink-0 items-center justify-between border-b border-line bg-surface pr-2 [--tw-border-style:var(--rule-style)] max-md:h-12">
+                          <TabsList className="h-full border-b-0">
                             <TabsTrigger
                               value="body"
-                              className="h-6 px-2 text-xs data-[state=active]:bg-accent data-[state=active]:text-foreground text-muted-foreground"
+                              className="flex-none max-md:px-4 max-md:text-base"
                             >
                               Body
                             </TabsTrigger>
                             <TabsTrigger
                               value="headers"
-                              className="h-6 px-2 text-xs data-[state=active]:bg-accent data-[state=active]:text-foreground text-muted-foreground"
+                              className="flex-none max-md:px-4 max-md:text-base"
                             >
                               Headers
                             </TabsTrigger>
                           </TabsList>
                           <div className="flex items-center gap-1">
-                            <span className="text-[10px] text-muted-foreground mr-2">JSON</span>
+                            <span className="mr-1 font-mono text-xs text-text-3 max-md:hidden">
+                              JSON
+                            </span>
                             <Button
                               variant="ghost"
-                              size="sm"
-                              className="h-6 text-[10px] text-muted-foreground hover:text-foreground hover:bg-accent"
+                              size="xs"
+                              className="max-md:h-11 max-md:px-3 max-md:text-base"
                               onClick={prettifyBody}
                             >
                               Prettify
@@ -1005,29 +864,29 @@ export default function Playground() {
                           </div>
                         </div>
 
-                        <TabsContent value="body" className="flex-1 m-0 overflow-hidden">
-                          <div className="h-full flex bg-background">
+                        <TabsContent value="body" className="m-0 flex-1 overflow-hidden">
+                          <div className="flex h-full bg-surface">
                             <JsonEditor
                               value={requestBody}
                               onChange={updateCurrentTabBody}
                               placeholder='{"apikey": ""}'
-                              className="flex-1 min-h-0"
+                              className="min-h-0 flex-1"
                             />
                           </div>
                         </TabsContent>
 
                         <TabsContent
                           value="headers"
-                          className="flex-1 m-0 p-4 overflow-auto bg-background"
+                          className="m-0 flex-1 overflow-auto bg-surface p-4"
                         >
-                          <div className="text-xs font-mono space-y-2">
+                          <div className="space-y-2 font-mono text-xs">
                             <div className="flex gap-2">
-                              <span className="text-muted-foreground">Content-Type:</span>
-                              <span className="text-foreground/80">application/json</span>
+                              <span className="text-text-2">Content-Type:</span>
+                              <span className="text-foreground">application/json</span>
                             </div>
                             <div className="flex gap-2">
-                              <span className="text-muted-foreground">Accept:</span>
-                              <span className="text-foreground/80">application/json</span>
+                              <span className="text-text-2">Accept:</span>
+                              <span className="text-foreground">application/json</span>
                             </div>
                           </div>
                         </TabsContent>
@@ -1035,154 +894,41 @@ export default function Playground() {
                     </div>
 
                     {/* Response Panel */}
-                    <div className="flex-1 flex flex-col min-w-0">
-                      {/* Response Header */}
-                      <Tabs defaultValue="response" className="flex-1 flex flex-col min-h-0">
-                        <div className="flex items-center justify-between px-4 py-1.5 border-b border-border bg-card/30">
-                          <TabsList className="h-7 bg-transparent p-0 gap-2">
-                            <TabsTrigger
-                              value="response"
-                              className="h-6 px-2 text-xs data-[state=active]:bg-accent data-[state=active]:text-foreground text-muted-foreground"
-                            >
-                              Response
-                            </TabsTrigger>
-                            <TabsTrigger
-                              value="headers"
-                              className="h-6 px-2 text-xs data-[state=active]:bg-accent data-[state=active]:text-foreground text-muted-foreground"
-                            >
-                              Headers
-                            </TabsTrigger>
-                          </TabsList>
-                          <div className="flex items-center gap-3 text-xs font-mono">
-                            {responseStatus !== null && (
-                              <span
-                                className={cn(
-                                  'px-2 py-0.5 rounded',
-                                  getStatusBg(responseStatus),
-                                  getStatusColor(responseStatus)
-                                )}
-                              >
-                                {responseStatus}{' '}
-                                {responseStatus >= 200 && responseStatus < 300 ? 'OK' : 'Error'}
-                              </span>
-                            )}
-                            {responseTime !== null && (
-                              <span className="text-muted-foreground flex items-center gap-1">
-                                <Clock className="h-3 w-3" />
-                                {responseTime}ms
-                              </span>
-                            )}
-                            {responseSize !== null && (
-                              <span className="text-muted-foreground flex items-center gap-1">
-                                <Download className="h-3 w-3" />
-                                {formatSize(responseSize)}
-                              </span>
-                            )}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-6 text-[10px] text-muted-foreground hover:text-foreground hover:bg-accent"
-                              onClick={copyCurl}
-                            >
-                              <Terminal className="h-3 w-3 mr-1" />
-                              cURL
-                            </Button>
-                            {responseData && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-6 w-6 text-muted-foreground hover:text-foreground"
-                                onClick={copyResponse}
-                                aria-label="Copy response"
-                              >
-                                <Copy className="h-3 w-3" />
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-
-                        <TabsContent value="response" className="flex-1 m-0 overflow-hidden">
-                          <div className="h-full flex bg-background">
-                            {responseData ? (
-                              <>
-                                {/* Line Numbers */}
-                                <div className="w-10 bg-card/50 text-muted-foreground/50 text-xs font-mono py-3 px-2 text-right select-none overflow-hidden border-r border-border">
-                                  {responseData.split('\n').map((_, i) => (
-                                    <div key={i} className="leading-5">
-                                      {i + 1}
-                                    </div>
-                                  ))}
-                                </div>
-                                {/* Response Content */}
-                                <ScrollArea className="flex-1 p-3">
-                                  <pre className="text-xs font-mono whitespace-pre-wrap break-words leading-5">
-                                    {tokenizeJson(responseData).map((token, i) => (
-                                      <span key={i} className={getTokenClassName(token.type)}>
-                                        {token.text}
-                                      </span>
-                                    ))}
-                                  </pre>
-                                </ScrollArea>
-                              </>
-                            ) : (
-                              <div className="flex-1 flex flex-col items-center justify-center text-center">
-                                {isLoading ? (
-                                  <RefreshCw className="h-8 w-8 text-muted-foreground/50 animate-spin" />
-                                ) : (
-                                  <>
-                                    <Send className="h-10 w-10 text-muted-foreground/30 mb-3" />
-                                    <p className="text-muted-foreground text-sm">No response yet</p>
-                                    <p className="text-muted-foreground/70 text-xs mt-1">
-                                      Click Send to make a request
-                                    </p>
-                                  </>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </TabsContent>
-
-                        <TabsContent
-                          value="headers"
-                          className="flex-1 m-0 p-4 overflow-auto bg-background"
-                        >
-                          {Object.keys(responseHeaders).length > 0 ? (
-                            <div className="text-xs font-mono space-y-2">
-                              {Object.entries(responseHeaders).map(([key, value]) => (
-                                <div key={key} className="flex gap-2">
-                                  <span className="text-muted-foreground">{key}:</span>
-                                  <span className="text-foreground/80 break-all">{value}</span>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="text-xs text-muted-foreground">
-                              No headers to display
-                            </div>
-                          )}
-                        </TabsContent>
-                      </Tabs>
-                    </div>
+                    <PlaygroundResponse
+                      isLoading={isLoading}
+                      responseStatus={responseStatus}
+                      responseTime={responseTime}
+                      responseSize={responseSize}
+                      responseData={responseData}
+                      responseHeaders={responseHeaders}
+                      onCopyCurl={copyCurl}
+                      onCopyResponse={copyResponse}
+                    />
                   </div>
                 </>
               ) : (
                 /* Empty State */
-                <div className="flex-1 flex flex-col items-center justify-center text-center bg-background">
+                <div className="flex flex-1 flex-col items-center justify-center bg-surface px-4 text-center">
                   <img
                     src="/images/android-chrome-192x192.png"
                     alt="OpenAlgo"
-                    className="w-16 h-16 mb-4"
+                    className="mb-4 size-10"
                   />
-                  <h2 className="text-lg font-semibold text-foreground/80 mb-2">
+                  <h2 className="mb-1 text-base font-semibold text-foreground">
                     API Playground [WS-TEST]
                   </h2>
-                  <p className="text-muted-foreground text-sm mb-4">
+                  <p className="mb-4 text-sm text-text-2">
                     Select an endpoint from the sidebar to get started
                   </p>
                   {!apiKey && (
-                    <Button variant="outline" size="sm" asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="max-md:h-11 max-md:px-[15px] max-md:text-sm"
+                      asChild
+                    >
                       <Link to="/apikey">
-                        <Key className="h-4 w-4 mr-2" />
+                        <Key />
                         Generate API Key
                       </Link>
                     </Button>

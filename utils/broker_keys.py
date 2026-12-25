@@ -36,7 +36,6 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
 # utils.config reloads .env over the environment the first time it is imported
@@ -74,6 +73,7 @@ BROKER_NAMES = {
     "aliceblue": "Alice Blue",
     "angel": "Angel One",
     "arrow": "Arrow",
+    "coindcx": "CoinDCX",
     "compositedge": "CompositEdge",
     "dhan": "Dhan",
     "deltaexchange": "Delta Exchange",
@@ -342,21 +342,32 @@ def env_broker(values=None):
     return broker_from_redirect_url(values["redirect_url"])
 
 
-#: API key layouts some brokers need, as "field:::field". (separators, message)
-_KEY_FORMATS = {
-    "fivepaisa": (2, "5paisa API key must be in format: 'User_Key:::User_ID:::client_id'"),
-    "flattrade": (1, "Flattrade API key must be in format: 'client_id:::api_key'"),
-    "dhan": (1, "Dhan API key must be in format: 'client_id:::api_key'"),
-}
+def key_format_error(broker: str, api_key: str) -> str | None:
+    """Why an API key does not hold the values its broker reads, or None when it does.
 
+    A broker that reads several values joined by ``:::`` lists them as the
+    ``parts`` of its key in ``utils.broker_setup_guide``; Broker Configuration
+    asks for each in its own box and joins them. A save is refused unless the
+    key has exactly those values, none empty.
+    """
+    from utils.broker_setup_guide import KEY_PART_SEPARATOR, guide
 
-def key_format_error(broker, api_key):
-    """Why an API key does not fit its broker's layout, or None when it does."""
-    expected = _KEY_FORMATS.get(broker)
-    if not expected or not api_key:
+    if not api_key:
         return None
-    separators, message = expected
-    return None if api_key.count(":::") == separators else message
+    entry = guide(broker)
+    field = next((f for f in entry["fields"] if f["key"] == "api_key"), None)
+    parts = field.get("parts", ()) if field else ()
+    if not parts:
+        return None
+    values = api_key.split(KEY_PART_SEPARATOR)
+    if len(values) != len(parts):
+        labels = [part["label"] for part in parts]
+        named = ", ".join(labels[:-1]) + " and " + labels[-1]
+        return f"{entry['name']} needs the {named}, each in its own box."
+    for part, value in zip(parts, values, strict=True):
+        if not value.strip():
+            return f"Enter the {part['label']} to save {entry['name']}."
+    return None
 
 
 def enabled_brokers():
@@ -429,45 +440,45 @@ def _never_expires(broker):
     return broker_type(broker) == "crypto"
 
 
-def _signed_in_since_rollover(username, broker):
-    """Whether this broker's session was opened during the current trading day.
+def token_issued_since_rollover(username: str, broker: str) -> bool:
+    """Whether the broker issued the stored token during the current trading day.
 
-    Either a device holds a session from today, or a broker login (fresh or
-    resumed) for this broker was recorded since the rollover. The second
-    matters because a password change or reset clears every device session but
-    leaves the broker token live: the slot must stay held until the token is
-    revoked or the day ends.
+    Only a real broker login issues a token: the latest successful ``oauth``
+    login of ``username`` to ``broker`` must be at or after the rollover. A
+    resume re-stores the token it found and a device signing in to OpenAlgo
+    issues nothing, so neither says the token is from today: yesterday's token
+    resumed after the rollover is dead at the broker. A password change or
+    reset leaves the login record in place, so the slot stays held until the
+    token is revoked or the day ends. Login times are stored as IST wall-clock
+    (naive in SQLite).
     """
     import pytz
 
-    from database.auth_db import LoginAttempt, get_active_sessions
+    from database.auth_db import LoginAttempt
     from utils.session import last_rollover_boundary
 
-    ist = pytz.timezone("Asia/Kolkata")
-    boundary = last_rollover_boundary()
-
-    def _ist(value):
-        if isinstance(value, str):
-            try:
-                value = datetime.fromisoformat(value)
-            except ValueError:
-                return None
-        if value is None:
-            return None
-        return ist.localize(value) if value.tzinfo is None else value
-
-    for sess in get_active_sessions(username):
-        login = _ist(sess.get("login_time"))
-        if login is not None and login >= boundary:
-            return True
-
     latest = (
-        LoginAttempt.query.filter_by(username=username, status="success", broker=broker)
+        LoginAttempt.query.filter_by(
+            username=username, status="success", login_type="oauth", broker=broker
+        )
         .order_by(LoginAttempt.timestamp.desc())
         .first()
     )
-    login = _ist(latest.timestamp) if latest else None
-    return login is not None and login >= boundary
+    issued = latest.timestamp if latest else None
+    if issued is None:
+        return False
+    if issued.tzinfo is None:
+        issued = pytz.timezone("Asia/Kolkata").localize(issued)
+    return bool(issued >= last_rollover_boundary())
+
+
+def token_still_current(username: str, broker: str) -> bool:
+    """Whether the stored token of ``broker`` can still be live at the broker.
+
+    A crypto broker's token, or any with DISABLE_SESSION_EXPIRY, runs past the
+    rollover; every other one must have been issued since it.
+    """
+    return _never_expires(broker) or token_issued_since_rollover(username, broker)
 
 
 def logged_in_broker():
@@ -504,9 +515,9 @@ def live_broker():
     """The broker a current session is logged in to, or None.
 
     A broker counts as logged in while its token is stored and not revoked and
-    it was signed in to during the current trading day (or it never expires: a
-    crypto broker). A token left from an earlier day is dead at the broker and
-    does not hold the slot.
+    the broker issued it during the current trading day (or it never expires:
+    a crypto broker). A token from an earlier day is dead at the broker and
+    does not hold the slot, however many devices resumed it today.
     """
     from database.auth_db import Auth
 
@@ -515,7 +526,7 @@ def live_broker():
         for row in rows:
             if not (row.auth and row.broker):
                 continue
-            if _never_expires(row.broker) or _signed_in_since_rollover(row.name, row.broker):
+            if token_still_current(row.name, row.broker):
                 return row.broker
     except Exception:
         logger.exception("Could not read which broker is logged in")

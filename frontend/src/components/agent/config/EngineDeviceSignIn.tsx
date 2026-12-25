@@ -8,6 +8,7 @@ import {
   engineQueryKeys,
   getEngineSignIn,
   isLiveSignIn,
+  sendEngineSignInCode,
   signOutEngine,
   startEngineSignIn,
 } from '@/api/agentEngines'
@@ -24,16 +25,23 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { DeviceCodeCard } from './DeviceCodeCard'
+import { listedSigningIn } from './engineListing'
+import { PastedCodeCard } from './PastedCodeCard'
+import { SafetyCheckNote } from './SafetyCheckNote'
 
-const POLL_MS = 2000
+const STARTING_POLL_MS = 2_000
 
 export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
   const queryClient = useQueryClient()
   const { kind, title } = engine
   const flowKey = engineQueryKeys.signIn(kind)
-  const [startedFlowId, setStartedFlowId] = useState<string | null>(null)
+  /** The sign-in this card saw under way: how it ends is shown, an older one's end is not. */
+  const [followedFlowId, setFollowedFlowId] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [confirmingSignOut, setConfirmingSignOut] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState<string | null>(null)
+  const account = engine.sign_in_account ?? title
 
   const refreshListing = () => queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
 
@@ -42,21 +50,26 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
     queryFn: async () => {
       const previous = queryClient.getQueryData<EngineSignInFlow>(flowKey)
       const next = await getEngineSignIn(kind)
+      if (isLiveSignIn(next.state) || listedSigningIn(queryClient, kind)) {
+        setFollowedFlowId(next.flow_id)
+      }
       if (isLiveSignIn(previous?.state) && !isLiveSignIn(next.state)) void refreshListing()
       return next
     },
     retry: false,
-    refetchInterval: (query) => (isLiveSignIn(query.state.data?.state) ? POLL_MS : false),
-    // The vendor's page is open in another tab for the whole wait, so this one
-    // is hidden exactly when the poll matters.
-    refetchIntervalInBackground: true,
+    refetchInterval: (query) => {
+      const state = query.state.data?.state
+      const starting = state === 'starting' || (engine.signing_in && !isLiveSignIn(state))
+      return starting ? STARTING_POLL_MS : false
+    },
   })
 
   const start = useMutation({
     mutationFn: (force: boolean) => startEngineSignIn(kind, force),
     onMutate: () => setActionError(null),
     onSuccess: (next) => {
-      setStartedFlowId(next.flow_id)
+      setFollowedFlowId(next.flow_id)
+      setSendError(null)
       queryClient.setQueryData(flowKey, next)
       if (!isLiveSignIn(next.state)) void refreshListing()
     },
@@ -86,14 +99,43 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
   })
 
   const current = flow.data
+
+  const sendCode = async (code: string) => {
+    const flowId = current?.flow_id
+    if (!flowId) return
+    setSending(true)
+    setSendError(null)
+    try {
+      queryClient.setQueryData(flowKey, await sendEngineSignInCode(kind, flowId, code))
+    } catch (cause) {
+      setSendError(engineErrorMessage(cause, `${title}'s sign-in code could not be sent.`))
+    } finally {
+      setSending(false)
+    }
+  }
   const live = isLiveSignIn(current?.state)
   const showCard =
     current !== undefined &&
-    (live || (current.flow_id !== null && current.flow_id === startedFlowId))
+    (live || (current.flow_id !== null && current.flow_id === followedFlowId))
+  const starting = start.isPending || (engine.signing_in && !showCard)
 
   return (
     <div className="space-y-3">
-      {showCard && current ? (
+      {showCard && current && engine.sign_in_kind === 'pasted_code' ? (
+        <PastedCodeCard
+          title={title}
+          account={account}
+          flow={current}
+          linkHosts={engine.link_hosts}
+          sending={sending}
+          sendError={sendError}
+          onSend={(code) => void sendCode(code)}
+          onCancel={() => cancel.mutate()}
+          cancelling={cancel.isPending}
+        />
+      ) : null}
+
+      {showCard && current && engine.sign_in_kind !== 'pasted_code' ? (
         <DeviceCodeCard
           title={title}
           flow={current}
@@ -106,8 +148,8 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
       {live ? null : (
         <SignInActions
           engine={engine}
-          busy={start.isPending || cancel.isPending || signOut.isPending}
-          starting={start.isPending}
+          busy={starting || cancel.isPending || signOut.isPending}
+          starting={starting}
           signingOut={signOut.isPending}
           onStart={(force) => start.mutate(force)}
           onSignOut={() => setConfirmingSignOut(true)}
@@ -122,6 +164,7 @@ export function EngineDeviceSignIn({ engine }: { engine: EngineSnapshot }) {
 
       <SignOutDialog
         title={title}
+        ownHome={engine.signs_in_own_home}
         open={confirmingSignOut}
         onClose={() => setConfirmingSignOut(false)}
         onConfirm={() => {
@@ -151,47 +194,55 @@ function SignInActions({
   onSignOut,
 }: SignInActionsProps) {
   const { title } = engine
+  const account = engine.sign_in_account ?? title
+  const pastedCode = engine.sign_in_kind === 'pasted_code'
   if (engine.signed_in !== true) {
     return (
       <div className="space-y-2">
         <p className="text-sm text-muted-foreground">
-          This starts {title}'s own sign-in on the machine running OpenAlgo. OpenAlgo shows only the
-          link and code {title} prints, and never reads what {title} stores once it is signed in.
+          {engine.sign_in_kind === 'pasted_code'
+            ? `This starts ${title}'s own sign-in on the machine running OpenAlgo. You sign in on ${account}'s page in this browser and paste back the code it shows; OpenAlgo never reads what ${title} stores once it is signed in.`
+            : `This starts ${title}'s own sign-in on the machine running OpenAlgo. OpenAlgo shows only the link and code ${title} prints, and never reads what ${title} stores once it is signed in.`}
         </p>
+        <SafetyCheckNote engine={engine} />
         <Button type="button" size="sm" disabled={busy} onClick={() => onStart(false)}>
-          {starting ? 'Starting' : `Sign in to ${title}`}
+          {starting ? 'Starting' : pastedCode ? `Sign in with ${account}` : `Sign in to ${title}`}
         </Button>
       </div>
     )
   }
   return (
-    <div className="flex flex-wrap gap-2">
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        disabled={busy}
-        onClick={() => onStart(true)}
-      >
-        {starting ? 'Starting' : 'Sign in again'}
-      </Button>
-      {engine.can_sign_out ? (
-        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignOut}>
-          {signingOut ? 'Signing out' : 'Sign out'}
+    <div className="space-y-2">
+      <SafetyCheckNote engine={engine} />
+      <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          onClick={() => onStart(true)}
+        >
+          {starting ? 'Starting' : 'Sign in again'}
         </Button>
-      ) : null}
+        {engine.can_sign_out ? (
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onSignOut}>
+            {signingOut ? 'Signing out' : 'Sign out'}
+          </Button>
+        ) : null}
+      </div>
     </div>
   )
 }
 
 interface SignOutDialogProps {
   title: string
+  ownHome: boolean
   open: boolean
   onClose: () => void
   onConfirm: () => void
 }
 
-function SignOutDialog({ title, open, onClose, onConfirm }: SignOutDialogProps) {
+function SignOutDialog({ title, ownHome, open, onClose, onConfirm }: SignOutDialogProps) {
   return (
     <AlertDialog
       open={open}
@@ -203,8 +254,9 @@ function SignOutDialog({ title, open, onClose, onConfirm }: SignOutDialogProps) 
         <AlertDialogHeader>
           <AlertDialogTitle>Sign {title} out</AlertDialogTitle>
           <AlertDialogDescription>
-            This runs {title}'s own sign-out on the machine running OpenAlgo. {title} is then signed
-            out for that machine's user everywhere it runs, a terminal included.
+            {ownHome
+              ? `This runs ${title}'s own sign-out in OpenAlgo's home for ${title}, on the machine running OpenAlgo. That sign-in is OpenAlgo's own: your own ${title}, a terminal included, stays signed in.`
+              : `This runs ${title}'s own sign-out on the machine running OpenAlgo. ${title} is then signed out for that machine's user everywhere it runs, a terminal included.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

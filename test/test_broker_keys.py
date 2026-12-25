@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import pytz
 from flask import Flask
@@ -38,6 +39,8 @@ from blueprints.broker_config import broker_config_bp
 from blueprints.broker_credentials import broker_credentials_bp
 from database.engine_factory import create_db_engine
 from utils.session import end_session_if_signed_out, last_rollover_boundary
+
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
 ROOT = Path(__file__).resolve().parents[1]
 IST = pytz.timezone("Asia/Kolkata")
@@ -135,11 +138,20 @@ def _save_fyers():
 
 
 def _logged_in(broker, fresh=True):
-    """Store a broker session and a device that signed in to it."""
+    """Store a broker session, the broker login that issued it, and a device on it."""
     now = datetime.now(IST)
     login = now if fresh else last_rollover_boundary() - timedelta(hours=1)
     auth_db.db_session.add(
         auth_db.Auth(name=USER, auth=auth_db.encrypt_token("tok"), broker=broker, is_revoked=False)
+    )
+    auth_db.db_session.add(
+        auth_db.LoginAttempt(
+            username=USER,
+            status="success",
+            login_type="oauth",
+            broker=broker,
+            timestamp=login.replace(tzinfo=None),
+        )
     )
     auth_db.db_session.add(
         auth_db.ActiveSession(
@@ -297,11 +309,58 @@ def test_the_broker_list_names_each_broker_once_env_first(stores, environment, m
     assert [(b["broker"], b["source"]) for b in listed] == [("zerodha", "env"), ("fyers", "saved")]
 
 
-def test_key_layouts_are_checked():
-    assert broker_keys.key_format_error("dhan", "only-one-part")
+def test_a_joined_key_is_checked_part_by_part():
     assert broker_keys.key_format_error("dhan", "client:::key") is None
-    assert broker_keys.key_format_error("fivepaisa", "a:::b") is not None
+    assert broker_keys.key_format_error("fivepaisa", "ukey:::uid:::code") is None
     assert broker_keys.key_format_error("zerodha", "anything") is None
+    assert (
+        broker_keys.key_format_error("dhan", "only-one-part")
+        == "Dhan needs the Client ID and API Key, each in its own box."
+    )
+    assert (
+        broker_keys.key_format_error("fivepaisa", "ukey::::::code")
+        == "Enter the User ID to save 5 Paisa."
+    )
+    # Shoonya, TradeSmart and Zebu read joined keys too, so theirs are checked as well.
+    for broker in ("flattrade", "shoonya", "tradesmart", "zebu"):
+        assert broker_keys.key_format_error(broker, "one-part") is not None
+
+
+def test_each_joined_key_is_asked_for_one_box_per_part():
+    """No trader types the ::: a broker reads between the values of one key."""
+    from utils.broker_setup_guide import GUIDES
+
+    parted = {
+        broker: [part["label"] for part in field["parts"]]
+        for broker, entry in GUIDES.items()
+        for field in entry["fields"]
+        if field.get("parts")
+    }
+    assert parted == {
+        "dhan": ["Client ID", "API Key"],
+        "fivepaisa": ["User Key", "User ID", "Client Code"],
+        "flattrade": ["Client ID", "API Key"],
+        "shoonya": ["User ID", "Client ID"],
+        "tradesmart": ["User ID", "App ID"],
+        "zebu": ["User ID", "Client ID"],
+    }
+    for entry in GUIDES.values():
+        for field in entry["fields"]:
+            parts = field.get("parts", ())
+            texts = [field["label"], field["hint"], *(p["label"] + p["hint"] for p in parts)]
+            assert not any(":::" in text for text in texts), entry["name"]
+            assert all(p["label"] and p["hint"] for p in parts)
+
+
+def test_each_broker_links_to_its_own_setup_guide():
+    from utils.broker_setup_guide import GUIDES, docs_url
+
+    assert docs_url("fivepaisa") == "https://docs.openalgo.in/connect-brokers/brokers/5paisa"
+    assert docs_url("kotak") == "https://docs.openalgo.in/connect-brokers/brokers/kotak-securities"
+    # The crypto brokers have no page on docs.openalgo.in yet.
+    assert {broker for broker in GUIDES if docs_url(broker) is None} == {"coindcx", "deltaexchange"}
+    pages = [docs_url(broker) for broker in GUIDES if docs_url(broker)]
+    assert len(set(pages)) == len(pages)
 
 
 # --------------------------------------------------------------------------
@@ -346,9 +405,7 @@ def test_staged_keys_are_read_by_their_own_request_only(stores, environment):
     }
 
 
-def test_the_logged_in_brokers_requests_never_carry_a_staged_key(
-    stores, environment, monkeypatch
-):
+def test_the_logged_in_brokers_requests_never_carry_a_staged_key(stores, environment, monkeypatch):
     """AUDIT R01, as the audit reproduced it: the real Fyers funds call made
     while a Zerodha login exchanges its code sends Fyers' own key."""
     import broker.fyers.api.funds as fyers_funds
@@ -586,6 +643,30 @@ def test_every_broker_is_listed_before_any_broker_login(stores, environment):
     assert brokers["angel"]["redirect_url"] is None
 
 
+def test_the_list_gives_each_part_of_a_joined_key_and_the_brokers_guide(stores, environment):
+    _, brokers = _listed(_signed_in(_app()))
+
+    fivepaisa = brokers["fivepaisa"]
+    key = fivepaisa["fields"][0]
+    assert key["key"] == "api_key"
+    assert [p["label"] for p in key["parts"]] == ["User Key", "User ID", "Client Code"]
+    assert fivepaisa["docs_url"] == "https://docs.openalgo.in/connect-brokers/brokers/5paisa"
+    assert "parts" not in brokers["zerodha"]["fields"][0]
+
+
+def test_a_joined_key_with_an_empty_part_is_not_saved(stores, environment):
+    client = _signed_in(_app())
+
+    reply = _put(client, "fivepaisa", api_key="ukey::::::code", api_secret="enc-key")
+
+    assert reply.status_code == 400
+    assert reply.get_json()["message"] == "Enter the User ID to save 5 Paisa."
+    assert broker_keys.resolve("fivepaisa") is None
+    saved = _put(client, "fivepaisa", api_key="ukey:::uid:::code", api_secret="enc-key")
+    assert saved.status_code == 200
+    assert broker_keys.resolve("fivepaisa").api_key == "ukey:::uid:::code"
+
+
 def test_the_list_never_returns_a_secret(stores, environment):
     environment.write(ENV_ZERODHA)
     _save_fyers()
@@ -624,7 +705,12 @@ def test_the_list_names_the_logged_in_broker_and_why_it_cannot_switch(
     [
         ("fyers", {"api_key": "k\nREDIRECT_URL=x", "api_secret": "s"}, "line break", 400),
         ("fyers", {"api_key": "k" * 2000, "api_secret": "s"}, "longer than", 400),
-        ("dhan", {"api_key": "plain", "api_secret": "s"}, "client_id:::api_key", 400),
+        (
+            "dhan",
+            {"api_key": "plain", "api_secret": "s"},
+            "Dhan needs the Client ID and API Key, each in its own box.",
+            400,
+        ),
         (
             "fyers",
             {
@@ -884,6 +970,127 @@ def test_open_dashboard_joins_the_live_session(stores, environment, monkeypatch)
     )
     assert _app().test_client().post("/auth/broker/resume").status_code == 401
     assert _signed_in(_app(csrf=True)).post("/auth/broker/resume").status_code == 400
+
+
+def test_open_dashboard_does_not_trust_a_cookie_whose_session_was_revoked(
+    stores, environment, monkeypatch
+):
+    """Issue #2564. The broker ended the session and it was revoked, but this
+    browser's cookie still said logged in: Open Dashboard answered success and
+    the dashboard had no token. The cookie is dropped and the stored session
+    checked, which has ended."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha")
+    auth_db.upsert_auth(USER, "", "zerodha", revoke=True)
+    client = _signed_in(
+        _app(), logged_in=True, login_time=datetime.now(IST).isoformat(), broker="zerodha"
+    )
+
+    answer = client.post("/auth/broker/resume")
+
+    assert answer.status_code == 409
+    assert answer.get_json()["message"] == (
+        "That broker session has ended. Log in to the broker again."
+    )
+    with client.session_transaction() as sess:
+        assert "logged_in" not in sess and "broker" not in sess
+
+
+def test_open_dashboard_says_when_the_broker_did_not_answer(stores, environment, monkeypatch):
+    environment.write(ENV_ZERODHA)
+    client = _signed_in(_app())
+
+    def unchecked(username):
+        from flask import g
+
+        g.broker_resume_outcome = "unknown"
+
+    monkeypatch.setattr(auth_bp_module, "_try_resume_broker_session", unchecked)
+    answer = client.post("/auth/broker/resume")
+
+    assert answer.status_code == 409
+    assert answer.get_json()["message"] == (
+        "The broker did not answer. Try again, or log in to the broker again."
+    )
+
+
+def test_a_relogin_starts_a_sign_in_on_the_broker_this_browser_is_on(stores, environment):
+    """Issue #2564. After Open Dashboard was refused the card offers Login with
+    the same broker, and that sign-in must start, not send the browser back to
+    the dashboard of the session that ended."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha")
+    client = _signed_in(
+        _app(), logged_in=True, login_time=datetime.now(IST).isoformat(), broker="zerodha"
+    )
+
+    shortcut = client.post("/auth/broker/login", json={"broker": "zerodha"}).get_json()
+    relogin = client.post("/auth/broker/login", json={"broker": "zerodha", "relogin": True})
+
+    assert shortcut["url"] == "/dashboard"
+    assert relogin.status_code == 200
+    assert relogin.get_json()["url"].startswith("https://kite.zerodha.com/")
+
+
+@pytest.mark.parametrize("value", ["true", 1, None, [True]])
+def test_a_relogin_that_is_not_a_boolean_is_refused(stores, environment, value):
+    environment.write(ENV_ZERODHA)
+    client = _signed_in(_app())
+
+    answer = client.post("/auth/broker/login", json={"broker": "zerodha", "relogin": value})
+
+    assert answer.status_code == 400
+    assert answer.get_json()["message"] == "Choose a broker from the list."
+
+
+def test_the_slot_is_not_held_by_devices_or_resumes_of_yesterdays_token(stores, environment):
+    """Issue #2564. A device that resumed yesterday's token after the rollover
+    made the token look live, so the card stayed Active with only Open
+    Dashboard. Only a broker login since the rollover issues a live token."""
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha", fresh=False)
+    now = datetime.now(IST).replace(tzinfo=None)
+    auth_db.db_session.add(
+        auth_db.ActiveSession(
+            username=USER, session_id="today", broker="zerodha", login_time=now, last_seen=now
+        )
+    )
+    for login_type in ("resume", "totp_resume"):
+        auth_db.db_session.add(
+            auth_db.LoginAttempt(
+                username=USER,
+                status="success",
+                login_type=login_type,
+                broker="zerodha",
+                timestamp=now,
+            )
+        )
+    auth_db.db_session.commit()
+
+    assert broker_keys.live_broker() is None
+    assert broker_keys.token_issued_since_rollover(USER, "zerodha") is False
+
+
+def test_a_resume_is_recorded_as_a_resume_not_a_broker_login(
+    stores, environment, commit, monkeypatch
+):
+    """Issue #2564. A resume was recorded as "oauth", the record that dates the
+    token, so every resume made yesterday's token look issued today."""
+    import broker.zerodha.api.funds as funds
+
+    environment.write(ENV_ZERODHA)
+    _logged_in("zerodha")
+    monkeypatch.setattr(funds, "get_margin_data", lambda token: {"availablecash": "1"})
+    with _app().test_request_context("/auth/login", method="POST"):
+        from flask import session
+
+        session["user"] = USER
+        resumed = auth_bp_module._try_resume_broker_session(USER)
+
+    assert resumed[1] == 200
+    latest = auth_db.LoginAttempt.query.order_by(auth_db.LoginAttempt.id.desc()).first()
+    assert (latest.status, latest.login_type, latest.broker) == ("success", "resume", "zerodha")
+    assert auth_db.LoginAttempt.query.filter_by(login_type="oauth").count() == 1
 
 
 def test_the_server_builds_the_sign_in_address(stores, environment):
@@ -1287,6 +1494,9 @@ def test_the_migration_adds_its_tables_once(tmp_path):
         "broker_login_states",
         "ix_broker_keys_broker",
     } <= names
+    with closing(sqlite3.connect(db_file)) as conn:
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(broker_keys)")}
+    assert "rate_plan" in columns
 
 
 def test_the_migration_adds_only_what_is_missing(tmp_path):
@@ -1313,14 +1523,20 @@ def test_the_migration_adds_only_what_is_missing(tmp_path):
     status = _migrate(db_file, "--status")
     applied = _migrate(db_file)
 
-    assert "Would create 2 table(s) and add 0 column(s)." in status.stdout
+    assert "Would create 2 table(s) and add 1 column(s)." in status.stdout
     assert "broker_keys            present" in status.stdout
+    assert "broker_keys.rate_plan" in status.stdout
     assert "[OK] Created session_revocations" in applied.stdout
+    # The API plan column (Fyers Standard or Prime) reaches an install that
+    # already had the broker keys table, empty: every broker on its default.
+    assert "[OK] Added broker_keys.rate_plan" in applied.stdout
     assert "Created broker_keys" not in applied.stdout
     with closing(sqlite3.connect(db_file)) as conn:
-        assert conn.execute("SELECT broker, api_key FROM broker_keys").fetchall() == [
-            ("fyers", "c1")
+        assert conn.execute("SELECT broker, api_key, rate_plan FROM broker_keys").fetchall() == [
+            ("fyers", "c1", None)
         ]
+    again = _migrate(db_file)
+    assert again.returncode == 0 and "[SKIP] All columns already exist" in again.stdout
 
 
 def test_the_migration_creates_no_database(tmp_path):
@@ -1699,15 +1915,15 @@ def commit(monkeypatch):
 
     monkeypatch.setattr(auth_utils, "should_download_master_contract", lambda b: (False, "test"))
     monkeypatch.setattr(auth_utils, "try_start_cached_master_contract_load", lambda b: False)
-    monkeypatch.setattr(
-        auth_utils, "try_start_master_contract_download", lambda b, **k: False
-    )
+    monkeypatch.setattr(auth_utils, "try_start_master_contract_download", lambda b, **k: False)
     monkeypatch.setattr(auth_utils, "start_master_contract_for_login", lambda b: "stubbed")
     emitted = []
     monkeypatch.setattr(socketio, "emit", lambda *a, **k: emitted.append(a[0]))
     noop = lambda *a, **k: None  # noqa: E731
     monkeypatch.setitem(
-        sys.modules, "database.cache_invalidation", SimpleNamespace(publish_all_cache_invalidation=noop)
+        sys.modules,
+        "database.cache_invalidation",
+        SimpleNamespace(publish_all_cache_invalidation=noop),
     )
     monkeypatch.setitem(
         sys.modules, "websocket_proxy.broker_factory", SimpleNamespace(cleanup_pools_for_user=noop)
@@ -1734,9 +1950,7 @@ def _commit(broker, token="new-token", path="/", **session_values):
         return answer, dict(session)
 
 
-def test_a_completed_login_to_another_broker_ends_the_live_session(
-    stores, environment, commit
-):
+def test_a_completed_login_to_another_broker_ends_the_live_session(stores, environment, commit):
     """Desktop parity: the old session ends when the new login completes, on
     every device; the browser that logged in stays signed in, on the new one."""
     environment.write(ENV_ZERODHA)
@@ -2016,9 +2230,7 @@ def test_a_login_to_the_logged_in_broker_ends_nothing(stores, environment, commi
     assert "force_logout" not in commit
 
 
-def test_a_login_that_does_not_complete_never_touches_the_live_brokers_keys(
-    stores, environment
-):
+def test_a_login_that_does_not_complete_never_touches_the_live_brokers_keys(stores, environment):
     """The callback of a login to another broker calls that broker with its
     own keys, staged for that request only, while the logged-in broker keeps
     its keys; refused, failed or only showing a form, nothing changes."""
@@ -2341,29 +2553,41 @@ def test_an_iifl_capital_answer_without_its_state_never_completes(
     assert completed == []
 
 
-def test_an_rmoney_login_still_starts_at_the_callback(stores, environment, monkeypatch):
-    """RMoney's callback builds its sign-in address when opened with no answer,
-    which carries no state yet: the browser that pressed Connect gets in, with
-    its own state on the return address, and any other browser does not."""
-    from urllib.parse import parse_qs, unquote, urlparse
-
+def test_an_rmoney_login_starts_at_the_callback_with_saved_keys(
+    stores, environment, completed, monkeypatch
+):
+    """RMoney has no OAuth redirect: the callback signs in with the saved key and
+    secret, for the browser that pressed Connect and no other."""
     monkeypatch.setenv("VALID_BROKERS", "rmoney")
     keys_db.save_broker_keys("rmoney", {"api_key": "rm-app", "api_secret": "rm-sec"}, None)
     app = _app()
-    app.broker_auth_functions = {"rmoney_auth": lambda *args: (None, None)}
+    app.broker_auth_functions = {"rmoney_auth": lambda *args: ("tok", "feed", "AB1", None)}
     client = _signed_in(app)
     client.post("/auth/broker/login", json={"broker": "rmoney"})
 
     other = _signed_in(app).get("/rmoney/callback")
     start = client.get("/rmoney/callback")
 
-    return_url = unquote(parse_qs(urlparse(start.headers["Location"]).query)["returnURL"][0])
-    with client.session_transaction() as sess:
-        state = sess["broker_login"]["state"]
-    assert return_url.endswith(f"/rmoney/callback?state={state}")
+    assert start.get_data(as_text=True) == "logged in"
+    assert completed == [("tok", USER, "rmoney")]
     assert (
         other.headers["Location"].split("&broker=")[0].endswith("/broker?error=login_not_started")
     )
+
+
+def test_a_refused_rmoney_login_is_reported(stores, environment, completed, monkeypatch):
+    monkeypatch.setenv("VALID_BROKERS", "rmoney")
+    keys_db.save_broker_keys("rmoney", {"api_key": "rm-app", "api_secret": "rm-sec"}, None)
+    app = _app()
+    app.broker_auth_functions = {
+        "rmoney_auth": lambda *args: (None, None, None, "API error: Invalid appKey")
+    }
+    client = _signed_in(app)
+    client.post("/auth/broker/login", json={"broker": "rmoney"})
+
+    client.get("/rmoney/callback")
+
+    assert completed == []
 
 
 # --------------------------------------------------------------------------
@@ -2643,7 +2867,9 @@ def test_a_sign_out_cancels_every_started_broker_login(xts, commit):
 
     answer = _xts_post(stranger, state=state)
 
-    assert answer.headers["Location"].split("&broker=")[0].endswith("/broker?error=login_not_started")
+    assert (
+        answer.headers["Location"].split("&broker=")[0].endswith("/broker?error=login_not_started")
+    )
     with stranger.session_transaction() as sess:
         assert "user" not in sess and "logged_in" not in sess
     assert auth_db.Auth.query.filter_by(name=USER).first() is None
@@ -2708,14 +2934,16 @@ def test_the_answer_must_bring_back_its_own_state(
     _save_fyers()
     app = _app()
     app.broker_auth_functions = {
-        f"{broker}_auth": lambda *a: ("access", "feed", None)
-        if broker == "paytm"
-        else ("access", None)
+        f"{broker}_auth": lambda *a: (
+            ("access", "feed", None) if broker == "paytm" else ("access", None)
+        )
     }
     client = _signed_in(app)
     url = client.post("/auth/broker/login", json={"broker": broker}).get_json()["url"]
     state = _url_state(url)
-    other = _url_state(client.post("/auth/broker/login", json={"broker": "fyers"}).get_json()["url"])
+    other = _url_state(
+        client.post("/auth/broker/login", json={"broker": "fyers"}).get_json()["url"]
+    )
     client.post("/auth/broker/login", json={"broker": broker})
     state = _state_of(client)
 
@@ -2726,8 +2954,10 @@ def test_the_answer_must_bring_back_its_own_state(
     replay = client.get(f"/{broker}/callback?{answer}=c&state={state}")
 
     for refused in (missing, wrong, foreign, replay):
-        assert refused.headers["Location"].split("&broker=")[0].endswith(
-            "/broker?error=login_not_started"
+        assert (
+            refused.headers["Location"]
+            .split("&broker=")[0]
+            .endswith("/broker?error=login_not_started")
         )
     assert right.get_data(as_text=True) == "logged in"
     assert [c[2] for c in completed] == [broker]
@@ -2736,8 +2966,13 @@ def test_the_answer_must_bring_back_its_own_state(
 def test_the_zerodha_address_round_trips_the_state():
     """AUDIT R04. Kite returns redirect_params on the return address as sent."""
     keys = broker_keys.BrokerKeys(
-        broker="zerodha", api_key="zkey", api_secret="", api_key_market="",
-        api_secret_market="", redirect_url="", source="saved",
+        broker="zerodha",
+        api_key="zkey",
+        api_secret="",
+        api_key_market="",
+        api_secret_market="",
+        redirect_url="",
+        source="saved",
     )
     url = broker_login.login_url(keys, "st-1")
 
@@ -2817,18 +3052,14 @@ def test_a_dhan_login_for_the_configured_account_completes(dhan, completed):
 def test_a_pasted_dhan_token_for_another_account_is_refused(dhan, completed):
     dhan.consume.client = "9999"
 
-    answer = dhan.client.post(
-        "/dhan/callback", data={"access_token": "y" * 200}, headers=JSON
-    )
+    answer = dhan.client.post("/dhan/callback", data={"access_token": "y" * 200}, headers=JSON)
 
     assert answer.status_code == 409
     assert answer.get_json()["code"] == "account_mismatch"
     assert completed == []
 
 
-def test_logging_out_before_a_broker_login_ends_copies_of_that_sign_in(
-    stores, environment, commit
-):
+def test_logging_out_before_a_broker_login_ends_copies_of_that_sign_in(stores, environment, commit):
     """AUDIT R06. Only a logout with a broker session recorded anything, so a
     copy of a pre-broker cookie kept managing broker keys after the logout.
     The devices on the broker session are left alone."""
@@ -2937,9 +3168,7 @@ def test_a_login_that_lost_its_slot_only_discards_its_result(
     assert broker_keys._process_value("BROKER_API_KEY") == "FYAPP-100"
 
 
-def test_keys_changed_during_a_login_are_never_stored_with_its_token(
-    stores, environment, commit
-):
+def test_keys_changed_during_a_login_are_never_stored_with_its_token(stores, environment, commit):
     """AUDIT R09. The keys were saved again while the login exchanged its code
     with the old ones; the token went in with keys it does not belong to."""
     _save_fyers()
@@ -2960,9 +3189,7 @@ def test_keys_changed_during_a_login_are_never_stored_with_its_token(
     assert broker_keys._process_value("BROKER_API_KEY") is None
 
 
-def test_a_logged_in_browser_can_start_the_switch_it_confirmed(
-    stores, environment, completed
-):
+def test_a_logged_in_browser_can_start_the_switch_it_confirmed(stores, environment, completed):
     """AUDIT R10. A browser on Zerodha asking for Fyers was sent to the
     dashboard and nothing was started, so the confirmed switch never ran."""
     environment.write(ENV_ZERODHA)
@@ -2984,7 +3211,7 @@ def test_a_logged_in_browser_can_start_the_switch_it_confirmed(
     assert completed == [("fy-token", USER, "fyers")]
 
 
-def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monkeypatch):
+def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monkeypatch, offline):
     """AUDIT R12. Shoonya and Zebu were described as a form in OpenAlgo while
     their login redirects to the broker's site. Every listed broker's login is
     started here and followed to where it goes."""
@@ -2993,19 +3220,21 @@ def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monk
     def no_network(*args, **kwargs):
         raise RuntimeError("no network in this test")
 
-    import utils.httpx_client as httpx_client
-
-    monkeypatch.setattr(httpx_client, "get_httpx_client", lambda: SimpleNamespace(
-        get=no_network, post=no_network, request=no_network
-    ))
+    monkeypatch.setattr(httpx.Client, "send", no_network)
     checked = {}
     for broker, guide in GUIDES.items():
         if guide["sign_in"] not in ("redirect", "form"):
             continue
         monkeypatch.setenv("VALID_BROKERS", broker)
         keys_db.save_broker_keys(
-            broker, {"api_key": "user1:::app1", "api_secret": "s", "api_key_market": "m",
-                     "api_secret_market": "ms"}, None
+            broker,
+            {
+                "api_key": "user1:::app1",
+                "api_secret": "s",
+                "api_key_market": "m",
+                "api_secret_market": "ms",
+            },
+            None,
         )
         app = _app()
         app.broker_auth_functions = {f"{broker}_auth": no_network}
@@ -3148,7 +3377,9 @@ def test_the_migration_adds_the_pre_broker_column_to_an_existing_table(tmp_path)
     assert "[OK] Added session_revocations.pre_broker_revoked_at" in first.stdout
     assert "[SKIP] All columns already exist" in second.stdout
     con = sqlite3.connect(db_file)
-    rows = con.execute("SELECT username, revoked_at, pre_broker_revoked_at FROM session_revocations").fetchall()
+    rows = con.execute(
+        "SELECT username, revoked_at, pre_broker_revoked_at FROM session_revocations"
+    ).fetchall()
     con.close()
     assert rows == [("trader", "2026-10-30 10:00:00", None)]
 
@@ -3169,7 +3400,10 @@ def test_the_broker_logged_in_at_a_moment_is_read_from_the_login_records(stores)
         )
     auth_db.db_session.add(
         auth_db.LoginAttempt(
-            username=USER, status="success", login_type="password", broker=None,
+            username=USER,
+            status="success",
+            login_type="password",
+            broker=None,
             timestamp=datetime(2026, 10, 30, 9, 20),
         )
     )
@@ -3223,7 +3457,9 @@ def test_a_sign_out_landing_at_the_write_stores_nothing(stores, environment, com
     assert broker_keys._process_value("BROKER_API_KEY") is None
 
 
-def test_a_sign_out_landing_at_the_write_gives_a_cookieless_browser_nothing(xts, commit, monkeypatch):
+def test_a_sign_out_landing_at_the_write_gives_a_cookieless_browser_nothing(
+    xts, commit, monkeypatch
+):
     """AUDIT N01. The XTS post-back arrives without a cookie: a sign-out after
     its final check used to be overridden by a fresh, working sign-in."""
     state = _started_xts_state(xts)
@@ -3389,71 +3625,6 @@ def test_a_dhan_login_whose_account_dhan_did_not_confirm_is_refused(dhan, comple
     assert completed == []
 
 
-def _rmoney_login(monkeypatch, profile, feed_user, label):
-    import broker.rmoney.api.auth_api as rmoney
-
-    monkeypatch.setenv("VALID_BROKERS", "rmoney")
-    keys_db.save_broker_keys(
-        "rmoney",
-        {"api_key": "app", "api_secret": "s", "api_key_market": "m", "api_secret_market": "ms"},
-        None,
-    )
-    asked = []
-
-    def get(url, headers=None, **kwargs):
-        asked.append((url, headers.get("authorization")))
-        return SimpleNamespace(status_code=200, json=lambda: profile)
-
-    monkeypatch.setattr(rmoney, "get_httpx_client", lambda: SimpleNamespace(get=get))
-    monkeypatch.setattr(rmoney, "get_feed_token", lambda: ("feed-token", feed_user, None))
-    app = _app()
-    app.broker_auth_functions = {"rmoney_auth": rmoney.authenticate_broker}
-    client = _signed_in(app)
-    client.post("/auth/broker/login", json={"broker": "rmoney"})
-    answer = client.post(
-        f"/rmoney/callback?state={_state_of(client)}",
-        data="session=" + json.dumps({"token": "token-for-A", "userID": label}),
-        content_type="application/x-www-form-urlencoded",
-    )
-    return answer, asked
-
-
-def test_an_rmoney_token_is_held_to_the_account_rmoney_names_for_it(
-    stores, environment, completed, monkeypatch
-):
-    """AUDIT N05. The account compared with the market data keys was the label
-    posted beside the token: a token of account A labelled B passed."""
-    profile = {"type": "success", "result": {"ClientId": "A"}}
-
-    forged, asked = _rmoney_login(monkeypatch, profile, feed_user="B", label="B")
-
-    assert asked and asked[0][0].endswith("/user/profile") and asked[0][1] == "token-for-A"
-    assert forged.headers["Location"] == "/broker?error=account_mismatch&broker=rmoney"
-    assert completed == []
-
-
-def test_an_rmoney_token_whose_account_is_not_named_is_refused(
-    stores, environment, completed, monkeypatch
-):
-    answer, _ = _rmoney_login(
-        monkeypatch, {"type": "error", "description": "Invalid token"}, feed_user="A", label="A"
-    )
-
-    assert answer.headers["Location"] == "/broker?error=account_unverified&broker=rmoney"
-    assert completed == []
-
-
-def test_an_rmoney_login_for_the_market_data_account_completes(
-    stores, environment, completed, monkeypatch
-):
-    answer, _ = _rmoney_login(
-        monkeypatch, {"type": "success", "result": {"ClientId": "A"}}, feed_user="A", label=""
-    )
-
-    assert answer.get_data(as_text=True) == "logged in"
-    assert completed == [("token-for-A", USER, "rmoney")]
-
-
 def test_the_session_identity_comes_from_one_read_of_the_stored_row(stores, commit):
     """AUDIT N03. The token, its broker and its account are read together."""
     auth_db.upsert_api_key(USER, "platform-key")
@@ -3492,16 +3663,23 @@ def test_a_run_bound_to_an_account_never_sends_another_accounts_token(
     monkeypatch.setattr(
         place,
         "place_order_with_auth",
-        lambda order, token, broker, original, force_live=False: sent.append(token)
-        or (True, {"orderid": "X"}, 200),
+        lambda order, token, broker, original, force_live=False: (
+            sent.append(token) or (True, {"orderid": "X"}, 200)
+        ),
     )
 
     result = dispatch.dispatch_order(
         mode="live",
         api_key="platform-key",
         binding=dispatch.BrokerBinding("dhan", account="A", user_id=USER),
-        order={"symbol": "S", "exchange": "NSE", "action": "BUY", "quantity": "1",
-               "product": "MIS", "pricetype": "MARKET"},
+        order={
+            "symbol": "S",
+            "exchange": "NSE",
+            "action": "BUY",
+            "quantity": "1",
+            "product": "MIS",
+            "pricetype": "MARKET",
+        },
     )
 
     assert result.ok is False
@@ -3653,9 +3831,7 @@ def test_a_pin_that_fails_returns_no_token(stores, environment, monkeypatch):
         assert auth_db.get_auth_token_broker("no-such-key") == (None, None)
 
 
-def test_a_background_pin_belongs_to_its_token_read_not_to_a_time(
-    stores, environment, monkeypatch
-):
+def test_a_background_pin_belongs_to_its_token_read_not_to_a_time(stores, environment, monkeypatch):
     """AUDIT A01. Outside a request (a scheduler job, a strategy tick) a pin
     lasted 60 seconds, so a slow job's broker call could outlive it and fall
     back to whichever keys the process had by then. It now lasts until that
@@ -3743,10 +3919,22 @@ _UI_ACTIONS = {
     "modify": (
         "POST",
         "/modify_order",
-        {"orderid": "old-fyers-order", "symbol": "SBIN", "exchange": "NSE", "action": "BUY",
-         "product": "MIS", "pricetype": "LIMIT", "price": "500", "quantity": "1"},
+        {
+            "orderid": "old-fyers-order",
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "action": "BUY",
+            "product": "MIS",
+            "pricetype": "LIMIT",
+            "price": "500",
+            "quantity": "1",
+        },
     ),
-    "close_position": ("POST", "/close_position", {"symbol": "SBIN", "exchange": "NSE", "product": "MIS"}),
+    "close_position": (
+        "POST",
+        "/close_position",
+        {"symbol": "SBIN", "exchange": "NSE", "product": "MIS"},
+    ),
     "close_all": ("POST", "/close_all_positions", {}),
     "orderbook": ("GET", "/orderbook", None),
 }
@@ -3792,8 +3980,11 @@ def test_a_browser_on_one_account_is_not_handed_another_accounts_token(stores):
     token."""
     auth_db.db_session.add(
         auth_db.Auth(
-            name=USER, auth=auth_db.encrypt_token("token-of-B"), broker="dhan",
-            user_id="B", is_revoked=False,
+            name=USER,
+            auth=auth_db.encrypt_token("token-of-B"),
+            broker="dhan",
+            user_id="B",
+            is_revoked=False,
         )
     )
     auth_db.db_session.commit()
@@ -3828,3 +4019,120 @@ def test_only_a_browser_on_a_broker_is_held_to_it(stores):
         before_broker_login = auth_db.get_auth_token(USER)
 
     assert outside == api_request == before_broker_login == "tok"
+
+
+# --------------------------------------------------------------------------
+# The API plan a broker's requests are paced for (Fyers Standard or Prime)
+# --------------------------------------------------------------------------
+
+
+def test_fyers_offers_standard_then_prime_and_starts_on_standard(stores, environment):
+    _, brokers = _listed(_signed_in(_app()))
+
+    fyers = brokers["fyers"]
+    assert [p["id"] for p in fyers["rate_plans"]] == ["standard", "prime"]
+    assert fyers["rate_plan"] == "standard"
+    assert "50 a minute" in fyers["rate_plans"][0]["hint"]
+    # A broker with one plan sends none, as OpenAlgo Desktop does.
+    assert brokers["zerodha"]["rate_plans"] == [] and brokers["zerodha"]["rate_plan"] is None
+
+
+def test_choosing_prime_is_saved_and_applies_without_ending_the_session(
+    stores, environment, monkeypatch
+):
+    import broker.fyers.api.rate_limiter as fyers_limiter
+
+    _save_fyers()
+    _logged_in("fyers")
+    client = _signed_in(_app())
+    fyers_limiter.forget_plan()
+    assert fyers_limiter.current_plan() == "standard"
+
+    response = client.put("/api/broker/rate-plan/fyers", json={"plan": "prime"})
+
+    assert response.status_code == 200
+    assert response.get_json()["message"] == "Fyers requests are now paced for the Prime plan."
+    assert keys_db.get_rate_plan("fyers") == "prime"
+    # The limiter in this process reads the new plan on its next call.
+    assert fyers_limiter.current_plan() == "prime"
+    _, brokers = _listed(client)
+    assert brokers["fyers"]["rate_plan"] == "prime" and brokers["fyers"]["active"]
+    fyers_limiter.forget_plan()
+
+
+def test_a_plan_the_broker_does_not_offer_is_refused(stores, environment):
+    client = _signed_in(_app())
+
+    bad = client.put("/api/broker/rate-plan/fyers", json={"plan": "gold"})
+    none = client.put("/api/broker/rate-plan/zerodha", json={"plan": "prime"})
+
+    assert bad.status_code == 400 and none.status_code == 400
+    assert bad.get_json()["message"] == "Fyers has no API plan called gold."
+    assert keys_db.get_rate_plan("fyers") is None and keys_db.get_rate_plan("zerodha") is None
+    assert (
+        _app()
+        .test_client()
+        .put("/api/broker/rate-plan/fyers", json={"plan": "prime"}, headers=JSON)
+        .status_code
+        == 401
+    )
+
+
+def test_a_plan_for_an_env_broker_is_kept_in_a_row_without_keys(stores, environment):
+    """Fyers keys in .env have no saved row: choosing Prime adds one that holds
+    the plan alone, and it does not read as saved keys anywhere."""
+    environment.write(
+        {
+            "BROKER_API_KEY": "ENVAPP-100",
+            "BROKER_API_SECRET": "env-secret",
+            "REDIRECT_URL": "http://127.0.0.1:5000/fyers/callback",
+        }
+    )
+    client = _signed_in(_app())
+
+    assert client.put("/api/broker/rate-plan/zerodha", json={"plan": "prime"}).status_code == 400
+    assert client.put("/api/broker/rate-plan/fyers", json={"plan": "prime"}).status_code == 200
+
+    assert keys_db.get_rate_plan("fyers") == "prime"
+    assert keys_db.get_broker_keys("fyers").api_key == ""
+    _, brokers = _listed(client)
+    assert brokers["fyers"]["source"] == "env" and brokers["fyers"]["rate_plan"] == "prime"
+
+
+def test_a_plan_only_row_is_not_saved_keys(stores, environment):
+    client = _signed_in(_app())
+    assert keys_db.save_rate_plan("fyers", "prime")
+
+    _, brokers = _listed(client)
+    assert not brokers["fyers"]["configured"] and brokers["fyers"]["source"] is None
+    assert brokers["fyers"]["rate_plan"] == "prime"
+    assert _forget(client, "fyers").status_code == 404
+    # Keys saved onto that row still need the API key, as for a new broker.
+    assert not keys_db.save_broker_keys("fyers", {"api_secret": "only-secret"})[0]
+    _save_fyers()
+    assert keys_db.get_broker_keys("fyers").api_key == SAVED_FYERS["api_key"]
+    assert keys_db.get_rate_plan("fyers") == "prime"
+
+
+def test_forgetting_a_broker_keeps_its_plan(stores, environment):
+    client = _signed_in(_app())
+    _save_fyers()
+    assert keys_db.save_rate_plan("fyers", "prime")
+
+    assert _forget(client, "fyers").status_code == 200
+
+    assert keys_db.get_rate_plan("fyers") == "prime"
+    stored = keys_db.get_broker_keys("fyers")
+    assert stored.api_key == "" and stored.api_secret == "" and stored.redirect_url == ""
+    _, brokers = _listed(client)
+    assert not brokers["fyers"]["configured"]
+    assert _forget(client, "fyers").status_code == 404
+
+
+def test_forgetting_a_broker_with_no_plan_removes_its_row(stores, environment):
+    client = _signed_in(_app())
+    _save_fyers()
+
+    assert _forget(client, "fyers").status_code == 200
+
+    assert keys_db.get_broker_keys("fyers") is None and keys_db.get_rate_plan("fyers") is None

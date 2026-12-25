@@ -1,4 +1,4 @@
-"""A vendor CLI's own device sign-in and sign-out, started from the Engines panel.
+"""A vendor CLI's own device sign-in and sign-out, started from Agent settings.
 
 OpenAlgo starts ``codex login --device-auth`` or ``grok login --device-auth``,
 shows only a page on the vendor's own hosts and a code in the vendor's format,
@@ -29,7 +29,7 @@ from agent_engines_harness import (
     wait_until,
 )
 
-from services.agent.engines import device_login, discovery
+from services.agent.engines import device_login, discovery, procs
 from services.agent.engines.device_login import (
     LoginStatus,
     Prompt,
@@ -260,10 +260,12 @@ def test_rows_helpers_name_the_hosts_and_who_can_sign_out():
     assert device_login.link_hosts("codex") == ["auth.openai.com"]
     assert device_login.link_hosts("grok") == ["x.ai", "grok.com"]
     assert device_login.link_hosts("claude_code") == []
+    assert device_login.link_hosts("antigravity") == ["accounts.google.com"]
     assert device_login.can_sign_out("codex") and device_login.can_sign_out("grok")
+    assert device_login.can_sign_out("antigravity")
     assert not device_login.can_sign_out("claude_code")
     started = {spec.kind for spec in all_specs() if spec.sign_in.started_by_openalgo}
-    assert started == {"codex", "grok"}
+    assert started == {"codex", "grok", "antigravity"}
 
 
 def test_codex_sign_in_shows_the_vendor_page_and_code_then_confirms_with_the_cli(engines):
@@ -520,7 +522,7 @@ def test_an_old_cli_is_refused_before_anything_starts(engines, cli):
     assert LOGIN not in argvs(engines.home, cli)
 
 
-@pytest.mark.skipif(not IS_WINDOWS, reason="xAI has a POSIX installer")
+@pytest.mark.skipif(not IS_WINDOWS, reason="OpenAlgo offers Grok Build on macOS and Linux")
 def test_grok_on_windows_is_unavailable_and_never_started(engines):
     set_knobs(engines.home, "grok", status="out", login="happy")
     refreshed()
@@ -531,7 +533,7 @@ def test_grok_on_windows_is_unavailable_and_never_started(engines):
         device_login.sign_out("grok")
 
     assert sign_in.value.reason == sign_out.value.reason == "unavailable"
-    assert "not available on Windows" in sign_in.value.sentence
+    assert "does not support Grok Build on Windows" in sign_in.value.sentence
     assert calls(engines.home, "grok") == []
     assert engines.foreign == []
 
@@ -563,7 +565,7 @@ def test_sign_out_of_a_signed_out_cli_runs_nothing(engines):
 
 
 def codex_row() -> tuple[bool, bool | None]:
-    """``(refreshing, signed_in)`` for Codex as the Engines panel reads them."""
+    """``(refreshing, signed_in)`` for Codex as Agent settings reads them."""
     listing = discovery.engine_rows()
     row = next(row for row in listing["engines"] if row["kind"] == "codex")
     return listing["refreshing"], row["signed_in"]
@@ -628,6 +630,28 @@ def test_sign_out_waits_for_a_running_sign_in(engines):
     assert device_login.cancel("codex").state == "cancelled"
 
 
+def test_a_sign_out_right_after_a_sign_in_ends_waits_for_it_to_stop(monkeypatch, engines):
+    set_knobs(engines.home, "codex", status="out", login="happy")
+    refreshed()
+    stopping = threading.Event()
+    release = threading.Event()
+    close_pipes = procs.close_pipes
+
+    def slow_to_stop(proc):
+        if device_login.status("codex").state == "signed_in" and not stopping.is_set():
+            stopping.set()
+            release.wait(10)
+        close_pipes(proc)
+
+    monkeypatch.setattr(procs, "close_pipes", slow_to_stop)
+    device_login.start("codex")
+    assert stopping.wait(30)
+    assert device_login.status("codex").state == "signed_in"
+    threading.Timer(0.5, release.set).start()
+
+    assert device_login.sign_out("codex").ok
+
+
 def test_no_env_key_reaches_a_login_logout_or_status_child(monkeypatch, engines):
     forbidden = sample_env_names() | set(PROVIDER_KEYS)
     for spec in all_specs():
@@ -642,6 +666,7 @@ def test_no_env_key_reaches_a_login_logout_or_status_child(monkeypatch, engines)
         device_login.start(kind)
         assert finished(kind).state == "signed_in", device_login.status(kind)
         assert device_login.sign_out(kind).ok
+    settle()
 
     scratch = os.path.normcase(str(engines.scratch.resolve()))
     forbidden_upper = {name.upper() for name in forbidden}

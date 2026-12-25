@@ -18,10 +18,15 @@ Knobs, all optional:
   login and sign-out, described in ``fake_device_login.py``.
 - ``models``: what ``codex app-server`` answers to ``model/list``; see
   ``fake_codex_app_server.py``.
+- ``turn``, ``deltas``, ``tool``, ``args``, ``calls``, ``line``, ``at``: what a
+  Claude Code stream-json turn plays; see ``fake_claude.py``. ``turn``,
+  ``config``, ``ambient``, ``sandbox`` and ``bridge_start`` also play a Codex
+  app-server turn; see ``fake_codex_app_server.py``.
 
 Every call appends one JSON line to ``$HOME/.oa-fake/<cli>-calls.jsonl``: argv,
-the environment's variable **names** (never values), cwd, pid, and whether the
-process leads its own session.
+the environment's variable **names** (never values; the one value kept is
+OpenCode's inline configuration, ``config_content``, which OpenAlgo writes and
+which holds no secret), cwd, pid, and whether the process leads its own session.
 
 A login or sign-out the fake plays writes ``in`` or ``out`` to
 ``$HOME/.oa-fake/<cli>-session``; while that file exists it decides what the
@@ -30,12 +35,16 @@ status command says, whatever the ``status`` knob holds.
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import sys
 import time
+from collections.abc import Iterator
 
 KNOBS = (
+    "own_sandbox",
     "version",
     "version_mode",
     "status",
@@ -45,10 +54,34 @@ KNOBS = (
     "login_grandchild",
     "logout",
     "models",
+    "turn",
+    "deltas",
+    "tool",
+    "args",
+    "calls",
+    "line",
+    "at",
+    "config",
+    "ambient",
+    "sandbox",
+    "bridge_start",
 )
 
 
 def home() -> str:
+    """The test's home, where ``.oa-fake`` is. OpenAlgo starts OpenCode 1.x with a
+    home of its own and the operator's data folder, ``<home>/.local/share``, as
+    ``XDG_DATA_HOME``, and OpenCode 2.x the same; the
+    tests set no ``XDG_DATA_HOME`` of their own, and ``APPDATA`` to
+    ``<home>/AppData/Roaming``."""
+    data, roaming = os.environ.get("XDG_DATA_HOME"), os.environ.get("APPDATA")
+    for value in (data, roaming):
+        if value:
+            found = os.path.dirname(os.path.dirname(value))
+            if os.path.isdir(os.path.join(found, ".oa-fake")):
+                return found
+    if data and os.path.normcase(data).endswith(os.path.normcase(os.path.join(".local", "share"))):
+        return os.path.dirname(os.path.dirname(data))
     return os.environ.get("HOME") or os.environ.get("USERPROFILE") or ""
 
 
@@ -83,12 +116,57 @@ def record(cli: str, argv: list[str]) -> None:
     line = {
         "argv": argv,
         "env_names": sorted(os.environ),
+        "key_digests": {
+            name: hashlib.sha256(value.encode()).hexdigest()
+            for name, value in os.environ.items()
+            if name.endswith("_API_KEY")
+        },
+        "config_content": os.environ.get("OPENCODE_CONFIG_CONTENT"),
         "cwd": os.getcwd(),
         "pid": os.getpid(),
         "session_leader": leader,
     }
-    with open(os.path.join(folder, f"{cli}-calls.jsonl"), "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(line) + "\n")
+    append_line(os.path.join(folder, f"{cli}-calls.jsonl"), line)
+
+
+def append_line(path: str, value: object) -> None:
+    """Append one JSON line, whole, even while another fake appends to the same file."""
+    with _locked(path + ".lock"), open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(value) + "\n")
+
+
+@contextlib.contextmanager
+def _locked(path: str) -> Iterator[None]:
+    # Windows emulates O_APPEND with a seek to the end and then a write, so two
+    # processes appending at once can write at the same offset and leave the
+    # tail of one line behind the other.
+    with open(path, "a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            deadline = time.monotonic() + 10
+            while True:
+                handle.seek(0)
+                try:
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.005)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def count(cli: str, name: str) -> int:
@@ -135,6 +213,33 @@ def err(text: str) -> None:
 def hang() -> None:
     while True:
         time.sleep(3600)
+
+
+def script_of(settings: dict) -> list[dict]:
+    """The ``script`` knob: each ``{"tool", "args"}`` call a ``bridge-script`` turn makes."""
+    script = settings.get("script") or []
+    if isinstance(script, str):
+        script = json.loads(script)
+    return [call for call in script if isinstance(call, dict)]
+
+
+def report_of(content: list, paths: list[str]) -> str:
+    """What a model writes from a tool's last result: each dotted path of its JSON, named.
+
+    ``content`` is the MCP result's content; its first text block holds the JSON.
+    """
+    text = next((block.get("text", "") for block in content if block.get("type") == "text"), "")
+    try:
+        found: object = json.loads(text)
+    except ValueError:
+        return "The tool answered no JSON."
+    said = []
+    for path in paths:
+        value = found
+        for key in path.split("."):
+            value = value.get(key) if isinstance(value, dict) else None
+        said.append(f"{path} {value}")
+    return "From the result: " + "; ".join(said) + "."
 
 
 def answer_version(settings: dict, line: str) -> int:

@@ -15,31 +15,32 @@
 
 import { render, screen } from '@testing-library/react'
 import { beforeAll, describe, expect, it } from 'vitest'
+import type { AgentEngineRequest } from '@/lib/agent/engineRequests'
 import { createAgentMessage } from '@/lib/agent/useAgentStream'
 import { type AgentVizItem, OPENUI_VIZ, openUiSpec } from '@/lib/agent/viz'
-import { Message, splitByViz } from './Message'
+import { Message, splitTurn } from './Message'
 
 function block(text: string, at: number): AgentVizItem {
   return {
     kind: OPENUI_VIZ,
-    spec: openUiSpec(`root = Card([t])\nt = TextContent(${JSON.stringify(text)})`),
+    spec: openUiSpec(`root = Col([t])\nt = Text(${JSON.stringify(text)})`),
     title: '',
     source: '',
     at,
   }
 }
 
-describe('splitByViz', () => {
+describe('splitTurn', () => {
   it('returns the prose alone when the turn drew nothing', () => {
-    expect(splitByViz('An answer.', [])).toEqual([
-      { key: 'prose-0', text: 'An answer.', viz: null },
+    expect(splitTurn('An answer.', [])).toEqual([
+      { key: 'prose-0', text: 'An answer.', viz: null, request: null },
     ])
-    expect(splitByViz('', [])).toEqual([])
+    expect(splitTurn('', [])).toEqual([])
   })
 
   it('cuts the prose at each anchor, in order', () => {
     const viz = [block('one', 6), block('two', 13)]
-    expect(splitByViz('First second third', viz).map((part) => part.text)).toEqual([
+    expect(splitTurn('First second third', viz).map((part) => part.text)).toEqual([
       'First ',
       'second ',
       'third',
@@ -49,9 +50,41 @@ describe('splitByViz', () => {
   it('keeps the parts ordered whatever the anchors say', () => {
     // Anchors come off the wire, so an out-of-order or oversized one has to
     // produce a readable answer rather than a negative slice.
-    const parts = splitByViz('Short', [block('a', 4), block('b', 1), block('c', 900)])
+    const parts = splitTurn('Short', [block('a', 4), block('b', 1), block('c', 900)])
     expect(parts.map((part) => part.text)).toEqual(['Shor', '', 't'])
     expect(parts.map((part) => part.key)).toEqual(['viz-0', 'viz-1', 'viz-2'])
+  })
+
+  it('places an approval card among the charts in the order they arrived', () => {
+    const request = (at: number, vizBefore: number): AgentEngineRequest => ({
+      request: {
+        run_id: 'run-1',
+        request_id: `req-${at}`,
+        kind: 'order',
+        tool: 'place_order',
+        server: null,
+        args: {},
+        summary: '',
+        missing: [],
+        expires_at: 0,
+      },
+      outcome: { status: 'pending' },
+      at,
+      vizBefore,
+    })
+
+    const afterChart = splitTurn('AABB', [block('one', 2)], [request(2, 1)])
+    expect(afterChart.map((part) => part.key)).toEqual(['viz-0', 'request-0', 'prose-tail'])
+    expect(afterChart.map((part) => part.text)).toEqual(['AA', '', 'BB'])
+
+    const beforeChart = splitTurn('AABB', [block('one', 2)], [request(2, 0)])
+    expect(beforeChart.map((part) => part.key)).toEqual(['request-0', 'viz-0', 'prose-tail'])
+
+    const alone = splitTurn('AABB', [], [request(2, 0)])
+    expect(alone.map((part) => [part.key, part.text])).toEqual([
+      ['request-0', 'AA'],
+      ['prose-tail', 'BB'],
+    ])
   })
 })
 
@@ -77,7 +110,7 @@ describe('Message visualizations', () => {
     // See VizBlock.test.tsx: the OpenUI branch is a lazy import, and the first
     // resolution pulls in the whole component library.
     await import('./viz/OpenUiViz')
-  }, 30000)
+  }, 120_000)
 
   it('puts a block between the prose that came before it and after it', async () => {
     const message = createAgentMessage('assistant', 'Before the chart.After the chart.', {
@@ -114,14 +147,16 @@ describe('Message visualizations', () => {
     expect(text.indexOf('THE CHART')).toBeLessThan(text.indexOf('half a file'))
   })
 
-  it('shows the thinking indicator until something arrives, block or token', () => {
-    const empty = createAgentMessage('assistant', '', { streaming: true })
-    expect(render(<Message message={empty} />).container.textContent).toContain('Thinking')
-
+  it('keeps the status line under a chart while the turn runs, and drops it once it ends', () => {
     const drawing = createAgentMessage('assistant', '', {
       streaming: true,
       viz: [block('A CHART', 0)],
     })
-    expect(render(<Message message={drawing} />).container.textContent).not.toContain('Thinking')
+    const { container, rerender } = render(<Message message={drawing} />)
+    expect(container.textContent).toContain('A CHART')
+    expect(container.textContent).toContain('Thinking')
+
+    rerender(<Message message={{ ...drawing, streaming: false }} />)
+    expect(container.textContent).not.toContain('Thinking')
   })
 })

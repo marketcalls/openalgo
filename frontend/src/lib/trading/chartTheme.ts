@@ -1,7 +1,7 @@
 /**
  * Bridges the app's shadcn CSS theme tokens into an openalgo-charts `ChartTheme`
  * so the canvas chrome (background, grid, axes, crosshair) matches whatever
- * theme the app is in: live light, live dark, or the analyzer violet palette.
+ * theme the app is in: live light, live dark, or the analyzer petrol palette.
  *
  * Tokens are oklch, which the canvas color parser doesn't read; we resolve each
  * to a plain rgb() string by painting it onto a 1×1 canvas and reading the pixel
@@ -10,6 +10,7 @@
  */
 import { type ChartTheme, darkTheme, lightTheme } from 'openalgo-charts'
 import type { AppMode, ThemeMode } from '@/stores/themeStore'
+import { RETURN_COLORS } from './returnTone'
 
 let probe: HTMLSpanElement | null = null
 let ctx: CanvasRenderingContext2D | null = null
@@ -84,7 +85,8 @@ function rasterize(cssColor: string): string {
   return `rgba(${r},${g},${b},${Math.round(alpha * 1000) / 1000})`
 }
 
-const token = (name: string) => rasterize(`var(${name})`)
+/** A theme token, such as `--foreground`, in the look that is on, as `rasterize` reads it. */
+export const token = (name: string): string => rasterize(`var(${name})`)
 
 /**
  * Any CSS colour as an `rgb()` or `rgba()` string the canvas is certain to
@@ -100,24 +102,8 @@ export function isLightTheme(mode: ThemeMode, appMode: AppMode): boolean {
   return appMode === 'live' && mode === 'light'
 }
 
-/**
- * The candle pair for each ground.
- *
- * Tuned rather than taken from the engine's defaults, which are one pair for
- * every host. On a near-black or navy ground both colours sit at the same
- * lightness, so neither direction shouts over the other, and both clear 6:1
- * against the background. On white they are a step darker, because the
- * last-price tag prints white text on them and has to stay readable (4.6:1
- * and 4.9:1). The analyzer shares the dark pair: the mode is told by its
- * violet chrome, and an up candle must mean the same thing in both.
- */
-export const CANDLE_PAIRS = {
-  dark: { up: '#14b887', down: '#f0525f' },
-  light: { up: '#00855d', down: '#d42f34' },
-} as const
-
-/** How far the grid sits from the background towards the text colour. */
-const GRID_STEP = { dark: 0.06, light: 0.055 }
+/** The candle pair for each ground, the one every up and down price colour is. */
+export const CANDLE_PAIRS = RETURN_COLORS
 
 /** WCAG contrast ratio of two colours this module can read, or 0 when it cannot. */
 export function contrastRatio(a: string, b: string): number {
@@ -135,8 +121,12 @@ export function contrastRatio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05)
 }
 
-/** `color` at `alpha`, for the two forms this module reads; anything else is kept as it is. */
-function withAlpha(color: string, alpha: number): string {
+/**
+ * `color` at `alpha`, for the two forms `parseRgb` reads (hex and `rgb()` or
+ * `rgba()`); anything else is kept as it is, so a colour that cannot be read
+ * is never painted black.
+ */
+export function withAlpha(color: string, alpha: number): string {
   const c = parseRgb(color)
   return c ? `rgba(${c[0]},${c[1]},${c[2]},${alpha})` : color
 }
@@ -146,8 +136,9 @@ function withAlpha(color: string, alpha: number): string {
  *
  * Every surface comes from the app's own tokens, so the chart sits inside the
  * chrome of whichever mode is on rather than beside it. The accent is the
- * app's primary: the operator's neutral or colour in Live and the violet in
- * Analyze. It is the line chart's colour and its gradient, the crosshair's
+ * theme's brand: the trader's accent in Live and the cyan in Analyze, never the
+ * primary button colour, which is ink. It is the line chart's colour and its
+ * gradient, the crosshair's
  * value pills, a new drawing's default colour, and, through the bottom bar's
  * tokens, that bar's active buttons, so one switch of mode recolours all of
  * them together.
@@ -158,16 +149,19 @@ export function buildChartTheme(mode: ThemeMode, appMode: AppMode): ChartTheme {
   const pair = light ? CANDLE_PAIRS.light : CANDLE_PAIRS.dark
   const background = token('--background')
   const foreground = token('--foreground')
-  const accent = token('--primary')
-  // Printed on the last-price tag and on the crosshair's pills alike.
-  const tagText = light ? '#ffffff' : background
+  const accent = token('--brand')
+  // Printed on the last-price tag and on the crosshair's pills alike: the text
+  // every filled tone carries, white in Live light and the ground elsewhere.
+  const tagText = token('--on-fill')
   // The accent pill only where its text can be read on it; an accent theme
   // light enough to fail falls back to the text colour, which never does.
   const pill = contrastRatio(accent, tagText) >= 4.5 ? accent : foreground
   return {
     ...base,
     background,
-    grid: mixColors(background, foreground, light ? GRID_STEP.light : GRID_STEP.dark),
+    grid: token('--grid'),
+    // Dotted in Analyzer, one of the cues that say orders go to the Sandbox.
+    gridStyle: appMode === 'analyzer' ? 'dotted' : 'solid',
     axisText: token('--muted-foreground'),
     axisLine: token('--border'),
     paneSeparator: token('--border'),
@@ -188,10 +182,14 @@ export function buildChartTheme(mode: ThemeMode, appMode: AppMode): ChartTheme {
     lastPriceUp: pair.up,
     lastPriceDown: pair.down,
     lastPriceText: tagText,
-    buy: pair.up,
-    sell: pair.down,
-    profit: pair.up,
-    loss: pair.down,
+    // Sides, not outcomes: wherever the engine draws a side from the theme (the
+    // on-chart Buy and Sell, the depth ladder's bids and asks) it is blue and
+    // orange, never green and red.
+    buy: token('--buy'),
+    sell: token('--sell'),
+    // Outcomes: a position's open P&L and its stop and target bands.
+    profit: token('--profit'),
+    loss: token('--loss'),
   }
 }
 
@@ -215,11 +213,17 @@ export function buildChartTheme(mode: ThemeMode, appMode: AppMode): ChartTheme {
  * The text is 13px rather than the app's 14px, and that is deliberate: 14px is
  * the size of a control you meet one at a time in a page, and the alert editor
  * is nine fields in a column. The rest of the scale is the app's exactly.
+ *
+ * The words are in the app's sans, where the engine draws them in its own
+ * system stack otherwise. The engine reads no token for its figures, so the
+ * mono goes on the elements that show them (the bottom bar's ranges and
+ * clock) as class overrides in ChartBottomBar.
  */
 export const CHART_DIALOG_METRICS: Readonly<Record<string, string>> = {
   '--oac-ctl-h': '32px',
   '--oac-fs': '13px',
   '--oac-radius': '8px',
+  '--oac-font': 'var(--font-sans)',
 }
 
 /**
@@ -238,7 +242,7 @@ export function applyChartDialogMetrics(root: HTMLElement): void {
 /** Volume-histogram color that reads well against the current theme. */
 export function volumeColor(mode: ThemeMode, appMode: AppMode): string {
   if (isLightTheme(mode, appMode)) return '#d9d9de'
-  return appMode === 'analyzer' ? '#332f55' : '#34343c'
+  return appMode === 'analyzer' ? '#1b5361' : '#34343c'
 }
 
 /** How far direction-coloured volume sinks towards the chart background. */
@@ -292,8 +296,14 @@ export function mixColors(color: string, towards: string, amount: number): strin
   return `rgb(${ch(0)},${ch(1)},${ch(2)})`
 }
 
-/** How far the disarmed Buy and Sell sink towards the chart background. */
-const DISARMED_BLEND = 0.55
+/**
+ * How far the disarmed Buy and Sell sink towards the chart background. The
+ * panel prints dark text on a fill brighter than 0.45 luminance and white
+ * below it; at 0.55 the Live light blue lands at 0.449 and takes white text at
+ * about 2:1, and 0.6 takes it over the line to dark text at about 9.7:1. On
+ * the dark grounds a larger blend only darkens the fill under its white text.
+ */
+const DISARMED_BLEND = 0.6
 
 /**
  * The Buy and Sell panel's colours while One-Click is off: the theme's own

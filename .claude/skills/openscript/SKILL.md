@@ -35,8 +35,9 @@ That makes two silent failures possible, and both matter more than a compile
 error:
 
 - **A source with no program is a strategy that cannot run.** It saves, it opens
-  in the editor, it appears in the list, and starting it is refused a minute
-  later in a log nobody is reading.
+  in the editor and it appears in the list. A Start is refused with "has no
+  compiled program yet"; a scheduled start is skipped with only a warning in the
+  server log, which is the case nobody sees.
 - **A program built from different text is worse.** A run executes one script
   while a trader reads another.
 
@@ -57,10 +58,22 @@ node .claude/skills/openscript/validate.mjs <scratch>/draft.oscript --install --
 ```
 
 `--install` writes both files **only** when there are zero errors, and exits 1
-otherwise. Before writing either, it checks that the hash the compiled program
-records matches the source it is about to write beside it, which is the same
-check the platform's own save route makes. A mismatched pair is refused and
-nothing is written, so the failure cannot be half-applied.
+otherwise. Before writing either, it makes the checks the platform's own save
+route makes: the hash the compiled program records must match the source it is
+about to write beside it, and neither file may be over the route's size limit.
+Then it writes the way that route does: a source it replaces is kept as
+`<name>.oscript.bak`, both files are staged in the folder, the old program is
+removed and the new pair is renamed into place. A failure part way leaves a
+source with no program, which cannot run, and never a program built from other
+text.
+
+**`--install` writes into this checkout's `strategies/openscript/`.** The app
+reads that folder relative to the directory it runs from, so an installed script
+reaches the editor and the runner only when the app runs from this same
+checkout (`uv run app.py` or `start.sh`). A Docker install keeps `strategies/`
+on its own volume, and any other install has its own folder: there, paste the
+validated script into the editor at `/trading` and save it, which compiles it in
+the browser and stores both files.
 
 ## What a pass means
 
@@ -75,6 +88,14 @@ instrument and timeframe rather than changing the script.
 
 `reference/strategies.md` ends with the four steps between a compile and money,
 and they are not optional.
+
+**A backtest on `/trading` is not a deployment.** The server runner a deployed
+strategy runs in refuses, when it is started, several shapes that compile and
+backtest: `exit` and `order.bracket`, `session.isLastBar`, `req.symbol`,
+drawings and tables in a strategy, sizing by cash or a share of equity, and an
+intraday read that is not a whole multiple of the deployment's interval.
+`reference/strategies.md` lists them under "What the server runner will not
+start"; check a strategy meant to run live against that list before writing it.
 
 ## Run it on bars before installing
 
@@ -100,7 +121,9 @@ bar, a first value much later than the warmup explains, a marker that never
 fires, or a level far from the last close is a script to fix before it is
 installed. `run.mjs` serves no bars beyond the file, so a read of another
 instrument, or of an interval that is not a whole multiple of `--interval`, is
-refused at load there and draws on a chart, which fetches them.
+refused at load there and draws on a chart, which fetches them. It runs a
+study: a strategy is refused there at load (`OS6006`, orders), so a strategy's
+entries are checked by a backtest on `/trading`.
 
 ## Read these before writing
 
@@ -124,10 +147,16 @@ whose scripts open with `//@version=5` or `//@version=6`. Each statement comes
 across with its original meaning, or with a warning stating the difference, or
 as a comment with an error, all in the range `OS9001` to `OS9012`, and what it
 hands back has been compiled. Save the original as `<scratch>/original.txt`,
-then from the repository root (the file is an argument, not standard input):
+then from the repository root (the file is an argument, not standard input).
+`ROOT` is the compiler `validate.mjs` uses: `frontend/node_modules/openalgo-script`
+when the frontend's dependencies are installed, otherwise the skill's cache,
+`.claude/skills/openscript/.cache/v<pin>/node_modules/openalgo-script`, where
+`<pin>` is the `openalgo-script` version in `frontend/package.json`. Run
+`validate.mjs` once first so the cache exists.
 
 ```bash
-node --input-type=module -e "import { importScript } from './frontend/node_modules/openalgo-script/dist/core/index.js'; import { readFileSync } from 'node:fs'; const r = importScript(readFileSync(process.argv[1], 'utf8')); process.stdout.write(r.source); for (const f of r.findings) console.error(f.code, f.message)" <scratch>/original.txt > <scratch>/ported.oscript
+ROOT=./frontend/node_modules/openalgo-script
+node --input-type=module -e "import { importScript } from '$ROOT/dist/core/index.js'; import { readFileSync } from 'node:fs'; const r = importScript(readFileSync(process.argv[1], 'utf8')); process.stdout.write(r.source); for (const f of r.findings) console.error(f.code, f.message)" <scratch>/original.txt > <scratch>/ported.oscript
 ```
 
 The output is a draft, not a port. Read every finding: a warning marks a place
@@ -163,12 +192,14 @@ of bars and looks like it works.
 
 ## Keeping the skill honest
 
-The generator and two checks, all three of which the CI job runs:
+The generator and two checks. The CI job runs the generator with `--check`,
+which writes nothing and fails when the page is stale, and both checks:
 
 ```bash
-node .claude/skills/openscript/generate-reference.mjs   # rewrites reference/library.md
-node .claude/skills/openscript/coverage.mjs             # must print COVERAGE COMPLETE
-node .claude/skills/openscript/check-pitfalls.mjs       # must print PITFALLS VERIFIED
+node .claude/skills/openscript/generate-reference.mjs           # rewrites reference/library.md after a bump
+node .claude/skills/openscript/generate-reference.mjs --check   # what CI runs: writes nothing, fails when stale
+node .claude/skills/openscript/coverage.mjs                     # must print COVERAGE COMPLETE
+node .claude/skills/openscript/check-pitfalls.mjs               # must print PITFALLS VERIFIED
 ```
 
 `coverage.mjs` holds the reference to the compiler in both directions (a name
@@ -195,3 +226,6 @@ what changed and delete that bug's entry if the release carries the fix.
 **Bumping `openalgo-script` means updating this skill in the same change**, the
 way a chart bump does. Run the generator, run both checks, then update the prose
 by hand: the generator owns the name table and nothing generates the teaching.
+Nothing checks the measured numbers in `reference/porting-from-javascript.md`
+either, so re-read that page too and re-measure a row whose numbers a release
+could move.

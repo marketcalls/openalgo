@@ -1,0 +1,14 @@
+{
+  "suite": "views",
+  "gate": {
+    "hard": false,
+    "reason": "The scripted model asks for every view right, so a miss is a change in the chooser, the chat route, the tools or the benchmark itself."
+  },
+  "budget": [
+    {
+      "measurement": "tool_calls",
+      "max": 126,
+      "reason": "The scripted cases make 126 tool calls in all, in each repetition of the run; one more means a route or tool now calls twice."
+    }
+  ]
+}

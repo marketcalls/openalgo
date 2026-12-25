@@ -2,15 +2,15 @@
 
 ## Overview
 
-OpenAlgo loads broker adapters from `broker/<name>/`. The current repository contains 38 plugin directories: 37 securities integrations and Delta Exchange for crypto derivatives. One OpenAlgo instance is logged in to one broker at a time; the keys of several can be saved.
+OpenAlgo loads broker adapters from `broker/<name>/`. The current repository contains 40 plugin directories: 38 securities integrations, and Delta Exchange and CoinDCX for crypto. One OpenAlgo instance is logged in to one broker at a time; the keys of several can be saved.
 
 The installed plugin directories are the authoritative inventory:
 
 ```text
-aliceblue, angel, arrow, compositedge, definedge, deltaexchange,
+aliceblue, angel, arrow, coindcx, compositedge, definedge, deltaexchange,
 dhan, dhan_sandbox, firstock, fivepaisa, fivepaisaxts, flattrade,
 fyers, groww, hdfcsecurities, hdfcsky, ibulls, iifl, iiflcapital,
-indmoney, jainamxts, kotak, motilal, mstock, nubra, paytm,
+indmoney, jainamxts, kotak, motilal, mstock, nubra, nuvama, paytm,
 pocketful, rmoney, rupeezy, sahi, samco, shoonya, tradejini, tradesmart,
 upstox, wisdom, zebu, zerodha
 ```
@@ -73,6 +73,19 @@ OpenAlgo imports the selected adapter's authentication module only when it is ne
 - Signing out from the broker login page, before any broker is connected, ends every sign-in that has not connected a broker yet, including a copy of that browser's cookie. Devices already on the broker session stay signed in.
 - A sign-in that never connected a broker ends at the daily session expiry (`SESSION_EXPIRY_TIME`, 03:00 IST by default), like a connected one.
 - Profile opens before any broker login, so a new install can add its first broker there.
+
+## CoinDCX (Crypto)
+
+CoinDCX joined in OpenAlgo 2.0.4.3. It logs in with a saved API key and secret, with no redirect to the broker's site. An install made before 2.0.4.3 keeps its own `VALID_BROKERS` list: add `coindcx` to it in `.env` and restart to see CoinDCX on Select Broker.
+
+- Spot pairs (`BTCINR`, `BTCUSDT`), perpetual futures (`BTCUSDFUT`) and options all use the one exchange code `CRYPTO`. See the [crypto symbol format](../../prompt/crypto-symbol-format.md#coindcx).
+- Quantities are in coin units, not shares or lots.
+- Futures are USDT margined, so move USDT into the CoinDCX futures wallet before trading.
+- Spot takes `MARKET` and `LIMIT` orders. Futures also take `SL` and `SL-M`.
+- Options are for prices, the option chain and the option tools only. CoinDCX has no API for option orders, so OpenAlgo refuses them.
+- The market never closes, so do not rely on an end-of-day square-off.
+
+CoinDCX binds each API key to an IP address: enter the public IP of the machine that runs OpenAlgo. The [CoinDCX setup page](https://docs.openalgo.in/crypto/exchanges/coindcx) shows how to create the key, step by step. Setup pages with screenshots for the other brokers are at [docs.openalgo.in](https://docs.openalgo.in/connect-brokers/brokers).
 
 ## Verify the Connection
 

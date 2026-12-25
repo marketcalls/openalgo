@@ -218,6 +218,17 @@ The module also exposes a public webhook at `POST /strategy/webhook/<token>`, wh
 
 The Telegram resource contributes 11 method/path pairs. Its webhook acknowledges validated updates but does not yet dispatch them, and the REST broadcast handler currently returns zero delivery counts. Those limitations are documented on the Telegram page.
 
+The four `notify` endpoints post a message you write. Each refuses with HTTP 409 when its channel cannot send, and each names the missing step:
+
+| Endpoint | Refused while |
+|---|---|
+| `/telegram/notify` | The Telegram bot is stopped |
+| `/whatsapp/notify` | No WhatsApp device is paired and connected |
+| `/slack/notify` | Slack is switched off on `/alerts`, or no Slack webhook is saved |
+| `/discord/notify` | Discord is switched off on `/alerts`, or no Discord webhook is saved |
+
+The **Alerts** page (`/alerts`) switches each channel on or off and chooses which order events it hears about. That switch applies to `notify` for Slack and Discord only. For Telegram and WhatsApp it, and the event groups for every channel, govern the automatic order alerts, which need no API call.
+
 ## WebSocket Protocol
 
 WebSocket streaming is not mounted below `/api/v1`. Clients connect to the proxy on port `8765`, authenticate, and send action messages. A signed-in device authenticates with `{"action": "authenticate", "access_token": "<token>"}` instead of the API key; see [the WebSocket format](../prompt/websockets-format.md#signed-in-devices).
@@ -257,18 +268,21 @@ Common status codes are:
 |---|---|
 | 200 | Request handled successfully |
 | 400 | Invalid JSON, schema validation failure, unsupported mode, or invalid request state |
-| 401 | Missing or invalid authentication on endpoints that use 401 |
-| 403 | Invalid API key or operation blocked by mode/policy |
+| 401 | Missing or invalid authentication on endpoints that use 401; a signed-in device's token that is invalid, expired or signed out (`invalid_token`) |
+| 403 | Invalid API key or operation blocked by mode/policy; a device without this endpoint's permission (`insufficient_scope`) |
 | 404 | Broker module, symbol, order, or linked messaging user not found |
 | 422 | Historical data or analysis inputs cannot support the requested calculation |
 | 429 | Request rate limit, or a broker-queue/guard refusal before sending |
 | 500 | Unhandled internal or broker error |
 | 502 | Place/smart order may have been sent but its broker response was lost; reconcile before retrying |
 | 501 | Active broker does not support the operation (for example live GTT) |
+| 503 | The account's order mode (Auto or Semi-Auto) could not be read; nothing was sent or queued |
 
 ### Order outcomes and retries
 
 A successful placement acknowledgement is not proof of a fill. Check the order book/status and trade book or order-update stream for execution. A transport failure after a write may mean the broker accepted the order: `/placeorder` and `/placesmartorder` return `502` with a message asking you to check the order book when the shared transport detects a lost response. Do not automatically resend that order. Basket and split calls report that message on the affected child result; inspect every child even when the batch request itself returns `200`.
+
+An order mode that cannot be read is refused before anything happens. Every order placement, modify, cancel, cancel-all, close-position and GTT request, and `/analyzer/toggle`, first reads whether the account is in Auto or Semi-Auto mode (in analyzer mode the modify, cancel and close requests skip that read). When the read fails, or the stored mode is neither, the request returns `503` with "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment." Nothing was sent to the broker or queued in the Action Center, so sending it again is safe.
 
 A gthread broker queue refusal is different: the request was refused before sending and returns `429`. The same status can also originate from a rate limiter or broker, so use the response message and endpoint context. No blanket retry guarantee or universal idempotency key is provided by this API.
 

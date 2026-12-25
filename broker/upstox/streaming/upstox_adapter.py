@@ -50,6 +50,13 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
     # every subscribe — batched, replayed or direct — passes through its
     # subscribe(). See upstox-api-docs/21a-websocket-market-data-v3.md.
 
+    # Upstox sends 30 levels for these exchanges only. BSE, BFO, MCX and CDS keys
+    # subscribed in `full_d30` still carry 5 (checked live, 2026-12-22), so they
+    # stay on `full` rather than use up one of its 50 keys.
+    D30_EXCHANGES = frozenset({"NSE", "NFO"})
+    D30_LEVELS = 30
+    DEFAULT_LEVELS = 5
+
     def __init__(self):
         super().__init__()
         self.logger = get_logger("upstox_websocket")
@@ -82,9 +89,17 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # its last value and a field never sent is left out.
         self._snapshots: dict[str, dict[str, Any]] = {}
 
-        # One-shot flag so a deeper-than-5 depth request reports its downgrade once
-        # rather than on every symbol (see _get_upstox_mode for why it downgrades).
+        # One-shot flag so a depth request served with fewer levels than asked is
+        # logged once rather than on every symbol.
         self._depth_downgrade_warned = False
+
+        # `full_d30` is for Upstox Plus accounts and no API reports the plan.
+        # A connection that closes after `full_d30` was sent and before any 30-level
+        # tick arrived is treated as a refusal, so the replay uses `full` and
+        # an account without Plus keeps its feed instead of reconnecting forever.
+        self._d30_pending = False
+        self._d30_confirmed = False
+        self._d30_refused = False
 
     def initialize(
         self, broker_name: str, user_id: str, auth_data: dict[str, Any] | None = None
@@ -186,14 +201,6 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         if not (self.connected or self.ws_client.running):
             return self._create_error_response("NOT_CONNECTED", "WebSocket is not connected")
 
-        if mode == 3 and depth_level > 5 and not self._depth_downgrade_warned:
-            self._depth_downgrade_warned = True
-            self.logger.warning(
-                f"Depth {depth_level} requested; Upstox is served as 5-level `full` depth. "
-                f"Upstox's 30-level feed (`full_d30`) is Plus-only and capped at 50 keys "
-                f"per connection — see _get_upstox_mode."
-            )
-
         token_info = SymbolMapper.get_token_from_symbol(symbol, exchange)
         if not token_info:
             return self._create_error_response(
@@ -204,25 +211,36 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         correlation_id = f"{symbol}_{exchange}_{mode}"
 
         with self.lock:
-            if correlation_id in self.subscriptions:
+            existing = self.subscriptions.get(correlation_id)
+            if existing is not None:
                 self.logger.debug(f"Already subscribed to {symbol} on {exchange} with mode {mode}")
+                extra = {"actual_depth": existing["depth_level"]} if mode == 3 else {}
                 return self._create_success_response(
-                    f"Already subscribed to {symbol} on {exchange}"
+                    f"Already subscribed to {symbol} on {exchange}", **extra
                 )
+            granted_depth = depth_level
+            if mode == 3:
+                granted_depth = self._grant_depth_level(instrument_key, exchange, depth_level)
 
-        subscription_info = {
-            "symbol": symbol,
-            "exchange": exchange,
-            "mode": mode,
-            "depth_level": depth_level,
-            "token": token_info["token"],
-            "instrument_key": instrument_key,
-        }
-
-        with self.lock:
+            subscription_info = {
+                "symbol": symbol,
+                "exchange": exchange,
+                "mode": mode,
+                "depth_level": granted_depth,
+                "token": token_info["token"],
+                "instrument_key": instrument_key,
+            }
             self.subscriptions[correlation_id] = subscription_info
             self.subscription_queue.append(subscription_info)
             self.logger.debug(f"Queued subscription: {correlation_id} -> {subscription_info}")
+
+        if mode == 3 and granted_depth < depth_level and not self._depth_downgrade_warned:
+            self._depth_downgrade_warned = True
+            self.logger.warning(
+                f"Depth {depth_level} requested for {symbol}.{exchange}; serving {granted_depth} "
+                f"levels. Upstox gives 30 levels to Plus accounts only, on NSE and NFO, for up "
+                f"to 50 symbols per connection."
+            )
 
         # Defer the actual WS send by `batch_delay` seconds so multiple
         # subscribes coalesce into a single grouped-by-mode message. The
@@ -237,6 +255,7 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             symbol=symbol,
             exchange=exchange,
             mode=mode,
+            **({"actual_depth": granted_depth} if mode == 3 else {}),
         )
 
     def _start_batch_timer(self) -> None:
@@ -302,9 +321,8 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             )
             return
 
-        # Group instrument keys by Upstox mode string ("ltpc" or "full"). Upstox
-        # holds one mode per key, so each key is sent at the highest mode any
-        # live subscription needs: an ltpc subscribe never downgrades a key a
+        # Group instrument keys by Upstox mode string. Upstox holds one mode per
+        # key, so each key is sent at the highest mode any live subscription needs: an ltpc subscribe never downgrades a key a
         # quote or depth subscriber holds in full.
         with self.lock:
             keys_by_mode = self._group_keys_by_mode(sub["instrument_key"] for sub in queue)
@@ -314,6 +332,7 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self.logger.info(
                     f"Batch subscribing {len(instrument_keys)} instrument(s) in {mode_str} mode"
                 )
+                self._note_d30_sent(mode_str)
                 self.ws_client.subscribe(instrument_keys, mode_str)
             except Exception as e:
                 self.logger.error(f"Batch subscribe failed for mode {mode_str}: {e}")
@@ -401,10 +420,12 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
     def get_cas_phase(self, segment: str) -> str | None:
         """Current Closing Auction Session phase for a segment (e.g. "NSE_EQ").
 
-        One of CTS_CLOSE (~15:15, continuous trading ends), CAS_LM_START (~15:20,
-        auction opens to limit + market orders), CAS_M_STOP (~15:25, limit only),
-        CAS_STOP (15:28-15:30, randomised end of order entry), or None when no
-        CAS update has been received for that segment.
+        One of CTS_CLOSE (~15:30, continuous trading ends), CAS_LM_START (~15:31,
+        auction opens to limit + market orders), CAS_M_STOP (~15:36, limit only),
+        CAS_STOP (15:38-15:40, randomised end of order entry), or None when no
+        CAS update has been received for that segment. The times are the
+        auction's from 7 December 2026 (SEBI circular
+        HO/47/11/11(3)2025-MRD-POD2/I/23843/2026); matching follows to 15:45.
         """
         return self._phase_from_map("casMarketStatus", segment)
 
@@ -568,35 +589,41 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
     def _get_upstox_mode(self, mode: int, depth_level: int) -> str:
         """Convert internal mode to Upstox mode string.
 
-        `depth_level` is deliberately NOT mapped onto Upstox's `full_d30`, and this
-        is the mapping to get right before touching any cap:
-
-        - OpenAlgo mode 3 (depth) maps to `full`, whose cap is 2000 keys. Capping
-          depth subscriptions at `full_d30`'s 50 keys because "depth means d30"
-          would throttle every depth feed to 1/40th of what Upstox allows.
-        - `full_d30` is Plus-only, so emitting it for a Standard account would turn
-          a working 5-level depth feed into a rejected subscription.
-        - `_merge_feed` keeps 5 levels regardless, so `full_d30` would
-          buy 30 levels of bandwidth and throw 25 of them away.
-
-        A request for more than 5 levels is therefore served as 5 (reported once by
-        subscribe()). If full_d30 is ever wired up, the client's MODE_KEY_LIMITS
-        already carries its 50-key cap and enforcement follows automatically.
+        `depth_level` is the level subscribe() granted, not the one requested:
+        only a granted 30 maps to `full_d30`. Ordinary depth stays on `full`,
+        whose cap is 2000 keys against 50 for `full_d30`.
         """
+        if mode == 3 and depth_level == self.D30_LEVELS and not self._d30_refused:
+            return "full_d30"
         mode_map = {1: "ltpc", 2: "full", 3: "full"}
         return mode_map.get(mode, "ltpc")
 
+    def _grant_depth_level(self, instrument_key: str, exchange: str, requested: int) -> int:
+        """Depth level this connection can serve for the key (caller holds lock)."""
+        if requested <= self.DEFAULT_LEVELS or exchange not in self.D30_EXCHANGES:
+            return self.DEFAULT_LEVELS
+        if self._d30_refused:
+            return self.DEFAULT_LEVELS
+        held = {
+            sub["instrument_key"]
+            for sub in self.subscriptions.values()
+            if self._get_upstox_mode(sub["mode"], sub.get("depth_level", 0)) == "full_d30"
+        }
+        if instrument_key in held or len(held) < UpstoxWebSocketClient.MODE_KEY_LIMITS["full_d30"]:
+            return self.D30_LEVELS
+        return self.DEFAULT_LEVELS
+
     def _needed_upstox_mode(self, instrument_key: str) -> str | None:
         """Highest Upstox mode any live subscription needs for this key (caller holds lock)."""
-        needed = None
-        for sub in self.subscriptions.values():
-            if sub.get("instrument_key") != instrument_key:
-                continue
-            mode_str = self._get_upstox_mode(sub["mode"], sub.get("depth_level", 0))
-            if mode_str == "full":
-                return "full"
-            needed = mode_str
-        return needed
+        needed = {
+            self._get_upstox_mode(sub["mode"], sub.get("depth_level", 0))
+            for sub in self.subscriptions.values()
+            if sub.get("instrument_key") == instrument_key
+        }
+        for mode_str in ("full_d30", "full", "ltpc"):
+            if mode_str in needed:
+                return mode_str
+        return None
 
     def _group_keys_by_mode(self, instrument_keys) -> dict[str, list[str]]:
         """Group keys by the Upstox mode each needs, de-duplicated (caller holds lock)."""
@@ -652,6 +679,7 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     f"Replaying {len(instrument_keys)} subscription(s) in {mode_str} mode "
                     f"after WS handshake"
                 )
+                self._note_d30_sent(mode_str)
                 self.ws_client.subscribe(instrument_keys, mode_str)
             except Exception as e:
                 self.logger.error(f"Replay subscribe failed for mode {mode_str}: {e}")
@@ -665,6 +693,19 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         """Handle WebSocket closure"""
         self.logger.info("WebSocket connection closed")
         self.connected = False
+        # disconnect() clears `running` first, so our own close is not a refusal.
+        if self.running and self._d30_pending and not self._d30_confirmed:
+            self._d30_refused = True
+            self.logger.warning(
+                "Upstox closed the connection before sending any 30-level depth; using "
+                "5-level depth from now on. 30 levels need an Upstox Plus account."
+            )
+        self._d30_pending = False
+
+    def _note_d30_sent(self, mode_str: str) -> None:
+        """Record that `full_d30` was asked for, so a close can be read as a refusal."""
+        if mode_str == "full_d30":
+            self._d30_pending = True
 
     def _on_market_data(self, data: dict[str, Any]):
         """Handle market data messages"""
@@ -683,6 +724,8 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             current_ts = data.get("currentTs", 0)
 
             for feed_key, feed_data in feeds.items():
+                if feed_data.get("requestMode") == "full_d30":
+                    self._d30_confirmed = True
                 self._process_feed(feed_key, feed_data, current_ts)
 
         except Exception as e:
@@ -833,8 +876,10 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     sell_levels.append(
                         {"price": ask_price, "quantity": int(float(level.get("askQ", 0)))}
                     )
-            updates["buy"] = sorted(buy_levels, key=lambda x: x["price"], reverse=True)[:5]
-            updates["sell"] = sorted(sell_levels, key=lambda x: x["price"])[:5]
+            updates["buy"] = sorted(buy_levels, key=lambda x: x["price"], reverse=True)[
+                : self.D30_LEVELS
+            ]
+            updates["sell"] = sorted(sell_levels, key=lambda x: x["price"])[: self.D30_LEVELS]
 
         with self.lock:
             snapshot = self._snapshots.setdefault(instrument_key, {})

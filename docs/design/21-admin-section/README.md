@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Admin section provides system configuration and management capabilities including freeze quantity management, market holidays, market timings, and security monitoring.
+The Admin section provides system configuration and management capabilities including freeze quantity management, market holidays, market timings, diagnostics, Remote MCP, device sign-in for the mobile and TV apps, and security monitoring.
 
 ## Architecture Diagram
 
@@ -183,8 +183,8 @@ Configure trading session timings for each exchange.
 |----------|-------------|--------------|
 | NSE | 09:15 | 15:30 |
 | BSE | 09:15 | 15:30 |
-| NFO | 09:15 | 15:30 |
-| BFO | 09:15 | 15:30 |
+| NFO | 09:15 | 15:45 |
+| BFO | 09:15 | 15:45 |
 | CDS | 09:00 | 17:00 |
 | BCD | 09:00 | 17:00 |
 | MCX | 09:00 | 23:55 |
@@ -227,6 +227,20 @@ POST /settings/analyze-mode/analyze  → Switch to analyzer
 │ security_ban_duration     │ INT │ Ban hours       │
 └────────────────────┴──────────┴────────────────────┘
 ```
+
+## Device Sign-in
+
+### Purpose
+Turn sign-in with a code for the OpenAlgo mobile and TV apps on or off, allow or stop devices trading, and set who may tell OpenAlgo a device's real address. React page: `/admin/device-sign-in` (`frontend/src/pages/admin/DeviceSignIn.tsx`).
+
+### API Endpoints
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/admin/api/device-sign-in` | The stored settings, the defaults, and the state: on and ready, `turned_off`, or not ready and why (`pepper_ok`, `preparation_failed`), the number of signed-in devices, and an untrusted Docker gateway |
+| PUT | `/admin/api/device-sign-in` | Save any of `enabled`, `write_enabled`, `trusted_proxies`, `client_ip_header`; CSRF-checked |
+
+The values are stored in the one-row `device_auth_settings` table in `openalgo.db`, never in `.env`, and apply at once, in this process and in the WebSocket proxy: nothing needs a restart. Defaults: `enabled` false (off on a fresh install and after an upgrade), `write_enabled` true, `trusted_proxies` `local`, `client_ip_header` `X-Real-IP`. A value the page cannot accept is refused with 400 and the `field` it concerns. Turning device sign-in on first prepares it (signing key, retention, Docker gateway check) and refuses the save when that fails or `API_KEY_PEPPER` is shorter than 32 characters. Turning it off closes every device's live feed and signs nobody out. Every change is written to `log/device_auth.jsonl` as `settings.changed`, with a WARNING line for Diagnostics. See [62 Device Sign-in and Chart Sync](../62-device-sign-in-and-chart-sync/README.md).
 
 ## Security Dashboard
 
@@ -325,6 +339,8 @@ def get_freeze_quantities():
 |----------|-------|
 | Default API | 50/second |
 | CSV Upload | 10/minute |
+| `GET /admin/api/device-sign-in` | `API_RATE_LIMIT` |
+| `PUT /admin/api/device-sign-in` | 30/minute |
 
 ## React Components
 
@@ -333,6 +349,7 @@ def get_freeze_quantities():
 ```
 frontend/src/pages/admin/
 ├── AdminIndex.tsx      # Main dashboard
+├── DeviceSignIn.tsx    # Device sign-in switch, trading, trusted proxies
 ├── FreezeQty.tsx       # Freeze quantity UI
 ├── Holidays.tsx        # Holiday calendar
 └── MarketTimings.tsx   # Market timings
@@ -355,7 +372,10 @@ export const adminApi = {
   deleteHoliday: (id) => api.delete(`/admin/api/holidays/${id}`),
 
   getTimings: () => api.get('/admin/api/timings'),
-  updateTiming: (exchange, data) => api.put(`/admin/api/timings/${exchange}`, data)
+  updateTiming: (exchange, data) => api.put(`/admin/api/timings/${exchange}`, data),
+
+  getDeviceSignIn: () => api.get('/admin/api/device-sign-in'),
+  updateDeviceSignIn: (payload) => api.put('/admin/api/device-sign-in', payload)
 };
 ```
 
@@ -383,6 +403,8 @@ GET /api/system
 | `database/qty_freeze_db.py` | Freeze quantities |
 | `database/market_calendar_db.py` | Holidays/timings |
 | `database/settings_db.py` | Settings table |
+| `database/device_auth_db.py` | `device_auth_settings` and the device sign-in tables |
+| `utils/device_auth/settings.py` | Reading and saving the device sign-in settings |
 | `database/traffic_db.py` | Security tables |
 | `utils/security_middleware.py` | Request-time IP enforcement |
 | `frontend/src/pages/admin/` | React components |

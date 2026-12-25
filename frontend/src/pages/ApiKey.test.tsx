@@ -58,6 +58,7 @@ function serve() {
       if (url === '/auth/csrf-token') return json({ csrf_token: 'tok' })
       if (url === '/apikey' && method === 'GET') return json({ api_key: KEY, order_mode: 'auto' })
       if (url === '/apikey' && method === 'POST') return json({ api_key: 'b'.repeat(64) })
+      if (url === '/apikey/mode') return json({ mode: 'semi_auto' })
       if (url === '/devices/api/list') {
         return devices ? json({ status: 'success', active: devices, recent: [] }) : json({}, 404)
       }
@@ -142,5 +143,26 @@ describe('API Key regenerate confirmation', () => {
     await waitFor(() => expect(calls.some((c) => c.url === '/devices/api/list')).toBe(true))
     expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
     expect(within(dialog).queryByText(/place orders/)).not.toBeInTheDocument()
+  })
+})
+
+describe('API Key requests', () => {
+  it('regenerates the key without naming an account', async () => {
+    serve()
+    const dialog = await openRegenerate()
+    await within(dialog).findByRole('checkbox', { name: 'Also sign out all devices' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Regenerate' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.url === '/apikey' && c.method === 'POST')?.body).toEqual({})
+    )
+  })
+
+  it('changes the order mode without naming an account', async () => {
+    serve()
+    render(<ApiKey />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Semi-Auto' }))
+    await waitFor(() =>
+      expect(calls.find((c) => c.url === '/apikey/mode')?.body).toEqual({ mode: 'semi_auto' })
+    )
   })
 })

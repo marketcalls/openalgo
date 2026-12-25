@@ -28,13 +28,13 @@ import { useId, useState } from 'react'
 import {
   type AgentModel,
   type ApiKeyScope,
+  type ApiProviderKind,
   agentErrorMessage,
   agentQueryKeys,
   type CreateModelPayload,
   createModel,
   listModels,
   type ModelTestResult,
-  type ProviderKind,
   testModel,
 } from '@/api/agent'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -72,7 +72,7 @@ import { cn } from '@/lib/utils'
  * schema change, not a silent addition.
  */
 interface ProviderKindSpec {
-  value: ProviderKind
+  value: ApiProviderKind
   label: string
   needsKey: boolean
   needsBaseUrl: boolean
@@ -86,7 +86,7 @@ const PROVIDER_KIND_SPECS: ProviderKindSpec[] = [
     label: 'OpenAI',
     needsKey: true,
     needsBaseUrl: false,
-    modelHint: 'The model name on its own, for example gpt-6.1-sol.',
+    modelHint: 'The model name on its own, for example gpt-6.2-sol.',
   },
   {
     value: 'anthropic',
@@ -135,7 +135,7 @@ const BLOCKED_BASE_URL_HOSTS = new Set([
  *   catalog serves it as one.
  * @returns The matching kind, or OpenAI when nothing was suggested.
  */
-function resolveKind(value: string | undefined): ProviderKind {
+function resolveKind(value: string | undefined): ApiProviderKind {
   const spec = KIND_BY_VALUE.get((value ?? '').trim())
   return spec ? spec.value : 'openai'
 }
@@ -225,7 +225,7 @@ export function AddModelDialog({
   // own field rather than to whichever instance rendered first.
   const fieldId = useId()
 
-  const [kind, setKind] = useState<ProviderKind>(() => resolveKind(providerKind))
+  const [kind, setKind] = useState<ApiProviderKind>(() => resolveKind(providerKind))
   const [modelId, setModelId] = useState(modelName ?? '')
   const [displayName, setDisplayName] = useState(() => suggestDisplayName(modelName ?? ''))
   const [baseUrl, setBaseUrl] = useState('')
@@ -388,7 +388,7 @@ export function AddModelDialog({
 
         {created ? (
           <div className="space-y-4">
-            <div className="rounded-lg border p-3">
+            <div className="rounded-md border border-line p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium">{created.display_name}</span>
                 <Badge variant="secondary">{created.provider_kind}</Badge>
@@ -409,10 +409,7 @@ export function AddModelDialog({
             {testResult ? (
               <Alert
                 variant={testResult.ok ? 'default' : 'destructive'}
-                className={cn(
-                  testResult.ok &&
-                    'border-emerald-500 bg-emerald-50 text-emerald-900 dark:border-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-200'
-                )}
+                className={cn(testResult.ok && 'border-profit bg-profit-soft text-foreground')}
               >
                 <AlertDescription>
                   {testResult.ok
@@ -454,7 +451,7 @@ export function AddModelDialog({
               <Select
                 value={kind}
                 onValueChange={(next) => {
-                  setKind(next as ProviderKind)
+                  setKind(next as ApiProviderKind)
                   setFormError(null)
                 }}
               >

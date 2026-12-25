@@ -15,6 +15,7 @@ import ConnectedDevices from './ConnectedDevices'
 vi.mock('@/components/socket/SocketProvider', () => ({
   SocketProvider: ({ children }: { children: React.ReactNode }) => children,
 }))
+vi.mock('@/components/agent/AgentEvents', () => ({ AgentEvents: () => null }))
 vi.mock('@/components/layout/Navbar', () => ({ Navbar: () => null }))
 vi.mock('@/components/layout/Footer', () => ({ Footer: () => null }))
 vi.mock('@/components/layout/MobileBottomNav', () => ({ MobileBottomNav: () => null }))

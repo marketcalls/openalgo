@@ -3,7 +3,7 @@ import type { Catalogue, PendingRequest } from '@/api/devices'
 import { DEVICE_RETURN_KEY, rememberDeviceCode } from '@/lib/deviceReturn'
 import { useAuthStore } from '@/stores/authStore'
 import { checkA11y } from '@/test/a11y-utils'
-import { fireEvent, render, screen, waitFor } from '@/test/test-utils'
+import { fireEvent, render, screen, userEvent, waitFor } from '@/test/test-utils'
 import DeviceApprove from './DeviceApprove'
 import Login from './Login'
 
@@ -656,6 +656,35 @@ describe('signed in', () => {
       scopes: ['read:market', 'read:account'],
       typed_code: CODE,
     })
+  })
+
+  it('takes the code typed as eight letters, with no dash', async () => {
+    const user = userEvent.setup()
+    serve({ lookup: pending(FAR) })
+    open('/device')
+    const field = await screen.findByLabelText('Code shown on your device')
+
+    await user.type(field, 'bdkfqrtw')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await approveButton()
+    expect(calls.find((c) => c.url.includes('/request/lookup'))?.body).toEqual({ user_code: CODE })
+  })
+
+  it('a code pasted over a wrong one in the typed-code boxes replaces it', async () => {
+    const user = userEvent.setup()
+    serve({ lookup: pending(FAR) })
+    open()
+    const approve = await approveButton()
+    const field = screen.getByLabelText('Type the code your device shows')
+    await user.type(field, 'bcdfghjm')
+
+    await user.click(field)
+    await user.paste('BDKF-QRTW')
+    await user.click(approve)
+
+    await screen.findByText('Done. Go back to your device; it signs in within a few seconds.')
+    expect(calls.find((c) => c.url.includes('/request/approve'))?.body?.typed_code).toBe(CODE)
   })
 
   it('says so when device sign-in is turned off on the server, without asking the session API', async () => {

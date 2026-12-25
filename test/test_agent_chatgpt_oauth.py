@@ -43,6 +43,8 @@ import blueprints.agent as agent_routes
 from limiter import limiter
 from services.agent import chatgpt_oauth as oauth
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 HOST_ID_PATTERN = re.compile(r"urn:uuid:[0-9a-f-]{36}")
 SCOPE = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"

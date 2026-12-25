@@ -1,8 +1,11 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Navbar } from './Navbar'
+
+vi.mock('./UpdateBadge', () => ({ UpdateBadge: () => null }))
 
 vi.mock('@/hooks/useProfileMenuItems', () => ({
   useProfileMenuItems: () => [
@@ -14,10 +17,16 @@ vi.mock('@/hooks/useProfileMenuItems', () => ({
   ],
 }))
 
-function renderNavbar(pathname: string, props: { fluid?: boolean } = {}) {
+/** Holds the phone menu's open state, as the app frame does. */
+function FramedNavbar() {
+  const [menuOpen, setMenuOpen] = useState(false)
+  return <Navbar menuOpen={menuOpen} onMenuOpenChange={setMenuOpen} />
+}
+
+function renderNavbar(pathname: string) {
   return render(
     <MemoryRouter initialEntries={[pathname]}>
-      <Navbar {...props} />
+      <FramedNavbar />
     </MemoryRouter>
   )
 }
@@ -115,13 +124,14 @@ describe('Navbar More menu', () => {
     expect(await moreMenuLabels()).toEqual(['Platforms', 'Strategies', 'Logs', 'Tools'])
   })
 
-  it('takes Tradebook and Trading as well below lg', async () => {
+  it('takes Tradebook, Trading and Agent as well below lg', async () => {
     screenWidth(800)
     renderNavbar('/dashboard')
 
     expect(await moreMenuLabels()).toEqual([
       'Tradebook',
       'Trading',
+      'Agent',
       'Platforms',
       'Strategies',
       'Logs',
@@ -143,11 +153,8 @@ describe('Navbar More menu', () => {
 
 describe('Navbar width', () => {
   /**
-   * The bar itself is always w-full; what changes is the inner wrapper. Pages
-   * under Layout share its `container mx-auto`, so the default has to keep
-   * that or every ordinary page's nav stops lining up with its content.
-   * Full-bleed pages like /trading render this navbar themselves with no such
-   * container, and a capped nav floats inset above an edge-to-edge chart.
+   * The bar itself is always w-full, and so is the inner wrapper: no page sits
+   * in a centred container, so the bar spans the width.
    */
   function innerWrapper(container: HTMLElement) {
     const nav = container.querySelector('nav')
@@ -155,19 +162,11 @@ describe('Navbar width', () => {
     return nav.firstElementChild as HTMLElement
   }
 
-  it('is centred and width-capped by default, matching Layout', () => {
+  it('spans the full width, as every page does', () => {
     const { container } = renderNavbar('/dashboard')
     const inner = innerWrapper(container)
 
-    expect(inner.className).toContain('container')
-    expect(inner.className).toContain('mx-auto')
-    expect(inner.className).not.toContain('w-full')
-  })
-
-  it('spans the viewport when fluid, for full-bleed pages', () => {
-    const { container } = renderNavbar('/trading', { fluid: true })
-    const inner = innerWrapper(container)
-
+    // No page sits in `container mx-auto`.
     expect(inner.className).toContain('w-full')
     expect(inner.className).not.toContain('container')
     expect(inner.className).not.toContain('mx-auto')

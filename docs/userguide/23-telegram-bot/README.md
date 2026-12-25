@@ -3,9 +3,9 @@
 ## Configure and Start
 
 1. Create a Telegram bot with BotFather and keep its token private.
-2. Open **Telegram Bot** from the profile menu (`/telegram`), then **Bot Configuration** (`/telegram/config`).
+2. Open **Alerts** from the profile menu and follow the Telegram card's setup link (`/telegram`), then **Bot Configuration** (`/telegram/config`).
 3. Save the token, Broadcast Messages preference and per-user message rate limit. Leave the token field empty when changing settings without replacing a saved token.
-4. Return to the Telegram dashboard and start the bot. Check its running status.
+4. Return to the Telegram dashboard and start the bot. Check its running status. A bot you leave running starts again by itself after a restart.
 5. Open a private chat with your bot and send `/start`, then link your OpenAlgo account:
 
 ```text
@@ -59,6 +59,8 @@ Charts are generated on the server. See [Telegram chart rendering](../../telegra
 | Symptom | Check |
 |---|---|
 | Bot does not answer | Saved token, bot running state, outbound network access, application logs |
+| Telegram page shows Reconnecting | The server cannot reach Telegram yet; the bot keeps trying on its own (up to five minutes between attempts) and Start Bot tries at once. Check outbound network access |
+| Telegram page says Telegram asked the bot to wait | Telegram's flood control. The bot tries again when the wait ends; Start Bot cannot shorten it and says how long is left |
 | Account commands refuse | `/status`, valid OpenAlgo key/host, broker session; relink after replacing the key |
 | No notifications | `/start` registration, linked account, active user and notification preferences |
 | Rate-limit message | Wait for the configured window; avoid repeatedly sending the same command |

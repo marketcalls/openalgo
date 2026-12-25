@@ -146,11 +146,18 @@ describe('no logos on vendor surfaces', () => {
       'components/agent/config/DeviceCodeCard.tsx',
       'components/agent/config/EngineDeviceSignIn.tsx',
       'components/agent/config/EnginePathOverride.tsx',
+      'components/agent/config/EngineChats.tsx',
+      'components/agent/config/EngineSafetyTest.tsx',
+      'components/agent/config/EngineOutcome.tsx',
+      'components/agent/config/engineListing.ts',
       'components/agent/config/CopyButton.tsx',
       'components/agent/config/ChatGptSubscriptionPanel.tsx',
       'components/agent/config/chatGptSignIn.ts',
       'components/agent/config/useSecondsLeft.ts',
       'components/agent/ChatGptSignInAgainBanner.tsx',
+      'components/agent/EngineRequestCard.tsx',
+      'components/agent/ApprovalParts.tsx',
+      'components/agent/McpActionRequest.tsx',
     ]) {
       expect(files).toContain(expected)
     }
@@ -170,6 +177,8 @@ describe('no logos on vendor surfaces', () => {
     expect(present).toContain('components/agent/config/ChatGptSubscriptionPanel.tsx')
     expect(present).toContain('components/agent/ChatGptSignInAgainBanner.tsx')
     expect(present).toContain('components/agent/UsageBadge.tsx')
+    expect(present).toContain('components/agent/ModelPicker.tsx')
+    expect(present).toContain('components/agent/EngineRequestCard.tsx')
 
     const found = present.flatMap((file) =>
       offences(readFileSync(join(SRC, file), 'utf8'), LOGO_RULES).map((name) => `${file}: ${name}`)
@@ -184,11 +193,18 @@ describe('connector components show no image but a module logo', () => {
     for (const expected of [
       'components/agent/config/McpPanel.tsx',
       'components/agent/config/McpConnectorDialog.tsx',
-      'components/agent/config/McpConnectorRows.tsx',
+      'components/agent/config/McpConnectorCard.tsx',
+      'components/agent/config/McpConnectorPage.tsx',
+      'components/agent/config/McpConfiguration.tsx',
+      'components/agent/config/McpOverview.tsx',
+      'components/agent/config/McpPermissions.tsx',
+      'components/agent/config/McpSignIn.tsx',
+      'components/agent/config/McpSignInMethod.tsx',
       'components/agent/config/McpHeaderRows.tsx',
+      'components/agent/config/mcpConnectors.ts',
       'components/agent/config/mcpHeaders.ts',
-      'components/agent/config/McpTools.tsx',
       'components/agent/config/mcpPaste.ts',
+      'components/agent/viz/ConnectorSignInCard.tsx',
       CONNECTOR_LOGO,
       'components/agent/McpActionRequest.tsx',
     ]) {
@@ -205,11 +221,12 @@ describe('connector components show no image but a module logo', () => {
     expect(found).toEqual([])
   })
 
-  it('ConnectorLogo draws one image, and only from the logo route', () => {
+  it("ConnectorLogo draws one image, and only from OpenAlgo's logo and icon routes", () => {
     const source = readFileSync(join(SRC, CONNECTOR_LOGO), 'utf8')
     expect(source.match(/<img\b/gi)).toHaveLength(1)
     expect(source).toMatch(/\bsrc=\{src\}/)
     expect(source).toMatch(/connectorLogoPath\(/)
+    expect(source).toMatch(/connectorIconPath\(/)
     expect(source).not.toMatch(/https?:|\/\/|srcset|favicon|data:/i)
     const rules = LOGO_RULES.filter(([name]) => name !== 'an <img> element')
     expect(offences(source, rules)).toEqual([])

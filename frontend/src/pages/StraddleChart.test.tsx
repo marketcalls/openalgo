@@ -253,28 +253,43 @@ describe('StraddleChart', () => {
   it('re-themes the same chart for dark and analyzer instead of rebuilding it', async () => {
     await renderLoaded()
     const built = chart()
+    // The mount already themed the chart and coloured the lines, and the
+    // tokens read the same in every look here, so what proves the dark switch
+    // landed is that the same chart and its lines were restyled again.
+    const themedBeforeDark = built.setTheme.mock.calls.length
+    const straddleBeforeDark = straddle().applyOptions.mock.calls.length
+    const syntheticBeforeDark = synthetic().applyOptions.mock.calls.length
 
     act(() => {
       useThemeStore.setState({ mode: 'dark' })
     })
     expect(harness.createChart).toHaveBeenCalledTimes(1)
-    expect(built.setTheme).toHaveBeenCalled()
+    expect(built.setTheme.mock.calls.length).toBeGreaterThan(themedBeforeDark)
+    expect(straddle().applyOptions.mock.calls.length).toBeGreaterThan(straddleBeforeDark)
+    expect(synthetic().applyOptions.mock.calls.length).toBeGreaterThan(syntheticBeforeDark)
+    // The lines are theme tokens, read through the chart theme bridge (which
+    // hands a token back unresolved where there is no canvas, as here): the
+    // straddle in ink, the synthetic future two steps quieter.
     expect(straddle().applyOptions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ color: '#4ade80' })
+      expect.objectContaining({ color: 'var(--foreground)' })
     )
     expect(synthetic().applyOptions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ color: '#60a5fa' })
+      expect.objectContaining({ color: 'var(--text-3)' })
     )
 
+    const before = built.setTheme.mock.calls.length
+    const straddleBefore = straddle().applyOptions.mock.calls.length
     act(() => {
       useThemeStore.setState({ appMode: 'analyzer' })
     })
-    // In Analyze the straddle wears the mode's accent, which the theme carries.
+    // Analyze re-themes the same chart; the straddle stays in ink and its tag follows it.
+    expect(built.setTheme.mock.calls.length).toBeGreaterThan(before)
+    expect(straddle().applyOptions.mock.calls.length).toBeGreaterThan(straddleBefore)
     const theme = built.setTheme.mock.lastCall?.[0]
     expect(straddle().applyOptions).toHaveBeenLastCalledWith(
-      expect.objectContaining({ color: theme.lineColor })
+      expect.objectContaining({ color: 'var(--foreground)' })
     )
-    expect(theme.lastPriceUp).toBe(theme.lineColor)
+    expect(theme.lastPriceUp).toBe('var(--foreground)')
     expect(harness.createChart).toHaveBeenCalledTimes(1)
   })
 

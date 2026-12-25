@@ -50,7 +50,7 @@ def get_margin_data(auth_token):
         logger.error(f"Failed to parse Nubra funds response: {response.text}")
         return {}
 
-    logger.info(f"Nubra Margin Data: {margin_data}")
+    logger.debug(f"Nubra Margin Data: {margin_data}")
 
     data = margin_data.get("portFundsAndMargin")
     if not data:
@@ -95,5 +95,5 @@ def get_margin_data(auth_token):
         "utiliseddebits": f"{utiliseddebits:.2f}",
     }
 
-    logger.info(f"Nubra Filtered Margin Data: {filtered_data}")
+    logger.debug(f"Nubra Filtered Margin Data: {filtered_data}")
     return filtered_data

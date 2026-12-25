@@ -108,7 +108,8 @@ def _verify_pin(client, base_url, device_id, auth_token, mpin):
     except ValueError:
         data = {}
 
-    logger.debug(f"Nubra PIN verification response: {data}")
+    # The reply carries the session token, so only its field names are logged.
+    logger.debug(f"Nubra PIN verification response fields: {sorted(data)}")
 
     if response.status_code != 200:
         return None, _error_message(data, "PIN verification failed")
@@ -299,7 +300,8 @@ def authenticate_broker_totp(totp_code):
 
         totp_response, totp_data = _totp_login(client, base_url, device_id, phone, totp_str)
         logger.info(f"Nubra TOTP login response status: {totp_response.status_code}")
-        logger.info(f"Nubra TOTP login response data: {totp_data}")
+        # The reply carries the auth token, so only its field names are logged.
+        logger.debug(f"Nubra TOTP login response fields: {sorted(totp_data)}")
 
         # Check for auth_token in response (success indicator)
         auth_token = totp_data.get("auth_token")
@@ -551,9 +553,8 @@ def get_user_info(session_token, device_id=None):
     """
     GET /userinfo -- session metadata including the realtime WebSocket URLs.
 
-    ``env_info.user_ws_url`` is the order-update stream and
-    ``env_info.market_ws_url`` the market-data stream. These are environment
-    specific, so they must be read from here rather than hardcoded.
+    The URLs are environment specific, so they must be read from here (see
+    ``get_env_info``) rather than hardcoded.
 
     Returns:
         (payload, error_message)
@@ -633,17 +634,16 @@ def validate_static_ip(session_token, device_id=None):
     return payload, None
 
 
-def get_ws_urls(session_token, device_id=None):
+def get_env_info(session_token: str, device_id: str | None = None) -> dict:
     """
-    Resolve (user_ws_url, market_ws_url) for the current session.
+    The WebSocket addresses of this session, from ``env_info`` of GET /userinfo.
 
-    Returns (None, None) if /userinfo is unavailable so callers can fall back
-    to their configured default.
+    ``market_v2_ws_url`` is the price feed and ``order_service_ws_url`` the order
+    updates. Empty when Nubra cannot be asked. It also holds session values, so
+    it is never logged.
     """
     payload, error = get_user_info(session_token, device_id)
     if error or not payload:
         logger.warning(f"Nubra /userinfo unavailable: {error}")
-        return None, None
-
-    env_info = payload.get("env_info") or {}
-    return env_info.get("user_ws_url"), env_info.get("market_ws_url")
+        return {}
+    return payload.get("env_info") or {}

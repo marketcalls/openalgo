@@ -8,6 +8,7 @@ See docs/prd/remote-mcp.md for the schema rationale and threat model.
 """
 
 import os
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import List, Optional
 
@@ -23,6 +24,7 @@ from sqlalchemy import (
     String,
     Text,
     create_engine,
+    exists,
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
@@ -75,9 +77,10 @@ Base.query = db_session.query_property()
 class OAuthClient(Base):
     """A DCR-registered OAuth client.
 
-    Created by ``POST /oauth/register``. When MCP_OAUTH_REQUIRE_APPROVAL=True
-    (default), ``approved`` starts False and the admin must explicitly
-    approve before the client can complete an OAuth flow.
+    Created by ``POST /oauth/register``. While MCP_OAUTH_REQUIRE_APPROVAL is
+    on (the default), ``approved`` starts False and the admin must explicitly
+    approve before the client can complete an OAuth flow, unless an approved
+    client with the same name and redirect URIs already exists.
 
     The ``client_secret`` is generated server-side and returned exactly
     once at registration. We persist only its Argon2 hash with PEPPER.
@@ -229,6 +232,69 @@ def revoke_client(client_id: str, reason: str) -> int:
     db_session.commit()
     logger.warning(f"Revoked client_id={client_id} ({rows} tokens) reason={reason}")
     return rows
+
+
+def mark_client_used(client_id: str) -> bool:
+    """Set ``last_used_at`` on a client that is not revoked; False when there is none."""
+    rows = OAuthClient.query.filter(
+        OAuthClient.client_id == client_id, OAuthClient.revoked_at.is_(None)
+    ).update({"last_used_at": datetime.utcnow()}, synchronize_session=False)
+    db_session.commit()
+    return rows == 1
+
+
+def forget_unused_twins(client: OAuthClient, keep: Callable[[str], bool]) -> list[str]:
+    """Delete the registrations ``client``'s app made before it and never used.
+
+    A twin was registered earlier than ``client`` with the same name, redirect
+    URIs, scopes and kind (public or confidential), has never been marked used,
+    holds no refresh token and is not revoked. ``keep`` spares a twin by
+    client_id, such as one that holds an unredeemed authorization code.
+    Returns the client_ids deleted.
+    """
+    is_public = client.client_secret_hash is None
+    unused = (
+        OAuthClient.last_used_at.is_(None),
+        OAuthClient.revoked_at.is_(None),
+        ~exists().where(OAuthRefreshToken.client_id == OAuthClient.client_id),
+    )
+    twins = OAuthClient.query.filter(
+        OAuthClient.id < client.id,
+        OAuthClient.client_name == client.client_name,
+        OAuthClient.redirect_uris == client.redirect_uris,
+        OAuthClient.scopes_requested == client.scopes_requested,
+        *unused,
+    ).all()
+    doomed = [
+        twin.client_id
+        for twin in twins
+        if (twin.client_secret_hash is None) == is_public and not keep(twin.client_id)
+    ]
+    if not doomed:
+        return []
+    OAuthClient.query.filter(OAuthClient.client_id.in_(doomed), *unused).delete(
+        synchronize_session=False
+    )
+    db_session.commit()
+    return doomed
+
+
+def approved_twin_exists(client_name: str, redirect_uris: str) -> bool:
+    """Whether an approved, unrevoked client has this name and these redirect URIs.
+
+    ``redirect_uris`` is the JSON text the column holds. A twin of an approved
+    client sends every sign-in to an address the admin already approved.
+    """
+    return bool(
+        db_session.query(
+            exists().where(
+                OAuthClient.client_name == client_name,
+                OAuthClient.redirect_uris == redirect_uris,
+                OAuthClient.approved.is_(True),
+                OAuthClient.revoked_at.is_(None),
+            )
+        ).scalar()
+    )
 
 
 def revoke_all_tokens(reason: str) -> int:

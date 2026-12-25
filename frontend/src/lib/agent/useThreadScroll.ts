@@ -26,6 +26,51 @@ import type { AgentMessage } from './useAgentStream'
  */
 const PIN_OFFSET_PX = 8
 
+/** How long a message opened from a search stays outlined, in ms. */
+export const FOUND_FLASH_MS = 1800
+
+const FOUND_OUTLINE: Keyframe[] = [
+  {
+    outline: '2px solid color-mix(in oklab, var(--primary) 45%, transparent)',
+    outlineOffset: '6px',
+    borderRadius: '12px',
+  },
+  { outlineColor: 'transparent', outlineOffset: '6px', borderRadius: '12px' },
+]
+
+/**
+ * Bring a stored message into the middle of the thread and outline it
+ * briefly, for a search result that opened the chat on it.
+ *
+ * Runs once the message is on screen, after the thread has pinned its newest
+ * question, so it is the scroll that stays. The outline is an animation that
+ * fades by itself, so nothing is left to undo.
+ *
+ * @param target - The stored message id, or null for none.
+ * @param onFound - Called once it has been brought into view.
+ */
+export function useFocusMessage(
+  thread: RefObject<HTMLElement | null>,
+  messages: readonly AgentMessage[],
+  target: number | null,
+  onFound: () => void
+): void {
+  useEffect(() => {
+    if (target === null || messages.length === 0) return
+    const element = thread.current?.querySelector<HTMLElement>(
+      `[data-message-id="stored-${target}"]`
+    )
+    if (!element) return
+    onFound()
+    // jsdom has neither scrollIntoView nor animate; a missing method must not
+    // take the page down.
+    if (typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'center' })
+    if (typeof element.animate === 'function') {
+      element.animate(FOUND_OUTLINE, { duration: FOUND_FLASH_MS, easing: 'ease-in' })
+    }
+  }, [messages, onFound, target, thread])
+}
+
 /**
  * Scroll the newest question to the top of its thread as it is asked.
  *

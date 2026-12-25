@@ -18,7 +18,7 @@ browser that started it brings the nonce back in its session, or when the
 answer carries the state the server generated. Every pending login is used once
 (a delete only one caller can win) and lasts ten minutes.
 
-The two XTS brokers (CompositEdge, RMoney) post their answer from their own
+The XTS broker CompositEdge posts their answer from their own
 site, and a cross-site POST never carries the session cookie (SameSite=Lax), so
 for them the state rides on the return address, as OpenAlgo Desktop does.
 Before this, any such post logged in whoever sent it, with no password. Every
@@ -42,7 +42,7 @@ from database.broker_keys_db import (
 #: Brokers that post their answer to the callback from the broker's own site.
 #: Every other POST to a callback comes from OpenAlgo's own login form. IIFL
 #: Capital's callback reads its answer from a GET or a POST.
-BROKER_SITE_POST_BROKERS = frozenset({"compositedge", "rmoney", "iiflcapital"})
+BROKER_SITE_POST_BROKERS = frozenset({"compositedge", "iiflcapital"})
 
 #: Brokers whose sign-in starts at the callback route: the form brokers, whose
 #: callback shows the login form, and those whose sign-in address the callback
@@ -55,6 +55,7 @@ CALLBACK_START_BROKERS = frozenset(
         "angel",
         "mstock",
         "indmoney",
+        "coindcx",
         "deltaexchange",
         "jainamxts",
         "dhan_sandbox",
@@ -74,6 +75,7 @@ CALLBACK_START_BROKERS = frozenset(
         "wisdom",
         "zebu",
         "iiflcapital",
+        "rmoney",
     }
 )
 
@@ -84,12 +86,12 @@ CALLBACK_START_BROKERS = frozenset(
 #: the login it belongs to: the browser's marker alone proves only that some
 #: login was started, not that this code belongs to it.
 STATE_BROKERS = frozenset(
-    {"fyers", "pocketful", "compositedge", "rmoney", "iiflcapital", "zerodha", "upstox", "paytm"}
+    {"fyers", "pocketful", "compositedge", "iiflcapital", "zerodha", "upstox", "paytm"}
 )
 
 #: The state brokers whose login starts with a GET to the callback, before
 #: any state exists: the callback builds their sign-in address itself.
-_STATE_CALLBACK_START_BROKERS = frozenset({"rmoney", "iiflcapital"})
+_STATE_CALLBACK_START_BROKERS = frozenset({"iiflcapital"})
 
 _SESSION_KEY = "broker_login"
 _SAFE_URL_VALUE = re.compile(r"[A-Za-z0-9._~:/-]+")
@@ -148,7 +150,7 @@ def login_url(keys, state):
 
     key = _url_value(keys.api_key)
     redirect = _url_value(keys.redirect_url)
-    if broker in ("compositedge", "rmoney"):
+    if broker == "compositedge":
         return xts_login_url(broker, keys.api_key, keys.redirect_url, state)
     if broker == "flattrade":
         parts = (keys.api_key or "").split(":::")
@@ -203,12 +205,7 @@ def xts_login_url(broker, api_key, redirect_url, state):
     The broker posts the session back to the return address it was given, so
     the state rides there (encoded once, as OpenAlgo Desktop sends it).
     """
-    if broker == "rmoney":
-        from broker.rmoney.baseurl import INTERACTIVE_URL
-
-        base = INTERACTIVE_URL
-    else:
-        base = "https://xts.compositedge.com/interactive"
+    base = "https://xts.compositedge.com/interactive"
     return_url = quote(f"{redirect_url}?state={state}", safe="")
     return f"{base}/thirdparty?appKey={quote(api_key or '', safe='')}&returnURL={return_url}"
 
@@ -216,7 +213,7 @@ def xts_login_url(broker, api_key, redirect_url, state):
 def state_for(broker):
     """The state of this browser's pending login for a broker, starting one if needed.
 
-    For the sign-ins the callback builds itself (RMoney, IIFL Capital), which
+    For the sign-ins the callback builds itself (IIFL Capital), which
     carry the state on their return address. Call inside a request.
     """
     marker = _marker(broker)

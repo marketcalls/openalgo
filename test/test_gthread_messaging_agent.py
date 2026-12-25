@@ -58,34 +58,68 @@ def app(monkeypatch):
     return flask_app
 
 
-def _streaming_body(chunks):
+def _streaming_body(chunks, surface="chat"):
     def body(ticket):
         return agent_bp._stream_response(
-            iter(chunks), agent_bp._TurnRecorder(), 1, "trader", ticket
+            chunks,
+            agent_bp._TurnRecorder(),
+            1,
+            "trader",
+            ticket,
+            surface=surface,
+            source="you",
+            cancel=lambda _run_id: None,
         )
 
     return body
 
 
+def _turn_until(released: threading.Event):
+    """A turn that says one thing and then stays quiet until ``released``."""
+    yield 'data: {"type": "token", "delta": "Hello"}\n\n'
+    while not released.is_set():
+        yield ": heartbeat\n\n"
+        time.sleep(0.01)
+
+
+def _wait_for(predicate, seconds: float = 5.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
 # --- messaging-11: counting, releasing, capping ----------------------------------
 
 
-def test_a_stream_is_counted_and_released_when_it_ends(app):
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_a_typed_turn_holds_its_slot_until_it_is_stored_though_its_page_left(app, surface):
+    released = threading.Event()
     with app.test_request_context("/agent/api/chat/stream", method="POST"):
-        response = agent_bp._with_stream_slot(_streaming_body([": heartbeat\n\n"]))
+        response = agent_bp._with_stream_slot(
+            _streaming_body(_turn_until(released), surface=surface)
+        )
         assert response.is_streamed
-        assert _open_count() == 1
-        assert b"".join(response.iter_encoded()) == b": heartbeat\n\n"
-        response.close()
-    assert _open_count() == 0
+        response.close()  # the page left before the first byte
+    assert _open_count() == 1
+
+    released.set()
+    assert _wait_for(lambda: _open_count() == 0)
 
 
-def test_a_client_that_leaves_before_the_first_byte_frees_the_slot(app):
+def test_a_voice_turn_whose_page_left_frees_the_slot(app):
+    released = threading.Event()
     with app.test_request_context("/agent/api/chat/stream", method="POST"):
-        response = agent_bp._with_stream_slot(_streaming_body(["data: {}\n\n"]))
+        response = agent_bp._with_stream_slot(
+            _streaming_body(_turn_until(released), surface="voice")
+        )
         assert _open_count() == 1
         response.close()  # the generator never started
-    assert _open_count() == 0
+
+    assert _wait_for(lambda: _open_count() == 0)
+    released.set()
 
 
 def test_an_error_answer_or_a_raise_gives_the_slot_back(app):
@@ -109,7 +143,7 @@ def test_under_gthread_a_stream_over_the_cap_is_refused_before_any_work(app, mon
         for _ in range(agent_bp.MAX_CONCURRENT_STREAMS)
     ]
 
-    def must_not_run():
+    def must_not_run(**_gate):
         raise AssertionError("a refused turn reached the preconditions")
 
     monkeypatch.setattr(agent_bp, "_chat_preconditions", must_not_run)
@@ -131,7 +165,7 @@ def test_off_gthread_streams_are_counted_but_never_refused(app, monkeypatch):
     monkeypatch.setattr(
         agent_bp,
         "_chat_preconditions",
-        lambda: calls.append(1) or (None, None, agent_bp._error("Not authenticated", 401)),
+        lambda **_gate: calls.append(1) or (None, None, agent_bp._error("Not authenticated", 401)),
     )
     with app.test_request_context("/agent/api/chat/stream", method="POST", json={}):
         _body, status = inspect.unwrap(agent_bp.chat_stream)()
@@ -166,7 +200,7 @@ def test_under_gthread_a_turn_past_its_limit_ends_cleanly(monkeypatch):
     agent = _IdleAgent()
     translator = agent_stream.EventTranslator(1)
     started = time.monotonic()
-    chunks = list(agent_stream._pump(agent, _idle_events, translator, label="test"))
+    chunks = list(agent_stream._pump_agent(agent, _idle_events, translator, label="test"))
     took = time.monotonic() - started
 
     frames = "".join(chunks)
@@ -181,7 +215,7 @@ def test_a_turn_ends_when_the_server_begins_shutting_down():
     translator = agent_stream.EventTranslator(1)
     timer = threading.Timer(0.3, stream_registry.request_drain)
     timer.start()
-    chunks = list(agent_stream._pump(agent, _idle_events, translator, label="test"))
+    chunks = list(agent_stream._pump_agent(agent, _idle_events, translator, label="test"))
     timer.join()
     assert agent_stream.SERVER_STOPPING_MESSAGE in "".join(chunks)
 

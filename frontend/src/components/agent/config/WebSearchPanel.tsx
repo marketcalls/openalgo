@@ -31,7 +31,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, Globe, Loader2 } from 'lucide-react'
+import { AlertCircle, Loader2 } from 'lucide-react'
 import { useId, useState } from 'react'
 import {
   agentErrorMessage,
@@ -61,8 +61,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
@@ -77,6 +76,9 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
+import { DirectFetchSwitch } from './DirectFetchSwitch'
+import { PASSED_DOT } from './SettingsList'
+import { fetchRoutingState } from './settingsStatus'
 
 /** The bounds the settings module enforces, mirrored only as input hints. */
 const MAX_CALLS_PER_TURN = 50
@@ -204,36 +206,6 @@ function routingState(config: WebSearchConfig): { text: string; warn: boolean } 
           'Link searches run on DuckDuckGo either way.',
         warn: true,
       }
-}
-
-/**
- * What the saved configuration does when the agent opens a page.
- *
- * Fetch is the one web tool with no keyless provider, so an unconfigured install
- * is told plainly that pages cannot be read, and what to do about it. Without
- * this the agent just reports it, and the operator learns it from a chat answer.
- */
-function fetchRoutingState(config: WebSearchConfig): { text: string; warn: boolean } {
-  const label = (id: string) => config.providers.find((entry) => entry.id === id)?.label ?? id
-  if (!config.fetch_ready) {
-    return {
-      text:
-        'The agent cannot open pages yet: web_fetch needs a Firecrawl or TinyFish key. Add one ' +
-        'below. Until then it can search but only read the short extracts.',
-      warn: true,
-    }
-  }
-  const chosen = config.providers.find((entry) => entry.id === config.fetch_provider)
-  if (chosen && !chosen.ready) {
-    const other = config.providers.find((entry) => entry.fetch && entry.ready)
-    return {
-      text:
-        `${chosen.label} is chosen for opening pages but has no key, so ` +
-        `${label(other?.id ?? '')} is used instead.`,
-      warn: false,
-    }
-  }
-  return { text: `Pages are opened with ${label(config.fetch_provider)}.`, warn: false }
 }
 
 /** A test outcome, whether the route answered it or the request itself failed. */
@@ -393,252 +365,234 @@ export function WebSearchPanel() {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Globe className="h-4 w-4 text-muted-foreground" aria-hidden />
-          Web search and page fetch
-        </CardTitle>
-        <CardDescription>
-          DuckDuckGo needs no key and answers link searches out of the box. Tavily, Firecrawl and
-          TinyFish replace it for link searches once a key is stored. Firecrawl and TinyFish also
-          open a whole page, so the agent can search, read the page it found and answer from it.
-          Perplexity answers questions with citations through a separate tool, so choosing it leaves
-          link searches where they were. Keys are stored encrypted in your own database and never in
-          a configuration file.
-        </CardDescription>
-      </CardHeader>
+    <div className="space-y-6">
+      <p className="text-sm text-muted-foreground">
+        DuckDuckGo works with nothing set up. A key for Tavily, Firecrawl or TinyFish replaces it,
+        and Firecrawl and TinyFish can also read a whole page. Perplexity answers questions with
+        citations through a separate tool.
+      </p>
+      {query.isLoading ? <WebSearchSkeleton /> : null}
 
-      <CardContent className="space-y-6">
-        {query.isLoading ? <WebSearchSkeleton /> : null}
+      {query.isError ? (
+        <Alert variant="destructive">
+          <AlertCircle className="h-4 w-4" aria-hidden />
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>
+              {agentErrorMessage(query.error, 'The web search configuration could not be loaded.')}
+            </span>
+            <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
+              Retry
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
-        {query.isError ? (
-          <Alert variant="destructive">
-            <AlertCircle className="h-4 w-4" aria-hidden />
-            <AlertDescription className="flex flex-wrap items-center gap-3">
-              <span>
-                {agentErrorMessage(
-                  query.error,
-                  'The web search configuration could not be loaded.'
-                )}
-              </span>
-              <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
-                Retry
-              </Button>
-            </AlertDescription>
-          </Alert>
-        ) : null}
+      {config && form && defaults ? (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-provider`}>Search provider</Label>
+              <Select
+                value={form.provider}
+                onValueChange={(next) =>
+                  setDraft({ ...form, provider: next as WebSearchProviderId })
+                }
+              >
+                <SelectTrigger id={`${fieldId}-provider`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {config.providers.map((provider) => (
+                    <SelectItem key={provider.id} value={provider.id}>
+                      {provider.label}
+                      {provider.needs_key && !provider.has_api_key ? ' (no key stored)' : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Reverts to {labelOf(config, defaults.provider)}.
+              </p>
+            </div>
 
-        {config && form && defaults ? (
-          <>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor={`${fieldId}-provider`}>Search provider</Label>
-                <Select
-                  value={form.provider}
-                  onValueChange={(next) =>
-                    setDraft({ ...form, provider: next as WebSearchProviderId })
-                  }
-                >
-                  <SelectTrigger id={`${fieldId}-provider`} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {config.providers.map((provider) => (
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-fetch-provider`}>Page fetch provider</Label>
+              <Select
+                value={form.fetchProvider}
+                onValueChange={(next) =>
+                  setDraft({ ...form, fetchProvider: next as WebFetchProviderId })
+                }
+              >
+                <SelectTrigger id={`${fieldId}-fetch-provider`} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {config.providers
+                    .filter((provider) => provider.fetch)
+                    .map((provider) => (
                       <SelectItem key={provider.id} value={provider.id}>
                         {provider.label}
-                        {provider.needs_key && !provider.has_api_key ? ' (no key stored)' : ''}
+                        {!provider.has_api_key ? ' (no key stored)' : ''}
                       </SelectItem>
                     ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  Reverts to {labelOf(config, defaults.provider)}.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor={`${fieldId}-fetch-provider`}>Page fetch provider</Label>
-                <Select
-                  value={form.fetchProvider}
-                  onValueChange={(next) =>
-                    setDraft({ ...form, fetchProvider: next as WebFetchProviderId })
-                  }
-                >
-                  <SelectTrigger id={`${fieldId}-fetch-provider`} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {config.providers
-                      .filter((provider) => provider.fetch)
-                      .map((provider) => (
-                        <SelectItem key={provider.id} value={provider.id}>
-                          {provider.label}
-                          {!provider.has_api_key ? ' (no key stored)' : ''}
-                        </SelectItem>
-                      ))}
-                  </SelectContent>
-                </Select>
-                <p className="text-xs text-muted-foreground">
-                  Opens a page for the web_fetch tool. If it fails, the other one is tried. Reverts
-                  to {labelOf(config, defaults.fetch_provider)}.
-                </p>
-              </div>
-
-              <div className="space-y-2 sm:col-span-2">
-                <Label htmlFor={`${fieldId}-preferred`}>
-                  Preferred sources for company figures
-                </Label>
-                <Input
-                  id={`${fieldId}-preferred`}
-                  value={form.preferredSources}
-                  spellCheck={false}
-                  autoComplete="off"
-                  placeholder="screener.in, scanx.trade"
-                  onChange={(event) => setDraft({ ...form, preferredSources: event.target.value })}
-                />
-                <p className="text-xs text-muted-foreground">
-                  For anything about a company's fundamentals (market cap, P/E, results, ratios) the
-                  agent looks here first, in this order, and searches the open web only when none of
-                  them has the page. If one is blocked it carries on with the next. Up to 5, comma
-                  separated. Leave empty to search the open web straight away. Reverts to{' '}
-                  {defaults.preferred_sources.join(', ')}.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor={`${fieldId}-perplexity-model`}>Perplexity model</Label>
-                <Input
-                  id={`${fieldId}-perplexity-model`}
-                  value={form.perplexityModel}
-                  maxLength={MAX_PERPLEXITY_MODEL_CHARS}
-                  spellCheck={false}
-                  autoComplete="off"
-                  onChange={(event) => setDraft({ ...form, perplexityModel: event.target.value })}
-                />
-                <p className="text-xs text-muted-foreground">
-                  {`The model web_research runs. Leave it empty to restore ${defaults.perplexity_model}.`}
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor={`${fieldId}-calls`}>Web calls per turn</Label>
-                <Input
-                  id={`${fieldId}-calls`}
-                  type="number"
-                  min={0}
-                  max={MAX_CALLS_PER_TURN}
-                  step={1}
-                  value={form.maxCallsPerTurn}
-                  onChange={(event) => setDraft({ ...form, maxCallsPerTurn: event.target.value })}
-                />
-                <p className="text-xs text-muted-foreground">
-                  0 to {MAX_CALLS_PER_TURN}. Default {defaults.max_calls_per_turn}. A search, a page
-                  fetch and a research question each count as one; reading further down a page
-                  already opened does not.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor={`${fieldId}-cap`}>Daily cap</Label>
-                <Input
-                  id={`${fieldId}-cap`}
-                  type="number"
-                  min={0}
-                  max={MAX_DAILY_CAP}
-                  step={1}
-                  value={form.dailyCap}
-                  onChange={(event) => setDraft({ ...form, dailyCap: event.target.value })}
-                />
-                <p className="text-xs text-muted-foreground">
-                  0 to {MAX_DAILY_CAP}. Default {defaults.daily_cap}. A per-turn budget alone is
-                  bypassed by sending another message, so this one is counted in the database.
-                </p>
-              </div>
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Opens a page for the web_fetch tool. If it fails, the other one is tried. Reverts to{' '}
+                {labelOf(config, defaults.fetch_provider)}.
+              </p>
             </div>
 
-            <RoutingNotice state={routingState(config)} />
-            <RoutingNotice state={fetchRoutingState(config)} />
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor={`${fieldId}-preferred`}>Preferred sources for company figures</Label>
+              <Input
+                id={`${fieldId}-preferred`}
+                value={form.preferredSources}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder="screener.in, scanx.trade"
+                onChange={(event) => setDraft({ ...form, preferredSources: event.target.value })}
+              />
+              <p className="text-xs text-muted-foreground">
+                For anything about a company's fundamentals (market cap, P/E, results, ratios) the
+                agent looks here first, in this order, and searches the open web only when none of
+                them has the page. If one is blocked it carries on with the next. Up to 5, comma
+                separated. Leave empty to search the open web straight away. Reverts to{' '}
+                {defaults.preferred_sources.join(', ')}.
+              </p>
+            </div>
 
-            <UsageMeter config={config} />
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-perplexity-model`}>Perplexity model</Label>
+              <Input
+                id={`${fieldId}-perplexity-model`}
+                value={form.perplexityModel}
+                maxLength={MAX_PERPLEXITY_MODEL_CHARS}
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(event) => setDraft({ ...form, perplexityModel: event.target.value })}
+              />
+              <p className="text-xs text-muted-foreground">
+                {`The model web_research runs. Leave it empty to restore ${defaults.perplexity_model}.`}
+              </p>
+            </div>
 
-            {formError ? (
-              <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" aria-hidden />
-                <AlertDescription>{formError}</AlertDescription>
-              </Alert>
-            ) : null}
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-calls`}>Web calls per turn</Label>
+              <Input
+                id={`${fieldId}-calls`}
+                type="number"
+                min={0}
+                max={MAX_CALLS_PER_TURN}
+                step={1}
+                value={form.maxCallsPerTurn}
+                onChange={(event) => setDraft({ ...form, maxCallsPerTurn: event.target.value })}
+              />
+              <p className="text-xs text-muted-foreground">
+                0 to {MAX_CALLS_PER_TURN}. Default {defaults.max_calls_per_turn}. A search, a page
+                fetch and a research question each count as one; reading further down a page already
+                opened does not.
+              </p>
+            </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button onClick={submit} disabled={!dirty || saveSettings.isPending}>
-                {saveSettings.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                ) : null}
-                Save settings
-              </Button>
-              <Button
-                variant="ghost"
-                disabled={!dirty || saveSettings.isPending}
-                onClick={() => {
-                  setDraft(null)
-                  setFormError(null)
-                }}
-              >
-                Discard changes
-              </Button>
-              {dirty ? (
-                <span className="text-xs text-muted-foreground">
-                  Unsaved. The description above still reports what the agent does now.
-                </span>
+            <div className="space-y-2">
+              <Label htmlFor={`${fieldId}-cap`}>Daily cap</Label>
+              <Input
+                id={`${fieldId}-cap`}
+                type="number"
+                min={0}
+                max={MAX_DAILY_CAP}
+                step={1}
+                value={form.dailyCap}
+                onChange={(event) => setDraft({ ...form, dailyCap: event.target.value })}
+              />
+              <p className="text-xs text-muted-foreground">
+                0 to {MAX_DAILY_CAP}. Default {defaults.daily_cap}. A per-turn budget alone is
+                bypassed by sending another message, so this one is counted in the database.
+              </p>
+            </div>
+          </div>
+
+          <RoutingNotice state={routingState(config)} />
+          <RoutingNotice state={fetchRoutingState(config)} />
+          <DirectFetchSwitch enabled={config.fetch_direct} onSaved={applyConfig} />
+
+          <UsageMeter config={config} />
+
+          {formError ? (
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" aria-hidden />
+              <AlertDescription>{formError}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button onClick={submit} disabled={!dirty || saveSettings.isPending}>
+              {saveSettings.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
               ) : null}
+              Save settings
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={!dirty || saveSettings.isPending}
+              onClick={() => {
+                setDraft(null)
+                setFormError(null)
+              }}
+            >
+              Discard changes
+            </Button>
+            {dirty ? (
+              <span className="text-xs text-muted-foreground">
+                Unsaved. The description above still reports what the agent does now.
+              </span>
+            ) : null}
+          </div>
+
+          <Separator />
+
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold">Provider keys</h3>
+              <p className="text-xs text-muted-foreground">
+                A key is write only. It is never sent back to this screen, so the field starts empty
+                even when one is stored and leaving it empty keeps the stored key.
+              </p>
             </div>
 
-            <Separator />
-
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold">Provider keys</h3>
-                <p className="text-xs text-muted-foreground">
-                  A key is write only. It is never sent back to this screen, so the field starts
-                  empty even when one is stored and leaving it empty keeps the stored key.
-                </p>
-              </div>
-
-              {config.providers.map((provider) => (
-                <ProviderRow
-                  key={provider.id}
-                  provider={provider}
-                  selected={provider.id === config.provider}
-                  keyDraft={keyDrafts[provider.id] ?? ''}
-                  onKeyDraftChange={(value) =>
-                    setKeyDrafts((prev) => ({ ...prev, [provider.id]: value }))
-                  }
-                  test={tests[provider.id]}
-                  savingKey={saveKey.isPending && saveKey.variables?.provider === provider.id}
-                  clearingKey={clearKey.isPending && clearKey.variables === provider.id}
-                  testing={
-                    testProvider.isPending && testProvider.variables?.provider === provider.id
-                  }
-                  onSaveKey={() =>
-                    saveKey.mutate({
-                      provider: provider.id,
-                      apiKey: keyDrafts[provider.id] ?? '',
-                    })
-                  }
-                  onClearKey={() => setClearing(provider)}
-                  onTest={() => {
-                    const typed = (keyDrafts[provider.id] ?? '').trim()
-                    testProvider.mutate({
-                      provider: provider.id,
-                      apiKey: typed === '' ? undefined : typed,
-                    })
-                  }}
-                />
-              ))}
-            </div>
-          </>
-        ) : null}
-      </CardContent>
+            {config.providers.map((provider) => (
+              <ProviderRow
+                key={provider.id}
+                provider={provider}
+                selected={provider.id === config.provider}
+                keyDraft={keyDrafts[provider.id] ?? ''}
+                onKeyDraftChange={(value) =>
+                  setKeyDrafts((prev) => ({ ...prev, [provider.id]: value }))
+                }
+                test={tests[provider.id]}
+                savingKey={saveKey.isPending && saveKey.variables?.provider === provider.id}
+                clearingKey={clearKey.isPending && clearKey.variables === provider.id}
+                testing={testProvider.isPending && testProvider.variables?.provider === provider.id}
+                onSaveKey={() =>
+                  saveKey.mutate({
+                    provider: provider.id,
+                    apiKey: keyDrafts[provider.id] ?? '',
+                  })
+                }
+                onClearKey={() => setClearing(provider)}
+                onTest={() => {
+                  const typed = (keyDrafts[provider.id] ?? '').trim()
+                  testProvider.mutate({
+                    provider: provider.id,
+                    apiKey: typed === '' ? undefined : typed,
+                  })
+                }}
+              />
+            ))}
+          </div>
+        </>
+      ) : null}
 
       <AlertDialog open={clearing !== null} onOpenChange={(open) => !open && setClearing(null)}>
         <AlertDialogContent>
@@ -652,6 +606,7 @@ export function WebSearchPanel() {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              className={buttonVariants({ variant: 'destructive' })}
               onClick={() => {
                 if (clearing) clearKey.mutate(clearing.id)
                 setClearing(null)
@@ -662,7 +617,7 @@ export function WebSearchPanel() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
+    </div>
   )
 }
 
@@ -692,8 +647,8 @@ function RoutingNotice({ state }: { state: { text: string; warn: boolean } }) {
       className={cn(
         'rounded-md border px-3 py-2 text-sm',
         state.warn
-          ? 'border-amber-500 bg-amber-50 text-amber-900 dark:border-amber-600 dark:bg-amber-950/50 dark:text-amber-200'
-          : 'bg-muted/40 text-muted-foreground'
+          ? 'border-warning bg-warning-soft text-foreground'
+          : 'bg-raised text-muted-foreground'
       )}
     >
       {state.text}
@@ -713,7 +668,7 @@ function UsageMeter({ config }: { config: WebSearchConfig }) {
 
   if (cap === 0) {
     return (
-      <div className="rounded-md border border-amber-500 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-600 dark:bg-amber-950/50 dark:text-amber-200">
+      <div className="rounded-md border border-warning bg-warning-soft px-3 py-2 text-sm text-foreground">
         The daily cap is 0, so the agent will not search or open web pages at all.
       </div>
     )
@@ -767,18 +722,18 @@ function ProviderRow({
   const hasDraft = keyDraft.trim() !== ''
 
   return (
-    <div className="space-y-3 rounded-lg border p-4">
+    <div className="space-y-3 rounded-md border p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">{provider.label}</span>
             {selected ? <Badge variant="secondary">Selected</Badge> : null}
             <Badge variant="outline">{resultKindLabel(provider)}</Badge>
-            <Badge variant="outline" className="font-mono text-[11px]">
+            <Badge variant="outline" className="font-mono text-xs">
               {provider.tool}
             </Badge>
             {provider.fetch ? (
-              <Badge variant="outline" className="font-mono text-[11px]">
+              <Badge variant="outline" className="font-mono text-xs">
                 web_fetch
               </Badge>
             ) : null}
@@ -824,7 +779,12 @@ function ProviderRow({
               Test
             </Button>
             {provider.has_api_key ? (
-              <Button size="sm" variant="ghost" disabled={clearingKey} onClick={onClearKey}>
+              <Button
+                size="sm"
+                variant="danger-outline"
+                disabled={clearingKey}
+                onClick={onClearKey}
+              >
                 Remove key
               </Button>
             ) : null}
@@ -869,12 +829,11 @@ function TestResult({ provider, test }: { provider: WebSearchProvider; test: Tes
     <div
       className={cn(
         'rounded-md border px-3 py-2 text-xs',
-        test.ok
-          ? 'border-emerald-500/50 bg-emerald-50 text-emerald-900 dark:border-emerald-600/60 dark:bg-emerald-950/40 dark:text-emerald-200'
-          : 'border-destructive/50 bg-destructive/5 text-destructive'
+        // A pass is a state, not money: a quiet box with the done dot.
+        test.ok ? 'border-line bg-raised text-foreground' : 'border-loss bg-loss-soft text-loss'
       )}
     >
-      <p>{test.message}</p>
+      <p className={cn(test.ok && PASSED_DOT)}>{test.message}</p>
       <p className="mt-1 tabular-nums opacity-80">
         {test.latencyMs} ms
         {test.ok ? `, ${test.resultCount} result${test.resultCount === 1 ? '' : 's'}` : ''}

@@ -1,12 +1,10 @@
 import {
-  ArrowRight,
   BarChart3,
-  Bell,
   Bot,
-  MessageSquare,
+  ChevronRight,
+  type LucideIcon,
   Power,
   PowerOff,
-  Radio,
   Send,
   Settings,
   Users,
@@ -14,6 +12,9 @@ import {
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { webClient } from '@/api/client'
+import { telegramApi } from '@/api/telegram'
+import { Figure, PAGE, PANEL_HEADER, PANEL_NOTE } from '@/components/alerts/parts'
+import { RULE, TOUCH } from '@/components/platforms/parts'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,6 +28,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Spinner } from '@/components/ui/page-loader'
 import {
   Table,
   TableBody,
@@ -36,8 +38,56 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 import type { CommandStats, TelegramBotStatus, TelegramUser } from '@/types/telegram'
 import { showToast } from '@/utils/toast'
+
+/** The bot's pages, each a row with its chevron always shown. */
+const BOT_PAGES: { to: string; icon: LucideIcon; title: string; description: string }[] = [
+  {
+    to: '/telegram/config',
+    icon: Settings,
+    title: 'Configuration',
+    description: 'Configure bot settings',
+  },
+  { to: '/telegram/users', icon: Users, title: 'Users', description: 'Manage linked users' },
+  {
+    to: '/telegram/analytics',
+    icon: BarChart3,
+    title: 'Analytics',
+    description: 'View usage statistics',
+  },
+]
+
+/** How often the page reads the bot status while the bot is reaching Telegram or stopping. */
+const STATUS_REFRESH_MS = 2000
+
+function isSettling(status: TelegramBotStatus): boolean {
+  const state = status.connection?.state
+  return (
+    state === 'connecting' ||
+    state === 'retrying' ||
+    state === 'flood_control' ||
+    state === 'stopping'
+  )
+}
+
+function connectionLine(status: TelegramBotStatus): string {
+  const connection = status.connection
+  if (connection?.state === 'stopping') return 'Stopping the bot...'
+  if (status.is_running) return 'Bot is running'
+  if (connection?.state === 'retrying') {
+    return `Reconnecting to Telegram. Next attempt in ${connection.retry_in_seconds ?? 0} s; Start Bot tries now.`
+  }
+  if (connection?.state === 'flood_control') {
+    return `Telegram asked the bot to wait. Next attempt in ${connection.retry_in_seconds ?? 0} s.`
+  }
+  if (connection?.state === 'connecting') return 'Connecting to Telegram...'
+  if (connection?.state === 'token_rejected') {
+    return 'Telegram did not accept the bot token. Copy it again from BotFather, save it under Configuration, then press Start Bot.'
+  }
+  return 'Bot is stopped'
+}
 
 interface TelegramIndexData {
   bot_status: TelegramBotStatus
@@ -69,6 +119,34 @@ export default function TelegramIndex() {
     fetchData()
   }, [])
 
+  const settling = data !== null && isSettling(data.bot_status)
+  const stopping = data?.bot_status.connection?.state === 'stopping'
+
+  useEffect(() => {
+    if (!settling) return
+    let cancelled = false
+    let reading = false
+    const refresh = async () => {
+      if (reading) return
+      reading = true
+      try {
+        const status = await telegramApi.getBotStatus()
+        if (!cancelled) {
+          setData((current) => (current ? { ...current, bot_status: status } : current))
+        }
+      } catch {
+        // A missed read changes nothing on screen; the next one follows.
+      } finally {
+        reading = false
+      }
+    }
+    const interval = setInterval(refresh, STATUS_REFRESH_MS)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [settling])
+
   const fetchData = async () => {
     try {
       const response = await webClient.get<{ status: string; data: TelegramIndexData }>(
@@ -90,7 +168,6 @@ export default function TelegramIndex() {
       )
       if (response.data.status === 'success') {
         showToast.success(response.data.message || 'Bot started successfully', 'telegram')
-        fetchData()
       } else {
         showToast.error(response.data.message || 'Failed to start bot', 'telegram')
       }
@@ -100,6 +177,9 @@ export default function TelegramIndex() {
     } finally {
       setIsStarting(false)
     }
+    // A start that did not get through yet leaves the bot trying, which the
+    // status card shows.
+    fetchData()
   }
 
   const handleStopBot = async () => {
@@ -176,8 +256,8 @@ export default function TelegramIndex() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      <div className="flex items-center justify-center py-16 text-text-2">
+        <Spinner size={20} />
       </div>
     )
   }
@@ -185,7 +265,7 @@ export default function TelegramIndex() {
   if (!data) {
     return (
       <div className="flex items-center justify-center py-16">
-        <p className="text-muted-foreground">Failed to load Telegram data</p>
+        <p className="text-sm leading-5 text-text-2">Failed to load Telegram data</p>
       </div>
     )
   }
@@ -196,206 +276,205 @@ export default function TelegramIndex() {
   const activeUsers = safeUsers.filter((u) => u.notifications_enabled).length
 
   return (
-    <div className="py-6 space-y-6">
+    <div data-page-flush className={PAGE}>
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <MessageSquare className="h-6 w-6" />
-            Telegram Bot
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            Manage your Telegram bot for trade notifications
-          </p>
-        </div>
-        <div className="flex gap-2">
-          {bot_status.is_running ? (
-            <Button variant="destructive" onClick={handleStopBot} disabled={isStopping}>
-              <PowerOff className="h-4 w-4 mr-2" />
-              {isStopping ? 'Stopping...' : 'Stop Bot'}
-            </Button>
-          ) : (
-            <Button onClick={handleStartBot} disabled={isStarting || !bot_status.is_configured}>
-              <Power className="h-4 w-4 mr-2" />
+      <div
+        className={cn(
+          'flex min-h-14 flex-col gap-3 border-b border-line bg-surface p-3 md:flex-row md:items-center md:justify-between xl:px-4',
+          RULE
+        )}
+      >
+        <h1 className="sr-only">Telegram Bot</h1>
+        <p className="text-sm leading-5 text-text-2">
+          Manage your Telegram bot for trade notifications
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {!bot_status.is_running && (
+            <Button
+              className={cn(TOUCH, 'max-md:flex-1')}
+              onClick={handleStartBot}
+              disabled={isStarting || !bot_status.is_configured}
+            >
+              <Power />
               {isStarting ? 'Starting...' : 'Start Bot'}
             </Button>
           )}
-          <Link to="/telegram/config">
-            <Button variant="outline">
-              <Settings className="h-4 w-4 mr-2" />
-              Configuration
+          {(bot_status.is_running || settling) && !stopping && (
+            <Button
+              // An action on the page is outlined; solid red is only a confirm
+              // dialog's final button.
+              variant="danger-outline"
+              className={cn(TOUCH, 'max-md:flex-1')}
+              onClick={handleStopBot}
+              disabled={isStopping}
+            >
+              <PowerOff />
+              {isStopping ? 'Stopping...' : 'Stop Bot'}
             </Button>
-          </Link>
+          )}
+          <Button variant="secondary" className={TOUCH} asChild>
+            <Link to="/telegram/config">
+              <Settings />
+              Configuration
+            </Link>
+          </Button>
         </div>
       </div>
 
-      {/* Status Card */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <div
-                className={`w-12 h-12 rounded-full flex items-center justify-center ${
-                  bot_status.is_running ? 'bg-green-500' : 'bg-gray-400'
-                }`}
-              >
-                <Bot className="h-6 w-6 text-white" />
-              </div>
-              <div>
-                <CardTitle>
-                  {config.bot_username ? `@${config.bot_username}` : 'Bot Not Configured'}
-                </CardTitle>
-                <CardDescription>
-                  {bot_status.is_running ? 'Bot is running' : 'Bot is stopped'}
-                </CardDescription>
-              </div>
-            </div>
-            <Badge
-              variant={bot_status.is_running ? 'default' : 'secondary'}
-              className={bot_status.is_running ? 'bg-green-500 hover:bg-green-600' : ''}
+      <div className="grid flex-1 content-start lg:grid-cols-[360px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:content-stretch xl:grid-cols-[400px_minmax(0,1fr)]">
+        {/* Status */}
+        <div
+          className={cn('flex items-start gap-3 border-b border-line p-3 lg:border-r xl:p-4', RULE)}
+        >
+          <div
+            className={cn(
+              'flex size-10 shrink-0 items-center justify-center rounded-full',
+              bot_status.is_running ? 'bg-profit-soft text-profit' : 'bg-raised text-text-3'
+            )}
+          >
+            <Bot className="size-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p
+              className={cn(
+                'truncate text-sm leading-5 font-medium text-foreground',
+                config.bot_username && 'font-mono'
+              )}
             >
+              {config.bot_username ? `@${config.bot_username}` : 'Bot Not Configured'}
+            </p>
+            <p className="text-xs leading-4 text-text-2">{connectionLine(bot_status)}</p>
+          </div>
+          {settling ? (
+            <Badge variant="warning">{stopping ? 'Stopping' : 'Reconnecting'}</Badge>
+          ) : (
+            <Badge variant={bot_status.is_running ? 'profit' : 'secondary'}>
               {bot_status.is_running ? 'Online' : 'Offline'}
             </Badge>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="text-center p-3 bg-muted rounded-lg">
-              <p className="text-2xl font-bold">{safeUsers.length}</p>
-              <p className="text-sm text-muted-foreground">Total Users</p>
-            </div>
-            <div className="text-center p-3 bg-muted rounded-lg">
-              <p className="text-2xl font-bold">{activeUsers}</p>
-              <p className="text-sm text-muted-foreground">Active Users</p>
-            </div>
-            <div className="text-center p-3 bg-muted rounded-lg">
-              <p className="text-2xl font-bold">{safeStats.reduce((sum, s) => sum + s.count, 0)}</p>
-              <p className="text-sm text-muted-foreground">Commands (7d)</p>
-            </div>
-            <div className="text-center p-3 bg-muted rounded-lg">
-              <p className="text-2xl font-bold">{config.rate_limit_per_minute}</p>
-              <p className="text-sm text-muted-foreground">Rate Limit/min</p>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
+          )}
+        </div>
 
-      {/* Quick Actions */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Link to="/telegram/config">
-          <Card className="h-full hover:shadow-lg transition-shadow cursor-pointer group">
-            <CardHeader className="pb-2">
-              <div className="w-10 h-10 rounded-lg bg-blue-500 flex items-center justify-center">
-                <Settings className="h-5 w-5 text-white" />
+        {/* Figures */}
+        <div className="grid grid-cols-2 md:grid-cols-4">
+          <Figure label="Total Users" value={safeUsers.length} />
+          <Figure label="Active Users" value={activeUsers} />
+          <Figure label="Commands (7d)" value={safeStats.reduce((sum, s) => sum + s.count, 0)} />
+          <Figure label="Rate Limit/min" value={config.rate_limit_per_minute} />
+        </div>
+
+        {/* Quick Actions */}
+        <div className={cn('flex flex-col lg:border-r lg:border-line', RULE)}>
+          {BOT_PAGES.map(({ to, icon: Icon, title, description }) => (
+            <Link
+              key={to}
+              to={to}
+              className={cn(
+                'flex min-h-14 items-center gap-3 border-b border-line px-3 py-2 transition-colors hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring xl:px-4',
+                RULE
+              )}
+            >
+              <Icon className="size-5 shrink-0 text-text-2" />
+              <div className="min-w-0 flex-1">
+                <h3 className="text-sm leading-5 font-medium text-foreground">{title}</h3>
+                <p className="text-xs leading-4 text-text-2">{description}</p>
               </div>
-            </CardHeader>
-            <CardContent>
-              <h3 className="font-semibold group-hover:text-primary transition-colors flex items-center gap-2">
-                Configuration
-                <ArrowRight className="h-4 w-4 opacity-0 group-hover:opacity-100 transition-opacity" />
-              </h3>
-              <p className="text-sm text-muted-foreground">Configure bot settings</p>
-            </CardContent>
-          </Card>
-        </Link>
+              <ChevronRight className="size-4 shrink-0 text-text-3" />
+            </Link>
+          ))}
 
-        <Link to="/telegram/users">
-          <Card className="h-full hover:shadow-lg transition-shadow cursor-pointer group">
-            <CardHeader className="pb-2">
-              <div className="w-10 h-10 rounded-lg bg-green-500 flex items-center justify-center">
-                <Users className="h-5 w-5 text-white" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <h3 className="font-semibold group-hover:text-primary transition-colors flex items-center gap-2">
-                Users
-                <ArrowRight className="h-4 w-4 opacity-0 group-hover:opacity-100 transition-opacity" />
-              </h3>
-              <p className="text-sm text-muted-foreground">Manage linked users</p>
-            </CardContent>
-          </Card>
-        </Link>
-
-        <Link to="/telegram/analytics">
-          <Card className="h-full hover:shadow-lg transition-shadow cursor-pointer group">
-            <CardHeader className="pb-2">
-              <div className="w-10 h-10 rounded-lg bg-purple-500 flex items-center justify-center">
-                <BarChart3 className="h-5 w-5 text-white" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <h3 className="font-semibold group-hover:text-primary transition-colors flex items-center gap-2">
-                Analytics
-                <ArrowRight className="h-4 w-4 opacity-0 group-hover:opacity-100 transition-opacity" />
-              </h3>
-              <p className="text-sm text-muted-foreground">View usage statistics</p>
-            </CardContent>
-          </Card>
-        </Link>
-
-        <Card className="h-full">
-          <CardHeader className="pb-2">
-            <div className="w-10 h-10 rounded-lg bg-orange-500 flex items-center justify-center">
-              <Send className="h-5 w-5 text-white" />
+          <div
+            className={cn(
+              'flex min-h-14 items-center gap-3 border-b border-line px-3 py-2 xl:px-4',
+              RULE
+            )}
+          >
+            <Send className="size-5 shrink-0 text-text-2" />
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm leading-5 font-medium text-foreground">Test Message</h3>
+              <p className="text-xs leading-4 text-text-2">Send a test notification</p>
             </div>
-          </CardHeader>
-          <CardContent>
-            <h3 className="font-semibold">Test Message</h3>
-            <p className="text-sm text-muted-foreground mb-3">Send a test notification</p>
             <Button
               size="sm"
-              variant="outline"
+              variant="secondary"
+              className={TOUCH}
               onClick={handleSendTest}
               disabled={isSendingTest || !bot_status.is_running}
             >
               {isSendingTest ? 'Sending...' : 'Send Test'}
             </Button>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
 
-      {/* Your Telegram Link Status */}
-      {data.telegram_user && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Bell className="h-5 w-5" />
-              Your Telegram Link
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="font-medium">
-                  @{data.telegram_user.telegram_username || data.telegram_user.first_name}
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  Notifications: {data.telegram_user.notifications_enabled ? 'Enabled' : 'Disabled'}
-                </p>
+          {/* Your Telegram Link Status */}
+          {data.telegram_user && (
+            <Card className={cn('border-0 border-b', RULE)}>
+              <CardHeader>
+                <CardTitle>Your Telegram Link</CardTitle>
+              </CardHeader>
+              <CardContent className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate font-mono text-sm leading-5 font-medium text-foreground">
+                    @{data.telegram_user.telegram_username || data.telegram_user.first_name}
+                  </p>
+                  <p className="text-xs leading-4 text-text-2">
+                    Notifications:{' '}
+                    {data.telegram_user.notifications_enabled ? 'Enabled' : 'Disabled'}
+                  </p>
+                </div>
+                <Badge variant={data.telegram_user.notifications_enabled ? 'profit' : 'secondary'}>
+                  {data.telegram_user.notifications_enabled ? 'Active' : 'Inactive'}
+                </Badge>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+
+        <div className="min-w-0">
+          {/* Broadcast Message */}
+          <Card className={cn('border-0 border-b', RULE)}>
+            <CardHeader className={PANEL_HEADER}>
+              <CardTitle>Broadcast Message</CardTitle>
+              <CardDescription className={PANEL_NOTE}>Send a message to all users</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <Textarea
+                placeholder="Enter your message here..."
+                value={broadcastMessage}
+                onChange={(e) => setBroadcastMessage(e.target.value)}
+                rows={4}
+              />
+              <div className="flex flex-col gap-2 md:flex-row-reverse md:items-center md:justify-between">
+                <Button
+                  className={TOUCH}
+                  onClick={handleBroadcast}
+                  disabled={isBroadcasting || !bot_status.is_running || !config.broadcast_enabled}
+                >
+                  <Send />
+                  {isBroadcasting ? 'Broadcasting...' : 'Send Broadcast'}
+                </Button>
+                {!config.broadcast_enabled && (
+                  <p className="text-sm leading-5 text-text-2">
+                    Broadcast is disabled. Enable it in Configuration.
+                  </p>
+                )}
               </div>
-              <Badge variant={data.telegram_user.notifications_enabled ? 'default' : 'secondary'}>
-                {data.telegram_user.notifications_enabled ? 'Active' : 'Inactive'}
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+            </CardContent>
+          </Card>
 
-      {/* Popular Commands Table */}
-      {safeStats.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Popular Commands (Last 7 Days)</CardTitle>
-            <CardDescription>Most used bot commands</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="border rounded-md">
+          {/* Popular Commands Table */}
+          {safeStats.length > 0 && (
+            <Card className="border-0">
+              <CardHeader className={PANEL_HEADER}>
+                <CardTitle>Popular Commands (Last 7 Days)</CardTitle>
+                <CardDescription className={PANEL_NOTE}>Most used bot commands</CardDescription>
+              </CardHeader>
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Command</TableHead>
-                    <TableHead>Count</TableHead>
-                    <TableHead>Percentage</TableHead>
+                    <TableHead className="first:pl-3 xl:first:pl-4">Command</TableHead>
+                    <TableHead className="w-20 text-right">Count</TableHead>
+                    <TableHead className="w-40 last:pr-3 xl:last:pr-4 md:w-48">
+                      Percentage
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -404,19 +483,21 @@ export default function TelegramIndex() {
                     const percentage = totalCommands > 0 ? (stat.count / totalCommands) * 100 : 0
                     return (
                       <TableRow key={stat.command}>
-                        <TableCell>
-                          <Badge variant="outline">/{stat.command}</Badge>
+                        <TableCell className="py-1.5 first:pl-3 xl:first:pl-4">
+                          <Badge variant="secondary" className="font-mono">
+                            /{stat.command}
+                          </Badge>
                         </TableCell>
-                        <TableCell>{stat.count}</TableCell>
-                        <TableCell>
+                        <TableCell className="py-1.5 text-right font-mono">{stat.count}</TableCell>
+                        <TableCell className="py-1.5 last:pr-3 xl:last:pr-4">
                           <div className="flex items-center gap-2">
-                            <div className="w-24 bg-muted rounded-full h-2">
+                            <div className="h-1 flex-1 rounded-full bg-line">
                               <div
-                                className="bg-primary h-2 rounded-full"
+                                className="h-1 rounded-full bg-text-2"
                                 style={{ width: `${percentage}%` }}
                               />
                             </div>
-                            <span className="text-sm text-muted-foreground w-12">
+                            <span className="w-14 text-right font-mono text-text-2">
                               {percentage.toFixed(1)}%
                             </span>
                           </div>
@@ -426,43 +507,10 @@ export default function TelegramIndex() {
                   })}
                 </TableBody>
               </Table>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Broadcast Message */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Radio className="h-5 w-5" />
-            Broadcast Message
-          </CardTitle>
-          <CardDescription>Send a message to all users</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <Textarea
-            placeholder="Enter your message here..."
-            value={broadcastMessage}
-            onChange={(e) => setBroadcastMessage(e.target.value)}
-            rows={4}
-          />
-          <div className="flex justify-end">
-            <Button
-              onClick={handleBroadcast}
-              disabled={isBroadcasting || !bot_status.is_running || !config.broadcast_enabled}
-            >
-              <Send className="h-4 w-4 mr-2" />
-              {isBroadcasting ? 'Broadcasting...' : 'Send Broadcast'}
-            </Button>
-          </div>
-          {!config.broadcast_enabled && (
-            <p className="text-sm text-muted-foreground">
-              Broadcast is disabled. Enable it in Configuration.
-            </p>
+            </Card>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       {/* Broadcast Confirmation Dialog */}
       <AlertDialog open={showBroadcastConfirm} onOpenChange={setShowBroadcastConfirm}>
@@ -473,15 +521,19 @@ export default function TelegramIndex() {
               Are you sure you want to send this message to all users?
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <div className="bg-muted p-3 rounded-lg my-4">
-            <p className="text-sm whitespace-pre-wrap">{broadcastMessage}</p>
+          <div className="rounded-md bg-raised p-3">
+            <p className="text-sm leading-5 whitespace-pre-wrap text-foreground">
+              {broadcastMessage}
+            </p>
           </div>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-xs leading-4 text-text-2">
             This will be sent to {activeUsers} active users ({safeUsers.length} total users)
           </p>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmBroadcast}>Send Broadcast</AlertDialogAction>
+            <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
+            <AlertDialogAction className="max-md:h-11" onClick={confirmBroadcast}>
+              Send Broadcast
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

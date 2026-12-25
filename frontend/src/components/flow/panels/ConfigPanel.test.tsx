@@ -228,16 +228,15 @@ describe('the options node strike offset', () => {
   })
 
   it('offers out to the same window the strike picker uses', () => {
-    /** Not the executor's full ITM50/OTM50: an offset further out than the
-     * chain endpoint returns names a contract the panel cannot show. A leg
-     * already storing one is kept by the test above. */
+    /** The executor's full ITM50/OTM50, which is also the window the chain
+     * endpoint returns, so every offset offered has a strike to show. */
     fireEvent.click(renderOptionsOrder('ATM'))
     const offered = screen.getAllByRole('option').map((option) => option.textContent)
 
     expect(offered).toContain('OTM12')
-    expect(offered).toContain('OTM25')
-    expect(offered).toContain('ITM25')
-    expect(offered).not.toContain('OTM26')
+    expect(offered).toContain('OTM50')
+    expect(offered).toContain('ITM50')
+    expect(offered).not.toContain('OTM51')
   })
 })
 

@@ -31,6 +31,8 @@ import blueprints.agent as agent_routes
 from limiter import limiter
 from services.agent import chatgpt_oauth, chatgpt_transfer
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 TOOL_PATH = Path(__file__).resolve().parents[1] / "scripts" / "chatgpt_sign_in.py"
 
 

@@ -182,6 +182,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/modifygttorder \
 |-------|-------|
 | `trigger_id is required` (400) | Missing `trigger_id` |
 | `Modify GTT order is not allowed in Semi-Auto mode` (403) | User in Semi-Auto mode |
+| `OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.` (503) | The order mode could not be read; nothing was sent |
 | `triggerprice_sl: Stoploss trigger must be less than target trigger` | OCO with `triggerprice_sl >= triggerprice_tg` |
 | `GTT supports only CNC (delivery) or NRML (overnight F&O); MIS is intraday-only.` | `product=MIS` submitted |
 | `Failed to fetch last_price from broker quotes` (502) | Broker quotes endpoint unavailable |

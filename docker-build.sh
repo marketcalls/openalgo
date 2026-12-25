@@ -263,6 +263,8 @@ start_container() {
             -v openalgo_log:/app/log \
             -v openalgo_strategies:/app/strategies \
             -v openalgo_keys:/app/keys \
+            -v openalgo_home:/home/appuser \
+            -e OPENALGO_CONTAINER=${CONTAINER_NAME} \
             -v "$(pwd)/.env:/app/.env" \
             --tmpfs /app/tmp:size=1g,mode=1777 \
             --restart unless-stopped \

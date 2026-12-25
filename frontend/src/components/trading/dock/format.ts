@@ -30,7 +30,7 @@ export function signedQty(value: number): string {
   return '0'
 }
 
-/** The direction a signed figure takes, for the emerald and rose the watchlist uses. */
+/** The direction a signed figure takes, which picks the tone of its cell. */
 export function direction(value: number): 'up' | 'down' | 'flat' {
   if (value > 0) return 'up'
   if (value < 0) return 'down'
@@ -71,7 +71,7 @@ export function timeKey(timestamp: string): number | null {
  * readable clock in it yields the clock, and anything else is shown as sent.
  */
 export function formatTime(timestamp: string): string {
-  if (!timestamp) return '-'
+  if (!timestamp) return '--'
   const date = parseTimestamp(timestamp)
   if (date === null) {
     const clock = timestamp.match(/(\d{2}:\d{2}:\d{2})/)

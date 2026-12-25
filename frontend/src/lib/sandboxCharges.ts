@@ -5,8 +5,18 @@
 // server (sandbox/charges.py); nothing here computes a charge.
 
 import type { ChargeBreakdown, ChargeMarket } from '@/api/sandbox-charges'
+import { MISSING } from '@/lib/classes'
 
-export type Money = (value: number) => string
+/** A money figure, or the missing-value mark when the server sent none. */
+export type Money = (value: number | null | undefined) => string
+
+/**
+ * A page's currency format as a Money: a figure the server did not send reads
+ * as the missing-value mark, never as 0.00.
+ */
+export function moneyOf(format: (value: number) => string): Money {
+  return (value) => (value === undefined || value === null ? MISSING : format(value))
+}
 
 export interface ChargeLine {
   key: keyof ChargeBreakdown
@@ -88,9 +98,9 @@ export function describePlan(
   return none
 }
 
-/** The text colour for a profit, a loss, or neither. */
+/** The text colour for a profit, a loss, or neither: the theme's tones, so each look sets them. */
 export function pnlColor(value: number): string {
-  if (value > 0) return 'text-green-500'
-  if (value < 0) return 'text-red-500'
+  if (value > 0) return 'text-profit'
+  if (value < 0) return 'text-loss'
   return ''
 }

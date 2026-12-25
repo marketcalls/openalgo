@@ -1,0 +1,305 @@
+{
+  "suite": "cache-performance",
+  "budget": [
+    {
+      "measurement": "locked-cache-latency.hit.p95",
+      "max": 25,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A LockedTTLCache hit is a dict read under a lock, about 2 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "locked-cache-latency.hit.p95",
+      "max": 6,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A LockedTTLCache hit is a dict read under a lock, about 2 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "locked-cache-latency.miss.p95",
+      "max": 25,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A LockedTTLCache miss is cheaper than a hit, about 1.4 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "locked-cache-latency.miss.p95",
+      "max": 5,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A LockedTTLCache miss is cheaper than a hit, about 1.4 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "locked-cache-latency.fill.p95",
+      "max": 50,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A generation-checked fill takes the lock twice, about 4 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "locked-cache-latency.fill.p95",
+      "max": 12,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A generation-checked fill takes the lock twice, about 4 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "auth-token-latency.hit.p95",
+      "max": 250,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A cached broker token read, with its coherent-read checks, is about 24 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "auth-token-latency.hit.p95",
+      "max": 60,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A cached broker token read, with its coherent-read checks, is about 24 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "auth-token-latency.miss.p95",
+      "max": 5000,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A token read from the database and decrypted is about 400 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "auth-token-latency.miss.p95",
+      "max": 1200,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A token read from the database and decrypted is about 400 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "auth-token-latency.miss_over_hit",
+      "min": 3,
+      "reason": "The token cache must save at least three times its own cost; it saves about 18 times."
+    },
+    {
+      "measurement": "api-key-latency.hit.p95",
+      "max": 100,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A cached API key verification hashes the key once, about 10 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "api-key-latency.hit.p95",
+      "max": 30,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A cached API key verification hashes the key once, about 10 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "api-key-latency.miss_over_hit",
+      "min": 100,
+      "reason": "The verified key cache exists to skip Argon2; a miss costs about 10,000 hits."
+    },
+    {
+      "measurement": "symbol-lookup-latency.get_token.p95",
+      "max": 40,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A token lookup over 100,000 symbols is one dict read, about 4 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "symbol-lookup-latency.get_token.p95",
+      "max": 10,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A token lookup over 100,000 symbols is one dict read, about 4 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "symbol-lookup-latency.get_symbol.p95",
+      "max": 40,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A symbol lookup over 100,000 symbols is one dict read, about 4 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "symbol-lookup-latency.get_symbol.p95",
+      "max": 10,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A symbol lookup over 100,000 symbols is one dict read, about 4 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "symbol-lookup-latency.search.p95",
+      "max": 1000000,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "An unfiltered search scans all 100,000 symbols, about 120 ms at p95 for a broad term such as NIFTY. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "symbol-lookup-latency.search.p95",
+      "max": 250000,
+      "profiles": [
+        "local"
+      ],
+      "reason": "An unfiltered search scans all 100,000 symbols, about 120 ms at p95 for a broad term such as NIFTY. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "symbol-cache-memory.mb_per_100k",
+      "max": 200,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "100,000 symbols keep about 121 MB (1,272 bytes each) on Python 3.14. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "symbol-cache-memory.mb_per_100k",
+      "max": 150,
+      "profiles": [
+        "local"
+      ],
+      "reason": "100,000 symbols keep about 121 MB (1,272 bytes each) on Python 3.14. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "symbol-cache-memory.peak_mb_per_100k",
+      "max": 400,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "A load of 100,000 symbols peaks at about 257 MB with the ORM rows alive. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "symbol-cache-memory.peak_mb_per_100k",
+      "max": 330,
+      "profiles": [
+        "local"
+      ],
+      "reason": "A load of 100,000 symbols peaks at about 257 MB with the ORM rows alive. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "symbol-cache-memory.load_seconds",
+      "max": 60,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "Loading 100,000 symbols under tracemalloc takes about 7 s. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "symbol-cache-memory.load_seconds",
+      "max": 15,
+      "profiles": [
+        "local"
+      ],
+      "reason": "Loading 100,000 symbols under tracemalloc takes about 7 s. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "symbol-fallback-after-rollover.cached.p95",
+      "max": 40,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "Before the reset a lookup is a dict read, about 4 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "symbol-fallback-after-rollover.cached.p95",
+      "max": 10,
+      "profiles": [
+        "local"
+      ],
+      "reason": "Before the reset a lookup is a dict read, about 4 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "symbol-fallback-after-rollover.fallback.p95",
+      "max": 5000,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "After the reset a lookup is one indexed SQLite query, about 340 us at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "symbol-fallback-after-rollover.fallback.p95",
+      "max": 1000,
+      "profiles": [
+        "local"
+      ],
+      "reason": "After the reset a lookup is one indexed SQLite query, about 340 us at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "symbol-fallback-after-rollover.fallback.search.p95",
+      "max": 2000000,
+      "profiles": [
+        "ci"
+      ],
+      "reason": "After the reset a search is a LIKE scan of 100,000 rows, about 320 ms at p95. Generous on a shared CI runner."
+    },
+    {
+      "measurement": "symbol-fallback-after-rollover.fallback.search.p95",
+      "max": 600000,
+      "profiles": [
+        "local"
+      ],
+      "reason": "After the reset a search is a LIKE scan of 100,000 rows, about 320 ms at p95. Measured on the reference machine with room for noise."
+    },
+    {
+      "measurement": "symbol-fallback-after-rollover.fallback.statements_per_lookup",
+      "max": 1,
+      "reason": "After the reset a lookup costs one statement; more is a fallback that queries per field."
+    },
+    {
+      "measurement": "replay-hit-ratio.hit_ratio.*",
+      "min": 0.99,
+      "reason": "Seeded and machine independent: each read path is answered from its cache on 99.35 to 100 percent of 3,000 replayed requests."
+    },
+    {
+      "measurement": "replay-hit-ratio.statements_per_call.get_auth_token_broker",
+      "max": 1,
+      "reason": "The cached broker token still checks revocation with one SELECT per call, by design; a second statement is a cache that stopped caching."
+    },
+    {
+      "measurement": "replay-hit-ratio.statements_per_call.verify_api_key",
+      "max": 0.01,
+      "reason": "A verified key costs no statement; 6 in 3,000 calls are the cold start and the order mode switch clearing every key."
+    },
+    {
+      "measurement": "replay-hit-ratio.statements_per_call.get_order_mode",
+      "max": 0.01,
+      "reason": "The order mode is read once per user and after each clear; about 0.007 statements per call."
+    },
+    {
+      "measurement": "replay-hit-ratio.statements_per_call.get_token",
+      "max": 0,
+      "reason": "A symbol lookup inside the session never reaches the database."
+    }
+  ],
+  "regression": [
+    {
+      "measurement": "*.p50",
+      "direction": "lower",
+      "max_percent": 50,
+      "reason": "A latency median half again as slow as the baseline on the same machine is a real change, not noise."
+    },
+    {
+      "measurement": "symbol-cache-memory.mb_per_100k",
+      "direction": "lower",
+      "max_percent": 10,
+      "reason": "Memory per symbol barely moves between runs; 10 percent more is a new field or index."
+    },
+    {
+      "measurement": "replay-hit-ratio.hit_ratio.*",
+      "direction": "higher",
+      "max_percent": 1,
+      "reason": "The replay is seeded, so a hit ratio moves only when caching or invalidation changes."
+    }
+  ]
+}

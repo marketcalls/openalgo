@@ -243,7 +243,9 @@ Real-time notifications and command execution:
 - **CodeMirror** for Python and JSON editing with syntax highlighting and themes
 - **xyflow/React Flow** for visual Flow strategy builder
 - **OpenAlgo Charts** for every chart: the trading terminal, scalping, P&L and market data visualization
-- Light and Dark themes with 8 accent colors
+- Live light and Live dark looks with a Magenta, Violet or Ink accent, and a distinct Analyzer look so sandbox orders are never mistaken for live ones
+- Navigation in a side rail or a top bar
+- Mona Sans and Geist Mono shipped with the app
 - Mobile-friendly responsive design
 
 ## Supported Platforms
@@ -335,7 +337,7 @@ OpenAlgo is part of a larger open-source trading ecosystem:
 - **Disk**: 1GB
 - **CPU**: 1 vCPU
 - **Python**: 3.12 or newer
-- **Node.js**: 22.23.4+ (22.x), 24.22.1+ (24.x), or 26.12.1+ (for frontend development; see `frontend/package.json`)
+- **Node.js**: 22.24.0+ (22.x), 24.24.0+ (24.x), or 26.15.1+ (for frontend development; see `frontend/package.json`)
 
 ### Quick Start with UV
 
@@ -416,6 +418,12 @@ We welcome contributions! To contribute:
 - **YouTube**: [@openalgo](https://www.youtube.com/@openalgo)
 - **GitHub Issues**: [Report bugs or request features](https://github.com/marketcalls/openalgo/issues)
 
+## Openflare Technologies Ecosystem
+
+This project is part of the **Openflare Technologies Ecosystem**, created by **Rajandran R** and developed and maintained by **Openflare Technologies**.
+
+Website: [openflare.in](https://openflare.in)
+
 ## License
 
 OpenAlgo is released under the **AGPL V3.0 License**. See [License.md](License.md) for details.
@@ -440,6 +448,8 @@ The AI Agent at `/agent` is deliberately LLM-agnostic. The agent loop and the pr
 - **[Radix UI](https://www.radix-ui.com)** - MIT License - Unstyled, accessible UI components
 - **[Tailwind CSS](https://tailwindcss.com)** - MIT License - Utility-first CSS framework
 - **[Lucide](https://lucide.dev)** - ISC License - Beautiful & consistent icon library
+- **[Mona Sans](https://github.com/github/mona-sans)** - SIL Open Font License 1.1 - The typeface for words
+- **[Geist Mono](https://github.com/vercel/geist-font)** - SIL Open Font License 1.1 - The typeface for figures, symbols and IDs
 
 ### Data Visualization
 - **[OpenAlgo Charts](https://github.com/marketcalls/openalgo-charts)** - Apache 2.0 - Financial charting engine behind every chart in the app

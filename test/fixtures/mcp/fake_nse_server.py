@@ -25,7 +25,11 @@ Knobs, all attributes that may be changed while the server runs:
   (every request gets a 307 to another host); ``not_json`` (a 200 that is not
   JSON); ``drip`` (``tools/call`` starts a ``text/event-stream`` reply and
   sends a keep-alive comment every ``drip_s`` for ``hang_s``, never the
-  answer).
+  answer); ``late`` (``tools/call`` starts a ``text/event-stream`` reply and
+  sends the answer after ``hang_s``).
+- ``next_calls``: how the next ``tools/call`` requests are answered, one
+  entry each and before ``mode`` applies: an HTTP status such as ``504``, or
+  ``"hang"`` (wait ``hang_s``, then answer). Empty by default.
 - ``hang_s``, ``delay_s`` and ``drip_s``: seconds. :meth:`close` releases
   every hang and drip at once.
 - ``sse``: answer with ``text/event-stream`` instead of a JSON body.
@@ -34,6 +38,8 @@ Knobs, all attributes that may be changed while the server runs:
   tool's description, as a careless server might.
 - ``result_text``: the text a ``tools/call`` returns. Default: a JSON echo of
   the server path, the tool and its arguments.
+- ``result_content`` and ``structured``: the ``content`` list and the
+  ``structuredContent`` a ``tools/call`` returns, in place of ``result_text``.
 - ``refusal_text``: the body of an ``http_500``, ``http_403`` or ``http_401``
   answer.
 
@@ -90,6 +96,7 @@ MODES = frozenset(
         "redirect",
         "not_json",
         "drip",
+        "late",
     }
 )
 
@@ -232,7 +239,7 @@ class _McpHandler(BaseHTTPRequestHandler):
                 "result": {
                     "protocolVersion": params.get("protocolVersion", "2025-06-18"),
                     "capabilities": {"tools": {}},
-                    "serverInfo": {"name": fake.server_name, "version": "1.0"},
+                    "serverInfo": fake.server_info or {"name": fake.server_name, "version": "1.0"},
                 },
             },
             {"Mcp-Session-Id": new_session},
@@ -263,8 +270,30 @@ class _McpHandler(BaseHTTPRequestHandler):
         except OSError:
             return
 
+    def _late(self, message: Mapping[str, Any]) -> None:
+        fake = self.fake
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.flush()
+            fake._wait(fake.hang_s)
+            text = json.dumps(message, ensure_ascii=False)
+            self.wfile.write(f"event: message\ndata: {text}\n\n".encode())
+            self.wfile.flush()
+        except OSError:
+            return
+
     def _call(self, request_id: Any, params: Mapping[str, Any], mode: str) -> None:
         fake = self.fake
+        scripted = fake._next_call()
+        if isinstance(scripted, int):
+            self._send(scripted, fake.refusal_text.encode("utf-8"))
+            return
+        if scripted == "hang":
+            fake._wait(fake.hang_s)
         name = params.get("name")
         arguments = params.get("arguments") or {}
         known = {tool.get("name") for tool in fake.listed_tools(self.path)}
@@ -294,7 +323,13 @@ class _McpHandler(BaseHTTPRequestHandler):
             text = fake.result_text
             if text is None:
                 text = json.dumps({"path": self.path, "tool": name, "arguments": arguments})
-            result = {"content": [{"type": "text", "text": text}]}
+            content = fake.result_content or [{"type": "text", "text": text}]
+            result = {"content": [dict(item) for item in content]}
+            if fake.structured is not None:
+                result["structuredContent"] = fake.structured
+        if mode == "late":
+            self._late({"jsonrpc": "2.0", "id": request_id, "result": result})
+            return
         self._answer({"jsonrpc": "2.0", "id": request_id, "result": result})
 
 
@@ -311,8 +346,11 @@ class FakeMcpServer:
         require_header: ``(name, value)`` every request must carry.
         echo_header: Echo the received header value into a tool description.
         result_text: Text a ``tools/call`` returns.
+        result_content: The ``content`` list a ``tools/call`` returns instead.
+        structured: The ``structuredContent`` a ``tools/call`` returns.
         refusal_text: The body of an ``http_*`` answer.
         server_name: The ``serverInfo.name`` in ``initialize``.
+        server_info: The whole ``serverInfo``, in place of ``server_name``.
     """
 
     def __init__(
@@ -327,8 +365,11 @@ class FakeMcpServer:
         require_header: tuple[str, str] | None = None,
         echo_header: bool = False,
         result_text: str | None = None,
+        result_content: Sequence[Mapping[str, Any]] | None = None,
+        structured: Any = None,
         refusal_text: str = "refused",
         server_name: str = "fake-mcp",
+        server_info: Mapping[str, Any] | None = None,
     ) -> None:
         self.routes = {path: [dict(tool) for tool in tools] for path, tools in routes.items()}
         self.mode = mode
@@ -339,8 +380,12 @@ class FakeMcpServer:
         self.require_header = require_header
         self.echo_header = echo_header
         self.result_text = result_text
+        self.result_content = result_content
+        self.structured = structured
         self.refusal_text = refusal_text
         self.server_name = server_name
+        self.server_info = dict(server_info) if server_info else None
+        self.next_calls: list[int | str] = []
         self.requests: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._sessions: set[str] = set()
@@ -427,6 +472,10 @@ class FakeMcpServer:
 
     def _wait(self, seconds: float) -> None:
         self._release.wait(seconds)
+
+    def _next_call(self) -> int | str | None:
+        with self._lock:
+            return self.next_calls.pop(0) if self.next_calls else None
 
     def _handler(self) -> type[BaseHTTPRequestHandler]:
         class Handler(_McpHandler):

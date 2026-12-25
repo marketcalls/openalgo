@@ -832,7 +832,7 @@ on. Every underlying in the table above decides both by name:
 |---|---|---|
 | NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50 | `NSE_INDEX` (the index level) | `NFO` |
 | SENSEX, BANKEX, SENSEX50 | `BSE_INDEX` (the index level) | `BFO` |
-| GOLD, GOLDM, SILVER, SILVERM, CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, MCXBULLDEX | `MCX` (the **near-month future**) | `MCX` |
+| GOLD, GOLDM, SILVER, SILVERM, CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, MCXBULLDEX | `MCX` (the **future the expiry's options are written on**) | `MCX` |
 
 MCX differs from the equity segments in two ways that matter when writing a
 workflow by hand:
@@ -840,9 +840,11 @@ workflow by hand:
 - **There is no separate derivatives exchange.** NFO is to NSE what nothing is
   to MCX - the future, the option and the quote all live on `MCX`.
 - **There is no spot instrument.** `CRUDEOIL` on its own is not a tradable
-  symbol, so the ATM strike is priced off the nearest unexpired future
-  (`CRUDEOIL21SEP26FUT`), resolved automatically. If no unexpired future exists
-  the node fails rather than guessing a reference price.
+  symbol, so the ATM strike is priced off the future the chosen expiry's
+  options are written on, resolved automatically: the first future expiring on
+  or after the option, so a `17NOV26` leg reads `CRUDEOIL19NOV26FUT` even while
+  the October future is still trading. If no such future is listed the node
+  fails rather than guessing a reference price.
 
 The `exchange` field is a **fallback, not an override**: it is read only when
 `underlying` is not one of the names above, which is how you reach a stock
@@ -2037,7 +2039,7 @@ guard that refuses to run live.
 | `expiry` | `{status, message, data: ["04-AUG-26", ...]}` | `{{e.data[0]}}` |
 | `optionSymbol` | `{status, symbol, exchange, lotsize, tick_size, freeze_qty, underlying_ltp}` (**flat, not under `data`**) | `{{os.symbol}}`, `{{os.lotsize}}` |
 | `optionChain` | `{status, underlying, underlying_ltp, expiry_date, atm_strike, chain: [{strike, ce: {...}, pe: {...}}]}` | `{{ch.atm_strike}}`, `{{ch.chain[0].ce.ltp}}` |
-| `syntheticFuture` | `{status, underlying, expiry, atm_strike, synthetic_future_price, underlying_ltp}` | `{{sf.synthetic_future_price}}` |
+| `syntheticFuture` | `{status, underlying, expiry, atm_strike, synthetic_future_price, forward_source, underlying_ltp}` | `{{sf.synthetic_future_price}}` |
 
 **Condition nodes** do not produce an `outputVariable`; they emit a
 `condition` boolean consumed by edge routing. Reference a condition's *inputs*
@@ -2607,7 +2609,7 @@ Valid `exchange` values across all nodes:
 | `BSE_INDEX` | BSE Indices (same usage as above) |
 | `MCX_INDEX` | MCX sectoral index feeds - MCXBULLDEX, MCXMETLDEX, MCXAGRI (quote only). The tradable MCXBULLDEX futures and options live on `MCX`, not here. |
 | `GLOBAL_INDEX` | Global indices - US30, JAPAN225, HANGSENG, GIFTNIFTY (quote only, Zerodha) |
-| `CRYPTO` | Crypto derivatives (Delta Exchange only) |
+| `CRYPTO` | Crypto spot and derivatives (Delta Exchange and CoinDCX only) |
 
 The index and crypto codes are quote-only or broker-specific; an order node
 using one is accepted by the validator but will be refused by a broker that

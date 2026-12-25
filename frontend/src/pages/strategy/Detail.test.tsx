@@ -3,7 +3,7 @@ import { act, render, renderHook, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const rest = vi.hoisted(() => ({
   get: vi.fn(),
@@ -44,8 +44,11 @@ import {
   type StrategyLiveState,
   useBrokerBook,
 } from '@/api/strategy_module'
-import type { Order, Run, Strategy } from '@/types/strategy_module'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import type { Leg, Order, Run, Strategy } from '@/types/strategy_module'
 import StrategyDetail, { OrdersTab, PositionsTab, TradesTab } from './Detail'
+import { RiskTab } from './detail/RiskTab'
+import { SetupTab } from './detail/SetupTab'
 
 function client() {
   return new QueryClient({
@@ -712,7 +715,7 @@ describe('strategy Positions broker truth', () => {
     for (const label of ['Realized (this run)', 'Unrealized', 'Run total', 'Cumulative realized']) {
       const metric = screen.getByText(label).parentElement
       expect(metric).not.toBeNull()
-      expect(metric).toHaveTextContent('—')
+      expect(metric).toHaveTextContent('--')
       expect(metric).not.toHaveTextContent('0.00')
       expect(metric).not.toHaveTextContent('+125.00')
     }
@@ -1327,7 +1330,7 @@ describe('strategy exit action toasts describe proven state only', () => {
       button: 'Stop & Close Positions',
       confirm: 'Stop & close positions',
       endpoint: '/strategy/api/strategies/7/stop',
-      expected: 'Stop requested — exit orders are pending',
+      expected: 'Stop requested: exit orders are pending',
     },
   ])('keeps $button pending when the API accepted only exit intent', async (contract) => {
     mockRunningDetailReads()
@@ -1360,7 +1363,7 @@ describe('strategy exit action toasts describe proven state only', () => {
     await waitFor(() =>
       expect(rest.post).toHaveBeenCalledWith('/strategy/api/strategies/7/legs/3/close')
     )
-    expect(toast.success).toHaveBeenCalledWith('Leg close requested — exit order is pending')
+    expect(toast.success).toHaveBeenCalledWith('Leg close requested: exit order is pending')
   })
 
   it('uses confirmed-flat wording only when close-leg reports run_stopped', async () => {
@@ -1376,7 +1379,7 @@ describe('strategy exit action toasts describe proven state only', () => {
     await user.click(await screen.findByRole('button', { name: 'Close leg' }))
 
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1))
-    expect(toast.success).toHaveBeenCalledWith('Leg closed — last open leg, run stopped')
+    expect(toast.success).toHaveBeenCalledWith('Leg closed: last open leg, run stopped')
   })
 
   it('warns when a started run has no durable broker acknowledgement', async () => {
@@ -1402,10 +1405,197 @@ describe('strategy exit action toasts describe proven state only', () => {
     await user.click(screen.getByRole('button', { name: 'Start sandbox' }))
 
     await waitFor(() =>
-      expect(rest.post).toHaveBeenCalledWith('/strategy/api/strategies/7/start', { mode: 'sandbox' })
+      expect(rest.post).toHaveBeenCalledWith('/strategy/api/strategies/7/start', {
+        mode: 'sandbox',
+      })
     )
     expect(toast.warning).toHaveBeenCalledWith(
       'Run started, but broker acknowledgement is pending. Check Events and Orders before relying on RMS.'
     )
+  })
+})
+
+describe('phone layout keeps every figure and action in reach', () => {
+  const desktopMatchMedia = window.matchMedia
+
+  beforeEach(() => {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === PHONE_QUERY,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }))
+  })
+
+  afterEach(() => {
+    window.matchMedia = desktopMatchMedia
+  })
+
+  it('lists each position as a row that carries every column of the table', async () => {
+    rest.get.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: [
+          {
+            symbol: 'NIFTY28MAY2625000CE',
+            exchange: 'NFO',
+            product: 'NRML',
+            quantity: -50,
+            average_price: 71.8,
+            ltp: 62.4,
+            pnl: 705,
+          },
+        ],
+      },
+    })
+
+    renderWithQuery(
+      <PositionsTab strategy={strategy} live={live} orders={[]} runs={[]} loading={false} active />
+    )
+
+    const symbol = await screen.findByText('NIFTY28MAY2625000CE')
+    expect(symbol.closest('tr')).toBeNull()
+    const row = symbol.closest('li')
+    expect(row).not.toBeNull()
+    expect(within(row as HTMLElement).getByText('short')).toBeInTheDocument()
+    expect(row?.textContent).toContain('+705.00')
+    expect(row?.textContent).toContain('NFO')
+    expect(row?.textContent).toContain('NRML')
+    expect(row?.textContent).toContain('Net Qty -50')
+    expect(row?.textContent).toContain('Avg Entry 71.80')
+    expect(row?.textContent).toContain('LTP 62.40')
+    expect(row?.textContent).toContain('broker')
+    expect(row?.textContent).toContain('Realized (lifetime) Unavailable')
+  })
+
+  it('pins the kill switch beside the stop action and says why Edit and Delete are unavailable', async () => {
+    rest.get.mockImplementation((url: string) => {
+      if (url === '/strategy/api/strategies/7') {
+        return Promise.resolve({ data: { data: strategy } })
+      }
+      return Promise.resolve({ data: { data: [] } })
+    })
+
+    renderDetail()
+
+    const kill = await screen.findByRole('button', { name: 'KILL SWITCH' })
+    const pinned = kill.parentElement as HTMLElement
+    expect(pinned).toHaveClass('sticky')
+    expect(
+      within(pinned).getByRole('button', { name: 'Stop & Close Positions' })
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled()
+    expect(screen.getByText('Cannot edit while running')).toBeInTheDocument()
+    expect(screen.getByText('Cannot delete while running')).toBeInTheDocument()
+  })
+
+  const batchLeg = {
+    id: 3,
+    segment: 'options',
+    position: 'S',
+    lots: 2,
+    option_type: 'CE',
+    strike_mode: 'atm',
+    atm_offset: 'OTM2',
+    expiry: 'weekly',
+    sl_pts: 30,
+    target_pts: 50,
+    trail: { x: 10, y: 5 },
+    risk_unit: 'points',
+  } satisfies Leg
+
+  it('lists each Setup leg as a row that carries every column of the table', () => {
+    render(
+      <MemoryRouter>
+        <SetupTab strategy={{ ...strategy, legs: [batchLeg] }} />
+      </MemoryRouter>
+    )
+
+    const instrument = screen.getByText('NIFTY', { selector: 'span' })
+    expect(instrument.closest('tr')).toBeNull()
+    const row = instrument.closest('li') as HTMLElement
+    expect(row).not.toBeNull()
+    expect(row.textContent).toContain('#3')
+    expect(within(row).getByText('S')).toBeInTheDocument()
+    expect(row.textContent).toContain('Segment options')
+    expect(row.textContent).toContain('Qty 2lots')
+    expect(row.textContent).toContain('Expiry weekly')
+    expect(row.textContent).toContain('Type CE')
+    expect(row.textContent).toContain('Strike ATM (OTM2)')
+  })
+
+  it('lists each signal leg in Setup with its symbol, exchange, side and unit', () => {
+    const signalLeg = {
+      id: 1,
+      segment: 'futures',
+      symbol: 'RELIANCE30DEC26FUT',
+      exchange: 'NFO',
+      side: 'both',
+      qty: 1,
+      qty_mode: 'lots',
+      expiry: 'monthly',
+    } satisfies Leg
+    render(
+      <MemoryRouter>
+        <SetupTab strategy={{ ...strategy, strategy_kind: 'signal', legs: [signalLeg] }} />
+      </MemoryRouter>
+    )
+
+    const row = screen.getByText('RELIANCE30DEC26FUT').closest('li') as HTMLElement
+    expect(row).not.toBeNull()
+    expect(within(row).getByText('both')).toBeInTheDocument()
+    expect(row.textContent).toContain('Exchange NFO')
+    expect(row.textContent).toContain('Segment futures')
+    expect(row.textContent).toContain('Qty 1lot')
+    expect(row.textContent).toContain('Expiry monthly')
+  })
+
+  it('lists each per-leg risk as a row that carries every column of the table', () => {
+    render(<RiskTab strategy={{ ...strategy, legs: [batchLeg] }} />)
+
+    const type = screen.getByText(/S · options · CE/)
+    expect(type.closest('tr')).toBeNull()
+    const row = type.closest('li') as HTMLElement
+    expect(row).not.toBeNull()
+    expect(row.textContent).toContain('#3')
+    expect(within(row).getByText('points')).toBeInTheDocument()
+    expect(row.textContent).toContain('Stop loss 30 pts')
+    expect(row.textContent).toContain('Target 50 pts')
+    expect(row.textContent).toContain('Trail X / Y 10 pts / 5 pts')
+  })
+})
+
+describe('signal start help mark', () => {
+  it('opens on the first touch tap and closes on Escape', async () => {
+    const signal = {
+      ...strategy,
+      strategy_kind: 'signal',
+      status: 'stopped',
+      current_run_id: null,
+    } satisfies Strategy
+    liveHook.mockReturnValue({ ...live, status: 'idle', runId: null })
+    rest.get.mockImplementation((url: string) => {
+      if (url === '/strategy/api/strategies/7') {
+        return Promise.resolve({ data: { data: signal } })
+      }
+      return Promise.resolve({ data: { data: [] } })
+    })
+    const user = userEvent.setup()
+
+    renderDetail()
+    const mark = await screen.findByRole('button', { name: 'Starts on its first signal' })
+    await user.pointer({ keys: '[TouchA]', target: mark })
+
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(
+      'A signal strategy has no start. Send a long_entry or short_entry to its webhook.'
+    )
+    expect(mark).toHaveAttribute('aria-describedby')
+
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument())
   })
 })

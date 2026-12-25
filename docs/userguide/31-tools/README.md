@@ -8,7 +8,7 @@ Availability depends on the plugin's supported exchanges, broker response fields
 
 ## Accessing the Tools Page
 
-Navigate to **Tools** in the navigation bar (or **More > Tools**), or go directly to `http://127.0.0.1:5000/tools`.
+Choose **Tools** in the side rail (in the top bar style, **Tools** or **More > Tools**; on a phone, **Menu**), or go directly to `http://127.0.0.1:5000/tools`.
 
 You will see a grid of tool cards. Click any card to open that tool.
 
@@ -47,6 +47,8 @@ Real-time option chain with full order capability.
 Historical Greeks charts for ATM options.
 
 - Time-series charts for IV, Delta, Theta, Vega, and Gamma
+- Each candle is priced off the forward its own call and put imply, so a future trading over spot does not lift the call's IV and lower the put's
+- A candle in which one leg did not trade is priced at the median forward-to-underlying ratio of the nearest candles of the same session that gave one, once three have; a session with fewer borrows the nearest session's ratio, and with none in the chart reads off the underlying as before; each point's `forward_source` says which it was
 - ATM strike auto-rolls as spot moves
 - Useful for IV regime analysis and decay studies
 
@@ -55,9 +57,10 @@ Historical Greeks charts for ATM options.
 Open Interest analysis built for intraday decision-making.
 
 - Side-by-side **CE/PE OI bars** across strikes
-- **PCR (Put-Call Ratio)** overlay
+- **PCR (Put-Call Ratio)** overlay, shown as a dash when the expiry has no call OI to divide by
 - **ATM strike marker** that follows spot in real time
 - Identify OI walls and shifts in positioning
+- The OI bars are in lots: MCX open interest as the exchange publishes it, in lots, and NFO and BFO open interest, published in units, divided by the lot size, as is CDS, BCD, NCDEX and CRYPTO open interest, whose unit is not known
 
 ### 6. Max Pain (`/maxpain`)
 
@@ -92,6 +95,7 @@ Simulated intraday ATM straddle P&L with automation.
 - Live-built surface from your broker's option chain data
 - Rotate, zoom, and inspect IV across the entire surface
 - Quickly spot skew, term structure, and volatility arbitrage zones
+- Each expiry is priced off its own forward, the one its ATM call and put imply, so a far expiry's carry does not show up as a bend in the surface
 
 ### 10. GEX Dashboard (`/gex`)
 
@@ -107,6 +111,7 @@ Gamma Exposure (GEX) analysis for market-maker positioning.
 Gamma exposure (GEX) and delta exposure (DEX) for every strike of several expiries at once, as a strike by expiry heatmap.
 
 - Values are in rupees crore. **GEX** is what hedgers would trade for a 1% move in the underlying (calls positive, puts negative). **DEX** is the delta-weighted open interest (call delta x OI + put delta x OI, times spot).
+- MCX open interest arrives in lots, and each lot counts the units its price is quoted in: a GOLDM lot is 100 g quoted per 10 g, so 10; a CRUDEOIL lot is 100 barrels quoted per barrel, so 100.
 - One column per expiry, labelled with days to expiry, so a near expiry and a far one sit side by side.
 - **Peaks** marks each expiry's own largest positive and negative strike (All), only the larger of the two (Max), or none (Off). A near expiry always carries far more gamma than a far one, so the peaks are what make a level on a far expiry visible.
 - **Shade** colours cells against the whole grid (Global) or against each expiry's own largest value (Per expiry).
@@ -122,6 +127,7 @@ Implied Volatility smile curve with skew analysis.
 - **ATM IV** marker
 - Skew measurement between OTM puts and OTM calls
 - Per-expiry toggle
+- IV is solved off the expiry's forward, the one its ATM call and put imply, so a future trading over spot does not show up as skew
 
 ### 13. OI Profile (`/oiprofile`)
 
@@ -199,6 +205,7 @@ Scan NFO and MCX futures calendar spreads using near/far expiry pairs.
 
 ## Tips
 
+- The tools write numbers the Indian way (1,23,456.78): prices to two decimals, strikes as listed, and open interest and GEX totals in lakh (L) and crore (Cr). A date is written day first (7 Dec 2021), and a time with its date on the Indian clock (07 Dec 2026, 10:15 IST). The date and amount boxes on the backtester forms are your browser's own inputs and follow your device's settings.
 - Live analytics need the broker data each tool requests. Keep its WebSocket connected when the page streams prices; OI Range and history-based tools also use request/refresh workflows.
 - For missing data, check the page's server message, symbol/expiry, broker entitlement and feed status. For Historify, download the required daily histories first; it does not fetch missing local data automatically.
 - Use the **Strategy Builder** + **Strategy Portfolio** pair as your end-to-end workflow: design a strategy, save it to a watchlist, then execute the full basket with one click when conditions align.

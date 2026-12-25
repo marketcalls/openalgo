@@ -527,3 +527,63 @@ def test_without_the_columns_no_balance_can_change(old_db, app_on):
         read_funds_snapshot("trader")
     sandbox_db.db_session.rollback()
     sandbox_db.db_session.remove()
+
+
+#: Sandbox GTT tables as they were before trigger_direction and gtt_leg_id.
+OLD_GTT_SCHEMA = """
+CREATE TABLE sandbox_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    orderid VARCHAR(50) UNIQUE NOT NULL
+);
+CREATE TABLE sandbox_gtt (
+    gtt_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    last_price DECIMAL(10, 2)
+);
+CREATE TABLE sandbox_gtt_legs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    gtt_id INTEGER NOT NULL,
+    trigger_price DECIMAL(10, 2) NOT NULL
+);
+INSERT INTO sandbox_gtt (gtt_id, last_price) VALUES (1, 100.00);
+INSERT INTO sandbox_gtt_legs (gtt_id, trigger_price) VALUES (1, 90.00), (1, 110.00);
+"""
+
+
+def test_the_startup_hooks_read_columns_without_sqlite_only_sql(old_db, app_on):
+    """SANDBOX_DATABASE_URL may name PostgreSQL, which has no PRAGMA.
+
+    The engine here refuses any PRAGMA the hooks send themselves, the way
+    PostgreSQL would; the SQLite dialect's own reflection is left alone.
+    """
+    from sqlalchemy import event
+    from sqlalchemy.exc import ProgrammingError
+    from sqlalchemy.sql.elements import TextClause
+
+    import database.sandbox_db as sandbox_db
+
+    conn = sqlite3.connect(old_db)
+    conn.executescript(OLD_GTT_SCHEMA)
+    conn.commit()
+    conn.close()
+
+    engine = app_on(old_db)
+
+    @event.listens_for(engine, "before_execute")
+    def refuse_pragma(_conn, clauseelement, *_args):
+        if isinstance(clauseelement, TextClause) and str(clauseelement).lstrip().upper().startswith(
+            "PRAGMA"
+        ):
+            raise ProgrammingError(str(clauseelement), None, Exception("syntax error at PRAGMA"))
+
+    sandbox_db._migrate_add_gtt_trigger_direction()
+    sandbox_db._migrate_add_order_gtt_leg_id()
+    sandbox_db._migrate_add_charge_columns()
+
+    for table, columns in sandbox_db.CHARGE_COLUMNS_BY_TABLE.items():
+        present = _columns(old_db, table)
+        for column in columns:
+            assert column in present, f"{table}.{column}"
+    assert "gtt_leg_id" in _columns(old_db, "sandbox_orders")
+    assert _rows(
+        old_db, "SELECT trigger_price, trigger_direction FROM sandbox_gtt_legs ORDER BY id"
+    ) == [(90, "below"), (110, "above")]

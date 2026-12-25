@@ -261,15 +261,13 @@ export function ProviderCatalogPanel() {
 
   return (
     <section aria-labelledby="agent-provider-catalog-heading" className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 id="agent-provider-catalog-heading" className="text-base font-semibold">
-            Providers
-          </h2>
-          <p className="text-sm text-muted-foreground">
-            Read from LiteLLM itself, so upgrading the package brings new providers and models with
-            it. Pick a provider to see its models, their context window, their price and whether
-            they can call tools.
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h3 id="agent-provider-catalog-heading" className="text-sm font-semibold text-foreground">
+            Add a model
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Pick a provider, paste its key once, and tick the models you want.
           </p>
         </div>
         <div className="flex gap-2">
@@ -359,7 +357,7 @@ export function ProviderCatalogPanel() {
                       key={provider.id}
                       type="button"
                       onClick={() => setSelectedId(provider.id)}
-                      className="flex w-full flex-col items-start gap-2 rounded-lg border bg-card p-3 text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
+                      className="flex w-full flex-col items-start gap-2 rounded-md border border-line bg-surface p-3 text-left transition-colors duration-120 hover:bg-raised focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
                     >
                       <div className="flex w-full items-start justify-between gap-2">
                         <ProviderIcon provider={provider.icon || provider.id} />
@@ -609,7 +607,7 @@ function ProviderDetail({ provider, registered, onBack, onAdd }: ProviderDetailP
 
       {shown.length > 0 ? (
         <>
-          <ul className="divide-y rounded-lg border">
+          <ul className="divide-y divide-line rounded-md border border-line">
             {shown.map((model) => {
               const stored = storedModelName(provider, model)
               const already = owned.has(stored)

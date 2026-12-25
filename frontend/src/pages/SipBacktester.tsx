@@ -8,14 +8,24 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
+import { CircleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { listBenchmarks } from '@/api/portfolio'
 import { type PriceSource, runSipBacktest, type SipFrequency } from '@/api/sip'
 import { ChargeControls } from '@/components/portfolio/ChargeControls'
 import { SymbolSearchInput } from '@/components/portfolio/SymbolSearchInput'
+import { Notice, Panel, ToolHeader, ToolPage } from '@/components/portfolio/ToolParts'
+import {
+  BODY,
+  FIELD,
+  MICRO,
+  NOTE,
+  RULE,
+  SELECT_FIELD,
+  STACKED,
+} from '@/components/portfolio/toolClasses'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -25,7 +35,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { type ChargeState, DEFAULT_CHARGES } from '@/lib/portfolioRequest'
+import { formatIndian } from '@/lib/trading/format'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useSipBacktestStore } from '@/stores/sipBacktestStore'
 
@@ -42,7 +56,7 @@ function todayISO(offsetYears = 0): string {
   return d.toISOString().slice(0, 10)
 }
 
-const inr = (n: number) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(n)
+const inr = (n: number) => formatIndian(n, 0)
 
 export default function SipBacktester() {
   const navigate = useNavigate()
@@ -141,68 +155,120 @@ export default function SipBacktester() {
     }
   }
 
-  return (
-    <div className="container mx-auto space-y-4 p-4">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">SIP Backtester</h1>
-        <p className="text-sm text-muted-foreground">
-          What a systematic investment plan would actually have returned. Measured with XIRR,
-          because money paid in month 60 has not compounded for five years — a single CAGR would
-          overstate it.
+  // Phones read the plan, its schedule, the period and then the benchmark; from 768 the
+  // settings row leads with the benchmark, the plan runs under it and the costs run down the
+  // right. Each width renders its own order rather than moving panels with CSS order, so focus
+  // and reading order follow the screen. The keys let React move the two panels when the width
+  // crosses 768, as when a phone turns, so a symbol half typed and the focus in it survive.
+  const phone = useMediaQuery(PHONE_QUERY)
+
+  const planPanel = (
+    <Panel
+      key="plan"
+      title="Systematic Investment Plan"
+      meta="NSE and BSE cash equity and ETFs."
+      className={cn(STACKED, 'md:col-span-2 xl:col-span-3')}
+    >
+      <div className={cn(BODY, 'flex flex-wrap items-end gap-3 space-y-0')}>
+        <div className="w-full space-y-1.5 md:w-56">
+          <Label className={MICRO}>Symbol</Label>
+          <SymbolSearchInput
+            value={symbol}
+            exchange={exchange}
+            onSelect={(next: string) => setSymbol(next)}
+          />
+        </div>
+        <div className="w-24 space-y-1.5 md:w-28">
+          <Label className={MICRO}>Exchange</Label>
+          <Select value={exchange} onValueChange={(v) => setExchange(v as 'NSE' | 'BSE')}>
+            <SelectTrigger className={cn(SELECT_FIELD, 'font-mono')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="NSE">NSE</SelectItem>
+              <SelectItem value="BSE">BSE</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="min-w-0 flex-1 space-y-1.5 md:w-40 md:flex-none">
+          <Label className={MICRO}>Amount per installment (₹)</Label>
+          <Input
+            className={cn(FIELD, 'text-right font-mono')}
+            type="number"
+            min={1}
+            value={amount}
+            onChange={(e) => setAmount(Number(e.target.value))}
+          />
+        </div>
+        <div className="text-text-2 text-sm leading-5 max-md:w-full md:pb-2">
+          about{' '}
+          <span className="text-foreground font-mono font-medium tabular-nums">
+            ₹{inr(yearlyOutlay)}
+          </span>{' '}
+          a year
+        </div>
+      </div>
+    </Panel>
+  )
+
+  const benchmarkPanel = (
+    <Panel key="benchmark" title="Benchmark" className={cn(STACKED, 'md:border-r')}>
+      <div className={BODY}>
+        <Select value={benchmark} onValueChange={setBenchmark}>
+          <SelectTrigger className={cn(SELECT_FIELD, 'font-mono')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">None</SelectItem>
+            {benchmarks.map((b) => (
+              <SelectItem key={`${b.exchange}-${b.symbol}`} value={b.symbol}>
+                {b.symbol} <span className="text-text-3">{b.exchange.replace('_INDEX', '')}</span>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className={NOTE}>
+          The same schedule is run into the index, so it is SIP against SIP — not SIP against an
+          index CAGR.
         </p>
       </div>
+    </Panel>
+  )
 
-      {/* ── Row 1: benchmark, schedule, period ──────────────────────── */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Benchmark</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <Select value={benchmark} onValueChange={setBenchmark}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">None</SelectItem>
-                {benchmarks.map((b) => (
-                  <SelectItem key={`${b.exchange}-${b.symbol}`} value={b.symbol}>
-                    {b.symbol}{' '}
-                    <span className="text-muted-foreground">
-                      {b.exchange.replace('_INDEX', '')}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              The same schedule is run into the index, so it is SIP against SIP — not SIP against an
-              index CAGR.
-            </p>
-          </CardContent>
-        </Card>
+  return (
+    <ToolPage actionBar>
+      <ToolHeader
+        title="SIP Backtester"
+        description="What a systematic investment plan would actually have returned. Measured with XIRR, because money paid in month 60 has not compounded for five years — a single CAGR would overstate it."
+      />
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">SIP Schedule</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
+      <div
+        className={cn(
+          'grid grid-cols-1 border-b border-line md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_320px] md:grid-rows-[auto_auto_auto_1fr] xl:grid-cols-[repeat(3,minmax(0,1fr))_320px]',
+          RULE
+        )}
+      >
+        {phone ? planPanel : benchmarkPanel}
+
+        <Panel title="SIP Schedule" className={cn(STACKED, 'md:border-r')}>
+          <div className={BODY}>
             <Select value={frequency} onValueChange={(v) => setFrequency(v as SipFrequency)}>
-              <SelectTrigger>
+              <SelectTrigger className={SELECT_FIELD}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 {FREQUENCIES.map((f) => (
                   <SelectItem key={f.value} value={f.value}>
-                    {f.label} <span className="text-muted-foreground">{f.note}</span>
+                    {f.label} <span className="text-text-3">{f.note}</span>
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
-            <div className="flex gap-2">
-              <div className="flex-1 space-y-1">
-                <Label className="text-xs">SIP date</Label>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1.5">
+                <Label className={MICRO}>SIP date</Label>
                 <Input
+                  className={cn(FIELD, 'text-right font-mono')}
                   type="number"
                   min={1}
                   max={28}
@@ -211,9 +277,10 @@ export default function SipBacktester() {
                   onChange={(e) => setDayOfMonth(Number(e.target.value))}
                 />
               </div>
-              <div className="flex-1 space-y-1">
-                <Label className="text-xs">Step-up %/yr</Label>
+              <div className="space-y-1.5">
+                <Label className={MICRO}>Step-up %/yr</Label>
                 <Input
+                  className={cn(FIELD, 'text-right font-mono')}
                   type="number"
                   min={0}
                   max={100}
@@ -222,114 +289,84 @@ export default function SipBacktester() {
                 />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className={NOTE}>
               {usesDayOfMonth
                 ? 'Days 1–28 only; later dates do not exist in every month.'
                 : 'SIP date does not apply to this frequency.'}
             </p>
-          </CardContent>
-        </Card>
+          </div>
+        </Panel>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Analysis Period</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <div className="flex gap-2">
-              <div className="flex-1 space-y-1">
-                <Label className="text-xs">Start</Label>
+        <Panel title="Analysis Period" className={STACKED}>
+          <div className={BODY}>
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1.5">
+                <Label className={MICRO}>Start</Label>
                 <Input
+                  className={cn(FIELD, 'font-mono')}
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                 />
               </div>
-              <div className="flex-1 space-y-1">
-                <Label className="text-xs">End</Label>
-                <Input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+              <div className="space-y-1.5">
+                <Label className={MICRO}>End</Label>
+                <Input
+                  className={cn(FIELD, 'font-mono')}
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                />
               </div>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className={NOTE}>
               The first installment lands on the start date, or the next trading session after it.
             </p>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+        </Panel>
 
-      {/* ── Row 2: the SIP, with charges as a sidebar ───────────────── */}
-      <div className="grid gap-4 lg:grid-cols-4">
-        <Card className="lg:col-span-3">
-          <CardHeader className="pb-2">
-            <CardTitle>Systematic Investment Plan</CardTitle>
-            <CardDescription>NSE and BSE cash equity and ETFs.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Symbol</Label>
-                <SymbolSearchInput
-                  className="w-56"
-                  value={symbol}
-                  exchange={exchange}
-                  onSelect={(next: string) => setSymbol(next)}
-                />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Exchange</Label>
-                <Select value={exchange} onValueChange={(v) => setExchange(v as 'NSE' | 'BSE')}>
-                  <SelectTrigger className="w-28">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="NSE">NSE</SelectItem>
-                    <SelectItem value="BSE">BSE</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Amount per installment (₹)</Label>
-                <Input
-                  className="w-40"
-                  type="number"
-                  min={1}
-                  value={amount}
-                  onChange={(e) => setAmount(Number(e.target.value))}
-                />
-              </div>
-              <div className="pb-2 text-sm text-muted-foreground">
-                about <span className="font-medium">₹{inr(yearlyOutlay)}</span> a year
-              </div>
+        {phone ? benchmarkPanel : planPanel}
+
+        <div className={cn('md:col-span-2 xl:col-span-3', BODY)}>
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+            <div className="w-full space-y-1.5 md:w-auto">
+              <Label className={MICRO}>Data source</Label>
+              <Select value={source} onValueChange={(v) => setSource(v as PriceSource)}>
+                <SelectTrigger className={cn(SELECT_FIELD, 'md:w-40')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="db">Historify (local)</SelectItem>
+                  <SelectItem value="api">Broker API</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
-
-            <div className="flex flex-wrap items-end gap-4 border-t pt-3">
-              <div>
-                <Label className="text-xs">Data source</Label>
-                <Select value={source} onValueChange={(v) => setSource(v as PriceSource)}>
-                  <SelectTrigger className="w-40">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="db">Historify (local)</SelectItem>
-                    <SelectItem value="api">Broker API</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="ml-auto flex items-center gap-3">
-                <Button onClick={run} disabled={busy}>
-                  {busy ? 'Running…' : 'Run SIP Backtest'}
-                </Button>
-              </div>
+            {/* Phones pin the run above the bottom bar, so it never scrolls away. */}
+            <div
+              className={cn(
+                'ml-auto flex items-center gap-3',
+                'max-md:bg-surface max-md:fixed max-md:inset-x-0 max-md:bottom-[calc(3.5rem+env(safe-area-inset-bottom))] max-md:z-40 max-md:border-t max-md:border-line max-md:p-3',
+                RULE
+              )}
+            >
+              <Button className="max-md:h-11 max-md:flex-1" onClick={run} disabled={busy}>
+                {busy ? 'Running…' : 'Run SIP Backtest'}
+              </Button>
             </div>
-            <p className="text-xs text-muted-foreground">
-              {source === 'api'
-                ? 'Broker history is adjusted for corporate actions and needs an active session.'
-                : 'Historify works without a broker login, so backtesting at the weekend is fine.'}
-            </p>
-          </CardContent>
-        </Card>
+          </div>
+          <p className={NOTE}>
+            {source === 'api'
+              ? 'Broker history is adjusted for corporate actions and needs an active session.'
+              : 'Historify works without a broker login, so backtesting at the weekend is fine.'}
+          </p>
+        </div>
 
-        {/* Right: every charge, editable. Levied on each installment. */}
+        {/* Every charge, editable. Levied on each installment. */}
         <ChargeControls
+          className={cn(
+            'border-t border-line md:col-start-3 md:row-span-3 md:row-start-2 md:border-t-0 md:border-l xl:col-start-4 xl:row-span-4 xl:row-start-1',
+            RULE
+          )}
           value={charges}
           onChange={setCharges}
           exchange={costExchange}
@@ -338,10 +375,13 @@ export default function SipBacktester() {
       </div>
 
       {error && (
-        <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-          {error}
+        <div className="p-3 xl:p-4">
+          <Notice tone="loss">
+            <CircleAlert aria-hidden="true" />
+            <div>{error}</div>
+          </Notice>
         </div>
       )}
-    </div>
+    </ToolPage>
   )
 }

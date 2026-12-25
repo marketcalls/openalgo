@@ -52,6 +52,20 @@ os.environ["LATENCY_DATABASE_URL"] = "sqlite:///db/latency-test.db"
 # file to its last 1000 lines on startup, so a test run could evict real errors.
 os.environ["LOG_DIR"] = "log/test"
 
+# The agent's own key goes to an owner-only file beside the test database,
+# never into the developer's Windows Credential Manager or macOS Keychain.
+os.environ["AGENT_VAULT_STORE"] = "file"
+os.environ.pop("AGENT_VAULT_DIR", None)
+
+# agno posts usage telemetry from a daemon thread through its own httpx client,
+# which outlives the test that built the agent and reaches any test that patches
+# httpx for the whole process.
+os.environ["AGNO_TELEMETRY"] = "false"
+
+# Importing app.py starts the update check, which asks GitHub for the latest
+# release. A test that wants it on sets the switch itself.
+os.environ["OPENALGO_UPDATE_CHECK"] = "False"
+
 # utils.broker_keys reads the .env file itself to learn which broker .env sets
 # (os.environ holds whichever broker was logged in last). Point it at a file
 # that does not exist, so no test reads the operator's broker keys and every
@@ -63,6 +77,46 @@ import utils.broker_keys as _broker_keys  # noqa: E402
 
 _broker_keys.env_file_path = lambda: Path(__file__).resolve().parent / "__no_env_file_for_tests__"
 _broker_keys._STARTUP_VALUES = dict.fromkeys(_broker_keys.ENV_VARS.values())
+
+
+def _line_feed_tokenizers() -> None:
+    """Point every test's LiteLLM at the LF copies of its tiktoken encodings the app uses.
+
+    LiteLLM's Windows wheel ships them with CRLF line endings; tiktoken 0.14
+    deletes each on its hash check and downloads it again, which CI's runners
+    reach unreliably. Found without importing LiteLLM, which would read them.
+    """
+    import importlib.util
+
+    from services.agent import litellm_tokenizers
+
+    spec = importlib.util.find_spec("litellm")
+    if spec is None or not spec.submodule_search_locations:
+        return
+    bundled = Path(spec.submodule_search_locations[0]) / "litellm_core_utils" / "tokenizers"
+    litellm_tokenizers.use_line_feed_copies(bundled, litellm_tokenizers.CACHE_DIR)
+
+
+_line_feed_tokenizers()
+
+
+def _migration_scripts_leave_the_lock_wait_alone() -> None:
+    """Let a migration script imported by a test change no other test's database.
+
+    Importing ``upgrade/_pragmas.py`` makes every SQLite connection of the process
+    wait 15 seconds for a lock inside SQLite. A migration is a process of its own
+    and the app never loads it, but here every test after the import would get that
+    wait, and one that holds a lock on purpose would run into its time limit.
+    ``database``, which the imports above load, gives each connection the app's
+    pragmas already.
+    """
+    import sys
+    import types
+
+    sys.modules["_pragmas"] = types.ModuleType("_pragmas")
+
+
+_migration_scripts_leave_the_lock_wait_alone()
 
 
 @pytest.fixture(autouse=True)
@@ -85,6 +139,130 @@ def _device_settings_read_afresh():
 
 
 @pytest.fixture(autouse=True)
+def _agent_turn_context_read_afresh():
+    """No test's chat turn uses a bot context another test's turn held.
+
+    Conversation and bot ids restart in each test's database, so a held copy
+    would answer the next test's turn. Only when a test has imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("services.agent.turn_context")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _agent_media_links_forgotten():
+    """No test's show_media finds an address another test's connector answered with.
+
+    Conversation ids restart in each test's database, so a recorded address
+    would be offered to the next test's chat. Only when a test has imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("services.agent.media_links")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+
+
+@pytest.fixture(autouse=True)
+def _agent_background_runs_forgotten():
+    """No test's background run waits behind, or is spaced from, another test's.
+
+    The run queue keeps its running slots, its waiting runs and its last start
+    per process, and every test runs on the same clock. Only when a test has
+    imported the module.
+    """
+    import sys
+
+    module = sys.modules.get("services.agent.run_queue")
+    if module is not None:
+        module._reset_for_tests()
+    yield
+
+
+@pytest.fixture
+def background_starts_not_spaced(monkeypatch):
+    """Background runs start with no time between them, for a test that starts
+    several at one instant and is not about the spacing."""
+    from datetime import timedelta
+
+    from services.agent import run_queue
+
+    monkeypatch.setattr(run_queue, "START_SPACING", timedelta(0))
+
+
+def _is_loopback(host) -> bool:
+    import ipaddress
+
+    if host is None:
+        return True
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%")[0]).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture
+def offline(monkeypatch):
+    """No name lookup or connection past loopback; a test that tried one fails.
+
+    A broker's real API answered CI's runners with a Cloudflare 504 a minute
+    late, long enough for a test's rate window to reopen and send an order.
+    """
+    import socket
+
+    reached: list[str] = []
+    real_getaddrinfo = socket.getaddrinfo
+    real_connect = socket.socket.connect
+    real_connect_ex = socket.socket.connect_ex
+
+    def refuse(host) -> None:
+        reached.append(str(host))
+        raise OSError(f"tests do not reach the network: {host}")
+
+    def getaddrinfo(host, *args, **kwargs):
+        if not _is_loopback(host):
+            refuse(host)
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    def connect(sock, address):
+        if isinstance(address, tuple) and not _is_loopback(address[0]):
+            refuse(address[0])
+        return real_connect(sock, address)
+
+    def connect_ex(sock, address):
+        if isinstance(address, tuple) and not _is_loopback(address[0]):
+            refuse(address[0])
+        return real_connect_ex(sock, address)
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setattr(socket.socket, "connect", connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", connect_ex)
+    yield
+    assert not reached, f"the test reached the network: {sorted(set(reached))}"
+
+
+@pytest.fixture
+def rollover_half_a_day_away(monkeypatch):
+    """The daily session rollover twelve hours from now, so a sign-in stamped
+    with the real clock lasts the whole test."""
+    from datetime import datetime, timedelta
+
+    import pytz
+
+    later = datetime.now(pytz.timezone("Asia/Kolkata")) + timedelta(hours=12)
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", later.strftime("%H:%M"))
+
+
+@pytest.fixture(autouse=True)
 def _free_the_broker_login_slot():
     """A test that stops while a login holds the broker slot must not refuse the next one's.
 
@@ -103,12 +281,36 @@ def _free_the_broker_login_slot():
 # These are manual diagnostics, not pytest modules. test_bot_web.py starts the
 # Telegram bot from its module body. The WebSocket scripts require a live proxy,
 # operator API key and timed terminal interaction; their ``test_*`` helpers take
-# ordinary arguments rather than fixtures.
+# ordinary arguments rather than fixtures. The order scripts place real orders,
+# or switch analyzer mode, on the running instance with the operator's
+# OPENALGO_API_KEY, and the Telegram chart script writes a linked user, so a
+# pytest run must never start them. The others call whatever answers on
+# 127.0.0.1:5000 with a placeholder key, often the trader's own app, where it
+# can trip the invalid-key IP ban, or a broker's real API;
+# test_manual_scripts_not_collected.py finds new ones.
 #
 # Keep the scripts runnable directly while preventing collection from starting
 # external services or misclassifying their function parameters as fixtures.
 collect_ignore = [
+    "test_all_order_types_execution.py",
+    "test_analyzer_toggle_restriction.py",
     "test_bot_web.py",
+    "test_broker.py",
+    "test_broker_integration.py",
+    "test_broker_protocol.py",
+    "test_csrf.py",
+    "test_flattrade_protocol.py",
+    "test_greeks_live.py",
+    "test_http_protocol.py",
+    "test_mstock.py",
+    "test_multi_option_greeks_api.py",
+    "test_option_greeks_api.py",
+    "test_option_symbol_api.py",
+    "test_options_multiorder_api.py",
+    "test_options_order_api.py",
+    "test_python_editor.py",
+    "test_telegram_alert_api.py",
+    "test_telegram_charts.py",
     "test_websocket.py",
     "test_websocket_service.py",
 ]

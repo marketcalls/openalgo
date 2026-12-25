@@ -15,7 +15,7 @@
 
 /** RFC 8628 section 6.1: 20 consonants, no vowels and no 0/O or 1/I. */
 const USER_CODE_ALPHABET = 'BCDFGHJKLMNPQRSTVWXZ'
-const USER_CODE_LENGTH = 8
+export const USER_CODE_LENGTH = 8
 /** Longest input the server reads as a code at all. */
 const MAX_RAW_LENGTH = 64
 /** A device code lives 10 minutes; a remembered code no longer. */
@@ -32,6 +32,14 @@ export function normalizeUserCode(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length > MAX_RAW_LENGTH) return null
   const kept = [...raw.toUpperCase()].filter((c) => USER_CODE_ALPHABET.includes(c)).join('')
   return kept.length === USER_CODE_LENGTH ? kept : null
+}
+
+/** The alphabet characters of `raw`, uppercased, at most 8: what the code boxes hold. */
+export function userCodeCharacters(raw: string): string {
+  return [...raw.toUpperCase()]
+    .filter((c) => USER_CODE_ALPHABET.includes(c))
+    .slice(0, USER_CODE_LENGTH)
+    .join('')
 }
 
 /** `BDKFQRTW` shown as `BDKF-QRTW`. */

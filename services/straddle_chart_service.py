@@ -15,7 +15,7 @@ import pytz
 
 from database.token_db_enhanced import fno_search_symbols
 from services.history_service import get_history
-from services.option_greeks_service import parse_option_symbol
+from services.option_greeks_service import get_expiry_datetime, parse_option_symbol
 from services.option_symbol_service import (
     NO_SPOT_EXCHANGES,
     construct_crypto_option_symbol,
@@ -23,6 +23,7 @@ from services.option_symbol_service import (
     find_atm_strike_from_actual,
     get_available_strikes,
     get_option_exchange,
+    no_underlying_future_message,
     resolve_underlying_quote,
 )
 from services.quotes_service import get_quotes
@@ -151,18 +152,18 @@ def get_straddle_chart_data(
                 )
             underlying_quote_symbol = _perp[0]["symbol"]
         elif exchange.upper() in NO_SPOT_EXCHANGES:
-            # MCX and the currency segments have no tradable spot: the near-month
-            # future is the pricing reference. Without this the quote is fetched
-            # for a symbol that does not exist and the tool renders empty.
-            _resolved = resolve_underlying_quote(base_symbol, exchange.upper())
+            # MCX and the currency segments have no tradable spot: the future
+            # this expiry's options are written on is the pricing reference.
+            # Without this the quote is fetched for a symbol that does not
+            # exist and the tool renders empty.
+            _resolved = resolve_underlying_quote(base_symbol, exchange.upper(), expiry=expiry_date)
             if _resolved is None:
                 return (
                     False,
                     {
                         "status": "error",
-                        "message": (
-                            f"No unexpired futures found for {base_symbol} on "
-                            f"{exchange.upper()}"
+                        "message": no_underlying_future_message(
+                            base_symbol, exchange, expiry_date
                         ),
                     },
                     404,
@@ -334,7 +335,7 @@ def get_straddle_chart_data(
         underlying_ltp = quote_resp.get("data", {}).get("ltp", 0) if success_q else 0
 
         # Calculate days to expiry from the expiry date
-        days_to_expiry = _calculate_days_to_expiry(expiry_date)
+        days_to_expiry = _calculate_days_to_expiry(expiry_date, options_exchange, base_symbol)
 
         return (
             True,
@@ -357,24 +358,21 @@ def get_straddle_chart_data(
         return False, {"status": "error", "message": str(e)}, 500
 
 
-def _calculate_days_to_expiry(expiry_date_str):
+def _calculate_days_to_expiry(expiry_date_str, options_exchange, base_symbol):
     """
-    Calculate days to expiry from DDMMMYY format string.
+    Whole days left before the contract's own expiry cut-off.
 
     Args:
         expiry_date_str: Expiry in DDMMMYY format (e.g., "06FEB26")
+        options_exchange: The options' exchange, which sets the cut-off (CDS at 12:30)
+        base_symbol: The underlying, for one that settles apart from its exchange
 
     Returns:
-        Number of calendar days to expiry, or 0 if expired/parse error
+        Number of whole days to the cut-off, or 0 if expired/parse error
     """
     try:
-        ist = pytz.timezone("Asia/Kolkata")
-        now = datetime.now(ist)
-        expiry_dt = datetime.strptime(expiry_date_str.upper(), "%d%b%y")
-        # Set expiry to 15:30 IST (market close)
-        expiry_dt = expiry_dt.replace(hour=15, minute=30)
-        expiry_dt = ist.localize(expiry_dt)
-        delta = expiry_dt - now
+        expiry_dt = get_expiry_datetime(expiry_date_str, options_exchange, base_symbol=base_symbol)
+        delta = expiry_dt - datetime.now(pytz.timezone("Asia/Kolkata"))
         return max(0, delta.days)
     except Exception:
         return 0

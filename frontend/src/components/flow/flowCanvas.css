@@ -1,0 +1,189 @@
+/*
+ * The Flow canvas look.
+ *
+ * React Flow draws the pane, background, edges, handles, controls and minimap
+ * itself, so they can only be restyled by class. Everything here is scoped to
+ * the editor's canvas wrapper (.flow-canvas), which outranks the
+ * .react-flow__* and .workflow-node rules in index.css; where those rules use
+ * !important, these do too. Colours come from the theme tokens only, so the
+ * same rules serve Live light, Live dark and Analyzer.
+ *
+ * Nodes are neutral: no category hues, because blue, orange, green and red mean
+ * buy, sell, profit and loss. The current node carries the accent.
+ */
+
+.flow-canvas {
+  --flow-dot: var(--line-strong);
+  --xy-selection-background-color: color-mix(in oklab, var(--brand) 8%, transparent);
+  --xy-selection-border: 1px dashed var(--brand);
+  background: var(--surface);
+}
+
+/* Analyzer draws its blueprint grid in the grid tone. */
+.analyzer .flow-canvas {
+  --flow-dot: var(--grid);
+}
+
+.flow-canvas .react-flow__background {
+  background-color: var(--surface) !important;
+}
+
+/* Handles: a 10px disc in the text colour on a surface ring, with a 20px hit area. */
+.flow-canvas .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border-width: 2px;
+  border-style: solid;
+  background: var(--foreground) !important;
+  border-color: var(--surface) !important;
+  box-shadow: none;
+  transition: box-shadow 120ms ease-out;
+}
+
+.flow-canvas .react-flow__handle::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+}
+
+.flow-canvas .react-flow__handle:hover,
+.flow-canvas .react-flow__handle.connectingfrom {
+  box-shadow: 0 0 0 2px var(--line-strong);
+}
+
+/* The target a connection would land on. */
+.flow-canvas .react-flow__handle.connectingto,
+.flow-canvas .react-flow__handle.valid {
+  background: var(--foreground) !important;
+  box-shadow: 0 0 0 2px var(--brand);
+}
+
+.flow-canvas .react-flow__connection-path,
+.flow-canvas .react-flow__connection-line {
+  stroke: var(--brand);
+  stroke-width: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-canvas .react-flow__edge-path {
+    animation: none !important;
+  }
+}
+
+/*
+ * An edge reached with Tab draws as selected. Edges are tab stops (Enter selects one, then Delete
+ * removes it) and React Flow drops their outline, so the stroke is the only focus cue. The edge sets
+ * its stroke inline, which outranks any rule that is not !important.
+ */
+.flow-canvas .react-flow__edge.selectable:focus-visible .react-flow__edge-path {
+  stroke: var(--brand) !important;
+  stroke-width: 3px !important;
+}
+
+/* Controls: a column of 28px buttons on the surface, framed by a hairline. */
+.flow-canvas .react-flow__controls {
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px var(--rule-style) var(--line);
+  background: var(--surface) !important;
+  box-shadow: none;
+}
+
+.flow-canvas .react-flow__controls-button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px var(--rule-style) var(--line);
+  background: transparent !important;
+  color: var(--text-2);
+  fill: var(--text-2) !important;
+}
+
+.flow-canvas .react-flow__controls-button:hover {
+  background: var(--raised) !important;
+  color: var(--foreground);
+  fill: var(--foreground) !important;
+}
+
+.flow-canvas .react-flow__controls-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.flow-canvas .react-flow__controls-button:last-child {
+  border-bottom: 0;
+}
+
+.flow-canvas .react-flow__controls-button svg {
+  max-width: 12px;
+  max-height: 12px;
+}
+
+/* MiniMap: nodes in the strong line tone, the current one in the accent. */
+.flow-canvas .react-flow__minimap {
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px var(--rule-style) var(--line);
+  background: var(--surface) !important;
+}
+
+.flow-canvas .react-flow__minimap-mask {
+  fill: color-mix(in oklab, var(--canvas) 60%, transparent) !important;
+}
+
+.flow-canvas .react-flow__minimap-node {
+  fill: var(--line-strong) !important;
+  stroke: none !important;
+}
+
+.flow-canvas .react-flow__minimap-node.selected {
+  fill: var(--brand) !important;
+}
+
+/* Nodes: raised on the canvas, one hairline, radius 6; hover firms the line, the current node takes the accent. */
+.flow-canvas .workflow-node {
+  min-width: 200px;
+  max-width: 260px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--foreground);
+  box-shadow: none;
+  transition: border-color 120ms ease-out;
+}
+
+.flow-canvas .workflow-node:hover {
+  border-color: var(--line-strong);
+  box-shadow: none;
+}
+
+.flow-canvas .workflow-node.selected {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1px var(--brand);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-canvas .workflow-node {
+    transition: none;
+  }
+}
+
+/* The glyph tile says the node's kind; it carries no colour. */
+.flow-canvas .workflow-node .node-icon {
+  display: flex;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.flow-canvas .workflow-node .node-icon svg {
+  width: 16px;
+  height: 16px;
+}

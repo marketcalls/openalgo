@@ -185,39 +185,60 @@ describe('OptionChainPanel', () => {
     expect(header?.textContent).toBe('Calls LTPStrikePuts LTP')
   })
 
-  it('shows a dash for a leg with no implied volatility rather than a zero', async () => {
+  it('shows -- for a leg with no implied volatility rather than a zero', async () => {
     useOptionChainLive.mockReturnValue(
-      live({ data: chain({
-        chain: [
-          {
-            strike: 24200,
-            ce: {
-              symbol: 'NIFTY01SEP2624200CE',
-              label: 'ATM',
-              ltp: 0,
-              bid: 0,
-              ask: 0,
-              bid_qty: 0,
-              ask_qty: 0,
-              open: 0,
-              high: 0,
-              low: 0,
-              prev_close: 0,
-              volume: 0,
-              oi: 0,
-              lotsize: 65,
-              tick_size: 0.05,
+      live({
+        data: chain({
+          chain: [
+            {
+              strike: 24200,
+              ce: {
+                symbol: 'NIFTY01SEP2624200CE',
+                label: 'ATM',
+                ltp: 0,
+                bid: 0,
+                ask: 0,
+                bid_qty: 0,
+                ask_qty: 0,
+                open: 0,
+                high: 0,
+                low: 0,
+                prev_close: 0,
+                volume: 0,
+                oi: 0,
+                lotsize: 65,
+                tick_size: 0.05,
+              },
+              pe: null,
             },
-            pe: null,
-          },
-        ],
-      }) })
+          ],
+        }),
+      })
     )
     renderPanel()
     // A zero would read as a real measurement of zero volatility.
     // '24200' is both the ATM readout and the strike cell, hence getAllByText.
     await waitFor(() => expect(screen.getAllByText('24200').length).toBeGreaterThan(0))
-    expect(screen.getAllByText('-').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('--').length).toBeGreaterThan(0)
+  })
+
+  it('reads a put-call ratio of 0 when calls have open interest and puts none', async () => {
+    const [, callsOnly] = chain().chain
+    useOptionChainLive.mockReturnValue(live({ data: chain({ chain: [callsOnly] }) }))
+    renderPanel()
+    // A -- here would hide a real ratio: a book of calls with not one put.
+    await waitFor(() =>
+      expect(screen.getByTitle('Across 1 strikes on screen').textContent).toBe('PCR(1)0.00')
+    )
+  })
+
+  it('reads -- for the put-call ratio when no call has open interest', async () => {
+    const [both] = chain().chain
+    useOptionChainLive.mockReturnValue(live({ data: chain({ chain: [{ ...both, ce: null }] }) }))
+    renderPanel()
+    await waitFor(() =>
+      expect(screen.getByTitle('Across 1 strikes on screen').textContent).toBe('PCR(1)--')
+    )
   })
 
   it('re-requests the chain when the contract changes', async () => {
@@ -243,16 +264,17 @@ describe('OptionChainPanel', () => {
 
     const spot = await screen.findByText('24175.65')
     // Flat, not "down": no previous close means no direction to report.
-    expect(spot.className).not.toContain('rose')
+    expect(spot.className).not.toContain('text-loss')
+    expect(spot.className).not.toContain('text-profit')
     expect(spot.className).toContain('text-foreground')
   })
 
-  it('colours a rising spot with the theme-aware pair, not a bare green', async () => {
+  it("colours a rising spot with the look's profit tone, not a fixed green", async () => {
     renderPanel()
     const spot = await screen.findByText('24175.65')
 
-    expect(spot.className).toContain('text-emerald-600')
-    expect(spot.className).toContain('dark:text-emerald-400')
+    expect(spot.className).toContain('text-profit')
+    expect(spot.className).not.toContain('text-loss')
   })
 
   it('gives every leg button an accessible name, not just a title', async () => {
@@ -267,16 +289,22 @@ describe('OptionChainPanel', () => {
   it('colours calls green and puts red, matching the platform option chain', async () => {
     // pages/OptionChain.tsx paints CE green and PE red. The same chain with the
     // colours swapped in another tab is a way to read resistance as support.
-    const { container } = render(<OptionChainPanel apiKey="k" onPick={vi.fn()} />)
+    render(<OptionChainPanel apiKey="k" onPick={vi.fn()} />)
     await screen.findByTitle('Chart NIFTY01SEP2624200CE')
 
     const metric = screen.getAllByRole('combobox').find((el) => el.textContent === 'LTP')
     await userEvent.click(metric as HTMLElement)
     await userEvent.click(await screen.findByRole('option', { name: 'OI' }))
 
+    // Each bar inside its own leg of one strike: the call's in the profit
+    // tone, the put's in the loss tone, and neither side carrying the other's.
     await waitFor(() => {
-      expect(container.querySelector('[class*="from-emerald-500"]')).not.toBeNull()
-      expect(container.querySelector('[class*="from-rose-500"]')).not.toBeNull()
+      const call = screen.getByTitle('Chart NIFTY01SEP2624150CE').parentElement as HTMLElement
+      const put = screen.getByTitle('Chart NIFTY01SEP2624150PE').parentElement as HTMLElement
+      expect(call.querySelector('.bg-profit-soft')).not.toBeNull()
+      expect(call.querySelector('.bg-loss-soft')).toBeNull()
+      expect(put.querySelector('.bg-loss-soft')).not.toBeNull()
+      expect(put.querySelector('.bg-profit-soft')).toBeNull()
     })
   })
 
@@ -300,13 +328,14 @@ describe('OptionChainPanel', () => {
       (el) => el.textContent === '24200' && el.className.includes('ring-inset')
     )
     expect(atm).toBeDefined()
-    expect(atm?.className).toContain('bg-primary/10')
+    expect(atm?.className).toContain('bg-brand-soft')
+    expect(atm?.className).not.toMatch(/(^|\s)bg-(primary|brand)(\s|$)/)
   })
 
   it.each([
     ['LTP', '97.20'],
     ['OI', '94.05L'],
-    ['Volume', '-'],
+    ['Volume', '--'],
     ['IV', '12.1%'],
     ['Delta', '0.50'],
     // Four decimals, not two. Gamma on an index option is about 0.0019, so at

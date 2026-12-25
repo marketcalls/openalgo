@@ -5,9 +5,11 @@ Serves the pre-built React app for migrated routes.
 
 import mimetypes
 import os
+import re
 from pathlib import Path
 
 from flask import Blueprint, abort, request, send_file, send_from_directory
+from flask.typing import ResponseReturnValue
 
 react_bp = Blueprint("react", __name__)
 
@@ -26,6 +28,7 @@ react_bp = Blueprint("react", __name__)
 # emits brotli gets it served without a code change. Missing variants always
 # fall back to the raw asset.
 _PRECOMPRESSED_ENCODINGS = ((".br", "br"), (".gz", "gzip"))
+_CONNECTOR_NAME = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
 
 
 def _accepts_encoding(header: str, encoding: str) -> bool:
@@ -458,6 +461,41 @@ def react_agent_config():
     return serve_react_app()
 
 
+# Each section of the agent configuration, so a link to one or a reload opens
+# it. Registered for the same Error404Tracker reason as /agent above.
+@react_bp.route(
+    "/agent/config/<any(models, engines, behaviour, usage, trading, 'chat-apps', connectors, 'web-search', voice, move):section>",
+    strict_slashes=False,
+)
+def react_agent_config_section(section: str):
+    return serve_react_app()
+
+
+# One connector's page: a bundled module by its slug, or one the trader added
+# by its key. Registered for the same Error404Tracker reason as /agent above.
+@react_bp.route("/agent/config/connectors/<any(module, custom):kind>/<name>", strict_slashes=False)
+def react_agent_connector(kind: str, name: str) -> ResponseReturnValue:
+    if not _CONNECTOR_NAME.match(name):
+        abort(404)
+    return serve_react_app()
+
+
+# A bot's automations: the built-in bot's, or one bot's by its id. Registered
+# for the same Error404Tracker reason as /agent above.
+@react_bp.route("/agent/automations", strict_slashes=False)
+@react_bp.route("/agent/automations/<any(builtin):bot>", strict_slashes=False)
+@react_bp.route("/agent/automations/<int:bot>", strict_slashes=False)
+def react_agent_automations(bot: str | int | None = None) -> ResponseReturnValue:
+    return serve_react_app()
+
+
+# One agent chat, by its id: a link to it, or a reload, opens that chat.
+# Registered for the same Error404Tracker reason as /agent above.
+@react_bp.route("/agent/c/<int:conversation_id>", strict_slashes=False)
+def react_agent_chat(conversation_id: int):
+    return serve_react_app()
+
+
 # Strategy Builder - multi-leg option strategy builder with payoff diagram
 @react_bp.route("/strategybuilder", strict_slashes=False)
 def react_strategybuilder():
@@ -513,6 +551,11 @@ def react_websocket_test_30():
 
 @react_bp.route("/websocket/test/50")
 def react_websocket_test_50():
+    return serve_react_app()
+
+
+@react_bp.route("/websocket/test/200")
+def react_websocket_test_200():
     return serve_react_app()
 
 

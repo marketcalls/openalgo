@@ -12,7 +12,8 @@ Public surface, used by discovery, the status probes, the device login and
   :func:`conversation_dir`, :func:`run_dir`: private 0700 folders under an
   explicitly chosen root, never ``tempfile.gettempdir()``.
 - :func:`spawn` (argv list, never a shell, own process group), :func:`run_probe`
-  (bounded wait and output), :func:`kill_tree`, :func:`wait_exit`,
+  (bounded wait and output), :func:`kill_tree`, :func:`kill_leftover_group`,
+  :func:`wait_exit`,
   :func:`close_pipes` and the reap list (:func:`defer_reap`).
 - :class:`PipeReader` (a child's pipe read without blocking) and
   :class:`BoundedBuffer`, the in-memory buffer a login keeps its output in.
@@ -29,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import signal
 import stat
 import sys
@@ -39,6 +41,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import psutil
+
+from services.agent.engines import win_access
 from services.agent.engines.spec import PURPOSES
 from utils import real_threading, runtime
 from utils.logging import get_logger
@@ -57,6 +62,7 @@ STDOUT = _subprocess.STDOUT
 TimeoutExpired = _subprocess.TimeoutExpired
 
 IS_WINDOWS = os.name == "nt"
+IS_LINUX = sys.platform.startswith("linux")
 
 #: Longest argv OpenAlgo starts, counted in characters (Windows caps a command
 #: line at 32,767).
@@ -145,6 +151,10 @@ class ArgvRefused(ValueError):
     """An argv that is empty, not all strings, holds a NUL or is too long."""
 
 
+class MemoryUnreadable(Exception):
+    """A process of a tree that still runs would not say how much memory it holds."""
+
+
 def child_env(
     spec: EngineSpec | None,
     purpose: str,
@@ -167,7 +177,10 @@ def child_env(
 
     Returns:
         A new dict. It holds no name from ``.env`` and none of the spec's
-        ``keep_out_env``.
+        ``keep_out_env``. A ``private_home`` spec's homes are OpenAlgo's own.
+
+    Raises:
+        ScratchRootError: A ``private_home`` spec's folders could not be made.
     """
     if purpose not in _PURPOSES:
         raise ValueError(f"unknown child purpose {purpose!r}")
@@ -196,10 +209,135 @@ def child_env(
         for name in TMP_ENV_NAMES:
             env[name] = str(tmp_dir)
     if spec is not None and purpose != "kill":
-        env.update(spec.env_switches_for(purpose))
         for name in spec.keep_out_env:
             env.pop(name, None)
+        if spec.private_home:
+            _make_private_home(spec, source)
+        if purpose == "version":
+            for name in spec.version_keeps_out:
+                env.pop(name, None)
+        env.update(set_for_child(spec, purpose, source))
     return {key: str(value) for key, value in env.items() if value is not None}
+
+
+def set_for_child(
+    spec: EngineSpec, purpose: str, source: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """Every variable :func:`child_env` sets for a child of ``spec`` and ``purpose``,
+    over what the child inherits: the spec's switches, and a ``private_home``
+    spec's homes. A command the trader runs as such a child sets exactly these.
+    Makes no folder.
+
+    Raises:
+        ScratchRootError: A ``private_home`` spec's folder could not be named.
+    """
+    source = os.environ if source is None else source
+    values = {
+        name: value
+        for name, value in spec.env_switches_for(purpose).items()
+        if name not in spec.keep_out_env
+    }
+    if spec.private_home:
+        values.update(_private_home_values(spec, private_home_path(spec, source), source))
+    if purpose == "version":
+        for name in spec.version_keeps_out:
+            values.pop(name, None)
+    return values
+
+
+def private_home_path(spec: EngineSpec, source: Mapping[str, str] | None = None) -> Path:
+    """The engine's own folder, ``home-<kind>`` (``home-<kind>-<install>`` for
+    ``EngineSpec.private_home_per_instance``), without creating or checking it:
+    under the scratch root, or on POSIX for ``EngineSpec.private_home_kept`` under
+    ``<HOME>/.local/state/openalgo/engines``.
+
+    Raises:
+        ScratchRootError: This install's name could not be read.
+    """
+    source = os.environ if source is None else source
+    name = f"home-{spec.kind}"
+    if spec.private_home_per_instance:
+        from services.agent.engines.instance import InstanceUnknown, instance_id
+
+        try:
+            name = f"{name}-{instance_id()}"
+        except InstanceUnknown as exc:
+            raise ScratchRootError(
+                str(exc),
+                sentence=(
+                    f"OpenAlgo could not read its own settings to find {spec.title}'s folder. "
+                    "Choose Check again in Agent settings."
+                ),
+            ) from None
+    if spec.private_home_kept and not IS_WINDOWS:
+        kept = user_home(source) / ".local" / "state" / "openalgo" / "engines"
+        return kept / name
+    return _default_scratch_root(source) / name
+
+
+def _engine_folder(spec: EngineSpec, path: Path, *, parents: bool = False) -> Path:
+    """``path``, one of ``spec``'s own folders, made or accepted as private, or a
+    refusal whose sentence names it and how to fix it."""
+    try:
+        return _ensure_private_dir(path, parents=parents)
+    except ScratchRootError as exc:
+        fix = (
+            "Remove it" if IS_WINDOWS else "Make it this account's own with mode 700, or remove it"
+        )
+        raise ScratchRootError(
+            str(exc),
+            sentence=(
+                f"OpenAlgo keeps {spec.title}'s own files in {path}, which must be a folder "
+                f"only this account can open. {fix}, then choose Check again in Agent settings."
+            ),
+        ) from None
+
+
+def _ensure_private_home(spec: EngineSpec, source: Mapping[str, str]) -> Path:
+    own = private_home_path(spec, source)
+    if own.parent == _default_scratch_root(source):
+        scratch_root(check_markers=False, source=source)
+    else:
+        _engine_folder(spec, own.parent, parents=True)
+    return _engine_folder(spec, own)
+
+
+def private_home_folder(spec: EngineSpec, name: str | None = None) -> Path:
+    """The engine's own folder (:func:`private_home_path`), or the folder ``name``
+    in it, created or accepted as private.
+
+    Raises:
+        ScratchRootError: with a ``sentence`` for the trader.
+    """
+    own = _ensure_private_home(spec, os.environ)
+    return own if name is None else _engine_folder(spec, own / name)
+
+
+def _make_private_home(spec: EngineSpec, source: Mapping[str, str]) -> None:
+    """Make ``EngineSpec.private_home``'s folders private: ``home-<kind>``
+    (:func:`private_home_path`), its ``home`` and ``config``, and the folders
+    each of the spec's ``private_paths`` sits in."""
+    own = _ensure_private_home(spec, source)
+    _engine_folder(spec, own / "home")
+    _engine_folder(spec, own / "config")
+    for path in spec.private_paths.values():
+        folder = own
+        for part in Path(path).parts[:-1]:
+            folder = _engine_folder(spec, folder / part)
+
+
+def _private_home_values(spec: EngineSpec, own: Path, source: Mapping[str, str]) -> dict[str, str]:
+    """``EngineSpec.private_home``'s variables: ``home`` and ``config`` in ``own``,
+    the operator's own XDG data folder, and the spec's ``private_paths``."""
+    home = str(own / "home")
+    data = source.get("XDG_DATA_HOME") or str(user_home(source) / ".local" / "share")
+    return {
+        "HOME": home,
+        "USERPROFILE": home,
+        "XDG_CONFIG_HOME": str(own / "config"),
+        "XDG_DATA_HOME": data,
+        **{name: str(own / path) for name, path in spec.private_paths.items()},
+    }
 
 
 def _default_scratch_root(source: Mapping[str, str]) -> Path:
@@ -226,6 +364,15 @@ def _posix_uid() -> int:
 def scratch_root_path(source: Mapping[str, str] | None = None) -> Path:
     """Where the scratch root is, without creating or checking it."""
     return _default_scratch_root(os.environ if source is None else source)
+
+
+def own_folder(path: Path, *, parents: bool = False) -> Path:
+    """``path`` made, or accepted, as a folder only this account can open.
+
+    Raises:
+        ScratchRootError: It is a link, another user's, or cannot be made.
+    """
+    return _ensure_private_dir(path, parents=parents)
 
 
 def _ensure_private_dir(path: Path, *, parents: bool = False) -> Path:
@@ -296,6 +443,98 @@ def marker_above(root: Path, specs: Iterable[EngineSpec], *, home: Path) -> Path
     return None
 
 
+_root_lock = real_threading.Lock()
+_warned_shared: set[Path] = set()
+
+
+def _this_accounts_alone(root: Path) -> bool:
+    """Windows: give ``root`` an access list of its own that lets in only the account
+    this process runs as and SYSTEM, passed down to everything in it, unless it
+    already has one. Returns whether it has one; when it cannot get one, the root
+    is used as it is and the log says so once."""
+    with _root_lock:
+        try:
+            user = win_access.this_account()
+            alone = win_access.is_this_accounts_alone(win_access.read(root), user)
+            if not alone:
+                win_access.protect(root)
+                alone = win_access.is_this_accounts_alone(win_access.read(root), user)
+            problem = "it still lets other accounts in"
+        except OSError as exc:
+            alone, problem = False, str(exc)
+        if alone:
+            _warned_shared.discard(root)
+        elif root not in _warned_shared:
+            _warned_shared.add(root)
+            logger.warning(
+                f"The engines' folder {root} could not be made this account's alone: {problem}"
+            )
+        return alone
+
+
+def protect_existing_root(source: Mapping[str, str] | None = None) -> None:
+    """At app start on Windows: make the scratch root, if there is one, this account's
+    alone, as :func:`scratch_root` does at every use. Nothing is created, and a root
+    that cannot be made so is used as it is."""
+    if not IS_WINDOWS:
+        return
+    root = _default_scratch_root(os.environ if source is None else source)
+    if root.is_dir() and not root.is_symlink() and not root.is_junction():
+        _this_accounts_alone(root)
+
+
+_protecting = real_threading.Event()
+
+
+def protect_existing_root_in_background(source: Mapping[str, str] | None = None) -> None:
+    """At app start on Windows: :func:`protect_existing_root` on a thread of its own,
+    since Windows passes the new list down to every file the root holds. Until it
+    ends, :func:`root_being_protected` names the root, and :func:`scratch_root` uses
+    the root as it is rather than wait for it."""
+    if not IS_WINDOWS:
+        return
+    _protecting.set()
+    real_threading.Thread(
+        target=_protect_then_end, args=(source,), name="engines-root-access", daemon=True
+    ).start()
+
+
+def _protect_then_end(source: Mapping[str, str] | None) -> None:
+    try:
+        protect_existing_root(source)
+    except Exception:
+        logger.exception("Could not make the engines' folder this account's alone")
+    finally:
+        _protecting.clear()
+
+
+def root_being_protected(source: Mapping[str, str] | None = None) -> Path | None:
+    """The scratch root while app start's :func:`protect_existing_root_in_background`
+    still runs, else None."""
+    if not _protecting.is_set():
+        return None
+    return _default_scratch_root(os.environ if source is None else source)
+
+
+def root_left_shared(source: Mapping[str, str] | None = None) -> Path | None:
+    """For an engine whose sign-in lives under the scratch root: on Windows, make the
+    root, created when missing, this account's alone as at every use, and return it
+    when other accounts can still open it, or while app start is still making it so
+    (:func:`root_being_protected`). None when it is this account's alone and on
+    POSIX, where :func:`scratch_root` refuses a root that is not.
+
+    Raises:
+        ScratchRootError: The root could not be created.
+    """
+    if not IS_WINDOWS:
+        return None
+    root = _default_scratch_root(os.environ if source is None else source)
+    _ensure_private_dir(root, parents=True)
+    if _protecting.is_set():
+        return root
+    return None if _this_accounts_alone(root) else root
+
+
 def scratch_root(
     *,
     check_markers: bool = True,
@@ -306,8 +545,13 @@ def scratch_root(
     """Create or check the scratch root and return it.
 
     POSIX: ``/tmp/openalgo-engines-<uid>``, 0700, a real folder owned by this
-    uid. Windows: ``%LOCALAPPDATA%\\OpenAlgo\\engines``, whose profile ACL
-    already admits only this user and administrators.
+    uid. Windows: ``%LOCALAPPDATA%\\OpenAlgo\\engines`` with an access list of its
+    own that lets in only the account this process runs as and SYSTEM and is
+    passed down to every file and folder in it (:mod:`win_access`): the
+    profile's list, which it would otherwise take, can let other accounts of
+    the machine in. A root that cannot be given one is used as it is
+    (:func:`root_left_shared`), as is one app start is still giving one
+    (:func:`protect_existing_root_in_background`).
 
     With ``check_markers`` (every working folder), no folder from the root up
     may hold a spec's project marker; probes and logins, which do not run in
@@ -319,6 +563,8 @@ def scratch_root(
     source = os.environ if source is None else source
     root = _default_scratch_root(source)
     _ensure_private_dir(root, parents=True)
+    if IS_WINDOWS and not _protecting.is_set():
+        _this_accounts_alone(root)
     if check_markers:
         from services.agent.engines.spec import all_specs
 
@@ -379,6 +625,58 @@ def run_dir(run_id: str) -> Path:
     if not _RUN_ID.fullmatch(run_id or ""):
         raise ValueError("bad run id")
     return _private_child(f"r-{run_id}", check_markers=True)
+
+
+_LEFT_BEHIND = re.compile(r"(?:r|canary)-[A-Za-z0-9_-]{1,64}|openalgo-check-[0-9]{8}")
+
+
+def remove_left_behind(root: Path, *, older_than_s: float, now: float | None = None) -> None:
+    """Remove the run and canary folders in ``root`` that a stopped process never cleaned up,
+    the safety Test's plainly named ones (``openalgo-check-<8 digits>``) included.
+
+    A process stopped by a signal, a crash or a power cut cannot remove its
+    run folder, and the folder still holds that turn's launch files. Only a
+    folder older than ``older_than_s`` goes, which is longer than any turn or
+    safety test lasts, so a folder in use by another OpenAlgo on this machine
+    is never touched. A conversation's working folder is never removed.
+    """
+    horizon = (time.time() if now is None else now) - older_than_s
+    try:
+        entries = list(os.scandir(root))
+    except OSError:
+        return
+    for entry in entries:
+        if not _LEFT_BEHIND.fullmatch(entry.name):
+            continue
+        try:
+            if not entry.is_dir(follow_symlinks=False):
+                continue
+            if entry.stat(follow_symlinks=False).st_mtime > horizon:
+                continue
+            shutil.rmtree(entry.path)
+        except OSError:
+            logger.warning(f"Could not remove the left-behind folder {entry.path}")
+
+
+def private_dir(name: str) -> Path:
+    """A private folder ``<root>/<name>`` for something other than a turn, such as a canary."""
+    if not _RUN_ID.fullmatch(name or ""):
+        raise ValueError("bad folder name")
+    return _private_child(name, check_markers=False)
+
+
+def write_private(path: Path, text: str) -> None:
+    """Create ``path`` 0600 with ``text``; an existing file or link is refused."""
+    flags = (
+        _os.O_WRONLY
+        | _os.O_CREAT
+        | _os.O_EXCL
+        | getattr(_os, "O_NOFOLLOW", 0)
+        | getattr(_os, "O_BINARY", 0)
+    )
+    fd = _os.open(path, flags, 0o600)
+    with open(fd, "wb") as handle:
+        handle.write(text.encode("utf-8"))
 
 
 def check_argv(argv: Iterable[object]) -> list[str]:
@@ -702,6 +1000,35 @@ def _kill_tree_windows(proc: Any, grace: float) -> bool:
     return False
 
 
+def tree_memory_bytes(pid: int) -> int | None:
+    """The memory ``pid`` and every process below it hold, or None once ``pid`` has exited.
+
+    Committed (private) memory on Windows, where a runaway exhausts the page
+    file before the working set shows it; resident memory elsewhere. A
+    process below ``pid`` that exits while it is read holds nothing.
+
+    Raises:
+        MemoryUnreadable: A process of the tree that still runs could not be read.
+    """
+    try:
+        top = psutil.Process(pid)
+        members = [top, *top.children(recursive=True)]
+    except psutil.NoSuchProcess:
+        return None
+    except psutil.Error as exc:
+        raise MemoryUnreadable(f"process {pid}: {type(exc).__name__}") from None
+    total = 0
+    for member in members:
+        try:
+            info = member.memory_info()
+        except psutil.NoSuchProcess:
+            continue
+        except psutil.Error as exc:
+            raise MemoryUnreadable(f"a process below {pid}: {type(exc).__name__}") from None
+        total += int(getattr(info, "private", 0) or info.rss)
+    return total
+
+
 def kill_tree(proc: Any, *, grace: float = REAP_GRACE_S) -> bool:
     """Stop a child and everything it started; True once it is reaped.
 
@@ -713,6 +1040,19 @@ def kill_tree(proc: Any, *, grace: float = REAP_GRACE_S) -> bool:
     if IS_WINDOWS:
         return _kill_tree_windows(proc, grace)
     return _kill_tree_posix(proc, grace)
+
+
+def kill_leftover_group(proc: Any) -> None:
+    """``SIGKILL`` whatever is left in the process group of a child that has exited.
+
+    Call at once after the reap. A descendant that outlived the child keeps the
+    group id out of reuse while it lives, so the signal reaches that group
+    only; an empty group answers nothing. Windows has no group to signal once
+    the child is gone, so this does nothing there.
+    """
+    if IS_WINDOWS or proc.returncode is None:
+        return
+    _signal_group(proc.pid, force=True)
 
 
 _reap_lock = real_threading.Lock()
@@ -864,6 +1204,22 @@ class ProbeWorker:
                     return
                 job = self._urgent.popleft()
             self._run(job)
+
+    def wait_serving_urgent(self, seconds: float) -> None:
+        """Wait ``seconds``; on this thread, run urgent jobs as they arrive meanwhile."""
+        until = time.monotonic() + seconds
+        if not self.on_worker_thread():
+            while (left := until - time.monotonic()) > 0:
+                real_threading.wait_for(real_threading.Event(), left)
+            return
+        while True:
+            self.run_urgent()
+            left = until - time.monotonic()
+            if left <= 0:
+                return
+            with self._cond:
+                if not self._urgent:
+                    self._cond.wait(left)
 
     def _run(self, job: Callable[[], None]) -> None:
         try:

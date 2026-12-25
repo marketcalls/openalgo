@@ -63,6 +63,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import httpx
 import jwt
 
+from services.agent import events
 from utils.logging import get_logger
 from utils.real_threading import (
     Event,
@@ -1730,7 +1731,9 @@ def _set_login(**changes: Any) -> LoginStatus:
     global _login
     with _lock:
         _login = replace(_login, **changes)
-        return _login
+        snapshot = _login
+    events.sign_in_moved(events.CHATGPT)
+    return snapshot
 
 
 def _finish(flow: _Flow, state: str, message: str) -> bool:
@@ -1739,7 +1742,8 @@ def _finish(flow: _Flow, state: str, message: str) -> bool:
         if _flow is not flow or _login.state != LOGIN_PENDING:
             return False
         _login = replace(_login, state=state, message=message, authorization_url="")
-        return True
+    events.sign_in_moved(events.CHATGPT)
+    return True
 
 
 def start_login(*, force: bool = False) -> LoginStatus:
@@ -1884,6 +1888,7 @@ def _open_flow() -> LoginStatus:
             )
             snapshot = _login
         flow.thread.start()
+        events.sign_in_moved(events.CHATGPT)
     except BaseException:
         sock.close()
         raise
@@ -1912,6 +1917,7 @@ def cancel_login() -> bool:
         join(flow.thread, timeout=_CANCEL_JOIN_SECONDS)
     if pending:
         logger.info("Sign in with ChatGPT cancelled")
+        events.sign_in_moved(events.CHATGPT)
     return pending
 
 
@@ -1940,6 +1946,7 @@ def forget(*, forget_account: bool = False) -> SignOut:
     with _lock:
         if _login.state != LOGIN_PENDING:
             _login = LoginStatus()
+    events.sign_in_moved(events.CHATGPT)
     return result
 
 

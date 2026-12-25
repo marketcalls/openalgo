@@ -36,7 +36,7 @@ from utils.chart_sync.credentials import Credentials, CredentialsUnavailable
 
 ROOT = Path(__file__).resolve().parents[1]
 PATH = "/chart-sync/api/instrument"
-API_KEY = "6f1c0d3e9b8a7f6e5d4c3b2a19081726354433221100ffeeddccbbaa99887766"
+API_KEY = "ab" * 32
 BROKER_TOKEN = "eyJhbGciOiJIUzI1NiJ9.broker-session-token-0123456789"
 CHARTS_REFUSED = (
     "This device was not allowed to read charts. Sign it out and sign it in again with "

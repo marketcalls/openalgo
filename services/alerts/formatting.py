@@ -52,6 +52,37 @@ GTT_TYPES = frozenset(
 )
 DEFAULT_TITLE = "Order Update"
 
+#: The ``api_type`` of a needs-you ping, which is not an order.
+BOT_REPORT = "botreport"
+#: The ``api_type`` of a newer OpenAlgo release, which is not an order either.
+RELEASE_NOTICE = "releasenotice"
+#: The ``api_type`` of WhatsApp logging OpenAlgo's linked device out.
+WHATSAPP_LOGGED_OUT = "whatsapploggedout"
+#: Alerts that are not about an order: no mode banner, and their words escaped.
+#: OpenAlgo writes their ``request_data`` itself, so its ``skip`` can be trusted.
+NOTICE_TYPES = frozenset({BOT_REPORT, RELEASE_NOTICE, WHATSAPP_LOGGED_OUT})
+RELEASE_TITLE = "OpenAlgo Update Available"
+WHATSAPP_LOGGED_OUT_TITLE = "WhatsApp Logged Out"
+
+#: A needs-you ping's title for each kind of item.
+REPORT_TITLES: dict[str, str] = {
+    "approval": "Bot Waits On Your Approval",
+    "question": "Bot Asks You",
+    "sign_in": "Bot Needs A Sign-In",
+    "failed": "Routine Could Not Run",
+    "engine": "Engine Safety Test",
+}
+DEFAULT_REPORT_TITLE = "Needs You"
+REPORT_ORIGINS: dict[str, str] = {
+    "check_back": "Check-back",
+    "routine": "Routine",
+    "watch": "Watch",
+    "engine": "Engine safety test",
+}
+#: The origin of a report about an engine, which no bot sent and nobody asked for.
+ENGINE_REPORT_ORIGIN = "engine"
+ENGINE_REPORT_TITLE = "Engine Safety Test"
+
 LIVE_BANNER = "LIVE MODE - Real Order"
 ANALYZE_BANNER = "ANALYZE MODE - No Real Order"
 
@@ -71,7 +102,9 @@ class AlertMessage:
 
     Attributes:
         title: The headline, such as "Order Placed".
-        lines: The body, one ``Label: value`` line each, ending with the time.
+        lines: The body, one ``Label: value`` line each, ending with the time. A
+            bot report's answer of several lines follows its label on a line of
+            its own.
         banner: Live or analyze mode. None for the short message sent when the
             event could not be read.
         strategy: The strategy that sent the order, shown above the banner.
@@ -89,7 +122,7 @@ def build_message(
     response: dict[str, Any],
     now: datetime | None = None,
 ) -> AlertMessage:
-    """Describe one order event as an alert.
+    """Describe one order event, a bot report or a newer release, as an alert.
 
     Never raises: an event that cannot be read becomes a short message naming
     the order type and status, so a malformed response costs the detail and
@@ -104,6 +137,12 @@ def build_message(
     Returns:
         The alert, ready for a channel to render.
     """
+    if api_type == BOT_REPORT:
+        return report_message(request, now)
+    if api_type == RELEASE_NOTICE:
+        return release_message(request)
+    if api_type == WHATSAPP_LOGGED_OUT:
+        return logged_out_message(request, now)
     title = TITLES.get(api_type, DEFAULT_TITLE)
     try:
         return AlertMessage(
@@ -119,6 +158,72 @@ def build_message(
             title=title,
             lines=(f"Order Type: {api_type}", f"Status: {response.get('status', 'unknown')}"),
         )
+
+
+def report_message(report: dict[str, Any], now: datetime | None = None) -> AlertMessage:
+    """A needs-you ping as an alert. It has no mode banner: it is not an order."""
+    kind = str(report.get("kind") or "")
+    origin = str(report.get("origin") or "")
+    time_line = f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}"
+    if origin == ENGINE_REPORT_ORIGIN:
+        return _engine_report(report, time_line)
+    lines = [
+        f"Bot: {report.get('bot') or 'A bot'}",
+        f"From: {REPORT_ORIGINS.get(origin, origin or 'A chat')}",
+    ]
+    if report.get("subject"):
+        lines.append(f"About: {report['subject']}")
+    if report.get("text"):
+        label, text = "Reason" if kind == "failed" else "Details", str(report["text"])
+        lines.append(f"{label}:\n{text}" if "\n" in text else f"{label}: {text}")
+    lines.append("Open the Inbox in OpenAlgo.")
+    lines.append(time_line)
+    return AlertMessage(title=REPORT_TITLES.get(kind, DEFAULT_REPORT_TITLE), lines=tuple(lines))
+
+
+def release_message(release: dict[str, Any]) -> AlertMessage:
+    """A newer OpenAlgo release as an alert: what is new, and how to update this install."""
+    lines = [
+        f"Version: {release.get('version') or 'unknown'} "
+        f"(this install runs {release.get('current_version') or 'an older version'})"
+    ]
+    highlights = [str(point) for point in release.get("highlights") or ()]
+    if highlights:
+        lines.append("What is new:\n" + "\n".join(f"- {point}" for point in highlights))
+    steps = [str(step) for step in release.get("steps") or ()]
+    if steps:
+        lines.append(
+            f"How to update ({release.get('install') or 'this install'}):\n" + "\n".join(steps)
+        )
+    if release.get("url"):
+        lines.append(f"Release notes: {release['url']}")
+    if release.get("guide"):
+        lines.append(f"Upgrade guide: {release['guide']}")
+    return AlertMessage(title=RELEASE_TITLE, lines=tuple(lines))
+
+
+def logged_out_message(notice: dict[str, Any], now: datetime | None = None) -> AlertMessage:
+    """WhatsApp logged OpenAlgo out, as an alert: what stopped, and where to pair again."""
+    page = notice.get("link")
+    return AlertMessage(
+        title=WHATSAPP_LOGGED_OUT_TITLE,
+        lines=(
+            "WhatsApp logged out the linked device OpenAlgo sends from, so WhatsApp alerts "
+            "and bot chats have stopped.",
+            f"Pair it again: {page}" if page else "Pair it again on the WhatsApp page in OpenAlgo.",
+            f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}",
+        ),
+    )
+
+
+def _engine_report(report: dict[str, Any], time_line: str) -> AlertMessage:
+    lines = [f"From: {report.get('bot') or REPORT_ORIGINS[ENGINE_REPORT_ORIGIN]}"]
+    if report.get("subject"):
+        lines.append(f"Engine: {report['subject']}")
+    if report.get("text"):
+        lines.append(f"Details: {report['text']}")
+    lines.append(time_line)
+    return AlertMessage(title=ENGINE_REPORT_TITLE, lines=tuple(lines))
 
 
 def _detail_lines(api_type: str, request: dict[str, Any], response: dict[str, Any]) -> list[str]:

@@ -1,5 +1,27 @@
 # 30 - Upgrade Procedure
 
+## Knowing A Release Is Out
+
+OpenAlgo checks GitHub for its latest release when it starts and every 12 hours after (`services/update_check`). When a newer release is out:
+
+- the dashboard header shows a `v<version> available` badge (`Update` on phones, an arrow icon from md to 2xl where the tabs need the room). Its panel lists the release name and date, the first few points of the release notes as plain text, the steps to update this install, and links to the release notes and the [upgrade guide](https://docs.openalgo.in/installation-guidelines/getting-started/upgrade). **Not now** hides it until the next release;
+- the log says so once per start;
+- the alert channels send one message per release, in the **OpenAlgo updates** group on `/alerts` (see [alerts](../../alerts.md)).
+
+The version is the one the release name starts with (`v2.0.4.3`), since release tags are slugs, and is compared number by number with `utils/version.py`. The release notes' first points are kept as plain text with every link and address taken out, so the only link a chat message carries is the release page (and the upgrade guide). The steps follow how this copy was installed (`utils/install_kind.py`):
+
+| Install | Told apart by | Steps |
+|---------|---------------|-------|
+| Docker, Podman or Kubernetes | `/.dockerenv`, `/run/.containerenv`, or `KUBERNETES_SERVICE_HOST` | `./docker-run.sh pull` and `restart`, or `git pull` and `docker compose build --no-cache` then `up -d`; on Podman or Kubernetes, the new image and a restart or rollout |
+| Termux | `TERMUX_VERSION`, or `/data/data/com.termux` | back up `db/`, `git pull`, `uv sync`, `uv run upgrade/migrate_all.py`, restart |
+| Ubuntu server | a git checkout under `/var/python` on Linux | `sudo bash install/update.sh` |
+| Git checkout | a `.git` folder | `bash install/update.sh` (`install\update.bat` on Windows), restart |
+| Downloaded copy | no `.git` folder | download, copy `.env`, `db/`, `strategies/` and `keys/` across, `uv sync`, migrate, restart |
+
+The request sends nothing about the install (a fixed `User-Agent`, no version), waits at most 10 seconds, and runs on its own background task, never in a request. A failed check shows nothing and tries again an hour later. OpenAlgo never downloads or installs a release itself. Set `OPENALGO_UPDATE_CHECK = 'False'` in `.env` and restart to turn it off: no request is made. A `.env` without the line keeps it on.
+
+OpenAlgo Desktop has updates of its own and does not run this check.
+
 ## Supported Update Path
 
 Use `install/update.sh` for an existing native/server installation or a local checkout. The script detects the current deployment layout and branch; do not replace it with ad hoc database initialization commands.
@@ -27,7 +49,7 @@ The migration runner executes an ordered, idempotent list of targeted scripts. D
 
 ## Backup Requirements
 
-Before an upgrade, back up `.env`, signing keys, strategy files, and all six configured stores:
+Before an upgrade, back up `.env`, the signing keys in `keys/` (shared by Remote MCP and device sign-in), strategy files, and all six configured stores:
 
 ```text
 db/openalgo.db
@@ -42,7 +64,7 @@ The current updater's automatic loop copies `openalgo.db`, `logs.db`, `latency.d
 
 ## Environment Review
 
-The updater keeps an existing `.env` and reports names that are present in `.sample.env` but missing locally. Review those values after every upgrade. Never replace production `APP_KEY`, `API_KEY_PEPPER`, `FERNET_SALT`, OAuth signing keys, or broker credentials with sample placeholders.
+The updater keeps an existing `.env` and reports names that are present in `.sample.env` but missing locally. Review those values after every upgrade. Never replace production `APP_KEY`, `API_KEY_PEPPER`, `FERNET_SALT`, OAuth signing keys, or broker credentials with sample placeholders. Device sign-in has no `.env` keys: its settings are in the database, and any `DEVICE_AUTH_*` lines left from a pre-release build are ignored.
 
 If no `.env` exists, the script creates one from `.sample.env` and generates fresh `APP_KEY` and `API_KEY_PEPPER` values. That is recovery behavior, not a way to rotate secrets on an existing installation.
 
@@ -52,7 +74,7 @@ Local mode builds the React bundle only when `frontend/dist` is absent and npm i
 
 ```bash
 cd frontend
-npm ci
+OPENUI_TELEMETRY_DISABLED=1 npm ci
 npm run build
 ```
 
@@ -79,7 +101,12 @@ The native Linux updater, Windows updater, Docker startup entrypoint, and the
 Linux/Windows `docker-run` migration helpers all propagate that non-zero result
 and stop before restarting or reporting successful completion.
 
-`upgrade/rotate_pepper.py` is deliberately excluded from automatic migration because rotating `API_KEY_PEPPER` has authentication and ciphertext consequences. It is an explicit operator action.
+`migrate_device_auth.py` (OpenAlgo 2.0.3.7) is required. It creates the device
+sign-in tables, the settings table empty, so device sign-in stays off after the
+upgrade until an admin turns it on in Admin, Device sign-in. `migrate_chart_sync.py`
+is not required, because the app also creates its tables at startup.
+
+`upgrade/rotate_pepper.py` is deliberately excluded from automatic migration because rotating `API_KEY_PEPPER` has authentication and ciphertext consequences. It is an explicit operator action, and it signs out every device signed in through device sign-in, whose codes and refresh tokens are digests keyed to the pepper.
 
 ## Verification
 
@@ -89,8 +116,9 @@ After updating:
 2. Open `/auth/app-info` and verify the expected application version.
 3. Sign in, reconnect the broker if needed, and confirm master-contract readiness.
 4. Exercise a read-only API call and a WebSocket authentication/subscription in the intended mode.
-5. Review `log/errors.jsonl`, service logs, and migration output.
-6. Confirm the React bundle loads without stale-chunk errors.
+5. If the mobile or TV app is used, turn device sign-in on in Admin, Device sign-in, confirm the page says On, and sign a device in.
+6. Review `log/errors.jsonl`, service logs, and migration output.
+7. Confirm the React bundle loads without stale-chunk errors.
 
 Swagger UI is disabled; `/api/docs` is not a verification endpoint. Use [`docs/api`](../../api/README.md) for maintained request contracts.
 

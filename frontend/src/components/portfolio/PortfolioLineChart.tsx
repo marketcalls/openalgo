@@ -7,17 +7,24 @@
  * zoom and pan for free, and it is the same renderer the trading terminal uses,
  * so the two look and behave alike.
  */
-import { useEffect, useRef, useState } from 'react'
 import { createChart } from 'openalgo-charts'
-import { buildChartTheme } from '@/lib/trading/chartTheme'
+import { useEffect, useRef, useState } from 'react'
+import { buildChartTheme, resolveCssColor, withAlpha } from '@/lib/trading/chartTheme'
+import { formatDate, formatIndian } from '@/lib/trading/format'
+import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
+import { MISSING } from './reportFormat'
 
 export interface SeriesSpec {
   name: string
+  /** Any CSS colour, a theme token such as `var(--foreground)` included. */
   color: string
   data: { date: string; value: number }[]
   /** Fill under the line — right for a single equity curve, wrong for a pair. */
   area?: boolean
+  /** Dashed for a comparison line, so it reads as secondary without colour. */
+  lineStyle?: 'solid' | 'dashed' | 'dotted'
+  lineWidth?: number
 }
 
 interface Props {
@@ -45,11 +52,21 @@ export function PortfolioLineChart({ series, height = 320, format }: Props) {
     // wrapper below fixes.
     const chart = createChart(el, { theme: buildChartTheme(mode, appMode) })
 
-    const handles = series.map((s) =>
-      chart.addSeries(s.area ? 'area' : 'line', {
-        style: { color: s.color, lineWidth: 2, topColor: `${s.color}33`, bottomColor: `${s.color}00` },
+    // The canvas cannot read a CSS variable, so each colour is resolved in the
+    // current look; the effect reruns when the look changes.
+    const handles = series.map((s) => {
+      const color = resolveCssColor(s.color)
+      // The fill fades the line's own colour to nothing.
+      return chart.addSeries(s.area ? 'area' : 'line', {
+        style: {
+          color,
+          lineWidth: s.lineWidth ?? 2,
+          lineStyle: s.lineStyle ?? 'solid',
+          topColor: withAlpha(color, 0.2),
+          bottomColor: withAlpha(color, 0),
+        },
       })
-    )
+    })
 
     series.forEach((s, i) => {
       handles[i].setData(
@@ -70,10 +87,10 @@ export function PortfolioLineChart({ series, height = 320, format }: Props) {
         return
       }
       setReadout({
-        label: longest.data[i]?.date ?? '',
+        label: formatDate(longest.data[i]?.date),
         values: series.map((s) => {
           const v = s.data[i]?.value
-          return v === undefined ? '-' : format ? format(v) : v.toFixed(2)
+          return v === undefined ? MISSING : format ? format(v) : formatIndian(v, 2)
         }),
       })
     })
@@ -85,19 +102,27 @@ export function PortfolioLineChart({ series, height = 320, format }: Props) {
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-4 text-xs">
+      <div className="flex min-h-4 flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-4">
         {series.map((s, i) => (
           <span key={s.name} className="flex items-center gap-1.5">
+            {/* The key draws the line itself: its colour and, for a comparison, its dash. */}
             <span
-              className="inline-block h-2 w-2 rounded-sm"
-              style={{ background: s.color }}
+              aria-hidden="true"
+              className={cn(
+                'inline-block w-3 border-t-2',
+                s.lineStyle === 'dashed' && 'border-dashed',
+                s.lineStyle === 'dotted' && 'border-dotted'
+              )}
+              style={{ borderColor: s.color }}
             />
-            <span className="text-muted-foreground">{s.name}</span>
-            <span className="tabular-nums">{readout?.values[i] ?? ''}</span>
+            <span className="text-text-2">{s.name}</span>
+            <span className="text-foreground font-mono tabular-nums">
+              {readout?.values[i] ?? ''}
+            </span>
           </span>
         ))}
         {readout && (
-          <span className="ml-auto text-muted-foreground">{readout.label}</span>
+          <span className="text-text-3 ml-auto font-mono tabular-nums">{readout.label}</span>
         )}
       </div>
       <div ref={holder} style={{ height }} />

@@ -46,33 +46,33 @@ def init_db():
     logger.info("Initializing Master Contract DB")
     Base.metadata.create_all(bind=engine)
 
-def delete_symtoken_table():
-    logger.info("Deleting Symtoken Table")
-    SymToken.query.delete()
-    db_session.commit()
+def replace_symtoken_table(df):
+    """Swap the master contract in one transaction.
 
-def copy_from_dataframe(df):
-    logger.info("Performing Bulk Insert")
-    # Convert DataFrame to a list of dictionaries
-    data_dict = df.to_dict(orient='records')
+    The delete and the insert commit together, so any failure rolls back to the
+    previous contract instead of leaving the table empty or half-filled. When one
+    contract is listed twice under the same (symbol, exchange) the newest listing
+    (highest token, compared as a string) is kept.
+    """
+    logger.info("Replacing symtoken table")
+    df = df.assign(_tok=df['token'].astype(str))
+    # The table is read back in insertion order (the symbol search has no
+    # ranking), so the file's order is restored after the duplicates are removed.
+    df = (
+        df.sort_values('_tok', kind='stable')
+        .drop_duplicates(subset=['symbol', 'exchange'], keep='last')
+        .sort_index()
+    )
+    records = df.drop(columns=['_tok']).to_dict(orient='records')
 
-    # Retrieve existing tokens to filter them out from the insert
-    existing_tokens = {result.token for result in db_session.query(SymToken.token).all()}
-
-    # Filter out data_dict entries with tokens that already exist
-    filtered_data_dict = [row for row in data_dict if row['token'] not in existing_tokens]
-
-    # Insert in bulk the filtered records
     try:
-        if filtered_data_dict:
-            db_session.bulk_insert_mappings(SymToken, filtered_data_dict)
-            db_session.commit()
-            logger.info(f"Bulk insert completed successfully with {len(filtered_data_dict)} new records.")
-        else:
-            logger.info("No new records to insert.")
-    except Exception as e:
-        logger.error(f"Error during bulk insert: {e}")
+        SymToken.query.delete()
+        db_session.bulk_insert_mappings(SymToken, records)
+        db_session.commit()
+        logger.info(f"Replaced symtoken table with {len(records)} records")
+    except Exception:
         db_session.rollback()
+        raise
 
 
 def download_nubra_instruments(output_path):
@@ -101,6 +101,9 @@ def download_nubra_instruments(output_path):
 
     all_data = []
 
+    # Every exchange is needed: a refresh that went ahead with one missing
+    # replaced the table without it, so that exchange's symbols vanished while
+    # the status page said success.
     for exchange in ['NSE', 'BSE', 'MCX']:
         url = get_url(f'/refdata/refdata/{date}?exchange={exchange}')
         logger.info(f"Downloading Nubra instruments for {exchange}")
@@ -109,11 +112,12 @@ def download_nubra_instruments(output_path):
 
         if response.status_code != 200:
             logger.error(f"{exchange} failed: {response.text}")
-            continue
+            raise Exception(f"Nubra {exchange} instrument download failed with status {response.status_code}")
 
-        payload = response.json()
-        if 'refdata' in payload:
-            all_data.extend(payload['refdata'])
+        rows = response.json().get('refdata') or []
+        if not rows:
+            raise Exception(f"Nubra {exchange} instrument file is empty")
+        all_data.extend(rows)
 
     if not all_data:
         raise Exception("No Nubra instruments downloaded")
@@ -173,8 +177,27 @@ def process_nubra_json(path):
     df.loc[df['option_type'] == 'PE', 'instrumenttype'] = 'PE'
     df.loc[df['derivative_type'] == 'STOCK', 'instrumenttype'] = 'EQ'
 
-    # Default symbol = broker symbol (cash)
+    # A row that is none of EQ/FUT/CE/PE carries '' rather than NULL.
+    df['instrumenttype'] = df['instrumenttype'].fillna('')
+
+    # Default symbol = broker symbol (cash). Only the -EQ series suffix is
+    # stripped; brsymbol keeps the broker's full tradingsymbol for orders.
     df['symbol'] = df['brsymbol']
+    eq_mask = df['instrumenttype'] == 'EQ'
+    stripped = df['symbol'].str.replace(r'-EQ$', '', regex=True)
+    # Never create a duplicate: keep the suffix where the bare name is already
+    # a symbol on that exchange.
+    bare = df.loc[eq_mask & (df['symbol'] == stripped)]
+    bare_taken = set(zip(bare['symbol'], bare['exchange'], strict=True))
+    clash = pd.Series(
+        [(sym, exch) in bare_taken for sym, exch in zip(stripped, df['exchange'], strict=True)],
+        index=df.index,
+    )
+    strip_mask = eq_mask & (stripped != df['symbol']) & ~clash & (stripped != '')
+    df.loc[strip_mask, 'symbol'] = stripped[strip_mask]
+
+    # name is never blank: fall back to the tradingsymbol.
+    df['name'] = df['name'].where(df['name'].fillna('').astype(str).str.strip() != '', df['symbol'])
 
     # ---- Expiry Handling (keep DB format as DD-MMM-YY) ----
     expiry_series = df.get('expiry')
@@ -270,10 +293,10 @@ def process_nubra_indexes(path):
     Output format follows OpenAlgo convention:
     - exchange = NSE_INDEX or BSE_INDEX
     - brexchange = NSE or BSE (original exchange)
-    - instrumenttype = 'INDEX'
+    - instrumenttype = 'EQ' (indices are told apart by the exchange)
     - symbol = Standardized OpenAlgo format (NIFTY, BANKNIFTY, SENSEX, etc.)
     - brsymbol = ZANSKAR_INDEX_SYMBOL (original broker symbol)
-    - token = ZANSKAR_INDEX_SYMBOL
+    - token = INDEX_SYMBOL (the name Market Data V2 takes)
     
     Common NSE Index Symbols: NIFTY, NIFTYNXT50, FINNIFTY, BANKNIFTY, MIDCPNIFTY, INDIAVIX
     Common BSE Index Symbols: SENSEX, BANKEX, SENSEX50
@@ -288,8 +311,9 @@ def process_nubra_indexes(path):
         'INDEX_NAME': 'name'
     })
 
-    # Use broker symbol as token
-    df['token'] = df['brsymbol'].astype(str)
+    # Market Data V2 knows an index by INDEX_SYMBOL only, so it is kept as the
+    # token before the symbol is renamed to OpenAlgo's.
+    df['token'] = df['symbol'].astype(str)
 
     # Map to OpenAlgo index exchange format
     # NSE indexes → NSE_INDEX, BSE indexes → BSE_INDEX
@@ -373,8 +397,9 @@ def process_nubra_indexes(path):
     }
     df['symbol'] = df['symbol'].replace(nubra_to_openalgo_index)
 
-    # Index-specific fields
-    df['instrumenttype'] = 'INDEX'
+    # Index-specific fields. Indices use EQ; the NSE_INDEX / BSE_INDEX exchange
+    # is what marks them as indices.
+    df['instrumenttype'] = 'EQ'
     df['expiry'] = None
     df['strike'] = 0.0
     df['lotsize'] = 0
@@ -406,6 +431,26 @@ def delete_nubra_temp_data(output_path):
         logger.error(f"An error occurred while deleting the file: {e}")
 
 
+# Segments the plugin serves that must come out of a refresh with rows. BFO is
+# left out: Nubra may list no BSE derivatives on a given day.
+REQUIRED_EXCHANGES = ("NSE", "NFO", "BSE", "MCX", "NSE_INDEX", "BSE_INDEX")
+
+
+def check_required_exchanges(df):
+    """Raise when a known segment parsed to zero rows.
+
+    Without this a file that arrives non-empty but yields nothing for one
+    segment replaces the table without it and the refresh reports success.
+    """
+    counts = df['exchange'].value_counts()
+    missing = [exch for exch in REQUIRED_EXCHANGES if counts.get(exch, 0) == 0]
+    if missing:
+        raise Exception(
+            f"The Nubra symbol files had no usable rows for {', '.join(missing)}. "
+            "Your existing symbols were kept; try the download again."
+        )
+
+
 def master_contract_download():
     logger.info("Downloading Master Contract")
     instruments_path = 'tmp/nubra_instruments.json'
@@ -422,18 +467,25 @@ def master_contract_download():
         indexes_df = process_nubra_indexes(indexes_path)
         delete_nubra_temp_data(indexes_path)
 
-        # Combine both dataframes
-        combined_df = pd.concat([instruments_df, indexes_df], ignore_index=True)
+        # Indices go first, shortest symbol first. The symbol search returns
+        # rows in table order, so this is what puts NIFTY and SENSEX at the top
+        # of a search for "nifty" or "sensex" instead of after every stock.
+        indexes_df = indexes_df.assign(_len=indexes_df['symbol'].str.len())
+        indexes_df = indexes_df.sort_values(['_len', 'symbol'], kind='stable').drop(columns=['_len'])
+        combined_df = pd.concat([indexes_df, instruments_df], ignore_index=True)
 
-        # Clear existing data and insert combined data
-        delete_symtoken_table()
-        copy_from_dataframe(combined_df)
+        check_required_exchanges(combined_df)
+        replace_symtoken_table(combined_df)
 
         return socketio.emit('master_contract_download', {'status': 'success', 'message': 'Successfully Downloaded'})
 
     except Exception as e:
-        logger.error(f"{str(e)}")
-        return socketio.emit('master_contract_download', {'status': 'error', 'message': str(e)})
+        logger.exception("Nubra master contract download failed")
+        socketio.emit('master_contract_download', {'status': 'error', 'message': str(e)})
+        # Re-raise: the shared caller records success unless the download raises.
+        raise
+    finally:
+        db_session.remove()
 
 
 def search_symbols(symbol, exchange):

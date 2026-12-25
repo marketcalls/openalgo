@@ -72,6 +72,48 @@ ask_fail2ban() {
     return 0
 }
 
+# The engines' own installers put them in appuser's home inside the container
+# (the openalgo_home volume). The sign-ins are the trader's to run.
+ask_engines() {
+    ENGINES_WANTED="false"
+    [ -t 0 ] || return 0
+    local answer=""
+    read -r -p "Install Claude Code, Codex, Grok Build, OpenCode and Antigravity in the container for the Agent's engines? You sign in to each yourself. [y/N]: " answer || answer=""
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss]) ENGINES_WANTED="true" ;;
+    esac
+    return 0
+}
+
+install_engines() {
+    log "\n=== Installing Claude Code, Codex, Grok Build, OpenCode and Antigravity in the container ===" "$BLUE"
+    sudo docker exec openalgo-web bash -c 'curl -fsSL https://claude.ai/install.sh | bash' \
+        || log "Claude Code did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    sudo docker exec openalgo-web sh -c 'curl -fsSL https://chatgpt.com/codex/install.sh | sh' \
+        || log "Codex did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    sudo docker exec openalgo-web bash -c 'curl -fsSL https://x.ai/cli/install.sh | bash' \
+        || log "Grok Build did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    # OpenCode's default installer installs OpenCode 1, over an OpenCode 2 too.
+    if sudo docker exec openalgo-web test -e /home/appuser/.opencode/bin/opencode; then
+        log "OpenCode is already in the container and is kept as it is." "$GREEN"
+    else
+        sudo docker exec openalgo-web bash -c 'curl -fsSL https://opencode.ai/install | bash' \
+            || log "OpenCode did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+    fi
+    sudo docker exec openalgo-web bash -c 'curl -fsSL https://antigravity.google/cli/install.sh | bash' \
+        || log "Antigravity did not install. Agent settings > Engines shows the command to try again." "$YELLOW"
+}
+
+ask_remote_mcp_orders() {
+    MCP_ALLOW_ORDERS="false"
+    local answer=""
+    read -r -p "Allow AI clients connected through Remote MCP to place, modify and cancel live orders? (y/N): " answer || answer=""
+    case "$answer" in
+        [Yy]|[Yy][Ee][Ss]) MCP_ALLOW_ORDERS="true" ;;
+    esac
+    return 0
+}
+
 # A real IP address, as Python's ipaddress module reads one
 fail2ban_valid_ip() {
     [ -n "$1" ] && command -v python3 >/dev/null 2>&1 \
@@ -230,13 +272,19 @@ log "\nRemote MCP lets hosted AI clients (Claude.ai, ChatGPT) connect to OpenAlg
 log "Skip this if you only use the local MCP server with Claude Desktop / Cursor." "$YELLOW"
 read -p "Enable Remote MCP? (y/N): " enable_mcp_input
 ENABLE_REMOTE_MCP="false"
+MCP_ALLOW_ORDERS="false"
 if [[ $enable_mcp_input =~ ^[Yy]$ ]]; then
     ENABLE_REMOTE_MCP="true"
     log "Remote MCP will be enabled at https://$DOMAIN/mcp" "$GREEN"
+    log "Each new AI connector waits for your approval under Admin > Remote MCP." "$YELLOW"
+    ask_remote_mcp_orders
 fi
 
 # Optional fail2ban for this server (default No)
 ask_fail2ban
+
+# Optional engines for the Agent (default No)
+ask_engines
 
 # Generate security keys
 log "\nGenerating security keys..." "$BLUE"
@@ -461,12 +509,14 @@ else
 
     # Enable Remote MCP if the operator opted in. Same-domain mode: /mcp and
     # /oauth/* are served from the same nginx vhost as the dashboard, no
-    # extra config needed. Other MCP_* keys (auto-approve, write scope, CORS
-    # allowlist) inherit their defaults from .sample.env — flip them later
-    # in .env if you want stricter behavior on a shared deployment.
+    # extra config needed. Approval of new connectors and the CORS allowlist
+    # keep their .sample.env values; order placement is on only after a yes.
     if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
         $SUDO sed -i "s|MCP_HTTP_ENABLED = 'False'|MCP_HTTP_ENABLED = 'True'|g" .env
         $SUDO sed -i "s|MCP_PUBLIC_URL = ''|MCP_PUBLIC_URL = 'https://$DOMAIN'|g" .env
+        if [ "$MCP_ALLOW_ORDERS" = "true" ]; then
+            $SUDO sed -i "s|^MCP_OAUTH_WRITE_SCOPE_ENABLED *=.*|MCP_OAUTH_WRITE_SCOPE_ENABLED = 'True'|" .env
+        fi
         log "Remote MCP enabled at https://$DOMAIN/mcp" "$GREEN"
     fi
 fi
@@ -528,6 +578,8 @@ services:
       - openalgo_strategies:/app/strategies
       - openalgo_keys:/app/keys
       - openalgo_tmp:/app/tmp
+      # appuser's home: the engines installed in the container and their sign-ins.
+      - openalgo_home:/home/appuser
       # Fails instead of creating a folder named .env when the file is missing.
       - type: bind
         source: ./.env
@@ -573,6 +625,8 @@ volumes:
     driver: local
   openalgo_tmp:
     driver: local
+  openalgo_home:
+    driver: local
 EOF
 
 check_status "Docker Compose configuration failed"
@@ -597,7 +651,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -653,7 +707,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: suppress URL-secret routes before redirect logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -687,7 +741,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     
@@ -834,8 +888,9 @@ server {
         proxy_redirect off;
     }
 
-    # Deny hidden files
-    location ~ /\. {
+    # Deny hidden files. /.well-known/ (RFC 8615) stays open: Remote MCP's
+    # OAuth discovery lives there, and a 403 makes ChatGPT report no OAuth.
+    location ~ /\.(?!well-known/) {
         deny all;
         access_log off;
         log_not_found off;
@@ -876,6 +931,9 @@ sleep 10
 CONTAINER_STATUS=$(sudo docker ps --filter "name=openalgo-web" --format "{{.Status}}")
 if [[ $CONTAINER_STATUS == *"Up"* ]]; then
     log "Container started successfully!" "$GREEN"
+    if [ "$ENGINES_WANTED" = "true" ]; then
+        install_engines
+    fi
 else
     log "Warning: Container may not have started correctly" "$YELLOW"
     log "Check logs with: sudo docker compose logs -f" "$BLUE"
@@ -1042,6 +1100,11 @@ log "Installation Path: $INSTALL_PATH" "$BLUE"
 log "Container: openalgo-web" "$BLUE"
 if [ "$ENABLE_REMOTE_MCP" = "true" ]; then
     log "Remote MCP: Enabled at https://$DOMAIN/mcp" "$BLUE"
+    if $SUDO grep -qiE "^[[:space:]]*MCP_OAUTH_WRITE_SCOPE_ENABLED[[:space:]]*=[[:space:]]*['\"]?true['\"]?[[:space:]]*$" "$INSTALL_PATH/.env"; then
+        log "Remote MCP order placement: On" "$BLUE"
+    else
+        log "Remote MCP order placement: Off (turn it on under Admin > Remote MCP)" "$BLUE"
+    fi
 else
     log "Remote MCP: Disabled" "$BLUE"
 fi
@@ -1049,10 +1112,20 @@ if [ "$ENV_KEPT" = "true" ]; then
     log "Settings: the existing .env was kept; Remote MCP above is what it says." "$BLUE"
 fi
 
+OPENCODE_SIGN_IN=$(sudo docker exec openalgo-web /app/.venv/bin/python /app/scripts/engine_sign_in_command.py opencode 2>/dev/null) || OPENCODE_SIGN_IN=""
+
 log "\nNext Steps:" "$YELLOW"
 log "1. Visit https://$DOMAIN to access OpenAlgo" "$GREEN"
 log "2. Create your admin account and login" "$GREEN"
 log "3. Open Broker Configuration and add your broker's keys. The page shows the redirect URL to register in your broker's developer console." "$GREEN"
+log "4. Optional: Agent settings > Engines shows how to install Claude Code, Codex, Grok Build, OpenCode or Antigravity in the container and sign in. You run each sign-in yourself, for example:" "$GREEN"
+log "   sudo docker exec -it openalgo-web /home/appuser/.local/bin/claude auth login" "$BLUE"
+log "   Codex signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.local/bin/codex login --device-auth" "$BLUE"
+log "   Grok Build signs in from Agent settings with a code, or: sudo docker exec -it openalgo-web /home/appuser/.grok/bin/grok login --device-auth" "$BLUE"
+if [ -n "$OPENCODE_SIGN_IN" ]; then
+    log "   OpenCode runs its free models with no sign-in. To use a provider's account or an OpenCode Go or Zen plan, sign in to OpenCode in the container: sudo $OPENCODE_SIGN_IN" "$BLUE"
+fi
+log "   Antigravity signs in from Agent settings with Sign in with Google, or: sudo docker exec -it openalgo-web env AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/home USERPROFILE=/home/appuser/.local/state/openalgo/engines/home-antigravity/home XDG_CONFIG_HOME=/home/appuser/.local/state/openalgo/engines/home-antigravity/config XDG_DATA_HOME=/home/appuser/.local/share /home/appuser/.local/bin/agy login" "$BLUE"
 
 log "\nUseful Commands:" "$YELLOW"
 log "View status:  openalgo-status" "$BLUE"

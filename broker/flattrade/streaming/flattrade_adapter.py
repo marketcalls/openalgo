@@ -10,6 +10,7 @@ import threading
 import time
 import uuid
 from enum import IntEnum
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 from database.auth_db import get_auth_token
@@ -445,19 +446,39 @@ class FlattradeWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
         self.logger.info(f"Using Flattrade credentials - User ID: {self.actid}")
 
-        # Initialize WebSocket client
-        self.ws_client = FlattradeWebSocket(
+        self.ws_client = self._new_ws_client()
+
+        self.running = True
+        self._start_order_relay()
+
+    def _new_ws_client(self) -> FlattradeWebSocket:
+        """Build a client whose error and close callbacks are ignored once it is replaced."""
+        client = FlattradeWebSocket(
             user_id=self.actid,
             actid=self.actid,
             accesstoken=self.accesstoken,
             on_message=self._on_message,
-            on_error=self._on_error,
-            on_close=self._on_close,
             on_open=self._on_open,
         )
+        client.on_error = partial(self._on_client_error, client)
+        client.on_close = partial(self._on_client_close, client)
+        return client
 
-        self.running = True
-        self._start_order_relay()
+    def _on_client_error(self, client: FlattradeWebSocket, ws: Any, error: Any) -> None:
+        if client is self.ws_client:
+            self._on_error(ws, error)
+
+    def _on_client_close(
+        self,
+        client: FlattradeWebSocket,
+        ws: Any,
+        close_status_code: int | None,
+        close_msg: str | None,
+    ) -> None:
+        if client is self.ws_client:
+            self._on_close(ws, close_status_code, close_msg)
+        else:
+            self.logger.debug("Ignoring the close of a Flattrade client a reconnect replaced")
 
     def connect(self) -> None:
         """Establish connection to Flattrade WebSocket endpoint"""
@@ -1071,6 +1092,7 @@ class FlattradeWebSocketAdapter(BaseBrokerWebSocketAdapter):
             # it here so nothing else can reach a client that is about to close.
             old_client = self.ws_client
             self.ws_client = None
+            self.connected = False
 
         if old_client:
             self.logger.debug("Cleaning up old WebSocket client before reconnection")
@@ -1079,6 +1101,7 @@ class FlattradeWebSocketAdapter(BaseBrokerWebSocketAdapter):
             except Exception as cleanup_err:
                 self.logger.warning(f"Error cleaning up old WebSocket: {cleanup_err}")
 
+        attempt_client = None
         try:
             # Re-read fresh auth token from database before reconnecting.
             # Flattrade tokens roll over daily at ~3 AM IST; reusing the
@@ -1091,16 +1114,7 @@ class FlattradeWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     "Could not fetch fresh auth token on reconnect; using existing token"
                 )
 
-            # Recreate WebSocket client
-            ws_client = FlattradeWebSocket(
-                user_id=self.actid,
-                actid=self.actid,
-                accesstoken=self.accesstoken,
-                on_message=self._on_message,
-                on_error=self._on_error,
-                on_close=self._on_close,
-                on_open=self._on_open,
-            )
+            ws_client = self._new_ws_client()
 
             with self.lock:
                 # disconnect() may have run while the old client was closing.
@@ -1110,6 +1124,7 @@ class FlattradeWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 # Publish before connecting: _on_open fires on the reader thread
                 # and _resubscribe_all() sends through self.ws_client.
                 self.ws_client = ws_client
+                attempt_client = ws_client
 
             self._relay_publish(KIND_CLAIM)
             if ws_client.connect():
@@ -1123,6 +1138,16 @@ class FlattradeWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
         except Exception as e:
             self.logger.error(f"Reconnection error: {e}")
+
+        # A failing socket's close callback can schedule a retry that fires
+        # while this connect is still waiting out CONNECTION_TIMEOUT. That
+        # newer attempt replaces this client and owns the retries from then on;
+        # a timer set here would later tear down the connection it made.
+        with self.lock:
+            superseded = self.ws_client is not attempt_client
+        if superseded:
+            self.logger.debug("A newer reconnection attempt replaced this one")
+            return
 
         # Schedule the next attempt here rather than relying on the socket's
         # close callback: an error raised before the socket opened produces no

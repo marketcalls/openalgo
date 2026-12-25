@@ -1,117 +1,30 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark (&:is(.dark *, .analyzer *));
 
-/* Base styles */
-@layer base {
-  :root {
-    --background: 0 0% 100%;
-    --foreground: 240 10% 3.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 240 10% 3.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 240 10% 3.9%;
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 240 4.8% 95.9%;
-    --secondary-foreground: 240 5.9% 10%;
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 240 5.9% 10%;
-    --radius: 0.5rem;
-
-    /* Trading colors */
-    --profit: 142 76% 36%;
-    --profit-foreground: 0 0% 100%;
-    --loss: 0 84% 60%;
-    --loss-foreground: 0 0% 100%;
-    --buy: 217 91% 60%;
-    --buy-foreground: 0 0% 100%;
-    --sell: 25 95% 53%;
-    --sell-foreground: 0 0% 100%;
-  }
-
-  .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 5.9% 10%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --ring: 240 4.9% 83.9%;
-
-    /* Trading colors (dark mode) */
-    --profit: 142 69% 58%;
-    --loss: 0 91% 71%;
-    --buy: 217 91% 65%;
-    --sell: 25 95% 63%;
-  }
-
-  /* Analyzer Mode - Dark purple theme (like dracula) */
-  .analyzer {
-    --background: oklch(0.16 0.02 280);
-    --foreground: oklch(0.95 0.02 280);
-    --card: oklch(0.2 0.025 280);
-    --card-foreground: oklch(0.95 0.02 280);
-    --popover: oklch(0.2 0.025 280);
-    --popover-foreground: oklch(0.95 0.02 280);
-    --primary: oklch(0.7 0.2 280);
-    --primary-foreground: oklch(0.98 0 0);
-    --secondary: oklch(0.28 0.03 280);
-    --secondary-foreground: oklch(0.95 0.02 280);
-    --muted: oklch(0.28 0.025 280);
-    --muted-foreground: oklch(0.7 0.03 280);
-    --accent: oklch(0.28 0.03 280);
-    --accent-foreground: oklch(0.95 0.02 280);
-    --destructive: oklch(0.65 0.2 25);
-    --destructive-foreground: oklch(0.98 0 0);
-    --border: oklch(0.35 0.04 280);
-    --input: oklch(0.35 0.04 280);
-    --ring: oklch(0.7 0.2 280);
-  }
-
-  /* Sandbox Mode - Amber/Orange unique theme (no dark variant) */
-  .sandbox {
-    --background: oklch(0.97 0.03 85);
-    --foreground: oklch(0.2 0.05 60);
-    --card: oklch(0.99 0.02 85);
-    --card-foreground: oklch(0.2 0.05 60);
-    --popover: oklch(0.99 0.02 85);
-    --popover-foreground: oklch(0.2 0.05 60);
-    --primary: oklch(0.7 0.18 70);
-    --primary-foreground: oklch(0.15 0.05 60);
-    --secondary: oklch(0.93 0.04 85);
-    --secondary-foreground: oklch(0.25 0.05 60);
-    --muted: oklch(0.93 0.03 85);
-    --muted-foreground: oklch(0.5 0.04 70);
-    --accent: oklch(0.93 0.04 85);
-    --accent-foreground: oklch(0.25 0.05 60);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.88 0.04 85);
-    --input: oklch(0.88 0.04 85);
-    --ring: oklch(0.7 0.18 70);
-  }
+/* Both families ship with the app: the content security policy allows fonts from
+   this origin only, so a font CDN would fail silently and draw the fallback.
+   Mona Sans carries a width axis because the type scale narrows micro labels to
+   90% and widens titles to 112.5%. */
+@font-face {
+  font-family: 'Mona Sans';
+  src: url('./assets/fonts/mona-sans-variable.woff2') format('woff2');
+  font-weight: 200 900;
+  font-stretch: 75% 125%;
+  font-style: normal;
+  font-display: swap;
 }
 
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('./assets/fonts/geist-mono-variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Base styles */
 @layer base {
   * {
     @apply border-border;
@@ -123,10 +36,12 @@
 }
 
 @theme inline {
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans: 'Mona Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
   --radius-2xl: calc(var(--radius) + 8px);
   --radius-3xl: calc(var(--radius) + 12px);
   --radius-4xl: calc(var(--radius) + 16px);
@@ -153,6 +68,11 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-series-1: var(--series-1);
+  --color-series-2: var(--series-2);
+  --color-series-3: var(--series-3);
+  --color-series-4: var(--series-4);
+  --color-series-5: var(--series-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -161,75 +81,209 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-pressed: var(--pressed);
+  --color-overlay: var(--overlay);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-edge: var(--edge);
+  --color-grid: var(--grid);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-ink: var(--ink);
+  --color-on-ink: var(--on-ink);
+  --color-brand: var(--brand);
+  --color-on-brand: var(--on-brand);
+  --color-brand-soft: var(--brand-soft);
+  --color-profit: var(--profit);
+  --color-profit-foreground: var(--profit-foreground);
+  --color-loss: var(--loss);
+  --color-loss-foreground: var(--loss-foreground);
+  --color-buy: var(--buy);
+  --color-buy-foreground: var(--buy-foreground);
+  --color-sell: var(--sell);
+  --color-sell-foreground: var(--sell-foreground);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-on-fill: var(--on-fill);
+  --color-profit-soft: var(--profit-soft);
+  --color-loss-soft: var(--loss-soft);
+  --color-buy-soft: var(--buy-soft);
+  --color-sell-soft: var(--sell-soft);
+  --color-warning-soft: var(--warning-soft);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-series-amber: var(--series-amber);
+  --color-series-lime: var(--series-lime);
+  --color-series-cyan: var(--series-cyan);
+  --color-series-violet: var(--series-violet);
+  --color-series-pink: var(--series-pink);
+  --shadow-overlay: var(--overlay-shadow);
 }
 
+/* Live light. Every value is a role from the design palette: the shadcn
+   names the app already uses first, then the palette's own roles beside them. */
 :root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.646 0.222 41.116);
-  --chart-2: oklch(0.6 0.118 184.704);
-  --chart-3: oklch(0.398 0.07 227.392);
-  --chart-4: oklch(0.828 0.189 84.429);
-  --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --radius: 0.375rem;
+  --background: oklch(1.0000 0 0);
+  --foreground: oklch(0.1684 0 0);
+  --card: oklch(1.0000 0 0);
+  --card-foreground: oklch(0.1684 0 0);
+  --popover: oklch(1.0000 0 0);
+  --popover-foreground: oklch(0.1684 0 0);
+  --primary: oklch(0.1684 0 0);
+  --primary-foreground: oklch(0.9911 0 0);
+  --secondary: oklch(0.9731 0 0);
+  --secondary-foreground: oklch(0.1684 0 0);
+  --muted: oklch(0.9731 0 0);
+  --muted-foreground: oklch(0.4386 0 0);
+  --accent: oklch(0.9731 0 0);
+  --accent-foreground: oklch(0.1684 0 0);
+  --destructive: oklch(0.5408 0.2103 26.04);
+  --destructive-foreground: oklch(1.0000 0 0);
+  --border: oklch(0.9158 0 0);
+  --input: oklch(0.5999 0 0);
+  --ring: oklch(0.5491 0.2395 338.04);
+  --chart-1: oklch(0.7837 0.1587 72.99);
+  --chart-2: oklch(0.8493 0.2073 128.85);
+  --chart-3: oklch(0.7971 0.1339 211.53);
+  --chart-4: oklch(0.7090 0.1592 293.54);
+  --chart-5: oklch(0.7253 0.1752 349.76);
+  --series-1: oklch(0.7837 0.1587 72.99);
+  --series-2: oklch(0.8493 0.2073 128.85);
+  --series-3: oklch(0.7971 0.1339 211.53);
+  --series-4: oklch(0.7090 0.1592 293.54);
+  --series-5: oklch(0.7253 0.1752 349.76);
+  --sidebar: oklch(0.9702 0 0);
+  --sidebar-foreground: oklch(0.1684 0 0);
+  --sidebar-primary: oklch(0.5491 0.2395 338.04);
+  --sidebar-primary-foreground: oklch(1.0000 0 0);
+  --sidebar-accent: oklch(0.9401 0 0);
+  --sidebar-accent-foreground: oklch(0.1684 0 0);
+  --sidebar-border: oklch(0.9158 0 0);
+  --sidebar-ring: oklch(0.5491 0.2395 338.04);
+  --profit: oklch(0.5062 0.1412 149.47);
+  --profit-foreground: oklch(1.0000 0 0);
+  --loss: oklch(0.5408 0.2103 26.04);
+  --loss-foreground: oklch(1.0000 0 0);
+  --buy: oklch(0.4989 0.1998 262.07);
+  --buy-foreground: oklch(1.0000 0 0);
+  --sell: oklch(0.5613 0.1675 42.60);
+  --sell-foreground: oklch(1.0000 0 0);
+  --canvas: oklch(0.9702 0 0);
+  --surface: oklch(1.0000 0 0);
+  --raised: oklch(0.9731 0 0);
+  --pressed: oklch(0.9401 0 0);
+  --overlay: oklch(1.0000 0 0);
+  --line: oklch(0.9158 0 0);
+  --line-strong: oklch(0.8390 0 0);
+  --edge: oklch(0.5999 0 0);
+  --grid: oklch(0.9551 0 0);
+  --text-2: oklch(0.4386 0 0);
+  --text-3: oklch(0.5382 0 0);
+  --ink: oklch(0.1684 0 0);
+  --on-ink: oklch(0.9911 0 0);
+  --brand: oklch(0.5491 0.2395 338.04);
+  --on-brand: oklch(1.0000 0 0);
+  --brand-soft: oklch(0.9500 0.0350 337.41);
+  --warning: oklch(0.5405 0.1154 72.54);
+  --info: oklch(0.5048 0.1126 238.37);
+  --on-fill: oklch(1.0000 0 0);
+  --profit-soft: oklch(0.9508 0.0397 152.14);
+  --loss-soft: oklch(0.9468 0.0265 23.36);
+  --buy-soft: oklch(0.9486 0.0246 257.65);
+  --sell-soft: oklch(0.9465 0.0358 64.68);
+  --warning-soft: oklch(0.9501 0.0502 90.96);
+  --series-amber: oklch(0.7837 0.1587 72.99);
+  --series-lime: oklch(0.8493 0.2073 128.85);
+  --series-cyan: oklch(0.7971 0.1339 211.53);
+  --series-violet: oklch(0.7090 0.1592 293.54);
+  --series-pink: oklch(0.7253 0.1752 349.76);
+  --rule-style: solid;
+  --scrim: rgba(15, 15, 15, 0.5);
+  --overlay-shadow: 0 16px 40px rgba(15, 15, 15, 0.14);
 }
 
+/* Live dark. */
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.488 0.243 264.376);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.627 0.265 303.9);
-  --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --background: oklch(0.1448 0 0);
+  --foreground: oklch(0.9642 0 0);
+  --card: oklch(0.1448 0 0);
+  --card-foreground: oklch(0.9642 0 0);
+  --popover: oklch(0.2046 0 0);
+  --popover-foreground: oklch(0.9642 0 0);
+  --primary: oklch(0.9642 0 0);
+  --primary-foreground: oklch(0.1448 0 0);
+  --secondary: oklch(0.1867 0 0);
+  --secondary-foreground: oklch(0.9642 0 0);
+  --muted: oklch(0.1867 0 0);
+  --muted-foreground: oklch(0.7412 0 0);
+  --accent: oklch(0.1867 0 0);
+  --accent-foreground: oklch(0.9642 0 0);
+  --destructive: oklch(0.6936 0.1964 23.76);
+  --destructive-foreground: oklch(0.1448 0 0);
+  --border: oklch(0.2350 0 0);
+  --input: oklch(0.4997 0 0);
+  --ring: oklch(0.7006 0.2502 338.04);
+  --chart-1: oklch(0.7837 0.1587 72.99);
+  --chart-2: oklch(0.8493 0.2073 128.85);
+  --chart-3: oklch(0.7971 0.1339 211.53);
+  --chart-4: oklch(0.7090 0.1592 293.54);
+  --chart-5: oklch(0.7253 0.1752 349.76);
+  --series-1: oklch(0.7837 0.1587 72.99);
+  --series-2: oklch(0.8493 0.2073 128.85);
+  --series-3: oklch(0.7971 0.1339 211.53);
+  --series-4: oklch(0.7090 0.1592 293.54);
+  --series-5: oklch(0.7253 0.1752 349.76);
+  --sidebar: oklch(0.1067 0 0);
+  --sidebar-foreground: oklch(0.9642 0 0);
+  --sidebar-primary: oklch(0.7006 0.2502 338.04);
+  --sidebar-primary-foreground: oklch(0.1448 0 0);
+  --sidebar-accent: oklch(0.2603 0 0);
+  --sidebar-accent-foreground: oklch(0.9642 0 0);
+  --sidebar-border: oklch(0.2350 0 0);
+  --sidebar-ring: oklch(0.7006 0.2502 338.04);
+  --profit: oklch(0.7994 0.1903 151.93);
+  --profit-foreground: oklch(0.1448 0 0);
+  --loss: oklch(0.6936 0.1964 23.76);
+  --loss-foreground: oklch(0.1448 0 0);
+  --buy: oklch(0.7071 0.1545 257.15);
+  --buy-foreground: oklch(0.1448 0 0);
+  --sell: oklch(0.7696 0.1598 58.05);
+  --sell-foreground: oklch(0.1448 0 0);
+  --canvas: oklch(0.1067 0 0);
+  --surface: oklch(0.1448 0 0);
+  --raised: oklch(0.1867 0 0);
+  --pressed: oklch(0.2603 0 0);
+  --overlay: oklch(0.2046 0 0);
+  --line: oklch(0.2350 0 0);
+  --line-strong: oklch(0.3600 0 0);
+  --edge: oklch(0.4997 0 0);
+  --grid: oklch(0.1913 0 0);
+  --text-2: oklch(0.7412 0 0);
+  --text-3: oklch(0.6066 0 0);
+  --ink: oklch(0.9642 0 0);
+  --on-ink: oklch(0.1448 0 0);
+  --brand: oklch(0.7006 0.2502 338.04);
+  --on-brand: oklch(0.1448 0 0);
+  --brand-soft: oklch(0.2697 0.0890 338.12);
+  --warning: oklch(0.8491 0.1597 87.84);
+  --info: oklch(0.7787 0.1003 230.27);
+  --on-fill: oklch(0.1448 0 0);
+  --profit-soft: oklch(0.2987 0.0694 151.80);
+  --loss-soft: oklch(0.2797 0.0809 23.97);
+  --buy-soft: oklch(0.2703 0.0701 257.57);
+  --sell-soft: oklch(0.2905 0.0597 58.51);
+  --warning-soft: oklch(0.3007 0.0605 89.40);
+  --series-amber: oklch(0.7837 0.1587 72.99);
+  --series-lime: oklch(0.8493 0.2073 128.85);
+  --series-cyan: oklch(0.7971 0.1339 211.53);
+  --series-violet: oklch(0.7090 0.1592 293.54);
+  --series-pink: oklch(0.7253 0.1752 349.76);
+  --rule-style: solid;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --overlay-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
 }
 
 @layer base {
@@ -241,123 +295,120 @@
   }
 }
 
-/* Accent Color Themes - Applied via data-theme attribute */
-/* Green accent */
-[data-theme="green"]:not(.analyzer) {
-  --primary: oklch(0.55 0.2 145);
-  --primary-foreground: oklch(0.98 0 0);
-  --ring: oklch(0.55 0.2 145);
-}
-[data-theme="green"].dark:not(.analyzer) {
-  --primary: oklch(0.65 0.2 145);
-  --ring: oklch(0.65 0.2 145);
-}
-
-/* Blue accent */
-[data-theme="blue"]:not(.analyzer) {
-  --primary: oklch(0.55 0.2 250);
-  --primary-foreground: oklch(0.98 0 0);
-  --ring: oklch(0.55 0.2 250);
-}
-[data-theme="blue"].dark:not(.analyzer) {
-  --primary: oklch(0.65 0.2 250);
-  --ring: oklch(0.65 0.2 250);
-}
-
-/* Violet accent */
+/* The Live accent: Magenta by default (the values above), Violet or Ink when
+   chosen on the Theme tab. Green, blue and orange are not offered, because they
+   mean profit, buy and sell. Analyzer keeps its own cyan, so no block reaches it. */
 [data-theme="violet"]:not(.analyzer) {
-  --primary: oklch(0.55 0.2 290);
-  --primary-foreground: oklch(0.98 0 0);
-  --ring: oklch(0.55 0.2 290);
+  --brand: oklch(0.5338 0.2277 294.00);
+  --on-brand: oklch(1.0000 0 0);
+  --brand-soft: oklch(0.9524 0.0222 302.93);
+  --ring: var(--brand);
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: var(--on-brand);
+  --sidebar-ring: var(--brand);
 }
 [data-theme="violet"].dark:not(.analyzer) {
-  --primary: oklch(0.65 0.2 290);
-  --ring: oklch(0.65 0.2 290);
+  --brand: oklch(0.7258 0.1656 298.65);
+  --on-brand: oklch(0.1448 0 0);
+  --brand-soft: oklch(0.2945 0.0459 300.15);
+  --ring: var(--brand);
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: var(--on-brand);
+  --sidebar-ring: var(--brand);
+}
+[data-theme="ink"]:not(.analyzer) {
+  --brand: var(--ink);
+  --on-brand: var(--on-ink);
+  --brand-soft: var(--pressed);
+  --ring: var(--brand);
+  --sidebar-primary: var(--brand);
+  --sidebar-primary-foreground: var(--on-brand);
+  --sidebar-ring: var(--brand);
 }
 
-/* Orange accent */
-[data-theme="orange"]:not(.analyzer) {
-  --primary: oklch(0.65 0.2 45);
-  --primary-foreground: oklch(0.15 0 0);
-  --ring: oklch(0.65 0.2 45);
-}
-[data-theme="orange"].dark:not(.analyzer) {
-  --primary: oklch(0.7 0.2 45);
-  --ring: oklch(0.7 0.2 45);
-}
-
-/* Slate accent (subtle blue-gray) */
-[data-theme="slate"]:not(.analyzer) {
-  --primary: oklch(0.4 0.03 250);
-  --primary-foreground: oklch(0.98 0 0);
-  --ring: oklch(0.4 0.03 250);
-}
-[data-theme="slate"].dark:not(.analyzer) {
-  --primary: oklch(0.7 0.03 250);
-  --ring: oklch(0.7 0.03 250);
-}
-
-/* Gray accent (pure gray) */
-[data-theme="gray"]:not(.analyzer) {
-  --primary: oklch(0.4 0 0);
-  --primary-foreground: oklch(0.98 0 0);
-  --ring: oklch(0.4 0 0);
-}
-[data-theme="gray"].dark:not(.analyzer) {
-  --primary: oklch(0.7 0 0);
-  --ring: oklch(0.7 0 0);
-}
-
-/* Neutral accent (warm gray) */
-[data-theme="neutral"]:not(.analyzer) {
-  --primary: oklch(0.4 0.01 80);
-  --primary-foreground: oklch(0.98 0 0);
-  --ring: oklch(0.4 0.01 80);
-}
-[data-theme="neutral"].dark:not(.analyzer) {
-  --primary: oklch(0.7 0.01 80);
-  --ring: oklch(0.7 0.01 80);
-}
-
-/* Zinc is default - no override needed */
-
-/* Analyzer Mode - Dark purple theme (like dracula) - placed last for highest priority */
+/* Analyzer: the petrol blueprint ground with its cyan accent and dashed rules,
+   placed after the accent themes so a Live accent never reaches it. */
 .analyzer {
-  --background: oklch(0.16 0.02 280);
-  --foreground: oklch(0.95 0.02 280);
-  --card: oklch(0.2 0.025 280);
-  --card-foreground: oklch(0.95 0.02 280);
-  --popover: oklch(0.2 0.025 280);
-  --popover-foreground: oklch(0.95 0.02 280);
-  --primary: oklch(0.7 0.2 280);
-  --primary-foreground: oklch(0.98 0 0);
-  --secondary: oklch(0.28 0.03 280);
-  --secondary-foreground: oklch(0.95 0.02 280);
-  --muted: oklch(0.28 0.025 280);
-  --muted-foreground: oklch(0.7 0.03 280);
-  --accent: oklch(0.28 0.03 280);
-  --accent-foreground: oklch(0.95 0.02 280);
-  --destructive: oklch(0.65 0.2 25);
-  --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.35 0.04 280);
-  --input: oklch(0.35 0.04 280);
-  --ring: oklch(0.7 0.2 280);
-  --chart-1: oklch(0.7 0.2 280);
-  --chart-2: oklch(0.65 0.18 320);
-  --chart-3: oklch(0.6 0.15 260);
-  --chart-4: oklch(0.75 0.15 300);
-  --chart-5: oklch(0.55 0.2 240);
-  --sidebar: oklch(0.18 0.02 280);
-  --sidebar-foreground: oklch(0.95 0.02 280);
-  --sidebar-primary: oklch(0.7 0.2 280);
-  --sidebar-primary-foreground: oklch(0.98 0 0);
-  --sidebar-accent: oklch(0.28 0.03 280);
-  --sidebar-accent-foreground: oklch(0.95 0.02 280);
-  --sidebar-border: oklch(0.35 0.04 280);
-  --sidebar-ring: oklch(0.7 0.2 280);
+  --background: oklch(0.2465 0.0473 226.38);
+  --foreground: oklch(0.9645 0.0184 209.43);
+  --card: oklch(0.2465 0.0473 226.38);
+  --card-foreground: oklch(0.9645 0.0184 209.43);
+  --popover: oklch(0.3013 0.0556 221.94);
+  --popover-foreground: oklch(0.9645 0.0184 209.43);
+  --primary: oklch(0.9645 0.0184 209.43);
+  --primary-foreground: oklch(0.2118 0.0419 229.30);
+  --secondary: oklch(0.2906 0.0541 223.03);
+  --secondary-foreground: oklch(0.9645 0.0184 209.43);
+  --muted: oklch(0.2906 0.0541 223.03);
+  --muted-foreground: oklch(0.8302 0.0502 209.07);
+  --accent: oklch(0.2906 0.0541 223.03);
+  --accent-foreground: oklch(0.9645 0.0184 209.43);
+  --destructive: oklch(0.7379 0.1601 21.74);
+  --destructive-foreground: oklch(0.2118 0.0419 229.30);
+  --border: oklch(0.4124 0.0615 217.59);
+  --input: oklch(0.5998 0.0751 213.10);
+  --ring: oklch(0.8594 0.1098 203.32);
+  --chart-1: oklch(0.7837 0.1587 72.99);
+  --chart-2: oklch(0.8493 0.2073 128.85);
+  --chart-3: oklch(0.7971 0.1339 211.53);
+  --chart-4: oklch(0.7090 0.1592 293.54);
+  --chart-5: oklch(0.7253 0.1752 349.76);
+  --series-1: oklch(0.7837 0.1587 72.99);
+  --series-2: oklch(0.8493 0.2073 128.85);
+  --series-3: oklch(0.7971 0.1339 211.53);
+  --series-4: oklch(0.7090 0.1592 293.54);
+  --series-5: oklch(0.7253 0.1752 349.76);
+  --sidebar: oklch(0.2118 0.0419 229.30);
+  --sidebar-foreground: oklch(0.9645 0.0184 209.43);
+  --sidebar-primary: oklch(0.8594 0.1098 203.32);
+  --sidebar-primary-foreground: oklch(0.2118 0.0419 229.30);
+  --sidebar-accent: oklch(0.3386 0.0598 223.01);
+  --sidebar-accent-foreground: oklch(0.9645 0.0184 209.43);
+  --sidebar-border: oklch(0.4124 0.0615 217.59);
+  --sidebar-ring: oklch(0.8594 0.1098 203.32);
+  --profit: oklch(0.8307 0.1802 152.03);
+  --profit-foreground: oklch(0.2118 0.0419 229.30);
+  --loss: oklch(0.7379 0.1601 21.74);
+  --loss-foreground: oklch(0.2118 0.0419 229.30);
+  --buy: oklch(0.7754 0.1135 266.11);
+  --buy-foreground: oklch(0.2118 0.0419 229.30);
+  --sell: oklch(0.7933 0.1455 59.81);
+  --sell-foreground: oklch(0.2118 0.0419 229.30);
+  --canvas: oklch(0.2118 0.0419 229.30);
+  --surface: oklch(0.2465 0.0473 226.38);
+  --raised: oklch(0.2906 0.0541 223.03);
+  --pressed: oklch(0.3386 0.0598 223.01);
+  --overlay: oklch(0.3013 0.0556 221.94);
+  --line: oklch(0.4124 0.0615 217.59);
+  --line-strong: oklch(0.4701 0.0651 215.65);
+  --edge: oklch(0.5998 0.0751 213.10);
+  --grid: oklch(0.3817 0.0584 219.31);
+  --text-2: oklch(0.8302 0.0502 209.07);
+  --text-3: oklch(0.6812 0.0599 211.53);
+  --ink: oklch(0.9645 0.0184 209.43);
+  --on-ink: oklch(0.2118 0.0419 229.30);
+  --brand: oklch(0.8594 0.1098 203.32);
+  --on-brand: oklch(0.2118 0.0419 229.30);
+  --brand-soft: oklch(0.3321 0.0568 205.56);
+  --warning: oklch(0.8693 0.1501 90.17);
+  --info: oklch(0.7291 0.1383 243.17);
+  --on-fill: oklch(0.2118 0.0419 229.30);
+  --profit-soft: oklch(0.3401 0.0695 165.28);
+  --loss-soft: oklch(0.3294 0.0706 9.74);
+  --buy-soft: oklch(0.3304 0.0796 262.10);
+  --sell-soft: oklch(0.3392 0.0601 56.84);
+  --warning-soft: oklch(0.3497 0.0603 95.61);
+  --series-amber: oklch(0.7837 0.1587 72.99);
+  --series-lime: oklch(0.8493 0.2073 128.85);
+  --series-cyan: oklch(0.7971 0.1339 211.53);
+  --series-violet: oklch(0.7090 0.1592 293.54);
+  --series-pink: oklch(0.7253 0.1752 349.76);
+  --rule-style: dashed;
+  --scrim: rgba(0, 12, 18, 0.62);
+  --overlay-shadow: 0 16px 40px rgba(0, 10, 16, 0.6);
 }
 
-/* Analyzer mode overrides for warning alerts - use amber tones that work with purple theme */
+/* Analyzer mode overrides for warning alerts: amber tones that read on the dark analyzer ground */
 .analyzer [data-slot="alert"].border-amber-500,
 .analyzer [data-slot="alert"].border-amber-600 {
   --tw-border-opacity: 1;
@@ -464,12 +515,16 @@
   filter: invert(1) brightness(2);
   background-color: rgba(255, 255, 255, 0.1);
 }
+/* Analyzer is a dark look, so at rest its glyph takes the Live dark filter. On
+   hover the filter comes off, because a filter inverts the ground as well: the
+   glyph is then the engine's own for the look's dark colour scheme, on the
+   pressed token, one step above the field's raised ground. */
 .analyzer .date-input-styled::-webkit-calendar-picker-indicator {
-  filter: invert(1) sepia(1) saturate(5) hue-rotate(240deg);
+  filter: invert(1) brightness(1.5);
 }
 .analyzer .date-input-styled::-webkit-calendar-picker-indicator:hover {
-  filter: invert(1) sepia(1) saturate(5) hue-rotate(240deg) brightness(1.3);
-  background-color: rgba(128, 90, 213, 0.2);
+  filter: none;
+  background-color: var(--pressed);
 }
 
 /* =============================================================================
@@ -734,17 +789,7 @@
 
 /* Monospace data display */
 .mono-data {
-  font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
-  @apply tracking-tight tabular-nums;
-}
-
-/* Buy/Sell badges */
-.badge-buy {
-  @apply bg-[hsl(142_76%_36%/0.15)] text-[hsl(142_76%_46%)] border border-[hsl(142_76%_36%/0.3)] rounded-md px-2 py-0.5 text-xs font-medium;
-}
-
-.badge-sell {
-  @apply bg-[hsl(0_84%_60%/0.15)] text-[hsl(0_84%_70%)] border border-[hsl(0_84%_60%/0.3)] rounded-md px-2 py-0.5 text-xs font-medium;
+  @apply font-mono tracking-tight tabular-nums;
 }
 
 /* Surface background for node data rows */
@@ -763,27 +808,24 @@
 
 /* Scrollbar chrome, and why it is a literal colour rather than a token.
    ---------------------------------------------------------------------------
-   This file carries two incompatible token systems: the base :root and .dark
-   define channels ("240 3.8% 46.1%") for hsl(var(--x)), while .analyzer and the
-   accent themes define complete oklch() colours. hsl(var(--muted-foreground))
-   is therefore invalid under half of them, and an invalid scrollbar-color
-   silently falls back to `auto`, which paints the browser's light default on a
-   dark panel. That is exactly what shipped.
+   Every look defines its tokens as complete oklch() colours, so a rule that
+   wraps one in channels, hsl(var(--muted-foreground)), is invalid, and an
+   invalid scrollbar-color silently falls back to `auto`, which paints the
+   browser's light default on a dark panel.
 
    color-scheme is the real fix and covers more than scrollbars: it tells the
    engine to render every native control (scrollbars, selects, checkboxes, date
    pickers) in the matching palette. The scrollbar-color below is a literal
-   slate that reads on either theme, so it cannot be invalidated by whichever
-   token system is in force. */
+   slate that reads on either theme, so no token can invalidate it. */
 :root,
 .sandbox {
   color-scheme: light;
 }
 
-/* .analyzer is a dark palette (background oklch(0.16 ...)) applied INSTEAD of
-   .dark, not alongside it: the theme store removes 'dark' when it adds
-   'analyzer'. So it has to declare dark itself or every native control in
-   Analyze Mode renders light on a dark page. .sandbox is the light one. */
+/* .analyzer is a dark palette applied INSTEAD of .dark, not alongside it: the
+   theme store removes 'dark' when it adds 'analyzer'. So it has to declare dark
+   itself or every native control in Analyze Mode renders light on a dark page.
+   .sandbox is the light one. */
 .dark,
 .analyzer {
   color-scheme: dark;
@@ -851,8 +893,8 @@
 
    The rail tokens below are the rail's whole palette, resolved per mode on the
    root (where the mode classes live) so a flyout portalled to the body reads
-   them too. The accent is the app's primary: near-white in live dark,
-   near-black in live light, the violet in analyzer. */
+   them too. The accent is the theme's brand: the trader's Live accent, the
+   cyan in analyzer. */
 :root {
   --oa-band: color-mix(in oklab, var(--background) 97.5%, var(--foreground));
   --oa-rail-mut: var(--muted-foreground);
@@ -860,9 +902,9 @@
   --oa-rail-faint: color-mix(in oklab, var(--muted-foreground) 50%, var(--background));
   --oa-rail-elev: color-mix(in oklab, var(--foreground) 6%, transparent);
   --oa-rail-elev-2: color-mix(in oklab, var(--foreground) 10%, transparent);
-  --oa-rail-on-bg: color-mix(in oklab, var(--primary) 10%, transparent);
+  --oa-rail-on-bg: color-mix(in oklab, var(--brand) 10%, transparent);
   --oa-rail-on-bd: transparent;
-  --oa-rail-acc: var(--primary);
+  --oa-rail-acc: var(--brand);
   --oa-rail-bd-soft: var(--border);
   --oa-rail-danger: var(--destructive);
 }
@@ -872,13 +914,13 @@
   --oa-rail-faint: color-mix(in oklab, var(--muted-foreground) 55%, var(--background));
   --oa-rail-elev: color-mix(in oklab, var(--foreground) 9%, transparent);
   --oa-rail-elev-2: color-mix(in oklab, var(--foreground) 14%, transparent);
-  --oa-rail-on-bg: color-mix(in oklab, var(--primary) 13%, transparent);
+  --oa-rail-on-bg: color-mix(in oklab, var(--brand) 13%, transparent);
 }
-/* The violet is a hue, not a grey, so the selected tool can carry it at more
-   strength and with an edge, where the neutral modes keep a quiet fill. */
+/* On the petrol ground the cyan needs more strength and an edge to mark the
+   selected tool, where the Live grounds keep a quiet fill. */
 .analyzer {
-  --oa-rail-on-bg: color-mix(in oklab, var(--primary) 20%, transparent);
-  --oa-rail-on-bd: color-mix(in oklab, var(--primary) 45%, transparent);
+  --oa-rail-on-bg: color-mix(in oklab, var(--brand) 20%, transparent);
+  --oa-rail-on-bd: color-mix(in oklab, var(--brand) 45%, transparent);
 }
 .oa-terminal-band {
   background-color: var(--oa-band);
@@ -1218,4 +1260,406 @@
      triplet in some scopes and an oklch value in others, so wrapping it would
      be invalid under half of them. The editor already sets its own colour. */
   color: inherit;
+}
+
+/* The bot's mascot arriving in the transcript while a turn runs. */
+@keyframes mascot-in {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.mascot-in {
+  animation: mascot-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 14px 14px;
+}
+
+/* Lucide strokes at 2px, heavy beside the agent pages' 13 to 14px type. A
+   strokeWidth prop is left alone. */
+[data-agent-ui] :where(svg.lucide[stroke-width='2']) {
+  stroke-width: 1.9;
+}
+
+@keyframes icon-swap-in {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+}
+
+.icon-swap-in {
+  animation: icon-swap-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.chevron-turn {
+  transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.check-pop {
+  animation: check-pop 420ms cubic-bezier(0.23, 1, 0.32, 1) both;
+}
+
+.check-pop path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: check-draw 300ms 140ms cubic-bezier(0.23, 1, 0.32, 1) forwards;
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0.4;
+    transform: scale(0.96);
+  }
+}
+
+.menu-in {
+  animation: menu-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes panel-beside-in {
+  from {
+    margin-inline-end: calc(-1 * var(--side-panel-w));
+    opacity: 0;
+  }
+}
+
+@keyframes panel-beside-out {
+  to {
+    margin-inline-end: calc(-1 * var(--side-panel-w));
+    opacity: 0;
+  }
+}
+
+@keyframes panel-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+@keyframes panel-sink-out {
+  to {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+.side-panel {
+  --side-panel-w: 320px;
+  animation: panel-rise-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.side-panel[data-leaving] {
+  animation: panel-sink-out 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 768px) {
+  .side-panel {
+    animation-name: panel-beside-in;
+  }
+
+  .side-panel[data-leaving] {
+    animation-name: panel-beside-out;
+  }
+}
+
+@keyframes dot-bob {
+  0%,
+  60%,
+  100% {
+    opacity: 0.5;
+    transform: none;
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-3px);
+  }
+}
+
+/* The live line under a running answer: the bot's mascot steps in, then
+   becomes three working dots in its colour, beside a shimmering phrase. */
+@keyframes status-mascot-out {
+  to {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes status-dots-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes working-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes status-sheen {
+  0% {
+    background-position: 100% 0;
+  }
+  35%,
+  100% {
+    background-position: 0 0;
+  }
+}
+
+@keyframes status-phrase-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.status-mascot-out {
+  animation: status-mascot-out 240ms ease-in both;
+}
+
+.status-dots-in {
+  animation: status-dots-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.working-dot {
+  animation: working-dot 1.6s steps(2, jump-none) infinite;
+}
+
+.status-sheen {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted-foreground) 30%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 70%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: status-sheen 2s linear infinite;
+}
+
+.status-phrase-in {
+  animation: status-phrase-in 320ms ease-out both;
+}
+
+/* The dashboard library's loading skeleton, for a data view whose chunk has not arrived. */
+@keyframes data-view-shimmer {
+  from {
+    background-position: 110% 0;
+  }
+  to {
+    background-position: -110% 0;
+  }
+}
+.data-view-skel {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--foreground) 4%, transparent) 0%,
+    color-mix(in srgb, var(--foreground) 7%, transparent) 40%,
+    color-mix(in srgb, var(--foreground) 4%, transparent) 80%
+  );
+  background-size: 220% 100%;
+  animation: data-view-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mascot-in,
+  .icon-swap-in,
+  .check-pop,
+  .check-pop path,
+  .menu-in,
+  .side-panel,
+  .side-panel[data-leaving],
+  .status-mascot-out,
+  .status-dots-in,
+  .status-phrase-in,
+  .data-view-skel {
+    animation: none;
+  }
+
+  .working-dot {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .status-sheen {
+    animation: none;
+    background-image: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+  }
+
+  .check-pop path {
+    stroke-dashoffset: 0;
+  }
+
+  .chevron-turn {
+    transition: none;
+  }
+}
+
+/* Toasts. Sonner draws them and app/providers.tsx keeps its props (position,
+   offset, rich colours, close button), so the look is set here on sonner's own
+   attributes. Sonner appends its stylesheet to <head> after this one at
+   runtime, so every rule leads with [data-sonner-toaster][data-sonner-theme]
+   to outrank its rules (rich colours included) instead of relying on order.
+   The type shows only in the icon's tone; the ground stays the overlay. */
+[data-sonner-toaster][data-sonner-theme] {
+  font-family: inherit;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--overlay);
+  color: var(--foreground);
+  box-shadow: var(--overlay-shadow);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* The toasts tucked behind the front one would stack their shadows into a
+   dark smear, so only the front one casts it. */
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-expanded='false'][data-front='false'] {
+  box-shadow: none;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true']:focus-visible {
+  box-shadow: var(--overlay-shadow);
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* 20 high so the 16 glyph sits level with the title's first line. */
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-icon] {
+  width: 16px;
+  height: 20px;
+  margin: 0;
+  color: var(--text-2);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-icon] svg {
+  margin: 0;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-type='success'] [data-icon] {
+  color: var(--profit);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-type='info'] [data-icon] {
+  color: var(--info);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-type='warning'] [data-icon] {
+  color: var(--warning);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'][data-type='error'] [data-icon] {
+  color: var(--loss);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-content] {
+  flex: 1 1 0;
+  min-width: 0;
+  gap: 2px;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-title] {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-description] {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--text-2);
+}
+
+/* Sonner pins the close button over the top-left corner; here it sits in the
+   row at the right end, after any action button, and stays visible at rest
+   because touch screens have no hover to reveal it. */
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-close-button] {
+  position: static;
+  order: 1;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  transform: none;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-close-button]:hover {
+  border-color: transparent;
+  background: transparent;
+  color: var(--foreground);
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-close-button]:focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+[data-sonner-toaster][data-sonner-theme] [data-sonner-toast][data-styled='true'] [data-close-button] svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* A progress bar with no known end slides a segment across its track, so the
+   trader can tell work is still going. With reduced motion it rests in the
+   middle (progress.tsx). */
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(312.5%);
+  }
 }

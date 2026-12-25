@@ -517,6 +517,8 @@ ${BUILD_EXTRA_HOSTS_YAML}    container_name: ${PROJECT_NAME}-web
       - openalgo_strategies:/app/strategies
       - openalgo_keys:/app/keys
       - openalgo_tmp:/app/tmp
+      # appuser's home: the engines installed in the container and their sign-ins.
+      - openalgo_home:/home/appuser
       # Fails instead of creating a folder named .env when the file is missing.
       - type: bind
         source: ./.env
@@ -528,6 +530,7 @@ ${BUILD_EXTRA_HOSTS_YAML}    container_name: ${PROJECT_NAME}-web
       - FLASK_DEBUG=0
       - APP_MODE=standalone
       - TZ=Asia/Kolkata
+      - OPENALGO_CONTAINER=${PROJECT_NAME}-web
       # Resource limits auto-calculated for multi-instance deployment
       # See: https://github.com/marketcalls/openalgo/issues/822
       - OPENBLAS_NUM_THREADS=${THREAD_LIMIT}
@@ -560,6 +563,8 @@ volumes:
     driver: local
   openalgo_tmp:
     driver: local
+  openalgo_home:
+    driver: local
 EOF
 }
 
@@ -578,6 +583,28 @@ verify_worker_started() {
         if echo "$logs" | grep -q "Starting application on port .* with [a-z]*"; then
             return 1
         fi
+        sleep "${VERIFY_POLL_SECONDS:-5}"
+        waited=$((waited + ${VERIFY_POLL_SECONDS:-5}))
+    done
+    return 2
+}
+
+# `up -d` returns once the container is created, before the healthcheck in the
+# compose file has run. Returns 0 when it reports healthy, 1 when unhealthy,
+# 2 when it was still not healthy at the limit (a container restarting in a
+# loop goes back to "starting" on every restart).
+wait_until_healthy() {
+    local instance_dir="$1" limit="${2:-300}" waited=0 id status
+    while [ "$waited" -le "$limit" ]; do
+        id=$(cd "$instance_dir" && docker compose ps -a -q openalgo 2>/dev/null)
+        status=""
+        if [ -n "$id" ]; then
+            status=$(docker inspect -f '{{.State.Health.Status}}' "$id" 2>/dev/null)
+        fi
+        case "$status" in
+            healthy) return 0 ;;
+            unhealthy) return 1 ;;
+        esac
         sleep "${VERIFY_POLL_SECONDS:-5}"
         waited=$((waited + ${VERIFY_POLL_SECONDS:-5}))
     done
@@ -1418,7 +1445,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: suppress URL-secret routes before redirect logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -1432,7 +1459,7 @@ server {
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set \$openalgo_loggable 1;
-    if (\$uri ~ ^/(strategy|flow|chartink)/webhook/) {
+    if (\$uri ~ ^/(strategy|flow|chartink|agent)/webhook/) {
         set \$openalgo_loggable 0;
     }
     access_log /var/log/nginx/${DOMAIN}_access.log combined if=\$openalgo_loggable;
@@ -1558,6 +1585,14 @@ EOF
         continue
     fi
     discard_instance_snapshot "$INSTANCE_DIR" "$DOMAIN"
+
+    log "Waiting for $DOMAIN to pass its health check..." "$YELLOW"
+    if ! wait_until_healthy "$INSTANCE_DIR"; then
+        log "Error: $DOMAIN started but did not pass its health check." "$RED"
+        log "       Check: cd $INSTANCE_DIR && docker compose logs" "$RED"
+        FAILED_DOMAINS+=("$DOMAIN")
+        continue
+    fi
 
     # Confirm the container is on the web server .env asks for. Only when it
     # matters: gthread requested, or the web server just changed.

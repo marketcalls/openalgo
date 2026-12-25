@@ -1,0 +1,31 @@
+{
+  "resolver": "utils/ip_helper.py",
+  "scan_folders": [
+    "blueprints",
+    "restx_api",
+    "services",
+    "utils",
+    "mcp",
+    "database"
+  ],
+  "scan_files": [
+    "app.py",
+    "limiter.py"
+  ],
+  "forbidden_bans": [
+    "127.0.0.2",
+    "::ffff:127.0.0.1",
+    "0:0:0:0:0:0:0:1",
+    "172.17.0.1",
+    "10.0.0.1",
+    "192.168.1.1",
+    "0.0.0.0"
+  ],
+  "reads": {
+    "blueprints/agent.py _browser_is_remote remote_addr": "Asks whether the browser is on this very computer: the raw socket peer is the answer, and any forwarding header already counts as remote.",
+    "blueprints/agent.py chatgpt_login remote_addr": "Asks whether the browser is on this very computer: the raw socket peer is the answer, and any forwarding header already counts as remote.",
+    "blueprints/agent.py chatgpt_status remote_addr": "Asks whether the browser is on this very computer: the raw socket peer is the answer, and any forwarding header already counts as remote.",
+    "utils/device_auth/client_ip.py client_address REMOTE_ADDR": "The device sign-in resolver, with its own stricter trusted-proxy rules (the official nginx's X-Real-IP only), read when the admin turns proxy trust on.",
+    "utils/device_auth/client_ip.py request_is_tls REMOTE_ADDR": "The device sign-in resolver, with its own stricter trusted-proxy rules (the official nginx's X-Real-IP only), read when the admin turns proxy trust on."
+  }
+}

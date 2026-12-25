@@ -63,6 +63,8 @@ from services.agent.frames import Error, ErrorKind, Usage
 from services.agent.providers import litellm_model_id, validate_provider_config
 from services.agent.stream import EventTranslator, _kind_for_name
 
+pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 USER = "chatgpt-wiring-tests"
 SYSTEM_PROMPT = "You are OpenAlgo's trading assistant."
@@ -155,10 +157,12 @@ def store(monkeypatch):
     chatgpt_oauth._reset_for_tests()
     chatgpt_transfer._reset_for_tests()
     chatgpt_models._live.clear()
+    chatgpt_models._unavailable.clear()
     yield memory
     chatgpt_oauth._reset_for_tests()
     chatgpt_transfer._reset_for_tests()
     chatgpt_models._live.clear()
+    chatgpt_models._unavailable.clear()
 
 
 @pytest.fixture
@@ -772,6 +776,16 @@ class TestTheModelList:
         chatgpt_models.plan_models()
 
         assert len(issuer.inference_requests("/v1/models")) == 1
+
+    def test_a_live_list_that_failed_is_not_asked_again_for_a_while(self, signed_in, issuer):
+        issuer.knobs.models_status = 503
+
+        first = chatgpt_models.plan_models()
+        second = chatgpt_models.plan_models()
+
+        assert len(issuer.inference_requests("/v1/models")) == 1
+        assert second.source == chatgpt_models.SOURCE_FALLBACK
+        assert second.message == first.message and "own list" in second.message
 
     def test_without_a_sign_in_the_fallback_is_shown_and_nothing_is_fetched(self, issuer):
         listing = chatgpt_models.plan_models()

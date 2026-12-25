@@ -287,6 +287,9 @@ class Platform:
         self.sent.append(kwargs)
         return {"status": "success", "orderid": f"O{len(self.sent)}"}
 
+    def analyzerstatus(self, **_ignored):
+        return {"status": "success", "data": {"analyze_mode": False, "mode": "live"}}
+
     def orderstatus(self, order_id, **_ignored):
         sent = self.sent[int(order_id[1:]) - 1]
         return {
@@ -372,6 +375,16 @@ def recorded_instruments(session):
 
     session.run.execute_bar = execute_bar
     return seen
+
+
+@pytest.fixture(autouse=True)
+def clock_before_every_stand_in_bar(monkeypatch):
+    """The stand-in bars are years old, and a bar the clock has passed is closed.
+
+    These tests are about the newest bar still forming, so the clock is put
+    before every stand-in bar.
+    """
+    monkeypatch.setattr(runner, "wall_clock_ms", lambda: 0)
 
 
 @pytest.fixture(autouse=True)

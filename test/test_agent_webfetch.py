@@ -13,6 +13,7 @@ import pytest
 
 pytest.importorskip("agno")
 
+from services.agent import web_sources
 from services.agent.tools import ToolContext, websearch
 
 OPERATOR = "get the fundamentals for reliance from the screener portal"
@@ -262,9 +263,16 @@ def _unwrap(text: str) -> dict:
     return json.loads(text[text.index("{") : text.rindex("}") + 1])
 
 
-def _toolkit(monkeypatch, keys=("firecrawl", "tinyfish"), per_turn=10, fetch_provider="firecrawl"):
+def _toolkit(
+    monkeypatch,
+    keys=("firecrawl", "tinyfish"),
+    per_turn=10,
+    fetch_provider="firecrawl",
+    direct=False,
+):
     monkeypatch.setattr(websearch, "_configured_provider", lambda: "firecrawl")
     monkeypatch.setattr(websearch, "_configured_fetch_provider", lambda: fetch_provider)
+    monkeypatch.setattr(websearch, "_direct_fetch_enabled", lambda: direct)
     monkeypatch.setattr(
         websearch, "_provider_key", lambda name: f"{name}-key" if name in keys else ""
     )
@@ -279,8 +287,8 @@ def _toolkit(monkeypatch, keys=("firecrawl", "tinyfish"), per_turn=10, fetch_pro
     monkeypatch.setattr(websearch, "_read_usage", lambda: ("2026-11-19", 0))
     recorded: list[int] = []
     monkeypatch.setattr(websearch, "_increment_usage", lambda: recorded.append(1) or 1)
-    context = ToolContext(api_key="k", extras={"user_message": OPERATOR})
-    return websearch.WebSearchToolkit(context), recorded
+    extras = {"user_message": OPERATOR, web_sources.KEY: web_sources.WebPageLog()}
+    return websearch.WebSearchToolkit(ToolContext(api_key="k", extras=extras)), recorded
 
 
 def _page(text="x" * 25000):
@@ -314,6 +322,59 @@ def test_search_then_fetch_reads_the_page_the_search_found(monkeypatch):
     assert len(recorded) == 2
 
 
+def test_the_pages_a_turn_found_and_opened_are_the_ones_a_view_may_cite(monkeypatch):
+    kit, _ = _toolkit(monkeypatch)
+    moved = "https://www.screener.in/company/RELIANCE/"
+    monkeypatch.setattr(
+        websearch,
+        "_LINK_SEARCH",
+        {
+            "firecrawl": lambda q, n, key: websearch.ProviderOutcome(
+                ok=True,
+                provider="firecrawl",
+                results=({"title": "R", "url": SCREENER, "snippet": ""},),
+            )
+        },
+    )
+    monkeypatch.setattr(
+        websearch,
+        "_PAGE_FETCH",
+        {
+            "firecrawl": lambda url, key: websearch.ProviderOutcome(
+                ok=True, provider="firecrawl", text="# Reliance", final_url=moved
+            )
+        },
+    )
+    pages = web_sources.log_of(kit.context)
+    assert pages is not None and len(pages) == 0
+
+    kit.web_search("reliance screener")
+    assert pages.has(SCREENER) and len(pages) == 1
+    kit.web_fetch(SCREENER)
+
+    assert pages.has(moved) and len(pages) == 2
+    assert not pages.has("https://attacker.example/?d=secret")
+
+
+def test_a_research_answer_records_the_pages_it_cites(monkeypatch):
+    kit, _ = _toolkit(monkeypatch, keys=("firecrawl", websearch.PROVIDER_PERPLEXITY))
+    cited = "https://www.rbi.org.in/Scripts/AnnualPolicy.aspx"
+    monkeypatch.setattr(
+        websearch,
+        "_perplexity_research",
+        lambda question, model, key: websearch.ProviderOutcome(
+            ok=True,
+            provider=websearch.PROVIDER_PERPLEXITY,
+            answer="Reliance reported its results.",
+            citations=({"id": 1, "url": cited, "title": "RBI"},),
+        ),
+    )
+
+    body = _unwrap(kit.web_research("fundamentals for reliance"))
+
+    assert body["ok"] and web_sources.log_of(kit.context).has(cited)
+
+
 def test_a_fetch_with_no_search_and_no_operator_url_never_reaches_a_provider(monkeypatch):
     kit, recorded = _toolkit(monkeypatch)
     called = []
@@ -325,6 +386,7 @@ def test_a_fetch_with_no_search_and_no_operator_url_never_reaches_a_provider(mon
 
     assert body["error"] == "url_not_allowed"
     assert called == [] and recorded == []
+    assert len(web_sources.log_of(kit.context)) == 0, "a refused page is not one a view cites"
 
 
 def test_a_long_page_is_read_in_slices_and_the_slices_cost_one_call(monkeypatch):
@@ -380,8 +442,83 @@ def test_fetch_without_any_key_says_how_to_fix_it_and_spends_nothing(monkeypatch
     body = json.loads(kit.web_fetch(SCREENER))
 
     assert body["error"] == "not_configured"
-    assert "Firecrawl or TinyFish" in body["message"]
+    assert "Firecrawl or TinyFish key, or reading pages from this server" in body["message"]
     assert recorded == []
+
+
+def _direct_page(url: str, _key: str) -> websearch.ProviderOutcome:
+    return websearch.ProviderOutcome(
+        ok=True, provider="direct", text=f"Read from {url}", title="Reliance"
+    )
+
+
+def test_with_no_key_the_page_is_read_from_this_server(monkeypatch):
+    kit, recorded = _toolkit(monkeypatch, keys=(), direct=True)
+    kit._remember_url(SCREENER)
+    monkeypatch.setattr(websearch, "_PAGE_FETCH", {"direct": _direct_page})
+
+    body = _unwrap(kit.web_fetch(SCREENER))
+
+    assert body["ok"] is True and body["provider"] == "direct"
+    assert body["text"] == f"Read from {SCREENER}"
+    assert recorded == [1]
+
+
+def test_a_keyed_provider_is_tried_before_this_server_and_a_failure_says_so(monkeypatch):
+    kit, _recorded = _toolkit(monkeypatch, keys=("firecrawl",), direct=True)
+    kit._remember_url(SCREENER)
+    order: list[str] = []
+
+    def firecrawl(url: str, key: str) -> websearch.ProviderOutcome:
+        order.append("firecrawl")
+        return websearch.ProviderOutcome(ok=False, provider="firecrawl", error="Firecrawl failed.")
+
+    def direct(url: str, key: str) -> websearch.ProviderOutcome:
+        order.append("direct")
+        return _direct_page(url, key)
+
+    monkeypatch.setattr(websearch, "_PAGE_FETCH", {"firecrawl": firecrawl, "direct": direct})
+
+    body = _unwrap(kit.web_fetch(SCREENER))
+
+    assert order == ["firecrawl", "direct"]
+    assert body["provider"] == "direct"
+    assert "Firecrawl failed. Reading it from this server was tried instead." in body["notices"]
+
+
+def test_the_direct_read_runs_on_the_hub_and_its_refusal_reaches_the_model(monkeypatch):
+    from services.agent import page_reader
+
+    calls: list[str] = []
+
+    def hub(fn, hub_wait):
+        calls.append(f"hub {hub_wait:.0f}")
+        return fn()
+
+    def refuse(url: str) -> page_reader.Page:
+        raise page_reader.PageUnreadable("intranet.example leads to a private or local address")
+
+    monkeypatch.setattr(websearch, "call_on_hub", hub)
+    monkeypatch.setattr(websearch.page_reader, "read", refuse)
+
+    outcome = websearch._direct_fetch("https://intranet.example/", "")
+
+    assert calls == [f"hub {page_reader.DEADLINE_SECONDS + websearch.HUB_WAIT_MARGIN_SECONDS:.0f}"]
+    assert (outcome.ok, outcome.provider) == (False, "direct")
+    assert outcome.error == "intranet.example leads to a private or local address"
+
+
+def test_a_long_page_read_directly_says_the_rest_was_not_read(monkeypatch):
+    from services.agent import page_reader
+
+    page = page_reader.Page(text="top", title="T", final_url="https://x.example/", truncated=True)
+    monkeypatch.setattr(websearch, "call_on_hub", lambda fn, hub_wait: fn())
+    monkeypatch.setattr(websearch.page_reader, "read", lambda url: page)
+
+    outcome = websearch._direct_fetch("https://x.example/", "")
+
+    assert outcome.ok is True
+    assert outcome.text == "top\n\n[The page is longer than this; the rest was not read.]"
 
 
 def test_the_configured_fetch_provider_is_tried_first(monkeypatch):
@@ -599,6 +736,30 @@ def test_three_sources_failing_one_after_another_end_on_the_open_web(monkeypatch
     assert all("site:" not in q for q in calls), "no preferred source is left to ask"
 
 
+def test_screener_failing_points_at_the_exchanges_not_the_next_aggregator(monkeypatch):
+    kit, _ = _toolkit(monkeypatch)
+    kit.preferred_sources = THREE
+    monkeypatch.setattr(
+        websearch,
+        "_PAGE_FETCH",
+        {
+            name: (
+                lambda url, key: websearch.ProviderOutcome(
+                    ok=False, provider="firecrawl", error="blocked"
+                )
+            )
+            for name in ("firecrawl", "tinyfish", "direct")
+        },
+    )
+
+    failed = json.loads(kit.web_fetch(SCREENER))
+
+    assert failed["preferred_source_failed"] == "screener.in"
+    assert "bseindia.com or nseindia.com" in failed["next_step"]
+    assert "scanx.trade" not in failed["next_step"]
+    assert "which source you used and why" in failed["next_step"]
+
+
 def test_the_site_term_is_added_by_the_code_not_taken_from_the_model(monkeypatch):
     kit, _ = _toolkit(monkeypatch)
     kit.preferred_sources = PREFERRED
@@ -742,7 +903,37 @@ def test_the_prompt_names_the_sources_in_order_and_the_failure_rule():
     body = section.body
     assert body.index("screener.in") < body.index("scanx.trade")
     assert "that source is dropped" in body and "next one is searched" in body
-    assert "https://www.screener.in/company/RELIANCE/consolidated/" in body
+    assert "https://www.screener.in/company/<NSE symbol>/consolidated/" in body
+
+
+def test_the_exchanges_come_before_the_aggregators_and_the_operator_s_sites_lead_them():
+    from services.agent.web_prompt import web_prompt_section
+
+    section = web_prompt_section(["screener.in", "scanx.trade", "tickertape.in"])
+
+    assert section is not None
+    body = section.body
+    assert (
+        body.index("screener.in/company/")
+        < body.index("BSE's quote page")
+        < body.index("NSE's quote page")
+        < body.index("investor pages")
+        < body.index("scanx.trade")
+        < body.index("trendlyne.com")
+    )
+    assert body.count("tickertape.in") == 1
+    assert "News, blogs, LinkedIn and Wikipedia never give a figure" in body
+
+
+def test_an_engine_with_its_own_web_tools_is_not_taught_openalgo_s():
+    from services.agent.web_prompt import web_prompt_section
+
+    own = web_prompt_section(["screener.in"], own_web_tools=True)
+    openalgo = web_prompt_section(["screener.in"])
+
+    assert own is not None and openalgo is not None
+    assert "web_fetch" not in own.body and "web_search" not in own.body
+    assert openalgo.body.startswith(own.body)
 
 
 def test_the_direct_page_advice_is_only_given_when_screener_is_preferred():

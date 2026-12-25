@@ -12,7 +12,7 @@
 
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import html2canvas from 'html2canvas-pro'
-import { Camera, Info, Minus, Plus, RotateCcw, X } from 'lucide-react'
+import { Camera, CircleAlert, Info, Minus, Plus, RotateCcw, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import {
   getRotationOptions,
@@ -22,9 +22,21 @@ import {
   type RotationInstrument,
   type RotationPoint,
 } from '@/api/sector-rotation'
+import { Notice, ToolHeader, ToolPage } from '@/components/portfolio/ToolParts'
+import {
+  INSET,
+  MICRO,
+  NUM,
+  RULE,
+  SELECT_FIELD_SM,
+  TBODY_ROW,
+  TD,
+  TH,
+  THEAD_ROW,
+} from '@/components/portfolio/toolClasses'
 import { InstrumentSearch, type SearchHit } from '@/components/sector-rotation/InstrumentSearch'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
@@ -43,6 +55,9 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import {
   instrumentKey,
@@ -60,8 +75,33 @@ const VIEW_H = 1000
 const PAD_X = 60
 const PAD_Y = 48
 
-// Mid-lightness so every colour reads on both the light and the dark
-// background. A symbol keeps the colour it was given when it joined the map.
+/*
+ * The map's words (quadrant names, axis titles, the label at each trail head) read at 12 to
+ * 13px whatever width the map is drawn at. The SVG scales with its viewBox, so a CSS size is set
+ * in map units: --map-px is one screen pixel in map units, VIEW_W over the map's drawn width w.
+ * The map's frame is a size container, so w is 100cqw at every viewport and rail state. CSS
+ * cannot divide by a length in every browser (Firefox refuses tan(atan2()) on cqw), so across
+ * each band of widths [a, b] the curve 1600/w is replaced by 1600/a + 1600/b - 1600w/(ab):
+ * exact at both ends and at most 10% over between, so text renders 12.0 to 13.2px. Past the
+ * last band the unit stays fixed and the text grows a little with the map. The attributes stay
+ * for the image export, which draws the SVG without the page's styles.
+ */
+const MAP_SCALE = cn(
+  '[--map-px:calc(1600px/280_+_1600px/520_-_100cqw*1600/145600)]',
+  '@min-[520px]:[--map-px:calc(1600px/520_+_1600px/960_-_100cqw*1600/499200)]',
+  '@min-[960px]:[--map-px:calc(1600px/960_+_1600px/1780_-_100cqw*1600/1708800)]',
+  '@min-[1780px]:[--map-px:calc(1600px/1780)]'
+)
+const MAP_TEXT = '[font-size:calc(12*var(--map-px))]'
+
+/** A band of labelled fields above or below the map. */
+const FIELD_BAND = 'flex flex-wrap items-end gap-x-4 gap-y-3 border-b border-line py-3'
+const MAP_TEXT_SIZE = 26
+
+// These fill the `color` field every map instrument carries in the saved
+// settings, so the stored shape holds. The map never draws it: trails are
+// neutral, each head takes its quadrant's colour, and focus lifts one trail in
+// the accent.
 const SERIES_COLORS = [
   '#6366f1',
   '#eab308',
@@ -90,11 +130,28 @@ const QUADRANT_LABEL: Record<Quadrant, string> = {
   improving: 'Improving',
 }
 
-const QUADRANT_BADGE: Record<Quadrant, string> = {
-  leading: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
-  weakening: 'bg-amber-500/15 text-amber-600 dark:text-amber-400',
-  lagging: 'bg-rose-500/15 text-rose-600 dark:text-rose-400',
-  improving: 'bg-blue-500/15 text-blue-600 dark:text-blue-400',
+// Where a symbol stands is a reading on strength, so it takes the money colours;
+// Improving has none of its own and takes info.
+const QUADRANT_BADGE: Record<Quadrant, 'profit' | 'warning' | 'loss' | 'info'> = {
+  leading: 'profit',
+  weakening: 'warning',
+  lagging: 'loss',
+  improving: 'info',
+}
+
+const QUADRANT_SOFT: Record<Quadrant, string> = {
+  leading: 'bg-profit-soft text-profit',
+  weakening: 'bg-warning-soft text-warning',
+  lagging: 'bg-loss-soft text-loss',
+  improving: 'bg-info/16 text-info',
+}
+
+// SVG paint by class, so the image export reads the computed colour of the look on screen.
+const QUADRANT_FILL: Record<Quadrant, string> = {
+  leading: 'fill-profit',
+  weakening: 'fill-warning',
+  lagging: 'fill-loss',
+  improving: 'fill-info',
 }
 
 const RS_INFO =
@@ -163,9 +220,9 @@ function InfoTip({ text }: { text: string }) {
         <button
           type="button"
           aria-label={text}
-          className="inline-grid size-4 cursor-help place-items-center text-muted-foreground hover:text-foreground"
+          className="text-text-3 hover:text-foreground inline-grid size-4 cursor-help place-items-center"
         >
-          <Info className="size-3" />
+          <Info aria-hidden="true" className="size-3" />
         </button>
       </TooltipTrigger>
       <TooltipContent className="max-w-64">{text}</TooltipContent>
@@ -175,7 +232,6 @@ function InfoTip({ text }: { text: string }) {
 
 function RotationMap({
   entries,
-  colors,
   tail,
   zoom,
   focusedId,
@@ -183,7 +239,6 @@ function RotationMap({
   svgRef,
 }: {
   entries: RotationEntry[]
-  colors: Map<string, string>
   tail: number
   zoom: number
   focusedId: string | null
@@ -212,39 +267,66 @@ function RotationMap({
   const cy = y(100)
 
   return (
-    <div className="relative aspect-[16/10] w-full overflow-hidden rounded-lg border bg-card">
+    <div className="bg-surface @container relative aspect-[16/10] w-full overflow-hidden rounded-md border border-grid">
       <svg
         ref={svgRef}
         viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-        className="absolute inset-0 h-full w-full"
+        className={cn('absolute inset-0 h-full w-full', MAP_SCALE)}
         role="img"
         aria-label="Sector rotation map"
         onMouseLeave={() => setHover(null)}
       >
         {/* Quadrant backgrounds, clockwise from top right. */}
-        <rect x={cx} y={0} width={VIEW_W - cx} height={cy} fill="#10b981" fillOpacity={0.09} />
+        <rect
+          x={cx}
+          y={0}
+          width={VIEW_W - cx}
+          height={cy}
+          className={QUADRANT_FILL.leading}
+          fillOpacity={0.08}
+        />
         <rect
           x={cx}
           y={cy}
           width={VIEW_W - cx}
           height={VIEW_H - cy}
-          fill="#f59e0b"
+          className={QUADRANT_FILL.weakening}
           fillOpacity={0.08}
         />
-        <rect x={0} y={cy} width={cx} height={VIEW_H - cy} fill="#f43f5e" fillOpacity={0.08} />
-        <rect x={0} y={0} width={cx} height={cy} fill="#3b82f6" fillOpacity={0.09} />
+        <rect
+          x={0}
+          y={cy}
+          width={cx}
+          height={VIEW_H - cy}
+          className={QUADRANT_FILL.lagging}
+          fillOpacity={0.08}
+        />
+        <rect
+          x={0}
+          y={0}
+          width={cx}
+          height={cy}
+          className={QUADRANT_FILL.improving}
+          fillOpacity={0.08}
+        />
 
-        <g fontWeight={600} letterSpacing={4} fontSize={30}>
-          <text x={40} y={60} fill="#3b82f6">
+        {/* Quadrant names as micro labels in each corner; the tint carries the colour. */}
+        <g
+          fontWeight={500}
+          letterSpacing={1.5}
+          fontSize={MAP_TEXT_SIZE}
+          className={cn('fill-text-3 [letter-spacing:0.06em]', MAP_TEXT)}
+        >
+          <text x={40} y={60}>
             IMPROVING
           </text>
-          <text x={VIEW_W - 40} y={60} textAnchor="end" fill="#10b981">
+          <text x={VIEW_W - 40} y={60} textAnchor="end">
             LEADING
           </text>
-          <text x={40} y={VIEW_H - 36} fill="#f43f5e">
+          <text x={40} y={VIEW_H - 36}>
             LAGGING
           </text>
-          <text x={VIEW_W - 40} y={VIEW_H - 36} textAnchor="end" fill="#f59e0b">
+          <text x={VIEW_W - 40} y={VIEW_H - 36} textAnchor="end">
             WEAKENING
           </text>
         </g>
@@ -254,7 +336,7 @@ function RotationMap({
           x2={cx}
           y1={0}
           y2={VIEW_H}
-          className="stroke-muted-foreground"
+          className="stroke-text-3"
           strokeOpacity={0.6}
           strokeDasharray="8 8"
           strokeWidth={2}
@@ -264,7 +346,7 @@ function RotationMap({
           x2={VIEW_W}
           y1={cy}
           y2={cy}
-          className="stroke-muted-foreground"
+          className="stroke-text-3"
           strokeOpacity={0.6}
           strokeDasharray="8 8"
           strokeWidth={2}
@@ -274,18 +356,20 @@ function RotationMap({
           x={VIEW_W / 2}
           y={VIEW_H - 12}
           textAnchor="middle"
-          fontSize={22}
-          className="fill-muted-foreground"
+          fontSize={MAP_TEXT_SIZE}
+          className={cn('fill-text-2', MAP_TEXT)}
         >
           RS-Ratio
         </text>
+        {/* Hung from the left edge, so a larger phone size grows into the map, not off it. */}
         <text
-          x={22}
+          x={8}
           y={VIEW_H / 2}
           textAnchor="middle"
-          fontSize={22}
-          transform={`rotate(-90 22 ${VIEW_H / 2})`}
-          className="fill-muted-foreground"
+          dominantBaseline="hanging"
+          fontSize={MAP_TEXT_SIZE}
+          transform={`rotate(-90 8 ${VIEW_H / 2})`}
+          className={cn('fill-text-2', MAP_TEXT)}
         >
           RS-Momentum
         </text>
@@ -293,8 +377,10 @@ function RotationMap({
         {trails.map(({ entry, points }) => {
           if (points.length === 0) return null
           const key = instrumentKey(entry)
-          const color = colors.get(key) ?? '#888888'
-          const dimmed = focusedId !== null && focusedId !== key
+          // Trails stay neutral so forty of them never need forty hues: the label names
+          // each one, its head takes its quadrant's colour, and focus lifts one in the accent.
+          const focused = focusedId === key
+          const dimmed = focusedId !== null && !focused
           const head = points[points.length - 1]
           const path = points.map((p) => `${x(p.rs_ratio)},${y(p.rs_momentum)}`).join(' ')
           return (
@@ -307,7 +393,7 @@ function RotationMap({
               <polyline
                 points={path}
                 fill="none"
-                stroke={color}
+                className={focused ? 'stroke-brand' : 'stroke-text-3'}
                 strokeWidth={3}
                 strokeLinejoin="round"
               />
@@ -317,7 +403,7 @@ function RotationMap({
                   cx={x(p.rs_ratio)}
                   cy={y(p.rs_momentum)}
                   r={5}
-                  fill={color}
+                  className={focused ? 'fill-brand' : 'fill-text-3'}
                   onMouseEnter={() =>
                     setHover({ entry, point: p, x: x(p.rs_ratio), y: y(p.rs_momentum) })
                   }
@@ -327,8 +413,7 @@ function RotationMap({
                 cx={x(head.rs_ratio)}
                 cy={y(head.rs_momentum)}
                 r={12}
-                fill={color}
-                className="stroke-background"
+                className={cn(QUADRANT_FILL[entry.quadrant], 'stroke-surface')}
                 strokeWidth={3}
                 onMouseEnter={() =>
                   setHover({ entry, point: head, x: x(head.rs_ratio), y: y(head.rs_momentum) })
@@ -337,9 +422,12 @@ function RotationMap({
               <text
                 x={x(head.rs_ratio) + 18}
                 y={y(head.rs_momentum) + 8}
-                fontSize={24}
-                fontWeight={600}
-                className="fill-foreground stroke-background"
+                fontSize={MAP_TEXT_SIZE}
+                fontWeight={500}
+                className={cn(
+                  'fill-foreground stroke-surface [stroke-width:calc(3*var(--map-px))]',
+                  MAP_TEXT
+                )}
                 strokeWidth={5}
                 paintOrder="stroke"
               >
@@ -352,12 +440,12 @@ function RotationMap({
 
       {hover && (
         <div
-          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-[calc(100%+12px)] rounded-md border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md"
+          className="bg-overlay border-line text-foreground shadow-overlay pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-[calc(100%+12px)] rounded-md border px-3 py-2 text-xs leading-4"
           style={{ left: `${(hover.x / VIEW_W) * 100}%`, top: `${(hover.y / VIEW_H) * 100}%` }}
         >
           <div className="font-medium">{hover.entry.label}</div>
-          <div className="text-muted-foreground">{hover.point.date}</div>
-          <div className="mt-1 tabular-nums">
+          <div className="text-text-2 font-mono">{hover.point.date}</div>
+          <div className="mt-1 font-mono tabular-nums">
             RS {hover.point.rs_ratio.toFixed(1)} / Mom. {hover.point.rs_momentum.toFixed(1)}
           </div>
         </div>
@@ -368,7 +456,6 @@ function RotationMap({
 
 function RankingTable({
   entries,
-  colors,
   hidden,
   barsLabel,
   focusedId,
@@ -379,7 +466,6 @@ function RankingTable({
   onFocus,
 }: {
   entries: RotationEntry[]
-  colors: Map<string, string>
   hidden: Set<string>
   barsLabel: string
   focusedId: string | null
@@ -391,42 +477,53 @@ function RankingTable({
 }) {
   const visible = entries.filter((e) => !hidden.has(instrumentKey(e))).length
   return (
-    <Card className="flex h-full min-h-0 flex-col gap-0 py-0">
-      <div className="flex items-center justify-between border-b px-4 py-3">
-        <div>
-          <p className="text-xs text-muted-foreground">Ranking</p>
-          <p className="text-sm font-medium">
+    <section className="bg-surface flex h-full min-h-0 flex-col">
+      <div
+        className={cn(
+          'flex min-h-10 items-center justify-between gap-3 border-b border-line py-2',
+          INSET,
+          RULE
+        )}
+      >
+        <div className="flex items-baseline gap-2">
+          <p className="text-foreground text-sm leading-5 font-semibold">Ranking</p>
+          <p className="text-text-2 font-mono text-xs leading-4 tabular-nums">
             {visible} of {entries.length} visible
           </p>
         </div>
         <div className="flex gap-1" data-screenshot-ignore>
-          <Button size="sm" variant="secondary" className="h-7 px-2 text-xs" onClick={onShowAll}>
+          <Button
+            size="xs"
+            variant="secondary"
+            className="max-md:h-11 max-md:px-3"
+            onClick={onShowAll}
+          >
             All
           </Button>
-          <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onHideAll}>
+          <Button size="xs" variant="ghost" className="max-md:h-11 max-md:px-3" onClick={onHideAll}>
             None
           </Button>
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        <table className="w-full text-sm">
-          <thead className="sticky top-0 bg-card text-xs text-muted-foreground">
-            <tr className="border-b">
-              <th className="w-8 py-2 pl-4" aria-label="Visible" />
-              <th className="py-2 text-left font-medium">Symbol</th>
-              <th className="py-2 text-left font-medium">Quadrant</th>
-              <th className="py-2 pr-1 text-right font-medium">
+        <table className="w-full text-sm leading-5">
+          <thead className="bg-surface sticky top-0 z-[1]">
+            <tr className={THEAD_ROW}>
+              <th className={cn(TH, 'w-8')} aria-label="Visible" />
+              <th className={TH}>Symbol</th>
+              <th className={cn(TH, 'max-md:hidden')}>Quadrant</th>
+              <th className={cn(TH, 'px-1 text-right')}>
                 <span className="inline-flex items-center gap-0.5">
                   RS <InfoTip text={RS_INFO} />
                 </span>
               </th>
-              <th className="py-2 pr-1 text-right font-medium">
+              <th className={cn(TH, 'px-1 text-right')}>
                 <span className="inline-flex items-center gap-0.5">
                   Mom. <InfoTip text={MOM_INFO} />
                 </span>
               </th>
-              <th className="py-2 pr-2 text-right font-medium">{barsLabel}</th>
-              <th className="w-8 pr-2" aria-label="Remove" />
+              <th className={cn(TH, 'px-2 text-right max-md:hidden')}>{barsLabel}</th>
+              <th className={cn(TH, 'w-8')} aria-label="Remove" />
             </tr>
           </thead>
           <tbody>
@@ -436,49 +533,57 @@ function RankingTable({
               return (
                 <tr
                   key={key}
-                  className={`group border-b transition-colors last:border-0 hover:bg-muted/50 ${
-                    off ? 'opacity-40' : ''
-                  } ${focusedId === key ? 'bg-muted/50' : ''}`}
+                  className={cn(
+                    TBODY_ROW,
+                    'hover:bg-raised transition-colors',
+                    off && 'opacity-40',
+                    focusedId === key && 'bg-raised'
+                  )}
                   onMouseEnter={() => !off && onFocus(key)}
                   onMouseLeave={() => onFocus(null)}
                 >
-                  <td className="py-2.5 pl-4">
+                  <td className={TD}>
+                    {/* A 16 box (14 inside its edge) with a 44 target on phones. */}
                     <Checkbox
                       checked={!off}
                       onCheckedChange={() => onToggle(key)}
                       aria-label={`Show ${e.label}`}
+                      className="relative max-md:after:absolute max-md:after:-inset-[15px] max-md:after:content-['']"
                     />
                   </td>
-                  <td className="py-2.5" title={`${e.symbol} (${e.exchange})`}>
-                    <span className="inline-flex items-center gap-2">
-                      <span
-                        className="size-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: colors.get(key) }}
-                      />
-                      {e.label}
+                  <td className={cn(TD, 'px-1')} title={`${e.symbol} (${e.exchange})`}>
+                    <span className="[overflow-wrap:anywhere]">{e.label}</span>
+                    {/* Phones: the quadrant and the bar count sit under the label, so the row
+                        fits the width and its remove button stays on screen. */}
+                    <span className="mt-1 flex items-center gap-2 md:hidden">
+                      <Badge variant={QUADRANT_BADGE[e.quadrant]}>
+                        {QUADRANT_LABEL[e.quadrant]}
+                      </Badge>
+                      <span className="text-text-3 text-xs leading-4">
+                        {barsLabel}{' '}
+                        <span className="text-text-2 font-mono tabular-nums">
+                          {e.bars_in_quadrant}
+                        </span>
+                      </span>
                     </span>
                   </td>
-                  <td className="py-2.5">
-                    <span
-                      className={`inline-flex h-6 items-center rounded-full px-2 text-xs font-medium ${QUADRANT_BADGE[e.quadrant]}`}
-                    >
-                      {QUADRANT_LABEL[e.quadrant]}
-                    </span>
+                  <td className={cn(TD, 'px-1 max-md:hidden')}>
+                    <Badge variant={QUADRANT_BADGE[e.quadrant]}>{QUADRANT_LABEL[e.quadrant]}</Badge>
                   </td>
-                  <td className="py-2.5 pr-1 text-right tabular-nums">{e.rs_ratio.toFixed(1)}</td>
-                  <td className="py-2.5 pr-1 text-right tabular-nums">
+                  <td className={cn(TD, NUM, 'px-1 max-md:align-top')}>{e.rs_ratio.toFixed(1)}</td>
+                  <td className={cn(TD, NUM, 'px-1 max-md:align-top')}>
                     {e.rs_momentum.toFixed(1)}
                   </td>
-                  <td className="py-2.5 pr-2 text-right tabular-nums">{e.bars_in_quadrant}</td>
-                  <td className="pr-2">
+                  <td className={cn(TD, NUM, 'px-2 max-md:hidden')}>{e.bars_in_quadrant}</td>
+                  <td className={cn(TD, 'py-0')}>
                     <button
                       type="button"
                       aria-label={`Remove ${e.label}`}
                       onClick={() => onRemove(key)}
                       data-screenshot-ignore
-                      className="grid size-6 place-items-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
+                      className="text-text-3 hover:bg-raised hover:text-foreground focus-visible:outline-ring grid size-7 place-items-center rounded-sm focus-visible:outline-2 max-md:size-11"
                     >
-                      <X className="size-3.5" />
+                      <X aria-hidden="true" className="size-3.5" />
                     </button>
                   </td>
                 </tr>
@@ -487,7 +592,7 @@ function RankingTable({
           </tbody>
         </table>
       </div>
-    </Card>
+    </section>
   )
 }
 
@@ -495,8 +600,8 @@ function MethodologyDialog() {
   return (
     <Dialog>
       <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="gap-1.5">
-          <Info className="size-3.5" />
+        <Button variant="outline" size="sm" className="gap-1.5 max-md:h-11">
+          <Info aria-hidden="true" className="size-3.5" />
           Methodology
         </Button>
       </DialogTrigger>
@@ -507,7 +612,7 @@ function MethodologyDialog() {
             Each dot is a sector index, stock or index measured against the benchmark you pick.
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3 text-sm">
+        <div className="text-foreground space-y-3 text-sm leading-5">
           <p>
             <span className="font-medium">RS-Ratio</span> (horizontal) shows whether the symbol's
             recent relative strength against the benchmark is running above its longer trend.{' '}
@@ -521,20 +626,20 @@ function MethodologyDialog() {
             consecutive bars in the current quadrant.
           </p>
           <ul className="grid grid-cols-2 gap-2 text-xs">
-            <li className={`rounded-md p-2 ${QUADRANT_BADGE.leading}`}>
+            <li className={cn('rounded-md p-2', QUADRANT_SOFT.leading)}>
               Leading: strong and rising
             </li>
-            <li className={`rounded-md p-2 ${QUADRANT_BADGE.weakening}`}>
+            <li className={cn('rounded-md p-2', QUADRANT_SOFT.weakening)}>
               Weakening: strong but slowing
             </li>
-            <li className={`rounded-md p-2 ${QUADRANT_BADGE.improving}`}>
+            <li className={cn('rounded-md p-2', QUADRANT_SOFT.improving)}>
               Improving: weak but turning up
             </li>
-            <li className={`rounded-md p-2 ${QUADRANT_BADGE.lagging}`}>
+            <li className={cn('rounded-md p-2', QUADRANT_SOFT.lagging)}>
               Lagging: weak and falling
             </li>
           </ul>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-text-2 text-xs leading-4">
             Symbols usually rotate clockwise: Improving, Leading, Weakening, Lagging. The map
             describes where they stand today; it does not predict what happens next.
           </p>
@@ -551,6 +656,10 @@ export default function SectorRotation() {
   const [isCapturing, setIsCapturing] = useState(false)
   const captureRef = useRef<HTMLDivElement>(null)
   const svgRef = useRef<SVGSVGElement>(null)
+  // Phones read the map first: the tail, the data source and the search move
+  // below the ranking. They are rendered there rather than moved with CSS order, so focus
+  // and reading order follow the screen at every width.
+  const phone = useMediaQuery(PHONE_QUERY)
 
   const { data: options } = useQuery({
     queryKey: ['sector-rotation', 'options'],
@@ -594,12 +703,6 @@ export default function SectorRotation() {
     staleTime: 5 * 60_000,
     retry: false,
   })
-
-  const colors = useMemo(() => {
-    const map = new Map<string, string>()
-    for (const i of onMap) map.set(instrumentKey(i), i.color)
-    return map
-  }, [onMap])
 
   const hidden = useMemo(() => new Set(store.hidden), [store.hidden])
   // Rows follow the order of the list on the map, so a symbol just added lands
@@ -710,36 +813,97 @@ export default function SectorRotation() {
     }
   }
 
-  return (
-    <div className="container mx-auto space-y-4 p-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Sector Rotation</h1>
-          <p className="text-sm text-muted-foreground">
-            Which sectors and stocks are leading the benchmark, which are fading, and which are
-            turning up.
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
-            onClick={saveImage}
-            disabled={isCapturing || entries.length === 0}
-          >
-            <Camera className="size-3.5" />
-            {isCapturing ? 'Saving...' : 'Save image'}
-          </Button>
-          <MethodologyDialog />
-        </div>
+  // The tail and the data source sit beside the benchmark from md, and below the ranking on
+  // phones, each full width.
+  const sourceFields = (
+    <>
+      <div className="min-w-0 space-y-1.5 max-md:basis-full">
+        <Label htmlFor="rotation-tail" className={MICRO}>
+          Tail: {tail} {isWeekly ? 'weeks' : 'days'}
+        </Label>
+        <input
+          id="rotation-tail"
+          type="range"
+          min={0}
+          max={TAIL_STEPS.length - 1}
+          step={1}
+          value={tailStep}
+          onChange={(e) => store.setTailStep(Number(e.target.value))}
+          className="accent-brand block h-11 w-full md:h-8 md:w-40"
+        />
       </div>
+      <div className="min-w-0 space-y-1.5 max-md:basis-full">
+        <Label className={MICRO}>Data source</Label>
+        <Select value={store.source} onValueChange={(v) => store.setSource(v as 'db' | 'api')}>
+          <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-40')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="api">Broker API</SelectItem>
+            <SelectItem value="db">Historify (local)</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <p className="text-text-2 text-xs leading-4 md:pb-2">
+        {isFetching
+          ? 'Loading history...'
+          : store.source === 'api'
+            ? 'Broker history needs an active broker login.'
+            : 'Historify works without a broker login.'}
+      </p>
+    </>
+  )
 
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
-          <Label className="text-xs">Benchmark</Label>
+  const searchBand = (
+    <div className={cn('flex flex-wrap items-center gap-2 border-b border-line py-3', INSET, RULE)}>
+      <div className="min-w-72 flex-1 max-md:min-w-full">
+        <InstrumentSearch
+          exchanges={options?.exchanges ?? FALLBACK_EXCHANGES}
+          isOnMap={isOnMap}
+          onAdd={addInstrument}
+          disabled={!options || onMap.length >= maxInstruments}
+        />
+      </div>
+      <span className="text-text-2 font-mono text-xs tabular-nums">
+        {onMap.length} of {maxInstruments} symbols
+      </span>
+      {store.instruments !== null && (
+        <Button variant="ghost" size="sm" className="max-md:h-11" onClick={resetInstruments}>
+          Reset to sectors
+        </Button>
+      )}
+    </div>
+  )
+
+  return (
+    <ToolPage>
+      <ToolHeader
+        title="Sector Rotation"
+        description="Which sectors and stocks are leading the benchmark, which are fading, and which are turning up."
+        actions={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 max-md:h-11"
+              onClick={saveImage}
+              disabled={isCapturing || entries.length === 0}
+            >
+              <Camera aria-hidden="true" className="size-3.5" />
+              {isCapturing ? 'Saving...' : 'Save image'}
+            </Button>
+            <MethodologyDialog />
+          </>
+        }
+      />
+
+      {/* What the map is drawn from: every change here is a new request, except the tail. */}
+      <div className={cn(FIELD_BAND, INSET, RULE)}>
+        {/* Phones: benchmark and timeframe side by side, the map straight after. */}
+        <div className="min-w-0 space-y-1.5 max-md:flex-1 max-md:basis-36">
+          <Label className={MICRO}>Benchmark</Label>
           <Select value={store.benchmark} onValueChange={store.setBenchmark}>
-            <SelectTrigger className="w-40">
+            <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-40')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -753,13 +917,13 @@ export default function SectorRotation() {
             </SelectContent>
           </Select>
         </div>
-        <div className="space-y-1">
-          <Label className="text-xs">Timeframe</Label>
+        <div className="min-w-0 space-y-1.5 max-md:flex-1 max-md:basis-36">
+          <Label className={MICRO}>Timeframe</Label>
           <Select
             value={store.timeframe}
             onValueChange={(v) => store.setTimeframe(v as 'daily' | 'weekly')}
           >
-            <SelectTrigger className="w-32">
+            <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-32')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -768,133 +932,99 @@ export default function SectorRotation() {
             </SelectContent>
           </Select>
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="rotation-tail" className="text-xs">
-            Tail: {tail} {isWeekly ? 'weeks' : 'days'}
-          </Label>
-          <input
-            id="rotation-tail"
-            type="range"
-            min={0}
-            max={TAIL_STEPS.length - 1}
-            step={1}
-            value={tailStep}
-            onChange={(e) => store.setTailStep(Number(e.target.value))}
-            className="block h-9 w-40 accent-primary"
-          />
-        </div>
-        <div className="space-y-1">
-          <Label className="text-xs">Data source</Label>
-          <Select value={store.source} onValueChange={(v) => store.setSource(v as 'db' | 'api')}>
-            <SelectTrigger className="w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="api">Broker API</SelectItem>
-              <SelectItem value="db">Historify (local)</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <p className="pb-2 text-xs text-muted-foreground">
-          {isFetching
-            ? 'Loading history...'
-            : store.source === 'api'
-              ? 'Broker history needs an active broker login.'
-              : 'Historify works without a broker login.'}
-        </p>
+        {!phone && sourceFields}
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-72 flex-1">
-          <InstrumentSearch
-            exchanges={options?.exchanges ?? FALLBACK_EXCHANGES}
-            isOnMap={isOnMap}
-            onAdd={addInstrument}
-            disabled={!options || onMap.length >= maxInstruments}
-          />
-        </div>
-        <span className="text-xs text-muted-foreground">
-          {onMap.length} of {maxInstruments} symbols
-        </span>
-        {store.instruments !== null && (
-          <Button variant="ghost" size="sm" onClick={resetInstruments}>
-            Reset to sectors
-          </Button>
-        )}
-      </div>
+      {!phone && searchBand}
 
-      {error && (
-        <div className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
-          {errorMessage(error)}
+      {(error || !apiKey) && (
+        <div className="flex flex-col gap-2 p-3 xl:p-4">
+          {error && (
+            <Notice tone="loss">
+              <CircleAlert aria-hidden="true" />
+              <div>{errorMessage(error)}</div>
+            </Notice>
+          )}
+
+          {!apiKey && (
+            <Notice tone="neutral">
+              <Info aria-hidden="true" />
+              <div className="text-text-2">
+                Generate an API key on the API Key page to load the sector map.
+              </div>
+            </Notice>
+          )}
         </div>
       )}
 
-      {!apiKey && (
-        <div className="rounded-md border p-3 text-sm text-muted-foreground">
-          Generate an API key on the API Key page to load the sector map.
-        </div>
-      )}
-
-      <div ref={captureRef} data-rotation-capture className="space-y-3 bg-background">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-          <span className="font-medium">
-            Sector Rotation vs {benchmarkLabel}, {isWeekly ? 'weekly' : 'daily'}, tail {tail}{' '}
-            {isWeekly ? 'weeks' : 'days'}
-          </span>
-          <span className="text-xs text-muted-foreground">
-            {result?.as_of ? `As of ${result.as_of}` : ''}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_420px]">
-          <Card className="py-0">
-            <CardContent className="relative p-3" data-rotation-map>
-              <div
-                className="absolute top-5 left-1/2 z-10 flex -translate-x-1/2 gap-1"
-                data-screenshot-ignore
-              >
+      <div ref={captureRef} data-rotation-capture className="bg-surface">
+        <div
+          className={cn(
+            'grid grid-cols-1 border-b border-line max-lg:divide-y lg:grid-cols-[minmax(0,1fr)_420px] lg:divide-x divide-line *:[--tw-border-style:var(--rule-style)]',
+            RULE
+          )}
+        >
+          <div className="min-w-0">
+            {/* The map's header: what it shows, as of when, and the zoom. The zoom sits here
+                rather than over the map, so it never covers a trail or a label. */}
+            <div
+              className={cn(
+                'flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-2 text-sm',
+                INSET,
+                RULE
+              )}
+            >
+              <span className="text-foreground min-w-0 flex-1 basis-64 font-medium">
+                Sector Rotation vs {benchmarkLabel}, {isWeekly ? 'weekly' : 'daily'}, tail {tail}{' '}
+                {isWeekly ? 'weeks' : 'days'}
+              </span>
+              <span className="text-text-3 font-mono text-xs">
+                {result?.as_of ? `As of ${result.as_of}` : ''}
+              </span>
+              <div className="ml-auto flex gap-1" data-screenshot-ignore>
                 <Button
-                  size="icon"
+                  size="icon-xs"
                   variant="outline"
-                  className="size-8"
+                  className="max-md:size-11"
                   aria-label="Zoom in"
                   disabled={zoomStep === ZOOM_STEPS.length - 1}
                   onClick={() => store.setZoomStep(Math.min(zoomStep + 1, ZOOM_STEPS.length - 1))}
                 >
-                  <Plus className="size-4" />
+                  <Plus aria-hidden="true" className="size-4" />
                 </Button>
                 <Button
-                  size="icon"
+                  size="icon-xs"
                   variant="outline"
-                  className="size-8"
+                  className="max-md:size-11"
                   aria-label="Zoom out"
                   disabled={zoomStep === 0}
                   onClick={() => store.setZoomStep(Math.max(zoomStep - 1, 0))}
                 >
-                  <Minus className="size-4" />
+                  <Minus aria-hidden="true" className="size-4" />
                 </Button>
                 <Button
-                  size="icon"
+                  size="icon-xs"
                   variant="outline"
-                  className="size-8"
+                  className="max-md:size-11"
                   aria-label="Reset zoom"
                   onClick={() => store.setZoomStep(0)}
                 >
-                  <RotateCcw className="size-4" />
+                  <RotateCcw aria-hidden="true" className="size-4" />
                 </Button>
               </div>
+            </div>
+            <div className="p-3 xl:p-4" data-rotation-map>
               {isEmptyMap ? (
-                <div className="grid aspect-[16/10] w-full place-items-center rounded-lg border p-6 text-center text-sm text-muted-foreground">
+                <div className="text-text-2 grid aspect-[16/10] w-full place-items-center rounded-md border border-grid p-6 text-center text-sm">
                   No symbols on the map. Search above to add one, or use Reset to sectors.
                 </div>
               ) : isPending && apiKey ? (
-                <div className="grid aspect-[16/10] w-full place-items-center rounded-lg border text-sm text-muted-foreground">
+                <div className="text-text-2 grid aspect-[16/10] w-full place-items-center rounded-md border border-grid text-sm">
                   Loading history...
                 </div>
               ) : (
                 <RotationMap
                   entries={visibleEntries}
-                  colors={colors}
                   tail={tail}
                   zoom={ZOOM_STEPS[zoomStep]}
                   focusedId={activeFocus}
@@ -902,8 +1032,8 @@ export default function SectorRotation() {
                   svgRef={svgRef}
                 />
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </div>
 
           <div
             className="flex min-h-0 flex-col lg:max-h-[calc((100vw-2rem)*0.4)]"
@@ -911,7 +1041,6 @@ export default function SectorRotation() {
           >
             <RankingTable
               entries={entries}
-              colors={colors}
               hidden={hidden}
               barsLabel={isWeekly ? 'Weeks' : 'Days'}
               focusedId={activeFocus}
@@ -925,32 +1054,38 @@ export default function SectorRotation() {
         </div>
       </div>
 
-      {unavailable.length > 0 && (
-        <Card className="py-3">
-          <CardContent className="space-y-1 px-4 text-sm">
-            <p className="font-medium">Not on the map</p>
-            {unavailable.map((u) => (
-              <div key={instrumentKey(u)} className="flex items-start justify-between gap-2">
-                <p className="text-muted-foreground">
-                  <span className="text-foreground">{u.label}</span>: {u.reason}
-                </p>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 shrink-0 px-2 text-xs"
-                  onClick={() => removeInstrument(instrumentKey(u))}
-                >
-                  Remove
-                </Button>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
+      {phone && (
+        <>
+          <div className={cn(FIELD_BAND, INSET, RULE)}>{sourceFields}</div>
+          {searchBand}
+        </>
       )}
 
-      <p className="text-center text-xs text-muted-foreground">
+      {unavailable.length > 0 && (
+        <section className={cn('border-b border-line py-3', INSET, RULE)}>
+          <p className="text-foreground text-sm leading-5 font-medium">Not on the map</p>
+          {unavailable.map((u) => (
+            <div key={instrumentKey(u)} className="flex items-start justify-between gap-2 pt-1">
+              <p className="text-text-2 text-sm leading-5">
+                <span className="text-foreground">{u.label}</span>: {u.reason}
+              </p>
+              {/* Removing a symbol from the list is destructive: danger-outline. */}
+              <Button
+                variant="danger-outline"
+                size="xs"
+                className="shrink-0 max-md:h-11"
+                onClick={() => removeInstrument(instrumentKey(u))}
+              >
+                Remove
+              </Button>
+            </div>
+          ))}
+        </section>
+      )}
+
+      <p className="text-text-3 px-3 py-4 text-center text-xs leading-4">
         A descriptive view of relative strength for analysis only. It is not investment advice.
       </p>
-    </div>
+    </ToolPage>
   )
 }

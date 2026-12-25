@@ -556,6 +556,33 @@ export function connectorUrlProblem(raw: string): string | null {
   return PASTE_MESSAGES.notAddress
 }
 
+const SCHEME_AND_AUTHORITY = /^[a-z][a-z\d+.-]*:\/\/[^/?#]*/i
+
+/**
+ * An address as its server tells it apart: the scheme and host in lower case
+ * and a default port dropped, since those name the same server; the path and
+ * query kept exactly as written, since a server may read /TeamA and /teama as
+ * two endpoints. Null when it is not an address.
+ */
+function comparableAddress(raw: string): string | null {
+  const value = raw.trim()
+  let parsed: URL
+  try {
+    parsed = new URL(value)
+  } catch {
+    return null
+  }
+  const rest = value.replace(SCHEME_AND_AUTHORITY, '')
+  const path = rest.startsWith('/') ? rest : `/${rest}`
+  return `${parsed.protocol}//${parsed.host}${path}`
+}
+
+/** Whether two connector addresses reach the same endpoint. */
+export function sameConnectorAddress(a: string, b: string): boolean {
+  const left = comparableAddress(a)
+  return left !== null && left === comparableAddress(b)
+}
+
 /** Why a header name cannot be saved, or null. */
 export function headerNameProblem(raw: string): string | null {
   const name = raw.trim()
