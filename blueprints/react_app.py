@@ -643,6 +643,11 @@ def react_python_edit(strategy_id):
     return serve_react_app()
 
 
+@react_bp.route("/python/<strategy_id>/live", strict_slashes=False)
+def react_python_live(strategy_id):
+    return serve_react_app()
+
+
 @react_bp.route("/python/<strategy_id>/logs", strict_slashes=False)
 def react_python_logs(strategy_id):
     return serve_react_app()

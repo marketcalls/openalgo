@@ -567,6 +567,41 @@ def get_strategy_legs(user_id: str | None = None, strategy: str | None = None) -
         raise StrategyBookUnavailable("Could not read the strategy book") from exc
 
 
+# SQLite refuses a statement with too many bound values, and a busy account's
+# order book is longer than the smallest limit still in use.
+_TAG_LOOKUP_CHUNK = 500
+
+
+def get_order_strategies(orderids: list[str], user_id: str) -> dict[str, str]:
+    """Which strategy placed each of these orders, for the ones a strategy placed.
+
+    An order missing from the answer carried no strategy tag, such as one placed
+    by hand at the broker.
+
+    Raises:
+        StrategyBookUnavailable: the tags cannot be read. An empty answer would
+            say that no strategy placed any of these orders.
+    """
+    if not _initialized:
+        raise StrategyBookUnavailable("Strategy book is not initialized")
+    wanted = sorted({str(orderid) for orderid in orderids if orderid})
+    found: dict[str, str] = {}
+    try:
+        for start in range(0, len(wanted), _TAG_LOOKUP_CHUNK):
+            rows = (
+                db_session.query(StrategyOrderTag.orderid, StrategyOrderTag.strategy)
+                .filter(StrategyOrderTag.user_id == user_id)
+                .filter(StrategyOrderTag.orderid.in_(wanted[start : start + _TAG_LOOKUP_CHUNK]))
+                .all()
+            )
+            found.update(dict(rows))
+    except Exception as exc:
+        db_session.rollback()
+        logger.exception("Could not read order tags")
+        raise StrategyBookUnavailable("Could not read the order tags") from exc
+    return found
+
+
 def list_strategies(user_id: str | None = None) -> list[str]:
     try:
         query = db_session.query(StrategyPosition.strategy).distinct()

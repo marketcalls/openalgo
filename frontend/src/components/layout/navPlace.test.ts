@@ -193,6 +193,7 @@ describe('pageHeading', () => {
     ['/python', 'Python Strategies'],
     ['/python/new', 'Add Python Strategy'],
     ['/python/7/edit', 'Edit Strategy'],
+    ['/python/7/live', 'Strategy P&L'],
     ['/python/7/logs', 'Strategy Logs'],
     ['/python/7/schedule', 'Edit Schedule'],
     ['/python/guide', 'Python Strategy Guide'],

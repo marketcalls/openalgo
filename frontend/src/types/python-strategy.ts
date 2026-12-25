@@ -1,5 +1,7 @@
 // Python Strategy Types
 
+import type { Order, Trade } from '@/types/trading'
+
 export interface PythonStrategy {
   id: string
   name: string
@@ -18,6 +20,58 @@ export interface PythonStrategy {
   schedule_days: string[]
   created_at: string
   updated_at: string
+}
+
+/** Today's figures for one strategy, from the orders that carry its name. */
+export interface StrategyFigures {
+  today_realized: number
+  unrealized: number
+  today_total: number
+  open_legs: number
+  /** Legs with no price or no contract size, which the P&L leaves out. */
+  unpriced_legs: number
+  /** Legs the strategies' records and the broker disagree on. */
+  unmatched_legs: number
+  /** Another strategy, here or on the Strategies page, has the same name and shares these figures. */
+  shares_name: boolean
+}
+
+export interface StrategyBooks {
+  strategies: Record<string, StrategyFigures>
+}
+
+/** An order resting at the broker that would close the leg. */
+export interface WorkingExit {
+  orderid: string
+  kind: 'stop' | 'limit'
+  trigger_price: number
+  price: number
+  quantity: number
+}
+
+export interface StrategyBookLeg {
+  symbol: string
+  exchange: string
+  product: string
+  /** Signed: negative is short. */
+  quantity: number
+  average_price: number
+  ltp: number | null
+  /** What one unit of quantity is worth: 0.01 on some crypto contracts, else 1; 0 if unknown. */
+  multiplier: number
+  unrealized: number
+  today_realized: number
+  /** Open in the strategy's record while the broker holds nothing. */
+  closed_at_broker: boolean
+  /** What the broker holds, when the strategies together claim more than that. */
+  broker_quantity: number | null
+  working_exits: WorkingExit[]
+}
+
+export interface StrategyBook extends StrategyFigures {
+  legs: StrategyBookLeg[]
+  orders: Order[]
+  trades: Trade[]
 }
 
 export interface PythonStrategyContent {

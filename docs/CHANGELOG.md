@@ -45,6 +45,18 @@ your own data or on figures from a web page it opened.
   where they came from, so the line is no longer lost when a long report is
   cut, and names the cards and numbers that only the view in OpenAlgo shows.
 
+### Live P&L for Python strategies
+
+- **See what each Python strategy is doing.** The list shows today's P&L under
+  each strategy, and a new page shows its legs with entry, price, MTM and the
+  stop order resting at the broker, and its orders and trades of the day. It
+  works for every script that sends its own `STRATEGY_NAME` on its orders, with
+  nothing to change in the script, and it never sends an order.
+- A position the account does not hold is named and left out of the P&L
+  instead of being valued as if it were still open, and a leg whose record is
+  larger than the broker's position is flagged.
+- Not shown: a stop the script watches itself, a GTT, and earlier days.
+
 ### Nubra market data on Market Data V2
 
 Nubra stops its first market data service on 31 December 2026. Quotes, depth,
