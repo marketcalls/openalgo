@@ -73,11 +73,16 @@ export function formatCrore(value: number, signed = false): string {
 /**
  * Unit for a chart axis of exposures given in rupees crore: the largest bar
  * decides, so an axis of small values reads in lakh or thousand rupees and not
- * as a column of 0.0.
+ * as a column of 0.0. It moves to the next unit at the same rounded values as
+ * formatCrore, so the axis and the hover line always name the same unit.
  */
 export function croreAxisUnit(maxAbs: number): { factor: number; name: string } {
-  if (!(maxAbs > 0 && maxAbs < 1)) return { factor: 1, name: 'crore' }
-  if (maxAbs >= LAKH_IN_CRORE) return { factor: 1 / LAKH_IN_CRORE, name: 'lakh' }
+  const crore = { factor: 1, name: 'crore' }
+  if (!(maxAbs > 0 && maxAbs < 1)) return crore
+  if (Number((maxAbs / LAKH_IN_CRORE).toFixed(1)) >= 100) return crore
+  if (Number((maxAbs / THOUSAND_IN_CRORE).toFixed(1)) >= 100) {
+    return { factor: 1 / LAKH_IN_CRORE, name: 'lakh' }
+  }
   return { factor: 1 / THOUSAND_IN_CRORE, name: 'thousand' }
 }
 

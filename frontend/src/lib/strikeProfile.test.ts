@@ -74,6 +74,15 @@ describe('croreAxisUnit', () => {
     expect(croreAxisUnit(0.005)).toEqual({ factor: 10000, name: 'thousand' })
   })
 
+  it('changes unit at the same rounded values as formatCrore', () => {
+    expect(formatCrore(0.9996)).toBe('1.0 Cr')
+    expect(croreAxisUnit(0.9996).name).toBe('crore')
+    expect(formatCrore(0.0099996)).toBe('1.0 L')
+    expect(croreAxisUnit(0.0099996).name).toBe('lakh')
+    expect(formatCrore(0.0099)).toBe('99.0 K')
+    expect(croreAxisUnit(0.0099).name).toBe('thousand')
+  })
+
   it('keeps crore for an empty or flat chart', () => {
     expect(croreAxisUnit(0).name).toBe('crore')
     expect(croreAxisUnit(Number.NaN).name).toBe('crore')
