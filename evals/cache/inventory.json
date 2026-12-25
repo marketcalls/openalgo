@@ -350,16 +350,14 @@
    "crosses_processes": false
   },
   {
-   "id": "broker/nubra/streaming/nubra_adapter.py:NubraWebSocketAdapter.ohlcv_cache",
+   "id": "broker/nubra/api/market_data_v2.py:_open_interest",
    "role": "cache",
-   "owner": "nubra streaming",
+   "owner": "nubra quotes",
    "holds": "market-data",
-   "ttl_s": null,
-   "maxsize": null,
-   "lock": "self.lock",
-   "invalidated_by": [
-    ":module"
-   ],
+   "ttl_s": 30,
+   "maxsize": 20000,
+   "lock": "intrinsic",
+   "invalidated_by": [],
    "crosses_processes": false
   },
   {
@@ -1311,6 +1309,11 @@
    "id": "services/agent/engines/run.py:_trips",
    "role": "state",
    "why": "Tripwire counts since start."
+  },
+  {
+   "id": "services/agent/engines/set_up.py:_installs",
+   "role": "state",
+   "why": "The engines Set up is installing now, each with whether its press announced a Test."
   },
   {
    "id": "services/agent/engines/spec.py:_found_versions",

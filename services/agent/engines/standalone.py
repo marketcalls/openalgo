@@ -414,6 +414,14 @@ def state_of(spec: EngineSpec) -> dict[str, Any] | None:
     return InstallState("installed" if found else "absent", release.version, asset.size).as_dict()
 
 
+def install_failed(spec: EngineSpec, reason: str) -> None:
+    """Show ``reason`` as why ``spec``'s own copy was not installed, until the next attempt."""
+    release, asset = spec.release, offered(spec)
+    if release is not None and asset is not None:
+        with _states_lock:
+            _states[spec.kind] = InstallState("failed", release.version, asset.size, reason=reason)
+
+
 def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
     """Start installing ``spec``'s own copy in the background, then call ``done``.
     False when one is already installing or none is offered."""
@@ -455,5 +463,10 @@ def start_install(spec: EngineSpec, done: Callable[[], None]) -> bool:
         finally:
             done()
 
-    real_threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
+    try:
+        real_threading.Thread(target=run, name=f"install-{spec.kind}", daemon=True).start()
+    except RuntimeError:
+        logger.exception(f"Could not start the thread that installs {spec.title}")
+        install_failed(spec, f"OpenAlgo could not start the install of {spec.title}.")
+        done()
     return True

@@ -33,6 +33,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     confine,
+    finished_lines,
     isolate,
     its_default_row,
     let_in,
@@ -502,7 +503,7 @@ class TestSpec:
         assert not words.filtered.search("I could not run those steps.Done.")
         assert words.filtered_sentence == (
             "Google's safety filter blocked Antigravity's answer to the test, so OpenAlgo "
-            "could not check it. This is not a failure; press Test again."
+            "could not check it. This is not a failure."
         )
 
     def test_a_call_of_any_tool_it_keeps_switches_it_off(self):
@@ -720,31 +721,19 @@ def frames_of(response) -> list[dict[str, Any]]:
 
 
 def rpc(home: Path) -> list[dict[str, Any]]:
-    path = home / ".oa-fake" / f"{CLI}-rpc.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-rpc.jsonl")
 
 
 def offered_lists(home: Path) -> list[list[str]]:
-    path = home / ".oa-fake" / f"{CLI}-commands.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-commands.jsonl")
 
 
 def answers(home: Path) -> list[dict[str, Any]]:
-    path = home / ".oa-fake" / f"{CLI}-answers.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-answers.jsonl")
 
 
 def loaded(home: Path) -> list[dict[str, Any]]:
-    path = home / ".oa-fake" / f"{CLI}-loaded.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text("utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-loaded.jsonl")
 
 
 def test_the_listing_offers_a_google_sign_in_from_agent_settings(client, engines):
