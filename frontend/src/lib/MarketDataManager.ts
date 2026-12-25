@@ -30,6 +30,10 @@ export interface MarketData {
   low?: number
   close?: number
   volume?: number
+  last_quantity?: number
+  last_trade_quantity?: number
+  ltq?: number
+  ltt?: number
   change?: number
   change_percent?: number
   timestamp?: string
@@ -44,6 +48,8 @@ export interface MarketData {
 }
 
 export interface SymbolData {
+  /** Latest WebSocket payload without carried-forward quote fields. Absent for REST updates. */
+  packet?: MarketData
   symbol: string
   exchange: string
   data: MarketData
@@ -598,6 +604,7 @@ export class MarketDataManager {
             data: newData,
             lastUpdate: Date.now(),
             updateSource: 'websocket',
+            packet: marketDataPayload,
             connectionEpoch: this.connectionEpoch,
           }
           this.dataCache.set(dataKey, updatedSymbolData)
@@ -833,6 +840,7 @@ export class MarketDataManager {
             data: newData,
             lastUpdate: Date.now(),
             updateSource: 'rest',
+            packet: undefined,
             connectionEpoch: undefined,
           }
           this.dataCache.set(dataKey, updatedSymbolData)
