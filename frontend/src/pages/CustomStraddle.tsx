@@ -198,6 +198,7 @@ export default function CustomStraddle() {
 
   // Control state
   const [isLoading, setIsLoading] = useState(false)
+  const requestIdRef = useRef(0)
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
     defaultUnderlyings[defaultFnoExchange] || []
@@ -546,6 +547,9 @@ export default function CustomStraddle() {
 
   // Fetch expiries when underlying changes
   useEffect(() => {
+    // An answer still on its way belongs to the previous underlying.
+    requestIdRef.current++
+    setIsLoading(false)
     if (!selectedUnderlying) return
     setExpiries([])
     setSelectedExpiry('')
@@ -579,6 +583,7 @@ export default function CustomStraddle() {
 
   const loadData = useCallback(async () => {
     if (!selectedExpiry) return
+    const requestId = ++requestIdRef.current
     setIsLoading(true)
     try {
       const res = await customStraddleApi.simulate({
@@ -591,6 +596,7 @@ export default function CustomStraddle() {
         lot_size: lotSize,
         lots: numLots,
       })
+      if (requestIdRef.current !== requestId) return
       if (res.status === 'success' && res.data) {
         chartDataRef.current = res.data
         setChartData(res.data)
@@ -599,11 +605,12 @@ export default function CustomStraddle() {
         showToast.error(res.message || 'Failed to load simulation data', 'positions')
       }
     } catch (err: unknown) {
+      if (requestIdRef.current !== requestId) return
       const axiosErr = err as { response?: { data?: { message?: string } } }
       const msg = axiosErr?.response?.data?.message || 'Failed to fetch simulation data'
       showToast.error(msg, 'positions')
     } finally {
-      setIsLoading(false)
+      if (requestIdRef.current === requestId) setIsLoading(false)
     }
   }, [
     selectedExpiry,
