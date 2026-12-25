@@ -153,6 +153,7 @@ export default function StraddleChart() {
 
   // Control state
   const [isLoading, setIsLoading] = useState(false)
+  const requestIdRef = useRef(0)
   const [selectedExchange, setSelectedExchange] = useState(defaultFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
     defaultUnderlyings[defaultFnoExchange] || []
@@ -457,6 +458,9 @@ export default function StraddleChart() {
 
   // Fetch expiries when underlying changes
   useEffect(() => {
+    // An answer still on its way belongs to the previous underlying.
+    requestIdRef.current++
+    setIsLoading(false)
     if (!selectedUnderlying) return
     setExpiries([])
     setSelectedExpiry('')
@@ -490,6 +494,7 @@ export default function StraddleChart() {
 
   const loadData = useCallback(async () => {
     if (!selectedExpiry) return
+    const requestId = ++requestIdRef.current
     setIsLoading(true)
     try {
       const res = await straddleChartApi.getStraddleData({
@@ -499,6 +504,7 @@ export default function StraddleChart() {
         interval: selectedInterval,
         days: parseInt(selectedDays, 10),
       })
+      if (requestIdRef.current !== requestId) return
       if (res.status === 'success' && res.data) {
         chartDataRef.current = res.data
         setChartData(res.data)
@@ -507,9 +513,10 @@ export default function StraddleChart() {
         showToast.error(res.message || 'Failed to load straddle data', 'positions')
       }
     } catch (error) {
+      if (requestIdRef.current !== requestId) return
       showToast.error(serverSentence(error, 'Failed to fetch straddle data'), 'positions')
     } finally {
-      setIsLoading(false)
+      if (requestIdRef.current === requestId) setIsLoading(false)
     }
   }, [
     selectedExpiry,
@@ -520,9 +527,11 @@ export default function StraddleChart() {
     applyDataToChart,
   ])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: loadData also changes with the exchange and underlying, before the expiry is cleared; firing then would request the old expiry for the new underlying
   useEffect(() => {
     loadData()
-  }, [loadData])
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- loadData also changes with the exchange and underlying, before the expiry is cleared; firing then would request the old expiry for the new underlying
+  }, [selectedExpiry, selectedInterval, selectedDays])
 
   // ── Display helpers ───────────────────────────────────────────
 
