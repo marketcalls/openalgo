@@ -229,27 +229,40 @@ def map_gtt_book(gtt_data):
         )
 
         oco_ind = order.get("gtt_oco_ind")
-        legs = [
-            _leg_from_book(
-                action, product, order.get("price_limit"), order.get("qty"), order.get("ord_type")
-            )
-        ]
-        trigger_prices = [float(order.get("price_trigger") or 0)]
-
-        if oco_ind == 2:
-            legs.append(
+        # Each leg travels with its own trigger, so sorting the triggers for
+        # presentation cannot detach a limit from the trigger it belongs to.
+        pairs = [
+            (
+                float(order.get("price_trigger") or 0),
                 _leg_from_book(
                     action,
                     product,
-                    order.get("price2_limit"),
-                    order.get("qty2"),
-                    order.get("ord_type2"),
+                    order.get("price_limit"),
+                    order.get("qty"),
+                    order.get("ord_type"),
+                ),
+            )
+        ]
+
+        if oco_ind == 2:
+            pairs.append(
+                (
+                    float(order.get("price2_trigger") or 0),
+                    _leg_from_book(
+                        action,
+                        product,
+                        order.get("price2_limit"),
+                        order.get("qty2"),
+                        order.get("ord_type2"),
+                    ),
                 )
             )
-            trigger_prices.append(float(order.get("price2_trigger") or 0))
-            # OpenAlgo presents trigger prices low -> high; Fyers stores leg1
-            # (above LTP) first, so sort rather than assume the API's ordering.
-            trigger_prices.sort()
+            # OpenAlgo presents the pair low -> high. Fyers stores the target
+            # leg (above LTP) first, so sort the legs with their triggers.
+            pairs.sort(key=lambda pair: pair[0])
+
+        trigger_prices = [trigger for trigger, _ in pairs]
+        legs = [leg for _, leg in pairs]
 
         normalised.append(
             {
