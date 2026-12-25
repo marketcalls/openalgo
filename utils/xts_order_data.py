@@ -95,7 +95,12 @@ def position_rows(position_data, broker):
     name = broker_display_name(broker)
     reason = ""
     if isinstance(position_data, dict):
-        reason = str(position_data.get("description") or "").strip().rstrip(".")
+        # XTS wraps a refusal in {"err": true, "data": {"type": ..., "description": ...}},
+        # so the broker's own sentence sits one level down (issue #2547).
+        detail = position_data.get("data")
+        if not isinstance(detail, dict):
+            detail = position_data
+        reason = str(detail.get("description") or "").strip().rstrip(".")
     detail = f" Its answer: {reason}." if reason else ""
     raise ValueError(
         f"{name} did not return your positions.{detail} "
