@@ -11,6 +11,7 @@ import {
   ALL_COLUMN_KEYS,
   DEFAULT_MODE_PREFERENCES,
   DEFAULT_PREFERENCES,
+  isStrikeCount,
   LOCALSTORAGE_KEY,
 } from '@/types/option-chain'
 
@@ -113,10 +114,9 @@ function loadPreferences(): OptionChainPreferences {
     return {
       viewMode: parsed.viewMode === 'greeks' ? 'greeks' : 'price',
       modes,
-      strikeCount:
-        typeof parsed.strikeCount === 'number' && parsed.strikeCount > 0
-          ? parsed.strikeCount
-          : DEFAULT_PREFERENCES.strikeCount,
+      strikeCount: isStrikeCount(parsed.strikeCount)
+        ? parsed.strikeCount
+        : DEFAULT_PREFERENCES.strikeCount,
       selectedUnderlying:
         typeof parsed.selectedUnderlying === 'string' && parsed.selectedUnderlying
           ? parsed.selectedUnderlying
@@ -206,6 +206,7 @@ export function useOptionChainPreferences(): UseOptionChainPreferencesReturn {
   )
 
   const setStrikeCount = useCallback((count: number) => {
+    if (!isStrikeCount(count)) return
     setPreferences((prev) => ({
       ...prev,
       strikeCount: count,

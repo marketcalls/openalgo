@@ -40,6 +40,19 @@ describe('useOptionChainPreferences', () => {
     localStorage.clear()
   })
 
+  it.each([0, -1, 2.5, 101, '40'])('ignores invalid saved strike counts (%s)', (strikeCount) => {
+    localStorage.setItem(LOCALSTORAGE_KEY, JSON.stringify({ strikeCount }))
+    const { result } = renderHook(() => useOptionChainPreferences())
+    expect(result.current.strikeCount).toBe(10)
+  })
+
+  it('preserves the last valid count when an invalid update is attempted', () => {
+    const { result } = renderHook(() => useOptionChainPreferences())
+    act(() => result.current.setStrikeCount(1))
+    act(() => result.current.setStrikeCount(101))
+    expect(result.current.strikeCount).toBe(1)
+  })
+
   const greekPair = (label: string): ColumnKey[] =>
     LOGICAL_COLUMNS.find((col) => col.label === label)?.keys ?? []
 
