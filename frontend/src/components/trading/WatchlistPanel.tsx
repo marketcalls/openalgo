@@ -38,6 +38,7 @@ import { Input } from '@/components/ui/input'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
 import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
+import { chartMayTakeKey } from '@/lib/trading/drawingKeys'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { needsPreviousClose, previousClose } from '@/lib/trading/previousClose'
 import { quotedInDollars } from '@/lib/trading/quoteCurrency'
@@ -365,6 +366,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
   } | null>(null)
   const [confirm, setConfirm] = useState<{ kind: 'delete' | 'clear'; name: string } | null>(null)
 
+  const rowsRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const { isMarketOpen } = useMarketStatus()
 
@@ -492,6 +494,50 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
 
   /* ── live prices ──────────────────────────────────────────────────────── */
   const items = useMemo(() => active?.items ?? [], [active])
+
+  // Trading mounts this panel only while open. Use the same focused-pane
+  // callback as a row click and follow the displayed order after a reorder.
+  useEffect(() => {
+    if (loading || loadError || !items.length || searchOpen || nameDialog || confirm) return
+    const onKey = (event: KeyboardEvent) => {
+      if (
+        event.key !== ' ' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        !chartMayTakeKey(event)
+      )
+        return
+      const target = event.target
+      const fromRow = target instanceof Element && target.hasAttribute('data-watchlist-row')
+      // Space activates focused controls. Keep that behavior outside the row buttons.
+      if (
+        !fromRow &&
+        target instanceof Element &&
+        target.closest(
+          'button, a[href], [role="button"], [role="checkbox"], [role="switch"], [role="tab"], [role="radio"]'
+        )
+      )
+        return
+      event.preventDefault()
+      if (event.repeat) return
+      const current = items.findIndex((item) => `${item.exchange}:${item.symbol}` === activeSymbol)
+      const index =
+        current < 0 ? 0 : (current + (event.shiftKey ? -1 : 1) + items.length) % items.length
+      if (index === current) return
+      const { symbol, exchange } = items[index]
+      const row = rowsRef.current?.querySelector<HTMLButtonElement>(
+        `[data-watchlist-row="${index}"]`
+      )
+      if (fromRow) row?.focus({ preventScroll: true })
+      row?.scrollIntoView?.({ block: 'nearest' })
+      onPick({ symbol, exchange })
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [activeSymbol, items, loading, loadError, searchOpen, nameDialog, confirm, onPick])
 
   // A stable identity for the hook's dependency chain: `items` is a fresh array
   // on every render, and useLivePrice keys its subscription off this.
@@ -975,7 +1021,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
         </DropdownMenu>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={rowsRef} className="min-h-0 flex-1 scroll-pt-7 overflow-y-auto">
         {/* Column header, built from the same selection as the rows below.
             It lives inside the scrolling box and sticks to its top, so it is
             exactly as wide as the rows. Outside it, a list long enough to
@@ -1098,6 +1144,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                     plain button is not itself draggable. */}
                 <button
                   type="button"
+                  data-watchlist-row={index}
                   onClick={() => onPick({ symbol: item.symbol, exchange: item.exchange })}
                   onKeyDown={(e) => {
                     // Removing from the row itself is what lets the trash stay
