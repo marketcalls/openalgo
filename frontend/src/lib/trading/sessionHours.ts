@@ -59,6 +59,15 @@ export function calendarExchange(exchange: string): string {
   return exchange.endsWith('_INDEX') ? exchange.slice(0, -'_INDEX'.length) : exchange
 }
 
+/**
+ * The exchange whose hours an instrument keeps. India VIX is listed with the
+ * NSE indices but computed from NIFTY options, so it keeps moving until those
+ * close, after the cash market has.
+ */
+export function sessionExchange(symbol: string, exchange: string): string {
+  return symbol === 'INDIAVIX' && exchange === 'NSE_INDEX' ? 'NFO' : exchange
+}
+
 const pad = (n: number) => String(n).padStart(2, '0')
 const hhmm = (minutes: number) => `${pad(Math.floor(minutes / 60) % 24)}${pad(minutes % 60)}`
 
@@ -315,7 +324,7 @@ export function sessionCalendar(request: BarsRequest): SessionCalendar | null {
   if (!book || book.day !== istClock(Date.now()).date) return null
   const years = requestYears(request)
   if (!years.length || years.some((year) => !book!.years.has(year))) return null
-  return calendarOf(book, request.exchange)
+  return calendarOf(book, sessionExchange(request.symbol, request.exchange))
 }
 
 export function sessionCalendarRevision(): string {
