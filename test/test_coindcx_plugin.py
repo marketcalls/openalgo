@@ -1021,3 +1021,110 @@ def test_option_history_stops_reading_older_windows_once_past_the_listing(monkey
     assert len(rows) == 1
     assert len(calls) == 2  # newest window, then one empty window; the other ~10 are skipped
     assert calls[0]["to"] > calls[1]["to"]  # newest first
+
+
+@pytest.mark.parametrize("smart", [False, True])
+@pytest.mark.parametrize("qty", [0.01, "0.01", "7"])
+@pytest.mark.parametrize("broken_bus", [False, True])
+def test_fractional_accepted_order(monkeypatch, smart, qty, broken_bus):
+    from unittest.mock import Mock
+
+    import restx_api  # noqa: F401  (initialize routes before importing order services)
+    from services import place_order_service, place_smart_order_service
+
+    service = place_smart_order_service if smart else place_order_service
+    place = service.place_smart_order_with_auth if smart else service.place_order_with_auth
+    accepted = Mock(return_value=(NS(status=200), {}, "accepted-1"))
+    module = NS(place_order_api=accepted, place_smartorder_api=accepted)
+    monkeypatch.setattr(service, "get_analyze_mode", lambda: False)
+    monkeypatch.setattr(service, "import_broker_module", lambda name: module)
+    publish = Mock(side_effect=RuntimeError("offline") if broken_bus else None)
+    monkeypatch.setattr(service.bus, "publish", publish)
+    order = _order(apikey="fake", strategy="test", quantity=qty, position_size=qty)
+    if qty == "7":
+        order.update(exchange="NSE", symbol="SBIN", product="MIS")
+
+    result = place(order, "fake", "coindcx" if qty != "7" else "mock", order)
+
+    assert result == (True, {"status": "success", "orderid": "accepted-1"}, 200)
+    accepted.assert_called_once()
+    publish.assert_called_once()
+    event = publish.call_args.args[0]
+    assert event.orderid == "accepted-1"
+    assert "apikey" not in event.request_data
+    if qty == "7":
+        assert type(event.quantity) is int and event.quantity == 7
+    else:
+        assert event.quantity == 0.01
+
+
+def test_fractional_fill_changes_reach_poller(monkeypatch):
+    from database import auth_db
+    from services import orderbook_service
+    from websocket_proxy import order_adapter
+
+    def snapshot(remaining):
+        row = {
+            "_kind": "futures",
+            "id": "p1",
+            "pair": FUT.brsymbol,
+            "side": "buy",
+            "status": "partially_filled",
+            "total_quantity": "0.03",
+            "remaining_quantity": remaining,
+        }
+        return order_data.transform_order_data(order_data.map_order_data([row]))
+
+    updates = []
+    adapter = order_adapter.PollingOrderUpdateAdapter("coindcx", "demo")
+    snapshots = [snapshot("0.02"), snapshot("0.01"), snapshot("0.01")]
+
+    def read(**kwargs):
+        return True, {"data": {"orders": snapshots.pop(0)}}, 200
+
+    monkeypatch.setattr(auth_db, "get_auth_token", lambda user: "fake")
+    monkeypatch.setattr(orderbook_service, "get_orderbook", read)
+    monkeypatch.setattr(order_adapter.bus, "publish", updates.append)
+    cycles = iter([True, True, True])
+    monkeypatch.setattr(adapter, "_is_current", lambda generation: next(cycles, False))
+    adapter.poll_interval = 0
+    adapter._poll_loop()
+
+    (event,) = updates
+    assert (event.quantity, event.filled_quantity, event.pending_quantity) == (0.03, 0.02, 0.01)
+
+
+@pytest.mark.parametrize(
+    ("current", "target", "action"),
+    [
+        ("0.1", "0.3", "BUY"),
+        ("0.3", "0.1", "SELL"),
+        ("-0.2", "0", "BUY"),
+        ("0.1", "-0.1", "SELL"),
+    ],
+)
+def test_fractional_reconciliation(monkeypatch, broker, current, target, action):
+    import restx_api  # noqa: F401  (initialize routes before importing order services)
+    from services import place_smart_order_service as service
+
+    fake = broker({"/exchange/v1/derivatives/futures/orders/create": (200, [{"id": "accepted"}])})
+    monkeypatch.setattr(order_api, "_leverage_for", lambda data: "")
+    monkeypatch.setattr(
+        order_api,
+        "_get_cached_positions",
+        lambda auth: [{"_kind": "futures", "pair": FUT.brsymbol, "active_pos": current}],
+    )
+    monkeypatch.setattr(service, "get_analyze_mode", lambda: False)
+    monkeypatch.setattr(service, "import_broker_module", lambda name: order_api)
+    events = []
+    monkeypatch.setattr(service.bus, "publish", events.append)
+    order = _order(apikey="fake", strategy="test", position_size=target, quantity="0")
+    result = service.place_smart_order_with_auth(order, "fake", "coindcx", order)
+
+    assert result == (True, {"status": "success", "orderid": "accepted"}, 200)
+    (call,) = fake.calls
+    sent = call[1]["order"]
+    assert (sent["side"], sent["total_quantity"]) == (action.lower(), "0.2")
+    (event,) = events
+    assert (event.action, event.quantity) == (action, 0.2)
+    assert event.request_data["quantity"] == "0"

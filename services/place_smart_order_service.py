@@ -10,6 +10,7 @@ from events import (
     OrderPlacedEvent,
     SmartOrderNoActionEvent,
 )
+from services.order_placement_event import publish_live_placement
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
     REQUIRED_SMART_ORDER_FIELDS,
@@ -239,19 +240,21 @@ def place_smart_order_with_auth(
         # Log successful order immediately after placement
         if res and res.status == 200:
             order_response_data = {"status": "success", "orderid": order_id}
-            bus.publish(OrderPlacedEvent(
-                mode="live", api_type="placesmartorder",
-                strategy=order_data.get("strategy", ""),
-                symbol=order_data.get("symbol", ""),
-                exchange=order_data.get("exchange", ""),
-                action=order_data.get("action", ""),
-                quantity=int(order_data.get("quantity", 0)),
-                pricetype=order_data.get("pricetype", ""),
-                product=order_data.get("product", ""),
-                orderid=str(order_id),
-                request_data=order_request_data, response_data=order_response_data,
+            # A smart broker can report the actual adjustment separately from the target.
+            placed = order_data
+            if isinstance(response_data, dict) and "placed_quantity" in response_data:
+                placed = {
+                    **order_data,
+                    "quantity": response_data["placed_quantity"],
+                    "action": response_data.get("placed_action", order_data.get("action", "")),
+                }
+            publish_live_placement(
+                placed,
+                api_type="placesmartorder",
+                request_data=order_request_data,
+                response_data=order_response_data,
                 api_key=api_key,
-            ))
+            )
 
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer

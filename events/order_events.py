@@ -3,6 +3,12 @@
 from dataclasses import dataclass, field
 
 from events.base import OrderEvent
+from utils.constants import CRYPTO_EXCHANGES
+
+
+def event_quantity(exchange: str, value) -> int | float:
+    """Preserve fractional crypto units and the integer contract for other venues."""
+    return float(value or 0) if exchange in CRYPTO_EXCHANGES else int(value or 0)
 
 
 @dataclass
@@ -14,7 +20,7 @@ class OrderPlacedEvent(OrderEvent):
     symbol: str = ""
     exchange: str = ""
     action: str = ""
-    quantity: int = 0
+    quantity: int | float = 0
     pricetype: str = ""
     product: str = ""
     orderid: str = ""
@@ -96,14 +102,14 @@ class OrderUpdateEvent(OrderEvent):
     symbol: str = ""
     exchange: str = ""
     action: str = ""
-    quantity: int = 0
+    quantity: int | float = 0
     price: float = 0.0
     trigger_price: float = 0.0
     pricetype: str = ""
     product: str = ""
     order_status: str = ""
-    filled_quantity: int = 0
-    pending_quantity: int = 0
+    filled_quantity: int | float = 0
+    pending_quantity: int | float = 0
     average_price: float = 0.0
     rejection_reason: str = ""
     broker: str = ""
