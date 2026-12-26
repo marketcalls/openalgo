@@ -152,6 +152,20 @@ export const scalpingApi = {
     return response.data
   },
 
+  /** Lets a stop that needs the trader fire again. Refused with a 409 for any other stop. */
+  armAgain: async (
+    symbol: string,
+    exchange: string,
+    product: string
+  ): Promise<{ status: string; message?: string }> => {
+    const response = await webClient.post('/scalping/api/sl/arm_again', {
+      symbol,
+      exchange,
+      product,
+    })
+    return response.data
+  },
+
   deleteSL: async (
     symbol: string,
     exchange: string,

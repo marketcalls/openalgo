@@ -32,6 +32,8 @@ class SplitCompletedEvent(OrderEvent):
     results: list = field(default_factory=list)
     successful: int = 0
     total: int = 0
+    #: Whoever ordered it tells the trader when fewer orders were placed than wanted.
+    caller_tells: bool = False
 
 
 @dataclass

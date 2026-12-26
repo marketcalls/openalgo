@@ -3,6 +3,7 @@
 
 from broker.zebu.api.data import BrokerData
 from database.token_db import get_br_symbol
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
 
@@ -42,7 +43,8 @@ def transform_data(data, token, auth_token=None):
                 broker_data = BrokerData(auth_token)
 
                 # Fetch quotes for the symbol
-                quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
+                with price_read():
+                    quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
                 logger.info(
                     f"MPP Quote Response: Symbol={data['symbol']}, Exchange={data['exchange']}, "
                     f"LTP={quote_data.get('ltp')}, Bid={quote_data.get('bid')}, Ask={quote_data.get('ask')}"

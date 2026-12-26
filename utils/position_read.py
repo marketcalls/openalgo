@@ -171,6 +171,14 @@ class PositionReadError(Exception):
         super().__init__(position_read_failed_message(broker))
 
 
+class PositionBookUnreadable(Exception):
+    """The broker answered a positions read with a failure, not with a book.
+
+    Raised by a plugin's ``map_position_data``. ``str()`` is the sentence shown
+    to the trader, and the plugin has already logged the reason.
+    """
+
+
 def broker_display_name(broker: str) -> str:
     """Return the name a trader knows the broker by."""
     return BROKER_DISPLAY_NAMES.get(broker, broker)

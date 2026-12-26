@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from utils.httpx_client import UNANSWERED_ORDER_MESSAGE
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -58,11 +59,16 @@ BOT_REPORT = "botreport"
 RELEASE_NOTICE = "releasenotice"
 #: The ``api_type`` of WhatsApp logging OpenAlgo's linked device out.
 WHATSAPP_LOGGED_OUT = "whatsapploggedout"
+#: The ``api_type`` of a stop that fired and did not close its position, or has now.
+STOP_EXIT_NOTICE = "stopexit"
 #: Alerts that are not about an order: no mode banner, and their words escaped.
 #: OpenAlgo writes their ``request_data`` itself, so its ``skip`` can be trusted.
-NOTICE_TYPES = frozenset({BOT_REPORT, RELEASE_NOTICE, WHATSAPP_LOGGED_OUT})
+NOTICE_TYPES = frozenset({BOT_REPORT, RELEASE_NOTICE, WHATSAPP_LOGGED_OUT, STOP_EXIT_NOTICE})
 RELEASE_TITLE = "OpenAlgo Update Available"
 WHATSAPP_LOGGED_OUT_TITLE = "WhatsApp Logged Out"
+STOP_NEEDS_YOU_TITLE = "Stop Needs You"
+SPLIT_NEEDS_YOU_TITLE = "Split Order Needs You"
+STOP_FINISHED_TITLE = "Stop Exit Finished"
 
 #: A needs-you ping's title for each kind of item.
 REPORT_TITLES: dict[str, str] = {
@@ -143,8 +149,11 @@ def build_message(
         return release_message(request)
     if api_type == WHATSAPP_LOGGED_OUT:
         return logged_out_message(request, now)
+    if api_type == STOP_EXIT_NOTICE:
+        return stop_exit_message(request, now)
     title = TITLES.get(api_type, DEFAULT_TITLE)
     try:
+        title = order_title(api_type, response)
         return AlertMessage(
             title=title,
             lines=tuple(_detail_lines(api_type, request, response))
@@ -216,6 +225,21 @@ def logged_out_message(notice: dict[str, Any], now: datetime | None = None) -> A
     )
 
 
+def stop_exit_message(notice: dict[str, Any], now: datetime | None = None) -> AlertMessage:
+    """A stop that did not close its position, or has now, as an alert."""
+    lines = [
+        f"Symbol: {notice.get('symbol', 'N/A')}",
+        f"Exchange: {notice.get('exchange', 'N/A')}",
+        f"Product: {notice.get('product', 'N/A')}",
+    ]
+    if notice.get("mode") == "analyze":
+        lines.append(f"Mode: {ANALYZE_BANNER}")
+    lines.append(str(notice.get("text") or ""))
+    lines.append(f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}")
+    title = STOP_NEEDS_YOU_TITLE if notice.get("needs_trader") else STOP_FINISHED_TITLE
+    return AlertMessage(title=title, lines=tuple(lines))
+
+
 def _engine_report(report: dict[str, Any], time_line: str) -> AlertMessage:
     lines = [f"From: {report.get('bot') or REPORT_ORIGINS[ENGINE_REPORT_ORIGIN]}"]
     if report.get("subject"):
@@ -273,22 +297,13 @@ def _detail_lines(api_type: str, request: dict[str, Any], response: dict[str, An
 
     if api_type == "splitorder":
         results = response.get("results", [])
-        success_count = _successes(results)
-        failed_count = len(results) - success_count
-        lines = [
+        return [
             f"Symbol: {request.get('symbol', 'N/A')}",
             f"Total Quantity: {response.get('total_quantity', 'N/A')}",
             f"Split Size: {response.get('split_size', 'N/A')}",
             *_tally("Total Orders", results),
+            *split_outcome(results),
         ]
-        if failed_count > 0 and success_count == 0:
-            lines.append("All orders rejected")
-        elif failed_count > 0:
-            lines.append("Partial fill")
-            first_fail = next((r for r in results if r.get("status") != "success"), None)
-            if first_fail and first_fail.get("message"):
-                lines.append(f"Reason: {first_fail['message']}")
-        return lines
 
     if api_type == "modifyorder":
         return [
@@ -325,6 +340,38 @@ def _detail_lines(api_type: str, request: dict[str, Any], response: dict[str, An
         return _gtt_lines(api_type, request, response)
 
     return []
+
+
+def order_title(api_type: str, response: dict[str, Any]) -> str:
+    """The title for an order type, or what a split without a clear answer asks for."""
+    if api_type == "splitorder" and _unclear_parts(response.get("results") or []):
+        return SPLIT_NEEDS_YOU_TITLE
+    return TITLES.get(api_type, DEFAULT_TITLE)
+
+
+def _unclear_parts(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        result
+        for result in results
+        if result.get("unclear") or result.get("message") == UNANSWERED_ORDER_MESSAGE
+    ]
+
+
+def split_outcome(results: list[dict[str, Any]]) -> list[str]:
+    """What became of the parts of a split order, when not every one went out."""
+    unclear = _unclear_parts(results)
+    if unclear:
+        return [
+            f"No clear answer from the broker: {len(unclear)}",
+            "They may have been placed. Check the order book.",
+        ]
+    failed = [result for result in results if result.get("status") != "success"]
+    if not failed:
+        return []
+    if len(failed) == len(results):
+        return ["All orders rejected"]
+    reason = failed[0].get("message")
+    return ["Partial fill", *([f"Reason: {reason}"] if reason else [])]
 
 
 def _gtt_lines(api_type: str, request: dict[str, Any], response: dict[str, Any]) -> list[str]:

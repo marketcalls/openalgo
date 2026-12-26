@@ -11,9 +11,11 @@ routine that failed, or an engine a safety test switched off. OpenAlgo updates
 is a newer OpenAlgo release, once per version. A routine's results are not a
 group: each routine picks the channels they also go to.
 
-One alert is not a group at all: WhatsApp logging OpenAlgo's linked device out
-(``ALERTS_STOPPED``). Every channel that is switched on receives it, whatever
-groups it has, as nobody would choose not to hear that their alerts stopped.
+Two alerts are not groups at all. WhatsApp logging OpenAlgo's linked device out
+(``ALERTS_STOPPED``) goes to every channel that is switched on, whatever groups
+it has, as nobody would choose not to hear that their alerts stopped. A stop of
+the scalping terminal that fired and did not close its position (``STOP_EXIT``)
+goes to every channel that receives any group about orders or Needs you.
 
 Only events that report something that happened are here. Failures and
 validation errors (``order.failed``, ``analyzer.error`` and the like) have
@@ -27,11 +29,13 @@ from dataclasses import dataclass
 
 from events.agent_events import NEEDS_YOU_TOPIC
 from events.channel_events import WHATSAPP_LOGGED_OUT_TOPIC
+from events.scalping_events import STOP_EXIT_TOPIC
 from events.update_events import RELEASE_TOPIC
 
 NEEDS_YOU = "needs_you"
 OPENALGO_UPDATES = "openalgo_updates"
 ALERTS_STOPPED = "alerts_stopped"
+STOP_EXIT = "stop_exit"
 #: The group before Needs you, which also carried every result; a stored one reads as Needs you.
 LEGACY_BOT_REPORTS = "bot_reports"
 
@@ -116,10 +120,17 @@ CATEGORY_IDS: tuple[str, ...] = tuple(category.id for category in CATEGORIES)
 #: Alerts every channel that is on receives, whatever its groups: not on the /alerts page.
 ALWAYS_SENT: frozenset[str] = frozenset({ALERTS_STOPPED})
 
-#: Which group a topic belongs to, or ALERTS_STOPPED. A topic missing here raises no alert.
+#: Alerts a channel receives with any one of these groups: not on the /alerts page either.
+SENT_WITH: dict[str, frozenset[str]] = {
+    STOP_EXIT: frozenset(CATEGORY_IDS) - {OPENALGO_UPDATES},
+}
+
+#: Which group a topic belongs to, ALERTS_STOPPED or STOP_EXIT. A topic missing
+#: here raises no alert.
 CATEGORY_BY_TOPIC: dict[str, str] = {
     **{topic: category.id for category in CATEGORIES for topic in category.topics},
     WHATSAPP_LOGGED_OUT_TOPIC: ALERTS_STOPPED,
+    STOP_EXIT_TOPIC: STOP_EXIT,
 }
 
 #: The topics that raise an alert, for the subscriber to register.
