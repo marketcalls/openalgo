@@ -457,8 +457,8 @@ Detects and fixes margin inconsistencies.
 `validate_margin_consistency` compares the two after a fill. `reconcile_margin`
 in `sandbox/fund_manager.py` puts a difference right, under the write lock of the
 funds row: a surplus goes back to the available balance, and a shortfall is taken
-out of it again. It also runs for every account when OpenAlgo starts and at each
-login, before anything is settled. It leaves the time of the row's last change as
+out of it again. It also runs for every account at each login, and when OpenAlgo
+starts in Analyze mode or with a paper bot, before anything is settled. It leaves the time of the row's last change as
 it is, because the missed daily reset goes by that time.
 
 [Sandbox margin system](../../prd/sandbox-margin-system.md) has the rules in full.
@@ -651,10 +651,14 @@ no reader sees a trade without its position or a position without its margin.
 
 | Fill | Position | Margin |
 |------|----------|--------|
-| No position | opens at the fill price | what the order held moves to the position |
-| Same direction | average price over both quantities | what the order held is added |
+| No position | opens at the fill price | the position holds what its quantity needs |
+| Same direction | average price over both quantities | what the added quantity needs is added |
 | Opposite, up to the open quantity | shrinks, the P&L is realized | the closed part's share goes back to the balance |
 | Opposite, more than the open quantity | closes, and the rest opens the other way at the fill price | all of the old goes back, and the position holds what the rest needs |
+
+What the fill needs is worked out again for the quantity it opens, and settled with
+what the order held: the difference goes back to the available balance or comes out
+of it. An order placed to close a position holds nothing.
 
 After the commit the used margin is compared with what orders, GTTs and positions
 hold, and put right when they differ.
