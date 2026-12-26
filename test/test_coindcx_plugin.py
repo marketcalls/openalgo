@@ -728,6 +728,7 @@ def test_funds_are_zero_when_the_account_holds_nothing(monkeypatch):
 def test_funds_value_spot_usdt_in_inr_when_there_is_no_futures_wallet(monkeypatch):
     spot = [{"currency": "USDT", "balance": "42.5", "locked_balance": "7"}]
     margin = _funds(monkeypatch, [], spot).get_margin_data("K")
+    assert margin["futures_available_usdt"] == 0
     assert margin["availablecash"] == "4250.00"
     assert margin["utiliseddebits"] == "700.00"
 
@@ -738,6 +739,7 @@ def test_funds_add_spot_inr_and_usdt_and_the_futures_wallet(monkeypatch):
         {"currency": "INR", "balance": "396.8", "locked_balance": "20"},
     ]
     margin = _funds(monkeypatch, [USDT_WALLET], spot).get_margin_data("K")
+    assert margin["futures_available_usdt"] == 100
     assert margin["availablecash"] == "14646.80"  # (100 + 42.5) * 100 + 396.8
     assert margin["utiliseddebits"] == "2220.00"  # (10 + 5 + 7) * 100 + 20
 

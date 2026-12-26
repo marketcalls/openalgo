@@ -59,6 +59,7 @@ export interface PortfolioStats {
 export type HoldingsStats = PortfolioStats
 
 export interface MarginData {
+  futures_available_usdt?: number
   availablecash: number
   collateral: number
   m2munrealized: number
