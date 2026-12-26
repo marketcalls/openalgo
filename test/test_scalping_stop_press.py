@@ -438,11 +438,14 @@ class Sandbox:
         monkeypatch.setattr(ExecutionEngine, "_fetch_quote", self.quote)
         monkeypatch.setattr(PositionManager, "_update_positions_mtm", lambda *_args: None)
         for owner in ("services.place_order_service", "services.split_order_service"):
-            monkeypatch.setattr(f"{owner}.get_analyze_mode", lambda: True)
-        monkeypatch.setattr(
-            "services.positionbook_service.get_positionbook",
-            lambda **_auth: sandbox_service.sandbox_get_positions("key", {}),
-        )
+            monkeypatch.setattr(f"{owner}.get_analyze_mode", lambda: desk.mode == "analyze")
+
+        def get_positionbook(**_auth: object) -> tuple:
+            if desk.mode == "analyze":
+                return sandbox_service.sandbox_get_positions("key", {})
+            return desk.positionbook()
+
+        monkeypatch.setattr("services.positionbook_service.get_positionbook", get_positionbook)
         sandbox_db.init_db()
         sandbox_support.set_charges(False)
         sandbox_support.reset_user(self.USER, Decimal("1000000000.00"))
@@ -1065,6 +1068,38 @@ def test_a_close_sends_nothing_in_the_other_mode(
     ((body, code),) = presses.answers
     assert code == (502 if sent or press == ALL else 409)
     assert "OpenAlgo was switched between Live and Analyze mode" in body["message"]
+
+
+@pytest.mark.parametrize("modes", [("live", "analyze"), ("analyze", "live")])
+def test_an_order_counts_for_the_mode_that_carried_it_out(desk, monkeypatch, modes) -> None:
+    """OpenAlgo is switched while the order of the page waits for its answer."""
+    Sandbox(desk, monkeypatch)
+    desk.mode, other = modes
+    exchange = desk.exchange
+    exchange.opened, exchange.entry_takes = LOT, 1.0
+    desk.clock.at(0, lambda: press_key(desk, "BUY", MOST_LOTS))
+    desk.clock.at(0.5, lambda: setattr(desk, "mode", other))
+    desk.clock.run(5)
+    assert exchange.opened == LOT + (MOST_LOTS if modes[0] == "live" else 0)
+    assert [row["symbol"] for row in scalping_db.get_tracked_symbols(modes[0])] == [LEG["symbol"]]
+    assert scalping_db.get_tracked_symbols(other) == []
+    assert [mode for _key, mode in desk.monitor._entries] == [modes[0]]
+
+
+@pytest.mark.parametrize("press", [ROW, ALL])
+def test_what_the_sandbox_bought_is_not_sold_live(desk, presses, monkeypatch, press) -> None:
+    """The live position is closed, and the live book is late when Close is pressed again."""
+    Sandbox(desk, monkeypatch)
+    desk.mode = "live"
+    exchange = desk.open(MOST_LOTS, [])
+    exchange.position_lag = 60.0
+    desk.clock.at(0, presses.close_row)
+    desk.clock.at(1, lambda: setattr(desk, "mode", "analyze"))
+    desk.clock.at(1.1, lambda: presses.buy(MOST_LOTS))
+    desk.clock.at(1.5, lambda: setattr(desk, "mode", "live"))
+    desk.clock.at(3, getattr(presses, press))
+    desk.clock.run(20)
+    assert sizes(exchange) == [MOST_LOTS]
 
 
 def test_an_exit_that_ends_leaves_the_stop_of_the_other_mode(desk) -> None:
