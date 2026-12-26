@@ -325,9 +325,7 @@ SPECS = {
         },
         error={"head": {"status": "2", "statusDescription": "Invalid Session"}, "body": None},
     ),
-    "fivepaisaxts": Spec(
-        path="/portfolio/positions", book=_xts_book, error=XTS_ERROR, reads_flat=True
-    ),
+    "fivepaisaxts": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR),
     "flattrade": Spec(
         path="PositionBook",
         br_symbol="SBIN-EQ",

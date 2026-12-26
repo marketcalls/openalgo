@@ -4,6 +4,7 @@ order API behaviour against a stubbed broker. No network, no credentials."""
 import hashlib
 import hmac
 import json
+import re
 from types import SimpleNamespace as NS
 
 import pytest
@@ -179,13 +180,26 @@ def test_unknown_exchange_and_symbol_refused():
 # -- order API against a stubbed broker --------------------------------------
 
 
+ORDER_WRITE = re.compile(r"/(create|edit|cancel|cancel_all|cancel_all_open_orders|exit)$")
+
+
 class Broker:
     """Records private calls and answers from a script of (endpoint -> reply)."""
 
     def __init__(self, replies):
         self.replies, self.calls = replies, []
 
-    def __call__(self, method, endpoint, auth, body=None, clock="private", timeout=30.0):
+    def __call__(
+        self,
+        method,
+        endpoint,
+        auth,
+        body=None,
+        clock="private",
+        timeout=30.0,
+        is_order_write=False,
+    ):
+        assert is_order_write == bool(ORDER_WRITE.search(endpoint)), endpoint
         self.calls.append((endpoint, body))
         reply = self.replies[endpoint]
         reply = reply(body) if callable(reply) else reply
