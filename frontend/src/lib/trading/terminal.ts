@@ -105,6 +105,7 @@ import {
   isComparisonScale,
   storedComparisonMode,
 } from './comparisonScale'
+import { expiredRank, isContinuous, validListing } from './continuousFutures'
 import { ExpressionFeed, isChartExpression, resolveLeg } from './expressionFeed'
 import {
   type IndicatorTemplateMode,
@@ -360,6 +361,7 @@ interface PositionState {
 
 /** Everything the toolbar needs to render for the loaded instrument. */
 export interface SymbolView {
+  continuous?: { alias: string; validThrough: string }
   symbol: string
   exchange: string
   name: string
@@ -2311,6 +2313,13 @@ export class TradingTerminal {
       this.toast('search a symbol first')
       return
     }
+    if (
+      this.sym.continuous &&
+      (this.dataUnavailable() || expiredRank(this.sym.continuous.validThrough))
+    ) {
+      this.toast('Wait for the continuous contract to refresh', 'err')
+      return
+    }
     if (this.sym.synthetic) {
       this.toast(
         `${this.sym.symbol} is a computed chart, not an instrument — there is nothing to trade`,
@@ -2396,6 +2405,16 @@ export class TradingTerminal {
     // while it stood open. No toast here: the dialog shows the reason.
     if (this.tradingLocked()) throw new Error(this.tradingLockMessage())
     if (!this.trade) throw new Error('trading is not available')
+    if (
+      isContinuous(order.symbol, order.exchange) ||
+      (this.sym?.continuous &&
+        (order.symbol !== this.sym.symbol ||
+          order.exchange !== this.sym.exchange ||
+          this.dataUnavailable() ||
+          expiredRank(this.sym.continuous.validThrough)))
+    ) {
+      throw new Error('Confirm the current dated futures contract before trading')
+    }
     const stop = order.pricetype === 'SL' || order.pricetype === 'SL-M'
     try {
       const r = await this.trade.place({
@@ -5251,7 +5270,7 @@ export class TradingTerminal {
       panes: [
         {
           id,
-          symbol: symbol.symbol,
+          symbol: symbol.continuous?.alias ?? symbol.symbol,
           exchange: symbol.exchange,
           interval: this.interval,
           chartType: this.ctype,
@@ -5779,7 +5798,9 @@ export class TradingTerminal {
    * following one would be a coin toss over which book you ended up charting.
    */
   private linkSymbol(): string | undefined {
-    return this.sym ? `${this.sym.exchange}:${this.sym.symbol}` : undefined
+    return this.sym
+      ? `${this.sym.exchange}:${this.sym.continuous?.alias ?? this.sym.symbol}`
+      : undefined
   }
 
   private joinLink(): void {
@@ -7211,6 +7232,7 @@ export class TradingTerminal {
     if (pick.expression === true || (!pick.exchange && isChartExpression(pick.symbol))) {
       return await this.loadExpression(pick.symbol, ticket, opts)
     }
+    const continuous = isContinuous(pick.symbol, pick.exchange)
     // authoritative metadata (lotsize / tick_size / freeze_qty)
     let info: Record<string, unknown> = { ...pick }
     try {
@@ -7220,7 +7242,9 @@ export class TradingTerminal {
       })
       if (
         opts.strict &&
-        (!j.data || j.data.symbol !== pick.symbol || j.data.exchange !== pick.exchange)
+        (!j.data ||
+          (!continuous && j.data.symbol !== pick.symbol) ||
+          j.data.exchange !== pick.exchange)
       )
         throw new Error(`Workspace symbol metadata is unavailable: ${pick.exchange}:${pick.symbol}`)
       info = { ...pick, ...(j.data || {}) }
@@ -7230,6 +7254,15 @@ export class TradingTerminal {
     }
     // A newer load claimed the pane while this one was waiting.
     if (this.destroyed || ticket !== this.loadTicket) return false
+    if (continuous && !validListing(pick.symbol, info)) {
+      if (!opts.silent)
+        this.loadOutcome = chartLoadFailed(
+          pick.symbol,
+          this.interval,
+          'Continuous future unavailable'
+        )
+      return false
+    }
     const exchange = String(info.exchange)
     const lotsize = Number(info.lotsize) || 1
     // The segment decides this, never the lot size. Every MCX, NCO and CDS
@@ -7245,6 +7278,14 @@ export class TradingTerminal {
       : productOptions[0]
     this.sym = {
       symbol: String(info.symbol),
+      ...(continuous
+        ? {
+            continuous: {
+              alias: pick.symbol.toUpperCase(),
+              validThrough: String(info.valid_through),
+            },
+          }
+        : {}),
       exchange,
       name: String(info.name || ''),
       lotsize,
@@ -7257,12 +7298,19 @@ export class TradingTerminal {
       product: this.product,
     }
     this.qty = 1
-    const symbol = JSON.stringify({ symbol: this.sym.symbol, exchange: this.sym.exchange })
+    const symbol = JSON.stringify({
+      symbol: this.sym.continuous?.alias ?? this.sym.symbol,
+      exchange: this.sym.exchange,
+    })
     this.unreported(opts, () => this.lsSet('symbol', symbol))
     // Tell the group before the history fetch below, so a linked grid starts
     // loading together rather than one pane at a time. The group's own echo
     // guard stops this coming straight back at us.
-    if (this.link && this.chart) this.link.setSymbol(this.chart, `${exchange}:${this.sym.symbol}`)
+    if (this.link && this.chart)
+      this.link.setSymbol(
+        this.chart,
+        `${exchange}:${this.sym.continuous?.alias ?? this.sym.symbol}`
+      )
 
     // history
     const to = this.gridNow()
@@ -7419,9 +7467,30 @@ export class TradingTerminal {
     void this.loadSymbol(this.lastPick)
   }
 
+  private rollContinuous() {
+    const rank = this.sym?.continuous
+    if (
+      !rank ||
+      !expiredRank(rank.validThrough) ||
+      this.destroyed ||
+      this.historyPending ||
+      this.preparingWorkspace ||
+      this.replayOwnsDisplay() ||
+      this.replayPicking ||
+      this.workspaceReplayLocked ||
+      this.lastPick?.symbol.toUpperCase() !== rank.alias
+    )
+      return
+    this.reloadCurrent()
+  }
+
   private reloadCurrent() {
     if (!this.sym) return
-    this.loadSymbol({ symbol: this.sym.symbol, exchange: this.sym.exchange, name: this.sym.name })
+    this.loadSymbol({
+      symbol: this.sym.continuous?.alias ?? this.sym.symbol,
+      exchange: this.sym.exchange,
+      name: this.sym.name,
+    })
   }
 
   /** Rebuild the canvas with the current app theme (called on theme toggle). */
@@ -7907,7 +7976,8 @@ export class TradingTerminal {
     this.assertWorkspacePreparation(chart)
     const context = chart.getDataContext()
     if (
-      context?.symbol !== pane.symbol ||
+      context?.symbol !==
+        (this.sym?.continuous?.alias === pane.symbol ? this.sym.symbol : pane.symbol) ||
       context.exchange !== pane.exchange ||
       context.interval !== pane.interval
     )
@@ -8172,13 +8242,17 @@ export class TradingTerminal {
     this.ws.subscribeOrders()
 
     if (this.bookTimer) clearInterval(this.bookTimer)
-    this.bookTimer = setInterval(() => this.pollBook(), 8000)
+    this.bookTimer = setInterval(() => {
+      this.rollContinuous()
+      void this.pollBook()
+    }, 8000)
 
     if (this.initialWorkspacePane) {
       const pane = this.initialWorkspacePane
-      const rows = isChartExpression(pane.symbol)
-        ? [{ symbol: pane.symbol, exchange: pane.exchange, expression: true }]
-        : await this.search(pane.symbol, pane.exchange)
+      const rows =
+        !isContinuous(pane.symbol, pane.exchange) && isChartExpression(pane.symbol)
+          ? [{ symbol: pane.symbol, exchange: pane.exchange, expression: true }]
+          : await this.search(pane.symbol, pane.exchange)
       this.assertWorkspacePreparation()
       const row = rows.find(
         (value) => value.symbol === pane.symbol && value.exchange === pane.exchange
@@ -8210,6 +8284,14 @@ export class TradingTerminal {
         exchange?: string
       } | null
       if (saved?.symbol) {
+        // Do not replace a saved alias with the default equity during a master refresh.
+        if (saved.exchange && isContinuous(saved.symbol, saved.exchange)) {
+          await this.loadSymbol(
+            { symbol: saved.symbol, exchange: saved.exchange },
+            { background: true }
+          )
+          return
+        }
         const rows = await this.search(saved.symbol, saved.exchange)
         const row = rows.find((r) => r.symbol === saved.symbol && r.exchange === saved.exchange)
         if (row) loaded = await this.loadSymbol(row, { silent: true, background: true })

@@ -1,8 +1,9 @@
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
 from database.auth_db import verify_api_key
 from database.qty_freeze_db import get_freeze_qty_for_option
 from database.token_db_enhanced import get_cache
+from services.continuous_futures import is_continuous
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -42,6 +43,25 @@ def search_symbols(
 
         query = query.strip()
         logger.info(f"Searching symbols for query: {query}, exchange: {exchange}")
+
+        if is_continuous(query, exchange):
+            from services.symbol_service import get_symbol_info
+
+            ok, response, status = get_symbol_info(query, "NFO")
+            if not ok and status != 404:
+                return False, response, status
+            rows = []
+            if ok:
+                data = response["data"]
+                rows.append(
+                    {
+                        **data,
+                        "symbol": query.upper(),
+                        "resolved_symbol": data["symbol"],
+                        "name": f"Continuous future - {data['symbol']}",
+                    }
+                )
+            return True, {"status": "success", "data": rows}, 200
 
         # Try cache-based search first
         cache = get_cache()

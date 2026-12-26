@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 from evals.login.browser import Browser
@@ -162,17 +163,18 @@ def _device_id(browser: Browser) -> str:
     raise LookupError(f"no device listed: {sorted(listed)}")
 
 
-def _connect_publisher() -> None:
-    """Attach this process's bus publisher to the proxy, as a server that has published before is.
-
-    ZeroMQ drops what a publisher sends before its connection to the
-    subscriber completes (the slow joiner), so the first message after a
-    connect is not a test of the sign-out.
-    """
+def _connect_publisher(ready_file: Path) -> None:
+    """A listening WebSocket port does not imply a subscribed ZeroMQ publisher."""
+    from evals.login.proxy import WARMUP_GRANT
     from utils.device_auth.revocation_bus import publish_device_revoked
 
-    publish_device_revoked("evals-publisher-warm-up", "evals-nobody")
-    time.sleep(1.0)
+    # Retry only the harmless setup probe. The timed sign-out is sent once.
+    deadline = time.monotonic() + 15
+    while not ready_file.exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("the feed proxy did not receive the revocation bus probe")
+        publish_device_revoked(WARMUP_GRANT, "evals-nobody")
+        time.sleep(0.1)
 
 
 def _still_open(socket: Any, seconds: float) -> bool:
@@ -197,7 +199,7 @@ def sign_out_reaches_proxy(world: LoginWorld, case: Mapping[str, Any], seen: See
     from evals.login.proxy import describe, refused
 
     proxy = world.feed_proxy()
-    _connect_publisher()
+    _connect_publisher(proxy.publisher_ready)
     browser = trader(world)
     phone = device(world)
     _, issued = grant(world, browser, phone)
@@ -213,8 +215,9 @@ def sign_out_reaches_proxy(world: LoginWorld, case: Mapping[str, Any], seen: See
     ):
         return
     device_id = _device_id(browser)
+    headers = {"X-CSRFToken": browser.csrf()}
     started = time.monotonic()
-    signed_out = browser.post_checked(f"/devices/api/{device_id}/sign-out", json={})
+    signed_out = browser.post(f"/devices/api/{device_id}/sign-out", headers=headers, json={})
     seen.expect(signed_out.status_code == 200, f"the sign-out answered {signed_out.status_code}")
     limit = float(case["expect"]["closed_within_s"])
     closed = False
