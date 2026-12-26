@@ -1,4 +1,5 @@
 import threading
+from urllib.parse import parse_qs
 
 from flask_socketio import SocketIO
 
@@ -7,6 +8,33 @@ from utils.logging import get_logger
 from utils.runtime import is_monkey_patched
 
 logger = get_logger(__name__)
+
+
+def _guard_closed_polling_session(middleware, eio):
+    """Match Engine.IO's unknown-session response for a POST racing a close."""
+
+    def handle_request(environ, start_response):
+        try:
+            return middleware(environ, start_response)
+        except KeyError as exc:
+            # Engine.IO 4.13.5 checks membership before _get_socket removes
+            # a closed socket and raises, outside the POST exception handler.
+            if (
+                exc.args != ("Session is disconnected",)
+                or environ.get("REQUEST_METHOD") != "POST"
+                or environ.get("PATH_INFO") != middleware.engineio_path
+            ):
+                raise
+            query = parse_qs(environ.get("QUERY_STRING", ""))
+            if not query.get("sid") or query.get("transport", ["polling"])[0] != "polling":
+                raise
+
+            # Use the same JSON encoding and origin policy without replaying the request.
+            response = eio._bad_request(f"Invalid session {query['sid'][0]}")
+            start_response(response["status"], response["headers"] + eio._cors_headers(environ))
+            return [response["response"]]
+
+    return handle_request
 
 
 class SerializedSocketIO(SocketIO):
@@ -43,6 +71,11 @@ class SerializedSocketIO(SocketIO):
     _stats_lock = real_threading.Lock()
     _emit_count = 0
     _binary_emit_count = 0
+
+    def init_app(self, app, **kwargs):
+        super().init_app(app, **kwargs)
+        if app is not None:
+            app.wsgi_app = _guard_closed_polling_session(app.wsgi_app, self.server.eio)
 
     @classmethod
     def _has_binary(cls, data, depth: int = 0) -> bool:
