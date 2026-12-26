@@ -12,7 +12,7 @@
  * no second socket and no polling loop of its own.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { type Watchlist, type WatchlistItem, watchlistApi, watchlistError } from '@/api/watchlist'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -497,47 +497,47 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
 
   // Trading mounts this panel only while open. Use the same focused-pane
   // callback as a row click and follow the displayed order after a reorder.
-  useEffect(() => {
+  const handleWatchlistKey = useEffectEvent((event: KeyboardEvent) => {
     if (loading || loadError || !items.length || searchOpen || nameDialog || confirm) return
-    const onKey = (event: KeyboardEvent) => {
-      if (
-        event.key !== ' ' ||
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.metaKey ||
-        !chartMayTakeKey(event)
+    if (
+      event.key !== ' ' ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.metaKey ||
+      !chartMayTakeKey(event)
+    )
+      return
+    const target = event.target
+    const fromRow = target instanceof Element && target.hasAttribute('data-watchlist-row')
+    // Space activates focused controls. Keep that behavior outside the row buttons.
+    if (
+      !fromRow &&
+      target instanceof Element &&
+      target.closest(
+        'button, a[href], [role="button"], [role="checkbox"], [role="switch"], [role="tab"], [role="radio"]'
       )
-        return
-      const target = event.target
-      const fromRow = target instanceof Element && target.hasAttribute('data-watchlist-row')
-      // Space activates focused controls. Keep that behavior outside the row buttons.
-      if (
-        !fromRow &&
-        target instanceof Element &&
-        target.closest(
-          'button, a[href], [role="button"], [role="checkbox"], [role="switch"], [role="tab"], [role="radio"]'
-        )
-      )
-        return
-      event.preventDefault()
-      if (event.repeat) return
-      const current = items.findIndex((item) => `${item.exchange}:${item.symbol}` === activeSymbol)
-      const index =
-        current < 0 ? 0 : (current + (event.shiftKey ? -1 : 1) + items.length) % items.length
-      if (index === current) return
-      const { symbol, exchange } = items[index]
-      const row = rowsRef.current?.querySelector<HTMLButtonElement>(
-        `[data-watchlist-row="${index}"]`
-      )
-      if (fromRow) row?.focus({ preventScroll: true })
-      row?.scrollIntoView?.({ block: 'nearest' })
-      onPick({ symbol, exchange })
-    }
+    )
+      return
+    event.preventDefault()
+    if (event.repeat) return
+    const current = items.findIndex((item) => `${item.exchange}:${item.symbol}` === activeSymbol)
+    const index =
+      current < 0 ? 0 : (current + (event.shiftKey ? -1 : 1) + items.length) % items.length
+    if (index === current) return
+    const { symbol, exchange } = items[index]
+    const row = rowsRef.current?.querySelector<HTMLButtonElement>(`[data-watchlist-row="${index}"]`)
+    if (fromRow) row?.focus({ preventScroll: true })
+    row?.scrollIntoView?.({ block: 'nearest' })
+    onPick({ symbol, exchange })
+  })
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => handleWatchlistKey(event)
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [activeSymbol, items, loading, loadError, searchOpen, nameDialog, confirm, onPick])
+  }, [])
 
   // A stable identity for the hook's dependency chain: `items` is a fresh array
   // on every render, and useLivePrice keys its subscription off this.
