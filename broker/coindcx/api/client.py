@@ -63,7 +63,7 @@ def _is_limited(response) -> bool:
     return response.status_code in (403, 503) and _is_html(response.text or "")
 
 
-def _is_unclear(response, data) -> bool:
+def _is_unclear(response: httpx.Response, data: object) -> bool:
     """Whether an answer leaves open what became of an order write."""
     return data is None or response.status_code == 408 or response.status_code >= 500
 

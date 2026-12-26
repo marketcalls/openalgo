@@ -94,7 +94,7 @@ def _headers(auth: str) -> dict:
     }
 
 
-def _is_unclear(response: Any) -> bool:
+def _is_unclear(response: httpx.Response) -> bool:
     """Whether an answer to a write leaves open if the order reached IIFL.
 
     Only IIFL's own words refuse one, not a web page or an empty answer.
@@ -111,11 +111,11 @@ def _is_unclear(response: Any) -> bool:
     return not isinstance(data, dict) or not data
 
 
-def _unconfirmed(status_code: int, headers: Any = None, text: str = "") -> tuple[Any, dict]:
+def _unconfirmed(status_code: int) -> tuple[SimpleNamespace, dict]:
     """The answer to a write of which nobody knows whether it reached IIFL."""
     # Never a 200, which the cancel and modify services read as done.
     status = status_code if status_code >= 400 else 400
-    response = SimpleNamespace(status_code=status, status=status, headers=headers or {}, text=text)
+    response = SimpleNamespace(status_code=status, status=status)
     return response, {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE}
 
 
@@ -217,7 +217,7 @@ def _request(
             f"IIFL Capital answered {method} {endpoint} with a reply that confirms nothing "
             f"(HTTP {response.status_code}: {message!r}). Not resending an order write."
         )
-        return _unconfirmed(response.status_code, response.headers, response.text)
+        return _unconfirmed(response.status_code)
 
     if is_rate_limited(response.status_code, message) and _retry_count < MAX_RETRIES:
         # Under gthread a delay past the ceiling is not slept out.
@@ -292,8 +292,8 @@ def _ok(payload: dict) -> bool:
     return False
 
 
-def _status_wrapper(status_code: int):
-    return SimpleNamespace(status=status_code)
+def _status_wrapper(status_code: int, is_unanswered: bool = False) -> SimpleNamespace:
+    return SimpleNamespace(status=status_code, is_unanswered=is_unanswered)
 
 
 def _first_result(payload: Any) -> dict:
@@ -458,9 +458,8 @@ def place_order_api(data, auth):
         "status": "error",
         "message": error_message,
     }
-    wrapper = _status_wrapper(error_status)
-    wrapper.is_unanswered = getattr(response, "is_unanswered", False)
-    return wrapper, error_response, None
+    is_unanswered = getattr(response, "is_unanswered", False)
+    return _status_wrapper(error_status, is_unanswered), error_response, None
 
 
 @refuse_smart_order_on_read_failure
@@ -553,7 +552,7 @@ def close_all_positions(current_api_key, auth):
             is_unconfirmed = response_data.get("message") == _UNCONFIRMED_WRITE_MESSAGE
             if is_unconfirmed and not advice:
                 advice.append(_UNCONFIRMED_WRITE_MESSAGE)
-            if getattr(response, "is_unanswered", False):
+            if response.is_unanswered:
                 # Each more would wait as long again, and go out with a quantity
                 # that was read before the trader could close it elsewhere.
                 left = len(held) - attempted

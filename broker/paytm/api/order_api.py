@@ -42,7 +42,7 @@ _TOO_MANY_MESSAGE = (
 _WRITE_TIMEOUT = httpx.Timeout(30.0, connect=5.0, pool=5.0)
 
 
-def _write_answer(response):
+def _write_answer(response: httpx.Response) -> dict:
     """What Paytm answered to an order write. Only its own words are a refusal.
 
     A web page, an empty answer, a 408 and a 5xx leave open whether the order
@@ -59,9 +59,9 @@ def _write_answer(response):
     if status == 429 or (data and 400 <= status < 500 and status != 408):
         said = data.get("message") or (response.text if data else _TOO_MANY_MESSAGE)
         logger.error(f"API Error: Status {status} - {said}")
-        return {"status": "error", "message": said, "error_code": status, "response": data}
+        return {"status": "error", "message": said}
     logger.error(f"Paytm write not confirmed, not sent again: HTTP {status} {response.text}")
-    return {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE, "error_code": status}
+    return {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE}
 
 
 def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, retry_delay=2):
