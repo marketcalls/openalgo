@@ -82,10 +82,10 @@ For the stops you set on `/scalping`, with every broker.
 - **Close all does not hold up your other positions.** When the broker hangs on one
   of them, the stops and the Close buttons of the others go on working, also while
   Close all is still under way.
-- **Nothing is sent in the wrong mode.** When you switch between Live and Analyze
-  while a stop or a Close waits, it sends nothing more, and a Close says so. An
-  order that waits for its answer when you switch counts only in the mode that
-  carried it out.
+- **A switch between Live and Analyze ends what waits.** When you switch while a
+  stop or a Close waits, it sends nothing more, and a Close says so. What you buy
+  or sell on the Scalping page counts as open only in the mode that carried the
+  order out.
 - **Close all waits 5 seconds at most for the position book.** If that cannot be
   read, nothing is sent, your stops go on, and the message says so.
 - **Close, Close all and F6 report a success only when every order was

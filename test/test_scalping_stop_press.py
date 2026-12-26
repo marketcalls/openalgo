@@ -1086,6 +1086,36 @@ def test_an_order_counts_for_the_mode_that_carried_it_out(desk, monkeypatch, mod
     assert [mode for _key, mode in desk.monitor._entries] == [modes[0]]
 
 
+@pytest.mark.parametrize("mode", ["live", "analyze"])
+def test_an_order_held_for_approval_counts_for_the_mode_it_was_pressed_in(
+    desk, monkeypatch, mode
+) -> None:
+    desk.mode = mode
+    held = {"status": "success", "mode": "semi_auto", "pending_order_id": 7}
+    monkeypatch.setattr(
+        "services.order_router_service.hold_for_approval", lambda *_a, **_k: (True, held, 200)
+    )
+    press_key(desk, "BUY", MOST_LOTS)
+    assert [row["mode"] for row in scalping_db.get_tracked_symbols()] == [mode]
+    assert desk.monitor._entries == {}
+
+
+def test_close_all_does_not_take_the_empty_book_of_the_other_mode_for_flat(desk, presses) -> None:
+    exchange = desk.open(FREEZE, [])
+
+    def read_the_other_book() -> tuple[bool, dict, int]:
+        desk.mode = "analyze"
+        return True, {"status": "success", "data": []}, 200
+
+    exchange.position_answer = read_the_other_book
+    desk.clock.at(0, presses.close_all)
+    desk.clock.run(5)
+    ((body, code),) = presses.answers
+    assert (body["status"], code) == ("error", 502)
+    assert "OpenAlgo was switched between Live and Analyze mode" in body["message"]
+    assert exchange.asked == []
+
+
 @pytest.mark.parametrize("press", [ROW, ALL])
 def test_what_the_sandbox_bought_is_not_sold_live(desk, presses, monkeypatch, press) -> None:
     """The live position is closed, and the live book is late when Close is pressed again."""

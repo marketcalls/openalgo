@@ -713,10 +713,13 @@ def order():
         from services.scalping_exit import Leg
         from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-        # The mode that carried the order out: it may have been switched since.
-        mode = "analyze" if response.get("mode") == "analyze" else "live"
+        mode = _current_mode()
+        is_carried_out = bool(response.get("orderid"))
+        if is_carried_out:
+            # In the mode the answer names: it may have been switched since.
+            mode = "analyze" if response.get("mode") == "analyze" else "live"
         track_symbol(symbol, exchange, product, mode=mode)
-        if response.get("orderid"):
+        if is_carried_out:
             leg = Leg(symbol, exchange, product)
             get_scalping_risk_monitor().opened(leg, mode, action, quantity, asked_at)
     return jsonify(response), status_code
@@ -908,6 +911,8 @@ def close_all():
         asked_at = time.monotonic()
         positions, problem = read_positions_in_time(auth)
         read = BookRead(asked_at, time.monotonic())
+        if _current_mode() != mode:
+            problem = problem or "OpenAlgo was switched between Live and Analyze mode"
         posmap = {}
         for p in positions:
             key = (p.get("symbol"), (p.get("exchange") or "").upper(), (p.get("product") or "").upper())
