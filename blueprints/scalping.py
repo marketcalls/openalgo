@@ -713,7 +713,8 @@ def order():
         from services.scalping_exit import Leg
         from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-        mode = _current_mode()
+        # The mode that carried the order out: it may have been switched since.
+        mode = "analyze" if response.get("mode") == "analyze" else "live"
         track_symbol(symbol, exchange, product, mode=mode)
         if response.get("orderid"):
             leg = Leg(symbol, exchange, product)
