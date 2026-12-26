@@ -140,6 +140,12 @@ describe('Positions close button', () => {
     expect(screen.getByText(CLOSED_POSITION.symbol)).toBeInTheDocument()
   })
 
+  it('says what keeps a sandbox position open', async () => {
+    const message = 'The size of this contract is not known'
+    await renderPositions([{ ...OPEN_POSITION, message }])
+    expect(screen.getByText(message)).toBeInTheDocument()
+  })
+
   it('does not colour a zero quantity as a short', async () => {
     await renderPositions([CLOSED_POSITION])
 

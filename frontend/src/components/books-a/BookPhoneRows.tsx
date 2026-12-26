@@ -56,6 +56,7 @@ export function BookPhoneRow({
   figures,
   percent,
   percentLabel,
+  note,
   actions,
 }: {
   symbol: ReactNode
@@ -67,6 +68,7 @@ export function BookPhoneRow({
   percent: ReactNode
   /** The table's name for the percent column, read before the figure. */
   percentLabel?: string
+  note?: string
   actions?: ReactNode
 }) {
   return (
@@ -94,6 +96,7 @@ export function BookPhoneRow({
           {percent}
         </div>
       </div>
+      {note ? <p className="text-text-2 text-xs leading-4">{note}</p> : null}
       {actions ? <div className="mt-1 flex justify-end gap-2">{actions}</div> : null}
     </div>
   )

@@ -14,6 +14,7 @@ from sqlalchemy import (
     Column,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -21,6 +22,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    select,
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import relationship, scoped_session, sessionmaker
@@ -38,6 +40,7 @@ def ist_now() -> datetime:
     return datetime.now(IST).replace(tzinfo=None)
 
 
+from database.sandbox_types import SandboxPrice, SandboxQuantity, keeps_full_numbers
 from utils.logging import get_logger
 
 # Initialize logger
@@ -77,17 +80,17 @@ class SandboxOrders(Base):
     symbol = Column(String(50), nullable=False, index=True)
     exchange = Column(String(20), nullable=False, index=True)
     action = Column(String(10), nullable=False)  # BUY or SELL
-    quantity = Column(Integer, nullable=False)
-    price = Column(DECIMAL(10, 2), nullable=True)  # Null for market orders
-    trigger_price = Column(DECIMAL(10, 2), nullable=True)  # For SL and SL-M orders
+    quantity = Column(SandboxQuantity, nullable=False)
+    price = Column(SandboxPrice, nullable=True)  # Null for market orders
+    trigger_price = Column(SandboxPrice, nullable=True)  # For SL and SL-M orders
     price_type = Column(String(20), nullable=False)  # MARKET, LIMIT, SL, SL-M
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     order_status = Column(
         String(20), nullable=False, default="open", index=True
     )  # open, trigger pending, complete, cancelled, rejected
-    average_price = Column(DECIMAL(10, 2), nullable=True)  # Filled price
-    filled_quantity = Column(Integer, default=0)  # Always 0 or quantity (no partial fills)
-    pending_quantity = Column(Integer, nullable=False)  # Remaining quantity
+    average_price = Column(SandboxPrice, nullable=True)  # Filled price
+    filled_quantity = Column(SandboxQuantity, default=0)  # Always 0 or quantity (no partial fills)
+    pending_quantity = Column(SandboxQuantity, nullable=False)  # Remaining quantity
     rejection_reason = Column(Text, nullable=True)
     margin_blocked = Column(
         DECIMAL(10, 2), nullable=True, default=0.00
@@ -115,6 +118,21 @@ class SandboxOrders(Base):
     )
 
 
+class SandboxStopTrigger(Base):
+    """The trigger at which a resting SL order was touched, which made it a limit order.
+
+    The order's status cannot say it. In 2.0.4.4 and earlier "open" was also
+    the status of a stop that was never touched, and of one whose trigger was
+    moved after it fired. A record counts only while its trigger is the order's.
+    """
+
+    __tablename__ = "sandbox_stop_triggers"
+
+    orderid = Column(String(50), primary_key=True)
+    trigger_price = Column(DECIMAL(10, 2), nullable=False)
+    touched_at = Column(DateTime, nullable=False, default=func.now())
+
+
 class SandboxTrades(Base):
     """Sandbox trades table - executed trades"""
 
@@ -127,11 +145,13 @@ class SandboxTrades(Base):
     symbol = Column(String(50), nullable=False, index=True)
     exchange = Column(String(20), nullable=False, index=True)
     action = Column(String(10), nullable=False)  # BUY or SELL
-    quantity = Column(Integer, nullable=False)
-    price = Column(DECIMAL(10, 2), nullable=False)  # Execution price
+    quantity = Column(SandboxQuantity, nullable=False)
+    price = Column(SandboxPrice, nullable=False)  # Execution price
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
     strategy = Column(String(100), nullable=True)
     trade_timestamp = Column(DateTime, nullable=False, default=func.now())
+    #: The size of one crypto contract when it traded. NULL: Indian, or not known.
+    contract_value = Column(Float, nullable=True)
 
     # What this fill was charged, each rounded to the paisa (sandbox/charges.py).
     # Written in the same commit as the trade and the debit from the funds row,
@@ -161,11 +181,11 @@ class SandboxPositions(Base):
     symbol = Column(String(50), nullable=False, index=True)
     exchange = Column(String(20), nullable=False, index=True)
     product = Column(String(20), nullable=False)  # CNC, NRML, MIS
-    quantity = Column(Integer, nullable=False)  # Net quantity (can be negative for short)
-    average_price = Column(DECIMAL(10, 2), nullable=False)  # Average entry price
+    quantity = Column(SandboxQuantity, nullable=False)  # Net quantity (can be negative for short)
+    average_price = Column(SandboxPrice, nullable=False)  # Average entry price
 
     # MTM tracking
-    ltp = Column(DECIMAL(10, 2), nullable=True)  # Last traded price
+    ltp = Column(SandboxPrice, nullable=True)  # Last traded price
     pnl = Column(
         DECIMAL(10, 2), default=0.00
     )  # Current P&L (unrealized for open, realized for closed)
@@ -180,6 +200,9 @@ class SandboxPositions(Base):
     # Margin tracking - stores exact margin blocked for this position
     # This prevents margin release bugs when execution price differs from order placement price
     margin_blocked = Column(DECIMAL(15, 2), default=0.00)  # Total margin blocked for this position
+
+    # The size of one crypto contract, as the broker listed it when the position was opened
+    contract_value = Column(Float, nullable=True)
 
     # Timestamps
     created_at = Column(DateTime, nullable=False, default=func.now())
@@ -337,7 +360,7 @@ class SandboxGTT(Base):
 
     # Snapshot of the instrument's LTP at the time the GTT was placed. Kept for
     # broker parity (Kite's /gtt/triggers echoes it back) and monitor diagnostics.
-    last_price = Column(DECIMAL(10, 2), nullable=False)
+    last_price = Column(SandboxPrice, nullable=False)
 
     # active -> triggered | cancelled | expired | rejected
     gtt_status = Column(String(20), nullable=False, default="active", index=True)
@@ -374,6 +397,13 @@ class SandboxGTT(Base):
     )
 
 
+def _exchange_of_leg(legs):
+    """The exchange of a leg's GTT, for a row of the legs table."""
+    exchange = select(SandboxGTT.exchange).where(SandboxGTT.gtt_id == legs.c.gtt_id)
+    # Without it SQLAlchemy drops the FROM when the query around it reads the GTT as well.
+    return exchange.correlate(legs).scalar_subquery()
+
+
 class SandboxGTTLeg(Base):
     """One leg (order payload + trigger price) belonging to a GTT.
 
@@ -399,7 +429,7 @@ class SandboxGTTLeg(Base):
     # with the parent GTT's ``trigger_values`` list.
     leg_number = Column(Integer, nullable=False)
 
-    trigger_price = Column(DECIMAL(10, 2), nullable=False)
+    trigger_price = Column(SandboxPrice(_exchange_of_leg), nullable=False)
 
     # Which way the market must move to fire this leg: "below" when the trigger
     # sits under the LTP at placement (triggerprice_sl - SELL stop-loss, BUY the
@@ -410,8 +440,8 @@ class SandboxGTTLeg(Base):
     trigger_direction = Column(String(5), nullable=False, default="below")
 
     action = Column(String(10), nullable=False)  # BUY | SELL
-    quantity = Column(Integer, nullable=False)
-    price = Column(DECIMAL(10, 2), nullable=False)
+    quantity = Column(SandboxQuantity, nullable=False)
+    price = Column(SandboxPrice(_exchange_of_leg), nullable=False)
     pricetype = Column(String(10), nullable=False, default="LIMIT")
     product = Column(String(10), nullable=False)  # CNC | NRML | MIS
 
@@ -466,10 +496,33 @@ def init_db():
     _migrate_add_gtt_trigger_direction()
     _migrate_add_order_gtt_leg_id()
     _migrate_add_charge_columns()
+    try:
+        recorded = record_fired_stops(engine)
+        if recorded:
+            logger.info(f"Recorded {recorded} open sandbox SL order(s) whose trigger was touched")
+    except Exception as e:
+        # Harmless until the next start: while the setting stands, it still says the same.
+        logger.exception(f"Could not record the sandbox SL orders whose trigger was touched: {e}")
+
+    if not keeps_full_numbers():
+        logger.warning(
+            "This sandbox database keeps prices at two decimals and quantities whole, so crypto "
+            "fills and last prices are rounded and a fractional quantity is refused. Set "
+            "SANDBOX_DATABASE_URL to an SQLite file to keep them in full"
+        )
 
     # Initialize default configuration
     init_default_config()
 
+    for table in add_contract_value_columns(engine):
+        logger.info(f"Added {table}.contract_value")
+
+
+#: The tables that keep the size of a crypto contract, with the statement that adds it.
+CONTRACT_VALUE_TABLES = {
+    "sandbox_positions": "ALTER TABLE sandbox_positions ADD COLUMN contract_value FLOAT",
+    "sandbox_trades": "ALTER TABLE sandbox_trades ADD COLUMN contract_value FLOAT",
+}
 
 #: The columns brokerage and statutory charges added, by table. The funds
 #: columns are read by every balance change (sandbox/fund_manager.py compares
@@ -534,6 +587,27 @@ def _migrate_add_charge_columns():
                 logger.info(f"Added sandbox charge columns: {', '.join(added)}")
     except Exception as e:
         logger.exception(f"Could not add the sandbox charge columns: {e}")
+
+
+def add_contract_value_columns(bind) -> list[str]:
+    """Add contract_value to the positions and trades of a database created without it.
+
+    Args:
+        bind: The sandbox database's engine.
+
+    Returns:
+        The tables it was added to now.
+    """
+    from sqlalchemy import text
+
+    added = []
+    with bind.begin() as conn:
+        for table, statement in CONTRACT_VALUE_TABLES.items():
+            columns = _column_names(conn, table)
+            if columns and "contract_value" not in columns:
+                conn.execute(text(statement))
+                added.append(table)
+    return added
 
 
 def _migrate_add_order_gtt_leg_id():
@@ -605,6 +679,48 @@ def _migrate_add_gtt_trigger_direction():
             )
     except Exception as e:
         logger.exception(f"Could not add sandbox_gtt_legs.trigger_direction: {e}")
+
+
+#: The setting that says every open SL order here has fired. A build between
+#: 2.0.4.4 and this one wrote it, once it had sent the others back to waiting.
+STOPS_REQUEUED_KEY = "open_stop_orders_requeued"
+
+
+def record_fired_stops(bind) -> int:
+    """Turn STOPS_REQUEUED_KEY into one sandbox_stop_triggers row per open SL order.
+
+    One transaction, and removing the setting is both its marker and its lock:
+    a second process waits for the write lock, finds the setting gone and
+    records nothing, as does every later run. A database that never had the
+    setting comes from 2.0.4.4 or before, where "open" did not say that the
+    trigger had been touched, so its stops are not recorded and wait for it.
+
+    Args:
+        bind: The sandbox database's engine.
+
+    Returns:
+        How many orders were recorded as fired.
+    """
+    from sqlalchemy import delete, insert
+
+    fired = select(
+        SandboxOrders.orderid, SandboxOrders.trigger_price, SandboxOrders.update_timestamp
+    ).where(SandboxOrders.price_type == "SL", SandboxOrders.order_status == "open")
+    with bind.begin() as conn:
+        # First, because SQLite takes the write lock at the first write, not at CREATE TABLE.
+        every_open_stop_fired = conn.execute(
+            delete(SandboxConfig).where(SandboxConfig.config_key == STOPS_REQUEUED_KEY)
+        ).rowcount
+        SandboxStopTrigger.__table__.create(conn, checkfirst=True)
+        if not every_open_stop_fired:
+            # An order that ended while an earlier release ran left its record behind.
+            still_open = fired.with_only_columns(SandboxOrders.orderid)
+            ended = SandboxStopTrigger.orderid.not_in(still_open)
+            conn.execute(delete(SandboxStopTrigger).where(ended))
+            return 0
+        conn.execute(delete(SandboxStopTrigger))
+        columns = ["orderid", "trigger_price", "touched_at"]
+        return conn.execute(insert(SandboxStopTrigger).from_select(columns, fired)).rowcount
 
 
 def init_default_config():

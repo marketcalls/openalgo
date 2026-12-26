@@ -424,7 +424,8 @@ def test_a_fill_that_fails_at_its_commit_takes_its_charge_back(monkeypatch):
     funds = funds_of(USER)
     assert funds["charges"] == before["charges"] == D("172.28")
     assert funds["today_charges"] == before["today_charges"]
-    assert funds["available"] == before["available"] - reserved
+    assert reserved > 0
+    assert funds["available"] == before["available"], "the rejected order kept its margin"
 
 
 def test_a_charge_does_not_erase_a_credit_that_lands_at_its_write(monkeypatch):

@@ -30,7 +30,7 @@ class SandboxOrderFilledEvent(OrderEvent):
     symbol: str = ""
     exchange: str = ""
     action: str = ""
-    quantity: int = 0
+    quantity: float = 0
     price: float = 0.0
     product: str = ""
     strategy: str = ""

@@ -13,7 +13,7 @@ import {
   statusTone,
   sumOpenPnl,
 } from './blotter'
-import { formatTime, signed, signedQty } from './format'
+import { earlierDay, formatTime, signed, signedQty } from './format'
 import {
   applyOrderUpdate,
   frameMode,
@@ -101,6 +101,13 @@ describe('parsing', () => {
       ltp: 11.1,
       pnl: 1562.5,
     })
+  })
+
+  it('keeps what the sandbox says about a position it cannot close', () => {
+    const raw = { symbol: 'BTCUSD', lot_size: null, message: 'not known' } as unknown as Position
+    expect(parsePosition(raw).message).toBe('not known')
+    expect(parsePosition(raw)).not.toHaveProperty('lot_size')
+    expect(parsePosition({ ...raw, message: '' })).not.toHaveProperty('message')
   })
 
   it('normalises the status and fills a completed order', () => {
@@ -375,5 +382,13 @@ describe('formatting', () => {
     expect(formatTime('2026-09-04T10:00:01')).toMatch(/10:00:01/)
     expect(formatTime('')).toBe('--')
     expect(formatTime('later')).toBe('later')
+  })
+
+  it('names the day of an order that is not from today', () => {
+    const today = new Date(2026, 11, 22, 10)
+    expect(earlierDay('2026-10-12 14:00:00', today)).toBe('12 Oct ')
+    expect(earlierDay('2026-12-22 09:15:00', today)).toBe('')
+    expect(earlierDay('09:15:07 04-09-2026', today)).toBe('')
+    expect(earlierDay('', today)).toBe('')
   })
 })

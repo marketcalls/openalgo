@@ -40,9 +40,18 @@ from database.sandbox_db import (
     get_config,
     ist_now,
 )
+from database.sandbox_types import (
+    as_number,
+    is_whole_lots,
+    quantity_asked,
+    quantity_rule,
+    refuse_what_is_not_kept,
+)
+from database.token_db import get_symbol_info
 from sandbox.fund_manager import FundManager
 from sandbox.order_manager import OrderManager
 from sandbox.position_locks import try_position_lock
+from utils.constants import CRYPTO_EXCHANGES
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -126,6 +135,25 @@ def _pricing_basis(leg: dict, last_price) -> float:
     if trigger > 0:
         return trigger
     return float(last_price or 0)
+
+
+def _refuse_legs(symbol: str, exchange: str, legs: list[dict]) -> str | None:
+    """Why a GTT cannot rest with these legs, or None. Reads each leg's quantity exactly."""
+    prices = [Decimal(str(leg[name] or 0)) for leg in legs for name in ("trigger_price", "price")]
+    for leg in legs:
+        try:
+            leg["quantity"] = quantity_asked(leg["quantity"], exchange)
+        except ValueError:
+            return quantity_rule(exchange)
+        refusal = refuse_what_is_not_kept(exchange, *prices, quantity=leg["quantity"])
+        if refusal:
+            return refusal
+        if exchange in CRYPTO_EXCHANGES:
+            instrument = get_symbol_info(symbol, exchange)
+            lot_size = (instrument.lotsize if instrument else None) or 1
+            if leg["quantity"] <= 0 or not is_whole_lots(leg["quantity"], lot_size):
+                return f"Quantity must be in multiples of lot size {lot_size}"
+    return None
 
 
 def leg_is_triggered_by(direction: str, trigger_price, ltp) -> bool:
@@ -212,6 +240,10 @@ class GTTManager:
             product = gtt_data.get("product")
             trigger_type = "two-leg" if len(legs) == 2 else "single"
 
+            refusal = _refuse_legs(symbol, exchange, legs)
+            if refusal:
+                return False, {"status": "error", "mode": "analyze", "message": refusal}, 400
+
             # Price each leg, then decide what the GTT as a whole must reserve.
             for leg in legs:
                 margin, error = self._leg_margin(
@@ -275,7 +307,7 @@ class GTTManager:
                         trigger_price=Decimal(str(leg["trigger_price"])),
                         trigger_direction=leg["direction"],
                         action=leg["action"],
-                        quantity=int(leg["quantity"]),
+                        quantity=leg["quantity"],
                         price=Decimal(str(leg["price"])),
                         pricetype=leg["pricetype"],
                         product=product,
@@ -401,6 +433,10 @@ class GTTManager:
                     400,
                 )
 
+            refusal = _refuse_legs(gtt.symbol, gtt.exchange, legs)
+            if refusal:
+                return False, {"status": "error", "mode": "analyze", "message": refusal}, 400
+
             for leg in legs:
                 margin, error = self._leg_margin(
                     gtt.symbol,
@@ -470,7 +506,7 @@ class GTTManager:
             for existing, updated in zip(gtt.legs, legs, strict=True):
                 existing.trigger_price = Decimal(str(updated["trigger_price"]))
                 existing.trigger_direction = updated["direction"]
-                existing.quantity = int(updated["quantity"])
+                existing.quantity = updated["quantity"]
                 existing.price = Decimal(str(updated["price"]))
                 existing.pricetype = updated["pricetype"]
                 existing.action = updated["action"]
@@ -682,7 +718,7 @@ class GTTManager:
             "legs": [
                 {
                     "action": leg.action,
-                    "quantity": leg.quantity,
+                    "quantity": as_number(leg.quantity),
                     "price": float(leg.price or 0),
                     "pricetype": leg.pricetype,
                     "product": leg.product,

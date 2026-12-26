@@ -423,6 +423,14 @@ def _run_catch_up_tasks():
     try:
         logger.info("Running catch-up tasks after master contract download...")
 
+        # Before anything settles: a settlement releases what its position
+        # holds, and must not do it from a used margin that is already short.
+        from sandbox.contract_size import keep_contract_sizes
+        from sandbox.fund_manager import reconcile_all_users_margin
+
+        reconcile_all_users_margin()
+        keep_contract_sizes()
+
         # Run MIS square-off catch-up (stale overnight positions)
         catch_up_mis_squareoff()
 

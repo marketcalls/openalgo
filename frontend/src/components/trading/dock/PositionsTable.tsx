@@ -107,12 +107,13 @@ export function PositionsTable({ positions, activeSymbol, onPick, onClose, isLoa
                   if (isRowClick(e)) onPick({ symbol: p.symbol, exchange: p.exchange })
                 }}
               >
-                <SymbolCell
-                  symbol={p.symbol}
-                  exchange={p.exchange}
-                  active={active}
-                  onPick={onPick}
-                />
+                <SymbolCell symbol={p.symbol} exchange={p.exchange} active={active} onPick={onPick}>
+                  {p.message && (
+                    <p className="max-w-sm whitespace-normal font-sans text-xs font-normal text-text-2">
+                      {p.message}
+                    </p>
+                  )}
+                </SymbolCell>
                 <td className={TD_CODE}>{p.exchange}</td>
                 <td className={TD_CODE}>{p.product}</td>
                 <td className={cn(TD_NUM, 'font-medium', netQtyClass(p.quantity))}>

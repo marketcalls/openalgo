@@ -15,15 +15,7 @@
 # run.
 
 test/risk/test_risk_core.py                          # unreviewed
-test/sandbox/test_catch_up_session_boundary.py       # unreviewed
-test/sandbox/test_cnc_sell_validation.py             # unreviewed
-test/sandbox/test_concurrent_orders.py               # unreviewed
-test/sandbox/test_fund_manager.py                    # unreviewed
-test/sandbox/test_gtt_manager.py                     # unreviewed
-test/sandbox/test_holdings_sell.py                   # unreviewed
-test/sandbox/test_margin_scenarios.py                # unreviewed
 test/sandbox/test_orderbook_api.py                   # script
-test/sandbox/test_position_session_boundary.py       # unreviewed
 test/sandbox/test_rejected_order.py                  # script
 test/sandbox/test_stale_quote_guard.py               # unreviewed
 test/test_action_center.py                           # unreviewed
@@ -32,7 +24,6 @@ test/test_agent_config_page.py                       # unreviewed
 test/test_agent_engine_report_chats.py               # unreviewed
 test/test_agent_engine_routine_requests.py           # unreviewed
 test/test_agent_engine_save_requests.py              # unreviewed
-test/test_agent_failed_actions.py                    # unreviewed
 test/test_agent_flagship_parity.py                   # unreviewed
 test/test_agent_follow_ups.py                        # unreviewed
 test/test_agent_follow_ups_engines.py                # unreviewed
@@ -145,12 +136,7 @@ test/test_flattrade_preopen_history.py               # unreviewed
 test/test_flattrade_protocol.py                      # manual
 test/test_flow_builder_skill.py                      # unreviewed
 test/test_flow_custom_legs.py                        # unreviewed
-test/test_flow_default_product.py                    # unreviewed
-test/test_flow_final_fix.py                          # unreviewed
-test/test_flow_lifecycle_guards.py                   # unreviewed
 test/test_flow_market_hours.py                       # unreviewed
-test/test_flow_mcx_options.py                        # unreviewed
-test/test_flow_qa_regressions.py                     # unreviewed
 test/test_flow_webhook_payload.py                    # unreviewed
 test/test_flow_webhook_rate_limit.py                 # unreviewed
 test/test_flow_workflow_validator.py                 # unreviewed
@@ -303,7 +289,6 @@ test/test_sahi_streaming_codec.py                    # unreviewed
 test/test_samco_quote_feed.py                        # unreviewed
 test/test_samco_socket_close_race.py                 # unreviewed
 test/test_sandbox_pnl_snapshot_days.py               # unreviewed
-test/test_sandbox_stop_loss_cancel_modify.py         # unreviewed
 test/test_scalping_futures_contracts.py              # unreviewed
 test/test_scalping_risk_monitor.py                   # unreviewed
 test/test_scheduler_session_cleanup.py               # unreviewed
@@ -324,7 +309,6 @@ test/test_sip_schedule.py                            # unreviewed
 test/test_sip_service_validation.py                  # unreviewed
 test/test_sip_xirr.py                                # unreviewed
 test/test_slm_trigger_pricing_2390.py                # unreviewed
-test/test_smartorder_logic.py                        # unreviewed
 test/test_smtp_certificate_verification.py           # unreviewed
 test/test_smtp_error_messages.py                     # unreviewed
 test/test_socketio_connect_auth.py                   # unreviewed
@@ -377,7 +361,6 @@ test/test_tradesmart_master_contract_guard.py        # unreviewed
 test/test_tradesmart_rate_limiter.py                 # unreviewed
 test/test_tradesmart_rejections.py                   # unreviewed
 test/test_trading_calendar.py                        # unreviewed
-test/test_unanswered_order_writes.py                 # unreviewed
 test/test_update_check.py                            # unreviewed
 test/test_upstox_holdings_mapping.py                 # unreviewed
 test/test_upstox_login_refusal_logging.py            # unreviewed

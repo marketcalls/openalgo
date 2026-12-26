@@ -234,6 +234,78 @@ shows the built-in bot's. The command levels are now this one setting.
     once you come forward, and asks for the rest until you choose "As the bot"
     again in that chat.
 
+### Sandbox margin and stop-loss fixes
+
+- **A resting order keeps its margin.** Any fill used to release the margin of
+  every other resting order, which then could not be cancelled ("only ₹200.00 is
+  reserved"). Orders already in that state are repaired when the sandbox next
+  starts: their margin is blocked again, so the available balance can drop.
+- **A reversal holds the right margin.** Going from long 100 to short 50 held a
+  third of the margin the short needs, so 5x intraday became 15x.
+- **A triggered stop-limit order fills.** Once its trigger is touched it is a
+  limit order; it used to wait for the trigger again and miss the pullback. A
+  stop-limit order already open when you upgrade waits for its trigger once more.
+  The sandbox now records which stops were touched, so going back to 2.0.4.4,
+  moving a trigger and upgrading again does not fill one early.
+- **The order book lists every order still working**, whatever day it was placed,
+  so Cancel All reaches it too. Orders from earlier days were hidden while they
+  still held margin.
+- **Delivery buys settle at what they cost.** Overnight settlement used the wrong
+  amount when an order filled away from its quote, and could leave margin blocked
+  or hand it back.
+- Modifying an order now moves its margin with it, a rejected fill gives its
+  margin back, and very small orders can be cancelled.
+
+Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
+(#2802) and @vivek-darsanapu (#2412).
+
+### Sandbox: contract size, expiry, reset and modify
+
+- **Margin and expiry profit use the contract size.** Twenty contracts of 0.001
+  BTC blocked margin for twenty whole BTC, and an expired contract booked its
+  profit the same way. Indian contracts are unchanged.
+- **An expired contract whose margin cannot be released stays open** and is
+  tried again, instead of closing with its margin still blocked.
+- **A crypto position keeps the size of its contract.** A broker stops listing a
+  contract once it has expired, and one settled after that booked its profit as
+  if it were a whole coin. A position from before the upgrade gets its size at
+  the next start. When the size is not known anywhere, the position stays open
+  and keeps its margin, and the position book and a close by hand say why. A
+  sandbox reset frees the margin.
+- **The turnover in the cost report counts the contract size.** 20 contracts of
+  0.001 at 500 showed 10,000 instead of 10. Indian figures are unchanged.
+- **A GTT fires when it is the only thing in the book.** The polling engine
+  looked at GTTs only when an ordinary order was resting too.
+- **Crypto contracts settle at 17:30 IST** and the intraday square-off leaves
+  them alone. A crypto broker sees only the sandbox settings it uses.
+- **A position your current broker does not offer waits.** The square-off tried
+  to close it every minute after a switch to another market.
+- **Crypto prices keep every digit.** They were read at two decimals, so a stop
+  at 0.0849 fired at 0.08 and a coin below one cent showed 0.00. Orders, trades,
+  positions and GTTs now use the full price, for the ones already saved too.
+  Indian prices are read as before. A sandbox kept in a database other than
+  SQLite holds two decimals: it refuses a finer crypto price and says so.
+- **Crypto orders take fractions of a coin.** An order for 0.01 at a lot of 0.01
+  was refused, because quantities were cut to whole numbers. Orders, modifies,
+  GTTs, positions, profit, margin, the square-off and the exports now carry the
+  exact quantity, and a smart order to 0.5 trades to 0.5. Indian quantities and
+  live orders are unchanged. Flow and split orders still send whole quantities
+  and refuse a fraction in analyzer mode, and so does a sandbox kept in a database
+  other than SQLite. Close fractional positions before going back to 2.0.4.4,
+  which cannot read them (#2903).
+- **Reset clears GTT orders too.** One left active could fire into the new
+  account.
+- **A modify is checked like a new order.** An Indian quantity that is not a
+  whole number above zero is refused; 0.5 was stored as 0 and reported as a
+  success. A delivery sale cannot be raised past the shares held.
+- An old migration of the orders table, for installs from before 2.0.1.6, keeps
+  every column and index it finds. If it was interrupted, the next run brings
+  back the orders it had set aside: the ones that were still open come back
+  cancelled, and none from before the last sandbox reset comes back.
+
+Contributed by punksterlabs (#1628, #1703, #1659). Fractional quantities reported
+by venugopalreddy22169-a11y (#2903).
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest

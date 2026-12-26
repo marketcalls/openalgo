@@ -194,6 +194,68 @@ def test_the_minute_sweep_and_a_position_view_settle_once(monkeypatch):
     assert funds["realized"] == close_pnl
 
 
+def _settle_from_the_sweep(position_id):
+    from sandbox.position_manager import cleanup_expired_contracts
+
+    cleanup_expired_contracts()
+
+
+def _settle_from_the_position_book(position_id):
+    from database.sandbox_db import SandboxPositions
+    from sandbox.position_manager import PositionManager
+
+    position = SandboxPositions.query.filter_by(id=position_id).first()
+    PositionManager(USER)._check_and_close_expired_positions([position])
+
+
+SETTLERS = pytest.mark.parametrize(
+    "settle", [_settle_from_the_sweep, _settle_from_the_position_book]
+)
+
+
+@SETTLERS
+def test_an_expired_contract_books_pnl_in_contract_value_units(monkeypatch, settle):
+    """A contract worth 0.001 of the underlying books a thousandth of the price move."""
+    from types import SimpleNamespace
+
+    from sandbox import contract_size
+
+    monkeypatch.setattr(
+        contract_size,
+        "get_symbol_info",
+        lambda symbol, exchange: SimpleNamespace(contract_value=0.001),
+    )
+    expired = _seed_position("NIFTY01JAN24FUT", "NFO", "NRML", 10, 50000, 51000, 500)
+    _block(500)
+
+    settle(expired)
+
+    assert _position(expired) == (0, Decimal("0.00"))
+    funds = funds_of(USER)
+    assert funds["realized"] == Decimal("10.00")
+    assert funds["used"] == 0
+    assert funds["available"] == CAPITAL + Decimal("10.00")
+
+
+@SETTLERS
+def test_an_expired_position_stays_open_while_its_margin_cannot_be_released(settle):
+    """A refused release closes nothing and books nothing; the next pass settles it."""
+    expired = _seed_position("NIFTY01JAN24FUT", "NFO", "NRML", 50, 100, 90, 100000)
+
+    settle(expired)
+
+    assert _position(expired) == (50, Decimal("100000.00"))
+    funds = funds_of(USER)
+    assert funds["realized"] == 0
+    assert funds["available"] == CAPITAL
+
+    _block(100000)
+    settle(expired)
+
+    assert _position(expired) == (0, Decimal("0.00"))
+    assert funds_of(USER)["available"] == CAPITAL - Decimal("500.00")
+
+
 def test_t1_settlement_runs_once(monkeypatch):
     """Two catch-ups fold yesterday's CNC buy into the holding once."""
     from database.sandbox_db import SandboxHoldings, db_session
@@ -222,6 +284,34 @@ def test_t1_settlement_runs_once(monkeypatch):
     funds = funds_of(USER)
     assert funds["used"] == Decimal("100000.00")
     assert funds["available"] == CAPITAL - 170000
+
+
+def test_t1_frees_what_each_buy_reserved_and_pays_what_it_cost():
+    """Fills away from their quotes leave no margin behind at T+1.
+
+    The figures of 6 Nov 2026: BOSCHLTD reserved at its 51,240 quote and filled
+    at 51,270; ETERNAL reserved at 357.15 and filled at 357.10. Moving quantity
+    times the fill average took 871,590 for BOSCHLTD, left 897,722.25 for
+    ETERNAL's 898,106.50, refused that, and stranded the 897,722.25. The balance
+    pays what the shares cost, which is the value they enter the holdings at.
+    """
+    from database.sandbox_db import SandboxHoldings, db_session
+    from sandbox.holdings_manager import HoldingsManager
+
+    _seed_position("BOSCHLTD", "NSE", "CNC", 17, "51270", "50700", "871080")
+    _seed_position("ETERNAL", "NSE", "CNC", 2515, "357.10", "363.15", "898232.25")
+    _block("1769312.25")
+
+    ok, message = HoldingsManager(USER).process_t1_settlement()
+    assert ok, message
+
+    funds = funds_of(USER)
+    assert funds["used"] == Decimal("0.00")
+    assert funds["available"] == CAPITAL - Decimal("1769696.50")
+    db_session.remove()
+    held = {h.symbol: h.quantity for h in SandboxHoldings.query.filter_by(user_id=USER)}
+    db_session.remove()
+    assert held == {"BOSCHLTD": 17, "ETERNAL": 2515}
 
 
 def test_a_stale_mis_position_is_settled_once(monkeypatch):

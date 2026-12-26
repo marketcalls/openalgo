@@ -98,6 +98,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from agno.exceptions import RetryAgentRun
 
+from database.sandbox_types import quantity_read
 from services.agent.safety import audit as audit_trail
 from services.agent.safety.risk import RiskCode, Verdict, get_guard
 from services.agent.tools.base import OpenAlgoToolkit, extract_detail
@@ -300,7 +301,7 @@ def _decimal(value: Any) -> Decimal | None:
     return parsed if parsed.is_finite() else None
 
 
-def _smart_order_leg(target: int, held: int, action: str, quantity: int) -> tuple[str, int]:
+def _smart_order_leg(target: int, held: float, action: str, quantity: int) -> tuple[str, float]:
     """The side and size a smart order sends: the difference between ``target`` and ``held``.
 
     With no position and no target it sends ``quantity`` in ``action``. A target
@@ -1644,7 +1645,7 @@ class OrdersToolkit(OpenAlgoToolkit):
             logger.exception("Agent order tools could not read the platform analyzer toggle")
             return None
 
-    def _open_position_quantity(self, symbol: str, exchange: str, product: str) -> int | None:
+    def _open_position_quantity(self, symbol: str, exchange: str, product: str) -> float | None:
         """Read the signed quantity held in one symbol and product.
 
         Args:
@@ -1680,7 +1681,7 @@ class OrdersToolkit(OpenAlgoToolkit):
             return None
 
         held = _decimal(response.get("quantity"))
-        return int(held) if held is not None else None
+        return quantity_read(held, response.get("mode")) if held is not None else None
 
     def _square_off(self, symbol: str, exchange: str, product: str) -> Any:
         """Close one position by sending an offsetting order at market.

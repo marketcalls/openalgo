@@ -955,3 +955,17 @@ def test_a_missed_snapshot_gets_that_days_charges_from_that_days_trades(monkeypa
     assert snapshot.charges == D("20.00")
     assert snapshot.realized_pnl == 0
     db_session.remove()
+
+
+def test_a_crypto_venue_is_not_shown_the_settings_of_the_indian_exchanges(on_a_crypto_venue):
+    indian, _, _ = _request("api_get_configs")
+    crypto, _, _ = _request("api_get_configs", broker=on_a_crypto_venue)
+
+    assert set(indian["configs"]) == {"capital", "leverage", "square_off", "intervals", "expiry"}
+    assert set(crypto["configs"]) == set(indian["configs"]) - {"square_off"}
+    assert set(crypto["configs"]["leverage"]["configs"]) == {
+        "futures_leverage",
+        "option_buy_leverage",
+        "option_sell_leverage",
+    }
+    assert "equity_mis_leverage" in indian["configs"]["leverage"]["configs"]

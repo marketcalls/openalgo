@@ -185,6 +185,9 @@ def split_order_with_auth(
     try:
         split_size = int(split_data["splitsize"])
         total_quantity = int(split_data["quantity"])
+        if total_quantity != float(split_data["quantity"]) and get_analyze_mode():
+            error_message = "A split order takes a whole quantity"
+            return False, emit_analyzer_error(original_data, error_message), 400
         if split_size <= 0:
             error_message = "Split size must be greater than 0"
             if get_analyze_mode():

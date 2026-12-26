@@ -37,6 +37,8 @@ services/agent/documents.py::_Sheet.data::self._value_length  # benign: each rea
 services/agent/openui_names.py::Loops._loop::self._left  # benign: each Loops is made and used within one check or one report, and never shared
 utils/logging.py::SensitiveDataFilter.filter::record.exc_text  # benign: each log record belongs to the one call that emits it
 utils/logging.py::SensitiveDataFilter.filter::record.stack_info  # benign: each log record belongs to the one call that emits it
+sandbox/squareoff_manager.py::SquareOffManager._without_waiting::_announced_waiting  # benign: runs only inside a sweep, and _sweep_lock lets one sweep run at a time
+sandbox/stop_triggers.py::_table_exists::_table_seen  # benign: it only goes from False to True, and two threads that both look see the same table
 upgrade/migrate_smtp_simple.py::setup_unicode_output::sys.stdout  # benign: a one-shot command line migration, single threaded
 
 # --- Real races, fixes owned elsewhere --------------------------------------

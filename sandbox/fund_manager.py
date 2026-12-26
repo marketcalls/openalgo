@@ -37,11 +37,18 @@ from database.sandbox_db import (
     db_session,
     get_config,
 )
+from database.sandbox_types import quantity_asked
 from database.token_db import get_symbol_info
+from sandbox.charges import paisa
+from sandbox.resting_orders import (
+    describe_resting_reservations,
+    total_reserved_margin,
+)
 from utils.logging import get_logger
-from utils.symbol_utils import is_future, is_option
+from utils.symbol_utils import is_future, is_option, normalize_contract_value
 
 logger = get_logger(__name__)
+
 
 #: Every money column of a funds row. A write is applied only if none of them
 #: moved since it was read, so two writers can never both start from the same
@@ -122,7 +129,9 @@ def _expire_cached_funds(user_id) -> None:
             db_session.expire(obj)
 
 
-def write_funds_if_unchanged(user_id, snapshot: FundsSnapshot, new_values: dict) -> bool:
+def write_funds_if_unchanged(
+    user_id, snapshot: FundsSnapshot, new_values: dict, *, keeps_updated_at: bool = False
+) -> bool:
     """Write ``new_values`` only if the row still holds what ``snapshot`` read.
 
     Only the columns whose value actually changes are written, which is what
@@ -134,6 +143,8 @@ def write_funds_if_unchanged(user_id, snapshot: FundsSnapshot, new_values: dict)
         user_id: The funds row's owner.
         snapshot: The read the new values were computed from.
         new_values: Column name to new Decimal value.
+        keeps_updated_at: Leave the time of the last change as it is. The missed
+            daily reset goes by it, so a repair must not look like a trade.
 
     Returns:
         True if written (or there was nothing to write), False if another
@@ -142,6 +153,8 @@ def write_funds_if_unchanged(user_id, snapshot: FundsSnapshot, new_values: dict)
     changes = {name: value for name, value in new_values.items() if value != snapshot.values[name]}
     if not changes:
         return True
+    if keeps_updated_at:
+        changes["updated_at"] = SandboxFunds.updated_at
     stmt = update(SandboxFunds).where(SandboxFunds.user_id == user_id)
     for name in _MONEY_COLUMNS:
         column = getattr(SandboxFunds, name)
@@ -362,6 +375,9 @@ class FundManager:
             try:
                 logger.info(f"Resetting funds for user {self.user_id}")
 
+                SandboxPositions.query.filter_by(user_id=self.user_id).delete()
+                SandboxHoldings.query.filter_by(user_id=self.user_id).delete()
+
                 # Reset all fund values
                 funds.total_capital = self.starting_capital
                 funds.available_balance = self.starting_capital
@@ -377,10 +393,9 @@ class FundManager:
 
                 db_session.commit()
 
-                # Clear all positions and holdings
-                SandboxPositions.query.filter_by(user_id=self.user_id).delete()
-                SandboxHoldings.query.filter_by(user_id=self.user_id).delete()
-                db_session.commit()
+                # Orders and GTTs still rest after a reset, so they still hold
+                # their margin out of the new capital.
+                reconcile_margin(self.user_id)
 
                 logger.info(
                     f"Funds reset successfully for user {self.user_id} (Reset #{funds.reset_count})"
@@ -619,6 +634,40 @@ class FundManager:
             self._log_release(amount, realized_pnl, description)
         return ok, message
 
+    def stage_fill_margin(
+        self, freed: Decimal, held: Decimal, realized_pnl: Decimal, description: str = ""
+    ) -> tuple[bool, str]:
+        """Settle one fill's margin and P&L, WITHOUT committing.
+
+        The fill has happened, so nothing here is a refusal. A position that
+        needs more margin than its order reserved (the position it was to
+        close went away first) takes the balance below zero if it must, as a
+        charge does. An account holding less used margin than the fill frees
+        gives up only what it holds: the rest is already in its available
+        balance, and paying it out again would invent it.
+
+        Args:
+            freed: What the order had reserved plus what the closed part of
+                the position held.
+            held: What the position holds for the quantity this fill opened.
+            realized_pnl: P&L of the closed part; a loss is negative.
+            description: For the log line.
+
+        Returns:
+            ``(ok, message)``. Nothing is committed.
+        """
+
+        def compute(funds: dict) -> tuple[bool, str, dict]:
+            used = max(funds["used_margin"] - freed, Decimal("0.00")) + held
+            new_values = _released(funds, funds["used_margin"] - used, realized_pnl, True)
+            return True, f"Margin freed: ₹{freed}, held: ₹{held}, P&L: ₹{realized_pnl}", new_values
+
+        # No ensure, for the reason stage_charges gives.
+        ok, message = apply_funds_change(self.user_id, compute)
+        if ok:
+            logger.info(f"{message} for user {self.user_id}. {description}")
+        return ok, message
+
     def _log_release(self, amount, realized_pnl, description):
         logger.info(
             f"Released ₹{Decimal(str(amount))} margin for user {self.user_id}. "
@@ -643,19 +692,28 @@ class FundManager:
             logger.exception(f"Error releasing margin for user {self.user_id}: {e}")
             return False, f"Error releasing margin: {str(e)}"
 
-    def stage_transfer_margin_to_holdings(self, amount, description="", log=True):
+    def stage_transfer_margin_to_holdings(self, amount, description="", log=True, cost=None):
         """:meth:`transfer_margin_to_holdings` without the commit.
 
         T+1 settlement stages every transfer and commits once with the holding
         and position changes they belong to.
 
+        Args:
+            amount: The margin the position held.
+            description: For the log line.
+            log: Log the transfer here.
+            cost: What the shares cost, when that is not the margin held: an
+                order reserves at its own price or the quote and can fill at
+                another. The difference moves through the available balance.
+
         Returns:
             ``(ok, message)``. Nothing is committed.
         """
         amount = Decimal(str(amount))
+        paid = amount if cost is None else Decimal(str(cost))
 
         def compute(funds):
-            if amount <= 0:
+            if amount < 0 or paid <= 0:
                 return False, f"Transfer amount must be positive, got {amount}", None
 
             # Same ceiling as release_margin. This is the T+1 settlement
@@ -679,7 +737,10 @@ class FundManager:
             return (
                 True,
                 f"Margin transferred to holdings: ₹{amount}",
-                {"used_margin": funds["used_margin"] - amount},
+                {
+                    "used_margin": funds["used_margin"] - amount,
+                    "available_balance": funds["available_balance"] + (amount - paid),
+                },
             )
 
         ok, message = self._apply(compute)
@@ -900,7 +961,7 @@ class FundManager:
     def calculate_margin_required(self, symbol, exchange, product, quantity, price, action=None):
         """Calculate margin required for a trade based on leverage rules"""
         try:
-            quantity = abs(int(quantity))
+            quantity = abs(quantity_asked(quantity, exchange))
             price = Decimal(str(price))
 
             # Get symbol info to determine instrument type (from cache)
@@ -910,8 +971,17 @@ class FundManager:
                 logger.error(f"Symbol {symbol} not found on {exchange}")
                 return None, "Symbol not found"
 
-            # Calculate trade value (quantity × price)
-            trade_value = quantity * price
+            # contract_value scales notional for instruments where one contract is not one
+            # unit of the underlying (e.g. crypto derivatives: 0.001 BTC or 0.01 ETH per
+            # contract). It is 1.0 for equities and standard F&O, so this is a no-op there.
+            # The same normalizer scales realized/unrealized P&L in position_manager, so the
+            # margin/funds ledger stays consistent with the P&L ledger. Without it, margin is
+            # over-blocked by 1/contract_value (e.g. ~1000x for BTC), inflating used_margin
+            # and understating available cash.
+            contract_value = normalize_contract_value(symbol_obj.contract_value)
+
+            # Calculate trade value (quantity × price × contract_value)
+            trade_value = quantity * price * contract_value
 
             # Determine leverage based on action, product and symbol type
             leverage = self._get_leverage(exchange, product, symbol, action)
@@ -920,7 +990,10 @@ class FundManager:
                 return None, "Unable to determine leverage"
 
             # Calculate margin (always use leverage-based calculation)
-            margin = trade_value / Decimal(str(leverage))
+            # To the paisa, the precision the order, the position and the funds
+            # row are all read back with: a finer reservation could never be
+            # released again as the amount it was recorded as.
+            margin = paisa(trade_value / Decimal(str(leverage)))
 
             logger.debug(
                 f"Margin for {symbol} {exchange} {product} {action}: ₹{margin} (Trade value: ₹{trade_value}, Leverage: {leverage}x)"
@@ -1068,10 +1141,12 @@ def rebase_starting_capital(new_capital) -> int:
 
 def reconcile_margin(user_id, auto_fix=True):
     """
-    Reconcile used_margin in funds with actual margin blocked in positions.
+    Reconcile used_margin in funds with the margin its reservations hold: open
+    positions, resting orders and GTTs that have not fired.
 
-    This function detects and optionally fixes margin discrepancies that can occur
-    when position closures don't properly release margin.
+    A surplus is margin nothing holds any more and goes back to the available
+    balance. A shortfall is margin released while an order, a GTT or a position
+    still held it, and is taken out of the available balance again.
 
     Args:
         user_id: User ID to reconcile
@@ -1081,18 +1156,57 @@ def reconcile_margin(user_id, auto_fix=True):
         tuple: (has_discrepancy: bool, discrepancy_amount: Decimal, message: str)
     """
     try:
-        for _attempt in range(_FUNDS_WRITE_ATTEMPTS):
-            outcome = _reconcile_once(user_id, auto_fix)
-            if outcome is not None:
-                return outcome
-            # The CAS lost and _reconcile_once rolled back its write
-            # transaction. Read all inputs again before deciding.
+        # Only the write lock makes the reads below agree with the write: an
+        # order placed and cancelled between them leaves the funds row looking
+        # unchanged, so comparing the row would not notice it.
+        if auto_fix and not _lock_funds(user_id):
+            db_session.rollback()
+            return False, Decimal("0"), "No funds record found for user"
 
-        db_session.rollback()
+        snapshot = read_funds_snapshot(user_id)
+        if snapshot is None:
+            return False, Decimal("0"), "No funds record found for user"
+
+        reserved = total_reserved_margin(user_id)
+        current_used_margin = Decimal(str(snapshot.values["used_margin"] or 0))
+        discrepancy = current_used_margin - reserved
+
+        if discrepancy == 0:
+            if auto_fix:
+                db_session.rollback()
+            return False, Decimal("0"), "No margin discrepancy detected"
+
         logger.warning(
-            f"Margin reconciliation for user {user_id} skipped: funds kept changing while it ran"
+            f"Margin discrepancy detected for user {user_id}: "
+            f"used_margin={current_used_margin}, reserved={reserved}, "
+            f"discrepancy={discrepancy}"
         )
-        return False, Decimal("0"), "Funds changed during reconciliation; skipped"
+
+        if not auto_fix:
+            return (
+                True,
+                discrepancy,
+                f"Discrepancy of {discrepancy} detected but not fixed (auto_fix=False)",
+            )
+
+        new_values = {
+            "used_margin": reserved,
+            "available_balance": snapshot.values["available_balance"] + discrepancy,
+        }
+        if not write_funds_if_unchanged(user_id, snapshot, new_values, keeps_updated_at=True):
+            raise RuntimeError("the funds row changed while its write lock was held")
+        db_session.commit()
+
+        if discrepancy > 0:
+            outcome = f"Released {discrepancy} stuck margin."
+        else:
+            outcome = f"Blocked {-discrepancy} again for what still holds it."
+            resting = describe_resting_reservations(user_id)
+            if resting:
+                logger.warning(f"Resting orders holding margin for user {user_id}: {resting}")
+        logger.info(f"Margin reconciled for user {user_id}: {outcome} New used_margin={reserved}")
+
+        return True, discrepancy, f"Margin reconciled. {outcome}"
 
     except Exception as e:
         logger.exception(f"Error reconciling margin for user {user_id}: {e}")
@@ -1100,107 +1214,15 @@ def reconcile_margin(user_id, auto_fix=True):
         return False, Decimal("0"), f"Error during reconciliation: {str(e)}"
 
 
-def _reconcile_once(user_id, auto_fix):
-    """One read-compare-write pass of :func:`reconcile_margin`.
-
-    Args:
-        user_id: The account to reconcile.
-        auto_fix: Write the correction, or only report it.
-
-    Returns:
-        reconcile_margin's result tuple, or None when the funds row changed
-        between the read and the write and the pass must be repeated.
-    """
-
-    # Funds first. Every writer that moves position or GTT margin moves the
-    # funds row in the same commit (settlement, T+1, a GTT reserving or
-    # releasing), so any such commit landing between these reads changes the
-    # funds row after it was read, and the compare-and-set below refuses the
-    # write. Read the other way round, a settlement between the reads moved
-    # both while the funds row still matched its snapshot, and the correction
-    # re-blocked the margin the settlement had just released. A fill that opens
-    # or adds to a position moves margin from its order to the position without
-    # touching funds, and read in this order it cannot make a discrepancy
-    # appear either.
-    snapshot = read_funds_snapshot(user_id)
-    if snapshot is None:
-        return False, Decimal("0"), "No funds record found for user"
-
-    # Calculate total margin blocked across all open positions. populate_existing
-    # so the margins are the committed ones, not copies this session loaded
-    # earlier (a second pass, a pooled thread).
-    positions = SandboxPositions.query.filter_by(user_id=user_id).populate_existing().all()
-    total_position_margin = sum(
-        Decimal(str(pos.margin_blocked or 0))
-        for pos in positions
-        if pos.quantity != 0  # Only count open positions
+def _lock_funds(user_id) -> bool:
+    """Take the database's write lock on a funds row until the next commit or rollback."""
+    locked = db_session.execute(
+        update(SandboxFunds)
+        .where(SandboxFunds.user_id == user_id)
+        .values(used_margin=SandboxFunds.used_margin, updated_at=SandboxFunds.updated_at),
+        execution_options={"synchronize_session": False},
     )
-
-    # Active GTTs hold margin too. Without counting them a resting GTT looks
-    # exactly like a leaked reservation, and with auto_fix on that would
-    # release the very margin the GTT needs to place its order when it
-    # fires.
-    try:
-        from database.sandbox_db import SandboxGTT
-
-        total_gtt_margin = sum(
-            Decimal(str(gtt.margin_blocked or 0))
-            for gtt in SandboxGTT.query.filter_by(user_id=user_id, gtt_status="active")
-            .populate_existing()
-            .all()
-        )
-    except Exception:
-        logger.exception(
-            "Could not total active GTT margin during reconciliation; "
-            "skipping reconciliation rather than risk releasing it"
-        )
-        return False, Decimal("0"), "GTT margin unavailable; reconciliation skipped"
-
-    total_position_margin += total_gtt_margin
-
-    # used_margin as read above, fresh from the database: a copy read earlier
-    # would decide the discrepancy on a balance that has since moved.
-    current_used_margin = Decimal(str(snapshot.values["used_margin"] or 0))
-
-    # Calculate discrepancy
-    discrepancy = current_used_margin - total_position_margin
-
-    if discrepancy == 0:
-        return False, Decimal("0"), "No margin discrepancy detected"
-
-    # Log the discrepancy
-    logger.warning(
-        f"Margin discrepancy detected for user {user_id}: "
-        f"used_margin={current_used_margin}, position_margin={total_position_margin}, "
-        f"discrepancy={discrepancy}"
-    )
-
-    if not auto_fix:
-        return (
-            True,
-            discrepancy,
-            f"Discrepancy of {discrepancy} detected but not fixed (auto_fix=False)",
-        )
-
-    # Fix the discrepancy by adjusting used_margin and available_balance, but
-    # only if the funds row is still what was read: an order that blocked
-    # margin in between would otherwise have its block erased.
-    new_values = {
-        "used_margin": total_position_margin,
-        "available_balance": snapshot.values["available_balance"] + discrepancy,
-    }
-    if not write_funds_if_unchanged(user_id, snapshot, new_values):
-        db_session.rollback()
-        return None
-    db_session.commit()
-
-    logger.info(
-        f"Margin reconciled for user {user_id}: "
-        f"Released {discrepancy} stuck margin, "
-        f"new used_margin={total_position_margin}"
-    )
-
-    return True, discrepancy, f"Margin reconciled. Released {discrepancy} stuck margin."
+    return locked.rowcount == 1
 
 
 def reconcile_all_users_margin():
@@ -1235,7 +1257,7 @@ def reconcile_all_users_margin():
         logger.info(
             f"=== Margin reconciliation complete: "
             f"{users_checked} users checked, {discrepancies_found} discrepancies fixed, "
-            f"total margin released: {total_released} ==="
+            f"net margin released: {total_released} ==="
         )
 
         return {
@@ -1251,39 +1273,11 @@ def reconcile_all_users_margin():
 
 def validate_margin_consistency(user_id):
     """
-    Validate that used_margin equals sum of position margins.
+    Validate that used_margin equals what the positions, resting orders and GTTs hold.
     Call this after position updates to detect issues early.
 
     Returns:
         tuple: (is_consistent: bool, discrepancy: Decimal)
     """
-    try:
-        # Calculate total margin blocked across all open positions
-        positions = SandboxPositions.query.filter_by(user_id=user_id).all()
-        total_position_margin = sum(
-            Decimal(str(pos.margin_blocked or 0))
-            for pos in positions
-            if pos.quantity != 0  # Only count open positions
-        )
-
-        # Get current used_margin from funds
-        funds = SandboxFunds.query.filter_by(user_id=user_id).first()
-        if not funds:
-            return True, Decimal("0")  # No funds = no discrepancy to report
-
-        current_used_margin = Decimal(str(funds.used_margin or 0))
-        discrepancy = current_used_margin - total_position_margin
-
-        if discrepancy != 0:
-            logger.warning(
-                f"Margin inconsistency for user {user_id}: "
-                f"used_margin={current_used_margin}, position_margin={total_position_margin}, "
-                f"discrepancy={discrepancy}"
-            )
-            return False, discrepancy
-
-        return True, Decimal("0")
-
-    except Exception as e:
-        logger.exception(f"Error validating margin for user {user_id}: {e}")
-        return True, Decimal("0")  # Don't block operations on validation error
+    found, discrepancy, _message = reconcile_margin(user_id, auto_fix=False)
+    return not found, discrepancy

@@ -691,6 +691,11 @@ export default function Positions() {
                                   exchange={position.exchange}
                                   className="font-mono font-medium"
                                 />
+                                {position.message && (
+                                  <p className="text-text-2 max-w-sm text-xs whitespace-normal">
+                                    {position.message}
+                                  </p>
+                                )}
                               </TableCell>
                               <TableCell>
                                 <Badge variant="secondary" className="font-mono">
@@ -887,6 +892,7 @@ export default function Positions() {
                       }
                       percent={<span className={signTone(pnlPercent)}>{percent(pnlPercent)}</span>}
                       percentLabel="P&L %"
+                      note={position.message}
                       actions={
                         isOpen ? (
                           <Button

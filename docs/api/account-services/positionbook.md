@@ -89,6 +89,9 @@ curl -X POST http://127.0.0.1:5000/api/v1/positionbook \
 | average_price | string | Average entry price |
 | ltp | string | Last traded price |
 | pnl | string | Profit/Loss |
+| lot_size | number or null | Analyzer mode and crypto brokers: the size of one contract (0.001 for a contract of 0.001 BTC). null in analyzer mode when it is not known |
+| waiting | boolean | Analyzer mode only: the position is open, but the logged-in broker does not offer the instrument, so it has no price |
+| message | string | Analyzer mode only: what keeps an open position from being closed, else empty |
 | average_price_basis | string | Present only when `average_price` and `pnl` are **not** measured from what the position cost. See below. |
 
 ## When the Entry Price Is Not Available

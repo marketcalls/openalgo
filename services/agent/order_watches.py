@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any
 
 from database import agent_db
+from database.sandbox_types import quantity_read
 from services.agent import check_backs, events
 from services.agent.prompts import ASSISTANT_NAME
 from utils.db_sessions import session_cleanup
@@ -46,7 +47,7 @@ class OrderState:
     symbol: str = ""
     exchange: str = ""
     action: str = ""
-    quantity: int = 0
+    quantity: float = 0
     filled: int = 0
     average_price: float = 0.0
     reason: str = ""
@@ -78,22 +79,23 @@ def _one_line(value: object, limit: int) -> str:
 
 def state_of_update(event: Any) -> OrderState:
     """The state an ``order.update`` event reports."""
+    mode = getattr(event, "mode", "")
     return OrderState(
         status=status_of(getattr(event, "order_status", "")),
         symbol=_one_line(getattr(event, "symbol", ""), 60),
         exchange=_one_line(getattr(event, "exchange", ""), 20),
         action=_one_line(getattr(event, "action", ""), 8).upper(),
-        quantity=int(_number(getattr(event, "quantity", 0))),
-        filled=int(_number(getattr(event, "filled_quantity", 0))),
+        quantity=quantity_read(_number(getattr(event, "quantity", 0)), mode),
+        filled=quantity_read(_number(getattr(event, "filled_quantity", 0)), mode),
         average_price=_number(getattr(event, "average_price", 0)),
         reason=_one_line(getattr(event, "rejection_reason", ""), REASON_CHARS),
     )
 
 
-def state_of_order(order: Mapping[str, Any]) -> OrderState:
-    """The state an order book row reports."""
+def state_of_order(order: Mapping[str, Any], mode: object = "") -> OrderState:
+    """The state an order book row reports, read in the ``mode`` its answer names."""
     status = status_of(order.get("order_status"))
-    quantity = int(_number(order.get("quantity")))
+    quantity = quantity_read(_number(order.get("quantity")), mode)
     return OrderState(
         status=status,
         symbol=_one_line(order.get("symbol"), 60),
@@ -272,4 +274,4 @@ def read_state(watched: agent_db.WatchedOrder) -> OrderState | None:
             {"orderid": watched.orderid, "strategy": ASSISTANT_NAME}, api_key=api_key
         )
     order = order_of(response) if ok else None
-    return state_of_order(order) if order is not None else None
+    return state_of_order(order, response.get("mode")) if order is not None else None
