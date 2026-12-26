@@ -2824,6 +2824,7 @@ class ScalpingRiskMonitor:
             return get_api_key_for_tradingview(user.username)
         finally:
             self._remove_session("database.user_db")
+            self._remove_session("database.auth_db")
 
     def _resolve_auth(self):
         """Resolve (api_key, auth_token, broker) for positionbook + exits.

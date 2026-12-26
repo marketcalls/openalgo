@@ -8,6 +8,7 @@ import json
 import threading
 import time
 from contextlib import contextmanager
+from types import SimpleNamespace
 
 import pytest
 from flask import Flask
@@ -20,7 +21,7 @@ import services.analyzer_service as analyzer
 import services.scalping_risk_monitor_service as mod
 import services.telegram_bot_service as telegram
 import services.websocket_client as websocket_client
-from database import auth_db, scalping_db, settings_db, token_db
+from database import auth_db, scalping_db, settings_db, token_db, user_db
 from services.scalping_exit import StopExit
 from utils import broker_keys, stream_registry
 from utils.constants import INVALID_API_KEY
@@ -974,6 +975,23 @@ def test_the_stops_follow_a_new_api_key(desk, server, monkeypatch):
     assert desk.monitor._ws.api_key == "new key"
     assert not client.alive
     assert server.sign_ins == ["key", "key", "new key"]
+
+
+def test_the_look_for_the_api_key_leaves_no_session_open(monkeypatch):
+    """The thread that asks can live for as long as a stop has no prices."""
+    monkeypatch.setattr(user_db, "find_user_by_username", lambda: SimpleNamespace(username="u"))
+    monkeypatch.setattr(auth_db, "get_api_key_for_tradingview", lambda _name: auth_db.db_session())
+    monitor = mod.ScalpingRiskMonitor()
+    left_open = []
+
+    def look() -> None:
+        monitor._resolve_api_key()
+        left_open.append(auth_db.db_session.registry.has())
+
+    thread = threading.Thread(target=look)
+    thread.start()
+    thread.join(10)
+    assert left_open == [False]
 
 
 def test_a_key_check_that_failed_does_not_cost_the_prices(desk, server, monkeypatch):
