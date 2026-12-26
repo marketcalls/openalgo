@@ -352,6 +352,30 @@ volume have no volume distribution. Load earlier history to include additional
 sessions. Very fine rows or large TPO composites may reach the calculation limit;
 the terminal reports this so you can increase row size or reduce the period.
 
+## Approximate Footprint
+
+Open **Chart type → Approximate Footprint** for a snapshot of the six most
+recent candles. Choose an intraday interval from 10 seconds through one hour.
+The option appears on individual instruments with volume when the broker
+advertises one-second or five-second history. It is disabled during replay.
+Use **Refresh** to update the snapshot. On narrow screens, scroll sideways
+to see earlier candles.
+
+The heading shows the source resolution. The terminal tries one-second OHLCV
+first and falls back to five-second history when available. Missing bars show
+a dash. The newest candle may still be forming.
+
+Each row starts at the price on the left and spans the displayed row size.
+Volume is spread evenly over the ticks in each source candle's range. Its
+close relative to the low and high sets the estimated buy share, with an
+even split for a flat range. Each cell shows estimated sell × buy and total
+volume. The shaded width compares that total with the busiest cell. Arrows
+mark a side at least three times as large as the other. Delta is estimated
+buy volume minus estimated sell volume.
+
+OHLCV cannot identify the actual trade sequence, aggressor side or volume
+at each price. Treat these values as estimates.
+
 ## One-Click Trading
 
 **This is the setting to understand before you trade from the chart.**

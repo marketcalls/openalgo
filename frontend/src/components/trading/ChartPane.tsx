@@ -92,7 +92,8 @@ function IndicatorIcon({ className }: { className?: string }) {
   )
 }
 
-import type { IntervalGroup } from '@/lib/trading/intervals'
+import { footprintSources } from '@/lib/trading/footprint'
+import { type IntervalGroup, intervalSeconds } from '@/lib/trading/intervals'
 import { lotInfoText } from '@/lib/trading/legend'
 import { isProfileKind } from '@/lib/trading/profileSettings'
 import {
@@ -153,6 +154,7 @@ import {
 // while open, so their code is fetched on the first opening rather than with
 // every chart.
 const AlertsDialog = lazy(() => import('./AlertsDialog').then((m) => ({ default: m.AlertsDialog })))
+const FootprintDialog = lazy(() => import('./FootprintDialog'))
 const ChartDataDialog = lazy(() =>
   import('./ChartDataDialog').then((m) => ({ default: m.ChartDataDialog }))
 )
@@ -434,6 +436,7 @@ export function ChartPane({
     chartTypeRef.current = chartType
   })
   const [sym, setSym] = useState<SymbolView | null>(null)
+  const [footprint, setFootprint] = useState<TradingTerminal | null>(null)
   const [branding, setBranding] = useState<BrandingLink | null>(null)
   const [qty, setQty] = useState(1)
   const [wsState, setWsState] = useState('connecting')
@@ -595,12 +598,14 @@ export function ChartPane({
       },
       onIntervalChange: (iv) => {
         if (!current) return
+        setFootprint(null)
         setIntervalState(iv)
         intervalCbRef.current?.(paneId, iv)
       },
       onWsState: (s) => current && setWsState(s),
       onSymbolLoaded: (view) => {
         if (!current) return
+        setFootprint(null)
         setSym(view)
         setQty(1)
         symbolCbRef.current?.(paneId, `${view.exchange}:${view.symbol}`)
@@ -635,6 +640,7 @@ export function ChartPane({
       },
       onReplayChange: (state) => {
         if (!current) return
+        if (state) setFootprint(null)
         setReplay(state)
         setPicking(terminalRef.current?.replayPickingBar() ?? false)
         setReplayLoading(terminalRef.current?.replayLoadingBars() ?? false)
@@ -1054,10 +1060,26 @@ export function ChartPane({
     : ''
 
   const chartTypeDef = CHART_TYPES[chartType] ?? CHART_TYPES.candlestick
+  const footprintAvailable =
+    sym &&
+    !sym.synthetic &&
+    !sym.quoteOnly &&
+    footprintSources(intervalGroups.flatMap((group) => group.items)).length > 0
+  const period = intervalSeconds(interval) ?? 0
+  const footprintReady =
+    footprintAvailable &&
+    period >= 10 &&
+    period <= 3600 &&
+    !transitionLocked &&
+    !replay &&
+    !picking &&
+    !replayLoading &&
+    (!workspaceReplay || workspaceReplay.phase === 'idle')
   // The three chart-owned settings editors are deliberately lightweight host
   // overlays rather than Radix dialogs. Publish their presence on the pane so
   // the page-level Escape handler can dismiss only the top surface.
   const paneDialogOpen =
+    (footprint !== null && !!footprintReady) ||
     searchOpen ||
     pickerOpen ||
     chartSettings !== null ||
@@ -1257,6 +1279,20 @@ export function ChartPane({
                   ))}
                 </div>
               ))}
+              {footprintAvailable && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    disabled={!footprintReady}
+                    className="gap-2 text-sm"
+                    onSelect={() => setFootprint(terminalRef.current)}
+                  >
+                    <span className="h-4 w-4">{chartTypeIcon('chart-histogram')}</span>
+                    Approximate Footprint
+                    {(period < 10 || period > 3600) && ' (10s–1h)'}
+                  </DropdownMenuItem>
+                </>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
 
@@ -2405,6 +2441,18 @@ export function ChartPane({
         )}
       </div>
 
+      {footprint && footprintReady && sym && (
+        <Suspense fallback={null}>
+          <FootprintDialog
+            key={JSON.stringify([sym.exchange, sym.symbol, interval])}
+            terminal={footprint}
+            symbol={sym.symbol}
+            interval={interval}
+            container={menuHost}
+            onClose={() => setFootprint(null)}
+          />
+        </Suspense>
+      )}
       {searchOpen && (
         <Suspense fallback={null}>
           <SymbolSearchDialog

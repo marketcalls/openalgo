@@ -293,6 +293,7 @@ import {
   UNSCOPED_DRAWINGS,
 } from './drawingScope'
 import { DRAW_TOOL_METADATA } from './drawingToolMetadata'
+import { loadFootprint } from './footprint'
 import { fmtPrice, money, priceDp, snapTick, tickSize } from './format'
 import { factsFor } from './instrumentFacts'
 import {
@@ -7480,6 +7481,53 @@ export class TradingTerminal {
   }
   supportedIntervals(): readonly string[] {
     return this.availableIntervals
+  }
+
+  /** A read-only snapshot of the six most recent intraday bars. Never read ahead in replay. */
+  async footprintSnapshot(signal: AbortSignal) {
+    const { sym, rest, chart, interval } = this
+    const seconds = intervalSeconds(interval)
+    if (
+      !sym ||
+      sym.quoteOnly ||
+      sym.synthetic ||
+      !rest ||
+      !chart ||
+      this.destroyed ||
+      this.replayOwnsDisplay() ||
+      !seconds ||
+      seconds < 10 ||
+      seconds > 3600
+    )
+      return null
+    const starts = this.rawBars.slice(-6).map((bar) => bar.time)
+    const zone = chart.timezone()
+    const data = await loadFootprint(
+      rest,
+      { symbol: sym.symbol, exchange: sym.exchange, tick: this.tick() },
+      this.availableIntervals,
+      starts,
+      seconds,
+      signal
+    )
+    if (
+      !data ||
+      this.destroyed ||
+      this.sym !== sym ||
+      this.replayOwnsDisplay() ||
+      interval !== this.interval ||
+      chart !== this.chart
+    )
+      return null
+    return {
+      ...data,
+      zone,
+      labels: data.columns.map(({ time }) => ({
+        date: utcSecondsToZonedDateString(time, zone),
+        time: formatZonedTime(time, zone),
+      })),
+      decimals: this.dp(),
+    }
   }
   activeRange(): string | null {
     return this.rangeChoice?.interval === this.interval ? this.rangeChoice.id : null
