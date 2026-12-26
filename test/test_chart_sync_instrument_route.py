@@ -23,14 +23,14 @@ from pathlib import Path
 import pytest
 from flask import Flask, jsonify
 
-from test.test_device_auth_guard import (
+from test_device_auth_guard import (
     LAN_DEVICE,
     bearer,
     device_env,  # noqa: F401
     device_token,
     forbid_web_session,
 )
-from test.test_device_auth_tokens import oauth_store  # noqa: F401
+from test_device_auth_tokens import oauth_store  # noqa: F401
 from utils import oauth_tokens
 from utils.chart_sync.credentials import Credentials, CredentialsUnavailable
 

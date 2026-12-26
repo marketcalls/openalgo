@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from flask import Flask
 
-from test.test_device_auth_tokens import oauth_store  # noqa: F401
+from test_device_auth_tokens import oauth_store  # noqa: F401
 
 ROOT = Path(__file__).resolve().parents[1]
 
