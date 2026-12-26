@@ -8,22 +8,145 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### orjson removed
+
+- **OpenAlgo no longer installs orjson**, which has known vulnerabilities, one
+  of them critical (GHSA-x24x-6cph-g679, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm), and no
+  fixed release. Only kaleido, which draws the Telegram `/chart` images, needed
+  it; kaleido 1.5.2 with choreographer 1.4.0 does not. The charts look the same.
+- **Upgrade from 2.0.4.4:** there is nothing to set. After the normal update
+  OpenAlgo no longer uses orjson. Docker, Windows, macOS and local installs also
+  remove it then; an Ubuntu server removes its leftover copy at the update after
+  that. A strategy of your own that imports orjson stops working once it is
+  removed: use Python's `json` instead.
+- **axios 1.22.0** closes GHSA-6746-99mh-37fc and GHSA-26pv-57r2-4g6r in the web
+  pages. Two packages that only build them, domutils and postcss-selector-parser, are raised as well.
+
+### Dashboard charts in the assistant's answers
+
+A view the assistant draws can now be a whole dashboard: headline numbers,
+donuts, rankings, time series, maps, heatmaps and before-and-after charts, on
+your own data or on figures from a web page it opened.
+
+- **A number nobody read is always labelled.** Only a figure read by OpenAlgo
+  or a connector counts as read. One the assistant wrote, also as text ("24k"),
+  as a fallback, through a picker's value or worked into a read one, says
+  "Numbers typed by the assistant" or names the page it came from, in new and in
+  saved chats.
+- **Market figures are never typed into a dashboard**: a price, a candle,
+  volume, open interest, a Greek or P&L must be read. Price-to-book, an issue
+  price, inflation, a volume in tonnes or a company's P&L statement may come
+  from the web, labelled.
+- Before-and-after, interval and distribution charts stay readable on a phone
+  and in the /trading panel: each row's name and value stand above its plot.
+- A report sent to Telegram, WhatsApp, Slack or Discord carries the figures the
+  assistant wrote into a dashboard as its cards show them: the same totals,
+  units, order and rows, with a count of the rows a card hides. It says first
+  where they came from, so the line is no longer lost when a long report is
+  cut, and names the cards and numbers that only the view in OpenAlgo shows.
+
+### Nubra market data on Market Data V2
+
+Nubra stops its first market data service on 31 December 2026. Quotes, depth,
+charts, history, live prices and the prices behind the option tools now come
+from its replacement.
+
+- An index shows its open, high and low after the close, and a future its open
+  interest. Both read 0 before.
+- An index's depth answers its price, with an empty order book.
+- A symbol Nubra does not know is answered with an error that says what to do,
+  where it was answered with a price of 0 before.
+- Open interest in a quote can be up to 30 seconds old.
+- Minute history reaches back further, at least a year for a listed share.
+- 1 second candles go back about a week and carry no open interest.
+- A history that cannot be read in full is an error, where the missing part was
+  left out silently before.
+- Live prices carry the open interest of futures and options.
+- The MCX indices stream live prices.
+- When Nubra ends the session, live prices wait for your next login instead of
+  reconnecting over and over.
+- Order updates use Nubra's current order feed. They connect to no other address
+  when Nubra cannot be asked for it.
+- **After upgrading:** download the master contract, or log in to Nubra again.
+  Until then 35 less common indices have no quote or chart.
+
+### Nubra holdings
+
+- Holdings on Nubra show the quantity you hold and its last price. Both read 0
+  before, while the invested value and profit were right.
+
+### Slack and Discord chat apps
+
+Talk to your bots from a Slack or Discord direct message, as on Telegram and
+WhatsApp: connect your own app in Agent settings, Chat apps, then pair with a
+one-time code. Neither needs a public address.
+
+- Approve or deny a call from its buttons, start and stop chats, pick a bot,
+  and on Discord also use one server channel, where only you are answered but
+  everyone who can open the channel reads the answers, positions included.
+- An approval card shows every character of the call, hidden ones included,
+  and no message makes Slack or Discord open a link a bot wrote.
+- **Also send to** Slack or Discord says where it goes: your direct message
+  when you had paired one, otherwise the alert channel. A report for your
+  direct message is never sent to the alert channel instead.
+- Disconnect or unpair while a bot is still answering, and nothing more of that
+  answer is sent. It stays in the chat in OpenAlgo. The same goes for a report
+  still waiting to be sent, and a question a report asked there is no longer
+  answered from it, also when you pair another account. The question rule holds
+  for Telegram and WhatsApp too.
+- A question is answered only in the chat it was asked in: a message in your
+  Discord server channel never answers one asked in your direct message.
+- An approval card is answered only by the account it was sent to, in every chat
+  app. An account you pair in its place is told to answer it in the Inbox. On
+  WhatsApp the same goes for cards and questions sent before you linked a phone
+  again, the same one or another.
+- **Upgrade from 2.0.4.4:** nothing to do. The first start records that your
+  routines, check-backs and watches that already send to Slack or Discord go to
+  the alert channel they use now, and they stay there when you pair the app.
+  `upgrade/migrate_all.py` does the same if you run it. If another program holds
+  the database then, OpenAlgo finishes its start by itself within a few minutes,
+  and chats wait until it can hide your saved keys.
+- **If you go back to 2.0.4.4:** it knows only the alert channel, so a report you
+  chose for your direct message goes there meanwhile. A routine you edit there
+  sends nothing to Slack or Discord once you come forward, until you turn that
+  channel off in Also send to, save, then turn it on again.
+- If it is ever not on record where a routine's Slack or Discord goes, nothing
+  is sent there, and the Automations list and the log say so and what to do.
+
 ### AI engines: install, sign in, ready
 
-- **An AI engine tests itself after you sign in.** Setting up an engine is now
-  install, sign in, ready: its safety check starts by itself once, on one
-  short request, and the card shows "Checking safety" and then "Ready". An
-  engine you signed in to somewhere else waits until you press Set up on its
-  row, which says so and then starts the same check. A check
-  that does not pass is not repeated by itself. One that could not start says
-  why on the engine's row, and Set up or Test tries it again. Without an
+- **One button sets an engine up.** Set up on an engine's row takes the next
+  step still missing, and the row says what that is and what it costs before
+  you press:
+  - OpenCode is downloaded for you (the row shows the size and then how far it
+    is), and its safety check follows by itself. OpenAlgo first looks for it on
+    your machine once more, and downloads nothing when you installed it since.
+  - Codex and Antigravity show their sign-in link at once, and the check
+    follows once you have signed in.
+  - An engine found signed in is checked.
+  - Claude Code, Codex and Antigravity are still installed with their maker's
+    own command, and Claude Code is signed in to in a terminal: the card shows
+    the command, and Check again goes on from there.
+  - The card lists install, sign in and safety test, and where each stands.
+    Close the page, restart OpenAlgo or lose the connection, and the same button
+    goes on from the step still missing. A step that stopped says why.
+  - On an engine you switched off, Set up only opens the card.
+  - The engine's name opens and closes its card and starts nothing. While the
+    card is open, its button reads Close and only closes it.
+  - The row says whether the check is paid with an account or an API key.
+- **An AI engine tests itself after you set it up.** Its safety check starts by
+  itself once, on one short request, and the card shows "Checking safety" and
+  then "Ready". A check that does not pass is not repeated by itself. One that
+  did not finish says why on the engine's row, and Set up or Test runs it
+  again. Without an
   OpenAlgo API key, which the check needs, the row says so. Turn all of this off with
   "Test engines automatically", which was "Re-test engines automatically
   after they update"; if you had that off, it stays off for sign-ins too.
 - **An engine that passed its safety check is ready for chats.** The "Use for
   chats" switch is gone for every engine: its models are in the model menu as
-  soon as it passes. An engine that fails answers no chat until it passes. To
-  stop using one, sign it out.
+  soon as it passes. An engine that fails answers no chat until it passes. An
+  engine is only used where you pick it. Signed out, it leaves the menu; OpenCode
+  answers on its free models without a sign-in, so it stays there.
 - **Every engine's card has a Test button**, with how the last test ended,
   when, and whether you or OpenAlgo started it. When it cannot run yet, the
   card says why. Version, program, models, sign out and the program path are
@@ -33,7 +156,10 @@ fix, live in [docs/releases](releases/).
 - **Upgrade from 2.0.4.4:** nothing to run, and updating OpenAlgo tests no
   engine that never passed.
   - An engine you had turned on stays on, with its models.
-  - An engine you had turned off stays off. No chat, bot or routine set to it
+  - An engine you had turned off stays off, also when you deleted its models
+    and chats, unless you had tested it again after you turned it off and then
+    deleted them: what 2.0.4.4 saved cannot tell that one from an engine that
+    was never on. No chat, bot or routine set to an engine that is off
     runs, and OpenAlgo never tests it by itself, even after its program updates.
     Its row says "Off". Press Test on its card to use it again: once it passes,
     everything set to it runs on it again.
@@ -88,10 +214,25 @@ shows the built-in bot's. The command levels are now this one setting.
 - Every approval card, and the Telegram and WhatsApp approval texts, show the
   chat's level. Text from another bot, a webhook or a web page that claims an
   approval or a level change approves nothing.
-- **Upgrade from 2.0.4.4:** run `upgrade/migrate_all.py` (it adds three empty
-  columns). Every existing bot and chat works exactly as before: everything
+- **Upgrade from 2.0.4.4:** nothing to do. The first start adds three empty
+  columns, and `upgrade/migrate_all.py` does the same if you run it. Every
+  existing bot and chat works exactly as before: everything
   but commands asks, and commands keep their level. The bot's Approval level
   page says "Set before approval levels" until you choose a level.
+- A chat you gave its own command level in 2.0.4.4 keeps it for commands and asks
+  for everything else, also when you give its bot Full access here, until you
+  choose a level in that chat.
+- Two changes to a bot's commands saved at the same moment no longer undo each
+  other: changing its folder never brings back a level you just lowered.
+- **If you go back to 2.0.4.4 and change a level there**, that level holds for
+  commands once you come forward, and everything else asks until you choose a
+  level again. Two cases are easy to miss:
+  - Turning commands off and on in 2.0.4.4 sets Ask for approval by itself. A bot
+    you had at Full access then asks again once you come forward, until you
+    choose Full access again on its Approval level page.
+  - A chat you set to "As the bot" in 2.0.4.4 follows its bot for commands only
+    once you come forward, and asks for the rest until you choose "As the bot"
+    again in that chat.
 
 ### Sandbox margin and stop-loss fixes
 
@@ -137,6 +278,35 @@ Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
 - NFO and BFO options show their closing open interest instead of 0.
 - Still 0 after the close: an index's open, high and low, and a future's open
   interest, which Nubra's quote service does not send then.
+
+### Orders at Paytm, IIFL Capital and CoinDCX go out once
+
+- **An order whose answer is unclear is not sent again.** The broker may have
+  taken the first one, so you could end up with the same order twice. It
+  happened at Paytm after a timeout, a dropped connection or a server error, at
+  IIFL Capital after "Something went wrong, please try after some time", and at
+  CoinDCX after a web page in place of an answer. This covers placing, changing
+  and cancelling an order.
+- **You are told to check the order book.** The message says that the order may
+  have been placed, instead of "Request failed after retries", "timed out",
+  "internal error" or the text of a web page.
+- **An order that surely never left is still tried again at Paytm**, up to three
+  times within about half a minute, when no connection could be made. After that
+  the message says that nothing was sent.
+- **Close all at IIFL Capital says what to check.** When an order gets no answer,
+  it stops there, says how many positions it did not try, and tells you to look at
+  the order book and your open positions.
+- **Close all at Paytm no longer says that everything is closed** when one of the
+  orders failed. It says how many were closed and how many were not.
+- **Close all at Paytm and IIFL Capital no longer says that everything is closed**
+  when your open positions could not be read, for example because the broker had
+  logged you out. It says so, and sends nothing.
+- **The Positions page shows what went wrong** when Close or Close all fails, for
+  example that you should check the order book, instead of only "Failed to close".
+- **A cancel that Paytm refused shows Paytm's reason**, not an internal error.
+- Order books, positions and other reads are repeated as before. So is an order
+  that IIFL Capital or CoinDCX refused because too many were sent at once.
+- **Upgrade from 2.0.4.4:** nothing to run.
 
 ## [2.0.4.4] - 2026-12-20
 

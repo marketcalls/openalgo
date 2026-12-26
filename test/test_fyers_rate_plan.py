@@ -28,10 +28,10 @@ class Clock:
 
 
 @pytest.fixture
-def clock(monkeypatch):
+def clock(monkeypatch, module_sleep):
     c = Clock()
+    module_sleep(rl, c.sleep)
     monkeypatch.setattr(rl.time, "time", c.time)
-    monkeypatch.setattr(rl.time, "sleep", c.sleep)
     monkeypatch.setattr(rl, "_last_call_time", 0.0)
     monkeypatch.setattr(rl, "_last_by_category", dict.fromkeys(rl._last_by_category, 0.0))
     monkeypatch.setattr(rl, "_minute", {k: rl.deque() for k in rl._minute})

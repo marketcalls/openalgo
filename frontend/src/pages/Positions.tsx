@@ -65,6 +65,18 @@ interface Preferences {
   filters: FilterState
 }
 
+/**
+ * The server's sentence for a failed close, whatever its status, or the fallback when a broker's web
+ * page or an object came in its place. `serverSentence` passes on a 409 or 429 only, and the advice to
+ * check the order book before closing again comes with a 5xx.
+ */
+function serverMessage(error: unknown, fallback: string): string {
+  const { response } = error as { response?: { data?: { message?: unknown } } }
+  const said = response?.data?.message
+  if (typeof said !== 'string' || said.length > 400 || /<\/?[a-z!]/i.test(said)) return fallback
+  return said.trim() || fallback
+}
+
 function parseSymbol(symbol: string, exchange: string) {
   if (exchange === 'NSE' || exchange === 'BSE') {
     return { underlying: symbol, expiry: null, strike: null, optionType: null }
@@ -457,8 +469,8 @@ export default function Positions() {
       } else {
         showToast.error(response.message || 'Failed to close position', 'positions')
       }
-    } catch (_err) {
-      showToast.error('Failed to close position', 'positions')
+    } catch (error) {
+      showToast.error(serverMessage(error, 'Failed to close position'), 'positions')
     }
   }
 
@@ -471,8 +483,8 @@ export default function Positions() {
       } else {
         showToast.error(response.message || 'Failed to close all positions', 'positions')
       }
-    } catch (_err) {
-      showToast.error('Failed to close all positions', 'positions')
+    } catch (error) {
+      showToast.error(serverMessage(error, 'Failed to close all positions'), 'positions')
     }
   }
 

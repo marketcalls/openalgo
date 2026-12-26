@@ -77,10 +77,10 @@ def test_requests_falling_out_of_the_window_free_their_slots():
     )
 
 
-def test_a_full_window_blocks_until_the_oldest_ages_out(monkeypatch):
+def test_a_full_window_blocks_until_the_oldest_ages_out(monkeypatch, module_sleep):
     """Verify the wait is computed, without actually sleeping 15 minutes."""
     slept = []
-    monkeypatch.setattr(rl.time, "sleep", slept.append)
+    module_sleep(rl, slept.append)
 
     now = time.monotonic()
     budget = rl.MAX_REQUESTS_PER_WINDOW - rl.SAFETY_MARGIN
