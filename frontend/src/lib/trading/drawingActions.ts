@@ -38,6 +38,62 @@ export type DrawTier = Pick<
  * this; the terminal turns it into the tier's eraser mode.
  */
 export const ERASER_TOOL = 'eraser'
+export const CROSSHAIR_TOOL = 'crosshair'
+
+/**
+ * Keep the chart's native hover readout, but don't start a pan, selection
+ * or drawing when inspecting. Touch has no hover before a tap and sends
+ * pointerleave on lift, so seed the first point and keep it until disarmed.
+ */
+export function inspectCandles(container: HTMLElement): () => void {
+  const controller = new AbortController()
+  const options = { capture: true, signal: controller.signal }
+  const onPlot = (event: PointerEvent) =>
+    event.target === container || event.target instanceof HTMLCanvasElement
+  container.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.button !== 0 || !onPlot(event)) return
+      event.stopImmediatePropagation()
+      if (!event.isPrimary) return
+      container.dispatchEvent(
+        new PointerEvent('pointermove', {
+          clientX: event.clientX,
+          clientY: event.clientY,
+          pointerId: event.pointerId,
+          pointerType: event.pointerType,
+          isPrimary: true,
+        })
+      )
+    },
+    options
+  )
+  container.addEventListener(
+    'pointermove',
+    (event) => {
+      if (!event.isPrimary && event.pointerType === 'touch') event.stopImmediatePropagation()
+    },
+    options
+  )
+  container.addEventListener(
+    'pointerup',
+    (event) => {
+      if (event.button === 0 && onPlot(event)) event.stopImmediatePropagation()
+    },
+    options
+  )
+  container.addEventListener(
+    'pointerleave',
+    (event) => {
+      if (event.pointerType === 'touch') event.stopImmediatePropagation()
+    },
+    options
+  )
+  return () => {
+    controller.abort()
+    container.dispatchEvent(new PointerEvent('pointerleave'))
+  }
+}
 
 /** The tool's name as the rail lists it, else its id spaced out. */
 export function drawingToolName(tool: string): string {
@@ -53,7 +109,7 @@ export function drawingToolName(tool: string): string {
  * arm, never per pointer move.
  */
 export function toolCursorValue(tier: DrawTier, tool: string | null): string | null {
-  if (tool === ERASER_TOOL) return 'crosshair'
+  if (tool === ERASER_TOOL || tool === CROSSHAIR_TOOL) return 'crosshair'
   if (!tool || !tier.DRAWING_TOOL_ICONS[tool]) return null
   try {
     return tier.toolCursor(tool)
