@@ -19,6 +19,7 @@ import time
 
 from broker.hdfcsky.api.baseurl import get_client_id
 from database.token_db import get_symbol_info, get_token
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price
 
@@ -237,7 +238,8 @@ def _protect_market_order(data, auth_token, pricetype, action, fallback_price):
         if pricetype == "SL-M":
             base_price = float(data.get("trigger_price", 0) or 0)
         else:
-            quote = BrokerData(auth_token).get_quotes(symbol, exchange)
+            with price_read():
+                quote = BrokerData(auth_token).get_quotes(symbol, exchange)
             base_price = float(quote.get("ltp") or 0)
 
         if base_price <= 0:

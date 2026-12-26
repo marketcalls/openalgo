@@ -55,7 +55,10 @@ the db/ directory on NFS/SMB mounts.
 
 import sqlite3
 import sqlite3.dbapi2
+import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
@@ -72,6 +75,22 @@ LOCK_RETRY_BUDGET_S = 15.0
 #: Gap between attempts. Under eventlet this is a yield, which is the entire
 #: point: it lets the lock holder run and commit.
 LOCK_RETRY_POLL_S = 0.05
+
+_patience = threading.local()
+
+
+@contextmanager
+def lock_wait(seconds: float) -> Iterator[None]:
+    """Give up on a busy write lock after ``seconds`` in this thread, not the usual 15.
+
+    For a write that something more urgent waits behind.
+    """
+    previous = getattr(_patience, "seconds", None)
+    _patience.seconds = seconds
+    try:
+        yield
+    finally:
+        _patience.seconds = previous
 
 
 def _is_locked(exc: sqlite3.OperationalError) -> bool:
@@ -92,7 +111,8 @@ def _retrying(call, *args):
     except sqlite3.OperationalError as exc:
         if not _is_locked(exc):
             raise
-    deadline = time.monotonic() + LOCK_RETRY_BUDGET_S
+    patience = getattr(_patience, "seconds", None)
+    deadline = time.monotonic() + (LOCK_RETRY_BUDGET_S if patience is None else patience)
     while True:
         time.sleep(LOCK_RETRY_POLL_S)
         try:

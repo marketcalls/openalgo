@@ -22,6 +22,7 @@ for Nuvama to accept or refuse.
 
 from broker.nuvama.mapping.exchange import nuvama_exchange
 from database.token_db import get_br_symbol, get_symbol_info, get_token
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
 
@@ -161,7 +162,8 @@ def apply_market_protection(data, auth_token):
         try:
             from broker.nuvama.api.data import BrokerData
 
-            ltp = float(BrokerData(auth_token).get_quotes(symbol, exchange).get("ltp") or 0)
+            with price_read():
+                ltp = float(BrokerData(auth_token).get_quotes(symbol, exchange).get("ltp") or 0)
         except Exception as e:
             logger.warning(f"MPP: no quote for {exchange}:{symbol} ({e})")
 

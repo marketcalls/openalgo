@@ -16,6 +16,9 @@ and asks the bot service to send it.
 
 from __future__ import annotations
 
+import threading
+import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -26,7 +29,12 @@ from database.whatsapp_db import (
     get_bot_config,
     get_whatsapp_user_by_username,
 )
-from services.alerts.formatting import SEPARATOR, AlertMessage, build_message
+from services.alerts.formatting import (
+    SEPARATOR,
+    STOP_EXIT_NOTICE,
+    AlertMessage,
+    build_message,
+)
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -34,6 +42,10 @@ logger = get_logger(__name__)
 # Non-blocking dispatch pool. Bounded so a flood of orders can't spawn
 # unbounded threads. Matches the size of the Telegram alert pool.
 alert_executor = ThreadPoolExecutor(max_workers=5, thread_name_prefix="whatsapp_alert")
+
+#: Longest a notice about a stop waits for WhatsApp to connect. After a restart
+#: OpenAlgo finds a stop that needs the trader before the device is back.
+CONNECT_WAIT_SECONDS = 120
 
 
 def _username_of(api_key: str) -> str | None:
@@ -55,6 +67,10 @@ class WhatsAppAlertService:
 
     def __init__(self) -> None:
         self.enabled = True
+        #: Notices about stops that are not sent yet: (jid, message, wait until).
+        self._stop_notices: deque[tuple[str, str, float]] = deque()
+        self._lock = threading.Lock()
+        self._is_sending_notices = False
 
     # ------------------------------------------------------------------
     # Formatting. The fields come from services/alerts/formatting.py, which
@@ -123,6 +139,49 @@ class WhatsAppAlertService:
             logger.exception("Error sending WhatsApp alert")
             return False
 
+    def _dispatch(self, order_type: str, whatsapp_jid: str, message: str) -> None:
+        """Send an alert without holding up the caller.
+
+        Those about a stop wait for a connection and go out in order, on one
+        daemon thread: Python waits for the pool's threads when OpenAlgo stops.
+        """
+        if order_type != STOP_EXIT_NOTICE:
+            alert_executor.submit(self.send_alert_sync, whatsapp_jid, message)
+            return
+        with self._lock:
+            wait_until = time.monotonic() + CONNECT_WAIT_SECONDS
+            self._stop_notices.append((whatsapp_jid, message, wait_until))
+            if not self._is_sending_notices:
+                threading.Thread(
+                    target=self._send_stop_notices, name="whatsapp-stop-notice", daemon=True
+                ).start()
+                self._is_sending_notices = True
+
+    def _send_stop_notices(self) -> None:
+        """Send what waits, one after the other. A notice that fails holds up no other."""
+        try:
+            while True:
+                with self._lock:
+                    if not self._stop_notices:
+                        self._is_sending_notices = False
+                        return
+                    notice = self._stop_notices.popleft()
+                try:
+                    self._send_once_connected(*notice)
+                except Exception:
+                    logger.exception("A WhatsApp notice about a stop was not sent")
+        except BaseException:
+            with self._lock:
+                self._is_sending_notices = False
+            raise
+
+    def _send_once_connected(self, whatsapp_jid: str, message: str, wait_until: float) -> None:
+        from services.whatsapp_bot_service import whatsapp_bot_service
+
+        while not whatsapp_bot_service.is_ready() and time.monotonic() < wait_until:
+            time.sleep(1.0)
+        self.send_alert_sync(whatsapp_jid, message)
+
     def send_order_alert(
         self,
         order_type: str,
@@ -171,7 +230,7 @@ class WhatsAppAlertService:
             if cfg.get("is_paired") and owner_username and username == owner_username:
                 # `to=None` triggers wars's single-arg send() → owner. We
                 # don't need own_jid (wars 0.1.3 doesn't expose it anyway).
-                alert_executor.submit(self.send_alert_sync, "", message)
+                self._dispatch(order_type, "", message)
                 logger.info(
                     f"WhatsApp alert queued for owner user={username} type={order_type}"
                 )
@@ -181,7 +240,7 @@ class WhatsAppAlertService:
             wa_user = get_whatsapp_user_by_username(username)
             if wa_user and wa_user.get("notifications_enabled"):
                 whatsapp_jid = wa_user["whatsapp_jid"]
-                alert_executor.submit(self.send_alert_sync, whatsapp_jid, message)
+                self._dispatch(order_type, whatsapp_jid, message)
                 logger.info(
                     f"WhatsApp alert queued for linked user={username} jid={whatsapp_jid} type={order_type}"
                 )

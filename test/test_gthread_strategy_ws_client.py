@@ -30,13 +30,16 @@ from pathlib import Path
 import pytest
 from websockets.asyncio.server import serve
 
+from database import auth_db
 from services import websocket_client as wc
+from utils import broker_keys
+from utils.constants import INVALID_API_KEY
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ProxyStub:
-    """A websocket server on an ephemeral port that accepts any API key.
+    """A websocket server on an ephemeral port that accepts any API key but the ``unknown_key``.
 
     ``drop_after_auth`` closes each connection with an error code shortly after
     acknowledging it, as a proxy restart does. The pause is longer than
@@ -47,7 +50,13 @@ class ProxyStub:
 
     def __init__(self, drop_after_auth=False):
         self.drop_after_auth = drop_after_auth
+        self.answers_sign_in = True
+        self.sign_in_error = None
+        self.unknown_key = None
+        self.on_sign_in = lambda: None
+        self.subscribed = []
         self.auths = 0
+        self._open = set()
         self.port = None
         self._ready = threading.Event()
         self._loop = asyncio.new_event_loop()
@@ -56,11 +65,42 @@ class ProxyStub:
         self._thread.start()
         assert self._ready.wait(10), "the stub proxy did not start"
 
+    def drop(self):
+        """Close every connection, as the proxy does after a broker login."""
+        for websocket in list(self._open):
+            closing = websocket.close(code=1012, reason="Broker credentials changed")
+            asyncio.run_coroutine_threadsafe(closing, self._loop).result(10)
+
     async def _handler(self, websocket):
+        self._open.add(websocket)
+        try:
+            await self._answer(websocket)
+        finally:
+            self._open.discard(websocket)
+
+    async def _answer(self, websocket):
         async for message in websocket:
             data = json.loads(message)
+            if data.get("action") == "subscribe":
+                self.subscribed.append([s["symbol"] for s in data["symbols"]])
+                answer = {
+                    "type": "subscribe",
+                    "status": "success",
+                    "subscriptions": [{**s, "status": "success"} for s in data["symbols"]],
+                    "request_id": data.get("request_id"),
+                }
+                await websocket.send(json.dumps(answer))
             if data.get("action") == "authenticate":
                 self.auths += 1
+                self.on_sign_in()
+                if not self.answers_sign_in:
+                    continue
+                is_known = data["api_key"] != self.unknown_key
+                if self.sign_in_error or not is_known:
+                    reason = self.sign_in_error if is_known else INVALID_API_KEY
+                    error = {"status": "error", "message": reason}
+                    await websocket.send(json.dumps(error))
+                    continue
                 await websocket.send(json.dumps({"type": "auth", "status": "success"}))
                 if self.drop_after_auth:
                     await asyncio.sleep(self.DROP_AFTER_SECONDS)
@@ -103,8 +143,10 @@ def _wait_until(predicate, timeout):
 
 @pytest.fixture
 def fast_backoff(monkeypatch):
-    """A short reconnect backoff, so a run of drops takes seconds."""
+    """A short reconnect backoff with a broker login, so a run of drops takes seconds."""
     monkeypatch.setattr(wc.WebSocketClient, "RECONNECT_MAX_BACKOFF_SECONDS", 0.05)
+    monkeypatch.setattr(wc.WebSocketClient, "SIGN_IN_WAITS_SECONDS", (0.05,), raising=False)
+    monkeypatch.setattr(broker_keys, "read_login_mark", lambda: "login", raising=False)
 
 
 @pytest.fixture
@@ -150,6 +192,256 @@ def test_a_failed_connect_leaves_no_thread_behind(fast, forget_clients):
     assert _wait_until(lambda: threading.active_count() <= baseline, 5), (
         f"{threading.active_count() - baseline} thread(s) left running by failed connects"
     )
+
+
+@pytest.mark.parametrize("how", ["an error", "no answer"])
+def test_a_reconnect_that_is_not_signed_in_is_repeated(fast_backoff, monkeypatch, caplog, how):
+    monkeypatch.setattr(wc.WebSocketClient, "SIGN_IN_TIMEOUT_SECONDS", 0.1, raising=False)
+    stub = ProxyStub()
+    client = wc.WebSocketClient("gt-sign-in-key", host="127.0.0.1", port=stub.port)
+    try:
+        assert client.connect()
+        stub.sign_in_error = "Failed to connect to broker" if how == "an error" else None
+        stub.answers_sign_in = how == "an error"
+        with caplog.at_level("WARNING", logger=wc.logger.name):
+            stub.drop()
+            assert _wait_until(lambda: stub.auths > 13, 20), f"{stub.auths} sign-ins, then none"
+        stub.sign_in_error, stub.answers_sign_in = None, True
+        assert _wait_until(lambda: client.authenticated, 5)
+    finally:
+        client.disconnect()
+        stub.close()
+
+    refused = [r for r in caplog.records if "did not accept the sign-in" in r.getMessage()]
+    assert len(refused) == 6  # attempts 1 to 5 and 10
+    assert not [r for r in caplog.records if r.name == wc.logger.name and r.levelname == "ERROR"]
+
+
+class Refused:
+    """A client whose reconnects are refused at the broker. Its waits are over at once."""
+
+    def __init__(self, monkeypatch):
+        self.login = "login of today"
+        self.at_wait = {}
+        self.slept = []
+        self.read_on = set()
+        self.sign_ins_at = []
+        self.stub = ProxyStub()
+        self.client = wc.WebSocketClient("gt-refused-key", host="127.0.0.1", port=self.stub.port)
+        monkeypatch.setattr(broker_keys, "read_login_mark", self._read_login, raising=False)
+        assert self.client.connect()
+        monkeypatch.setattr(self.client, "_sleep_while_running", self._sleep)
+
+    def _read_login(self):
+        self.read_on.add(threading.current_thread().name)
+        if isinstance(self.login, Exception):
+            raise self.login
+        return self.login
+
+    async def _sleep(self, seconds, until=None):
+        self.slept.append(seconds)
+        self.sign_ins_at.append(self.stub.auths - 1)
+        self.at_wait.get(len(self.slept), lambda: None)()
+        if len(self.slept) >= 200:
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
+
+    def refuse(self, waits):
+        """Drop the connection and refuse what follows. Returns the first waits after that."""
+        self.stub.sign_in_error = "401 Unauthorized"
+        self.stub.drop()
+        assert _wait_until(lambda: len(self.slept) >= waits, 20)
+        return self.slept[:waits]
+
+    def sign_in_when(self, wait, login):
+        """At that wait the trader logs in to the broker, and the broker accepts again."""
+
+        def log_in():
+            self.login = login
+            self.stub.sign_in_error = None
+
+        self.at_wait[wait] = log_in
+
+
+@pytest.fixture
+def refused(monkeypatch):
+    refused = Refused(monkeypatch)
+    yield refused
+    refused.client.disconnect()
+    refused.stub.close()
+
+
+@pytest.mark.parametrize("login", ["login of today", RuntimeError("database is locked")])
+def test_refused_sign_ins_come_after_longer_and_longer_waits(refused, login):
+    refused.login = login
+
+    slept = refused.refuse(waits=19)
+
+    # The first is the wait after the drop. No wait is longer than a look at the login.
+    assert slept == [2] + [2, 4, 8, 16, 30] + [30, 30] + [30] * 4 + [30] * 4 + [30] * 3
+    sign_ins = refused.sign_ins_at[1:]
+    assert sign_ins == [1, 2, 3, 4, 5] + [6] * 2 + [7] * 4 + [8] * 4 + [9] * 3
+
+
+def test_without_a_broker_login_only_every_60th_look_signs_in(refused):
+    refused.login = None
+
+    slept = refused.refuse(waits=91)
+
+    assert slept == [2] + [30] * 90
+    assert refused.sign_ins_at[1:] == [1] * 60 + [2] * 30
+    assert refused.read_on == {"openalgo-ws-dispatch"}
+
+
+@pytest.mark.parametrize("before", [None, "login of yesterday"])
+def test_a_broker_login_brings_the_prices_back_at_the_next_look(refused, before):
+    refused.login = before
+    refused.sign_in_when(15, login="login of today")
+    refused.refuse(waits=15)
+
+    assert _wait_until(lambda: refused.client.authenticated, 5)
+    assert len(refused.slept) == 15
+
+
+def test_the_waits_start_small_again_after_a_new_broker_login(refused):
+    refused.at_wait[9] = lambda: setattr(refused, "login", "second login of today")
+
+    slept = refused.refuse(waits=13)
+
+    assert slept == [2] + [2, 4, 8, 16, 30] + [30, 30] + [30] + [2, 4, 8, 16]
+
+
+def test_a_sign_in_that_is_asked_for_ends_the_wait_and_keeps_the_count(refused, monkeypatch):
+    monkeypatch.setattr(wc.WebSocketClient, "SIGN_IN_GAP_SECONDS", 0, raising=False)
+    refused.at_wait[9] = lambda: refused.client.sign_in_soon()
+
+    slept = refused.refuse(waits=16)
+
+    assert slept == [2] + [2, 4, 8, 16, 30] + [30, 30] + [30] + [30] * 4 + [30] * 3
+    assert refused.sign_ins_at[7:] == [6] + [7] + [8] * 4 + [9] * 3
+
+
+def test_a_sign_in_asked_for_during_a_failing_try_comes_after_the_gap(fast_backoff, monkeypatch):
+    monkeypatch.setattr(wc.WebSocketClient, "SIGN_IN_WAITS_SECONDS", (60,), raising=False)
+    monkeypatch.setattr(wc.WebSocketClient, "SIGN_IN_GAP_SECONDS", 0.7, raising=False)
+    sent_at = []
+    stub = ProxyStub()
+    client = wc.WebSocketClient("gt-asked-key", host="127.0.0.1", port=stub.port)
+
+    def on_sign_in():
+        sent_at.append(time.monotonic())
+        if len(sent_at) == 1:
+            client.sign_in_soon()
+
+    try:
+        assert client.connect()
+        stub.on_sign_in = on_sign_in
+        stub.sign_in_error = "Failed to connect to broker"
+        stub.drop()
+        assert _wait_until(lambda: len(sent_at) == 2, 10)
+        time.sleep(1.2)
+    finally:
+        client.disconnect()
+        stub.close()
+
+    assert sent_at[1] - sent_at[0] >= 0.65
+    assert len(sent_at) == 2
+
+
+def test_a_client_stops_at_once_while_it_reads_the_broker_login(fast_backoff, monkeypatch):
+    is_reading, is_let_go = threading.Event(), threading.Event()
+    monkeypatch.setattr(
+        broker_keys, "read_login_mark", lambda: is_reading.set() or is_let_go.wait(20)
+    )
+    stub = ProxyStub()
+    client = wc.WebSocketClient("gt-reading-key", host="127.0.0.1", port=stub.port)
+    try:
+        assert client.connect()
+        stub.sign_in_error = "Failed to connect to broker"
+        stub.drop()
+        assert is_reading.wait(10)
+        client.disconnect()
+        assert not client.thread.is_alive()
+    finally:
+        is_let_go.set()
+        stub.close()
+
+
+@pytest.mark.parametrize("stored", [False, RuntimeError("database is locked")])
+def test_a_key_check_that_failed_does_not_end_the_client(fast_backoff, monkeypatch, stored):
+    def is_api_key_replaced(_api_key):
+        if isinstance(stored, Exception):
+            raise stored
+        return stored
+
+    monkeypatch.setattr(auth_db, "is_api_key_replaced", is_api_key_replaced, raising=False)
+    stub = ProxyStub()
+    client = wc.WebSocketClient("gt-checked-key", host="127.0.0.1", port=stub.port)
+    try:
+        assert client.connect()
+        client.subscribe([{"symbol": "SBIN", "exchange": "NSE"}], mode="LTP")
+        stub.unknown_key = "gt-checked-key"
+        stub.drop()
+        assert _wait_until(lambda: stub.auths >= 4, 10)
+        assert client.alive
+        stub.unknown_key = None
+        assert _wait_until(lambda: len(stub.subscribed) == 2, 10)
+        assert client.authenticated
+        assert stub.subscribed == [["SBIN"], ["SBIN"]]
+    finally:
+        client.disconnect()
+        stub.close()
+
+
+def test_a_client_ends_when_its_api_key_was_replaced(fast_backoff, forget_clients, monkeypatch):
+    read_on = []
+
+    def is_api_key_replaced(_api_key):
+        read_on.append(threading.current_thread().name)
+        return True
+
+    monkeypatch.setattr(auth_db, "is_api_key_replaced", is_api_key_replaced, raising=False)
+    baseline = threading.active_count()
+    stub = ProxyStub()
+    forget_clients.append("gt-old-key")
+    errors = []
+    try:
+        client = wc.get_websocket_client("gt-old-key", host="127.0.0.1", port=stub.port)
+        client.register_callback("error", errors.append)
+        stub.unknown_key = "gt-old-key"
+        stub.drop()
+        assert _wait_until(lambda: not client.alive, 10)
+        assert _wait_until(lambda: not client._dispatch_thread.is_alive(), 5)
+        assert stub.auths == 2
+        assert [e["message"] for e in errors] == [INVALID_API_KEY]
+        assert read_on == ["openalgo-ws-dispatch"]
+    finally:
+        wc.close_websocket_client("gt-old-key")
+        stub.close()
+    assert _wait_until(lambda: threading.active_count() <= baseline, 5)
+
+
+def test_a_first_connect_that_is_refused_signs_in_once(fast, forget_clients):
+    stub = ProxyStub()
+    stub.sign_in_error = "Failed to connect to broker"
+    forget_clients.append("gt-first-key")
+    try:
+        with pytest.raises(ConnectionError):
+            wc.get_websocket_client("gt-first-key", host="127.0.0.1", port=stub.port)
+        assert stub.auths == 1
+    finally:
+        stub.close()
+
+
+def test_the_port_is_the_one_this_openalgo_listens_on(fast_backoff, forget_clients, monkeypatch):
+    stub = ProxyStub()
+    monkeypatch.setenv("WEBSOCKET_PORT", str(stub.port))
+    forget_clients.append("gt-own-port-key")
+    try:
+        assert wc.get_websocket_client("gt-own-port-key").connected
+        assert stub.auths == 1
+    finally:
+        stub.close()
 
 
 def test_a_slow_connect_for_one_key_does_not_hold_up_another(
@@ -346,6 +638,46 @@ def test_the_strategy_tick_feed_registers_once_on_each_client_it_is_given():
         assert bare.callbacks["auth"] == [feed._on_auth]
     finally:
         feed.stop()
+
+
+@pytest.mark.parametrize("is_logged_out", [False, True])
+def test_the_strategy_tick_feed_follows_a_new_api_key(
+    fast, forget_clients, monkeypatch, is_logged_out
+):
+    from services.strategy_module import tick_feed as tf
+
+    monkeypatch.setattr(broker_keys, "is_logged_out", lambda: is_logged_out, raising=False)
+    monkeypatch.setattr(tf, "REPLACE_WS_SEC", 0.05, raising=False)
+    stub = ProxyStub()
+    keys = ["gt-old-key"]
+    monkeypatch.setattr(auth_db, "is_api_key_replaced", lambda key: key != keys[-1], raising=False)
+    forget_clients.extend(["gt-old-key", "gt-new-key"])
+    feed = tf.RiskTickFeed(
+        ws_provider=lambda key: wc.get_websocket_client(key, host="127.0.0.1", port=stub.port),
+        quote_fetcher=lambda symbols, api_key: (True, {"results": []}, 200),
+        api_key_provider=lambda: keys[-1],
+        poll_interval_sec=0.05,
+    )
+    try:
+        feed.add_run_subscriptions(1, [("SBIN", "NSE"), ("INFY", "NSE")])
+        old = feed._ws
+        assert stub.subscribed == [["SBIN", "INFY"]]
+
+        keys.append("gt-new-key")
+        stub.unknown_key = "gt-old-key"
+        stub.drop()
+        assert _wait_until(lambda: not old.alive, 10)
+        if is_logged_out:
+            time.sleep(0.5)
+            assert stub.auths == 2
+        else:
+            assert _wait_until(lambda: len(stub.subscribed) == 2, 10)
+            assert stub.subscribed[1] == ["SBIN", "INFY"]
+            assert feed._ws.api_key == "gt-new-key"
+            assert feed._ws.has_callback("market_data", feed.on_tick)
+    finally:
+        feed.stop()
+        stub.close()
 
 
 # ---------------------------------------------------------------------------

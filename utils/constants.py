@@ -3,6 +3,9 @@ Constants used throughout the application.
 Reference: https://docs.openalgo.in/api-documentation/v1/order-constants
 """
 
+#: What the market data server answers to an API key that it does not know.
+INVALID_API_KEY = "Invalid API key"
+
 # Exchange Types
 EXCHANGE_NSE = "NSE"  # NSE Equity
 EXCHANGE_NFO = "NFO"  # NSE Futures & Options
