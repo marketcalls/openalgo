@@ -12,6 +12,7 @@ import {
   strategyQueryKeys,
   updateStrategy,
   useExpiryResolution,
+  useLotSize,
 } from '@/api/strategy_module'
 import {
   Field,
@@ -40,10 +41,13 @@ import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import {
   allowedProductsForLegs,
+  batchLotCapForSave,
+  batchLotLimit,
   convertLegKind,
   DIRECTION_ACCEPTS,
   defaultProductForLegs,
   defaultQtyMode,
+  derivativeExchangeFor,
   freshBatchLeg,
   freshSignalLeg,
   isDerivativeExchange,
@@ -80,6 +84,7 @@ import {
   type UniverseTab,
 } from '@/types/strategy_module'
 import { showToast } from '@/utils/toast'
+import { useDebouncedValue } from '@/hooks/useDebouncedValue'
 import { LegCard, type LegExpiryState, SignalLegCard } from './wizard/LegCards'
 import { StrikePickerDialog } from './wizard/StrikePickerDialog'
 import { TokenRevealDialog } from './wizard/TokenRevealDialog'
@@ -202,6 +207,18 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
     if (closedUniverse) return seeded ?? TAB_DEFAULT_EXCHANGE[tab]
     return chosenExchange ?? seeded ?? TAB_DEFAULT_EXCHANGE[tab]
   }, [underlying, seededUnderlyings, tab, chosenExchange, closedUniverse])
+
+  // Batch legs share the strategy's underlying, so the lot ceiling is one
+  // lookup for the whole form on the derivatives venue the legs resolve on.
+  // Signal legs name their own instruments and carry their own caps, so the
+  // lookup stays off there.
+  const settledUnderlying = useDebouncedValue(underlying, 300)
+  const batchQuantity = useLotSize(
+    settledUnderlying,
+    derivativeExchangeFor(underlyingExchange),
+    !isSignal
+  )
+  const lotLimit = batchLotLimit(batchQuantity.freezeQty, batchQuantity.maxLotSize)
 
   const exchangeChoices = TAB_UNDERLYING_EXCHANGES[tab]
 
@@ -355,6 +372,13 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
         }
       }
     }
+    const validationLotCap = batchLotCapForSave({
+      freezeAwareCap: lotLimit.max,
+      stored: editing ?? null,
+      underlying,
+      underlyingExchange,
+      legs,
+    })
     for (const leg of legs) {
       if (isSignal) {
         if (!leg.symbol?.trim()) return `Leg ${leg.id}: symbol is required`
@@ -388,8 +412,10 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
           return `Leg ${leg.id}: pick a strike, or switch the leg to ATM-relative`
         }
       }
-      // Shares on cash, lots on a derivative. They are not the same number.
-      const cap = maxBatchQuantityFor(leg.segment)
+      // Shares on cash, lots on a derivative. They are not the same number -
+      // and on a derivative the ceiling is the freeze-aware one the server
+      // will enforce, not the flat fallback.
+      const cap = maxBatchQuantityFor(leg.segment, validationLotCap)
       if ((leg.lots ?? 1) > cap) {
         const counted = leg.segment === 'cash' ? 'quantity' : 'lots'
         return `Leg ${leg.id}: ${counted} cannot be more than ${cap.toLocaleString('en-IN')}`
@@ -756,6 +782,7 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
               tab={tab}
               index={index}
               expiry={expiryStateFor(leg)}
+              lotLimit={lotLimit}
               onChange={(next) => updateLeg(index, next)}
               onRemove={() => removeLeg(index)}
               onOpenStrikePicker={() => setStrikePickerLegIndex(index)}

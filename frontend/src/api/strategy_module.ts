@@ -1617,6 +1617,7 @@ interface SearchRow {
   exchange: string
   instrumenttype: string
   lotsize?: number
+  freeze_qty?: number
 }
 
 export interface UnderlyingSearchResult {
@@ -1732,11 +1733,11 @@ export function collapseToUnderlyings(rows: SearchRow[], term: string): Underlyi
 }
 
 /**
- * The lot size for a contract family, for display beside a lots-mode quantity.
+ * The representative and largest lot sizes, and freeze quantity, for a contract family.
  *
- * Read off `POST /api/v1/search`, which already carries `lotsize` on every row
- * and is the client this module uses for the symbol picker, so the lookup adds
- * no new endpoint and no second HTTP client.
+ * Read off `POST /api/v1/search`, which already carries `lotsize` and
+ * `freeze_qty` on every row and is the client this module uses for the symbol
+ * picker, so the lookup adds no new endpoint and no second HTTP client.
  *
  * The obvious candidate, `/api/v1/optionsymbol`, is option-shaped: it wants an
  * expiry and an option type in order to resolve a strike, neither of which a
@@ -1752,7 +1753,13 @@ export function useLotSize(
   symbol: string | null | undefined,
   exchange: string | null | undefined,
   enabled = true
-): { lotSize: number | null; isLoading: boolean; error: string | null } {
+): {
+  lotSize: number | null
+  maxLotSize: number | null
+  freezeQty: number | null
+  isLoading: boolean
+  error: string | null
+} {
   const { apiKey } = useAuthStore()
   const root = (symbol ?? '').trim().toUpperCase()
   const venue = (exchange ?? '').trim().toUpperCase()
@@ -1768,26 +1775,28 @@ export function useLotSize(
 
   return {
     lotSize: lotSizeFromRows(query.data ?? [], root),
+    maxLotSize: maxLotSizeFromRows(query.data ?? [], root),
+    freezeQty: freezeQtyFromRows(query.data ?? [], root),
     isLoading: active && query.isLoading,
     error: query.isError
       ? errorMessage(
           query.error,
-          'Could not read the lot size. The master contract may not be downloaded.'
+          'Could not read the lot size or freeze limit. The master contract may not be downloaded.'
         )
       : null,
   }
 }
 
 /**
- * The lot size for a root symbol, out of a page of search rows.
+ * A representative lot size for a root symbol, out of a page of search rows.
  *
- * Futures rows are preferred because a futures leg is what asks: every expiry
- * of one underlying carries the same lot size, so any FUT row answers for the
- * family. Anything else with a usable lot size is the fallback.
+ * Used for the quantity conversion a signal card shows for the contract family
+ * it names. Futures rows are preferred because a futures leg is what asks;
+ * anything else with a usable lot size is the fallback. This is not the batch
+ * freeze ceiling: mixed-expiry families need `maxLotSizeFromRows` for that.
  */
 export function lotSizeFromRows(rows: SearchRow[], root: string): number | null {
-  const needle = root.trim().toUpperCase()
-  const mine = rows.filter((row) => underlyingOf(row) === needle)
+  const mine = rowsForUnderlying(rows, root)
   const usable = (row: SearchRow) => typeof row.lotsize === 'number' && row.lotsize > 0
   const futures = mine.find(
     (row) => (row.instrumenttype || '').toUpperCase() === 'FUT' && usable(row)
@@ -1795,4 +1804,47 @@ export function lotSizeFromRows(rows: SearchRow[], root: string): number | null 
   if (futures) return futures.lotsize as number
   const any = mine.find(usable)
   return any ? (any.lotsize as number) : null
+}
+
+function rowsForUnderlying(rows: SearchRow[], root: string): SearchRow[] {
+  const needle = root.trim().toUpperCase()
+  return rows.filter((row) => underlyingOf(row) === needle)
+}
+
+/**
+ * The largest lot size for a root symbol, out of a page of search rows.
+ *
+ * Expiries of one underlying can change size when the exchange revises the
+ * contract. The family-level freeze ceiling is decided before a batch leg's
+ * expiry is known, so it uses the conservative maximum rather than whichever
+ * contract row the search happened to return first. Exact contract sizing
+ * still belongs to the server's resolver.
+ */
+export function maxLotSizeFromRows(rows: SearchRow[], root: string): number | null {
+  let largest: number | null = null
+  for (const row of rowsForUnderlying(rows, root)) {
+    if (typeof row.lotsize !== 'number' || row.lotsize <= 0) continue
+    if (largest === null || row.lotsize > largest) largest = row.lotsize
+  }
+  return largest
+}
+
+/**
+ * The exchange freeze quantity for a root symbol, out of a page of search rows.
+ *
+ * The freeze limit is per underlying, not per contract, so every row for the
+ * root reports the same number - but rows are contracts and a contract whose
+ * name does not resolve carries none. Futures rows are preferred for the same
+ * reason `lotSizeFromRows` prefers them, then anything with a usable value.
+ * A null answer means "cannot say", and the caller falls back to the flat cap.
+ */
+export function freezeQtyFromRows(rows: SearchRow[], root: string): number | null {
+  const mine = rowsForUnderlying(rows, root)
+  const usable = (row: SearchRow) => typeof row.freeze_qty === 'number' && row.freeze_qty > 0
+  const futures = mine.find(
+    (row) => (row.instrumenttype || '').toUpperCase() === 'FUT' && usable(row)
+  )
+  if (futures) return futures.freeze_qty as number
+  const any = mine.find(usable)
+  return any ? (any.freeze_qty as number) : null
 }

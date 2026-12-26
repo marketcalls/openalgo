@@ -404,7 +404,10 @@ Load-bearing orderings:
 - **Entries go BUY before SELL.** A spread whose short leg is placed first can
   be refused for margin the account would have had once the long leg existed.
 - **Every leg is resolved before anything is claimed.** A leg that cannot be
-  resolved leaves no run row, no claimed strategy and no orders.
+  resolved leaves no run row, no claimed strategy and no orders. A resolved
+  derivative leg whose exact entry quantity is above the underlying's freeze
+  quantity is refused at the same point, because create/edit validation cannot
+  cover a strategy saved before the freeze existed or tightened.
 - **An exit uses the symbol the run holds**, read from its own state, never a
   re-resolved one. An ATM offset resolved again hours later names a different
   strike, and exiting that opens a new position rather than closing one.
@@ -886,6 +889,7 @@ resolve_leg(leg, underlying, underlying_exchange, strategy_type=None, *,
             api_key=None, underlying_ltp=None) -> ResolvedLeg
 derivatives_exchange(exchange) -> str
 lot_size_for(symbol, exchange) -> int | None
+max_lot_size_for(symbol, exchange) -> int | None
 quantity_is_whole_lots(quantity, symbol, exchange) -> (whole, lot_size)
 resolve_quantity(value, qty_mode, symbol, exchange) -> (quantity, lot_size, error)
 contract_exists(symbol, exchange) -> bool
@@ -902,6 +906,12 @@ the row must be the contract exactly or the base followed by the expiry day. An
 unanchored prefix let `GOLD` match `GOLDM` and `GOLDPETAL`, so a base with no
 contract of its own was handed a neighbour's lot size and the user's lot count
 was multiplied by it.
+
+`max_lot_size_for` reads the same family but returns the largest size any
+expiry carries. It exists only for a ceiling decided before a batch leg's
+exact contract is known: expiries can change size when the exchange revises a
+contract, and a first-row answer can make the freeze cap too permissive for the
+larger expiry. Exact sizing still uses the resolved contract's own row.
 
 `contract_exists` is what a **signal** leg is checked against, on every venue
 including cash. A signal leg names its own instrument, so nothing resolves it
@@ -987,7 +997,12 @@ Both enforce the same properties:
   does not exist, so the id space cannot be probed.
 - No response carries a webhook token.
 - A PATCH re-validates the whole merged configuration, not just the changed
-  fields, so a two-field invariant cannot be broken one request at a time.
+  fields, so a two-field invariant cannot be broken one request at a time. The
+  freeze-aware derivative lot cap is the one tightening applied conditionally:
+  it is enforced when the legs, underlying or underlying exchange changed, but
+  not when an unrelated field of a strategy saved over that cap is edited. Start
+  still refuses the oversized order, so the exception is for editing, never for
+  trading.
 
 ## Live updates
 

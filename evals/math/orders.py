@@ -303,6 +303,63 @@ def check_flow_options_lots_to_units(check: Check) -> None:
     check.near("units_sent", recorder.quantities[0], 2 * NIFTY_LOT, "units")
 
 
+def _freeze_cap_payload(underlying: str, lots: int) -> dict[str, Any]:
+    leg = {
+        "segment": "options",
+        "position": "S",
+        "lots": lots,
+        "option_type": "CE",
+        "strike_mode": "atm",
+        "atm_offset": "ATM",
+        "expiry": "weekly",
+    }
+    return {
+        "name": "Freeze cap eval",
+        "underlying": underlying,
+        "underlying_exchange": "NSE_INDEX",
+        "strategy_type": "intraday",
+        "entry_time": "09:20",
+        "exit_time": "15:10",
+        "legs": [leg, {**leg, "option_type": "PE"}],
+    }
+
+
+def check_strategy_batch_freeze_lot_cap(check: Check) -> None:
+    """A batch leg may reach floor(freeze quantity / lot size), and no farther (#2331)."""
+    import blueprints.strategy_module as strategy_module
+    import database.qty_freeze_db as qty_freeze_db
+    from services.strategy_module import symbol_resolver
+
+    freeze_quantities = {"NIFTY": 1800, "BANKNIFTY": 900, "BHEL": 78750}
+    lot_sizes = {"NIFTY": 65, "BANKNIFTY": 30, "BHEL": 2625}
+    with swapped(
+        (
+            qty_freeze_db,
+            "get_freeze_qty",
+            lambda symbol, _exchange: freeze_quantities.get(str(symbol).upper(), 0),
+        ),
+        (
+            symbol_resolver,
+            "max_lot_size_for",
+            lambda symbol, _exchange: lot_sizes.get(str(symbol).upper()),
+        ),
+    ):
+        for underlying, cap in (("NIFTY", 27), ("BANKNIFTY", 30), ("BHEL", 30)):
+            accepted, error = strategy_module.validate_strategy_config(
+                _freeze_cap_payload(underlying, cap)
+            )
+            if not check.holds(f"{underlying} {cap} lots refused: {error}", accepted is not None):
+                continue
+            rejected, error = strategy_module.validate_strategy_config(
+                _freeze_cap_payload(underlying, cap + 1)
+            )
+            check.holds(f"{underlying} {cap + 1} lots was accepted", rejected is None)
+            check.holds(
+                f"{underlying} refusal does not name lots: {error}",
+                error is not None and "lots" in error.lower(),
+            )
+
+
 PRICE_NAME = re.compile(r"(price|prc|ltp|avg|rate|value|close|open|high|low)", re.IGNORECASE)
 
 
@@ -432,6 +489,13 @@ def specs() -> list[Spec]:
             "An options multi-order leg's split sends whole lots, or refuses.",
             UNITS,
             check_multiorder_leg_split_whole_lots,
+        ),
+        Spec(
+            "strategy-batch-freeze-lot-cap",
+            "A batch strategy leg stops at floor(freeze quantity / lot size), so a sub-50 index cannot validate an order the exchange refuses.",
+            UNITS,
+            check_strategy_batch_freeze_lot_cap,
+            (2331,),
         ),
         Spec(
             "flow-options-lots-to-units",

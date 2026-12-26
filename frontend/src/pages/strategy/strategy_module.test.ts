@@ -4,12 +4,16 @@ import {
   collapseToUnderlyings,
   derivePositions,
   deriveTrades,
+  freezeQtyFromRows,
   lotSizeFromRows,
+  maxLotSizeFromRows,
   reconcileBrokerOrders,
   reconcileBrokerTrades,
 } from '@/api/strategy_module'
 import {
   allowedProductsForLegs,
+  batchLotCapForSave,
+  batchLotLimit,
   batchQuantityLabelFor,
   convertLegKind,
   DIRECTION_ACCEPTS,
@@ -37,6 +41,7 @@ import {
   type QtyMode,
   resolvedQuantity,
   resolveExpiryRank,
+  sameBatchLegsForUpdate,
   SIGNAL_LEG_SEGMENTS,
   SIGNAL_MODE_TABS,
   segmentSuitsExchange,
@@ -859,8 +864,18 @@ describe('collapseToUnderlyings', () => {
     // "RELIANCE INDUSTRIES LTD" in the picker and stored it as the underlying.
     const results = collapseToUnderlyings(
       [
-        { symbol: 'RELIANCE', name: 'RELIANCE INDUSTRIES LTD', exchange: 'NSE', instrumenttype: 'EQ' },
-        { symbol: 'RELINFRA', name: 'RELIANCE INFRASTRUCTU LTD', exchange: 'NSE', instrumenttype: 'EQ' },
+        {
+          symbol: 'RELIANCE',
+          name: 'RELIANCE INDUSTRIES LTD',
+          exchange: 'NSE',
+          instrumenttype: 'EQ',
+        },
+        {
+          symbol: 'RELINFRA',
+          name: 'RELIANCE INFRASTRUCTU LTD',
+          exchange: 'NSE',
+          instrumenttype: 'EQ',
+        },
       ],
       'RELIANCE'
     )
@@ -962,6 +977,67 @@ describe('legToPayload, batch', () => {
     )
     expect(payload).not.toHaveProperty('expiry')
     expect(Object.keys(payload).sort()).toEqual(['id', 'lots', 'position', 'risk_unit', 'segment'])
+  })
+})
+
+describe('sameBatchLegsForUpdate', () => {
+  it('treats validator-normalized defaults as unchanged', () => {
+    const { risk_unit: _absent, ...storedWithoutDefault } = BATCH_OPTION_LEG
+    void _absent
+
+    expect(sameBatchLegsForUpdate([storedWithoutDefault as Leg], [BATCH_OPTION_LEG])).toBe(true)
+  })
+
+  it('treats a trail as unchanged however its keys were ordered', () => {
+    const reordered = { y: 5, x: 10 }
+
+    expect(
+      sameBatchLegsForUpdate([BATCH_OPTION_LEG], [{ ...BATCH_OPTION_LEG, trail: reordered }])
+    ).toBe(true)
+  })
+
+  it('treats one changed lot count as a legs edit', () => {
+    expect(
+      sameBatchLegsForUpdate(
+        [BATCH_OPTION_LEG],
+        [{ ...BATCH_OPTION_LEG, lots: BATCH_OPTION_LEG.lots + 1 }]
+      )
+    ).toBe(false)
+  })
+})
+
+describe('batchLotCapForSave', () => {
+  const legacy = {
+    underlying: 'BANKNIFTY',
+    underlying_exchange: 'NSE_INDEX',
+    legs: [{ ...BATCH_OPTION_LEG, lots: 40 }],
+  }
+
+  it('uses the flat pre-freeze cap for an unchanged legacy edit', () => {
+    expect(
+      batchLotCapForSave({
+        freezeAwareCap: 30,
+        stored: legacy,
+        underlying: ' banknifty ',
+        underlyingExchange: 'NSE_INDEX',
+        legs: legacy.legs,
+      })
+    ).toBe(MAX_LOTS)
+  })
+
+  it('uses the freeze-aware cap on a create and when a freeze input changed', () => {
+    for (const edit of [
+      { stored: null, underlying: 'BANKNIFTY', underlyingExchange: 'NSE_INDEX', legs: legacy.legs },
+      {
+        stored: legacy,
+        underlying: 'BANKNIFTY',
+        underlyingExchange: 'NSE_INDEX',
+        legs: [{ ...legacy.legs[0], position: 'B' as const }],
+      },
+      { stored: legacy, underlying: 'NIFTY', underlyingExchange: 'NSE_INDEX', legs: legacy.legs },
+    ]) {
+      expect(batchLotCapForSave({ freezeAwareCap: 30, ...edit })).toBe(30)
+    }
   })
 })
 
@@ -1371,7 +1447,7 @@ describe('isWholeLots', () => {
   })
 })
 
-describe('lotSizeFromRows', () => {
+describe('lot size lookup', () => {
   const rows = [
     {
       symbol: 'NIFTY25AUG2625000CE',
@@ -1401,18 +1477,46 @@ describe('lotSizeFromRows', () => {
     expect(lotSizeFromRows(rows, 'NIFTYNXT50')).toBe(25)
   })
 
+  it('uses the largest lot size across expiries, because one leg may be the larger one', () => {
+    // BHEL's 29-DEC-26 expiry trades in lots of 2,625 while JAN/FEB 2027 trade
+    // in lots of 1,250. Reading whichever row arrives first as the family size
+    // would let a December order exceed the freeze.
+    expect(
+      maxLotSizeFromRows(
+        [
+          {
+            symbol: 'BHEL27JAN27FUT',
+            name: 'BHEL',
+            exchange: 'NFO',
+            instrumenttype: 'FUT',
+            lotsize: 1250,
+          },
+          {
+            symbol: 'BHEL29DEC26FUT',
+            name: 'BHEL',
+            exchange: 'NFO',
+            instrumenttype: 'FUT',
+            lotsize: 2625,
+          },
+        ],
+        'BHEL'
+      )
+    ).toBe(2625)
+  })
+
   it('does not answer with a different underlying that merely matched the search', () => {
     expect(lotSizeFromRows(rows, 'BANKNIFTY')).toBeNull()
+    expect(maxLotSizeFromRows(rows, 'BANKNIFTY')).toBeNull()
   })
 
   it('returns null rather than a guess when no row carries a usable lot size', () => {
-    expect(
-      lotSizeFromRows(
-        [{ symbol: 'X', name: 'X', exchange: 'NFO', instrumenttype: 'FUT', lotsize: 0 }],
-        'X'
-      )
-    ).toBeNull()
+    const unusable = [
+      { symbol: 'X', name: 'X', exchange: 'NFO', instrumenttype: 'FUT', lotsize: 0 },
+    ]
+    expect(lotSizeFromRows(unusable, 'X')).toBeNull()
+    expect(maxLotSizeFromRows(unusable, 'X')).toBeNull()
     expect(lotSizeFromRows([], 'NIFTY')).toBeNull()
+    expect(maxLotSizeFromRows([], 'NIFTY')).toBeNull()
   })
 
   it('matches a cash row on its symbol, where the name is the company', () => {
@@ -1433,11 +1537,91 @@ describe('lotSizeFromRows', () => {
   })
 })
 
+describe('freezeQtyFromRows', () => {
+  const rows = [
+    {
+      symbol: 'NIFTY25AUG2625000CE',
+      name: 'NIFTY',
+      exchange: 'NFO',
+      instrumenttype: 'CE',
+      lotsize: 65,
+      freeze_qty: 1800,
+    },
+    {
+      symbol: 'NIFTY25AUG26FUT',
+      name: 'NIFTY',
+      exchange: 'NFO',
+      instrumenttype: 'FUT',
+      lotsize: 65,
+      freeze_qty: 1800,
+    },
+    {
+      symbol: 'BANKNIFTY25AUG26FUT',
+      name: 'BANKNIFTY',
+      exchange: 'NFO',
+      instrumenttype: 'FUT',
+      lotsize: 30,
+      freeze_qty: 900,
+    },
+  ]
+
+  it('reads the freeze quantity for the root that was asked for', () => {
+    expect(freezeQtyFromRows(rows, 'NIFTY')).toBe(1800)
+    expect(freezeQtyFromRows(rows, 'BANKNIFTY')).toBe(900)
+  })
+
+  it('does not answer with a different underlying that merely matched the search', () => {
+    expect(freezeQtyFromRows(rows, 'FINNIFTY')).toBeNull()
+  })
+
+  it('returns null rather than a guess when no row carries a usable freeze', () => {
+    expect(
+      freezeQtyFromRows(
+        [{ symbol: 'X', name: 'X', exchange: 'NFO', instrumenttype: 'FUT', freeze_qty: 0 }],
+        'X'
+      )
+    ).toBeNull()
+    expect(freezeQtyFromRows([], 'NIFTY')).toBeNull()
+  })
+})
+
 describe('cash and derivative quantities are not the same number', () => {
   it('caps a batch cash leg at the share ceiling, not the lot one', () => {
-    expect(maxBatchQuantityFor('cash')).toBe(MAX_CASH_QUANTITY)
-    expect(maxBatchQuantityFor('futures')).toBe(MAX_LOTS)
-    expect(maxBatchQuantityFor('options')).toBe(MAX_LOTS)
+    expect(maxBatchQuantityFor('cash', MAX_LOTS)).toBe(MAX_CASH_QUANTITY)
+    expect(maxBatchQuantityFor('futures', MAX_LOTS)).toBe(MAX_LOTS)
+    expect(maxBatchQuantityFor('options', MAX_LOTS)).toBe(MAX_LOTS)
+  })
+
+  it('takes the freeze-aware lot ceiling on a derivative when one is known', () => {
+    // NIFTY: freeze 1,800 units ÷ lot size 65 = 27 lots, below the flat 50.
+    const limit = batchLotLimit(1800, 65)
+    expect(limit).toEqual({ max: 27, freezeQty: 1800, lotSize: 65 })
+    expect(maxBatchQuantityFor('futures', limit.max)).toBe(27)
+    expect(maxBatchQuantityFor('options', limit.max)).toBe(27)
+    // Cash is never capped in lots, whatever the freeze says.
+    expect(maxBatchQuantityFor('cash', limit.max)).toBe(MAX_CASH_QUANTITY)
+  })
+
+  it('lifts the cap to the freeze limit when it sits above the flat 50', () => {
+    // A synthetic underlying whose freeze allows 100 lots: 25,000 ÷ 250.
+    expect(batchLotLimit(25000, 250).max).toBe(100)
+  })
+
+  it('falls back to the flat cap when the freeze or the lot size is unknown', () => {
+    for (const limit of [
+      batchLotLimit(null, 65),
+      batchLotLimit(undefined, 65),
+      batchLotLimit(0, 65),
+      batchLotLimit(1800, null),
+      batchLotLimit(1800, 0),
+      batchLotLimit(1800, undefined),
+    ]) {
+      expect(limit).toEqual({ max: MAX_LOTS, freezeQty: null, lotSize: null })
+    }
+  })
+
+  it('falls back when the freeze is smaller than one lot', () => {
+    expect(batchLotLimit(50, 65)).toEqual({ max: MAX_LOTS, freezeQty: null, lotSize: null })
   })
 
   it('labels a cash count as shares, because a lot size of 1 is what makes it one', () => {

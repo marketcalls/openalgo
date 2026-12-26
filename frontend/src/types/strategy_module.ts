@@ -691,9 +691,58 @@ export const MAX_SIGNAL_QTY = 1_000_000
 /** Cap on a signal leg's quantity when it is counted in lots. */
 export const MAX_SIGNAL_LOTS = 10_000
 
-/** The cap on a batch leg's count: shares on cash, lots on a derivative. */
-export function maxBatchQuantityFor(segment: Segment): number {
-  return segment === 'cash' ? MAX_CASH_QUANTITY : MAX_LOTS
+/**
+ * The cap on a batch leg's count: shares on cash, lots on a derivative.
+ *
+ * `lotCap` is the freeze-aware ceiling for the strategy's underlying - see
+ * `batchLotLimit` - even when that ceiling is the flat MAX_LOTS fallback.
+ * Requiring it keeps a caller from silently losing the freeze-aware value.
+ */
+export function maxBatchQuantityFor(segment: Segment, lotCap: number): number {
+  return segment === 'cash' ? MAX_CASH_QUANTITY : lotCap
+}
+
+/**
+ * The effective per-leg lot ceiling for a batch strategy's underlying, and the
+ * freeze inputs it came from.
+ *
+ * Every leg's entry and exit is dispatched as a single order, so the exchange
+ * freeze quantity - the largest single-order size it accepts - is the real
+ * ceiling in lots: `floor(freeze_qty / lot_size)`. The lot size is the largest
+ * any expiry of the underlying carries, because using a smaller later expiry
+ * would let the larger one breach the freeze. The flat MAX_LOTS predates the
+ * freeze table and sits above it for three indices, which let a 48-50 lot leg
+ * through the editor only to be refused at the exchange.
+ *
+ * `freezeQty`/`lotSize` come back null whenever the cap is the fallback, so a
+ * caller can tell "27 because the freeze allows it" from "50 because we cannot
+ * say" and show the reason only in the first case. Mirrors
+ * `_derivative_lot_cap` in blueprints/strategy_module.py.
+ */
+export interface BatchLotLimit {
+  /** Effective per-leg lot ceiling on a derivative segment. */
+  max: number
+  /** The freeze inputs behind `max`, or null when MAX_LOTS applies. */
+  freezeQty: number | null
+  lotSize: number | null
+}
+
+export function batchLotLimit(
+  freezeQty: number | null | undefined,
+  lotSize: number | null | undefined
+): BatchLotLimit {
+  const fallback: BatchLotLimit = { max: MAX_LOTS, freezeQty: null, lotSize: null }
+  if (typeof freezeQty !== 'number' || !Number.isFinite(freezeQty) || freezeQty <= 0) {
+    return fallback
+  }
+  if (typeof lotSize !== 'number' || !Number.isFinite(lotSize) || lotSize <= 0) {
+    return fallback
+  }
+  const max = Math.floor(freezeQty / lotSize)
+  // A freeze smaller than one lot cannot be expressed as a lot count; the
+  // flat cap stands and the engine's start-time refusal is the honest answer.
+  if (max < 1) return fallback
+  return { max, freezeQty, lotSize }
 }
 
 /** What a batch leg's count is measured in, for a label the operator reads. */
@@ -1021,6 +1070,61 @@ export function legToPayload(leg: Leg, kind: StrategyKind = 'batch'): Leg {
   // still the default when nothing is set, so this changes no stored leg.
   clean.risk_unit = leg.risk_unit ?? 'points'
   return clean
+}
+
+/**
+ * Whether the legs in an edit are the ones already stored, in the normalized
+ * shape the server's freeze-cap comparison uses.
+ *
+ * The wizard submits the whole form on every edit, so "legs are present" cannot
+ * mean "legs changed". An unchanged legacy strategy above a freeze cap has to
+ * remain renameable here just as it is through PATCH; one changed field in a
+ * leg makes the cap apply again.
+ */
+export function sameBatchLegsForUpdate(stored: Leg[], current: Leg[]): boolean {
+  if (stored.length !== current.length) return false
+  const normalized = (legs: Leg[]) => canonicalJson(legs.map((leg) => legToPayload(leg, 'batch')))
+  return JSON.stringify(normalized(stored)) === JSON.stringify(normalized(current))
+}
+
+function canonicalJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalJson)
+  if (value === null || typeof value !== 'object') return value
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, nested]) => [key, canonicalJson(nested)])
+  )
+}
+
+/**
+ * The batch derivative lot cap to validate a save against.
+ *
+ * This is the client half of the PATCH rule: a create or an edit that touches
+ * the legs, underlying or underlying exchange uses the freeze-aware ceiling;
+ * an unchanged legacy edit is checked against the flat pre-freeze ceiling so a
+ * rename stays possible. The server remains the authority and the engine still
+ * refuses the oversized order at start.
+ */
+export function batchLotCapForSave({
+  freezeAwareCap,
+  stored,
+  underlying,
+  underlyingExchange,
+  legs,
+}: {
+  freezeAwareCap: number
+  stored: Pick<Strategy, 'underlying' | 'underlying_exchange' | 'legs'> | null
+  underlying: string
+  underlyingExchange: string
+  legs: Leg[]
+}): number {
+  const freezeInputsUnchanged =
+    stored != null &&
+    stored.underlying === underlying.trim().toUpperCase() &&
+    stored.underlying_exchange === underlyingExchange &&
+    sameBatchLegsForUpdate(stored.legs, legs)
+  return freezeInputsUnchanged ? MAX_LOTS : freezeAwareCap
 }
 
 // ---------------------------------------------------------------------------

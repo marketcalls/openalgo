@@ -42,7 +42,12 @@ from database import strategy_module_db as store
 from services import expiry_service, option_symbol_service, quotes_service
 from services.strategy_module import engine, signals, state
 from services.strategy_module.order_dispatch import DispatchResult
-from services.strategy_module.symbol_resolver import lot_size_for, resolve_leg, resolve_quantity
+from services.strategy_module.symbol_resolver import (
+    lot_size_for,
+    max_lot_size_for,
+    resolve_leg,
+    resolve_quantity,
+)
 
 USER = "qa_segment_user"
 
@@ -288,6 +293,11 @@ _SEED_ROWS = [
     ("RELIANCE31JAN303000CE", "RELIANCE", "NFO", "31-JAN-30", RELIANCE_LOT, "CE"),
     ("CRUDEOIL16AUG306750CE", "CRUDEOIL", "MCX", "16-AUG-30", CRUDEOIL_LOT, "CE"),
     ("USDINR26MAY3088.25CE", "USDINR", "CDS", "26-MAY-30", USDINR_LOT, "CE"),
+    # BHEL's December 2026 expiry carries a larger lot than the 2027 expiries,
+    # the mixed-expiry case the family freeze ceiling has to be conservative
+    # about. The first row is deliberately the smaller one.
+    ("BHEL28JAN27FUT", "BHEL", "NFO", "28-JAN-27", 1250, "FUT"),
+    ("BHEL29DEC26FUT", "BHEL", "NFO", "29-DEC-26", 2625, "FUT"),
     # A broker master that puts a description in `name` rather than the base,
     # for a product whose base is a prefix of another one. The real family is
     # GOLD / GOLDM / GOLDPETAL; the names here are namespaced so this suite
@@ -1675,6 +1685,12 @@ def test_a_limit_strategy_carries_a_limit_price(market, broker):
 )
 def test_a_lot_size_is_read_per_underlying_and_per_exchange(symbol, exchange, expected):
     assert lot_size_for(symbol, exchange) == expected
+
+
+def test_the_family_lot_ceiling_uses_the_largest_expiry_size():
+    # The smaller January row is seeded first. A first-row answer would be
+    # 1,250; only the conservative family answer is 2,625.
+    assert max_lot_size_for("BHEL", "NFO") == 2625
 
 
 @pytest.mark.parametrize("exchange", ["NSE", "BSE"])
