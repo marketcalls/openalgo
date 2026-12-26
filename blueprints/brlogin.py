@@ -1326,21 +1326,7 @@ def _dhan_initiate_oauth():
             # ``consentAppId`` in the URL is a single-use OAuth credential.
             # The browser needs the URL below, but application logs do not.
             logger.info("Redirecting to Dhan OAuth login URL (consent credential redacted)")
-            # Return a page that will redirect via JavaScript
-            # This ensures the browser properly redirects to the external URL
-            return f'''
-            <html>
-            <head>
-                <title>Redirecting to Dhan...</title>
-            </head>
-            <body>
-                <p>Redirecting to Dhan login page...</p>
-                <script>
-                    window.location.href = "{login_url}";
-                </script>
-            </body>
-            </html>
-            '''
+            return redirect(login_url)
         else:
             error_message = "Failed to generate login URL"
             logger.error(error_message)
