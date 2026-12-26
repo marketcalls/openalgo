@@ -19,7 +19,7 @@ from datetime import datetime
 from decimal import Decimal
 
 import pytz
-from sqlalchemy import null, update
+from sqlalchemy import null, or_, update
 
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -27,19 +27,22 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.sandbox_db import SandboxOrders, SandboxPositions, SandboxTrades, db_session
 from database.symbol import SymToken
 from database.token_db import get_symbol_info
+from sandbox.charges import paisa
 from sandbox.fund_manager import FundManager
 from sandbox.position_locks import holds_position_lock
+from sandbox.resting_orders import (
+    PENDING_ORDER_STATUSES,
+    awaits_trigger,
+    opening_quantity,
+    position_quantity,
+    required_margin,
+    reserved_margin,
+    takes_margin,
+)
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
-from utils.symbol_utils import is_future, is_option
 
 logger = get_logger(__name__)
-
-#: Statuses an order can still be modified or cancelled from. Both are
-#: conditional UPDATEs on this set, as the engine's fill claim is, so a fill,
-#: a cancel and a modify can never all act on the same resting order.
-_PENDING_STATUSES = ("open", "trigger pending")
-
 
 def api_order_status(status):
     """The order_status the order book and order status endpoints report.
@@ -431,6 +434,11 @@ class OrderManager:
                 # covers the case where the trigger fired but the limit didn't, which
                 # should start the order as "open" (live in the book, unfilled)
                 # rather than "trigger pending" (not in the book at all yet).
+                #
+                # A stale quote does not meet a trigger: nothing checks the
+                # trigger of an open SL order again.
+                from sandbox.execution_engine import quote_looks_stale
+
                 trigger_checked = False
                 trigger_price_met = False
 
@@ -444,7 +452,7 @@ class OrderManager:
                             elif action == "SELL" and current_ltp <= trigger_price:
                                 trigger_met = True
 
-                            if trigger_met:
+                            if trigger_met and not quote_looks_stale(prefetched_quote):
                                 trigger_price_met = True
                                 if price_type == "SL-M":
                                     cached_quote = prefetched_quote
@@ -479,7 +487,7 @@ class OrderManager:
                                 elif action == "SELL" and current_ltp <= trigger_price:
                                     trigger_met = True
 
-                                if trigger_met:
+                                if trigger_met and not quote_looks_stale(quote):
                                     trigger_price_met = True
                                     if price_type == "SL-M":
                                         cached_quote = quote
@@ -534,105 +542,52 @@ class OrderManager:
                 user_id=self.user_id, symbol=symbol, exchange=exchange, product=product
             ).first()
 
-            # Calculate margin to block based on position impact
-            actual_margin_to_block = margin_required
-
-            if existing_position and existing_position.quantity != 0:
-                # Check if order is opposite to position direction
-                if (existing_position.quantity > 0 and action == "SELL") or (
-                    existing_position.quantity < 0 and action == "BUY"
-                ):
-                    # Opposite direction - will reduce or reverse position
-                    existing_qty = abs(existing_position.quantity)
-                    order_qty = quantity
-
-                    if order_qty <= existing_qty:
-                        # Order will only reduce/close position - no new margin needed
-                        actual_margin_to_block = Decimal("0")
-                        logger.info("Order will reduce position - no margin required")
-                    else:
-                        # Order will reverse position - only block margin for excess quantity
-                        excess_qty = order_qty - existing_qty
-                        actual_margin_to_block, _ = self.fund_manager.calculate_margin_required(
-                            symbol, exchange, product, excess_qty, margin_calculation_price, action
-                        )
-                        logger.info(
-                            f"Order will reverse position - margin for {excess_qty} shares: ₹{actual_margin_to_block}"
-                        )
-
-            # Check margin availability and block margin if needed
-            # Margin is required for:
-            # - All BUY orders (long positions)
-            # - SELL orders for options (selling options requires margin)
-            # - SELL orders for futures (short selling futures requires margin)
-            # - SELL orders for equity in MIS (intraday short selling requires margin)
-            # - SELL orders for equity in NRML (if short selling is allowed)
-            # Note: SELL orders for equity in CNC don't need margin blocking (selling owned shares)
-            should_block_margin = False
-
-            if action == "BUY":
-                # All BUY orders require margin
-                should_block_margin = True
-            elif action == "SELL":
-                if is_option(symbol, exchange):
-                    # Selling options requires margin
-                    should_block_margin = True
-                elif is_future(symbol, exchange):
-                    # Short selling futures requires margin
-                    should_block_margin = True
-                elif product in ["MIS", "NRML"]:
-                    # Intraday/margin short selling of equity requires margin
-                    should_block_margin = True
-                # CNC SELL doesn't need margin (selling owned shares)
-
-            if should_block_margin:
-                if actual_margin_to_block > 0:
-                    # Check and block margin only for new exposure
-                    can_trade, margin_check_msg = self.fund_manager.check_margin_available(
-                        actual_margin_to_block
+            # Only the part of the order that opens exposure needs margin: what
+            # closes a position frees margin instead, and a delivery sale of
+            # owned shares takes none.
+            held_quantity = existing_position.quantity if existing_position else 0
+            opening = opening_quantity(held_quantity, action, quantity)
+            actual_margin_to_block = Decimal("0")
+            if opening > 0 and takes_margin(symbol, exchange, product, action):
+                actual_margin_to_block = margin_required
+                if opening != quantity:
+                    actual_margin_to_block, _ = self.fund_manager.calculate_margin_required(
+                        symbol, exchange, product, opening, margin_calculation_price, action
                     )
-                    if not can_trade:
-                        return (
-                            False,
-                            {"status": "error", "message": margin_check_msg, "mode": "analyze"},
-                            400,
-                        )
 
-                    # Staged, not committed: the margin lands in the order's own
-                    # commit below, or not at all. block_margin committed here,
-                    # so anything failing before the order row was written (an
-                    # id clash on the insert, a database error) was rolled back
-                    # by the handler while the margin stayed blocked, with no
-                    # order to release it. The GTT paths stage the same way.
-                    success, block_msg = self.fund_manager.stage_margin_delta(
-                        actual_margin_to_block, f"Order: {symbol} {action} {quantity}"
-                    )
-                    if not success:
-                        db_session.rollback()
-                        return (
-                            False,
-                            {"status": "error", "message": block_msg, "mode": "analyze"},
-                            400,
-                        )
-                    logger.info(
-                        f"Blocked margin ₹{actual_margin_to_block} for {symbol} {action} {quantity} order"
-                    )
-                else:
-                    logger.info(
-                        f"No margin to block for {symbol} {action} - will reduce existing position"
-                    )
-            else:
-                logger.info(
-                    f"No margin blocking required for {symbol} {action} {product} (CNC SELL of owned shares)"
+            if actual_margin_to_block > 0:
+                can_trade, margin_check_msg = self.fund_manager.check_margin_available(
+                    actual_margin_to_block
                 )
-                # Nothing was blocked, so the order must not claim otherwise.
-                # actual_margin_to_block is computed above for every order, but
-                # it is only ever debited when should_block_margin is true.
-                # Recording the notional here would let _update_position copy it
-                # onto the resulting position and later "release" margin that was
-                # never taken -- inventing cash. Harmless while a CNC sell never
-                # created a position; real once one does.
-                actual_margin_to_block = Decimal("0")
+                if not can_trade:
+                    return (
+                        False,
+                        {"status": "error", "message": margin_check_msg, "mode": "analyze"},
+                        400,
+                    )
+
+                # Staged, not committed: the margin lands in the order's own
+                # commit below, or not at all. block_margin committed here,
+                # so anything failing before the order row was written (an
+                # id clash on the insert, a database error) was rolled back
+                # by the handler while the margin stayed blocked, with no
+                # order to release it. The GTT paths stage the same way.
+                success, block_msg = self.fund_manager.stage_margin_delta(
+                    actual_margin_to_block, f"Order: {symbol} {action} {quantity}"
+                )
+                if not success:
+                    db_session.rollback()
+                    return (
+                        False,
+                        {"status": "error", "message": block_msg, "mode": "analyze"},
+                        400,
+                    )
+                logger.info(
+                    f"Blocked margin ₹{actual_margin_to_block} for {symbol} {action} {quantity} "
+                    f"order, which opens {opening}"
+                )
+            else:
+                logger.info(f"No margin to block for {symbol} {action} {quantity} {product}")
 
             # Generate unique order ID
             orderid = self._generate_order_id()
@@ -726,10 +681,8 @@ class OrderManager:
                 filled_quantity=0,
                 pending_quantity=quantity,
                 rejection_reason=None,
-                # NULL is an explicit zero reservation; migrated legacy rows
-                # have 0.00 and still use the recalculation fallback.
-                # Use SQL NULL explicitly so the mapped Python default does not
-                # replace the zero-reservation sentinel with 0.00.
+                # An order that reserves nothing stores NULL. SQLAlchemy would
+                # store the column's default of 0.00 for a Python None.
                 margin_blocked=(
                     actual_margin_to_block if actual_margin_to_block > 0 else null()
                 ),
@@ -946,31 +899,65 @@ class OrderManager:
                     )
                 changes["trigger_price"] = Decimal(str(new_data["trigger_price"]))
 
-            # Write only what actually changes, as the ORM's flush did, and only
-            # while the order still rests: a fill or cancel that landed since it
-            # was read wins, instead of this write quietly changing the terms of
-            # an order that has already left the book.
-            values = {
-                name: value for name, value in changes.items() if value != getattr(order, name)
-            }
-            values["update_timestamp"] = datetime.now(pytz.timezone("Asia/Kolkata"))
-            modified = db_session.execute(
+            # The claim comes first and holds the write lock, so the order and
+            # the position read after it are the ones this change commits
+            # against. A fill or cancel that landed earlier wins, instead of
+            # this write quietly changing an order that has left the book.
+            claimed = db_session.execute(
                 update(SandboxOrders)
                 .where(
                     SandboxOrders.id == order.id,
-                    SandboxOrders.order_status.in_(_PENDING_STATUSES),
+                    SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES),
                 )
-                .values(**values),
+                .values(update_timestamp=SandboxOrders.update_timestamp),
                 execution_options={"synchronize_session": False},
             )
-            if modified.rowcount != 1:
+            db_session.refresh(order)
+            if claimed.rowcount != 1:
                 db_session.rollback()
-                db_session.refresh(order)
                 return (
                     False,
                     {
                         "status": "error",
                         "message": f"Cannot modify order in {order.order_status} status",
+                        "mode": "analyze",
+                    },
+                    400,
+                )
+
+            # Write only what actually changes, as the ORM's flush did.
+            values = {
+                name: value for name, value in changes.items() if value != getattr(order, name)
+            }
+            # Compared at the two places the column reads back, or sending the
+            # same four-place currency trigger again would count as a change.
+            moves_trigger = "trigger_price" in values and (
+                paisa(values["trigger_price"]) != order.trigger_price
+            )
+            if moves_trigger and order.price_type == "SL" and not awaits_trigger(order):
+                db_session.rollback()
+                return (
+                    False,
+                    {
+                        "status": "error",
+                        "message": (
+                            "This stop loss has already triggered and is now a limit order, so "
+                            "its trigger price cannot be changed. Change the price or quantity, "
+                            "or cancel it and place a new stop loss order."
+                        ),
+                        "mode": "analyze",
+                    },
+                    400,
+                )
+
+            refusal = self._apply_modification(order, values)
+            if refusal:
+                db_session.rollback()
+                return (
+                    False,
+                    {
+                        "status": "error",
+                        "message": f"{refusal}. The order is unchanged.",
                         "mode": "analyze",
                     },
                     400,
@@ -1003,6 +990,45 @@ class OrderManager:
                 },
                 500,
             )
+
+    def _apply_modification(self, order, values):
+        """Write an order's new terms and move its reservation to match, WITHOUT committing.
+
+        Args:
+            order: The claimed order, as it was before the change.
+            values: The columns that change.
+
+        Returns:
+            Why the change is refused, or None when it was staged.
+        """
+        old_margin = reserved_margin(order)
+
+        values["update_timestamp"] = datetime.now(pytz.timezone("Asia/Kolkata"))
+        self._write_order(order, values)
+        db_session.refresh(order)
+
+        new_margin = required_margin(self.fund_manager, order, position_quantity(order))
+        if new_margin is None:
+            return "The margin for the new quantity and price could not be worked out"
+        self._write_order(
+            order,
+            {
+                "margin_blocked": new_margin if new_margin > 0 else null(),
+                "update_timestamp": values["update_timestamp"],
+            },
+        )
+        staged, reason = self.fund_manager.stage_margin_delta(
+            new_margin - old_margin, f"Order modified: {order.orderid}"
+        )
+        return None if staged else reason
+
+    @staticmethod
+    def _write_order(order, values):
+        """Write columns of a claimed order straight to its row."""
+        db_session.execute(
+            update(SandboxOrders).where(SandboxOrders.id == order.id).values(**values),
+            execution_options={"synchronize_session": False},
+        )
 
     def cancel_order(self, orderid):
         """
@@ -1040,105 +1066,6 @@ class OrderManager:
                     400,
                 )
 
-            # What to release is worked out before the status changes: the
-            # fallback below can fetch a quote, and the cancel itself holds the
-            # database's write lock until it commits.
-            release_amount = None
-            release_note = None
-
-            # New zero reservations are stored as NULL; old migrations used
-            # zero as the column default, so those rows still need fallback.
-            recorded_amount = getattr(order, "margin_blocked", None)
-            has_recorded_margin = hasattr(order, "margin_blocked") and (
-                recorded_amount is None or recorded_amount > 0
-            )
-
-            # Rows created before the NULL sentinel can still be recognized as
-            # no-margin closes while their position is open. Other legacy zeros
-            # use the recalculation fallback.
-            if not has_recorded_margin and recorded_amount == 0:
-                position = SandboxPositions.query.filter_by(
-                    user_id=self.user_id,
-                    symbol=order.symbol,
-                    exchange=order.exchange,
-                    product=order.product,
-                ).first()
-                has_recorded_margin = bool(
-                    position
-                    and position.quantity != 0
-                    and order.quantity <= abs(position.quantity)
-                    and (
-                        (position.quantity > 0 and order.action == "SELL")
-                        or (position.quantity < 0 and order.action == "BUY")
-                    )
-                )
-
-            if has_recorded_margin:
-                if recorded_amount and recorded_amount > 0:
-                    release_amount = recorded_amount
-                    release_note = (
-                        f"Released margin ₹{recorded_amount} for cancelled order {orderid}"
-                    )
-                else:
-                    release_note = f"No margin to release for cancelled order {orderid}"
-            else:
-                # Fallback for old orders without margin_blocked field
-                # Need to recalculate margin that was blocked based on order parameters
-                # Get symbol info to determine if margin was blocked for this order (from cache)
-                symbol_obj = get_symbol_info(order.symbol, order.exchange)
-
-                if symbol_obj:
-                    # Determine if this order would have had margin blocked
-                    should_release_margin = False
-
-                    if order.action == "BUY":
-                        should_release_margin = True
-                    elif order.action == "SELL":
-                        if is_option(order.symbol, order.exchange) or is_future(
-                            order.symbol, order.exchange
-                        ):
-                            should_release_margin = True
-                        elif order.product in ["MIS", "NRML"]:
-                            should_release_margin = True
-
-                    if should_release_margin:
-                        # Get price for margin calculation
-                        if not order.price:
-                            # If price is not set (old MARKET orders), fetch current LTP
-                            try:
-                                from sandbox.execution_engine import ExecutionEngine
-
-                                engine = ExecutionEngine()
-                                quote = engine._fetch_quote(order.symbol, order.exchange)
-                                if quote and quote.get("ltp"):
-                                    order_price = Decimal(str(quote["ltp"]))
-                                else:
-                                    logger.error(
-                                        f"Cannot fetch LTP for {order.symbol} to calculate margin release"
-                                    )
-                                    order_price = Decimal("0")
-                            except Exception as e:
-                                logger.exception(f"Error fetching quote for margin release: {e}")
-                                order_price = Decimal("0")
-                        else:
-                            order_price = order.price
-
-                        # Calculate margin that was blocked
-                        if order_price > 0:
-                            margin_blocked, _ = self.fund_manager.calculate_margin_required(
-                                order.symbol,
-                                order.exchange,
-                                order.product,
-                                order.quantity,
-                                order_price,
-                                order.action,
-                            )
-                            if margin_blocked:
-                                release_amount = margin_blocked
-                                release_note = f"Released calculated margin ₹{margin_blocked} for cancelled order {orderid}"
-                    else:
-                        release_note = f"No margin to release for cancelled order {orderid} ({order.action} {order.product})"
-
             # The cancel is one conditional UPDATE: it happens only if the order
             # still rests. Cancelling from a copy let two cancels (the user and
             # the square-off job, cancel-all and a single cancel) both release
@@ -1148,7 +1075,7 @@ class OrderManager:
                 update(SandboxOrders)
                 .where(
                     SandboxOrders.id == order.id,
-                    SandboxOrders.order_status.in_(_PENDING_STATUSES),
+                    SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES),
                 )
                 .values(
                     order_status="cancelled",
@@ -1169,10 +1096,14 @@ class OrderManager:
                     400,
                 )
 
-            # Stage the release in the same transaction as the cancel claim.
-            # release_margin() commits or rolls back on its own, so calling it
-            # here could undo the claim and still let this method report 200.
-            if release_amount is not None:
+            # The claim holds the write lock, so this is the reservation as it
+            # stands: a modify that landed after the order was read moved it.
+            # Staged in the claim's transaction: release_margin() commits or
+            # rolls back on its own, so calling it here could undo the claim
+            # and still let this method report 200.
+            db_session.refresh(order)
+            release_amount = reserved_margin(order)
+            if release_amount > 0:
                 released, reason = self.fund_manager.stage_release_margin(
                     release_amount, 0, f"Order cancelled: {orderid}", log=False
                 )
@@ -1193,9 +1124,7 @@ class OrderManager:
 
             db_session.commit()
 
-            if release_note:
-                logger.info(release_note)
-
+            logger.info(f"Released margin ₹{release_amount} for cancelled order {orderid}")
             logger.info(f"Order cancelled: {orderid}")
 
             self._publish_order_update_event(order, order_status="cancelled")
@@ -1258,7 +1187,7 @@ class OrderManager:
             logger.debug(f"Failed to publish OrderUpdateEvent for {order.orderid}: {pub_err}")
 
     def get_orderbook(self):
-        """Get all orders for the user for current session only"""
+        """Get the current session's orders, and every order still resting from before it."""
         try:
             import os
             from datetime import datetime, timedelta
@@ -1289,7 +1218,10 @@ class OrderManager:
             orders = (
                 SandboxOrders.query.filter(
                     SandboxOrders.user_id == self.user_id,
-                    SandboxOrders.order_timestamp >= session_start,
+                    or_(
+                        SandboxOrders.order_timestamp >= session_start,
+                        SandboxOrders.order_status.in_(PENDING_ORDER_STATUSES),
+                    ),
                 )
                 .order_by(SandboxOrders.order_timestamp.desc())
                 .all()

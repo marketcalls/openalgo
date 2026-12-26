@@ -25,7 +25,7 @@ import {
   TH,
   TH_NUM,
 } from './cells'
-import { fmt2, formatTime } from './format'
+import { earlierDay, fmt2, formatTime } from './format'
 
 interface Props {
   orders: DockOrder[]
@@ -112,7 +112,9 @@ export function OrdersTable({
                 if (isRowClick(e)) onPick({ symbol: order.symbol, exchange: order.exchange })
               }}
             >
-              <td className={cn(TD_NUM, 'text-left text-text-2')}>{formatTime(order.timestamp)}</td>
+              <td
+                className={cn(TD_NUM, 'text-left text-text-2')}
+              >{`${earlierDay(order.timestamp)}${formatTime(order.timestamp)}`}</td>
               <SymbolCell
                 symbol={order.symbol}
                 exchange={order.exchange}

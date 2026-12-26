@@ -39,6 +39,7 @@ import {
   TABLET_TOOL,
 } from '@/components/books-b/bookStyles'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
+import { earlierDay } from '@/components/trading/dock/format'
 import GttTab from '@/components/trading/GttTab'
 import {
   AlertDialog,
@@ -846,7 +847,7 @@ export default function OrderBook() {
                           CLEAR_FADE
                         )}
                       >
-                        {formatTime(order.timestamp)}
+                        {`${earlierDay(order.timestamp)}${formatTime(order.timestamp)}`}
                       </TableCell>
                       <TableCell
                         className={cn(

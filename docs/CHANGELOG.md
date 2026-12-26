@@ -234,6 +234,30 @@ shows the built-in bot's. The command levels are now this one setting.
     once you come forward, and asks for the rest until you choose "As the bot"
     again in that chat.
 
+### Sandbox margin and stop-loss fixes
+
+- **A resting order keeps its margin.** Any fill used to release the margin of
+  every other resting order, which then could not be cancelled ("only ₹200.00 is
+  reserved"). Orders already in that state are repaired when the sandbox next
+  starts: their margin is blocked again, so the available balance can drop.
+- **A reversal holds the right margin.** Going from long 100 to short 50 held a
+  third of the margin the short needs, so 5x intraday became 15x.
+- **A triggered stop-limit order fills.** Once its trigger is touched it is a
+  limit order; it used to wait for the trigger again and miss the pullback. A
+  stop-limit order already open when you upgrade waits for its trigger once more,
+  and is not filled before the database has recorded that.
+- **The order book lists every order still working**, whatever day it was placed,
+  so Cancel All reaches it too. Orders from earlier days were hidden while they
+  still held margin.
+- **Delivery buys settle at what they cost.** Overnight settlement used the wrong
+  amount when an order filled away from its quote, and could leave margin blocked
+  or hand it back.
+- Modifying an order now moves its margin with it, a rejected fill gives its
+  margin back, and very small orders can be cancelled.
+
+Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
+(#2802) and @vivek-darsanapu (#2412).
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
