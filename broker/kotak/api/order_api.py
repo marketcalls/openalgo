@@ -56,7 +56,16 @@ def get_api_response(endpoint, auth_token, method="GET", payload=""):
 
 
 def get_order_book(auth_token):
-    return get_api_response("/quick/user/orders", auth_token)
+    response = get_api_response("/quick/user/orders", auth_token)
+    if isinstance(response, dict) and str(response.get("stat", "")).lower() == "not_ok":
+        message = (
+            response.get("errMsg")
+            or response.get("emsg")
+            or response.get("message")
+            or "Error fetching order data from Kotak"
+        )
+        return {"status": "error", "message": message}
+    return response
 
 
 def get_trade_book(auth_token):

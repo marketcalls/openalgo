@@ -50,15 +50,14 @@ def map_order_data(order_data):
 
     if order_data["stat"] == "Not_Ok":
         logger.debug("No data available.")
-        order_data = {}  # or set it to an empty list if it's supposed to be a list
-        return order_data
+        return []
 
     if order_data["data"] is None:
         # Handle the case where there is no data
         # For example, you might want to display a message to the user
         # or pass an empty list or dictionary to the template.
         logger.debug("No data available.")
-        order_data = {}  # or set it to an empty list if it's supposed to be a list
+        order_data = []
     else:
         order_data = order_data["data"]
 
