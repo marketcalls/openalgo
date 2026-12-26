@@ -7,7 +7,7 @@ reconciliation did not count or the position did not receive.
 
 from __future__ import annotations
 
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from typing import TYPE_CHECKING, Protocol
 
 from sqlalchemy import Float, and_, literal, or_, select, type_coerce
@@ -32,8 +32,6 @@ logger = get_logger(__name__)
 #: set, so exactly one of a fill, a cancel and a trigger release wins an order.
 PENDING_ORDER_STATUSES = ("open", "trigger pending")
 
-_PAISA = Decimal("0.01")
-
 
 class PlacedOrder(Protocol):
     """What these functions read of a ``SandboxOrders`` row."""
@@ -48,11 +46,6 @@ class PlacedOrder(Protocol):
     price_type: str
     order_status: str
     margin_blocked: Decimal | None
-
-
-def to_paisa(amount: Decimal) -> Decimal:
-    """Round to the two places every money column is read back with."""
-    return Decimal(amount).quantize(_PAISA, rounding=ROUND_HALF_UP)
 
 
 def awaits_trigger(order: PlacedOrder) -> bool:

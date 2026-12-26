@@ -34,7 +34,7 @@ from database.sandbox_db import (
     open_stops_requeued,
 )
 from database.token_db import get_symbol_info
-from sandbox.charges import CHARGE_COLUMNS, NO_CHARGES
+from sandbox.charges import CHARGE_COLUMNS, NO_CHARGES, paisa
 from sandbox.fund_manager import (
     FUNDS_BUSY_MESSAGE,
     FundManager,
@@ -47,7 +47,6 @@ from sandbox.resting_orders import (
     opening_quantity,
     required_margin,
     reserved_margin,
-    to_paisa,
 )
 from services.quotes_service import get_multiquotes, get_quotes
 from utils.logging import get_logger
@@ -963,7 +962,7 @@ class ExecutionEngine:
         if old_quantity != 0:
             position_margin = position.margin_blocked or Decimal("0.00")
         if closing > 0:
-            released = to_paisa(position_margin * closing / abs(old_quantity))
+            released = paisa(position_margin * closing / abs(old_quantity))
             realized_pnl = self._calculate_realized_pnl(
                 old_quantity,
                 position.average_price,

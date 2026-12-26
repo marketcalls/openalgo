@@ -27,6 +27,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from database.sandbox_db import SandboxOrders, SandboxPositions, SandboxTrades, db_session
 from database.symbol import SymToken
 from database.token_db import get_symbol_info
+from sandbox.charges import paisa
 from sandbox.fund_manager import FundManager
 from sandbox.position_locks import holds_position_lock
 from sandbox.resting_orders import (
@@ -37,7 +38,6 @@ from sandbox.resting_orders import (
     required_margin,
     reserved_margin,
     takes_margin,
-    to_paisa,
 )
 from utils.constants import VALID_EXCHANGES
 from utils.logging import get_logger
@@ -932,7 +932,7 @@ class OrderManager:
             # Compared at the two places the column reads back, or sending the
             # same four-place currency trigger again would count as a change.
             moves_trigger = "trigger_price" in values and (
-                to_paisa(values["trigger_price"]) != order.trigger_price
+                paisa(values["trigger_price"]) != order.trigger_price
             )
             if moves_trigger and order.price_type == "SL" and not awaits_trigger(order):
                 db_session.rollback()

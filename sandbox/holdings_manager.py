@@ -23,7 +23,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.sandbox_db import SandboxHoldings, SandboxPositions, db_session
 from services.quotes_service import get_multiquotes, get_quotes
-from sandbox.resting_orders import to_paisa
+from sandbox.charges import paisa
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -192,7 +192,7 @@ class HoldingsManager:
 
                 fund_manager = FundManager(self.user_id)
 
-                fill_value = to_paisa(abs(position.quantity) * position.average_price)
+                fill_value = paisa(abs(position.quantity) * position.average_price)
                 if position.quantity > 0:
                     moved, reason = fund_manager.stage_transfer_margin_to_holdings(
                         position.margin_blocked or Decimal("0.00"),
