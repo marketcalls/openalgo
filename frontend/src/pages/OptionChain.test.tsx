@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@/test/test-utils'
+import { render, screen, userEvent, within } from '@/test/test-utils'
 import type { OptionChainResponse, OptionData, OptionStrike } from '@/types/option-chain'
+import { LOCALSTORAGE_KEY } from '@/types/option-chain'
 import OptionChain from './OptionChain'
 
 /**
@@ -110,5 +111,43 @@ describe('Option chain PCR', () => {
 
     expect(screen.getByText('PCR: -')).toBeInTheDocument()
     expect(screen.queryByText('PCR: 0.00')).not.toBeInTheDocument()
+  })
+})
+
+describe('Option chain strike count', () => {
+  beforeEach(() => {
+    localStorage.removeItem(LOCALSTORAGE_KEY)
+    serve([strike(25750, 100, 100)])
+  })
+
+  it('requests the maximum preset and restores it after a reload', async () => {
+    const user = userEvent.setup()
+    const page = render(<OptionChain />)
+    await user.click(screen.getByRole('button', { name: /Strike count, 10 per side/ }))
+    await user.click(screen.getByRole('button', { name: '100' }))
+    expect(useOptionChainLive.mock.lastCall?.[5]).toBe(100)
+    page.unmount()
+    render(<OptionChain />)
+    expect(useOptionChainLive.mock.lastCall?.[5]).toBe(100)
+  })
+
+  it('only commits valid custom counts and supports Enter in the phone sheet', async () => {
+    const user = userEvent.setup()
+    render(<OptionChain />)
+    await user.click(screen.getByRole('button', { name: 'Chain settings' }))
+    const sheet = within(screen.getByRole('dialog', { name: 'Chain settings' }))
+    await user.click(sheet.getByRole('button', { name: /Strike count/ }))
+    const input = screen.getByRole('textbox', { name: 'Custom strike count' })
+    for (const value of ['0', '101', '3.5', '1e2', '-1']) {
+      await user.clear(input)
+      await user.type(input, value)
+      expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled()
+      expect(input).toHaveAttribute('aria-invalid', 'true')
+    }
+    expect(useOptionChainLive.mock.calls.every((call) => call[5] === 10)).toBe(true)
+    await user.clear(input)
+    await user.type(input, '37{Enter}')
+    expect(useOptionChainLive.mock.lastCall?.[5]).toBe(37)
+    expect(sheet.getByRole('button', { name: /37 per side/ })).toBeInTheDocument()
   })
 })
