@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+import pytz
 from sandbox_ledger import Ledger, close_account, open_account
 from sqlalchemy import event
 from test_gthread_sandbox_support import quote, run_in_thread
@@ -327,6 +328,32 @@ def test_an_open_stop_does_not_fill_early_when_the_first_start_found_the_databas
         ledger.tick(99, stop)
         assert ledger.order(stop)["fills"] == [Decimal("101")]
         assert waited < 5, "every other order waited for this one"
+
+
+def test_a_stop_placed_before_the_upgrade_finished_keeps_its_trigger(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first start found the database busy, and the next attempt comes after the order."""
+    import database
+
+    old = _resting_past_trigger(ledger)
+    with _database_from_an_earlier_release():
+        with (
+            _write_lock_held_elsewhere(),
+            monkeypatch.context() as patch,
+            _sqlite_waits_for_a_lock(100),
+        ):
+            patch.setattr(database, "LOCK_RETRY_BUDGET_S", 0.2)
+            _start_up()
+        new = ledger.place("BUY", 50, 101, ltp=102, price_type="SL", trigger=100)
+        assert ledger.order(new)["status"] == "open"
+        # The account's clock stands still, and this order comes after the start.
+        ledger.edit_order(new, order_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")))
+
+        time.sleep(1.1)
+        ledger.tick(99, old, new)
+        assert (ledger.order(old)["status"], ledger.order(old)["fills"]) == ("trigger pending", [])
+        assert ledger.order(new)["fills"] == [Decimal("101")]
 
 
 def test_an_engine_that_read_the_stop_before_the_upgrade_finished_does_not_fill_it(

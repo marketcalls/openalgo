@@ -618,6 +618,7 @@ STOPS_REQUEUE_RETRY_SECONDS = 1.0
 
 _stops_requeued = False
 _next_stops_requeue = 0.0
+_started_at = datetime.now(pytz.timezone("Asia/Kolkata"))
 
 
 def open_stops_requeued() -> bool:
@@ -643,15 +644,18 @@ def _requeue_open_stop_orders(wait: bool = True) -> None:
     was also the status of a stop that had never been touched, and of one whose
     trigger was moved after firing. The marker and the orders are written in
     one transaction, so a crash leaves neither, and an SL order opened later
-    keeps its status.
+    keeps its status. So does one placed since this start, when the attempt at
+    start-up failed and a later one gets through.
 
     Args:
         wait: Whether to wait for the write lock as long as any other write does.
     """
     from sqlalchemy import insert, select, update
 
-    global _stops_requeued
+    global _started_at, _stops_requeued
 
+    if wait:
+        _started_at = datetime.now(pytz.timezone("Asia/Kolkata"))
     try:
         with engine.begin() as conn:
             if conn.execute(
@@ -674,7 +678,11 @@ def _requeue_open_stop_orders(wait: bool = True) -> None:
             )
             requeued = conn.execute(
                 update(SandboxOrders)
-                .where(SandboxOrders.price_type == "SL", SandboxOrders.order_status == "open")
+                .where(
+                    SandboxOrders.price_type == "SL",
+                    SandboxOrders.order_status == "open",
+                    SandboxOrders.order_timestamp < _started_at,
+                )
                 .values(
                     order_status="trigger pending",
                     update_timestamp=SandboxOrders.update_timestamp,
