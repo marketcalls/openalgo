@@ -36,8 +36,10 @@ import { serverSentence } from '@/lib/serverSentence'
 import {
   cellValue,
   columnTotal,
+  croreAxisUnit,
   expiryHeading,
   expiryPeaks,
+  formatCrore,
   formatExposure,
   type Metric,
   maxMagnitude,
@@ -234,19 +236,20 @@ function ProfilePane({
       xs.push(total)
       breakdown.push(parts.slice(0, 10).join('<br>') || 'No exposure')
     }
+    const unit = croreAxisUnit(Math.max(0, ...xs.map(Math.abs)))
     const text = look.text
     const plotData: PlotlyTypes.Data[] = [
       {
         type: 'bar',
         orientation: 'h',
-        x: xs,
+        x: xs.map((v) => v * unit.factor),
         y: ys,
         marker: {
           color: xs.map((v) => withAlpha(v >= 0 ? colors.pos : colors.neg, 0.55)),
           line: { color: xs.map((v) => (v >= 0 ? colors.pos : colors.neg)), width: 1 },
         },
-        customdata: breakdown,
-        hovertemplate: `Strike %{y:,}<br>Net ${label} %{x:,.1f} Cr<br><br>%{customdata}<extra></extra>`,
+        customdata: xs.map((v, k) => [formatCrore(v, true), breakdown[k]]),
+        hovertemplate: `Strike %{y:,}<br>Net ${label} %{customdata[0]}<br><br>%{customdata[1]}<extra></extra>`,
       },
     ]
     const shapes: Partial<PlotlyTypes.Shape>[] = [
@@ -298,7 +301,7 @@ function ProfilePane({
       margin: { l: 64, r: 16, t: 16, b: 48 },
       bargap: 0.25,
       showlegend: false,
-      xaxis: plotAxis(look, `Net ${label}, Rs crore, sum of ${columns.length} expiries`),
+      xaxis: plotAxis(look, `Net ${label}, Rs ${unit.name}, sum of ${columns.length} expiries`),
       yaxis: { ...plotAxis(look), tickformat: ',' },
       shapes,
       annotations,
@@ -389,7 +392,7 @@ function ProfilePane({
             }}
           >
             {nearest?.total !== null && nearest?.total !== undefined
-              ? `${formatExposure(nearest.total, true)} Cr`
+              ? formatCrore(nearest.total, true)
               : 'n/a'}
           </span>
           {nearest && (
@@ -498,9 +501,9 @@ function ProfilePane({
                       const strength = shadeStrength(v, scale === 'expiry' ? c.max : globalMax)
                       const tip = [
                         `${formatStrike(strikes[i])} ${c.heading.dte} (${c.heading.date})`,
-                        `Net ${label}: ${formatExposure(v, true)} Cr`,
-                        `Call ${label}: ${formatExposure(metric === 'gex' ? (cell?.ce_gex ?? 0) : (cell?.ce_dex ?? 0), true)} Cr, OI ${formatIndian(cell?.ce_oi ?? 0, 0)}`,
-                        `Put ${label}: ${formatExposure(metric === 'gex' ? (cell?.pe_gex ?? 0) : (cell?.pe_dex ?? 0), true)} Cr, OI ${formatIndian(cell?.pe_oi ?? 0, 0)}`,
+                        `Net ${label}: ${formatCrore(v, true)}`,
+                        `Call ${label}: ${formatCrore(metric === 'gex' ? (cell?.ce_gex ?? 0) : (cell?.ce_dex ?? 0), true)}, OI ${formatIndian(cell?.ce_oi ?? 0, 0)}`,
+                        `Put ${label}: ${formatCrore(metric === 'gex' ? (cell?.pe_gex ?? 0) : (cell?.pe_dex ?? 0), true)}, OI ${formatIndian(cell?.pe_oi ?? 0, 0)}`,
                         cell?.unpriced ? 'Some open interest could not be priced' : '',
                       ]
                         .filter(Boolean)
