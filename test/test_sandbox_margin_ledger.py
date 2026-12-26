@@ -518,6 +518,29 @@ def test_a_repair_pass_gives_a_resting_order_its_margin_back(
     ledger.assert_books(used="0.00")
 
 
+def test_a_repair_pass_leaves_the_missed_daily_reset_to_do(ledger: Ledger) -> None:
+    """The reset goes by the time of the last trade, and a repair is not one."""
+    from database.sandbox_db import SandboxFunds, db_session
+
+    ledger.place("BUY", 50, 100, ltp=110)
+    ledger.move_funds(used=Decimal("0.00"), available=CAPITAL)
+    SandboxFunds.query.filter_by(user_id=USER).update(
+        {
+            "today_realized_pnl": Decimal("500.00"),
+            "today_charges": Decimal("40.00"),
+            "updated_at": datetime(2026, 1, 5, 9, 0),
+        }
+    )
+    db_session.commit()
+
+    run_in_thread(_start_up)
+    run_in_thread(_login)
+
+    ledger.assert_books(used="1000.00")
+    funds = SandboxFunds.query.filter_by(user_id=USER).one()
+    assert (funds.today_realized_pnl, funds.today_charges) == (0, 0)
+
+
 @pytest.mark.parametrize("action", ["BUY", "SELL"])
 def test_a_zero_reservation_from_an_earlier_release_holds_nothing(
     ledger: Ledger, action: str

@@ -39,9 +39,9 @@ from database.sandbox_db import (
 )
 from database.sandbox_types import quantity_asked
 from database.token_db import get_symbol_info
+from sandbox.charges import paisa
 from sandbox.resting_orders import (
     describe_resting_reservations,
-    to_paisa,
     total_reserved_margin,
 )
 from utils.logging import get_logger
@@ -129,7 +129,9 @@ def _expire_cached_funds(user_id) -> None:
             db_session.expire(obj)
 
 
-def write_funds_if_unchanged(user_id, snapshot: FundsSnapshot, new_values: dict) -> bool:
+def write_funds_if_unchanged(
+    user_id, snapshot: FundsSnapshot, new_values: dict, *, keeps_updated_at: bool = False
+) -> bool:
     """Write ``new_values`` only if the row still holds what ``snapshot`` read.
 
     Only the columns whose value actually changes are written, which is what
@@ -141,6 +143,8 @@ def write_funds_if_unchanged(user_id, snapshot: FundsSnapshot, new_values: dict)
         user_id: The funds row's owner.
         snapshot: The read the new values were computed from.
         new_values: Column name to new Decimal value.
+        keeps_updated_at: Leave the time of the last change as it is. The missed
+            daily reset goes by it, so a repair must not look like a trade.
 
     Returns:
         True if written (or there was nothing to write), False if another
@@ -149,6 +153,8 @@ def write_funds_if_unchanged(user_id, snapshot: FundsSnapshot, new_values: dict)
     changes = {name: value for name, value in new_values.items() if value != snapshot.values[name]}
     if not changes:
         return True
+    if keeps_updated_at:
+        changes["updated_at"] = SandboxFunds.updated_at
     stmt = update(SandboxFunds).where(SandboxFunds.user_id == user_id)
     for name in _MONEY_COLUMNS:
         column = getattr(SandboxFunds, name)
@@ -987,7 +993,7 @@ class FundManager:
             # To the paisa, the precision the order, the position and the funds
             # row are all read back with: a finer reservation could never be
             # released again as the amount it was recorded as.
-            margin = to_paisa(trade_value / Decimal(str(leverage)))
+            margin = paisa(trade_value / Decimal(str(leverage)))
 
             logger.debug(
                 f"Margin for {symbol} {exchange} {product} {action}: ₹{margin} (Trade value: ₹{trade_value}, Leverage: {leverage}x)"
@@ -1187,7 +1193,7 @@ def reconcile_margin(user_id, auto_fix=True):
             "used_margin": reserved,
             "available_balance": snapshot.values["available_balance"] + discrepancy,
         }
-        if not write_funds_if_unchanged(user_id, snapshot, new_values):
+        if not write_funds_if_unchanged(user_id, snapshot, new_values, keeps_updated_at=True):
             raise RuntimeError("the funds row changed while its write lock was held")
         db_session.commit()
 
@@ -1213,7 +1219,7 @@ def _lock_funds(user_id) -> bool:
     locked = db_session.execute(
         update(SandboxFunds)
         .where(SandboxFunds.user_id == user_id)
-        .values(used_margin=SandboxFunds.used_margin),
+        .values(used_margin=SandboxFunds.used_margin, updated_at=SandboxFunds.updated_at),
         execution_options={"synchronize_session": False},
     )
     return locked.rowcount == 1

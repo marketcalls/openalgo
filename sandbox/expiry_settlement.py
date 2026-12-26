@@ -15,7 +15,7 @@ from sandbox.position_manager import (
     get_expiry_settlement_price,
     release_position_feed,
 )
-from sandbox.resting_orders import to_paisa
+from sandbox.charges import paisa
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -57,7 +57,7 @@ def settle_expired_position(position: HeldPosition) -> bool:
             return False
 
         price = get_expiry_settlement_price(position)
-        close_pnl = to_paisa((price - position.average_price) * position.quantity * size)
+        close_pnl = paisa((price - position.average_price) * position.quantity * size)
         margin = position.margin_blocked or Decimal("0.00")
 
         released, reason = FundManager(user_id).stage_release_margin(

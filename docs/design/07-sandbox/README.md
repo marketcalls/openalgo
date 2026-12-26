@@ -447,46 +447,21 @@ def release_margin(self, amount, realized_pnl=Decimal('0'), description="Positio
 
 Detects and fixes margin inconsistencies.
 
-```python
-def validate_margin_consistency(self):
-    """
-    Verify: used_margin == sum(position.margin_blocked)
-    Called after every position update.
-    """
-    funds = self._get_funds()
+`used_margin` has to equal what three kinds of reservation hold together
+(`total_reserved_margin` in `sandbox/resting_orders.py`):
 
-    # Sum all position margins
-    position_margin_sum = db_session.query(
-        func.sum(SandboxPositions.margin_blocked)
-    ).filter(
-        SandboxPositions.user_id == self.user_id,
-        SandboxPositions.quantity != 0
-    ).scalar() or Decimal('0')
+- open positions,
+- resting orders, and
+- GTTs that have not fired yet.
 
-    if abs(funds.used_margin - position_margin_sum) > Decimal('0.01'):
-        logger.warning(
-            f"Margin inconsistency detected! "
-            f"Funds: ₹{funds.used_margin}, Positions: ₹{position_margin_sum}"
-        )
-        return False
-    return True
+`validate_margin_consistency` compares the two after a fill. `reconcile_margin`
+in `sandbox/fund_manager.py` puts a difference right, under the write lock of the
+funds row: a surplus goes back to the available balance, and a shortfall is taken
+out of it again. It also runs for every account when OpenAlgo starts and at each
+login, before anything is settled. It leaves the time of the row's last change as
+it is, because the missed daily reset goes by that time.
 
-def reconcile_margin(self, auto_fix=False):
-    """
-    Fix margin discrepancies by releasing stuck margin.
-    """
-    funds = self._get_funds()
-    position_margin_sum = self._calculate_position_margin_sum()
-
-    discrepancy = funds.used_margin - position_margin_sum
-
-    if discrepancy > Decimal('0.01') and auto_fix:
-        # Release stuck margin
-        funds.used_margin = position_margin_sum
-        funds.available_balance += discrepancy
-        db_session.commit()
-        logger.info(f"Reconciled: Released ₹{discrepancy} stuck margin")
-```
+[Sandbox margin system](../../prd/sandbox-margin-system.md) has the rules in full.
 
 #### Auto-Reset Feature
 
@@ -626,8 +601,6 @@ def _process_order(self, order, quote):
     Price types:
     - MARKET: Execute immediately at bid/ask
     - LIMIT: Execute if LTP meets limit
-    - SL: Trigger at trigger_price, execute at limit
-    - SL-M: Trigger at trigger_price, execute at market
     """
     ltp = Decimal(str(quote.get('ltp', 0)))
     bid = Decimal(str(quote.get('bid', ltp)))
@@ -652,168 +625,39 @@ def _process_order(self, order, quote):
             should_execute = True
             execution_price = limit_price  # Fill at limit price
 
-    elif order.price_type == 'SL':
-        trigger = Decimal(str(order.trigger_price))
-        limit_price = Decimal(str(order.price))
-
-        if order.action == 'BUY' and ltp >= trigger and ltp <= limit_price:
-            should_execute = True
-            execution_price = ltp
-        elif order.action == 'SELL' and ltp <= trigger and ltp >= limit_price:
-            should_execute = True
-            execution_price = ltp
-
-    elif order.price_type == 'SL-M':
-        trigger = Decimal(str(order.trigger_price))
-
-        if order.action == 'BUY' and ltp >= trigger:
-            should_execute = True
-            execution_price = ask
-        elif order.action == 'SELL' and ltp <= trigger:
-            should_execute = True
-            execution_price = bid
-
     if should_execute and execution_price:
         self._execute_order(order, execution_price)
 ```
 
+A stop order waits as `trigger pending` until the last price touches its trigger:
+a BUY at or above it, a SELL at or below it. Then:
+
+- **SL-M** fills at the last price.
+- **SL** fills at the last price when that price meets the limit too. Otherwise it
+  becomes `open` and is a limit order from then on, whatever the price does to the
+  trigger next.
+
 #### Trade Execution and Position Update
 
-```python
-def _execute_order(self, order, execution_price):
-    """
-    Execute order: Create trade, update position, manage margin.
-    """
-    # Race condition protection: Check if already executed
-    existing_trade = SandboxTrades.query.filter_by(orderid=order.orderid).first()
-    if existing_trade:
-        logger.warning(f"Order {order.orderid} already executed, skipping")
-        return
+`_execute_order` in `sandbox/execution_engine.py` puts the whole fill into one
+transaction: `_stage_fill` prepares it, and a single commit makes it visible, so
+no reader sees a trade without its position or a position without its margin.
 
-    # Generate unique trade ID
-    tradeid = f"TRADE-{datetime.now().strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
+1. The order is claimed with a conditional UPDATE. When another thread has filled,
+   cancelled or modified it meanwhile, nothing is written.
+2. The trade is added, with its brokerage and statutory charges, which leave the
+   available balance.
+3. The position and its margin change (`_stage_position`):
 
-    # Create trade record
-    trade = SandboxTrades(
-        tradeid=tradeid,
-        orderid=order.orderid,
-        user_id=order.user_id,
-        symbol=order.symbol,
-        exchange=order.exchange,
-        action=order.action,
-        quantity=order.quantity,
-        price=execution_price,
-        product=order.product,
-        strategy=order.strategy,
-        trade_timestamp=datetime.now()
-    )
-    db_session.add(trade)
+| Fill | Position | Margin |
+|------|----------|--------|
+| No position | opens at the fill price | what the order held moves to the position |
+| Same direction | average price over both quantities | what the order held is added |
+| Opposite, up to the open quantity | shrinks, the P&L is realized | the closed part's share goes back to the balance |
+| Opposite, more than the open quantity | closes, and the rest opens the other way at the fill price | all of the old goes back, and the position holds what the rest needs |
 
-    # Update order status
-    order.order_status = 'complete'
-    order.average_price = execution_price
-    order.filled_quantity = order.quantity
-    order.pending_quantity = 0
-    order.update_timestamp = datetime.now()
-
-    db_session.commit()
-
-    # Update position with netting logic
-    self._update_position(order, execution_price)
-
-    logger.info(f"Executed: {order.action} {order.quantity} {order.symbol} @ {execution_price}")
-
-def _update_position(self, order, execution_price):
-    """
-    Apply position netting logic.
-
-    Cases:
-    1. NEW: No existing position → Create new
-    2. SAME DIRECTION: Add to position → Average price, accumulate margin
-    3. OPPOSITE DIRECTION (reduce): Partial close → Release proportional margin
-    4. OPPOSITE DIRECTION (full close): Close position → Release all margin
-    5. OPPOSITE DIRECTION (reversal): Close and flip → Full margin swap
-    """
-    fund_manager = FundManager(order.user_id)
-
-    # Get existing position
-    position = SandboxPositions.query.filter_by(
-        user_id=order.user_id,
-        symbol=order.symbol,
-        exchange=order.exchange,
-        product=order.product
-    ).first()
-
-    trade_qty = order.quantity if order.action == 'BUY' else -order.quantity
-    order_margin = order.margin_blocked or Decimal('0')
-
-    if not position or position.quantity == 0:
-        # Case 1: NEW POSITION
-        position = SandboxPositions(
-            user_id=order.user_id,
-            symbol=order.symbol,
-            exchange=order.exchange,
-            product=order.product,
-            quantity=trade_qty,
-            average_price=execution_price,
-            ltp=execution_price,
-            margin_blocked=order_margin,
-            pnl=Decimal('0'),
-            accumulated_realized_pnl=Decimal('0'),
-            today_realized_pnl=Decimal('0')
-        )
-        db_session.add(position)
-
-    elif (position.quantity > 0 and trade_qty > 0) or \
-         (position.quantity < 0 and trade_qty < 0):
-        # Case 2: SAME DIRECTION (add to position)
-        old_qty = abs(position.quantity)
-        new_qty = old_qty + abs(trade_qty)
-
-        # Weighted average price
-        position.average_price = (
-            position.average_price * old_qty + execution_price * abs(trade_qty)
-        ) / new_qty
-
-        position.quantity += trade_qty
-        position.margin_blocked += order_margin
-
-    else:
-        # Cases 3-5: OPPOSITE DIRECTION
-        old_qty = abs(position.quantity)
-        close_qty = min(old_qty, abs(trade_qty))
-
-        # Calculate realized P&L
-        if position.quantity > 0:  # Was long, now selling
-            realized_pnl = (execution_price - position.average_price) * close_qty
-        else:  # Was short, now buying
-            realized_pnl = (position.average_price - execution_price) * close_qty
-
-        # Release proportional margin
-        margin_release = position.margin_blocked * (close_qty / old_qty)
-        fund_manager.release_margin(margin_release, realized_pnl)
-
-        # Update position
-        position.quantity += trade_qty
-        position.accumulated_realized_pnl += realized_pnl
-        position.today_realized_pnl += realized_pnl
-        position.margin_blocked -= margin_release
-
-        # Case 5: REVERSAL (position flipped)
-        if abs(trade_qty) > old_qty:
-            remaining_qty = abs(trade_qty) - old_qty
-            position.quantity = remaining_qty if trade_qty > 0 else -remaining_qty
-            position.average_price = execution_price
-            position.margin_blocked = order_margin * (remaining_qty / abs(trade_qty))
-
-    position.ltp = execution_price
-    position.updated_at = datetime.now()
-
-    db_session.commit()
-
-    # Validate margin consistency
-    fund_manager.validate_margin_consistency()
-```
+After the commit the used margin is compared with what orders, GTTs and positions
+hold, and put right when they differ.
 
 #### Brokerage and Statutory Charges
 
