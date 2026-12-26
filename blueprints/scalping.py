@@ -711,13 +711,12 @@ def order():
         from services.scalping_exit import Leg
         from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-        mode = _current_mode()
-        is_carried_out = bool(response.get("orderid"))
-        if is_carried_out:
-            # In the mode the answer names: it may have been switched since.
-            mode = "analyze" if response.get("mode") == "analyze" else "live"
+        mode = response.get("mode", "live")
+        if mode == "semi_auto":
+            # Held for approval: no account has it yet.
+            mode = _current_mode()
         track_symbol(symbol, exchange, product, mode=mode)
-        if is_carried_out:
+        if response.get("orderid"):
             leg = Leg(symbol, exchange, product)
             get_scalping_risk_monitor().opened(leg, mode, action, quantity, asked_at)
     return jsonify(response), status_code

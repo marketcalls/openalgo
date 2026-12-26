@@ -1086,6 +1086,16 @@ def test_an_order_counts_for_the_mode_that_carried_it_out(desk, monkeypatch, mod
     assert [mode for _key, mode in desk.monitor._entries] == [modes[0]]
 
 
+def test_a_live_order_without_a_number_is_listed_live_after_a_switch(desk, monkeypatch) -> None:
+    def place_order(**_order: object) -> tuple:
+        desk.mode = "analyze"
+        return True, {"status": "success", "orderid": None}, 200
+
+    monkeypatch.setattr("services.place_order_service.place_order", place_order)
+    press_key(desk, "BUY", MOST_LOTS)
+    assert [row["mode"] for row in scalping_db.get_tracked_symbols()] == ["live"]
+
+
 @pytest.mark.parametrize("mode", ["live", "analyze"])
 def test_an_order_held_for_approval_counts_for_the_mode_it_was_pressed_in(
     desk, monkeypatch, mode
