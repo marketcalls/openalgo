@@ -371,6 +371,35 @@ shows the built-in bot's. The command levels are now this one setting.
 - Still 0 after the close: an index's open, high and low, and a future's open
   interest, which Nubra's quote service does not send then.
 
+### Orders at Paytm, IIFL Capital and CoinDCX go out once
+
+- **An order whose answer is unclear is not sent again.** The broker may have
+  taken the first one, so you could end up with the same order twice. It
+  happened at Paytm after a timeout, a dropped connection or a server error, at
+  IIFL Capital after "Something went wrong, please try after some time", and at
+  CoinDCX after a web page in place of an answer. This covers placing, changing
+  and cancelling an order.
+- **You are told to check the order book.** The message says that the order may
+  have been placed, instead of "Request failed after retries", "timed out",
+  "internal error" or the text of a web page.
+- **An order that surely never left is still tried again at Paytm**, up to three
+  times within about half a minute, when no connection could be made. After that
+  the message says that nothing was sent.
+- **Close all at IIFL Capital says what to check.** When an order gets no answer,
+  it stops there, says how many positions it did not try, and tells you to look at
+  the order book and your open positions.
+- **Close all at Paytm no longer says that everything is closed** when one of the
+  orders failed. It says how many were closed and how many were not.
+- **Close all at Paytm and IIFL Capital no longer says that everything is closed**
+  when your open positions could not be read, for example because the broker had
+  logged you out. It says so, and sends nothing.
+- **The Positions page shows what went wrong** when Close or Close all fails, for
+  example that you should check the order book, instead of only "Failed to close".
+- **A cancel that Paytm refused shows Paytm's reason**, not an internal error.
+- Order books, positions and other reads are repeated as before. So is an order
+  that IIFL Capital or CoinDCX refused because too many were sent at once.
+- **Upgrade from 2.0.4.4:** nothing to run.
+
 ## [2.0.4.4] - 2026-12-20
 
 ### v3 Look Release

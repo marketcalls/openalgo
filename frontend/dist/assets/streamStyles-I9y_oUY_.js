@@ -1,0 +1,1 @@
+import{y as e}from"./index-BQOsAcC1.js";var t=`relative max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-3.5`,n=`flex h-9 shrink-0 items-center gap-2 border-b border-line px-4 ${e} max-xl:px-3`,r=`rounded-full bg-raised px-2 py-0.5`,i={success:`text-foreground`,error:`text-loss`,warn:`text-warning`,data:`text-info`,info:`text-text-2`};export{t as i,n,r,i as t};
