@@ -78,7 +78,7 @@ type TerminalState = {
   replayPicking: boolean
   commitReplayPick(): void
   setVolumeVisible(visible: boolean): void
-  onTick(event: { ltp: number; timeSec: number }): void
+  onTick(event: { ltp: number; timeSec: number; ltq?: number }): void
 }
 
 const bar = (time: number, close: number, volume = 100): Bar => ({
@@ -1237,6 +1237,49 @@ describe('history refresh while replay controls the chart', () => {
 })
 
 describe('live candle alignment', () => {
+  it.each([0, -19800])('updates one daily bar anchored to history at offset %s', (offset) => {
+    const { state } = mount()
+    const day = Date.UTC(2026, 8, 16) / 1000 + offset
+    state.interval = 'D'
+    state.rawBars = [bar(day, 100, 5000)]
+    state.ws = {
+      onLtp: () => () => {},
+      onDepth: () => () => {},
+      subscribe() {},
+    }
+    state.connectLive()
+    state.onTick({ timeSec: day + 36000, ltp: 96, ltq: 5 })
+    state.onTick({ timeSec: day + 36001, ltp: 101, ltq: 7 })
+    expect(state.rawBars).toEqual([
+      expect.objectContaining({
+        time: day,
+        open: 99,
+        high: 102,
+        low: 96,
+        close: 101,
+        volume: 5012,
+      }),
+    ])
+    state.onTick({ timeSec: day + 86400 + 36000, ltp: 104 })
+    expect(state.rawBars).toHaveLength(2)
+    expect(state.rawBars[1]).toMatchObject({ time: day + 86400, open: 104, close: 104 })
+  })
+
+  it('ignores the old intraday builder while daily history loads', async () => {
+    const { terminal, state } = mount()
+    const lookup = deferred<{ data: Record<string, unknown> }>()
+    vi.spyOn(terminal, 'api').mockReturnValue(lookup.promise)
+    state.rest = { getBars: async () => [bar(300, 999)] }
+    const before = [...state.rawBars]
+    state.interval = 'D'
+    const load = terminal.loadSymbol(state.sym)
+    state.onTick({ ltp: 150, timeSec: 305 })
+    terminal.destroy()
+    lookup.resolve({ data: {} })
+    await load
+    expect(state.rawBars).toEqual(before)
+  })
+
   it('anchors intraday buckets to the broker history session', () => {
     const { state } = mount()
     const sessionOpen = Date.UTC(2026, 8, 11, 3, 45) / 1000
@@ -1350,6 +1393,19 @@ describe('a combination stays live', () => {
       tick: (e: NonNullable<typeof onLtp> extends (e: infer E) => void ? E : never) => onLtp?.(e),
     }
   }
+
+  it('folds live leg prices into the daily combination candle', () => {
+    const { state, tick, pushBar } = wire()
+    const day = Date.UTC(2026, 8, 16) / 1000
+    state.interval = 'D'
+    state.rawBars = [leg(day, 300)]
+    state.connectExpressionLive(state.expr!)
+    tick({ symbol: 'NIFTY22SEP2623200CE', exchange: 'NFO', ltp: 105, timeSec: T })
+    expect(state.rawBars).toHaveLength(1)
+    expect(pushBar).toHaveBeenCalledWith(
+      expect.objectContaining({ time: day, open: 300, high: 305, close: 305 })
+    )
+  })
 
   it('subscribes LTP for every leg and folds each tick with the other legs latest price', () => {
     const { state, subscribe, pushBar, tick } = wire()
