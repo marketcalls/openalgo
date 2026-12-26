@@ -149,6 +149,7 @@ jobs:
             test/test_dhan_depth200.py \
             test/test_dhan_history_candles.py \
             test/test_dhan_sandbox_reconnect.py \
+            test/test_kotak_orderbook_2937.py \
             test/test_coindcx_plugin.py \
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \

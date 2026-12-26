@@ -49,7 +49,10 @@ def test_get_order_book_passes_through_ok_response(monkeypatch):
     ok_payload = {"stat": "Ok", "data": []}
     monkeypatch.setattr(order_api, "get_api_response", lambda endpoint, auth_token: ok_payload)
 
-    assert order_api.get_order_book("tok:::sid:::https://gw-napi.kotaksecurities.com:::key") is ok_payload
+    assert (
+        order_api.get_order_book("tok:::sid:::https://gw-napi.kotaksecurities.com:::key")
+        is ok_payload
+    )
 
 
 def test_map_order_data_returns_empty_list_on_not_ok():
