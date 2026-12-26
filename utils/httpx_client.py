@@ -37,13 +37,14 @@ UNANSWERED_ORDER_MESSAGE = (
 _RETRYABLE_READ_ERRORS = (httpx.NetworkError, httpx.RemoteProtocolError)
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
-# Raised before the request left OpenAlgo, so the broker never saw it. Any
-# other transport error on a write means it may have arrived.
+# Raised when no connection to the broker was made, so it never saw the request.
+# Any other error on a write means it may have arrived. LocalProtocolError is
+# not one of these: httpcore 1.x also raises it for an answer it cannot read,
+# such as one that shares a packet with the HTTP/2 GOAWAY before it.
 _NOT_SENT_ERRORS = (
     httpx.ConnectError,
     httpx.ConnectTimeout,
     httpx.PoolTimeout,
-    httpx.LocalProtocolError,
     httpx.UnsupportedProtocol,
     httpx.ProxyError,
 )
