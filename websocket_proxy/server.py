@@ -948,12 +948,17 @@ class WebSocketProxy:
             await self.send_error(client_id, "AUTHENTICATION_ERROR", "Invalid API key")
             return
 
+        broker_name = get_broker_name(api_key)
+        if "expected_data_broker" in data:
+            from services.hybrid_data import enabled
+
+            if enabled() or data["expected_data_broker"] != broker_name:
+                await self.send_error(client_id, "BROKER_ERROR", "Market data provider mismatch")
+                return
+
         # Store the user mapping
         self.user_mapping[client_id] = user_id
         self.auth_kind[client_id] = device_auth.AUTH_KIND_API_KEY
-
-        # Get broker name
-        broker_name = get_broker_name(api_key)
 
         if not broker_name:
             await self.send_error(

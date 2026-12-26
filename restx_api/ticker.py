@@ -11,6 +11,7 @@ from marshmallow import ValidationError
 
 from database.auth_db import get_auth_token_broker
 from limiter import limiter
+from services import hybrid_data
 from services.broker_busy import BROKER_BUSY_STATUS, BrokerBusyError
 from utils.logging import get_logger
 
@@ -28,7 +29,9 @@ ticker_schema = TickerSchema()
 
 def import_broker_module(broker_name: str) -> ModuleType | None:
     try:
-        module_path = f"broker.{broker_name}.api.data"
+        module_path = hybrid_data.module_path(broker_name)
+        if module_path is None:
+            return None
         broker_module = importlib.import_module(module_path)
         return broker_module
     except ImportError as error:
