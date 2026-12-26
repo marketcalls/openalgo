@@ -420,7 +420,9 @@ def found(monkeypatch, tmp_path: Path, *, signed_in: bool) -> None:
         )
         for kind in ENGINE_KINDS
     }
-    generation = discovery._Generation(tuple(states.values()), (), time.time(), time.monotonic())
+    generation = discovery._Generation(
+        tuple(states.values()), (), time.time(), time.monotonic(), time.time()
+    )
     monkeypatch.setattr(discovery, "_generation", generation)
     monkeypatch.setattr(discovery, "never_runs_here", lambda _spec, _platform=None: None)
 
@@ -542,7 +544,7 @@ def test_what_is_kept_of_a_test_holds_no_key_or_account(client, engines):
 
 def set_up(client, kind: str = KIND) -> dict[str, Any]:
     """The trader presses Set up on the engine's row; the engine as the answer lists it."""
-    status, body = ask(client, "post", f"{ENGINES}/{kind}/set-up")
+    status, body = ask(client, "post", f"{ENGINES}/{kind}/set-up", {"step": "test", "test": True})
     assert status == 202, body
     return body["data"]
 
@@ -556,11 +558,11 @@ def test_set_up_on_an_engine_found_signed_in_tests_it_once(
     monkeypatch.setattr(retest, "_look_again", lambda: None)
     monkeypatch.setattr(confinement, "_test", ends(result))
     for _ in range(3):
-        assert listed(client, kind)["tests_on_set_up"] is True
+        assert listed(client, kind)["set_up_step"] == "test"
         assert retest.check() is None
 
     row = set_up(client, kind)
-    assert row["test_waiting"] is True and row["tests_on_set_up"] is False
+    assert row["test_waiting"] is True and row["set_up_step"] is None
     asked = agent_engine_tests_db.kept_request(kind)
     set_up(client, kind)
     assert agent_engine_tests_db.kept_request(kind) == asked
@@ -568,16 +570,14 @@ def test_set_up_on_an_engine_found_signed_in_tests_it_once(
     finished(kind)
 
     assert listed(client, kind)["last_test"]["result"] == result
-    for _ in range(2):
-        assert set_up(client, kind)["test_waiting"] is False
-        assert retest.check() is None
+    assert [retest.check() for _ in range(2)] == [None] * 2
     assert agent_engine_tests_db.kept_request(kind) is None
 
 
 @pytest.mark.parametrize("kind", sorted(engine_chat.CHAT_ENGINES))
 def test_set_up_on_an_engine_signed_out_asks_for_no_test(client, monkeypatch, tmp_path, kind):
     found(monkeypatch, tmp_path, signed_in=False)
-    assert listed(client, kind)["tests_on_set_up"] is False
+    assert listed(client, kind)["set_up_step"] != "test"
 
     set_up(client, kind)
     assert agent_engine_tests_db.kept_request(kind) is None
@@ -589,7 +589,7 @@ def test_set_up_with_the_setting_off_leaves_the_test_button(client, engines):
     refresh()
 
     row = set_up(client)
-    assert row["tests_on_set_up"] is False and row["test_refusal"] is None
+    assert row["set_up_step"] is None and row["test_refusal"] is None
     agent_settings.update({agent_settings.KEY_ENGINE_RETEST: True})
     assert retest.check() is None
     assert turns(engines.home) == 0
@@ -610,12 +610,12 @@ def test_without_an_openalgo_api_key_nothing_is_promised_and_the_row_says_what_i
         assert set_up(client)["test_waiting"] is False
         row = listed(client)
         assert row["test_refusal"] == retest.NO_API_KEY and "/apikey" in retest.NO_API_KEY
-        assert row["tests_on_set_up"] is False
+        assert row["set_up_step"] is None
         assert agent_engine_tests_db.kept_request(KIND) is None
         assert retest.check() is None
 
     row = listed(client)
-    assert row["test_refusal"] is None and row["tests_on_set_up"] is True
+    assert row["test_refusal"] is None and row["set_up_step"] == "test"
     assert retest.check() is None and turns(engines.home) == 0
 
     set_up(client)
@@ -660,7 +660,7 @@ def test_a_first_test_refused_twice_says_why_and_set_up_or_test_works(
     last = row["last_test"]
     assert last["refused"] is True and last["automatic"] is True
     assert last["message"] == "OpenAlgo could not prepare the safety test."
-    assert row["test_waiting"] is False and row["tests_on_set_up"] is True
+    assert row["test_waiting"] is False and row["set_up_step"] == "test"
     assert row["confinement"] == "untested" and row["enabled"] is False
     assert [retest.check() for _ in range(3)] == [None] * 3
     assert len(asked) == 2 and turns(engines.home) == 0
@@ -703,7 +703,7 @@ def test_set_up_leaves_an_engine_that_changed_since_its_test_to_the_update_test(
     agent_db.db_session.commit()
 
     assert listed(client)["changed_since_test"] is True
-    assert set_up(client)["tests_on_set_up"] is False
+    assert set_up(client)["set_up_step"] is None
     assert agent_engine_tests_db.kept_request(KIND) is None
 
 
@@ -770,7 +770,6 @@ def switched_off_before_the_upgrade(client, monkeypatch, *, confinement_state: s
     if confinement_state == "untested":
         assert agent_engines_db.mark_untested(KIND)
     monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
-    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
     agent_db.init_db()
     row = listed(client)
     assert row["enabled"] is False and row["switched_off"] is True
@@ -781,9 +780,9 @@ def passed_and_never_on_before_the_upgrade(monkeypatch, home: Path) -> None:
     signs_in_at_the_terminal(home)
     refresh()
     confine()
-    assert agent_engines_db.set_enabled(KIND, False) is agent_engines_db.SwitchSaved.SAVED
+    fingerprint = str(saved()["confined_fingerprint"])
+    assert agent_engines_db.record_confined(KIND, fingerprint, on=False)
     monkeypatch.setattr(agent_db, "reseal_secrets", lambda: None)
-    monkeypatch.setattr(agent_db, "hold_secrets_for_masking", lambda: None)
     agent_db.init_db()
 
 
@@ -850,8 +849,7 @@ def test_nothing_tests_an_engine_the_trader_switched_off_until_the_trader_presse
     set_knobs(engines.home, "claude", version="2.1.301")
     refresh()
     nothing_runs()
-    status, body = ask(client, "post", f"{ENGINES}/{KIND}/set-up")
-    assert status == 202 and body["data"]["tests_on_set_up"] is False
+    assert set_up(client)["set_up_step"] is None
     nothing_runs()
     set_knobs(engines.home, "claude", status="out")
     refresh()
@@ -872,6 +870,32 @@ def test_nothing_tests_an_engine_the_trader_switched_off_until_the_trader_presse
     assert (row["enabled"], row["switched_off"]) == (True, False)
     assert engine_chat.turn_refusal(get_spec(KIND)) is None
     assert turns(engines.home) == 1
+
+
+def test_a_waiting_test_does_not_run_once_a_new_program_path_switches_the_engine_off(
+    client, engines
+):
+    signs_in_at_the_terminal(engines.home, status="out")
+    refresh()
+    confine()
+    engine_chat.record_engine_rows(get_spec(KIND), by_trader=True)
+    agent_db.create_model(
+        {"provider_kind": "engine", "model_name": f"{KIND}/default", "display_name": TITLE}
+    )
+    assert agent_engines_db.mark_untested(KIND)
+    connect(client, engines.home)
+    row = listed(client)
+    assert (row["test_waiting"], row["switched_off"]) == (True, False)
+
+    status, body = ask(client, "put", f"{ENGINES}/{KIND}", {"cli_path": row["path"]})
+    assert status == 200, body
+    assert wait_until(lambda: not discovery.snapshot().refreshing, 60)
+
+    row = listed(client)
+    assert (row["enabled"], row["switched_off"], row["signed_in"]) == (False, True, True)
+    assert row["test_waiting"] is False
+    assert retest.check() is None
+    assert turns(engines.home) == 0
 
 
 def switch_off(client) -> None:
@@ -964,10 +988,10 @@ def test_after_a_program_path_change_the_card_knows_the_engine_passed_another_pr
 
     row = listed(client)
     assert (row["confinement"], row["enabled"]) == ("untested", False)
-    assert row["last_test"]["result"] == "pass" and row["tests_on_set_up"] is False
+    assert row["last_test"]["result"] == "pass" and row["set_up_step"] is None
     assert row["switched_off"] is has_model
     assert retest.check() is None
 
 
 def test_set_up_names_an_engine_openalgo_knows(client, engines):
-    assert ask(client, "post", f"{ENGINES}/another_engine/set-up")[0] == 404
+    assert ask(client, "post", f"{ENGINES}/another_engine/set-up", {"step": "test"})[0] == 404

@@ -169,6 +169,46 @@ def test_query_defaults_and_their_emptiness() -> None:
     assert not openui_lang.empty_shape({"ltp": 0})
 
 
+@pytest.mark.parametrize(
+    ("expression", "value"),
+    [
+        ("rows.ltp", [1, 2]),
+        ("rows[1].ltp", 2),
+        ("one.names[0]", "A"),
+        ('one["names"]', ["A", "B"]),
+        ("rows.length", 2),
+        ("5 / 0", 0),
+        ("5 % 0", 0),
+        ("(0 - 5) % 3", -2),
+        ('"x" * 2', 0),
+    ],
+)
+def test_a_written_field_and_arithmetic_read_as_the_browser_reads_them(
+    expression: str, value: object
+) -> None:
+    program = openui_lang.parse(
+        f"v = {expression}\nrows = [{{ltp: 1}}, {{ltp: 2}}]\n"
+        'one = {names: ["A", "B"]}\nroot = Col([])'
+    )
+    statements = program.statements
+
+    assert openui_lang.constant(statements["v"].value, statements, fields=True) == value
+
+
+@pytest.mark.parametrize("expression", ["rows.ltp", "one.names[5]", "one.other", "$rows.ltp"])
+def test_a_field_is_not_a_written_value_unless_it_is_asked_for_and_there(expression: str) -> None:
+    program = openui_lang.parse(
+        f'v = {expression}\nrows = [{{ltp: 1}}]\none = {{names: ["A"]}}\n$rows = [{{ltp: 1}}]\n'
+        "root = Col([])"
+    )
+    statements = program.statements
+
+    with pytest.raises(openui_lang.NotConstant):
+        openui_lang.constant(
+            statements["v"].value, statements, fields=not expression.startswith("rows")
+        )
+
+
 def test_an_each_loop_variable_is_bound_inside_its_template_only() -> None:
     inside = openui_lang.parse(
         'root = Col([t])\nt = Table(["S"], @Each(q.rows, "r", [r.symbol]))\n'
@@ -184,3 +224,9 @@ def test_an_each_loop_variable_is_bound_inside_its_template_only() -> None:
         'root = Col(@Each(a, "i", Col(@Each(i.legs, "l", Text(i.name + l.symbol)))))\na = []'
     )
     assert nested.unresolved == []
+
+
+def test_an_each_loop_variable_may_be_written_without_quotes() -> None:
+    program = openui_lang.parse("root = Col(@Each([1], r, Text(r)))\nr = 2")
+
+    assert list(openui_lang.free_names(program.statements["root"].value)) == []

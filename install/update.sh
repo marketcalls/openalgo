@@ -626,6 +626,13 @@ if [ "$SERVER_MODE" = true ]; then
     sudo $UV_CMD pip install --python "$VENV_PATH/bin/python" -r "$OPENALGO_PATH/requirements-nginx.txt"
     check_status "Failed to update Python dependencies"
 
+    # pip install never removes a package that left the requirements. orjson has
+    # known vulnerabilities and no fixed release (GHSA-x24x-6cph-g679,
+    # GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm), and plotly and curl_cffi use it
+    # whenever it is installed.
+    sudo $UV_CMD pip uninstall --python "$VENV_PATH/bin/python" orjson
+    check_status "Failed to remove orjson"
+
     # Ensure gunicorn and eventlet are installed
     ACTIVATE_CMD="source $VENV_PATH/bin/activate"
     if ! sudo bash -c "$ACTIVATE_CMD && pip freeze | grep -q 'gunicorn=='"; then

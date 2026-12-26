@@ -753,11 +753,16 @@ class Release:
     Security invariant: with ``mac_team_id``, a macOS program is installed and
     used only while ``codesign`` finds it signed with a Developer ID that Apple
     issued to that team, checked before its first use and again at each start
-    of OpenAlgo; a check that cannot run refuses it."""
+    of OpenAlgo; a check that cannot run refuses it.
+
+    ``set_up_installs`` lets one press of Set up on the engine's row install it, for a
+    download small enough to follow from that press. Off, the engine's own Install button
+    is the only way, as a heavy one needs."""
 
     version: str
     hosts: tuple[str, ...]
     assets: Mapping[str, ReleaseAsset]
+    set_up_installs: bool = field(default=False, kw_only=True)
     previous: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     mac_team_id: str | None = None
 

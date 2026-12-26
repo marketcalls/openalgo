@@ -1,370 +1,411 @@
-"""Nubra websocket: an unlisted symbol is refused, and an unsubscribe cancels a queued subscribe."""
+"""Nubra's live feed: what is asked for, how channels are merged, and reconnects."""
+
+import json
+import threading
+from typing import Any
 
 import pytest
+import websocket
 
 import websocket_proxy  # noqa: F401  (loads the adapters in the order the app does)
-from broker.nubra.api import nubrawebsocket as nubra_websocket
-from broker.nubra.streaming import nubra_adapter
-from broker.nubra.streaming.nubra_adapter import NubraWebSocketAdapter
+from broker.nubra.api import market_data_v2 as v2
+from broker.nubra.streaming import market_socket, nubra_adapter
+from broker.nubra.streaming.market_frames import Batch, Update, read_frame
+
+DAY = 1_797_984_000 * 10**9
+TOKENS = {
+    ("RELIANCE", "NSE"): "71878",
+    ("TCS", "NSE"): "71900",
+    ("NIFTY29DEC26FUT", "NFO"): "1746685",
+    ("NIFTY", "NSE_INDEX"): "NIFTY",
+    ("NIFTYMIDCAP100", "NSE_INDEX"): "NIFTYMIDCAP",
+}
 
 
 class FakeSocket:
-    def __init__(self):
-        self.calls = []
+    def __init__(self) -> None:
+        self.wanted: list[dict[str, set[Any]]] = []
+        self.closed = False
 
-    def subscribe_index(self, names, exchange="NSE"):
-        self.calls.append(("subscribe_index", list(names)))
+    def want(self, wanted: dict[str, set[Any]]) -> None:
+        self.wanted.append(wanted)
 
-    def subscribe_ohlcv(self, names, interval="1d", exchange="NSE"):
-        self.calls.append(("subscribe_ohlcv", list(names)))
+    def close(self) -> None:
+        self.closed = True
 
-    def unsubscribe_index(self, names, exchange="NSE"):
-        self.calls.append(("unsubscribe_index", list(names)))
 
-    def unsubscribe_ohlcv(self, names, interval="1d", exchange="NSE"):
-        self.calls.append(("unsubscribe_ohlcv", list(names)))
+class Harness:
+    """An adapter with its network, timer and clock under the test's control."""
 
-    def close(self):
-        self.calls.append(("close", []))
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.closes: dict[str, int] = {}
+        self.close_reads: list[list[str]] = []
+        self.published: list[tuple[str, dict[str, Any]]] = []
+        self.scheduled = 0
+        monkeypatch.setattr(v2, "get_token", lambda s, e: TOKENS.get((s, e)))
+        monkeypatch.setattr(v2, "read_items", self.read_items)
+        monkeypatch.setattr(nubra_adapter, "get_auth_token", lambda *a, **k: "token")
+        self.adapter = nubra_adapter.NubraWebSocketAdapter()
+        self.socket = FakeSocket()
+        self.adapter._socket = self.socket
+        monkeypatch.setattr(self.adapter, "_schedule_send", self.schedule)
+        monkeypatch.setattr(
+            self.adapter, "publish_market_data", lambda t, d: self.published.append((t, d))
+        )
+
+    def schedule(self) -> None:
+        self.scheduled += 1
+
+    def read_items(self, _post: Any, instruments: list[v2.Instrument], levels: int) -> Any:
+        self.close_reads.append([i.symbol for i in instruments])
+        return {
+            i: {"prevClosePrice": self.closes[i.symbol]}
+            for i in instruments
+            if i.symbol in self.closes
+        }
+
+    def subscribe(self, symbol: str, exchange: str, mode: int) -> None:
+        assert self.adapter.subscribe(symbol, exchange, mode)["status"] == "success"
+        self.adapter._send_subscriptions()
+
+    def hear(self, *updates: Update) -> list[tuple[str, dict[str, Any]]]:
+        self.published.clear()
+        self.adapter._on_updates(list(updates))
+        return list(self.published)
 
 
 @pytest.fixture
-def adapter(monkeypatch):
-    listed = {
-        ("RELIANCE", "NSE"): "RELIANCE",
-        ("TCS", "NSE"): "TCS",
-        ("CRUDEOIL18DEC26FUT", "MCX"): "FUT_CRUDEOIL_20261218",
-        ("NIFTY29DEC26FUT", "NFO"): "NIFTY26DECFUT",
-        ("NIFTY", "NSE_INDEX"): "NIFTY",
-        ("SENSEX", "BSE_INDEX"): "SENSEX",
-    }
-    monkeypatch.setattr(nubra_adapter, "get_br_symbol", lambda s, e: listed.get((s, e)))
-    adapter = NubraWebSocketAdapter()
-    adapter.ws_client = FakeSocket()
-    adapter.running = True
-    # The flush timer is not under test; keep it from running mid-test.
-    monkeypatch.setattr(adapter, "_start_batch_timer", lambda: None)
-    return adapter
+def nubra(monkeypatch: pytest.MonkeyPatch) -> Harness:
+    return Harness(monkeypatch)
 
 
-def test_a_symbol_missing_from_the_master_contract_is_refused_not_subscribed(adapter):
-    reply = adapter.subscribe("ZZNOTREAL99", "NSE", mode=1)
+def test_a_symbol_missing_from_the_master_contract_is_refused(nubra: Harness) -> None:
+    reply = nubra.adapter.subscribe("ZZNOTREAL99", "NSE", 1)
 
-    assert reply["status"] == "error"
     assert reply["code"] == "SYMBOL_NOT_FOUND"
     assert "ZZNOTREAL99" in reply["message"]
-    assert adapter.subscription_queue == []
-    assert adapter.subscribed_symbols == {}
+    assert nubra.scheduled == 0
 
 
-def test_a_listed_symbol_is_still_subscribed(adapter):
-    reply = adapter.subscribe("RELIANCE", "NSE", mode=1)
-
-    assert reply["status"] == "success"
-    assert [item["sub_name"] for item in adapter.subscription_queue] == ["RELIANCE"]
-
-
-def test_unsubscribing_before_the_flush_drops_the_queued_subscribe(adapter):
-    adapter.subscribe("RELIANCE", "NSE", mode=1)
-    adapter.subscribe("TCS", "NSE", mode=1)
-
-    adapter.unsubscribe("RELIANCE", "NSE", mode=1)
-    adapter._process_batch_subscriptions()
-
-    assert ("subscribe_index", ["TCS"]) in adapter.ws_client.calls
-    assert ("subscribe_index", ["RELIANCE"]) not in adapter.ws_client.calls
-    assert ("subscribe_ohlcv", ["RELIANCE"]) not in adapter.ws_client.calls
-
-
-def test_a_symbol_held_in_two_modes_keeps_its_queued_subscribe(adapter):
-    adapter.subscribe("RELIANCE", "NSE", mode=1)
-    adapter.subscribe("RELIANCE", "NSE", mode=2)
-
-    adapter.unsubscribe("RELIANCE", "NSE", mode=1)
-    adapter._process_batch_subscriptions()
-
-    assert ("subscribe_index", ["RELIANCE"]) in adapter.ws_client.calls
-
-
-class Tick:
-    """The fields of an index message that the adapter reads."""
-
-    def __init__(self, name, value=2_595_230):
-        self.indexname = name
-        self.index_value = value
-        self.prev_close = 2_601_670
-        self.timestamp = 1_797_000_000_000
-        self.high_index_value = value + 500
-        self.low_index_value = value - 500
-        self.volume = 0
+def test_an_index_has_no_depth(nubra: Harness) -> None:
+    assert nubra.adapter.subscribe("NIFTY", "NSE_INDEX", 3)["code"] == "UNSUPPORTED"
 
 
 @pytest.mark.parametrize(
-    ("symbol", "exchange", "sent_as"),
+    ("symbol", "exchange", "mode", "wanted"),
     [
-        ("NIFTY", "NSE_INDEX", "NIFTY"),
-        ("NIFTY", "NSE_INDEX", "Nifty 50"),
-        ("SENSEX", "BSE_INDEX", "SENSEX"),
-        ("SENSEX", "BSE_INDEX", "Bse Sensex"),
+        ("RELIANCE", "NSE", 1, {"fast": {71878}}),
+        ("RELIANCE", "NSE", 2, {"fast": {71878}, "stats": {71878}, "candle": {71878}}),
+        ("RELIANCE", "NSE", 3, {"fast": {71878}, "stats": {71878}, "orderbook": {71878}}),
+        ("NIFTY", "NSE_INDEX", 2, {"fast": {"NIFTY"}, "candle": {"NIFTY"}}),
+        ("NIFTYMIDCAP100", "NSE_INDEX", 1, {"fast": {"NIFTYMIDCAP", "NIFTYMIDCAP100"}}),
     ],
 )
-def test_an_index_tick_streams_under_the_name_nubra_sent_it_with(
-    adapter, monkeypatch, symbol, exchange, sent_as
-):
-    published = []
-    monkeypatch.setattr(adapter, "publish_market_data", lambda topic, data: published.append(topic))
-    adapter.subscribe(symbol, exchange, mode=2)
+def test_a_mode_asks_for_the_channels_it_needs(
+    nubra: Harness, symbol: str, exchange: str, mode: int, wanted: dict[str, set[Any]]
+) -> None:
+    nubra.subscribe(symbol, exchange, mode)
 
-    adapter._on_index_data(Tick(sent_as))
-
-    assert published == [f"{exchange}_{symbol}_QUOTE"]
+    assert nubra.socket.wanted == [wanted]
 
 
-def test_an_index_is_subscribed_under_its_short_nubra_name(adapter):
-    adapter.subscribe("NIFTY", "NSE_INDEX", mode=2)
-    adapter.subscribe("SENSEX", "BSE_INDEX", mode=2)
+def test_unsubscribing_one_mode_keeps_the_channels_of_the_other(nubra: Harness) -> None:
+    nubra.subscribe("RELIANCE", "NSE", 1)
+    nubra.subscribe("RELIANCE", "NSE", 3)
 
-    assert sorted(item["sub_name"] for item in adapter.subscription_queue) == ["NIFTY", "SENSEX"]
+    nubra.adapter.unsubscribe("RELIANCE", "NSE", 3)
+    nubra.adapter._send_subscriptions()
+    assert nubra.socket.wanted[-1] == {"fast": {71878}}
 
-
-def test_an_index_missing_from_the_master_contract_is_refused(adapter):
-    reply = adapter.subscribe("NOSUCHINDEX", "NSE_INDEX", mode=1)
-
-    assert reply["code"] == "SYMBOL_NOT_FOUND"
-    assert adapter.subscription_queue == []
-
-
-def test_a_tick_for_an_index_nobody_subscribed_is_ignored(adapter, monkeypatch):
-    published = []
-    monkeypatch.setattr(adapter, "publish_market_data", lambda topic, data: published.append(topic))
-    adapter.subscribe("NIFTY", "NSE_INDEX", mode=2)
-
-    adapter._on_index_data(Tick("SENSEX"))
-
-    assert published == []
+    nubra.adapter.unsubscribe("RELIANCE", "NSE", 1)
+    nubra.adapter._send_subscriptions()
+    assert nubra.socket.wanted[-1] == {}
+    assert nubra.hear(Update("fast", 71878, DAY, {"ltp": 1227.0})) == []
 
 
-def flushed(adapter):
-    adapter.ws_client.calls.clear()
-    adapter._process_batch_subscriptions()
-    return adapter.ws_client.calls
+def test_a_quote_merges_the_channels_with_the_previous_close(nubra: Harness) -> None:
+    nubra.closes["RELIANCE"] = 123_500
+    nubra.subscribe("RELIANCE", "NSE", 2)
 
+    published = nubra.hear(
+        Update("fast", 71878, DAY + 5 * 10**9, {"ltp": 1227.3}),
+        Update("stats", 71878, DAY + 4 * 10**9, {"volume": 100, "last_quantity": 5}),
+        Update("candle", 71878, DAY, {"open": 1235.0, "high": 1235.8, "low": 1223.4}),
+    )
 
-def settle(adapter):
-    """Subscribe once and let the window close, as a symbol held for a while is."""
-    adapter._process_batch_subscriptions()
-    adapter.ws_client.calls.clear()
-
-
-def test_unsubscribing_many_symbols_sends_one_call_per_channel(adapter):
-    for symbol in ("RELIANCE", "TCS"):
-        adapter.subscribe(symbol, "NSE", mode=1)
-    settle(adapter)
-
-    adapter.unsubscribe("RELIANCE", "NSE", mode=1)
-    adapter.unsubscribe("TCS", "NSE", mode=1)
-
-    assert adapter.ws_client.calls == []
-    assert flushed(adapter) == [
-        ("unsubscribe_index", ["RELIANCE", "TCS"]),
-        ("unsubscribe_ohlcv", ["RELIANCE", "TCS"]),
+    assert published == [
+        (
+            "NSE_RELIANCE_QUOTE",
+            {
+                "symbol": "RELIANCE",
+                "exchange": "NSE",
+                "mode": "quote",
+                "timestamp": 1_797_984_005_000,
+                "ltp": 1227.3,
+                "open": 1235.0,
+                "high": 1235.8,
+                "low": 1223.4,
+                "close": 1235.0,
+                "prev_close": 1235.0,
+                "volume": 100,
+                "last_quantity": 5,
+            },
+        )
     ]
 
 
-def test_a_symbol_unsubscribed_and_subscribed_again_in_one_window_ends_up_subscribed(adapter):
-    adapter.subscribe("RELIANCE", "NSE", mode=1)
-    settle(adapter)
+def test_depth_has_five_levels_a_side_and_the_last_price(nubra: Harness) -> None:
+    nubra.subscribe("RELIANCE", "NSE", 3)
+    bid = {"price": 1227.0, "quantity": 30, "orders": 2}
+    book = {"bids": [bid], "asks": [], "total_buy_quantity": 30, "total_sell_quantity": 0}
 
-    adapter.unsubscribe("RELIANCE", "NSE", mode=1)
-    adapter.subscribe("RELIANCE", "NSE", mode=1)
-
-    calls = flushed(adapter)
-    assert calls.index(("unsubscribe_index", ["RELIANCE"])) < calls.index(
-        ("subscribe_index", ["RELIANCE"])
+    ((topic, data),) = nubra.hear(
+        Update("fast", 71878, DAY, {"ltp": 1227.3}), Update("orderbook", 71878, DAY, book)
     )
-    assert "NSE:RELIANCE" in adapter.index_channel_subscribed
+
+    empty = {"price": 0, "quantity": 0, "orders": 0}
+    assert topic == "NSE_RELIANCE_DEPTH"
+    assert (data["ltp"], data["total_buy_quantity"]) == (1227.3, 30)
+    assert data["depth"] == {"buy": [bid, *[empty] * 4], "sell": [empty] * 5}
 
 
-def test_a_subscribe_that_never_left_needs_no_unsubscribe(adapter):
-    adapter.subscribe("RELIANCE", "NSE", mode=1)
+def test_an_index_streams_under_either_of_its_names(nubra: Harness) -> None:
+    nubra.subscribe("NIFTYMIDCAP100", "NSE_INDEX", 1)
 
-    adapter.unsubscribe("RELIANCE", "NSE", mode=1)
-
-    assert flushed(adapter) == []
-
-
-class RecordingSocket(nubra_websocket.NubraWebSocket):
-    """The real batch bookkeeping with the network cut off."""
-
-    is_connected = True
-
-    def __init__(self):
-        self.subscriptions_batch = set()
-        self.sent = []
-        self.last_quotes = {}
-        self.last_depth = {}
-
-    def _send_subscribe_batch(self, *args, **kwargs):
-        return True
-
-    def _send_unsubscribe_batch(self, *args, **kwargs):
-        self.sent.append(kwargs)
-        return True
+    for name in ("NIFTYMIDCAP", "NIFTYMIDCAP100"):
+        ((topic, data),) = nubra.hear(Update("fast", name, DAY, {"ltp": 61653.45}))
+        assert (topic, data["ltp"]) == ("NSE_INDEX_NIFTYMIDCAP100_LTP", 61653.45)
 
 
-def test_a_reconnect_does_not_bring_back_a_symbol_taken_out_of_a_batch():
-    socket = RecordingSocket()
-    socket.subscribe_index(["RELIANCE", "TCS", "INFY"], exchange="NSE")
-    socket.subscribe_ohlcv(["RELIANCE", "TCS", "INFY"], interval="1d", exchange="NSE")
-    socket.subscribe_orderbook([11, 22])
+def test_an_update_older_than_the_last_one_is_ignored(nubra: Harness) -> None:
+    nubra.subscribe("RELIANCE", "NSE", 1)
+    nubra.hear(Update("fast", 71878, DAY + 2, {"ltp": 1228.0}))
 
-    socket.unsubscribe_index(["TCS"], exchange="NSE")
-    socket.unsubscribe_ohlcv(["TCS", "INFY"], interval="1d", exchange="NSE")
-    socket.unsubscribe_orderbook([22])
-
-    assert socket.subscriptions_batch == {
-        (("RELIANCE", "INFY"), "index", "NSE"),
-        (("RELIANCE",), "ohlcv", "NSE", "1d"),
-        (("11",), "orderbook", None),
-    }
+    assert nubra.hear(Update("fast", 71878, DAY + 1, {"ltp": 1227.0})) == []
 
 
-def test_unsubscribing_every_symbol_of_a_batch_leaves_nothing_to_bring_back():
-    socket = RecordingSocket()
-    socket.subscribe_index(["RELIANCE", "TCS"], exchange="NSE")
+def test_nothing_is_published_as_a_price_before_there_is_one(nubra: Harness) -> None:
+    nubra.subscribe("RELIANCE", "NSE", 2)
 
-    socket.unsubscribe_index(["RELIANCE", "TCS"], exchange="NSE")
-
-    assert socket.subscriptions_batch == set()
+    assert nubra.hear(Update("stats", 71878, DAY, {"oi": 5})) == []
 
 
-@pytest.mark.parametrize(
-    ("symbol", "exchange", "nubra_name"),
-    [
-        ("CRUDEOIL18DEC26FUT", "MCX", "FUT_CRUDEOIL_20261218"),
-        ("NIFTY29DEC26FUT", "NFO", "NIFTY26DECFUT"),
-        ("RELIANCE", "NSE", "RELIANCE"),
-    ],
-)
-def test_an_instrument_is_subscribed_and_streams_under_its_nubra_name(
-    adapter, monkeypatch, symbol, exchange, nubra_name
-):
-    published = []
-    monkeypatch.setattr(adapter, "publish_market_data", lambda topic, data: published.append(topic))
-    adapter.subscribe(symbol, exchange, mode=2)
+def test_a_mode_added_later_gets_the_price_already_known(nubra: Harness) -> None:
+    nubra.subscribe("RELIANCE", "NSE", 2)
+    nubra.hear(Update("fast", 71878, DAY, {"ltp": 1227.3}))
+    nubra.published.clear()
 
-    adapter._on_index_data(Tick(nubra_name))
+    nubra.subscribe("RELIANCE", "NSE", 1)
 
-    assert [item["sub_name"] for item in adapter.subscription_queue] == [nubra_name]
-    assert published == [f"{exchange}_{symbol}_QUOTE"]
+    assert [topic for topic, _ in nubra.published] == ["NSE_RELIANCE_LTP"]
 
 
-@pytest.mark.parametrize(
-    ("sent", "expected"),
-    [
-        (1_797_249_462_000_000_000, 1_797_249_462_000),
-        (1_797_249_340_110_658_708, 1_797_249_340_110),
-        (1_797_249_462_000_000, 1_797_249_462_000),
-        (1_797_249_462_000, 1_797_249_462_000),
-        (1_797_249_462, 1_797_249_462_000),
-    ],
-)
-def test_a_feed_timestamp_is_published_as_epoch_milliseconds(sent, expected):
-    assert nubra_adapter._epoch_ms(sent) == expected
+def test_a_new_day_clears_the_old_one_and_reads_the_close_again_once(nubra: Harness) -> None:
+    nubra.closes["RELIANCE"] = 123_500
+    nubra.subscribe("RELIANCE", "NSE", 2)
+    nubra.hear(
+        Update("fast", 71878, DAY, {"ltp": 1227.3}), Update("candle", 71878, DAY, {"high": 1235.8})
+    )
+    before = nubra.scheduled
+    tomorrow = DAY + 86_400 * 10**9
+
+    ((_, data),) = nubra.hear(Update("candle", 71878, tomorrow, {"open": 1230.0}))
+    assert data["open"] == 1230.0
+    assert not {"high", "close", "prev_close"} & data.keys()
+    nubra.hear(Update("candle", 71878, tomorrow, {"open": 1230.0}))
+    assert nubra.scheduled == before + 1
+
+    nubra.closes["RELIANCE"] = 122_730
+    nubra.published.clear()
+    nubra.adapter._send_subscriptions()
+    assert nubra.published[-1][1]["close"] == 1227.3
+    assert nubra.close_reads == [["RELIANCE"], ["RELIANCE"]]
 
 
-def test_a_missing_feed_timestamp_is_the_time_now(monkeypatch):
-    monkeypatch.setattr(nubra_adapter.time, "time", lambda: 1_797_249_462.5)
+def test_a_symbol_without_a_previous_close_is_asked_for_once(nubra: Harness) -> None:
+    nubra.subscribe("RELIANCE", "NSE", 2)
+    nubra.subscribe("TCS", "NSE", 2)
 
-    assert nubra_adapter._epoch_ms(0) == 1_797_249_462_500
-    assert nubra_adapter._epoch_ms(None) == 1_797_249_462_500
-
-
-def test_a_quote_frame_carries_milliseconds_when_nubra_sent_nanoseconds(adapter, monkeypatch):
-    frames = []
-    monkeypatch.setattr(adapter, "publish_market_data", lambda topic, data: frames.append(data))
-    adapter.subscribe("CRUDEOIL18DEC26FUT", "MCX", mode=2)
-    tick = Tick("FUT_CRUDEOIL_20261218")
-    tick.timestamp = 1_797_249_462_000_000_000
-
-    adapter._on_index_data(tick)
-
-    assert [frame["timestamp"] for frame in frames] == [1_797_249_462_000]
+    assert nubra.close_reads == [["RELIANCE"], ["TCS"]]
 
 
-def test_a_reconnect_does_not_bring_back_greeks_that_were_unsubscribed():
-    socket = RecordingSocket()
-    socket.subscribe_greeks([11, 22, 33])
+def test_disconnecting_does_not_wait_for_a_price_being_delivered(nubra: Harness) -> None:
+    """The socket's thread may be waiting for the adapter's lock when it is closed."""
+    nubra.subscribe("RELIANCE", "NSE", 1)
+    delivered = threading.Event()
 
-    socket.unsubscribe_greeks([22])
+    def close() -> None:
+        def deliver() -> None:
+            nubra.adapter._on_updates([Update("fast", 71878, DAY, {"ltp": 1.0})])
+            delivered.set()
 
-    assert socket.subscriptions_batch == {(("11", "33"), "greeks", None)}
+        threading.Thread(target=deliver, daemon=True).start()
+        assert delivered.wait(5)
 
+    nubra.socket.close = close  # type: ignore[method-assign]  # stands in for the join
 
-def test_unsubscribing_drops_the_cached_ticks_of_that_symbol():
-    socket = RecordingSocket()
-    socket.last_quotes = {("NSE", "TCS"): {"ltp": 1}, ("NSE", "INFY"): {"ltp": 2}}
-    socket.last_depth = {22: {"ltp": 3}, 33: {"ltp": 4}}
-
-    socket.unsubscribe_index(["TCS"], exchange="NSE")
-    socket.unsubscribe_orderbook([22])
-    socket.unsubscribe_greeks([33])
-
-    assert socket.last_quotes == {("NSE", "INFY"): {"ltp": 2}}
-    assert socket.last_depth == {}
+    assert nubra.adapter.disconnect()["status"] == "success"
+    assert delivered.is_set()
 
 
-def test_the_session_token_is_removed_from_text_that_is_logged():
-    socket = nubra_websocket.NubraWebSocket("secret-session-token")
-
-    redacted = socket._redact("batch_subscribe secret-session-token index {}")
-
-    assert "secret-session-token" not in redacted
-    assert redacted == "batch_subscribe <token> index {}"
+# --- Frames ---------------------------------------------------------------
 
 
-def test_subscribe_messages_are_logged_without_the_session_token(monkeypatch):
-    socket = nubra_websocket.NubraWebSocket("secret-session-token")
-    socket.ws = type("Open", (), {"sock": object(), "send": lambda self, msg: None})()
-    logged = []
-    monkeypatch.setattr(nubra_websocket.logger, "debug", logged.append)
-    monkeypatch.setattr(nubra_websocket.logger, "info", logged.append)
+def test_a_frame_is_read_in_rupees_without_the_values_nubra_left_out() -> None:
+    batch = Batch()
+    batch.fast.instruments.add(ref_id=71878, timestamp=7, last_traded_price=122_730)
+    batch.fast.indexes.add(index_symbol="NIFTY", timestamp=8, price=2_537_740)
+    batch.stats.instruments.add(ref_id=71878, timestamp=9, volume_quantity=100)
+    batch.candles.indexes.add(index_symbol="NIFTY", bucket=13, bucket_timestamp=DAY, open_price=100)
 
-    socket._send_subscribe_batch("index", index_symbol=["TCS"], exchange="NSE")
-    socket._send_subscribe_batch("orderbook", ref_ids=[1])
-    socket.change_orderbook_depth(5)
+    assert read_frame(batch.SerializeToString()) == [
+        Update("fast", 71878, 7, {"ltp": 1227.3}),
+        Update("fast", "NIFTY", 8, {"ltp": 25377.4}),
+        Update("stats", 71878, 9, {"volume": 100}),
+        Update("candle", "NIFTY", DAY, {"open": 1.0}),
+    ]
 
-    assert logged
-    assert not [line for line in logged if "secret-session-token" in line]
+
+def test_a_frame_matches_the_bytes_of_nubras_documented_layout() -> None:
+    # MdsWsApiBatch.orderbook (5) > instruments (1) > ref_id 1, timestamp 2,
+    # bids 3 {price 1, quantity 2, orders 3}, total_sell_quantity 6.
+    raw = bytes.fromhex("2a11 0a0f 0805 1006 1a07 08e807 1002 1803 3009")
+
+    (update,) = read_frame(raw)
+
+    assert (update.channel, update.item, update.at) == ("orderbook", 5, 6)
+    assert update.values["bids"] == [{"price": 10.0, "quantity": 2, "orders": 3}]
+    assert update.values["total_sell_quantity"] == 9
 
 
-def test_the_reconnect_count_starts_again_after_a_connection_that_worked(monkeypatch):
-    messages = []
-    monkeypatch.setattr(nubra_websocket.logger, "info", messages.append)
+# --- Connection -----------------------------------------------------------
 
-    class Connects:
-        def __init__(self, url, on_open=None, **kwargs):
-            self.on_open = on_open
 
-        def run_forever(self, **kwargs):
-            self.on_open(self)
+class FakeConnection:
+    """Stands in for websocket.WebSocketApp; the test ends each connection."""
 
-        def close(self):
-            pass
+    made: list["FakeConnection"] = []
+    changed = threading.Condition()
 
-    monkeypatch.setattr(nubra_websocket.websocket, "WebSocketApp", Connects)
-    socket = nubra_websocket.NubraWebSocket("token")
-    waits = []
+    def __init__(self, address: str, **callbacks: Any) -> None:
+        self.address = address
+        self.callbacks = callbacks
+        self.sent: list[tuple[str, str, dict[str, Any]]] = []
+        self.ended = threading.Event()
 
-    def stop_after_three(timeout=None):
-        waits.append(timeout)
-        if len(waits) == 3:
-            socket._stop_event.set()
-        return True
+    def run_forever(self, **_: Any) -> None:
+        self.callbacks["on_open"](self)
+        with self.changed:
+            self.made.append(self)
+            self.changed.notify_all()
+        assert self.ended.wait(10)
 
-    monkeypatch.setattr(socket._stop_event, "wait", stop_after_three)
+    def send(self, text: str) -> None:
+        if self.ended.is_set():
+            raise websocket.WebSocketConnectionClosedException("closed")
+        command, channel, body = text.split(" ", 2)
+        self.sent.append((command, channel, json.loads(body)))
 
-    socket._run_forever()
+    def close(self) -> None:
+        self.ended.set()
 
-    retries = [m for m in messages if "Reconnecting in" in m]
-    assert [m.split("(attempt ")[1].split(")")[0] for m in retries] == ["1/50", "1/50", "1/50"]
+    def end(self, code: int) -> None:
+        self.callbacks["on_close"](self, code, "")
+        self.ended.set()
+
+    @classmethod
+    def number(cls, count: int) -> "FakeConnection":
+        with cls.changed:
+            assert cls.changed.wait_for(lambda: len(cls.made) >= count, timeout=10)
+            return cls.made[count - 1]
+
+
+class Feed:
+    def __init__(self) -> None:
+        self.token = "first"
+        self.token_reads = 0
+        self.socket = market_socket.MarketSocket(
+            self.read_token, lambda token: "wss://feed", lambda updates: None
+        )
+
+    def read_token(self) -> str:
+        self.token_reads += 1
+        return self.token
+
+
+@pytest.fixture
+def feed(monkeypatch: pytest.MonkeyPatch) -> Any:
+    FakeConnection.made = []
+    monkeypatch.setattr(websocket, "WebSocketApp", FakeConnection)
+    monkeypatch.setattr(market_socket, "_RETRY_SECONDS", 0.05)
+    monkeypatch.setattr(market_socket, "_FIRST_RECONNECT_SECONDS", 0.01)
+    feed = Feed()
+    yield feed
+    feed.socket.close()
+
+
+def test_only_what_changed_is_sent(feed: Feed) -> None:
+    feed.socket.connect()
+    connection = FakeConnection.number(1)
+    feed.socket.want({"fast": {5, "NIFTY"}, "candle": {5}})
+    feed.socket.want({"fast": {5, 6}})
+    feed.socket.want({"fast": {5, 6}})
+
+    assert connection.sent == [
+        ("subscribe", "candle", {"refIds": [5], "bucket": "1d"}),
+        ("subscribe", "fast", {"refIds": [5], "indexes": ["NIFTY"]}),
+        ("unsubscribe", "candle", {"refIds": [5], "bucket": "1d"}),
+        ("unsubscribe", "fast", {"indexes": ["NIFTY"]}),
+        ("subscribe", "fast", {"refIds": [6]}),
+    ]
+
+
+def test_a_reconnect_reads_the_token_again_and_asks_for_what_is_wanted_now(feed: Feed) -> None:
+    feed.socket.connect()
+    first = FakeConnection.number(1)
+    feed.socket.want({"fast": {5, 6}})
+    feed.socket.want({"fast": {5}})
+    feed.token = "second"
+    first.end(1006)
+
+    second = FakeConnection.number(2)
+
+    assert first.address == "wss://feed?token=first"
+    assert second.address == "wss://feed?token=second"
+    assert second.sent == [("subscribe", "fast", {"refIds": [5]})]
+
+
+def test_a_refused_session_is_not_tried_again_until_the_next_login(feed: Feed) -> None:
+    feed.socket.connect()
+    FakeConnection.number(1).end(4002)
+    reads = feed.token_reads
+    waited = threading.Event()
+    while feed.token_reads < reads + 3:
+        waited.wait(0.01)
+    assert len(FakeConnection.made) == 1
+
+    feed.token = "second"
+
+    assert FakeConnection.number(2).address == "wss://feed?token=second"
+
+
+def test_symbols_are_asked_for_again_when_nubra_was_reloading_them(feed: Feed) -> None:
+    feed.socket.connect()
+    connection = FakeConnection.number(1)
+    feed.socket.want({"fast": {5}})
+    connection.callbacks["on_message"](connection, "instruments refreshing, try again")
+    timer = feed.socket._resend
+    assert timer is not None
+    timer.join(5)
+
+    assert connection.sent == [("subscribe", "fast", {"refIds": [5]})] * 2
+
+
+def test_the_session_token_is_never_logged(feed: Feed, monkeypatch: pytest.MonkeyPatch) -> None:
+    lines: list[str] = []
+    for level in ("info", "warning", "error"):
+        monkeypatch.setattr(market_socket.logger, level, lines.append)
+
+    feed.socket._failed(None, OSError("wss://feed?token=first"))  # type: ignore[arg-type]
+
+    assert lines == ["Nubra market data connection error: OSError"]

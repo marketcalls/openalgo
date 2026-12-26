@@ -142,7 +142,8 @@ class SignInRefused(Exception):
 class LoginStatus:
     """One engine's newest device sign-in. The code and page are only set while
     ``state`` is ``pending``; ``repr`` never shows either. ``ended_at`` is when it
-    reached a final state, in Unix seconds."""
+    reached a final state, in Unix seconds, and None when the CLI never ran, so that
+    no check follows it."""
 
     kind: str
     state: str = "idle"
@@ -638,14 +639,16 @@ def _refresh_discovery(op: _Op) -> None:
 
 def _end(op: _Op, state: str, message: str) -> bool:
     """Move a sign-in to a final state; the first one wins. A pasted line not yet
-    written and the link it answers are dropped either way."""
+    written and the link it answers are dropped either way. It ended before the check that
+    follows it began, which is how :func:`discovery.checked_since` tells the two apart."""
+    ended_at = time.time() if op.cli_ran else None
     _refresh_discovery(op)
     with _lock:
         op.answer = op.link = op.link_state = None
         current = op.status
         if current is not None and current.state not in LIVE_STATES:
             return False
-        op.status = LoginStatus(op.kind, state, op.flow_id, message=message, ended_at=time.time())
+        op.status = LoginStatus(op.kind, state, op.flow_id, message=message, ended_at=ended_at)
     op.shown.set()
     logger.info(f"{op.spec.title}'s sign-in ended: {state}")
     events.sign_in_moved(op.kind)

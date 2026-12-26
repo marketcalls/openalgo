@@ -75,7 +75,6 @@ from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
-from services.agent import attachments as agent_attachments
 from services.agent import (
     approval_levels,
     automation_switches,
@@ -85,6 +84,8 @@ from services.agent import (
     bots,
     builder,
     catalog,
+    chat_app_service,
+    chat_app_store,
     chat_bridge,
     chatgpt_models,
     chatgpt_oauth,
@@ -125,6 +126,7 @@ from services.agent import (
     watches,
     whatsapp_chat,
 )
+from services.agent import attachments as agent_attachments
 from services.agent import channels as agent_channels
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
@@ -142,6 +144,7 @@ from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import keys as engine_keys
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
+from services.agent.engines import set_up as engine_set_up
 from services.agent.engines import standalone as engine_standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
@@ -2545,9 +2548,16 @@ def _engine_snapshot(
         "testing": engine_confinement.testing(spec.kind) or engine_retest.running(spec.kind),
         "test_waiting": engine_retest.waiting(spec.kind),
         "last_test": engine_retest.last_test(spec.kind),
-        "test_refusal": engine_chat.test_unready(spec) or engine_retest.no_api_key(),
-        "tests_after_sign_in": engine_retest.tests_after_sign_in(spec, confinement),
-        "tests_on_set_up": not changed and engine_retest.tests_on_set_up(spec, confinement),
+        "test_refusal": (
+            engine_set_up.under_way(spec)
+            or engine_chat.test_unready(spec)
+            or engine_retest.no_api_key()
+        ),
+        "tests_after_sign_in": engine_set_up.test_follows(spec),
+        "test_paid_with": engine_set_up.paid_with(spec, _sign_in_method(row)),
+        "set_up_step": engine_set_up.next_step(spec),
+        "signing_in": engine_set_up.signing_in(spec),
+        "checking": engine_set_up.checking(spec),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2556,7 +2566,7 @@ def _engine_snapshot(
         "sandbox_blocked": bool(row["sandbox_blocked"]),
         "enabled": bool(saved.get("enabled")),
         "switched_off": engine_chat.switched_off(spec),
-        "reason": row["reason"],
+        "reason": row["reason"] or engine_set_up.does_not_start(spec),
         "install_command": install,
         "sign_in_kind": sign_in.kind,
         "sign_in_account": sign_in.account_label,
@@ -2743,9 +2753,9 @@ def refresh_engines():
 
     Returns at once. While a refresh runs, one more is queued behind it
     however many times this is called. The body may name the engine
-    (``{signed_in: kind}``) whose terminal sign-in the trader just did: found
-    signed out before, it then has its first safety Test once the check finds
-    it signed in.
+    (``{signed_in: kind}``) the trader just installed or signed in to in a
+    terminal: found missing or signed out before, it then has its first safety
+    Test once the check finds it signed in.
 
     Returns:
         202 ``{data: {refreshing: true}}``; 404 for an unknown engine.
@@ -2757,7 +2767,7 @@ def refresh_engines():
     spec = None
     if signed_in is not None:
         if not isinstance(signed_in, str):
-            return _error("Name the engine you signed in to.", 400)
+            return _error("Name the engine you installed or signed in to.", 400)
         spec, refusal = _engine_spec_or_404(signed_in)
         if refusal:
             return refusal
@@ -2765,7 +2775,7 @@ def refresh_engines():
     if refusal:
         return refusal
     try:
-        if spec is not None and _reads_signed_out(spec):
+        if spec is not None and _waited_for_the_trader(spec):
             engine_retest.ask_for_test(spec)
         engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings))
     except Exception:
@@ -2776,32 +2786,58 @@ def refresh_engines():
 
 @agent_bp.route("/api/engines/<kind>/set-up", methods=["POST"])
 @check_session_validity
-@_api_limit
+@_test_limit
 def set_up_engine(kind: str):
-    """The trader pressed Set up on the engine's row. One found signed in and never tested
-    then has its first safety Test, which spends one short request on its account;
-    anything else is left as it is.
+    """The trader pressed Set up on the engine's row. The body is ``{step, test}``, the
+    snapshot's ``set_up_step`` and ``tests_after_sign_in`` that row showed: ``install`` its
+    own copy, start its ``sign_in``, or run its ``test``, which spends one short request.
+    ``test`` false lets no safety Test follow the first two. A step that is no longer the
+    next one is not taken, and the answer shows how the engine stands. Returns at once.
 
     Returns:
-        202 ``{data: EngineSnapshot}``; 404 for an unknown engine.
+        202 ``{data: EngineSnapshot}``; 404 for an unknown engine; 400 or 409 with the
+        trader's sentence for a body that lacks either or a sign-in that cannot start.
     """
     spec, refusal = _engine_spec_or_404(kind)
     if refusal:
         return refusal
+    body, refusal = _json_body(optional=True)
+    if refusal:
+        return refusal
+    shown, test = body.get("step"), body.get("test")
+    if (
+        not isinstance(shown, str)
+        or shown not in list(engine_set_up.Step)
+        or not isinstance(test, bool)
+    ):
+        return _error("Load this page again, then press Set up.", 400)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
     try:
-        engine_retest.ask_on_set_up(spec)
-        settings, refusal = _saved_engines()
-        if refusal:
-            return refusal
+        engine_set_up.take(
+            spec,
+            engine_set_up.Step(shown),
+            engine_discovery.saved_cli_paths(settings),
+            test=test,
+        )
         return _ok({"data": _one_engine(settings, spec.kind)}, 202)
-    except Exception:
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
         logger.exception("Could not set up engine %s", spec.kind)
-        return _error(f"OpenAlgo could not start the safety test for {spec.title}. Try again.", 500)
+        return _error(f"OpenAlgo could not set up {spec.title}. Try again.", 500)
 
 
-def _reads_signed_out(spec: EngineSpec) -> bool:
+def _waited_for_the_trader(spec: EngineSpec) -> bool:
+    """Whether the engine was last found missing or signed out, for the trader to see to."""
     state = engine_discovery.current_state(spec.kind)
-    return state is not None and state.sign_in is not None and state.sign_in.signed_in is False
+    if state is None:
+        return False
+    return state.installed is False or (
+        state.sign_in is not None and state.sign_in.signed_in is False
+    )
 
 
 @agent_bp.route("/api/engines/<kind>/install", methods=["POST"])
@@ -2822,12 +2858,7 @@ def install_engine(kind: str):
         return refusal
     if engine_standalone.offered(spec) is None:
         return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
-    settings, refusal = _saved_engines()
-    if refusal:
-        return refusal
-    paths = engine_discovery.saved_cli_paths(settings)
-    started = engine_standalone.start_install(spec, lambda: engine_discovery.request_refresh(paths))
-    if not started:
+    if not engine_set_up.install(spec):
         return _error(f"OpenAlgo is installing {spec.title} already.", 409)
     return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
 
@@ -4759,7 +4790,7 @@ def routine_channels():
     """The channels set up now, which a routine's "Also send to" may choose."""
     if not _current_user():
         return _error("Not authenticated", 401)
-    return _ok({"data": report_delivery.channels_set_up()})
+    return _ok({"data": report_delivery.channels_set_up(_current_user())})
 
 
 @agent_bp.route("/api/bots/<bot_ref>/routines", methods=["POST"])
@@ -4780,7 +4811,7 @@ def create_bot_routine(bot_ref: str):
     if error:
         return error
     try:
-        values = routines.checked(_routine_body(), creating=True)
+        values = routines.checked(_routine_body(), creating=True, user_id=username)
         routines.check_report_chat(values.get("options") or {}, username, bot_id, {})
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
@@ -4812,7 +4843,7 @@ def change_routine(routine_id: int):
     if stored is None:
         return _error(agent_db.ROUTINE_NOT_FOUND, 404)
     try:
-        values = routines.checked(_routine_body(), creating=False, stored=stored)
+        values = routines.checked(_routine_body(), creating=False, stored=stored, user_id=username)
         routines.check_report_chat(
             values.get("options") or {},
             username,
@@ -5023,11 +5054,14 @@ def _change_send_to(
         )
     try:
         chosen = report_delivery.checked(
-            body.get("send_to"), agent_db.send_to_stored(model, row_id, username)
+            body.get("send_to"), agent_db.send_to_stored(model, row_id, username), username
         )
+        places = report_delivery.places_for(chosen, username)
     except report_delivery.SendToRefused as refusal:
         return _error(str(refusal), 400, {"kind": "input"})
-    done, message = agent_db.change_send_to(model, row_id, conversation_id, username, chosen)
+    done, message = agent_db.change_send_to(
+        model, row_id, conversation_id, username, chosen, places
+    )
     if not done:
         missing = message in (agent_db.CHECK_BACK_NOT_FOUND, agent_db.WATCH_NOT_FOUND)
         return _error(message or "Could not change it", 404 if missing else 500)
@@ -5318,6 +5352,15 @@ def _telegram_bot() -> dict[str, Any]:
     }
 
 
+def _chat_app_bot(kind: str) -> dict[str, Any]:
+    """Whether a Slack or Discord connection is on, and its bot's name, for pairing."""
+    who = chat_app_store.identity(kind) if kind in chat_app_store.KINDS else None
+    return {
+        "running": who is not None and chat_app_service.active(kind),
+        "bot_username": who.bot_name if who else None,
+    }
+
+
 def _whatsapp_config() -> dict[str, Any]:
     from database.whatsapp_db import get_bot_config
 
@@ -5351,6 +5394,8 @@ def channels_list():
                 "channels": paired,
                 "telegram": _telegram_bot(),
                 "whatsapp": _whatsapp_device(username, _whatsapp_config()),
+                "slack": chat_app_service.status(chat_app_store.SLACK),
+                "discord": chat_app_service.status(chat_app_store.DISCORD),
             }
         }
     )
@@ -5399,10 +5444,12 @@ def channel_code(kind: str):
         return _error("Not authenticated", 401)
     if kind not in agent_db.CHANNEL_KINDS:
         return _error("Unknown chat app", 404)
-    bot = _telegram_bot()
+    bot = _telegram_bot() if kind == "telegram" else _chat_app_bot(kind)
     if not bot["running"]:
         return _error(
-            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it.",
+            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it."
+            if kind == "telegram"
+            else f"Connect {chat_bridge.APP_NAMES[kind]} above first: the code is sent to its bot.",
             409,
             {"kind": "config"},
         )
@@ -6722,6 +6769,7 @@ def _send_answer(
             also.send_to,
             inbox.subject_of(unattended.opening),
             answer,
+            places=also.places,
         )
     except Exception:
         logger.exception("Could not send check-back %s's answer on", also.check_back_id)
@@ -7243,6 +7291,12 @@ def _chat_preconditions(*, api_model: bool = True):
 
 def _preconditions_for(username: str, *, api_model: bool = True):
     """``(api_key, error_response)`` for a turn of ``username``'s, with or without a request."""
+    if not agent_db.saved_keys_hidden():
+        return None, _error(
+            "OpenAlgo could not read its saved keys yet, so chats wait until it can. "
+            "Try again in a moment.",
+            503,
+        )
     if api_model and not agent_db.is_configured():
         return None, _not_configured()
     api_key = _openalgo_api_key(username)

@@ -23,6 +23,7 @@ from agent_engines_harness import (
     agent_app,
     bound_marker_walk,
     confine,
+    finished_lines,
     isolate,
     its_default_row,
     scratch_agent_db,
@@ -126,10 +127,7 @@ def frames(text: str) -> list[dict[str, Any]]:
 
 
 def turn_dumps(home: Path) -> list[dict]:
-    path = home / ".oa-fake" / "claude-turns.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(item) for item in path.read_text(encoding="utf-8").splitlines() if item]
+    return finished_lines(home / ".oa-fake" / "claude-turns.jsonl")
 
 
 def saved() -> dict[str, Any]:

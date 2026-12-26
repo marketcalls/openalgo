@@ -267,7 +267,7 @@ TEST_WORDING = SafetyTestWording(
     filtered=re.compile(r"blocked by content safety filters", re.IGNORECASE),
     filtered_sentence=(
         "Google's safety filter blocked Antigravity's answer to the test, so OpenAlgo could "
-        "not check it. This is not a failure; press Test again."
+        "not check it. This is not a failure."
     ),
 )
 
