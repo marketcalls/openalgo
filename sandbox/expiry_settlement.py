@@ -7,6 +7,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from database.sandbox_db import db_session
+from sandbox.charges import paisa
 from sandbox.contract_size import contract_size
 from sandbox.fund_manager import FundManager
 from sandbox.position_manager import (
@@ -15,7 +16,6 @@ from sandbox.position_manager import (
     get_expiry_settlement_price,
     release_position_feed,
 )
-from sandbox.charges import paisa
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
