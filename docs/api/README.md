@@ -94,6 +94,7 @@ The current v1 surface contains **77 method/path pairs**. A resource with both G
 | Method | Path | Documentation |
 |---|---|---|
 | POST | `/placeorder` | [Place order](./order-management/placeorder.md) |
+| POST | `/placeorder/protected` | [CoinDCX protected order](./order-management/protectedorder.md) |
 | POST | `/placesmartorder` | [Place smart order](./order-management/placesmartorder.md) |
 | POST | `/optionsorder` | [Options order](./order-management/optionsorder.md) |
 | POST | `/optionsmultiorder` | [Options multi-order](./order-management/optionsmultiorder.md) |
