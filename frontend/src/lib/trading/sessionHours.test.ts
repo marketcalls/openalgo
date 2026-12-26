@@ -6,6 +6,7 @@ import {
   calendarSpec,
   type HolidayRow,
   resetSessionHours,
+  sessionExchange,
   type TimingRow,
 } from './sessionHours'
 
@@ -114,6 +115,15 @@ describe('calendarSpec', () => {
     expect(mcx.phaseAt(secs(ist('2026-11-09', 0, 10)))).toBe('regular')
     const crypto = new SessionCalendar(calendarSpec('CRYPTO', TIMINGS, HOLIDAYS))
     expect(crypto.phaseAt(secs(ist('2026-10-04', 3, 0)))).toBe('regular')
+  })
+})
+
+describe('sessionExchange', () => {
+  it('gives India VIX the F&O hours and leaves every other instrument alone', () => {
+    expect(sessionExchange('INDIAVIX', 'NSE_INDEX')).toBe('NFO')
+    expect(sessionExchange('NIFTY', 'NSE_INDEX')).toBe('NSE_INDEX')
+    expect(sessionExchange('INDIAVIX', 'NSE')).toBe('NSE')
+    expect(sessionExchange('NIFTY29DEC26FUT', 'NFO')).toBe('NFO')
   })
 })
 
@@ -264,6 +274,32 @@ describe('historical calendar ranges', () => {
     await prepareSessionHours('key', request)
     expect(years).toHaveLength(count)
     expect(sessionCalendarRevision()).toBe(after)
+    resetSessionHours()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps India VIX open until the F&O close while the other indices stop at 15:30', async () => {
+    const { prepareSessionHours, sessionCalendar } = await import('./sessionHours')
+    resetSessionHours()
+    const timings = [
+      ...TIMINGS,
+      { exchange: 'NFO', start_offset: 33_300_000, end_offset: 56_700_000 },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'success', data: url.includes('holidays') ? [] : timings }),
+      }))
+    )
+    const at = secs(ist('2026-12-24', 15, 40))
+    const request = { exchange: 'NSE_INDEX', interval: '1m', from: at, to: at + 1 }
+    await prepareSessionHours('key', { ...request, symbol: 'INDIAVIX' })
+    const vix = sessionCalendar({ ...request, symbol: 'INDIAVIX' })
+    expect(vix?.phaseAt(at)).toBe('regular')
+    expect(vix?.phaseAt(secs(ist('2026-12-24', 15, 46)))).toBe('closed')
+    expect(sessionCalendar({ ...request, symbol: 'NIFTY' })?.phaseAt(at)).toBe('closed')
     resetSessionHours()
     vi.unstubAllGlobals()
   })
