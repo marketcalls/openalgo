@@ -6702,9 +6702,11 @@ export class TradingTerminal {
   }
 
   /* ── live data: WS ticks → candles; depth → bid/ask ───────────────────── */
-  private connectLive() {
-    if (!this.ws || !this.sym) return
-    const sec = intervalSeconds(this.interval)
+  private seedLiveBuilder() {
+    // A daily candle follows the broker's date stamp. The intraday calendar
+    // can return the tick time itself for D, creating one candle per trade.
+    const daily = this.interval === 'D'
+    const sec = daily ? 86400 : intervalSeconds(this.interval)
     // Broker history is already aligned to the instrument's actual session.
     // Using one known bar as the congruent anchor preserves openings such as
     // 09:15 for hourly candles instead of snapping them to the Unix epoch.
@@ -6714,7 +6716,8 @@ export class TradingTerminal {
           intervalSec: sec,
           volumeMode: 'ltq-sum',
           sessionAnchorSec,
-          ...(this.timeframes &&
+          ...(!daily &&
+          this.timeframes &&
           sessionCalendar({
             symbol: '',
             exchange: this.sym?.exchange || this.exprLegExchange,
@@ -6742,6 +6745,11 @@ export class TradingTerminal {
     if (this.builder && this.rawBars.length) {
       this.builder.seed(this.rawBars[this.rawBars.length - 1])
     }
+  }
+
+  private connectLive() {
+    if (!this.ws || !this.sym) return
+    this.seedLiveBuilder()
     this.depthActive = false
     // A new subscription starts with no book: the last one's bid and ask belong to another symbol.
     this.priceAxis.setQuote(null, null)
@@ -6794,41 +6802,8 @@ export class TradingTerminal {
   /* ── live data for a combination: one LTP stream per leg, folded per tick ── */
   private connectExpressionLive(expr: SymbolExpression) {
     if (!this.ws) return
-    const sec = intervalSeconds(this.interval)
-    const sessionAnchorSec = this.rawBars[this.rawBars.length - 1]?.time ?? 0
-    // The builder aggregates the folded value, so the forming bar's open, high
-    // and low belong to the combination rather than to any one leg. Seeded from
-    // the folded history like an instrument's builder: when history stopped one
-    // bucket short, the first tick opens a provisional bar and the repair after
-    // the bar closes brings the open it missed.
-    this.builder = sec
-      ? new CandleBuilder({
-          intervalSec: sec,
-          volumeMode: 'ltq-sum',
-          sessionAnchorSec,
-          ...(this.timeframes &&
-          sessionCalendar({
-            symbol: '',
-            exchange: this.sym?.exchange || this.exprLegExchange,
-            interval: this.interval,
-          })
-            ? {
-                bucketStart: (time) =>
-                  this.timeframes!.bucketStart(
-                    {
-                      symbol: this.sym?.symbol ?? '',
-                      exchange: this.sym?.exchange || this.exprLegExchange,
-                      interval: this.interval,
-                    },
-                    time
-                  ),
-              }
-            : {}),
-        })
-      : null
-    if (this.builder && this.rawBars.length) {
-      this.builder.seed(this.rawBars[this.rawBars.length - 1])
-    }
+    // Seed from the folded history so the combination keeps its own open.
+    this.seedLiveBuilder()
     // Every leg starts at the close its history ended on, so the first tick of
     // any one leg already has a price for the others to fold with.
     this.legLtp.clear()
@@ -7110,6 +7085,10 @@ export class TradingTerminal {
   private async runLoadSymbol(pick: SearchRow, opts: LoadOptions): Promise<boolean> {
     if (this.destroyed || !this.rest) return false
     const ticket = ++this.loadTicket
+    // The old subscription can still deliver ticks during lookup and history
+    // fetch. Only the new history can seed a builder for this instrument and interval.
+    this.builder = null
+    this.liveBucket = null
     this.lastPick = pick
     this.loadOutcome = null
     this.cb.onChartState?.({ kind: 'loading', symbol: pick.symbol, interval: this.interval })
