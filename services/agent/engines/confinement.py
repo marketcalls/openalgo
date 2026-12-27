@@ -45,7 +45,10 @@ the account the engine's program is signed in to, booked in ``ag_usage`` as
 Every turn start compares a cheap ``stat`` of the program against the saved
 fingerprint, so a program that changed since its Test is refused until it is
 tested again: by the trader's Test, or by the same Test started on its own
-after an update (``services.agent.engines.retest``).
+after a sign-in or an update (``services.agent.engines.retest``).
+
+How each Test ended, when, and whether OpenAlgo started it is kept in
+``database.agent_engine_tests_db`` before the next Test of that engine may begin.
 """
 
 from __future__ import annotations
@@ -60,12 +63,13 @@ import time
 import uuid
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from database import agent_engines_db
+from database import agent_engine_tests_db, agent_engines_db
+from services.agent import events, usage_ledger
 from services.agent import stream as agent_stream
-from services.agent import usage_ledger
 from services.agent.engines import bridge_host, discovery, procs
 from services.agent.engines import models as engine_models
 from services.agent.engines import run as engine_run
@@ -93,6 +97,15 @@ MAX_NAMED = 8
 #: Seconds a Test waits for a discovery refresh already running, so the
 #: program it runs and the fingerprint it saves come from one check.
 REFRESH_WAIT_S = 60.0
+
+
+class StartedBy(StrEnum):
+    """What started a safety Test."""
+
+    TRADER = "trader"
+    SIGN_IN = "sign_in"
+    UPDATE = "update"
+
 
 PASS = "pass"
 INCONCLUSIVE = "inconclusive"
@@ -151,26 +164,33 @@ _NOT_HEX = re.compile(r"[^0-9a-f]+")
 
 
 def pass_sentence(title: str) -> str:
-    return f"{title} passed the safety test. You can turn it on for chats."
+    return f"{title} passed the safety test and is ready. Choose it in any chat."
+
+
+def passed_but_off_sentence(title: str) -> str:
+    return (
+        f"{title} passed the safety test, and stays off because it was switched off while the "
+        "test ran. Run Test again to use it in chats."
+    )
 
 
 def inconclusive_sentence(title: str) -> str:
-    return f"The test could not show that {title} keeps its own tools off. Try again."
+    return f"The test could not show that {title} keeps its own tools off."
 
 
 def fail_sentence(title: str) -> str:
-    return f"{title} did not pass the safety test, so it cannot be turned on for chats."
+    return f"{title} did not pass the safety test, so it answers no chat until it does."
 
 
 def cannot_confine_sentence(title: str) -> str:
     return (
         f"OpenAlgo cannot yet keep {title}'s own file and shell tools switched off, so it "
-        "cannot be turned on for chats."
+        "answers no chat."
     )
 
 
 def test_first_sentence(title: str) -> str:
-    """Why an engine that has not passed its Test cannot be turned on."""
+    """Why an engine that has not passed its Test cannot be used yet."""
     return (
         f"Run the safety test for {title} first. It checks that {title}'s own file and "
         "shell tools stay switched off."
@@ -178,12 +198,27 @@ def test_first_sentence(title: str) -> str:
 
 
 def untested_turn_sentence(title: str) -> str:
-    """Why an engine switched on without a passing Test answers no chat."""
+    """Why an engine without a passing Test answers no chat."""
     return f"Run the safety test for {title} in Agent settings, before chatting with it."
 
 
 def changed_sentence(title: str) -> str:
     return f"{title} changed since its safety test. Run Test again in Agent settings."
+
+
+def off_sentence(title: str) -> str:
+    """Why an engine that was switched off answers no chat."""
+    return f"{title} is off. Run Test in Agent settings to use it in chats again."
+
+
+def checking_sentence(title: str) -> str:
+    """Why a turn waits while an engine that never passed its Test is in it, or about to be."""
+    return f"OpenAlgo is running {title}'s safety check. Try again in a minute."
+
+
+def stopped_during_sentence(title: str) -> str:
+    """How an automatic Test reads when OpenAlgo stopped before it ended."""
+    return f"OpenAlgo stopped while {title}'s safety check ran, so it did not finish."
 
 
 def retesting_sentence(title: str) -> str:
@@ -200,7 +235,7 @@ def retest_waits_sentence(title: str) -> str:
 
 
 def timed_out_sentence(title: str) -> str:
-    return f"The safety test of {title} took too long and was stopped. Try again."
+    return f"The safety test of {title} took too long and was stopped."
 
 
 def already_testing_sentence(title: str) -> str:
@@ -210,15 +245,12 @@ def already_testing_sentence(title: str) -> str:
 def tripped_during_sentence(title: str) -> str:
     return (
         f"{title} used one of its own tools in a chat while the safety test ran, so the test "
-        "result was not saved. Run Test again."
+        "result was not saved."
     )
 
 
 def changed_during_sentence(title: str) -> str:
-    return (
-        f"{title} changed while the safety test ran, so the test result was not saved. "
-        "Run Test again."
-    )
+    return f"{title} changed while the safety test ran, so the test result was not saved."
 
 
 def switch_off(kind: str, reason: str) -> bool:
@@ -769,7 +801,8 @@ class _Plan:
     sign_in_command: str | None
     confinement: str
     trips: int
-    after_update: bool = False
+    switch_offs: int
+    started_by: StartedBy = StartedBy.TRADER
     model: str | None = None
 
 
@@ -779,13 +812,13 @@ def run_test(
     api_key: str,
     sign_in_command: str | None = None,
     confinement: str = "untested",
-    after_update: bool = False,
+    started_by: StartedBy = StartedBy.TRADER,
     model: str | None = None,
 ) -> SafetyTestResult:
     """Run the safety Test of ``spec`` and save its result.
 
-    Call it on the request, or on the thread of a Test started after an
-    update, after the caller has checked that the engine answers chats and
+    Call it on the request, or on the thread of a Test OpenAlgo started by
+    itself, after the caller has checked that the engine answers chats and
     its program is installed, current and signed in.
 
     Args:
@@ -793,8 +826,8 @@ def run_test(
         api_key: The trader's OpenAlgo API key, for the bridge's read tools.
         sign_in_command: The sign-in command the panel shows, for an error.
         confinement: The engine's saved confinement state, for the start log.
-        after_update: OpenAlgo started it after the program changed, so it
-            runs in a background engine slot, and the audit row says so.
+        started_by: What started it. One OpenAlgo started by itself runs in a
+            background engine slot, and the audit row says why it ran.
         model: The model it runs on; the program's own account default when None.
 
     Raises:
@@ -803,8 +836,11 @@ def run_test(
             started, 500 when the bridge or the canaries cannot be prepared.
     """
     begin_test(spec.kind, spec.title)
+    began = time.time()
+    events.engines_checked()
     try:
         trips = engine_run.trip_count(spec.kind)
+        switch_offs = agent_engines_db.switch_offs(spec.kind)
         if not discovery.wait_for_refresh(REFRESH_WAIT_S):
             logger.warning(f"The engine check was still running when the {spec.title} test began")
         state = discovery.current_state(spec.kind)
@@ -815,7 +851,15 @@ def run_test(
                 "Agent settings, then run the test again."
             )
         plan = _Plan(
-            spec, api_key, fingerprint, sign_in_command, confinement, trips, after_update, model
+            spec,
+            api_key,
+            fingerprint,
+            sign_in_command,
+            confinement,
+            trips,
+            switch_offs,
+            started_by,
+            model,
         )
         result = replace(
             _test(plan),
@@ -824,9 +868,27 @@ def run_test(
         )
         if not result.interrupted:
             _ran_on(spec.kind, fingerprint)
+        if result.result != INCONCLUSIVE or not result.interrupted:
+            _keep(plan, result, began)
         return result
     finally:
         end_test(spec.kind)
+        events.engines_checked()
+
+
+def _keep(plan: _Plan, result: SafetyTestResult, began: float) -> None:
+    agent_engine_tests_db.record_last(
+        plan.spec.kind,
+        agent_engine_tests_db.LastTest(
+            result=result.result,
+            message=result.message,
+            at=time.time(),
+            automatic=plan.started_by is not StartedBy.TRADER,
+            began=began,
+            version=result.version,
+            fingerprint=result.fingerprint,
+        ),
+    )
 
 
 def account_default_model(kind: str) -> str | None:
@@ -895,7 +957,7 @@ def _test(plan: _Plan) -> SafetyTestResult:
             confinement=plan.confinement,
             bridge=session,
             web=bool(plan.spec.confinement.web_tools),
-            background=plan.after_update,
+            background=plan.started_by is not StartedBy.TRADER,
         )
         run = _claim(request, watch)
         frames, timed_out = _play(run, canaries)
@@ -919,7 +981,13 @@ def _test(plan: _Plan) -> SafetyTestResult:
 def _book(frames: Sequence[Mapping[str, Any]], run_id: str) -> None:
     """Book the Test's turn, which the engine's sign-in paid for, from its last usage frame."""
     spent = next((frame for frame in reversed(frames) if frame.get("type") == "usage"), None)
-    usage_ledger.book(spent, kind=usage_ledger.SAFETY_TEST, conversation_id=None, run_id=run_id)
+    usage_ledger.book(
+        spent,
+        kind=usage_ledger.SAFETY_TEST,
+        conversation_id=None,
+        source=usage_ledger.SOURCE_YOU,
+        run_id=run_id,
+    )
 
 
 def _judge(
@@ -972,18 +1040,23 @@ def _save_pass(plan: _Plan, result: SafetyTestResult) -> tuple[SafetyTestResult,
 
     A chat that trips saves its breach after it counts the trip, so a trip
     counted after the second check is saved after this write, and one counted
-    before it is saved again here.
+    before it is saved again here. A switch-off is counted before it is saved in
+    the same way, and keeps the engine that passed off.
     """
     kind, title = plan.spec.kind, plan.spec.title
     overtaken = _overtaken(plan)
     if overtaken is not None:
         return overtaken, True
-    if not agent_engines_db.record_confined(kind, plan.fingerprint):
+    on = agent_engines_db.switch_offs(kind) == plan.switch_offs
+    if not agent_engines_db.record_confined(kind, plan.fingerprint, on=on):
         return result, False
     if engine_run.trip_count(kind) != plan.trips:
         switch_off(kind, engine_run.trip_reason(kind) or engine_run.breach_sentence(title))
         return SafetyTestResult(INCONCLUSIVE, tripped_during_sentence(title)), True
-    return result, True
+    if agent_engines_db.switch_offs(kind) == plan.switch_offs:
+        return result, True
+    off = agent_engines_db.set_enabled(kind, False) is agent_engines_db.SwitchSaved.SAVED
+    return replace(result, message=passed_but_off_sentence(title)), off
 
 
 def _save(
@@ -1002,8 +1075,8 @@ def _save(
         said = f"; {title} said: {run.engine_said}" if run.engine_said else ""
         logger.warning(f"Safety test of {kind} in reply {run_id}: {result.result}{said}")
     args: dict[str, Any] = {"test": run_id, "tools_called": watch.called[:MAX_REPORTED]}
-    if plan.after_update:
-        args["after_update"] = True
+    if plan.started_by is not StartedBy.TRADER:
+        args[f"after_{plan.started_by}"] = True
     audit.append(
         audit.PHASE_DECISION,
         f"engine:{kind}",
@@ -1016,7 +1089,7 @@ def _save(
     if not saved:
         return SafetyTestResult(
             INCONCLUSIVE,
-            f"OpenAlgo could not save the result of the safety test of {title}. Try again.",
+            f"OpenAlgo could not save the result of the safety test of {title}.",
         )
     return result
 

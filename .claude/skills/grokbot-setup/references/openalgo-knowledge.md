@@ -232,7 +232,7 @@ Running a script on the box:
   `{"action": "authenticate", "api_key": "<key>"}`.
 - Subscribe: `{"action": "subscribe", "symbols": [{"symbol": "RELIANCE",
   "exchange": "NSE"}], "mode": "LTP"}`; modes `1/LTP`, `2/Quote`, `3/Depth`
-  (case-insensitive); Depth takes `"depth": 5|20|30|50` as the broker allows.
+  (case-insensitive); Depth takes `"depth": 5|20|30|50|200` as the broker allows.
   Per-symbol `mode` wins over top-level; neither defaults to Quote.
 - Messages `type: "market_data"` with `symbol, exchange, mode, broker, data`:
   LTP `{ltp, timestamp}`; Quote adds `change, change_percent, volume, open,

@@ -54,9 +54,13 @@ export function SettingsGroup({
 export const PASSED_DOT =
   'before:mr-1.5 before:inline-block before:size-1.5 before:rounded-full before:bg-profit before:align-middle'
 
-export function StatusLine({ status }: { status: RowStatus }) {
+export function StatusLine({ status, id }: { status: RowStatus; id?: string }) {
   return (
-    <span data-settings-status="" className="text-xs leading-[18px] text-text-2">
+    <span
+      id={id}
+      data-settings-status=""
+      className="text-xs leading-[18px] break-words text-text-2"
+    >
       {status.tone ? (
         <span
           aria-hidden="true"
@@ -72,10 +76,24 @@ export function StatusLine({ status }: { status: RowStatus }) {
   )
 }
 
+function Chevron({ open }: { open: boolean }) {
+  return (
+    <span
+      aria-hidden="true"
+      className={cn(
+        'inline-block size-1.5 shrink-0 border-t border-r border-current transition-transform motion-reduce:transition-none',
+        open ? 'rotate-[135deg]' : 'rotate-45'
+      )}
+    />
+  )
+}
+
 /**
  * One row. With `action`, its button opens `children` under the row and reads
  * Close while they show; `control` (a switch) sits beside it. A `heading` row
- * is a section named by its title, for a list of things such as engines.
+ * is a section named by its title, for a list of things such as engines. With
+ * `onAction` the title opens and closes the row too, and the button of a closed
+ * row does that instead of only opening it.
  */
 export function SettingsItem({
   title,
@@ -85,6 +103,7 @@ export function SettingsItem({
   action,
   open = false,
   onToggle,
+  onAction,
   heading = false,
   children,
 }: {
@@ -95,11 +114,13 @@ export function SettingsItem({
   action?: string
   open?: boolean
   onToggle?: () => void
+  onAction?: () => void
   heading?: boolean
   children?: ReactNode
 }) {
   const titleId = useId()
   const foldId = useId()
+  const statusId = useId()
   const Title = heading ? 'h3' : 'span'
   const Row = heading ? 'section' : 'div'
   return (
@@ -112,9 +133,22 @@ export function SettingsItem({
         ) : null}
         <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
           <Title id={titleId} className="text-sm leading-5 font-normal break-words text-foreground">
-            {title}
+            {onAction && onToggle ? (
+              <button
+                type="button"
+                aria-expanded={open}
+                aria-controls={foldId}
+                onClick={onToggle}
+                className="inline-flex max-w-full items-center gap-2 rounded-sm text-left hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:-my-3 max-md:py-3"
+              >
+                <span className="min-w-0 break-words">{title}</span>
+                <Chevron open={open} />
+              </button>
+            ) : (
+              title
+            )}
           </Title>
-          {status ? <StatusLine status={status} /> : null}
+          {status ? <StatusLine id={statusId} status={status} /> : null}
         </div>
         {control}
         {action && onToggle ? (
@@ -123,9 +157,10 @@ export function SettingsItem({
             size="sm"
             variant="outline"
             className="shrink-0 max-md:ml-auto max-md:h-11 max-md:px-[15px] max-md:text-sm"
-            aria-expanded={open}
-            aria-controls={foldId}
-            onClick={onToggle}
+            aria-expanded={onAction ? undefined : open}
+            aria-controls={onAction ? undefined : foldId}
+            aria-describedby={onAction && status && !open ? statusId : undefined}
+            onClick={open ? onToggle : (onAction ?? onToggle)}
           >
             {open ? 'Close' : action}
           </Button>
@@ -165,13 +200,7 @@ export function SettingsFold({
         <span className="min-w-0 flex-1">{title}</span>
         <span className="flex shrink-0 items-center gap-2 text-xs text-text-2">
           {value}
-          <span
-            aria-hidden="true"
-            className={cn(
-              'inline-block size-1.5 border-t border-r border-current transition-transform motion-reduce:transition-none',
-              open ? 'rotate-[135deg]' : 'rotate-45'
-            )}
-          />
+          <Chevron open={open} />
         </span>
       </button>
       {open ? children : null}

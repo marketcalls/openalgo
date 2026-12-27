@@ -481,15 +481,20 @@ def guide_tool(
     anything a person, a page or a tool sent, so it is returned as it is, not
     wrapped as data.
     """
-    from services.agent.prompts import UI_GUIDE_TOOL, UI_GUIDES, tools_in_full
+    from services.agent.prompts import UI_GUIDE_TOOL, UI_GUIDE_TOOLKITS, UI_GUIDES, tools_in_full
 
     built = {getattr(toolkit, "name", "") for toolkit in toolkits}
     wanted = set(UI_GUIDES if topics is None else topics)
-    offered = [topic for topic in UI_GUIDES if topic in built and topic in wanted]
+    offered = [
+        topic for topic in UI_GUIDES if UI_GUIDE_TOOLKITS[topic] in built and topic in wanted
+    ]
     if not offered:
         return None
     about = {
-        "openui": "openui, the OpenUI Lang that render_ui takes and the reads a view can make",
+        "openui": "openui, the OpenUI Lang that render_ui takes for a root = Col( view and the "
+        "reads a view can make",
+        "dashboard": "dashboard, the charts, KPIs and tables render_ui takes for a "
+        "root = Dashboard( view",
         "live": "live, when to open a live card with stream_quotes or stream_combo",
     }
 

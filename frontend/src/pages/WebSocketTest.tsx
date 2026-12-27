@@ -87,6 +87,14 @@ const BODY_GRID = cn(
 /** From 1280 the page is the height the frame leaves (--frame-h), and its panels scroll inside. */
 const BODY_HEIGHT = 'xl:h-[calc(100dvh-var(--frame-h))]'
 
+/**
+ * The symbol to send for a depth level. The 50 and 200-level feeds are asked for
+ * with a suffix, which also keeps them apart from the plain symbol's LTP and
+ * Quote: those feeds carry no last price of their own.
+ */
+const depthSymbol = (symbol: string, depthLevel: number) =>
+  depthLevel >= 50 ? `${symbol}:${depthLevel}` : symbol
+
 interface WebSocketTestProps {
   depthLevel?: number
 }
@@ -284,10 +292,10 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
           break
 
         case 'market_data': {
-          // Normalize symbol by removing :50/:30/:20 suffix for matching
+          // Normalize symbol by removing :200/:50/:30/:20 suffix for matching
           let symbol = (data.symbol as string).toUpperCase()
           // Strip depth level suffix (e.g., RELIANCE:50 -> RELIANCE)
-          symbol = symbol.replace(/:(?:50|30|20)$/, '')
+          symbol = symbol.replace(/:(?:200|50|30|20)$/, '')
           const exchange = data.exchange as string
           const mode = data.mode as number
           const marketData = (data.data || {}) as MarketData
@@ -413,7 +421,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
     const subscribeMessage: Record<string, unknown> = {
       action: 'subscribe',
       symbols: [
-        { symbol: mode === 'Depth' && depthLevel === 50 ? `${symbol}:50` : symbol, exchange },
+        { symbol: mode === 'Depth' ? depthSymbol(symbol, depthLevel) : symbol, exchange },
       ],
       mode,
     }
@@ -447,7 +455,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
       action: 'unsubscribe',
       symbols: [
         {
-          symbol: mode === 'Depth' && depthLevel === 50 ? `${symbol}:50` : symbol,
+          symbol: mode === 'Depth' ? depthSymbol(symbol, depthLevel) : symbol,
           exchange,
           mode: modeMap[mode],
         },

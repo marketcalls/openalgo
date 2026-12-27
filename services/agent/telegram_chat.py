@@ -14,7 +14,14 @@ from dataclasses import dataclass
 import httpx
 
 from database.agent_db import ChannelAccount
-from services.agent import channel_approvals, channels, chat_bridge, chat_markdown, media_store
+from services.agent import (
+    channel_approvals,
+    channels,
+    chat_bridge,
+    chat_markdown,
+    media_store,
+    usage_report,
+)
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 
@@ -269,6 +276,19 @@ def stop_reply(external_id: str, chat_id: str) -> str:
             return STOPPED if chat_bridge.stop_turn(link) else NOTHING_RUNS
     except Exception:
         logger.exception("Could not stop a turn from Telegram")
+        return NOT_READ
+
+
+def usage_reply(external_id: str, chat_id: str) -> str:
+    """``/usage``: this week's agent usage, by source and by bot."""
+    try:
+        with session_cleanup():
+            link = _link(external_id, chat_id)
+            if link is None:
+                return NOT_PAIRED
+            return usage_report.report_for(str(link["user_id"]))
+    except Exception:
+        logger.exception("Could not report the agent usage to Telegram")
         return NOT_READ
 
 

@@ -45,10 +45,10 @@ def test_a_persistent_429_says_why(monkeypatch):
     assert "rate limited" in data["message"]
 
 
-def test_calls_are_spaced_by_the_minimum_interval(monkeypatch):
+def test_calls_are_spaced_by_the_minimum_interval(monkeypatch, module_sleep):
     monkeypatch.setattr(margin_api, "MARGIN_MIN_INTERVAL", 0.2)
     sleeps = []
-    monkeypatch.setattr(margin_api.time, "sleep", lambda s: sleeps.append(s))
+    module_sleep(margin_api, lambda s: sleeps.append(s))
     margin_api._next_margin_slot[0] = margin_api.time.monotonic() + 0.2
     _run([_Resp(200, OK)], monkeypatch)
     assert sleeps and 0 < sleeps[0] <= 0.2

@@ -87,16 +87,23 @@ describe('AgentIndex setup gate', () => {
     expect(screen.queryByLabelText('Message the agent')).not.toBeInTheDocument()
   })
 
-  it('gives the next step of the engine when its only models are engine rows', async () => {
+  it.each<[string, Partial<EngineSnapshot>, string]>([
+    [
+      'changed since its test',
+      { enabled: true, changed_since_test: true },
+      'Claude Code changed since its safety test. Run Test again in Agent settings.',
+    ],
+    [
+      'is switched off',
+      { confinement: 'confined', switched_off: true },
+      'Claude Code is off. Run Test in Agent settings to use it in chats again.',
+    ],
+  ])('gives the next step when its only engine %s', async (_why, state, said) => {
     models = [engineModelRow('claude_code', 'Claude Code')]
-    engines = [claudeSnapshot({ enabled: true, changed_since_test: true })]
+    engines = [claudeSnapshot(state)]
     wrap(<AgentIndex />)
 
-    expect(
-      await screen.findByText(
-        'Claude Code changed since its safety test. Run Test again in Agent settings.'
-      )
-    ).toBeInTheDocument()
+    expect(await screen.findByText(said)).toBeInTheDocument()
     expect(screen.queryByText(/add its API key/)).not.toBeInTheDocument()
   })
 

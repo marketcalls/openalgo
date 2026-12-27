@@ -24,7 +24,15 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     confinement: 'untested',
     changed_since_test: false,
     retesting: false,
-    last_retest: null,
+    testing: false,
+    test_waiting: false,
+    last_test: null,
+    test_refusal: null,
+    tests_after_sign_in: false,
+    test_paid_with: 'account',
+    set_up_step: null,
+    signing_in: false,
+    checking: false,
     confinement_reason: null,
     loads_personal_instructions: false,
     tripped_by: [],
@@ -51,6 +59,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     command_sandbox: null,
     checked_at: 1_800_000_000,
     enabled: false,
+    switched_off: false,
     ...overrides,
   }
 }
@@ -81,6 +90,7 @@ export function opencodeSnapshot(overrides: Partial<EngineSnapshot> = {}): Engin
     candidates: ['C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd'],
     version: '1.19.0',
     sign_in_method: 'free',
+    test_paid_with: 'free',
     loads_personal_instructions: true,
     install_command: 'npm install -g opencode-ai',
     sign_in_kind: 'terminal',
@@ -211,7 +221,7 @@ export function signInFlow(overrides: Partial<EngineSignInFlow> = {}): EngineSig
 export function testOutcome(overrides: Partial<EngineTestOutcome> = {}): EngineTestOutcome {
   return {
     result: 'pass',
-    message: 'Claude Code passed the safety test. You can turn it on for chats.',
+    message: 'Claude Code passed the safety test and is ready. Choose it in any chat.',
     model: null,
     reached: true,
     snapshot: claudeSnapshot({ confinement: 'confined' }),

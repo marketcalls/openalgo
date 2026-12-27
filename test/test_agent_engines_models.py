@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 import pytest
-from agent_engines_harness import calls, isolate, set_knobs, wait_until
+from agent_engines_harness import calls, finished_lines, isolate, set_knobs, wait_until
 
 from services.agent.engines import discovery, models, procs
 from services.agent.engines.jsonrpc import Channel, ChannelClosed, RpcError
@@ -43,10 +43,7 @@ def app_server_calls(home):
 
 
 def rpc_log(home) -> list[dict]:
-    path = Path(home) / ".oa-fake" / "codex-rpc.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(Path(home) / ".oa-fake" / "codex-rpc.jsonl")
 
 
 @pytest.mark.parametrize("kind", ["claude_code", "grok"])

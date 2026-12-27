@@ -5,7 +5,9 @@ code), so a sender added tomorrow is counted without anyone listing it.
 
 - A Telegram sender is a function that builds a Bot API address in an
   f-string (``.../bot{token}/<method>``) for any method but ``getMe``, which only checks
-  a token. It checks the switch when its own body asks ``is_bot_active()``.
+  a token. It checks the switch when its own body asks ``is_bot_active()``. A
+  function that sends without building an address goes through a sender: it
+  calls one by name, as ``self._address(...)`` or ``_address(...)``.
 - A WhatsApp send site is a call of ``send`` on a wars client (``wa`` or an
   attribute ending ``_wa``). The one sender is ``_send_on_bot_thread``, which
   only the bot's own thread reaches, and only while it runs.
@@ -181,32 +183,81 @@ def telegram_findings(senders: list[Site], held: Iterable[str] = ()) -> dict[str
 
     A held sender is one a case of its own names and wants no unchecked send
     from, so the counts here stay where they were and any other new sender
-    still raises them.
+    still raises them. A held name that is no sender any more is counted as
+    stale, so a fixed sender cannot stay held.
     """
     held = set(held)
     counted = [site for site in senders if named(site) not in held]
-    facts = {
+    present = {named(site) for site in senders}
+    counts = {
         "senders": len(counted),
         "senders_without_switch": sum(1 for site in counted if not site.checks_switch),
     }
     return {
         "senders": [site.as_dict() for site in counted],
         "held": [site.as_dict() for site in senders if named(site) in held],
-        "facts": facts,
+        "facts": {**counts, "stale_held": len(held - present)},
         "measurements": [
             {"name": name, "value": float(value), "unit": "functions"}
-            for name, value in facts.items()
+            for name, value in counts.items()
         ],
     }
 
 
-def held_sender_findings(senders: list[Site], sender: str) -> dict[str, Any]:
-    """Whether the one sender a held case names still sends without checking the switch."""
-    found = [site for site in senders if named(site) == sender]
-    return {
-        "senders": [site.as_dict() for site in found],
-        "facts": {"unchecked_sends": sum(1 for site in found if not site.checks_switch)},
+def _function_named(source: str, function: str) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    return next((node for name, node in _functions(ast.parse(source)) if name == function), None)
+
+
+def _called_names(function: ast.AST) -> set[str]:
+    """What ``function`` itself calls: a bare name, or a method of ``self`` as its bare name."""
+    called: set[str] = set()
+    for node in _own_nodes(function):
+        if not isinstance(node, ast.Call):
+            continue
+        target = node.func
+        if isinstance(target, ast.Name):
+            called.add(target.id)
+        elif (
+            isinstance(target, ast.Attribute)
+            and isinstance(target.value, ast.Name)
+            and target.value.id == "self"
+        ):
+            called.add(target.attr)
+    return called
+
+
+def sender_check_findings(root: Path, senders: list[Site], sender: str) -> dict[str, Any]:
+    """Whether the function ``sender`` names is there and every send it makes checks the switch.
+
+    It checks the switch when it sends through its own address and asks
+    ``is_bot_active()`` there, or when it calls a sender of its own file and
+    class (or module) that does. One that sends through no sender at all, or
+    is gone, is not checked: a case naming it fails until it is named again.
+    """
+    path, _, function = sender.partition(" ")
+    own = [site for site in senders if named(site) == sender]
+    facts: dict[str, Any] = {
+        "found": False,
+        "unchecked_sends": sum(1 for site in own if not site.checks_switch),
+        "through": [],
+        "switch_checked": False,
     }
+    file = root / path
+    node = _function_named(file.read_text(encoding="utf-8"), function) if file.is_file() else None
+    if node is None:
+        return {"senders": [site.as_dict() for site in own], "facts": facts}
+    owner = function.rpartition(".")[0]
+    nearby = {
+        site.function.rpartition(".")[2]: site
+        for site in senders
+        if site.path == path and site.function.rpartition(".")[0] == owner
+    }
+    through = [nearby[name] for name in sorted(_called_names(node)) if name in nearby]
+    facts["found"] = True
+    facts["through"] = [named(site) for site in through]
+    facts["unchecked_sends"] += sum(1 for site in through if not site.checks_switch)
+    facts["switch_checked"] = bool(own or through) and facts["unchecked_sends"] == 0
+    return {"senders": [site.as_dict() for site in [*own, *through]], "facts": facts}
 
 
 def whatsapp_findings(sites: list[Site]) -> dict[str, Any]:

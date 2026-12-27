@@ -61,6 +61,7 @@ import {
   webSearchStatus,
 } from '@/components/agent/config/settingsStatus'
 import { TradingRow } from '@/components/agent/config/TradingRow'
+import { UsagePanel } from '@/components/agent/config/UsagePanel'
 import { VoicePanel } from '@/components/agent/config/VoicePanel'
 import { WebSearchPanel } from '@/components/agent/config/WebSearchPanel'
 import { MoveAgentSection } from '@/components/agent/transfer/MoveAgentSection'
@@ -214,6 +215,8 @@ function SectionBody({
           <SpendLimitRow />
         </SettingsGroup>
       )
+    case 'usage':
+      return <UsagePanel />
     case 'trading':
       return (
         <SettingsGroup label="Trading">

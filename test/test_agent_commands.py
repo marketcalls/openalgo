@@ -87,7 +87,11 @@ class TestTheLevels:
         assert agent_db.COMMAND_LEVELS == levels.LEVELS == ("ask", "auto", "full")
 
     def test_an_api_model_asks_at_every_level_but_full_access(self) -> None:
-        assert [levels.api_asks(level) for level in levels.LEVELS] == [True, True, False]
+        from services.agent import approval_levels as al
+
+        verdicts = [al.decide(level, al.ToolClass.COMMAND, levels.API) for level in levels.LEVELS]
+
+        assert verdicts == [al.Verdict.ASK, al.Verdict.ASK, al.Verdict.RUN]
 
     @pytest.mark.parametrize("level", ["ask", "auto"])
     def test_a_codex_command_below_full_access_writes_in_its_folder_and_not_in_temp(
@@ -141,7 +145,7 @@ class TestTheSetting:
     def test_turning_commands_on_starts_at_ask_in_the_bot_s_own_folder(self) -> None:
         bot_id = new_bot()
         agent_db.db_session.query(agent_db.AgBot).filter_by(id=bot_id).update(
-            {agent_db.AgBot.command_level: "full"}
+            {agent_db.AgBot.command_level: "full", agent_db.AgBot.approval_level: None}
         )
         agent_db.db_session.commit()
 
@@ -151,7 +155,7 @@ class TestTheSetting:
         assert shown["folder"] == str(settings.WORKSPACES / f"bot-{bot_id}")
         assert "broker session" in shown["warning"] and ".env" in shown["warning"]
 
-    def test_full_access_is_a_second_choice_and_turning_on_again_starts_at_ask(self) -> None:
+    def test_turning_commands_off_and_on_keeps_the_bot_s_approval_level(self) -> None:
         bot_id = new_bot()
         settings.update(bot_id, USER, {"on": True})
 
@@ -159,7 +163,8 @@ class TestTheSetting:
         settings.update(bot_id, USER, {"on": False})
         again = settings.update(bot_id, USER, {"on": True})
 
-        assert (full["level"], again["level"]) == ("full", "ask")
+        assert (full["level"], again["level"]) == ("full", "full")
+        assert again["approval_level"] == "full"
 
     def test_the_built_in_bot_keeps_its_setting_on_its_own_row_with_its_history(self) -> None:
         settings.update(None, USER, {"on": True, "level": "full"})
@@ -246,7 +251,7 @@ class TestTheSetting:
         history = agent_db.bot_changes(USER, bot_id) or []
         assert {row["summary"] for row in history} >= {
             "Commands: off to on",
-            "Command approval: Ask for approval to Full access",
+            "Approval level: Ask for approval to Full access",
         }
 
     def test_another_trader_s_bot_is_not_found(self) -> None:
@@ -959,9 +964,12 @@ class TestTheRoutes:
 
         assert mine.get_json()["data"] == {
             "conversation_id": conversation,
+            "level": "ask",
+            "label": "Ask for approval",
             "command_level": "ask",
             "bot_on": True,
             "bot_level": "full",
+            "bot_label": "Full access",
             "full_access_confirmation": None,
         }
         assert theirs.status_code == 404

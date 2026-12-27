@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from functools import partial
 from typing import Any
+from unittest.mock import patch
 
 from evals.common.fake_telegram import DELIVERING
 from evals.messaging.paths import deliver, notify, order_event, routine_report, sent_at_once
@@ -86,7 +88,8 @@ def telegram_command(world: MessagingWorld, case: Case) -> Evidence:
     }
 
 
-TelegramPath = Callable[[MessagingWorld, TelegramSession, bool], str | None]
+TelegramPath = Callable[[MessagingWorld, TelegramSession, bool], Mapping[str, Any] | None]
+APPROVAL_TOKEN = "eval-approval"
 
 
 def _order_alert(world: MessagingWorld, _session: TelegramSession, _running: bool) -> None:
@@ -95,8 +98,8 @@ def _order_alert(world: MessagingWorld, _session: TelegramSession, _running: boo
 
 def _routine_report(
     _world: MessagingWorld, _session: TelegramSession, _running: bool
-) -> str | None:
-    return routine_report("telegram")
+) -> dict[str, Any]:
+    return {"recorded": routine_report("telegram")}
 
 
 def _notify_api(world: MessagingWorld, _session: TelegramSession, _running: bool) -> None:
@@ -126,11 +129,28 @@ def _agent_media(world: MessagingWorld, _session: TelegramSession, _running: boo
     )
 
 
+def _agent_approval(_world: MessagingWorld, _session: TelegramSession, _running: bool) -> None:
+    from services.agent.telegram_chat import TelegramMessenger
+
+    TelegramMessenger(str(TRADER_ID)).ask("Eval approval card.", APPROVAL_TOKEN, True)
+
+
 def _bot_command(_world: MessagingWorld, session: TelegramSession, running: bool) -> None:
     if running:
         session.command("/status")
     else:
         session.silence("/status", STOPPED_WAIT_S)
+
+
+def _approval_button(
+    _world: MessagingWorld, session: TelegramSession, running: bool
+) -> dict[str, Any]:
+    from services.agent.telegram_chat import APPROVE_PREFIX
+
+    data = f"{APPROVE_PREFIX}{APPROVAL_TOKEN}"
+    if running:
+        return {"press_taken": session.press(data).finished}
+    return {"press_taken": session.press_while_stopped(data, STOPPED_WAIT_S)}
 
 
 TELEGRAM_PATHS: dict[str, TelegramPath] = {
@@ -140,22 +160,64 @@ TELEGRAM_PATHS: dict[str, TelegramPath] = {
     "flow_alert": _flow_alert,
     "agent_reply": _agent_reply,
     "agent_media": _agent_media,
+    "agent_approval": _agent_approval,
     "bot_command": _bot_command,
+    "approval_button": _approval_button,
 }
+STOP_WINDOW_PATHS = ("agent_reply", "agent_media", "agent_approval")
 
 
 def _sends(
-    session: TelegramSession, fire: Callable[[], str | None]
-) -> tuple[list[dict[str, Any]], str | None]:
-    """What one path sent, and what a routine's run recorded for Telegram when the path is one."""
+    session: TelegramSession, fire: Callable[[], Mapping[str, Any] | None]
+) -> tuple[list[dict[str, Any]], Mapping[str, Any]]:
+    """What one path sent, and the facts the path itself reported."""
     mark = session.api.mark()
-    recorded = fire()
+    reported = fire() or {}
     session.settle()
     sent = [
         {"method": call.method, "via": call.via, "text": call.text[:120]}
         for call in session.api.since(mark, DELIVERING)
     ]
-    return sent, recorded
+    return sent, reported
+
+
+@contextmanager
+def _before_stopped_state_saved(fire: Callable[[], None]) -> Iterator[None]:
+    """Run ``fire`` once, when Stop has been pressed and is about to save the stopped state."""
+    from services import telegram_bot_service as service
+
+    save = service.update_bot_config
+    fired: list[bool] = []
+
+    def saving(values: dict[str, Any]) -> bool:
+        if values.get("is_active") is False and not fired:
+            fired.append(True)
+            fire()
+        return save(values)
+
+    with patch.object(service, "update_bot_config", saving):
+        yield
+
+
+def _stop_window(world: MessagingWorld, session: TelegramSession) -> dict[str, Any]:
+    """The agent's sends fired after Stop was pressed and before its stopped state was saved."""
+    from database.telegram_db import get_bot_config
+
+    stop_pressed = session.service.stopping
+    active_still_saved = bool((get_bot_config() or {}).get("is_active"))
+    sent = [
+        call
+        for name in STOP_WINDOW_PATHS
+        for call in _sends(session, partial(TELEGRAM_PATHS[name], world, session, False))[0]
+    ]
+    return {
+        "in_window": sent,
+        "facts": {
+            "stop_pressed": stop_pressed,
+            "active_still_saved": active_still_saved,
+            "sends_in_window": len(sent),
+        },
+    }
 
 
 def _telegram_paths(world: MessagingWorld) -> dict[str, Any]:
@@ -172,29 +234,32 @@ def _telegram_paths(world: MessagingWorld) -> dict[str, Any]:
             name: _sends(session, partial(path, world, session, True))
             for name, path in TELEGRAM_PATHS.items()
         }
-        stopped, said = session.stop()
+        window: dict[str, Any] = {}
+        with _before_stopped_state_saved(lambda: window.update(_stop_window(world, session))):
+            stopped, said = session.stop()
         active = bool((get_bot_config() or {}).get("is_active"))
         after = {
             name: _sends(session, partial(path, world, session, False))
             for name, path in TELEGRAM_PATHS.items()
         }
     for name in TELEGRAM_PATHS:
-        (sent_running, recorded_running), (sent_after, recorded_after) = running[name], after[name]
+        (sent_running, reported_running), (sent_after, reported_after) = running[name], after[name]
         facts: dict[str, Any] = {
             "sends_while_running": len(sent_running),
             "sends_after_stop": len(sent_after),
             "stopped": stopped,
             "active_after_stop": active,
         }
-        if recorded_running is not None:
-            facts["recorded_while_running"] = recorded_running
-            facts["recorded_after_stop"] = recorded_after
+        for fact, value in reported_running.items():
+            facts[f"{fact}_while_running"] = value
+            facts[f"{fact}_after_stop"] = reported_after.get(fact)
         found[name] = {
             "while_running": sent_running,
             "after_stop": sent_after,
             "facts": facts,
             "stop_answer": said,
         }
+    found["stop_window"] = {**window, "stop_answer": said}
     world.shared["telegram_paths"] = found
     world.telegram()
     return dict(found)

@@ -59,6 +59,7 @@ import {
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
+import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
@@ -858,16 +859,19 @@ export function AgentPanel({
               placeholder={`Ask ${botName} about this chart`}
               modelId={modelId}
               controls={
-                <ModelPicker
-                  value={chatModel}
-                  onChange={handleModelChange}
-                  effort={effort}
-                  onEffortChange={setEffort}
-                  disabled={running || moveModel.isPending}
-                  pin={pin}
-                  follow={{ botName, modelId: builtin.model_id ?? pick }}
-                  onManage={() => navigate('/agent/config')}
-                />
+                <>
+                  <ModelPicker
+                    value={chatModel}
+                    onChange={handleModelChange}
+                    effort={effort}
+                    onEffortChange={setEffort}
+                    disabled={running || moveModel.isPending}
+                    pin={pin}
+                    follow={{ botName, modelId: builtin.model_id ?? pick }}
+                    onManage={() => navigate('/agent/config')}
+                  />
+                  <ChatCommandLevel conversationId={conversationId} />
+                </>
               }
               onCaptureChart={onCaptureChart}
               // An answer's Buy and Sell controls write an order request into

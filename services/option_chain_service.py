@@ -644,7 +644,11 @@ def get_option_chain(
                 # /data/depth call PER symbol just to backfill OI (Fyers'
                 # bulk quotes endpoint doesn't include OI at all). The
                 # per-symbol depth fallback is what made large chains take
-                # 10+ seconds. Only usable when a bounded strike_count was
+                # 10+ seconds. The endpoint answers the nearest expiry unless
+                # told otherwise and its rows are keyed by strike and type, so
+                # the expiry and the options exchange go with the call and the
+                # broker returns nothing when Fyers answered another expiry.
+                # Only usable when a bounded strike_count was
                 # requested -- Fyers caps strikecount at 50, so an
                 # unbounded "entire chain" request (strike_count=None) still
                 # needs the generic path.
@@ -661,7 +665,10 @@ def get_option_chain(
                                 # strike off from ours; harmless if unused, and
                                 # still capped at Fyers' hard max of 50.
                                 fyers_chain = _dh.get_option_chain(
-                                    fyers_symbol, strikecount=min(strike_count + 2, 50)
+                                    fyers_symbol,
+                                    strikecount=min(strike_count + 2, 50),
+                                    expiry=final_expiry,
+                                    exchange=options_exchange,
                                 )
                                 for item in chain_symbols:
                                     strike = item["strike"]

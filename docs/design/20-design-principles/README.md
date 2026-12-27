@@ -8,7 +8,7 @@ Examples in design pages explain boundaries; they are not substitute implementat
 
 ## Broker-Agnostic Contract
 
-The public API remains stable across the current 39 broker plugins. Each plugin maps OpenAlgo symbols, products, actions, and price types into its broker's contract, then normalizes broker responses back into OpenAlgo shapes.
+The public API remains stable across the current 40 broker plugins, including Dhan Sandbox and the crypto plugins Delta Exchange and CoinDCX. Each plugin maps OpenAlgo symbols, products, actions, and price types into its broker's contract, then normalizes broker responses back into OpenAlgo shapes.
 
 Plugin presence does not imply that every optional operation, exchange, or WebSocket depth level is supported. `plugin.json` capability metadata and the broker implementation determine the available subset.
 
@@ -54,10 +54,11 @@ Schema changes require an idempotent upgrade script registered in `upgrade/migra
 
 - API keys are verified with Argon2 plus `API_KEY_PEPPER`; retrievable key material and broker tokens are encrypted with Fernet-derived helpers.
 - Session routes retain CSRF protection except for reviewed callbacks, webhooks, and health/logout exemptions.
-- Public `/api/v1` routes are CSRF-exempt because they authenticate with the OpenAlgo API key.
+- Public `/api/v1` routes are CSRF-exempt because they authenticate with the OpenAlgo API key, or with a signed-in device's Bearer token for which the gate supplies that key server-side. A new `/api/v1` resource must also be mapped to a device permission, or to "not for devices", in `utils/device_auth/api_scope_map.py`.
 - CORS, CSP, cookie security, proxy trust, IP bans, and rate limits are explicit configuration boundaries.
 - Secrets, tokens, and full sensitive arguments must not enter normal logs.
 - Remote MCP is opt-in, refuses debug mode, and enforces OAuth scopes for each tool.
+- Device sign-in is off until the admin turns it on, keeps its settings in the database rather than `.env`, and refuses any `/api/v1` endpoint it has not mapped.
 
 ## Failure Behavior
 

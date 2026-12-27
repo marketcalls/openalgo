@@ -267,6 +267,8 @@ Turning order placement off reaches every connector at once: order tools are ref
 
 A hosted app registers a new client each time you connect it, and Claude can register twice for one connection. When an app finishes signing in, OpenAlgo removes the registrations it made just before with the same name, redirect URIs and scopes that were never used, so each connection leaves one client on this page. Clients that have signed in or are signing in, clients that hold a token, revoked clients and other apps are never removed.
 
+
+The kill switch does not sign out phones and TVs signed in with [device sign-in](device-sign-in.md): they keep their own refresh tokens. The two features share one signing key, so the emergency option **Sign out all devices** with **Also replace the signing key** on **Connected devices** also stops every Remote MCP access token at once; hosted clients then refresh and continue by themselves. Device access tokens and MCP access tokens carry different audiences, so neither surface accepts the other's.
 #### Audit log
 
 Same data as the admin page, written to `log/mcp.jsonl` as JSON Lines. Tail with:

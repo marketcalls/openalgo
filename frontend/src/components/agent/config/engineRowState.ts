@@ -10,6 +10,11 @@ export type EngineRowState =
   | 'cannot_confine'
   | 'ready'
 
+/** Whether an engine that has not passed did pass once, on a program that is not the one it has now. */
+export function changedSinceTest(engine: EngineSnapshot): boolean {
+  return engine.changed_since_test || engine.last_test?.result === 'pass'
+}
+
 export function engineRowState(engine: EngineSnapshot): EngineRowState {
   if (!engine.available) return 'unavailable'
   if (engine.checked_at === null) return 'loading'

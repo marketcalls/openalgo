@@ -236,6 +236,8 @@ export interface ConfirmFrame {
   run_id: string
   session_id: string
   requirements: ConfirmRequirement[]
+  /** The chat's approval level in words when the run paused. */
+  level?: string | null
 }
 
 /**

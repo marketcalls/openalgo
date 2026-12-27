@@ -4,7 +4,7 @@
 
 ### Overview
 
-The OpenAlgo WebSocket protocol allows clients to receive **real-time market data** using a standardized and broker-agnostic interface. It supports data streaming for **LTP (Last Traded Price)**, **Quotes (OHLC + Volume)**, and **Market Depth** (up to 50 levels depending on broker capability).
+The OpenAlgo WebSocket protocol allows clients to receive **real-time market data** using a standardized and broker-agnostic interface. It supports data streaming for **LTP (Last Traded Price)**, **Quotes (OHLC + Volume)**, and **Market Depth** (up to 200 levels depending on broker capability).
 
 The protocol ensures efficient, scalable, and secure communication between client applications (such as trading bots, dashboards, or analytics tools) and the OpenAlgo platform. Authentication is handled using the OpenAlgo API key, and subscriptions are maintained per session.
 
@@ -139,11 +139,13 @@ Clients can subscribe to different types of market data using the `mode` paramet
 | ---- | -------------- | ------------------------------------------ |
 | 1    | **LTP Mode**   | Last traded price and timestamp only       |
 | 2    | **Quote Mode** | Includes OHLC, LTP, volume, change, etc.   |
-| 3    | **Depth Mode** | Includes buy/sell order book (5–50 levels) |
+| 3    | **Depth Mode** | Includes buy/sell order book (5–200 levels) |
 
 > Note: Mode 3 supports optional request field `depth` to define the number of
-> depth levels requested (for example 5, 20, 30 or 50). Actual support depends
-> on the broker. Modes may be sent as `1`/`2`/`3` or the case-insensitive labels
+> depth levels requested (5, 20, 30, 50 or 200). Actual support depends on the
+> broker and plan: Dhan 20, or 200 on Data APIs Pro; Upstox Plus 30; Fyers 50,
+> asked for as `TCS:50`; NSE and NFO only. See
+> [Depth levels](../api/websocket-streaming/depth.md#depth-levels-5-20-30-50-and-200). Modes may be sent as `1`/`2`/`3` or the case-insensitive labels
 > `LTP`/`Quote`/`Depth`.
 
 ### Subscription Format

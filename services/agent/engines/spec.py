@@ -753,11 +753,16 @@ class Release:
     Security invariant: with ``mac_team_id``, a macOS program is installed and
     used only while ``codesign`` finds it signed with a Developer ID that Apple
     issued to that team, checked before its first use and again at each start
-    of OpenAlgo; a check that cannot run refuses it."""
+    of OpenAlgo; a check that cannot run refuses it.
+
+    ``set_up_installs`` lets one press of Set up on the engine's row install it, for a
+    download small enough to follow from that press. Off, the engine's own Install button
+    is the only way, as a heavy one needs."""
 
     version: str
     hosts: tuple[str, ...]
     assets: Mapping[str, ReleaseAsset]
+    set_up_installs: bool = field(default=False, kw_only=True)
     previous: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     mac_team_id: str | None = None
 
@@ -952,6 +957,12 @@ def get_spec(kind: str) -> EngineSpec:
     """The spec for ``kind``'s program as the last engine check found it
     (:meth:`EngineSpec.at_version`). Raises :class:`UnknownEngine` for anything else."""
     return base_spec(kind).at_version(_found_versions.get(kind))
+
+
+def known_engines[Row](by_kind: Mapping[str, Row]) -> dict[str, Row]:
+    """``by_kind`` without the kinds this release does not define, such as an engine
+    row another release saved in the same database."""
+    return {kind: row for kind, row in by_kind.items() if kind in _SPEC_MODULES}
 
 
 def all_specs() -> tuple[EngineSpec, ...]:

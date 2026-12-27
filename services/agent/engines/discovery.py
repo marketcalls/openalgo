@@ -82,7 +82,7 @@ from pathlib import Path
 from subprocess import list2cmdline
 from typing import Any
 
-from services.agent import events
+from services.agent import clock_bell, events
 from services.agent.engines import keys as engine_keys
 from services.agent.engines import procs, standalone
 from services.agent.engines.acp import sessions as engine_sessions
@@ -107,6 +107,7 @@ from services.agent.engines.spec import (
     current_platform,
     follow_versions,
     get_spec,
+    known_engines,
 )
 from services.agent.engines.status import SignInStatus, check_sign_in
 from utils import real_threading
@@ -928,6 +929,8 @@ class _Generation:
     cli_paths: tuple[tuple[str, str], ...]
     checked_at: float
     checked_mono: float
+    #: When its first program was asked: what changed after this may not show in it.
+    began_at: float
 
 
 _state_lock = real_threading.Lock()
@@ -950,7 +953,11 @@ def _paths_key(cli_paths: Mapping[str, str] | None) -> tuple[tuple[str, str], ..
 
 def saved_cli_paths(settings: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
     """``{kind: path}`` for the engines whose ``agent_db.engine_settings`` row saves a path."""
-    return {kind: saved["cli_path"] for kind, saved in settings.items() if saved.get("cli_path")}
+    return {
+        kind: saved["cli_path"]
+        for kind, saved in known_engines(settings).items()
+        if saved.get("cli_path")
+    }
 
 
 def unavailable_reason(spec: EngineSpec, platform: str | None = None) -> str | None:
@@ -1020,9 +1027,10 @@ def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tupl
 
 def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> None:
     global _generation, _in_flight, _follow_up
+    began_at = time.time()
     try:
         states = _probe_all(dict(key), rescan, forced)
-        generation = _Generation(states, key, time.time(), time.monotonic())
+        generation = _Generation(states, key, time.time(), time.monotonic(), began_at)
         with _state_lock:
             _generation = generation
             follow_versions({state.kind: state.version for state in states})
@@ -1040,6 +1048,7 @@ def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> No
             probe_worker.submit(lambda: _refresh(*follow, True))
         else:
             events.engines_checked()
+            clock_bell.ring_from_any_thread()
 
 
 def snapshot(cli_paths: Mapping[str, str] | None = None) -> Snapshot:
@@ -1105,12 +1114,25 @@ def request_refresh(
 def wait_for_refresh(timeout: float) -> bool:
     """Wait for a refresh already running, and any queued after it, to publish; start none.
 
-    Polls through ``real_threading.wait_for``, so a greenlet may wait.
+    Waits through ``real_threading.wait_for``, so a greenlet may wait.
 
     Returns:
         True once no refresh runs, False when ``timeout`` passed first.
     """
     return bool(real_threading.wait_for(_idle, timeout))
+
+
+def refreshing() -> bool:
+    """Whether a refresh runs now or is queued behind one."""
+    with _state_lock:
+        return _in_flight
+
+
+def checked_since(at: float) -> bool:
+    """Whether the last refresh that ended had begun at ``at`` (``time.time()``) or later,
+    so what it found holds what the trader did before then."""
+    with _state_lock:
+        return _generation is not None and _generation.began_at >= at
 
 
 def invalidate() -> None:

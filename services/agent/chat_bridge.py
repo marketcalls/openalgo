@@ -18,7 +18,7 @@ import json
 import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from flask import Flask
@@ -75,7 +75,19 @@ DRAWN = "This answer also has a chart or view, which shows in OpenAlgo's chat."
 FAILED = "OpenAlgo could not answer this message. Try again in a moment."
 PAUSED_HERE = "{bot} is paused here. Turn it back on in OpenAlgo, Agent settings, Chat apps."
 OFF_HERE = "{app} is off for {bot}, so this request waits in OpenAlgo: {url}"
-APP_NAMES = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
+ASKED_ANOTHER = (
+    "This request was sent to another account, paired here before yours. "
+    "Answer it in OpenAlgo's Inbox: {url}"
+)
+ASKED_BEFORE_LINKING = (
+    "This request was sent before WhatsApp was linked again. Answer it in OpenAlgo's Inbox: {url}"
+)
+APP_NAMES = {
+    "telegram": "Telegram",
+    "whatsapp": "WhatsApp",
+    "slack": "Slack",
+    "discord": "Discord",
+}
 ASKS = "Your bot asks to:\n{what}\n\nApprove it?"
 LACKS = (
     "Your bot asks to:\n{what}\n\nIt lacks {missing}, so it cannot be approved. "
@@ -89,6 +101,7 @@ READ_CODE = (
     "Your bot asks to:\n{what}\n\nOpen OpenAlgo to read all of it and approve it there. "
     "You can deny it here."
 )
+LEVEL_LINE = "Approval level in this chat: {level}."
 SAVES_CODE = "Save Python code for a routine"
 DELETE_GOES = "It stops running, and its run history goes with it."
 #: Calls that save what the trader reads whole before approving: approved in OpenAlgo only.
@@ -128,11 +141,16 @@ class Messenger(Protocol):
 
 @dataclass(frozen=True)
 class Turn:
-    """Whose turn the bridge follows, and where."""
+    """Whose turn the bridge follows, and where.
+
+    ``account`` is the chat app account its cards go to
+    (:func:`channel_approvals.account_key`).
+    """
 
     user_id: str
     conversation_id: int
     trading: bool
+    account: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -346,15 +364,18 @@ class Offer:
     missing: list[str]
     whole: bool
     code: bool = False
+    level: str = ""
 
     def text(self) -> str:
         if self.code:
-            return READ_CODE.format(what=self.waiting.text)
-        if self.missing:
-            return LACKS.format(what=self.waiting.text, missing=", ".join(self.missing))
-        if not self.whole:
-            return TOO_LONG.format(what=self.waiting.text)
-        return ASKS.format(what=self.waiting.text)
+            said = READ_CODE.format(what=self.waiting.text)
+        elif self.missing:
+            said = LACKS.format(what=self.waiting.text, missing=", ".join(self.missing))
+        elif not self.whole:
+            said = TOO_LONG.format(what=self.waiting.text)
+        else:
+            said = ASKS.format(what=self.waiting.text)
+        return f"{said}\n{LEVEL_LINE.format(level=self.level)}" if self.level else said
 
 
 def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
@@ -388,6 +409,7 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
             missing,
             shown.whole,
             code=shown.code,
+            level=str(frame.get("level") or ""),
         )
     asked = [item for item in frame.get("requirements") or () if isinstance(item, dict)]
     missing = [str(name) for item in asked for name in item.get("missing") or ()]
@@ -411,6 +433,7 @@ def offer_of(frame: dict[str, Any], turn: Turn) -> Offer:
         missing,
         whole,
         code=any(line.code for line in lines),
+        level=str(frame.get("level") or ""),
     )
 
 
@@ -451,7 +474,7 @@ def _command_line(args: dict[str, Any]) -> Shown:
 def offer(frame: dict[str, Any], turn: Turn, messenger: Messenger) -> None:
     """Hold a waiting call and send it to the trader with its buttons."""
     held = offer_of(frame, turn)
-    token = channel_approvals.hold(held.waiting)
+    token = channel_approvals.hold(replace(held.waiting, asked=turn.account))
     messenger.ask(held.text(), token, held.waiting.can_approve, held.waiting.can_save)
 
 
@@ -470,7 +493,7 @@ def read(frames: Iterable[dict[str, Any]], messenger: Messenger, turn: Turn) -> 
             reading.step_since_text = True
         elif kind == "question":
             reading.questions.append(question_lines(frame))
-        elif kind in ("confirm", "engine_request"):
+        elif kind in ("confirm", "engine_request") and frame.get("answered_by") is None:
             reading.flush(messenger)
             offer(frame, turn, messenger)
         elif kind == "media":
@@ -555,7 +578,8 @@ def chat_for(link: dict[str, Any], words: str) -> int:
 def _keep_working(messenger: Messenger, stop: threading.Event) -> None:
     while not stop.is_set():
         try:
-            messenger.working()
+            with session_cleanup():
+                messenger.working()
         except Exception:
             logger.exception("Could not show the bot working")
         stop.wait(WORKING_EVERY_SECONDS)
@@ -600,7 +624,12 @@ def _turn_of(account: ChannelAccount, words: str) -> Turn | _Paused | None:
             return None
         if not channel_approvals.answers(link):
             return _Paused(str(link["user_id"]), link.get("bot_id"))
-        return Turn(str(link["user_id"]), chat_for(link, words), bool(link.get("trading")))
+        return Turn(
+            str(link["user_id"]),
+            chat_for(link, words),
+            bool(link.get("trading")),
+            channel_approvals.account_key(account),
+        )
 
 
 _starting: set[int] = set()
@@ -648,8 +677,9 @@ def _coming_question(request_id: str, user_id: str) -> agent_db.ComingQuestion |
 def _answering(account: ChannelAccount) -> _Answering | None:
     """The report's question this message answers, claimed; None when it answers none.
 
-    Only a pairing that is on and talks to the report's bot answers it; for any
-    other the question stays held for the next message. The answer passes the Inbox's own
+    Only a message in the chat it was asked in, from a pairing that is on and
+    talks to the report's bot, answers it; for any other the question stays held
+    for the next message. The answer passes the Inbox's own
     checks, and may trade only when both the pairing and the question's turn
     allow it.
 
@@ -660,7 +690,9 @@ def _answering(account: ChannelAccount) -> _Answering | None:
     if link is None or not channel_approvals.answers(link):
         return None
     user_id = str(link["user_id"])
-    held = channel_approvals.take_question(account.kind, user_id)
+    held = channel_approvals.take_question(
+        account.kind, user_id, sender=channel_approvals.written_in(account)
+    )
     if held is None:
         return None
     try:
@@ -688,7 +720,9 @@ def _answering(account: ChannelAccount) -> _Answering | None:
     if not inbox.claim_question(item):
         return None
     trading = bool(link.get("trading")) and (item.get("card") or {}).get("trading") is True
-    turn = Turn(user_id, int(item["conversation_id"]), trading)
+    turn = Turn(
+        user_id, int(item["conversation_id"]), trading, channel_approvals.account_key(account)
+    )
     return _Answering(turn, int(item["id"]), held)
 
 
@@ -743,12 +777,15 @@ def answer(account: ChannelAccount, words: str, messenger: Messenger) -> None:
 
 def channel_of(account: ChannelAccount, trading: bool) -> dict[str, Any]:
     """Where a queued message came from, kept with it so its answer goes back there."""
-    return {
+    channel: dict[str, Any] = {
         "kind": account.kind,
         "external_id": account.external_id,
         "chat_id": account.chat_id,
         "trading": trading,
     }
+    if account.reply_to:
+        channel["reply_to"] = account.reply_to
+    return channel
 
 
 def _queued(account: ChannelAccount, turn: Turn, words: str) -> bool:
@@ -769,7 +806,27 @@ def messenger_for(channel: Mapping[str, Any]) -> Messenger | None:
         from services.agent.whatsapp_chat import WhatsAppMessenger
 
         return WhatsAppMessenger(str(channel.get("external_id") or ""))
+    if kind == "slack":
+        from services.agent.slack_chat import SlackMessenger
+
+        account = _account_of(channel)
+        return SlackMessenger(account.chat_id, account=account)
+    if kind == "discord":
+        from services.agent.discord_chat import messenger_of
+
+        return messenger_of(_account_of(channel))
     return None
+
+
+def _account_of(channel: Mapping[str, Any]) -> ChannelAccount:
+    """The account a queued message came from, as :func:`channel_of` kept it."""
+    return ChannelAccount(
+        kind=str(channel.get("kind") or ""),
+        external_id=str(channel.get("external_id") or ""),
+        chat_id=str(channel.get("chat_id") or ""),
+        label="",
+        reply_to=str(channel.get("reply_to") or ""),
+    )
 
 
 def _answers_in(channel: Mapping[str, Any], user_id: str) -> bool:
@@ -797,7 +854,12 @@ def deliver(
     messenger = messenger_for(channel)
     if messenger is None or _connection.app is None or not _answers_in(channel, user_id):
         return False
-    turn = Turn(user_id, conversation_id, bool(channel.get("trading")))
+    turn = Turn(
+        user_id,
+        conversation_id,
+        bool(channel.get("trading")),
+        channel_approvals.account_key(_account_of(channel)),
+    )
     run_in_app(lambda: follow(followed, messenger, turn), f"AgentChat-{channel.get('kind')}")
     return True
 
@@ -839,9 +901,19 @@ def decide(
     pass, such as a store that could not be read or a stream slot still taken,
     keeps the buttons for another press. A pairing switched off answers no call:
     it says where the request waits in OpenAlgo, with a link, and keeps the buttons.
+    So does the pairing of an account other than the one the card was sent to, until
+    the call has ended.
     """
     if not channel_approvals.answers(link):
         return off_here(link, token)
+    held = channel_approvals.peek(token, str(link["user_id"]))
+    presser = channel_approvals.account_key(_account_of(link))
+    if held is not None and held.asked not in (None, presser):
+        if inbox.has_ended(held.user_id, held.run_id, held.request_id):
+            channel_approvals.take(token, held.user_id)
+            return ENDED
+        said = ASKED_BEFORE_LINKING if link["kind"] == "whatsapp" else ASKED_ANOTHER
+        return said.format(url=build_external_url("/agent/inbox"))
     waiting = channel_approvals.take(token, str(link["user_id"]))
     if waiting is None or (approve and not waiting.can_approve):
         return ENDED
@@ -880,7 +952,7 @@ def _resume(waiting: Waiting, approve: bool, messenger: Messenger, token: str) -
     if resume is None or app is None:
         channel_approvals.give_back(token, waiting)
         return NOT_CONNECTED
-    turn = Turn(waiting.user_id, waiting.conversation_id, waiting.trading)
+    turn = Turn(waiting.user_id, waiting.conversation_id, waiting.trading, waiting.asked)
     with app.app_context():
         followed = resume(
             turn.user_id,

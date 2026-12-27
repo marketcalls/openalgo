@@ -1141,7 +1141,7 @@ export default function AgentChat() {
                 controls={
                   <>
                     {phone ? modelPicker : null}
-                    <ChatCommandLevel conversationId={conversationId} disabled={running} />
+                    <ChatCommandLevel conversationId={conversationId} />
                     {/* Renders nothing unless voice is configured and switched
                         on. A spoken turn runs on the same model the picker beside
                         it is showing, so the answer does not change character

@@ -203,6 +203,7 @@ PHRASES: Mapping[str, ToolWords] = {
     "check_back": _tool(PLANNING, "Setting a time to look again"),
     "watch_price": _sym(PLANNING, "Setting a watch on {}", "Setting a price watch"),
     "watch_order": _tool(PLANNING, "Setting a watch on an order"),
+    "usage_report": _tool(READING, "Reading the agent's usage"),
     # Building
     "validate_flow": _tool(BUILDING, "Checking a flow"),
     "save_flow": _tool(BUILDING, "Saving a flow"),

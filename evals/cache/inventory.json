@@ -170,6 +170,17 @@
    "why_no_invalidation": "Spot hints come from the master contract's strike list; a new contract starts a new adapter."
   },
   {
+   "id": "broker/fyers/api/data.py:_expiry_timestamps",
+   "role": "cache",
+   "owner": "fyers option chain",
+   "holds": "market-data",
+   "ttl_s": 43200,
+   "maxsize": 2048,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
    "id": "broker/fyers/api/funds.py:_cache",
    "role": "cache",
    "owner": "fyers funds",
@@ -339,16 +350,14 @@
    "crosses_processes": false
   },
   {
-   "id": "broker/nubra/streaming/nubra_adapter.py:NubraWebSocketAdapter.ohlcv_cache",
+   "id": "broker/nubra/api/market_data_v2.py:_open_interest",
    "role": "cache",
-   "owner": "nubra streaming",
+   "owner": "nubra quotes",
    "holds": "market-data",
-   "ttl_s": null,
-   "maxsize": null,
-   "lock": "self.lock",
-   "invalidated_by": [
-    ":module"
-   ],
+   "ttl_s": 30,
+   "maxsize": 20000,
+   "lock": "intrinsic",
+   "invalidated_by": [],
    "crosses_processes": false
   },
   {
@@ -411,6 +420,11 @@
     "database/agent_db.py:set_setting",
     "database/agent_db.py:delete_setting"
    ]
+  },
+  {
+   "id": "database/agent_engines_db.py:_switch_offs",
+   "role": "state",
+   "why": "How often each engine was switched off since start, so a safety Test sees one that landed while it ran."
   },
   {
    "id": "database/auth_db.py:_decrypt_failure_fingerprints",
@@ -1267,14 +1281,14 @@
    "why": "When each engine's Test came due, its place in line."
   },
   {
-   "id": "services/agent/engines/retest.py:_outcomes",
-   "role": "state",
-   "why": "Each engine's last automatic Test outcome."
-  },
-  {
    "id": "services/agent/engines/retest.py:_refused",
    "role": "throttle",
    "why": "How long each engine's refused automatic Test waits before it is tried again."
+  },
+  {
+   "id": "services/agent/engines/retest.py:_sign_ins_noted",
+   "role": "state",
+   "why": "The last sign-in of each engine already followed by its Test request."
   },
   {
    "id": "services/agent/engines/run.py:_conversations",
@@ -1295,6 +1309,11 @@
    "id": "services/agent/engines/run.py:_trips",
    "role": "state",
    "why": "Tripwire counts since start."
+  },
+  {
+   "id": "services/agent/engines/set_up.py:_installs",
+   "role": "state",
+   "why": "The engines Set up is installing now, each with whether its press announced a Test."
   },
   {
    "id": "services/agent/engines/spec.py:_found_versions",
@@ -1472,6 +1491,17 @@
    "why": "The media links offered in each chat, for the chat to open again."
   },
   {
+   "id": "services/agent/openui_library.py:_components_doc",
+   "role": "cache",
+   "owner": "OpenUI views",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
    "id": "services/agent/order_watches.py:_remembered",
    "role": "state",
    "why": "The last order state seen per watched order, to tell a change."
@@ -1591,6 +1621,21 @@
    "why": "Claims on paused runs being resumed."
   },
   {
+   "id": "services/agent/chat_app_service.py:_disconnects",
+   "role": "state",
+   "why": "A mark for each chat app's latest Disconnect, one entry per app, so a Connect that began before it saves nothing."
+  },
+  {
+   "id": "services/agent/discord_chat.py:_shared_client",
+   "role": "registry",
+   "why": "One shared HTTP client."
+  },
+  {
+   "id": "services/agent/slack_chat.py:_shared_client",
+   "role": "registry",
+   "why": "One shared HTTP client."
+  },
+  {
    "id": "services/agent/telegram_chat.py:_shared_client",
    "role": "registry",
    "why": "One shared HTTP client."
@@ -1622,17 +1667,6 @@
    "invalidated_by": [],
    "crosses_processes": false,
    "why_no_invalidation": "Full results kept for paging a call that already ran."
-  },
-  {
-   "id": "services/agent/tools/openui.py:library",
-   "role": "cache",
-   "owner": "OpenUI views",
-   "holds": "derived",
-   "ttl_s": null,
-   "maxsize": 1,
-   "lock": "intrinsic",
-   "invalidated_by": [],
-   "crosses_processes": false
   },
   {
    "id": "services/agent/tools/price_reference.py:_previous_closes",

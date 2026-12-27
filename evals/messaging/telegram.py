@@ -205,6 +205,12 @@ class TelegramSession:
         time.sleep(wait_s)
         return self._collect(words, mark, errors, logs, finished=True)
 
+    def press_while_stopped(self, data: str, wait_s: float) -> bool:
+        """Press the button ``data`` while the bot is stopped; whether the bot took the press within ``wait_s``."""
+        update_id = self.api.press(data, TRADER_ID, TRADER_ID)
+        time.sleep(wait_s)
+        return self._done(update_id)
+
     def _exchange(self, label: str, update_id: int) -> Exchange:
         mark, errors, logs = self.api.mark(), len(self.errors), self.trap.mark()
         finished = self._wait(lambda: self._done(update_id), PROCESS_TIMEOUT_S)

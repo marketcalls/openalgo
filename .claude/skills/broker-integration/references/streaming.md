@@ -27,7 +27,7 @@ for the exact client-facing payloads your normalized dict must be able to fill
 
 ### Depth levels beyond 5
 
-`depth_level` may be 5, 20, 30, or 50 depending on broker capability. Declare
+`depth_level` may be 5, 20, 30, 50, or 200 depending on broker capability. Declare
 what you actually support via `get_supported_depth_levels()`, fall back in
 `subscribe()` to a level you serve (your registry's `get_fallback_depth_level`,
 as `broker/angel/streaming/angel_adapter.py` does) and return that level as

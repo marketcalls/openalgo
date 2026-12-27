@@ -8,12 +8,12 @@
     {
       "measurement": "telegram-senders-check-the-switch.senders",
       "target": 1,
-      "reason": "Two functions send to the Telegram Bot API (services/telegram_alert_service.py send_alert_sync and services/agent/telegram_chat.py TelegramMessenger._call). TelegramMessenger._upload (an agent's images and videos) is a third, held apart by telegram-upload-checks-the-switch, which now passes. The target is one sender that every Telegram send goes through, so the switch is checked in one place."
+      "reason": "Two functions send to the Telegram Bot API (services/telegram_alert_service.py send_alert_sync and services/agent/telegram_chat.py TelegramMessenger._address, which the agent's replies, approval cards and media all go through). The target is one sender that every Telegram send goes through, so the switch is checked in one place."
     },
     {
       "measurement": "telegram-senders-check-the-switch.senders_without_switch",
       "target": 0,
-      "reason": "The agent's replies and media now check the bot's switch at each send (TelegramMessenger._address); send_alert_sync still leaves it to each caller (issue 1577). The held upload is counted by its own case. The target is a sender that refuses while the bot is stopped, with the admin page's explicit test and broadcast passing an override."
+      "reason": "The agent's replies, approval cards and media check the bot's switch at each send (TelegramMessenger._address); send_alert_sync leaves it to each caller (issue 1577). The target is a sender that refuses while the bot is stopped, with the admin page's explicit test and broadcast passing an override."
     }
   ],
   "known_failures": [

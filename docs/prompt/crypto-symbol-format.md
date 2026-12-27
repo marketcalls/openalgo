@@ -18,8 +18,8 @@ integration** (`broker/deltaexchange/database/master_contract_db.py`,
 ### Exchange Code
 
 * **CRYPTO** — all crypto contracts (perpetuals, dated futures, options, spot).
-  `brexchange` carries the actual venue (`deltaexchange`, and future
-  `binance`, `coindcx`, `hyperliquid`).
+  `brexchange` carries the actual venue (Delta Exchange or CoinDCX today, and future
+  `binance`, `hyperliquid`).
 
 ### Perpetual Futures Format  *(crypto-specific)*
 

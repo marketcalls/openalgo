@@ -26,6 +26,8 @@ function closedSentence(outcome: EngineRequestOutcome): string {
       return outcome.decision === 'allow' ? APPROVED : REJECTED
     case 'routine':
       return 'Approved by its routine, which trades on its own. The result follows below.'
+    case 'level':
+      return 'Ran without asking: this chat is at Full access. The result follows below.'
     case 'timeout':
       return 'Expired after five minutes without an answer.'
     case 'disconnect':
@@ -173,6 +175,12 @@ export function EngineRequestCard({ item, live }: EngineRequestCardProps) {
           command={request.kind === 'command'}
         />
       </ul>
+      {request.level && (outcome.status !== 'resolved' || outcome.source !== 'level') ? (
+        <p className="text-xs text-muted-foreground" data-approval-level>
+          Approval level: {request.level}
+          {request.kind === 'order' ? '. Orders always keep their own approval.' : ''}
+        </p>
+      ) : null}
       {open ? (
         <AnswerControls request={request} />
       ) : (

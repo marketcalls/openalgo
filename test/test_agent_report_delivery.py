@@ -60,6 +60,9 @@ def channels(monkeypatch: pytest.MonkeyPatch) -> dict[str, Channel]:
     return made
 
 
+WEBHOOKS = {"slack": report_delivery.WEBHOOK, "discord": report_delivery.WEBHOOK}
+
+
 def send_now(report: Outgoing, names: list[str]) -> dict[str, str]:
     """Queue a report on each channel's own worker, as a run does, and wait for every send."""
     outcomes: dict[str, str] = {}
@@ -217,7 +220,12 @@ class TestSending:
 
         outcomes = send_now(
             Outgoing(
-                run["id"], routine_id, USER, "Open check, 09:20 IST", f"Found it. Key {SECRET}"
+                run["id"],
+                routine_id,
+                USER,
+                "Open check, 09:20 IST",
+                f"Found it. Key {SECRET}",
+                places=WEBHOOKS,
             ),
             ["telegram", "whatsapp", "slack"],
         )
@@ -250,7 +258,8 @@ class TestSending:
         channels["discord"].configured = False
 
         outcomes = send_now(
-            Outgoing(run["id"], routine_id, USER, "Scan", "Found it."), ["slack", "discord"]
+            Outgoing(run["id"], routine_id, USER, "Scan", "Found it.", places=WEBHOOKS),
+            ["slack", "discord"],
         )
 
         assert outcomes == {
@@ -270,7 +279,10 @@ class TestSending:
 
         channels["slack"].accepts = True
         channels["discord"].configured = True
-        send_now(Outgoing(run["id"], routine_id, USER, "Scan", "Again."), ["slack", "discord"])
+        send_now(
+            Outgoing(run["id"], routine_id, USER, "Scan", "Again.", places=WEBHOOKS),
+            ["slack", "discord"],
+        )
 
         routine = agent_db.get_routine(routine_id, USER)
         assert routine is not None
@@ -308,9 +320,9 @@ class TestSending:
             lambda channel: types.SimpleNamespace(enabled=channel.name != "slack"),
         )
 
-        assert report_delivery.send_one("slack", USER, "x") == report_delivery.SWITCHED_OFF.format(
-            label="Slack"
-        )
+        assert report_delivery.send_one(
+            "slack", USER, "x", "webhook"
+        ) == report_delivery.SWITCHED_OFF.format(label="Slack")
         assert report_delivery.send_one("telegram", "nobody", "x") == (
             report_delivery.NO_TELEGRAM_ACCOUNT
         )
@@ -364,7 +376,7 @@ class TestSending:
         )
         text = "x" * (room - 21) + " " + HEX + " " + "y" * 300
 
-        send_now(Outgoing(1, 1, USER, "Scan", text), ["slack"])
+        send_now(Outgoing(1, 1, USER, "Scan", text, places=WEBHOOKS), ["slack"])
 
         (sent,) = channels["slack"].sent
         assert HEX[:20] not in sent
@@ -471,7 +483,7 @@ class TestQuestions:
 
 class TestWorkers:
     def test_draining_waits_until_every_report_is_sent(self, channels: dict[str, Channel]) -> None:
-        routine = {"id": 1, "options": {"send_to": ["slack", "discord"]}}
+        routine = {"id": 1, "options": {"send_to": ["slack", "discord"], "send_places": WEBHOOKS}}
         report_delivery.deliver(1, routine, USER, "Scan", "Found it.")
 
         assert report_delivery.drain(10) is True
@@ -491,7 +503,7 @@ class TestWorkers:
             return sent(text, wait=wait)
 
         monkeypatch.setattr(stalled, "send_text", stall)
-        routine = {"id": 1, "options": {"send_to": ["slack"]}}
+        routine = {"id": 1, "options": {"send_to": ["slack"], "send_places": WEBHOOKS}}
         report_delivery.deliver(1, routine, USER, "Scan", "First.")
         report_delivery.deliver(2, routine, USER, "Scan", "Second.")
         assert started.wait(10)
@@ -514,7 +526,7 @@ class TestWorkers:
             return sent(text, wait=wait)
 
         monkeypatch.setattr(stalled, "send_text", stall)
-        routine = {"id": 1, "options": {"send_to": ["slack", "discord"]}}
+        routine = {"id": 1, "options": {"send_to": ["slack", "discord"], "send_places": WEBHOOKS}}
         try:
             assert report_delivery.deliver(1, routine, USER, "Scan", "Found it.") is True
             assert check_back_tests.wait_until(
@@ -536,7 +548,7 @@ class TestWorkers:
             return DeliveryResult(delivered=True, message="Sent.")
 
         monkeypatch.setattr(stalled, "send_text", stall)
-        routine = {"id": 1, "options": {"send_to": ["slack"]}}
+        routine = {"id": 1, "options": {"send_to": ["slack"], "send_places": WEBHOOKS}}
         try:
             for run_id in range(1, 41):
                 report_delivery.deliver(run_id, routine, USER, "Scan", "Found it.")

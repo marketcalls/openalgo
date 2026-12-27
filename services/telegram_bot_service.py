@@ -1044,6 +1044,7 @@ class TelegramBotService:
             "new": self.cmd_new,
             "stop": self.cmd_stop,
             "bots": self.cmd_bots,
+            "usage": self.cmd_usage,
             "status": self.cmd_status,
             "orderbook": self.cmd_orderbook,
             "tradebook": self.cmd_tradebook,
@@ -1619,6 +1620,7 @@ class TelegramBotService:
 /bots - Choose which bot to talk to
 /new - Start a new chat with the bot
 /stop - Stop the bot's answer
+/usage - This week's tokens and spend, by source and by bot
 Once paired, any other message goes to your bot.
 
 *Trading Information:*
@@ -1855,6 +1857,12 @@ Once paired, any other message goes to your bot.
         from services.agent import telegram_chat
 
         await self._agent_reply(update, telegram_chat.stop_reply)
+
+    async def cmd_usage(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Handle /usage: this week's agent usage report."""
+        from services.agent import telegram_chat
+
+        await self._agent_reply(update, telegram_chat.usage_reply)
 
     async def cmd_bots(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Handle /bots: one button per bot the trader can talk to."""

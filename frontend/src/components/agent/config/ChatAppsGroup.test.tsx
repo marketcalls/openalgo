@@ -25,11 +25,23 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   ...api,
 }))
 
+const NOT_CONNECTED = {
+  tokens: 'missing' as const,
+  bot_name: null,
+  workspace: null,
+  channel_id: null,
+  running: false,
+  connected: false,
+  problem: null,
+}
+
 function listing(overrides: Partial<ChannelListing> = {}): ChannelListing {
   return {
     channels: [],
     telegram: { running: true, bot_username: 'openalgo_test_bot' },
     whatsapp: { linked: false, yours: false, running: false },
+    slack: NOT_CONNECTED,
+    discord: NOT_CONNECTED,
     ...overrides,
   }
 }

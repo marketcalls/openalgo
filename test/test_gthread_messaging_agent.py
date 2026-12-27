@@ -67,6 +67,7 @@ def _streaming_body(chunks, surface="chat"):
             "trader",
             ticket,
             surface=surface,
+            source="you",
             cancel=lambda _run_id: None,
         )
 

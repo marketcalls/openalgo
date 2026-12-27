@@ -418,7 +418,7 @@ class TestScope:
         keys = {spec.key for spec in agent_tools.select_specs(bots.scoped(asked, bot))}
 
         offered = {"market", "symbols", bots.ORDERS_TOOLKIT, bots.SETTING_TOOLKIT}
-        offered |= {bots.SHOW_DATA_TOOLKIT, bots.SKILL_CARD_TOOLKIT}
+        offered |= {bots.SHOW_DATA_TOOLKIT, bots.SKILL_CARD_TOOLKIT, bots.USAGE_TOOLKIT}
         assert keys == offered | ({bots.COMMANDS_TOOLKIT} if commands_on else set())
 
     def test_may_trade_alone_decides_the_order_tools(self) -> None:

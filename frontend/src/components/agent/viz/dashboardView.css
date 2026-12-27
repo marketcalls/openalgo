@@ -1,0 +1,52 @@
+/*
+ * @openuidev/dashboard-library 1.1.1 draws a row of Dumbbell, Intervals and
+ * Distribution as name, plot and value side by side, in columns it sets as an
+ * inline style. A narrow card (its own container) has no room for the plot
+ * between them, so there the plot goes below its name and value.
+ */
+@container (max-width: 30rem) {
+  [data-dashboard-frame] .openui-dashboard-rowchart .openui-dashboard-hrow {
+    grid-template-columns: minmax(0, 1fr) auto !important;
+    gap: 2px 12px !important;
+  }
+  [data-dashboard-frame] .openui-dashboard-rowchart .openui-dashboard-hrow > :nth-child(2) {
+    grid-area: 2 / 1 / auto / -1;
+  }
+
+  /* The axis and the marker's label, in the same columns with empty cells beside them. */
+  [data-dashboard-frame] .openui-dashboard-rowchart > [style*="grid-template-columns"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+  [data-dashboard-frame] .openui-dashboard-rowchart > [style*="grid-template-columns"] > span {
+    display: none;
+  }
+
+  /* Centred on its line, the marker's label would leave the card when the line is near an edge. */
+  [data-dashboard-frame] .openui-dashboard-row-chip {
+    left: 0 !important;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transform: none;
+  }
+
+  /* The tooltip follows the pointer, wider than the room beside it; it hangs at the rows' top right. */
+  [data-dashboard-frame] .openui-dashboard-rowchart-rows {
+    position: static;
+  }
+  [data-dashboard-frame] .openui-dashboard-rowchart .openui-dashboard-rowtip {
+    inset: auto 16px auto auto !important;
+    transform: none;
+  }
+}
+
+/* The scale draws up to eight numbers; seven or more would touch here. */
+@container (max-width: 20rem) {
+  [data-dashboard-frame]
+    .openui-dashboard-rowchart
+    > [style*="grid-template-columns"]
+    > :has(> :nth-child(7))
+    > :nth-child(even) {
+    display: none;
+  }
+}

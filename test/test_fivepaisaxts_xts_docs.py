@@ -185,7 +185,7 @@ def test_order_statistics_count_part_filled_and_modified_orders_as_open():
     assert stats["total_completed_orders"] == 1
 
 
-def test_cancel_all_cancels_modified_and_part_filled_orders(monkeypatch):
+def test_cancel_all_cancels_modified_and_part_filled_orders(monkeypatch, module_sleep):
     book = {
         "type": "success",
         "result": [
@@ -203,7 +203,7 @@ def test_cancel_all_cancels_modified_and_part_filled_orders(monkeypatch):
         "cancel_order",
         lambda orderid, auth: (cancelled.append(orderid) or {"status": "success"}, 200),
     )
-    monkeypatch.setattr(fp_orders.time, "sleep", lambda seconds: None)
+    module_sleep(fp_orders, lambda seconds: None)
 
     done, failed = fp_orders.cancel_all_orders_api({}, "auth")
 

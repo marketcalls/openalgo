@@ -13,6 +13,7 @@ Feature: Broker plugin inventory
       | aliceblue | IN_stock |
       | angel | IN_stock |
       | arrow | IN_stock |
+      | coindcx | crypto |
       | compositedge | IN_stock |
       | definedge | IN_stock |
       | deltaexchange | crypto |

@@ -1,5 +1,5 @@
-"""The engine side of the agent tables: switching an engine on or off, and
-which engine a conversation runs on.
+"""The engine side of the agent tables: which engines are on, and which engine a
+conversation runs on.
 
 ``ag_engine`` and ``ag_engine_session`` are declared in ``database/agent_db.py``
 with the other agent tables, so one metadata creates and migrates them all.
@@ -9,19 +9,42 @@ its scoped session and its release in ``utils/db_sessions.py``.
 
 from __future__ import annotations
 
+import itertools
+import json
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from database import agent_db
-from database.agent_db import AgEngine, AgEngineSession, AgMessage
+from database.agent_db import (
+    AgEngine,
+    AgEngineSession,
+    AgMessage,
+    AgProviderModel,
+    AgSetting,
+)
+from utils import real_threading
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 MAX_CONFINEMENT_REASON_CHARS = 500
+#: How often each engine was switched off in this process, so a safety Test can tell that
+#: one landed while it ran.
+_switch_offs: dict[str, int] = {}
+_switch_lock = real_threading.Lock()
+#: Set once the engines that passed their safety Test and were never on were turned on,
+#: to a list of them.
+PASSED_ENGINES_ON_KEY = "engines_on_once_passed"
+#: How far apart one save of a passed Test may write its row's two times.
+SAME_SAVE = timedelta(seconds=1)
+#: How far above the highest model id an upgrade's own rows start.
+UNUSED_IDS = 1000
 
 
 @dataclass(frozen=True)
@@ -199,7 +222,8 @@ class EngineSwitch:
     """Whether an engine is on for chats, and what its confinement check found.
 
     Attributes:
-        enabled: On for chats. An engine with no row is off.
+        enabled: On for chats, which passing the safety Test turns on. An engine
+            with no row is off.
         confinement: ``untested``, ``confined`` or ``cannot_confine``.
         confinement_reason: The sentence saved with ``cannot_confine``.
         confined_fingerprint: The fingerprint of the program that passed the
@@ -239,6 +263,12 @@ class SwitchSaved(StrEnum):
     FAILED = "failed"
 
 
+def switch_offs(kind: str) -> int:
+    """How many times ``kind`` was switched off in this process, saved or not."""
+    with _switch_lock:
+        return _switch_offs.get(kind, 0)
+
+
 def _switch_on(kind: str) -> SwitchSaved:
     """Part of :func:`set_enabled`'s transaction: that the engine passed its safety
     Test is the write's own condition, so a tripwire or a changed program saved
@@ -263,6 +293,9 @@ def set_enabled(kind: str, enabled: bool) -> SwitchSaved:
         confinement saved for it and ``UNTESTED`` for an engine not saved as
         having passed its safety Test; ``FAILED`` when it could not be written.
     """
+    if not enabled:
+        with _switch_lock:
+            _switch_offs[kind] = _switch_offs.get(kind, 0) + 1
     session = agent_db.db_session
     for attempt in range(2):
         try:
@@ -349,10 +382,11 @@ def _save_confinement(kind: str, what: str, changes: dict[str, object]) -> bool:
     return False
 
 
-def record_confined(kind: str, fingerprint: str) -> bool:
+def record_confined(kind: str, fingerprint: str, *, on: bool = True) -> bool:
     """Mark ``kind`` ``confined`` for the program whose fingerprint is ``fingerprint``.
 
-    Called when the safety Test passes. The switch is left as it was.
+    Called when the safety Test passes, which is what turns the engine on for chats;
+    ``on`` is false when it was switched off while that Test ran.
 
     Returns:
         True once saved.
@@ -361,12 +395,118 @@ def record_confined(kind: str, fingerprint: str) -> bool:
         kind,
         "record the safety test of",
         {
+            "enabled": on,
             "confinement": "confined",
             "confinement_reason": None,
             "confined_fingerprint": fingerprint,
             "confined_at": agent_db.utcnow(),
         },
     )
+
+
+def has_run_chats(kind: str) -> bool:
+    """Whether a conversation that is still kept ran on ``kind``.
+
+    Raises:
+        SQLAlchemyError: The table could not be read.
+    """
+    query = agent_db.db_session.query(AgEngineSession.id)
+    return query.filter(AgEngineSession.engine_kind == kind).first() is not None
+
+
+def was_on(kind: str) -> bool:
+    """Whether ``kind`` was ever on for chats: a model row runs on it, which an engine gets
+    once it is on, or a conversation ran on it.
+
+    Raises:
+        SQLAlchemyError: The tables could not be read.
+    """
+    model = agent_db.db_session.query(AgProviderModel.id).filter(
+        AgProviderModel.provider_kind == agent_db.ENGINE_PROVIDER_KIND,
+        AgProviderModel.model_name.startswith(f"{kind}/", autoescape=True),
+    )
+    return model.first() is not None or has_run_chats(kind)
+
+
+def _switched_since_its_test(row: AgEngine) -> bool:
+    """Whether the switch of ``row``, which passed its safety Test, was used after it. A
+    pass writes both times at once, and the switch, in every release that shows one, only
+    ``updated_at``. A row without the time of its pass counts as switched."""
+    return row.confined_at is None or row.updated_at - row.confined_at > SAME_SAVE
+
+
+def turn_on_never_used(model_of: Callable[[str], dict[str, Any] | None]) -> list[str]:
+    """Once per install, turn on each engine that passed its safety Test but was never on,
+    and add ``model_of(kind)`` as its model; a kind it answers None for is left alone.
+
+    Security invariant: an engine that is off and was on before was turned off, and bots,
+    routines and the default may still point at its model row, so it stays off. Once its
+    models and its chats are deleted, only a switch used after its last pass still tells.
+
+    Known open risk: 2.0.4.4 left the switch alone on a pass, so an engine tested again
+    after it was turned off, and whose models and chats were then all deleted, reads as
+    never on and is turned on. Nothing points at it any more, and it passed its Test.
+
+    SQLite gives the highest row's id out again once that row is deleted. The last model
+    picked is forgotten when its row is gone, and the rows added here start
+    :data:`UNUSED_IDS` above the highest, past any deleted id a browser still remembers.
+
+    Everything is one transaction, so a start cut short leaves all of it to the next.
+
+    Returns:
+        The kinds turned on.
+
+    Raises:
+        SQLAlchemyError: The tables could not be read or written.
+    """
+    session = agent_db.db_session
+    turned_on = []
+    try:
+        if session.query(AgSetting.key).filter_by(key=PASSED_ENGINES_ON_KEY).first() is not None:
+            return []
+        passed = (
+            session.query(AgEngine)
+            .filter(AgEngine.confinement == "confined", AgEngine.enabled.is_(False))
+            .order_by(AgEngine.kind)
+            .all()
+        )
+        ids = {model_id for (model_id,) in session.query(AgProviderModel.id)}
+        pick = session.get(AgSetting, agent_db.SETTING_LAST_PICKED_MODEL)
+        if pick is not None and pick.value not in {str(model_id) for model_id in ids}:
+            session.delete(pick)
+        new_ids = itertools.count(max(ids, default=0) + UNUSED_IDS)
+        for row in passed:
+            used = _switched_since_its_test(row) or was_on(row.kind)
+            model = None if used else model_of(row.kind)
+            if model is None:
+                continue
+            row.enabled = True
+            session.add(
+                AgProviderModel(
+                    **model,
+                    id=next(new_ids),
+                    is_default=False,
+                    last_test_ok=True,
+                    last_tested_at=agent_db.utcnow(),
+                )
+            )
+            turned_on.append(row.kind)
+        session.add(AgSetting(key=PASSED_ENGINES_ON_KEY, value=json.dumps(turned_on)))
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        raise
+    agent_db.forget_cached_settings([PASSED_ENGINES_ON_KEY, agent_db.SETTING_LAST_PICKED_MODEL])
+    return turned_on
+
+
+def turned_on_by_upgrade() -> frozenset[str]:
+    """The engines :func:`turn_on_never_used` turned on, which their trader never did."""
+    try:
+        kinds = json.loads(agent_db.get_setting(PASSED_ENGINES_ON_KEY) or "[]")
+    except ValueError:
+        return frozenset()
+    return frozenset(kinds) if isinstance(kinds, list) else frozenset()
 
 
 def mark_untested(kind: str) -> bool:

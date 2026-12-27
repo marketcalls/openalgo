@@ -79,7 +79,7 @@ def reply(chat: int, moment: datetime, content: str, tools: list | None = None) 
 
 def spent(chat: int, moment: datetime, kind: str = usage_ledger.TURN, **fields: Any) -> None:
     frame = {"input_tokens": 1200, "output_tokens": 300, "billing": "metered", "cost_usd": 0.02}
-    assert usage_ledger.book({**frame, **fields}, kind=kind, conversation_id=chat)
+    assert usage_ledger.book({**frame, **fields}, kind=kind, conversation_id=chat, source="you")
     row = agent_db.db_session.query(agent_db.AgUsage).order_by(agent_db.AgUsage.id.desc()).first()
     assert row is not None
     moved(agent_db.AgUsage, agent_db.AgUsage.ts, row.id, moment)

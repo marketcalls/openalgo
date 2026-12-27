@@ -1,4 +1,7 @@
-"""The command levels, and the grant one turn runs its commands under.
+"""The approval levels as commands read them, and the grant one turn runs its commands under.
+
+The levels are every tool's (:mod:`services.agent.approval_levels`); this
+module holds what they mean for a command on each model kind.
 
 No database or agno import: ``ToolContext`` carries a :class:`CommandGrant`.
 
@@ -60,15 +63,6 @@ class CommandGrant:
     def bot_ref(self) -> str:
         """The bot as a route names it: its id, or ``builtin``."""
         return BUILTIN_REF if self.bot_id is None else str(self.bot_id)
-
-
-def api_asks(level: str) -> bool:
-    """Whether an API model asks the trader before a command that is not saved.
-
-    An API model has no reviewer of its own, so Approve for me asks as Ask for
-    approval does; any level that is not Full access asks.
-    """
-    return level != FULL
 
 
 WORKSPACE_WRITE = "workspaceWrite"

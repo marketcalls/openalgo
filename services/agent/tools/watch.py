@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import Any
 
 from agno.exceptions import RetryAgentRun
 
@@ -92,7 +93,7 @@ class WatchToolkit(OpenAlgoToolkit):
             condition, level = watches.condition_of(when)
             text = watches.checked_note(note)
             until = watches.expiry(days, now)
-            also = self._send_to(send_to, self.conversation_id)
+            also, places = self._send_to(send_to, self.conversation_id)
         except (watches.WatchRefusal, report_delivery.SendToRefused) as refusal:
             return self._reply(f"Not set. {refusal}")
         price = self._price(symbol, exchange)
@@ -113,7 +114,7 @@ class WatchToolkit(OpenAlgoToolkit):
                 note=text,
                 expires_at=until,
                 set_price=price,
-                options=self._options(also),
+                options=self._options(also, places),
             ),
         )
         if stored is None:
@@ -160,7 +161,7 @@ class WatchToolkit(OpenAlgoToolkit):
         try:
             text = watches.checked_note(note)
             until = watches.expiry(days or order_watches.DEFAULT_DAYS, now)
-            also = self._send_to(send_to, self.conversation_id)
+            also, places = self._send_to(send_to, self.conversation_id)
         except (watches.WatchRefusal, report_delivery.SendToRefused) as refusal:
             return self._reply(f"Not set. {refusal}", order_watches.TOOL)
         found, failure = self._order(orderid)
@@ -185,7 +186,7 @@ class WatchToolkit(OpenAlgoToolkit):
                 note=text,
                 expires_at=until,
                 set_price=None,
-                options=self._options(also),
+                options=self._options(also, places),
                 orderid=orderid,
                 paper=found.paper,
             ),
@@ -201,21 +202,24 @@ class WatchToolkit(OpenAlgoToolkit):
             order_watches.TOOL,
         )
 
-    def _send_to(self, raw: list[str] | None, chat: int) -> list[str]:
-        """Where its answer also goes: the bot's chat apps unless the trader chose.
+    def _send_to(self, raw: list[str] | None, chat: int) -> tuple[list[str], dict[str, str]]:
+        """Where its answer also goes, and the place of each Slack or Discord: the bot's chat
+        apps unless the trader chose.
 
         Raises:
             report_delivery.SendToRefused: A channel that is unknown or not set up.
         """
         if raw is not None:
-            return report_delivery.checked(raw)
-        return report_delivery.apps_paired(self.user_id, chat, of_bot=True, bot_id=self.bot_id)
+            chosen = report_delivery.checked(raw, user_id=self.user_id)
+            return chosen, report_delivery.places_for(chosen, self.user_id)
+        paired = report_delivery.apps_paired(self.user_id, chat, of_bot=True, bot_id=self.bot_id)
+        return paired, report_delivery.direct_places(paired)
 
-    def _options(self, send_to: list[str]) -> dict:
+    def _options(self, send_to: list[str], places: dict[str, str]) -> dict[str, Any]:
         return {
             "trading_enabled": self.trading_enabled,
             "web_search": self.web_search,
-            "send_to": send_to,
+            **agent_db.sending(send_to, places),
         }
 
     def _change(self, number: int, send_to: list[str] | None, chat: int) -> str:
@@ -225,10 +229,13 @@ class WatchToolkit(OpenAlgoToolkit):
             )
         stored = agent_db.send_to_stored(agent_db.AgWatch, number, self.user_id)
         try:
-            chosen = report_delivery.checked(send_to, stored)
+            chosen = report_delivery.checked(send_to, stored, self.user_id)
+            places = report_delivery.places_for(chosen, self.user_id)
         except report_delivery.SendToRefused as refusal:
             return self._reply(f"Not changed. {refusal}")
-        done, error = agent_db.change_send_to(agent_db.AgWatch, number, chat, self.user_id, chosen)
+        done, error = agent_db.change_send_to(
+            agent_db.AgWatch, number, chat, self.user_id, chosen, places
+        )
         if not done:
             return self._reply(f"Not changed. {error}")
         events.watches_changed(chat)

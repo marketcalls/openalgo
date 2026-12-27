@@ -115,6 +115,7 @@ export function DetailsTab({
         value={scopeValue(bot.connectors)}
         onClick={() => onOpen('connectors')}
       />
+      <ApprovalsRow owner={botRef(bot)} onOpen={() => onOpen('approvals')} />
       <CommandsRow owner={botRef(bot)} onOpen={() => onOpen('commands')} />
       <SwitchRow
         flat
@@ -175,6 +176,24 @@ function AutomationsRow({ bot }: { bot: BotRef }) {
       hint="Tasks it does on a schedule or when called"
       value={on === null ? undefined : on > 0 ? `${on} on` : 'None'}
       onClick={() => navigate(automationsPath(bot))}
+    />
+  )
+}
+
+function ApprovalsRow({ owner, onOpen }: { owner: BotRef; onOpen: () => void }) {
+  const settings = useQuery({
+    queryKey: commandQueryKeys.settings(owner),
+    queryFn: () => getCommandSettings(owner),
+    staleTime: 30_000,
+  })
+  return (
+    <NavRow
+      flat
+      icon={ShieldCheck}
+      title="Approval level"
+      hint="What it may do without asking you"
+      value={settings.data?.approval_label}
+      onClick={onOpen}
     />
   )
 }

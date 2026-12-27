@@ -23,6 +23,7 @@ from agent_engines_harness import (
     agent_app,
     bound_marker_walk,
     confine,
+    finished_lines,
     isolate,
     its_default_row,
     scratch_agent_db,
@@ -126,10 +127,7 @@ def frames(text: str) -> list[dict[str, Any]]:
 
 
 def turn_dumps(home: Path) -> list[dict]:
-    path = home / ".oa-fake" / "claude-turns.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(item) for item in path.read_text(encoding="utf-8").splitlines() if item]
+    return finished_lines(home / ".oa-fake" / "claude-turns.jsonl")
 
 
 def saved() -> dict[str, Any]:
@@ -192,8 +190,8 @@ def test_a_pass_saves_the_tested_fingerprint_and_chats_answer_again(client, engi
     assert engine_lines() == []
     row = listed(client)
     assert row["retesting"] is False and row["changed_since_test"] is False
-    assert row["last_retest"]["result"] == "pass"
-    assert row["last_retest"]["message"] == retest.passed_sentence(f"{TITLE} {UPDATED}")
+    assert row["last_test"]["result"] == "pass" and row["last_test"]["automatic"] is True
+    assert row["last_test"]["version"] == UPDATED
     (audit_row,) = agent_db.list_audit(tool=f"engine:{KIND}")
     assert audit_row["risk_verdict"] == "test:pass" and audit_row["args"]["after_update"] is True
 
@@ -241,7 +239,7 @@ def test_a_failed_test_switches_the_engine_off_and_leaves_one_inbox_line(engines
     after = saved()
     assert after["confinement"] == "cannot_confine" and after["enabled"] is False
     (line,) = engine_lines()
-    assert line["subject"] == f"{TITLE} {UPDATED} is switched off for chats"
+    assert line["subject"] == f"{TITLE} {UPDATED} did not pass its safety test"
     assert line["text"].startswith("OpenAlgo ran the safety test again by itself")
     assert line["link"] == retest.ENGINES_PAGE
     assert retest.check() is None
@@ -282,7 +280,7 @@ def test_a_test_stopped_at_its_time_limit_keeps_chats_refused_and_is_not_repeate
     assert saved()["confinement"] == "untested"
     (line,) = engine_lines()
     assert confinement.timed_out_sentence(TITLE) in line["text"]
-    assert (retest.last_outcome(KIND) or {}).get("result") == "inconclusive"
+    assert (retest.last_test(KIND) or {}).get("result") == "inconclusive"
     assert retest.check() is None
     assert len(turn_dumps(engines.home)) == 1
 
@@ -300,11 +298,11 @@ def test_a_signed_out_engine_is_not_tested(client, engines, ready):
 
 def test_an_engine_switched_off_or_never_tested_is_not_tested(engines):
     confine()
+    agent_engines_db.set_enabled(KIND, False)
     update(engines.home)
     assert retest.check() is None
 
     agent_engines_db.mark_untested(KIND)
-    agent_engines_db.set_enabled(KIND, True)
     assert retest.check() is None
     assert turn_dumps(engines.home) == []
 
@@ -424,7 +422,6 @@ def test_a_program_swapped_during_the_test_is_not_saved_and_the_newer_one_is_tes
     assert saved()["confinement"] == "confined"
     assert saved()["confined_fingerprint"] == before
     assert engine_lines() == []
-    assert retest.last_outcome(KIND) is None
 
     assert retest.check() == KIND
     finished()
@@ -507,11 +504,12 @@ def test_with_no_account_to_run_it_for_nothing_is_tested(client, engines, ready,
     assert turn_dumps(engines.home) == []
 
 
-def test_a_manual_test_after_an_automatic_one_drops_its_line(client, engines, ready):
+def test_a_manual_test_after_an_automatic_one_is_the_last_one_shown(client, engines, ready):
     update(engines.home, turn="test-silent")
     assert retest.check() == KIND
     finished()
-    assert listed(client)["last_retest"]["result"] == "inconclusive"
+    before = listed(client)["last_test"]
+    assert before["result"] == "inconclusive" and before["automatic"] is True
 
     set_knobs(engines.home, "claude", turn="test-report", version=UPDATED)
     status, body = ask(client, "post", f"{ENGINES}/{KIND}/test")
@@ -519,19 +517,20 @@ def test_a_manual_test_after_an_automatic_one_drops_its_line(client, engines, re
 
     row = listed(client)
     assert row["confinement"] == "confined"
-    assert row["last_retest"] is None
+    assert row["last_test"]["result"] == "pass" and row["last_test"]["automatic"] is False
 
 
-def test_the_line_is_shown_only_while_its_program_is_installed(client, engines, ready):
+def test_the_last_test_names_the_version_it_ran_on_once_the_program_changed(client, engines, ready):
     update(engines.home)
     assert retest.check() == KIND
     finished()
-    assert listed(client)["last_retest"]["result"] == "pass"
 
     set_knobs(engines.home, "claude", turn="test-report", version="2.1.302")
     refresh()
 
-    assert listed(client)["last_retest"] is None
+    row = listed(client)
+    assert row["changed_since_test"] is True
+    assert row["last_test"]["version"] == UPDATED
 
 
 def test_a_tripped_engine_is_not_due_and_costs_no_check(engines, ready, monkeypatch):
@@ -551,9 +550,12 @@ def test_a_tripped_engine_is_not_due_and_costs_no_check(engines, ready, monkeypa
     assert turn_dumps(engines.home) == []
 
 
-def test_a_test_refused_twice_for_the_same_program_waits_an_hour(engines, ready, monkeypatch):
+def test_a_test_refused_twice_for_the_same_program_says_why_and_runs_an_hour_later(
+    client, engines, ready, monkeypatch
+):
     update(engines.home)
     asked: list[str] = []
+    real = retest.engine_chat.run_engine_test
 
     def refuse(kind, **_kwargs):
         asked.append(kind)
@@ -567,15 +569,22 @@ def test_a_test_refused_twice_for_the_same_program_waits_an_hour(engines, ready,
     finished()
     assert retest.check() is None
     assert asked == [KIND, KIND]
+    row = listed(client)
+    assert row["changed_since_test"] is True and row["test_waiting"] is False
+    assert row["last_test"]["refused"] is True
+    assert row["last_test"]["message"] == "Both engine slots are busy."
 
     an_hour_later = time.monotonic() + retest.REFUSED_RETRY_S + 1
     monkeypatch.setattr(
         retest, "time", SimpleNamespace(monotonic=lambda: an_hour_later, time=time.time)
     )
+    monkeypatch.setattr(retest.engine_chat, "run_engine_test", real)
     assert retest.check() == KIND
     finished()
-    assert asked == [KIND, KIND, KIND]
-    assert saved()["confinement"] == "confined"
+    assert asked == [KIND, KIND] and len(turn_dumps(engines.home)) == 1
+    row = listed(client)
+    assert row["confinement"] == "confined" and row["changed_since_test"] is False
+    assert (row["last_test"]["result"], row["last_test"]["refused"]) == ("pass", False)
     assert engine_lines() == []
 
 
@@ -631,7 +640,7 @@ def test_a_test_ended_by_openalgo_stopping_is_run_again_after_the_restart(
     assert saved()["confinement"] == "confined"
     assert saved()["confined_fingerprint"] == before
     assert engine_lines() == []
-    assert retest.last_outcome(KIND) is None
+    assert retest.last_test(KIND) is None
 
     restart()
     set_knobs(engines.home, "claude", turn="test-report", version=UPDATED)
@@ -652,7 +661,7 @@ def test_an_engine_line_is_reported_from_the_safety_test_not_a_bot(engines, read
     (report,) = reports
     assert report.origin == inbox.ENGINE_ORIGIN
     assert report.bot == inbox.ENGINE_SENDER
-    assert report.subject == f"{TITLE} {UPDATED} is switched off for chats"
+    assert report.subject == f"{TITLE} {UPDATED} did not pass its safety test"
 
 
 def test_a_chat_while_the_test_cannot_start_yet_waits_and_keeps_the_engine_confined(

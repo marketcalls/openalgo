@@ -49,7 +49,7 @@ The migration runner executes an ordered, idempotent list of targeted scripts. D
 
 ## Backup Requirements
 
-Before an upgrade, back up `.env`, signing keys, strategy files, and all six configured stores:
+Before an upgrade, back up `.env`, the signing keys in `keys/` (shared by Remote MCP and device sign-in), strategy files, and all six configured stores:
 
 ```text
 db/openalgo.db
@@ -64,7 +64,7 @@ The current updater's automatic loop copies `openalgo.db`, `logs.db`, `latency.d
 
 ## Environment Review
 
-The updater keeps an existing `.env` and reports names that are present in `.sample.env` but missing locally. Review those values after every upgrade. Never replace production `APP_KEY`, `API_KEY_PEPPER`, `FERNET_SALT`, OAuth signing keys, or broker credentials with sample placeholders.
+The updater keeps an existing `.env` and reports names that are present in `.sample.env` but missing locally. Review those values after every upgrade. Never replace production `APP_KEY`, `API_KEY_PEPPER`, `FERNET_SALT`, OAuth signing keys, or broker credentials with sample placeholders. Device sign-in has no `.env` keys: its settings are in the database, and any `DEVICE_AUTH_*` lines left from a pre-release build are ignored.
 
 If no `.env` exists, the script creates one from `.sample.env` and generates fresh `APP_KEY` and `API_KEY_PEPPER` values. That is recovery behavior, not a way to rotate secrets on an existing installation.
 
@@ -101,7 +101,12 @@ The native Linux updater, Windows updater, Docker startup entrypoint, and the
 Linux/Windows `docker-run` migration helpers all propagate that non-zero result
 and stop before restarting or reporting successful completion.
 
-`upgrade/rotate_pepper.py` is deliberately excluded from automatic migration because rotating `API_KEY_PEPPER` has authentication and ciphertext consequences. It is an explicit operator action.
+`migrate_device_auth.py` (OpenAlgo 2.0.3.7) is required. It creates the device
+sign-in tables, the settings table empty, so device sign-in stays off after the
+upgrade until an admin turns it on in Admin, Device sign-in. `migrate_chart_sync.py`
+is not required, because the app also creates its tables at startup.
+
+`upgrade/rotate_pepper.py` is deliberately excluded from automatic migration because rotating `API_KEY_PEPPER` has authentication and ciphertext consequences. It is an explicit operator action, and it signs out every device signed in through device sign-in, whose codes and refresh tokens are digests keyed to the pepper.
 
 ## Verification
 
@@ -111,8 +116,9 @@ After updating:
 2. Open `/auth/app-info` and verify the expected application version.
 3. Sign in, reconnect the broker if needed, and confirm master-contract readiness.
 4. Exercise a read-only API call and a WebSocket authentication/subscription in the intended mode.
-5. Review `log/errors.jsonl`, service logs, and migration output.
-6. Confirm the React bundle loads without stale-chunk errors.
+5. If the mobile or TV app is used, turn device sign-in on in Admin, Device sign-in, confirm the page says On, and sign a device in.
+6. Review `log/errors.jsonl`, service logs, and migration output.
+7. Confirm the React bundle loads without stale-chunk errors.
 
 Swagger UI is disabled; `/api/docs` is not a verification endpoint. Use [`docs/api`](../../api/README.md) for maintained request contracts.
 

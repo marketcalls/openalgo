@@ -559,6 +559,7 @@ SAVE_RACES = 24
 @pytest.fixture
 def saving(monkeypatch, tmp_path):
     """A scratch engine table and a Test plan for Claude Code, ready to save a pass."""
+    from database import agent_engines_db
     from services.agent.engines import confinement
     from services.agent.engines import run as engine_run
     from services.agent.engines.claude import SPEC
@@ -577,6 +578,7 @@ def saving(monkeypatch, tmp_path):
             sign_in_command=None,
             confinement="untested",
             trips=engine_run.trip_count(SPEC.kind),
+            switch_offs=agent_engines_db.switch_offs(SPEC.kind),
         )
 
     yield types.SimpleNamespace(plan=plan, program=program, spec=SPEC)
@@ -637,6 +639,34 @@ def test_a_breach_racing_the_save_of_a_pass_always_leaves_the_engine_off(saving)
         assert switch.confined_fingerprint is None, attempt
         assert not engine_run.tripped(kind), attempt
     assert confinement.INCONCLUSIVE in outcomes
+
+
+@pytest.mark.parametrize("on_before", [True, False])
+def test_a_switch_off_racing_the_save_of_a_pass_always_leaves_the_engine_off(saving, on_before):
+    from database import agent_engines_db
+    from services.agent.engines import confinement
+
+    kind, title = saving.spec.kind, saving.spec.title
+    passed = confinement.SafetyTestResult(confinement.PASS, confinement.pass_sentence(title))
+
+    for attempt in range(SAVE_RACES):
+        assert agent_engines_db._save_confinement(
+            kind,
+            "reset",
+            {"enabled": on_before, "confinement": "untested", "confined_fingerprint": None},
+        )
+        plan = saving.plan()
+        results = _race(
+            lambda plan=plan: confinement._save_pass(plan, passed),
+            lambda: agent_engines_db.set_enabled(kind, False),
+            attempt * 0.0005,
+        )
+
+        (result, saved), switched = results[0], results[1]
+        assert saved and switched is agent_engines_db.SwitchSaved.SAVED, attempt
+        switch = agent_engines_db.engine_switch(kind)
+        assert (switch.enabled, switch.confinement) == (False, "confined"), attempt
+        assert result.result == confinement.PASS, attempt
 
 
 def test_a_program_change_racing_the_save_of_a_pass_never_confines_the_new_program(saving):

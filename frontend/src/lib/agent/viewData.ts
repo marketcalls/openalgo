@@ -364,6 +364,7 @@ export class SourceBook {
   private readonly entries = new Map<string, SourceEntry>()
   private readonly pages = new Map<string, readonly WebPage[]>()
   private allowed: ReadonlySet<string> = new Set()
+  private undrawn = false
   private readonly listeners = new Set<() => void>()
   private version = 0
 
@@ -430,6 +431,18 @@ export class SourceBook {
   citedPage(url: unknown): WebPage | null {
     const page = this.webPages().find((cited) => cited.url === url)
     return page ? webPage({ url: page.cited, title: page.title }) : null
+  }
+
+  /** Record whether the renderer left part of the view undrawn. */
+  setUndrawn(undrawn: boolean): void {
+    if (undrawn === this.undrawn) return
+    this.undrawn = undrawn
+    this.changed()
+  }
+
+  /** True when the renderer left part of the view undrawn. */
+  partUndrawn(): boolean {
+    return this.undrawn
   }
 
   /** What market components recorded with `cardKey`, in the order they drew. */

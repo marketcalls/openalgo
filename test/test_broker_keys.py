@@ -23,6 +23,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 import pytz
 from flask import Flask
@@ -3210,7 +3211,7 @@ def test_a_logged_in_browser_can_start_the_switch_it_confirmed(stores, environme
     assert completed == [("fy-token", USER, "fyers")]
 
 
-def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monkeypatch):
+def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monkeypatch, offline):
     """AUDIT R12. Shoonya and Zebu were described as a form in OpenAlgo while
     their login redirects to the broker's site. Every listed broker's login is
     started here and followed to where it goes."""
@@ -3219,13 +3220,7 @@ def test_the_setup_guide_matches_where_each_login_goes(stores, environment, monk
     def no_network(*args, **kwargs):
         raise RuntimeError("no network in this test")
 
-    import utils.httpx_client as httpx_client
-
-    monkeypatch.setattr(
-        httpx_client,
-        "get_httpx_client",
-        lambda: SimpleNamespace(get=no_network, post=no_network, request=no_network),
-    )
+    monkeypatch.setattr(httpx.Client, "send", no_network)
     checked = {}
     for broker, guide in GUIDES.items():
         if guide["sign_in"] not in ("redirect", "form"):

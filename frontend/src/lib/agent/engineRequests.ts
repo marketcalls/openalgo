@@ -29,6 +29,7 @@ type Loose<T> = { [K in keyof T]?: unknown }
 const SOURCES: readonly EngineRequestSource[] = [
   'user',
   'routine',
+  'level',
   'timeout',
   'disconnect',
   'turn_end',
@@ -63,6 +64,7 @@ export function readEngineRequest(entry: Loose<EngineRequest>): EngineRequest {
         ? entry.expires_at
         : 0,
     paper: entry.paper === true,
+    level: typeof entry.level === 'string' && entry.level ? entry.level : null,
   }
 }
 

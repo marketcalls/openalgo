@@ -1,23 +1,26 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
-import { agentQueryKeys } from '@/api/agent'
-import {
-  type EngineRetest,
-  type EngineSnapshot,
-  engineErrorMessage,
-  engineQueryKeys,
-  setEngineEnabled,
-} from '@/api/agentEngines'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
-import { CHAT_ENGINES, changedSinceTestSentence, laterUpdateSentence } from '@/lib/agent/engines'
-import { formatRelative } from '@/lib/agent/relativeTime'
-import { type Outcome, OutcomeLine } from './EngineOutcome'
+import type { EngineSnapshot } from '@/api/agentEngines'
+import { CHAT_ENGINES, changedSinceTestSentence } from '@/lib/agent/engines'
+import { OutcomeLine } from './EngineOutcome'
 import { EngineSafetyTest } from './EngineSafetyTest'
-import { storeSnapshot } from './engineListing'
-import type { EngineRowState } from './engineRowState'
+import { changedSinceTest, type EngineRowState } from './engineRowState'
 
 const TESTABLE: ReadonlySet<EngineRowState> = new Set(['untested', 'cannot_confine', 'ready'])
+
+function SwitchedOff({ title }: { title: string }) {
+  return (
+    <p className="text-sm text-muted-foreground">
+      {title} is off, and OpenAlgo does not test it by itself. Press Test to use it again: once it
+      passes, every chat, bot and routine set to {title} runs on it.
+    </p>
+  )
+}
+
+/** Why an engine is kept off chats, unless its last test's own message, shown below, says it. */
+function reasonToShow(engine: EngineSnapshot): string | null {
+  const reason = engine.confinement_reason
+  const said = !engine.testing && reason !== null && engine.last_test?.message.includes(reason)
+  return said ? null : reason
+}
 
 function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowState }) {
   const { title } = engine
@@ -32,7 +35,19 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
           </output>
         )
       }
-      if (engine.changed_since_test) {
+      if (engine.testing || engine.test_waiting) {
+        return (
+          <output className="block text-sm text-muted-foreground">
+            Checking safety.{' '}
+            {engine.testing
+              ? `OpenAlgo is testing that ${title}'s own tools stay switched off.`
+              : `The test of ${title} starts by itself as soon as OpenAlgo is free to run it.`}{' '}
+            This usually takes a minute or two.
+          </output>
+        )
+      }
+      if (engine.switched_off) return <SwitchedOff title={title} />
+      if (changedSinceTest(engine)) {
         return <p className="text-sm text-muted-foreground">{changedSinceTestSentence(title)}</p>
       }
       return (
@@ -42,97 +57,33 @@ function Standing({ engine, state }: { engine: EngineSnapshot; state: EngineRowS
           worked.
         </p>
       )
-    case 'cannot_confine':
+    case 'cannot_confine': {
+      const reason = reasonToShow(engine)
       return (
         <div className="space-y-1">
           <p className="text-sm text-muted-foreground">
-            OpenAlgo cannot yet keep {title}'s own file and shell tools switched off, so it cannot
-            be turned on for chats.
+            OpenAlgo cannot yet keep {title}'s own file and shell tools switched off, so it answers
+            no chat.
           </p>
-          {engine.confinement_reason ? (
-            <p className="text-sm text-loss">{engine.confinement_reason}</p>
-          ) : null}
+          {reason ? <p className="text-sm text-loss">{reason}</p> : null}
         </div>
       )
+    }
     case 'ready':
+      if (engine.switched_off) return <SwitchedOff title={title} />
+      if (engine.changed_since_test) {
+        return <p className="text-sm text-muted-foreground">{changedSinceTestSentence(title)}</p>
+      }
       return (
         <p className="text-sm text-muted-foreground">
-          {title} passed the safety test. An update to its program needs a new test before it
-          answers chats again, which OpenAlgo runs by itself while "Re-test engines automatically
-          after they update" is on.
+          {title} is ready. Choose it in any chat. An update to its program needs a new test before
+          it answers chats again, which OpenAlgo runs by itself while "Test engines automatically"
+          is on.
         </p>
       )
     default:
       return null
   }
-}
-
-function LastRetest({ retest }: { retest: EngineRetest | null }) {
-  if (!retest) return null
-  const when = formatRelative(new Date(retest.at * 1000).toISOString())
-  return (
-    <p className="text-xs text-muted-foreground">
-      {retest.message}
-      {when ? ` (${when})` : null}
-    </p>
-  )
-}
-
-function switchedOnNote(engine: EngineSnapshot, state: EngineRowState): string | null {
-  if (!engine.enabled || state === 'ready') return null
-  return TESTABLE.has(state)
-    ? `${engine.title} is on for chats, but it answers none until it passes the safety test.`
-    : `${engine.title} is on for chats, but it answers none until the problem above is fixed.`
-}
-
-interface ChatSwitchProps {
-  engine: EngineSnapshot
-  /** Only a ready engine can be turned on; one that is on can always be turned off. */
-  ready: boolean
-  onOutcome: (outcome: Outcome | null) => void
-}
-
-function ChatSwitch({ engine, ready, onOutcome }: ChatSwitchProps) {
-  const queryClient = useQueryClient()
-  const switchId = useId()
-  const { title } = engine
-
-  const toggle = useMutation({
-    mutationFn: (enabled: boolean) => setEngineEnabled(engine.kind, enabled),
-    onMutate: () => onOutcome(null),
-    onSuccess: (change, enabled) => {
-      storeSnapshot(queryClient, change.data)
-      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.status() })
-      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.models() })
-      const fallback = enabled ? `${title} is on for chats.` : `${title} is off for chats.`
-      onOutcome({ tone: 'ok', text: change.message || fallback })
-    },
-    onError: (cause, enabled) =>
-      onOutcome({
-        tone: 'error',
-        text: engineErrorMessage(
-          cause,
-          enabled
-            ? `OpenAlgo could not turn ${title} on for chats.`
-            : `OpenAlgo could not turn ${title} off for chats.`
-        ),
-      }),
-  })
-
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <Label htmlFor={switchId} className="text-sm font-medium">
-        Use for chats
-      </Label>
-      <Switch
-        id={switchId}
-        checked={engine.enabled}
-        disabled={toggle.isPending || (!engine.enabled && !ready)}
-        onCheckedChange={(next) => toggle.mutate(next)}
-      />
-    </div>
-  )
 }
 
 export interface EngineChatsProps {
@@ -141,67 +92,17 @@ export interface EngineChatsProps {
 }
 
 /**
- * What a row offers for chats. An engine whose chats are in this release
- * gets the safety test while it can be tested, the chat switch once it
- * passed, and once it is on, where its models are: the chat's model menu
- * lists them; any other engine gets the routes' later-update sentence in
- * their place. An engine already on keeps its switch, whatever its state, so
- * it can be turned off.
+ * Whether an engine answers chats, and the safety test that decides it, on every
+ * engine this server can run. Passing is all it takes: there is nothing to turn on.
  */
 export function EngineChats({ engine, state }: EngineChatsProps) {
-  return CHAT_ENGINES.has(engine.kind) ? (
-    <ServedEngineChats engine={engine} state={state} />
-  ) : (
-    <LaterEngineChats engine={engine} state={state} />
-  )
-}
-
-function LaterEngineChats({ engine, state }: EngineChatsProps) {
-  const [switchOutcome, setSwitchOutcome] = useState<Outcome | null>(null)
-
-  if (!TESTABLE.has(state) && !engine.enabled && !switchOutcome) return null
-
+  if (state === 'unavailable') return null
+  const testable = CHAT_ENGINES.has(engine.kind) && TESTABLE.has(state)
   return (
     <div className="space-y-3 rounded-md border border-border p-3">
-      <p className="text-sm text-muted-foreground">{laterUpdateSentence(engine.title)}</p>
-      {engine.enabled ? (
-        <ChatSwitch engine={engine} ready={false} onOutcome={setSwitchOutcome} />
-      ) : null}
-      <OutcomeLine outcome={switchOutcome} />
-    </div>
-  )
-}
-
-function ServedEngineChats({ engine, state }: EngineChatsProps) {
-  const [switchOutcome, setSwitchOutcome] = useState<Outcome | null>(null)
-  const testable = TESTABLE.has(state)
-  const ready = state === 'ready'
-  const offersSwitch = ready || engine.enabled
-  const onNote = switchedOnNote(engine, state)
-
-  if (!testable && !offersSwitch && !switchOutcome) return null
-
-  return (
-    <div className="space-y-3 rounded-md border border-border p-3">
-      <Standing engine={engine} state={state} />
-      {testable && !engine.retesting ? (
-        <EngineSafetyTest
-          engine={engine}
-          again={state !== 'untested' || engine.changed_since_test}
-        />
-      ) : null}
-      {engine.retesting ? null : <LastRetest retest={engine.last_retest} />}
+      {testable ? <Standing engine={engine} state={state} /> : null}
+      <EngineSafetyTest engine={engine} />
       <CommandSandboxLine engine={engine} />
-      {offersSwitch ? (
-        <ChatSwitch engine={engine} ready={ready} onOutcome={setSwitchOutcome} />
-      ) : null}
-      {onNote ? <p className="text-xs text-muted-foreground">{onNote}</p> : null}
-      <OutcomeLine outcome={switchOutcome} />
-      {ready && engine.enabled ? (
-        <p className="text-xs text-muted-foreground">
-          {engine.title}'s models are in a chat's model menu: choose AI, then {engine.title}.
-        </p>
-      ) : null}
       {testable ? <EngineNotes engine={engine} /> : null}
     </div>
   )

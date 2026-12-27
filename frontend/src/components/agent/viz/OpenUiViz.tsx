@@ -11,31 +11,35 @@
  * - **A view with an id arrives whole**, so it reads while the rest of the
  *   answer streams. Only the single view an older server streamed in pieces
  *   is drawn with `isStreaming`, which holds the unresolved tail back.
- * - **Drawn by the Intelligent UI library**, Chart included (`AgentChart.tsx`).
- *   Its `ThemeProvider` scopes its variables to the view, follows OpenAlgo's
- *   light or dark mode (the analyzer's is dark) and sits on OpenAlgo's card
- *   and text colours (`VIEW_SURFACE`); charts keep the library's palette.
+ * - **Drawn by the library its root names.** `root = Col(...)` is drawn by the
+ *   Intelligent UI library, Chart included (`AgentChart.tsx`);
+ *   `root = Dashboard(...)` by the dashboard library, under its own
+ *   `ThemeProvider` (`dashboardView.tsx`, fetched for such a view only), so Row, Card and
+ *   Table are the ones the program was written for. Each `ThemeProvider` scopes
+ *   its variables to the view and follows OpenAlgo's light or dark mode (the
+ *   analyzer's is dark); charts keep the library's palette.
  * - **No URL is fetched** (`lib/agent/viewGuard.ts`).
+ * - **A part the renderer could not draw is said** on the Sources line
+ *   rather than left as a gap, until the program changes; `render_ui` refuses
+ *   most such programs first.
  */
 
 import { ThemeProvider } from '@openuidev/intelligent-ui-library'
-import { type LibraryActionEvent, Renderer, useDataSources } from '@openuidev/react-lang'
 import {
   Component,
+  lazy,
   memo,
   type ReactNode,
   type RefObject,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
 } from 'react'
 import { useIsDarkTheme } from '@/hooks/useIsDarkTheme'
-import { prefillComposer } from '@/lib/agent/composer'
-import { composerTextFor, type ViewActionEvent } from '@/lib/agent/viewActions'
 import {
   keptState,
   LiveFields,
@@ -46,14 +50,22 @@ import {
   viewToolProvider,
 } from '@/lib/agent/viewData'
 import { guardView } from '@/lib/agent/viewGuard'
-import { useViewHost, useViewScope, ViewScopeContext } from '@/lib/agent/viewScope'
+import { useViewHost, ViewScopeContext } from '@/lib/agent/viewScope'
 import { VIEW_SURFACE } from '@/lib/agent/viewTokens'
-import { OPEN_WEB_PAGE, openWebPage } from '@/lib/agent/webSources'
+import { isDashboardProgram } from '@/lib/agent/writtenFigures'
 import { cn } from '@/lib/utils'
-import { agentViewLibrary, ViewSources } from './viewComponents'
+import { CardSkeleton } from './chartFrame'
+import { agentViewLibrary, readAgentView } from './viewComponents'
+import { ViewStage, viewLibrary } from './viewStage'
 
 /** How long a picker must rest before its value is kept. */
 const SAVE_DELAY_MS = 800
+
+const COL_VIEW = viewLibrary(agentViewLibrary, readAgentView)
+
+const DashboardStage = lazy(async () => ({
+  default: (await import('./dashboardView')).DashboardStage,
+}))
 
 interface BoundaryProps {
   /** Clearing the caught error whenever this changes is what allows recovery. */
@@ -90,9 +102,7 @@ export class OpenUiBoundary extends Component<BoundaryProps, BoundaryState> {
 
   render() {
     if (!this.state.failed) return this.props.children
-    return (
-      <output className="block text-xs text-muted-foreground">{VIEW_FAILED}</output>
-    )
+    return <output className="block text-xs text-muted-foreground">{VIEW_FAILED}</output>
   }
 }
 
@@ -137,20 +147,17 @@ function useKeptState(conversationId: number | null, view: string, writing: bool
     []
   )
 
-  const keep = useCallback(
-    (state: Record<string, unknown>) => {
-      const kept = keptState(state)
-      if (Object.keys(kept).length === 0) return
-      if (Object.keys(kept).length > MAX_KEPT_PICKS) {
-        setProblem(`A view keeps at most ${MAX_KEPT_PICKS} picked values; these were not kept.`)
-        return
-      }
-      pending.current = kept
-      if (timer.current) clearTimeout(timer.current)
-      timer.current = setTimeout(() => flushRef.current(), SAVE_DELAY_MS)
-    },
-    []
-  )
+  const keep = useCallback((state: Record<string, unknown>) => {
+    const kept = keptState(state)
+    if (Object.keys(kept).length === 0) return
+    if (Object.keys(kept).length > MAX_KEPT_PICKS) {
+      setProblem(`A view keeps at most ${MAX_KEPT_PICKS} picked values; these were not kept.`)
+      return
+    }
+    pending.current = kept
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => flushRef.current(), SAVE_DELAY_MS)
+  }, [])
   return { keep, problem }
 }
 
@@ -169,50 +176,6 @@ function useOnScreen(frame: RefObject<HTMLDivElement | null>, visibility: ViewVi
     return () => observer.disconnect()
   }, [frame, visibility])
   useEffect(() => () => visibility.close(), [visibility])
-}
-
-function onViewAction(event: ViewActionEvent, sources: SourceBook) {
-  if (event.type === OPEN_WEB_PAGE) {
-    const page = sources.citedPage(event.params?.url)
-    if (page) openWebPage(page)
-    else console.warn('[agent viz] a page the view does not cite was refused')
-    return
-  }
-  const text = composerTextFor(event)
-  if (text === null) {
-    console.warn('[agent viz] a view action was refused:', event.type)
-    return
-  }
-  prefillComposer(text)
-}
-
-/**
- * Whether the view is reading something it has not read before: its first
- * read, or the new one a picker asked for. A live field's tick or a refresh of
- * the same read is not, so a live view does not flicker every second.
- */
-function useFirstRead(): boolean {
-  const { sources } = useViewScope()
-  const data = useDataSources()
-  useSyncExternalStore(sources.subscribe, sources.snapshot, sources.snapshot)
-  if (!data) return false
-  return Object.values(data.queries).some(
-    (query) =>
-      query.loading &&
-      query.toolName !== undefined &&
-      sources.get(SourceBook.key(query.toolName, query.args)) === undefined
-  )
-}
-
-/** The view, dimmed under the library's spinner while it reads something new. */
-function ViewContent() {
-  const reading = useFirstRead()
-  return (
-    <div style={{ position: 'relative' }}>
-      {reading ? <Renderer.QueryLoading /> : null}
-      <Renderer.Content style={{ opacity: reading ? 0.7 : 1 }} />
-    </div>
-  )
 }
 
 export interface OpenUiVizProps {
@@ -253,12 +216,8 @@ export const OpenUiViz = memo(function OpenUiViz({
     () => ({ conversationId, sources, visibility }),
     [conversationId, sources, visibility]
   )
+  const dashboard = useMemo(() => isDashboardProgram(markup), [markup])
   const { keep, problem } = useKeptState(conversationId, view, writing)
-  const onAction = useCallback(
-    (event: LibraryActionEvent<typeof agentViewLibrary>) => onViewAction(event, sources),
-    [sources]
-  )
-
   const frame = useRef<HTMLDivElement>(null)
   useOnScreen(frame, visibility)
 
@@ -270,6 +229,8 @@ export const OpenUiViz = memo(function OpenUiViz({
 
   if (!drawn) return null
 
+  const stage = { markup, streaming, provider, state, onStateUpdate: keep }
+
   return (
     <ThemeProvider mode={mode} lightTheme={VIEW_SURFACE} darkTheme={VIEW_SURFACE}>
       <div
@@ -280,19 +241,13 @@ export const OpenUiViz = memo(function OpenUiViz({
       >
         <OpenUiBoundary resetKey={markup}>
           <ViewScopeContext.Provider value={scope}>
-            <Renderer
-              response={markup}
-              library={agentViewLibrary}
-              isStreaming={streaming}
-              toolProvider={provider}
-              onAction={onAction}
-              onStateUpdate={keep}
-              initialState={state}
-              onError={() => undefined}
-            >
-              <ViewContent />
-              <ViewSources />
-            </Renderer>
+            {dashboard ? (
+              <Suspense fallback={<CardSkeleton />}>
+                <DashboardStage {...stage} mode={mode} />
+              </Suspense>
+            ) : (
+              <ViewStage {...stage} drawnWith={COL_VIEW} />
+            )}
           </ViewScopeContext.Provider>
         </OpenUiBoundary>
         {problem ? (

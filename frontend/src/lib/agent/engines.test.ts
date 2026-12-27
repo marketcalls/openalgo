@@ -55,7 +55,7 @@ describe('turnRefusal', () => {
     [
       'kept off after it used its own tools',
       { confinement: 'cannot_confine' },
-      'Claude Code used one of its own tools, so OpenAlgo keeps it switched off for chats.',
+      'Claude Code used one of its own tools, so it answers no chat until it passes the safety test.',
     ],
     [
       'on without a passed safety test',
@@ -78,9 +78,29 @@ describe('turnRefusal', () => {
       'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as Agent settings shows, then choose Check again.',
     ],
     [
-      'switched off before its program is looked at',
-      { enabled: false, signed_in: false },
-      'Claude Code is switched off for chats. Turn it on in Agent settings.',
+      'on and in its first safety test',
+      { confinement: 'untested', testing: true },
+      "OpenAlgo is running Claude Code's safety check. Try again in a minute.",
+    ],
+    [
+      'off and about to have its first safety test',
+      { confinement: 'untested', enabled: false, test_waiting: true },
+      "OpenAlgo is running Claude Code's safety check. Try again in a minute.",
+    ],
+    [
+      'never tested, which is all it waits for',
+      { confinement: 'untested', enabled: false },
+      'Run the safety test for Claude Code in Agent settings, before chatting with it.',
+    ],
+    [
+      'switched off after it passed, before its program is looked at',
+      { enabled: false, switched_off: true, signed_in: false },
+      'Claude Code is off. Run Test in Agent settings to use it in chats again.',
+    ],
+    [
+      'switched off, with another program since',
+      { confinement: 'untested', changed_since_test: true, enabled: false, switched_off: true },
+      'Claude Code is off. Run Test in Agent settings to use it in chats again.',
     ],
   ]
 

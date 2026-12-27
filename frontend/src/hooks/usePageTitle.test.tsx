@@ -81,6 +81,7 @@ describe('usePageTitle', () => {
     ['/websocket/test/20', 'WebSocket Test | OpenAlgo'],
     ['/websocket/test/30', 'WebSocket Test | OpenAlgo'],
     ['/websocket/test/50', 'WebSocket Test | OpenAlgo'],
+    ['/websocket/test/200', 'WebSocket Test | OpenAlgo'],
     ['/python', 'Python Strategies | OpenAlgo'],
     ['/python/new', 'New Python Strategy | OpenAlgo'],
     ['/python/7/edit', 'Edit Strategy | OpenAlgo'],

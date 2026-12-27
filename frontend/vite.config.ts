@@ -46,11 +46,6 @@ export default defineConfig({
         __dirname,
         './src/lib/agent/viewIcons.ts'
       ),
-      'us-atlas/states-10m.json': path.resolve(__dirname, './src/lib/agent/dashboardNoMaps.ts'),
-      'world-atlas/countries-110m.json': path.resolve(
-        __dirname,
-        './src/lib/agent/dashboardNoMaps.ts'
-      ),
     },
   },
   server: {
@@ -93,13 +88,18 @@ export default defineConfig({
         // so an app-code change doesn't bust react/router/query for returning
         // users, and the browser can fetch vendor + page chunks in parallel.
         // Vite already splits the heavy charting libs (plotly, openalgo-charts)
-        // automatically, so we only carve out the framework core here.
-        manualChunks(id) {
-          if (!id.includes('node_modules')) return
-          if (/[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/.test(id)) {
-            return 'react-vendor'
-          }
-          if (id.includes('tanstack/react-query')) return 'tanstack'
+        // automatically. An icon that several pages use would be a chunk of its
+        // own, over a hundred of a few hundred bytes each, so those share one.
+        // The first group to match a module keeps it, with what it imports.
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/,
+            },
+            { name: 'tanstack', test: /tanstack[\\/]react-query/ },
+            { name: 'icons', test: /[\\/]node_modules[\\/]lucide-react[\\/]/, minShareCount: 2 },
+          ],
         },
       },
     },

@@ -1,12 +1,12 @@
 """Bots that run commands on this computer.
 
 Commands are off for every bot until the trader turns them on for it; once on
-they start at Full access, and the trader can move a bot, or one chat, to Ask
-for approval or Approve for me.
+they run at the bot's approval level (:mod:`services.agent.approval_levels`),
+which the trader can set for the bot or for one chat.
 
-- :mod:`.levels`: the levels, what each means for each model kind, and the
-  :class:`~.levels.CommandGrant` one turn runs under.
-- :mod:`.settings`: a bot's switch, level and working folder.
+- :mod:`.levels`: what each level means for a command on each model kind, and
+  the :class:`~.levels.CommandGrant` one turn runs under.
+- :mod:`.settings`: a bot's switch, approval level and working folder.
 - :mod:`.shell` and :mod:`.runner`: how an API model's command runs, with a
   scrubbed environment, a time limit, an output cap, and its whole process
   tree killed on Stop.

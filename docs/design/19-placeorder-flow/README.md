@@ -217,7 +217,7 @@ The shared HTTP transport retries a broken read once for eligible network/protoc
 
 | Field | Type | Description |
 |-------|------|-------------|
-| apikey | string | OpenAlgo API key |
+| apikey | string | OpenAlgo API key (a signed-in device sends `Authorization: Bearer` instead, and the device gate puts the account's key here before the schema runs) |
 | strategy | string | Strategy identifier |
 | symbol | string | Trading symbol |
 | exchange | string | Exchange code |
@@ -334,6 +334,8 @@ def place_order_api(data, auth):
 | Missing field | 400 | `{"status": "error", "message": "Missing mandatory field(s): symbol"}` |
 | Invalid exchange | 400 | `{"status": "error", "message": "Invalid exchange"}` |
 | Invalid API key | 403 | `{"status": "error", "message": "Invalid openalgo apikey"}` |
+| Signed-in device without Trading, or Allow devices to trade off | 403 `insufficient_scope` | The device gate, before the resource runs |
+| Device token missing, invalid, expired or signed out | 401 | The device gate, before the resource runs |
 | Order mode unknown | 503 | `{"status": "error", "message": "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment."}` |
 | Broker not found | 404 | `{"status": "error", "message": "Broker module not found"}` |
 | Broker API error | 500 | `{"status": "error", "message": "Failed to place order"}` |

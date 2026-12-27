@@ -228,6 +228,7 @@ def test_the_frames_carry_every_field():
         "expires_at",
         "paper",
         "answered_by",
+        "level",
     }
     assert frame["type"] == "engine_request" and frame["kind"] == "order"
     assert frame["answered_by"] is None

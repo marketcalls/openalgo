@@ -1493,6 +1493,8 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         why = [str(sentence) for sentence in hidden] if isinstance(hidden, list) else []
         said = refusal.format(name=call.tool[:80], missing=", ".join(ask.missing))
         return ToolOutcome(" ".join([said, *why]), is_error=True)
+    level, by_level = _level_decides(session, kind, ask)
+    ask = replace(ask, level=level)
     with _lock:
         if session._closed:
             return ToolOutcome(CLOSED_TEXT.format(name=call.tool[:80]), is_error=True)
@@ -1523,10 +1525,12 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
     try:
         allowance = routine_trading.allowance_for(request)
         frame = request.frame()
-        if allowance is None:
-            inbox.engine_request_opened(request)
-        else:
+        if allowance is not None:
             frame = replace(frame, answered_by=str(Source.ROUTINE))
+        elif by_level:
+            frame = replace(frame, answered_by=str(Source.LEVEL))
+        else:
+            inbox.engine_request_opened(request)
     except BaseException:
         with _lock:
             parking.parked = True
@@ -1555,6 +1559,8 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         approvals.end_session(session.id, Source.TURN_END)
     if allowance is not None and early is None:
         _allow_for_routine(request, allowance)
+    elif by_level and early is None:
+        _allow_by_level(request)
     logger.info(
         "Engine reply %s asks the trader about %s (request %s)",
         request.run_id,
@@ -1562,6 +1568,43 @@ def _park(host: _Host, job: _Job, kind: RequestKind) -> ToolOutcome | None:
         request.request_id,
     )
     return None
+
+
+def _level_decides(
+    session: BridgeSession, kind: RequestKind, ask: approvals.Ask
+) -> tuple[str, bool]:
+    """The chat's approval level in words, read now, and whether it allows this call itself.
+
+    Only Full access allows a call, and only a save its level runs
+    (:mod:`services.agent.approval_levels`); an order, a connector call and a
+    routine's code or delete never.
+    """
+    from services.agent import approval_levels
+
+    levels = approval_levels.current(
+        session.user_id, session._context.bot_id, session.conversation_id
+    )
+    label = approval_levels.LABELS[levels.level]
+    if kind is not RequestKind.CONFIRMATION:
+        return label, False
+    tool_class = approval_levels.class_of(ask.tool)
+    verdict = approval_levels.decide(levels.level, tool_class, approval_levels.API)
+    return label, verdict is approval_levels.Verdict.RUN
+
+
+def _allow_by_level(request: approvals.PendingRequest) -> None:
+    """Allow a request the chat's Full access level approves, after its frame went out marked so."""
+    from services.agent import approval_levels
+
+    try:
+        approvals.allow_by_level(
+            request.run_id,
+            request.request_id,
+            user_id=request.user_id,
+            note=approval_levels.APPROVED_BY_LEVEL,
+        )
+    except (approvals.UnknownRequest, approvals.AlreadyAnswered):
+        logger.warning("A request the approval level allowed had already ended")
 
 
 def _allow_for_routine(

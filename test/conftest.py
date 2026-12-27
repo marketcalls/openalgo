@@ -100,6 +100,25 @@ def _line_feed_tokenizers() -> None:
 _line_feed_tokenizers()
 
 
+def _migration_scripts_leave_the_lock_wait_alone() -> None:
+    """Let a migration script imported by a test change no other test's database.
+
+    Importing ``upgrade/_pragmas.py`` makes every SQLite connection of the process
+    wait 15 seconds for a lock inside SQLite. A migration is a process of its own
+    and the app never loads it, but here every test after the import would get that
+    wait, and one that holds a lock on purpose would run into its time limit.
+    ``database``, which the imports above load, gives each connection the app's
+    pragmas already.
+    """
+    import sys
+    import types
+
+    sys.modules["_pragmas"] = types.ModuleType("_pragmas")
+
+
+_migration_scripts_leave_the_lock_wait_alone()
+
+
 @pytest.fixture(autouse=True)
 def _device_settings_read_afresh():
     """No test reads the device sign-in settings another test stored or cached.

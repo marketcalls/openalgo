@@ -130,6 +130,26 @@ FLAGSHIP: dict[str, tuple[str, dict[str, Any], type | None]] = {
         {"markup": 'root = Col([LiveCombo("NIFTY", "straddle"), Payoff("positions")])'},
         Ui,
     ),
+    "dashboard of typed figures": (
+        "render_ui",
+        {
+            "markup": 'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+            'c = Card("Revenue, Rs crore", [TimeSeries(["Q1", "Q2", "Q3"], '
+            '[Series("Revenue", [60583, 62613, 63437])], "bar")])'
+        },
+        Ui,
+    ),
+    "dashboard reading positions": (
+        "render_ui",
+        {
+            "markup": 'root = Dashboard([lead])\npos = Query("positions", {}, {positions: []}, 30)\n'
+            'lead = Section("", [Kpis([Kpi("Total P&L", @Sum(pos.positions.pnl), "currency")]), '
+            'Row([c])])\nc = Card("Open positions", [Table([Column("Symbol", '
+            'pos.positions.symbol, "primary"), Column("P&L", pos.positions.pnl, "number", '
+            '"currency")])])'
+        },
+        Ui,
+    ),
     "routines": ("routine_manage", {"action": "list"}, None),
     "watches": (
         "watch_price",
@@ -797,6 +817,62 @@ def test_every_model_sends_the_view_tools_whole_and_draws_web_figures_cited(mode
     assert frames[0].pages == (SHAREHOLDING_PAGE,)
 
 
+SHAREHOLDING_DASHBOARD = (
+    "root = Dashboard([lead, src])\n"
+    'lead = Section("", [Row([c])])\n'
+    'c = Card("RELIANCE shareholding", [Donut(["Promoters", "FIIs", "DIIs", "Public"], '
+    '[50.1, 19.2, 19.5, 11.2], "percent")], "half", "Percent of shares, latest quarter")\n'
+    f'src = WebSources([{{url: "{SHAREHOLDING_PAGE}", title: "Shareholding pattern"}}])'
+)
+
+
+def test_every_model_draws_a_dashboard_of_web_figures_cited(model: Any) -> None:
+    """The dashboard library's Donut, cited, after the dashboard guide."""
+    model.found(SHAREHOLDING_PAGE)
+
+    guide = model.read(prompts.UI_GUIDE_TOOL, {"topic": "dashboard"})
+    ran, said, frames = model.said("render_ui", {"markup": SHAREHOLDING_DASHBOARD})
+
+    assert guide == prompts.tools_in_full(prompts.UI_GUIDES["dashboard"], model.prefix)
+    assert "Donut(labels: string[], values: number[]" in guide and "WebSources(" in guide
+    assert ran, said
+    assert [type(frame) for frame in frames] == [Ui]
+    assert frames[0].pages == (SHAREHOLDING_PAGE,)
+
+
+def test_every_model_refuses_a_typed_price_in_a_dashboard(model: Any) -> None:
+    markup = (
+        'root = Dashboard([lead])\nlead = Section("", [Row([c])])\n'
+        'c = Card("Banks", [Table([Column("Symbol", ["SBIN"]), Column("LTP", [812.5])])])'
+    )
+
+    ran, said, frames = model.said("render_ui", {"markup": markup})
+
+    assert not ran and frames == []
+    assert "LTP" in said and "Query" in said
+
+
+def test_every_model_carries_the_view_core_in_its_prompt(model: Any) -> None:
+    core = prompts.tools_in_full(prompts.OPENUI_CORE, model.prefix)
+
+    assert core in model.prompt()
+    assert "root = Dashboard(" in core
+
+
+def test_every_model_draws_a_data_view_of_a_read_it_kept(model: Any) -> None:
+    ran, said, _cards = model.said("get_quotes", {"symbols": "NSE:SBIN, NSE:INFY, NSE:TCS"})
+    assert ran, said
+    label = re.search(r"\br1-[\w-]+", said)
+    assert label is not None, said
+
+    drew, answer, frames = model.said(
+        "show_data", {"shape": "ranking", "source": label.group(0), "options": {"value": "ltp"}}
+    )
+
+    assert drew, answer
+    assert [(type(frame), frame.kind) for frame in frames] == [(Viz, "data_view")]
+
+
 #: Where a company's figures are read, in the order every model is taught.
 SOURCE_ORDER = (
     "https://www.screener.in/company/<NSE symbol>/consolidated/",
@@ -913,6 +989,20 @@ def test_no_model_in_a_chat_app_turn_is_offered_a_view_it_writes(app_model: Any)
 
 def test_a_turn_on_the_page_is_not_told_it_is_in_a_chat_app(model: Any) -> None:
     assert prompts.CHAT_APP_SECTION.title not in model.prompt()
+
+
+def test_every_model_whose_answer_is_also_sent_as_text_is_told_to_write_out_its_figures(
+    model: Any,
+) -> None:
+    from services.agent import tools as agent_tools
+
+    assert "must be written out" not in " ".join(model.prompt().split())
+
+    model.context.extras[agent_tools.SENT_AS_TEXT_KEY] = True
+
+    told = model.prompt()
+    assert prompts.SENT_AS_TEXT_SECTION.title in told
+    assert "must be written out" in " ".join(told.split())
 
 
 #: The contracts the symbol table lists, and the near-month future of each bare

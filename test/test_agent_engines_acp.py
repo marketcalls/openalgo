@@ -32,6 +32,7 @@ from agent_engines_harness import (
     bound_marker_walk,
     calls,
     engine_sign_in_script,
+    finished_lines,
     isolate,
     scratch_agent_db,
     set_knobs,
@@ -209,10 +210,7 @@ def play_telling(turn: TurnRequest, home: Path) -> list[dict]:
 
 
 def rpc(home: Path) -> list[dict]:
-    path = home / ".oa-fake" / f"{CLI}-rpc.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-rpc.jsonl")
 
 
 def methods(home: Path) -> list[str]:
@@ -220,10 +218,7 @@ def methods(home: Path) -> list[str]:
 
 
 def answers(home: Path) -> list[dict]:
-    path = home / ".oa-fake" / f"{CLI}-answers.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / f"{CLI}-answers.jsonl")
 
 
 def sent(home: Path, method: str) -> list[dict]:

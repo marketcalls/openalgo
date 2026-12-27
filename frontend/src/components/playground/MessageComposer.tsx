@@ -134,6 +134,19 @@ function getMessageTemplates(isCrypto: boolean): CategorizedTemplate[] {
       },
       category: 'depth',
     },
+    {
+      key: 'subscribe_depth_200',
+      label: 'Depth 200 Levels',
+      description: 'Full Depth - 200 levels (Dhan Pro plan, NSE and NFO)',
+      template: {
+        action: 'subscribe',
+        symbol: `${sym}:200`,
+        exchange: exch,
+        mode: 3,
+        depth: 200,
+      },
+      category: 'depth',
+    },
     // Order Updates (account-level, no symbols)
     {
       key: 'subscribe_orders',
@@ -187,6 +200,32 @@ function getMessageTemplates(isCrypto: boolean): CategorizedTemplate[] {
       category: 'unsubscribe',
     },
     {
+      key: 'unsubscribe_depth_20',
+      label: 'Unsubscribe Depth 20',
+      description: 'Unsubscribe from 20-level Depth (broker dependent)',
+      template: {
+        action: 'unsubscribe',
+        symbol: sym,
+        exchange: exch,
+        mode: 3,
+        depth: 20,
+      },
+      category: 'unsubscribe',
+    },
+    {
+      key: 'unsubscribe_depth_30',
+      label: 'Unsubscribe Depth 30',
+      description: 'Unsubscribe from 30-level Depth (broker dependent)',
+      template: {
+        action: 'unsubscribe',
+        symbol: sym,
+        exchange: exch,
+        mode: 3,
+        depth: 30,
+      },
+      category: 'unsubscribe',
+    },
+    {
       key: 'unsubscribe_depth_50',
       label: 'Unsubscribe Depth 50',
       description: 'Unsubscribe from 50-level Depth (broker dependent)',
@@ -196,6 +235,19 @@ function getMessageTemplates(isCrypto: boolean): CategorizedTemplate[] {
         exchange: exch,
         mode: 3,
         depth: 50,
+      },
+      category: 'unsubscribe',
+    },
+    {
+      key: 'unsubscribe_depth_200',
+      label: 'Unsubscribe Depth 200',
+      description: 'Unsubscribe from 200-level Depth (Dhan Pro plan)',
+      template: {
+        action: 'unsubscribe',
+        symbol: `${sym}:200`,
+        exchange: exch,
+        mode: 3,
+        depth: 200,
       },
       category: 'unsubscribe',
     },

@@ -265,7 +265,7 @@ def _typed_reader(spec: EngineSpec) -> Callable[[str], CatalogModel | None] | No
 
 
 class EngineModels:
-    """Engines on this computer that are on for chats and passed their safety Test.
+    """Engines on this computer that passed their safety Test, are on and not signed out.
 
     Each offers its own default model first, as the engine picks it, then every
     model it lists.
@@ -286,6 +286,8 @@ class EngineModels:
                 logger.exception("Could not read whether %s is on for chats", spec.title)
                 continue
             if not switch.enabled or switch.confinement != "confined":
+                continue
+            if engine_chat.signed_out(spec) is not None:
                 continue
             state = discovery.current_state(spec.kind)
             listed = state.models if state is not None else None

@@ -18,7 +18,13 @@ from typing import Any
 
 from database import agent_db, whatsapp_db
 from database.agent_db import ChannelAccount
-from services.agent import channel_approvals, chat_bridge, chat_markdown, media_store
+from services.agent import (
+    channel_approvals,
+    chat_bridge,
+    chat_markdown,
+    media_store,
+    usage_report,
+)
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -26,7 +32,7 @@ logger = get_logger(__name__)
 KIND = "whatsapp"
 SELF_CHAT = "self"
 MESSAGE_CHARS = 3500
-COMMANDS = frozenset({"new", "stop", "bots", "bot"})
+COMMANDS = frozenset({"new", "stop", "bots", "bot", "usage"})
 APPROVE = "approve"
 DENY = "deny"
 ALWAYS = "always"
@@ -273,9 +279,12 @@ def _command(owner: str, text: str, messenger: WhatsAppMessenger) -> None:
 
 
 def command_reply(link: dict, text: str) -> str:
-    """What ``/new``, ``/stop``, ``/bots`` or ``/bot N`` does for the pairing, as words."""
+    """What ``/new``, ``/stop``, ``/bots``, ``/bot N`` or ``/usage`` does for the pairing,
+    as words."""
     name, *args = text.split()
     name = name[1:].lower()
+    if name == "usage":
+        return usage_report.report_for(str(link["user_id"]))
     if name == "new":
         return NEW_CHAT.format(bot=chat_bridge.new_chat(link))
     if name == "stop":

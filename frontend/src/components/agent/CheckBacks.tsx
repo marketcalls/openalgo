@@ -49,7 +49,7 @@ function whenLine(item: CheckBack, botName: string): string {
 function CheckBackRow({ item, botName, onCancel, channels = NO_CHANNELS, onSendTo }: RowProps) {
   const failed = item.status === 'failed'
   const starting = item.status === 'starting'
-  const also = failed ? '' : alsoSentLine(item.send_to)
+  const also = failed ? '' : alsoSentLine(item.send_to, item.send_places)
   return (
     <li className="flex items-center gap-1.5 py-0.5">
       <Clock

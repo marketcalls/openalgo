@@ -58,6 +58,7 @@ function listen(client: QueryClient) {
     engines: () => {
       void client.invalidateQueries({ queryKey: engineQueryKeys.list() })
       void client.invalidateQueries({ queryKey: agentQueryKeys.models() })
+      void client.invalidateQueries({ queryKey: agentQueryKeys.status() })
     },
     conversations: (payload?: ConversationsEvent) => {
       if (typeof payload?.conversation_id === 'number' && typeof payload.running === 'boolean') {

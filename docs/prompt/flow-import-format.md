@@ -2609,7 +2609,7 @@ Valid `exchange` values across all nodes:
 | `BSE_INDEX` | BSE Indices (same usage as above) |
 | `MCX_INDEX` | MCX sectoral index feeds - MCXBULLDEX, MCXMETLDEX, MCXAGRI (quote only). The tradable MCXBULLDEX futures and options live on `MCX`, not here. |
 | `GLOBAL_INDEX` | Global indices - US30, JAPAN225, HANGSENG, GIFTNIFTY (quote only, Zerodha) |
-| `CRYPTO` | Crypto derivatives (Delta Exchange only) |
+| `CRYPTO` | Crypto spot and derivatives (Delta Exchange and CoinDCX only) |
 
 The index and crypto codes are quote-only or broker-specific; an order node
 using one is accepted by the validator but will be refused by a broker that

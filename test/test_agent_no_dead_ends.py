@@ -137,10 +137,18 @@ RUNS_BARE = {
     "get_positions": "reads every open position, with its card",
     "get_holdings": "reads every holding, with its card",
     "get_orderbook": "reads the day's order book, with its card",
+    "usage_report": "reads this week's agent usage, read-only",
 }
 #: Of those, the ones an engine is offered: the chart tools stay on the chart.
 RUNS_BARE_ON_ENGINES = frozenset(
-    {"list_indicators", "get_funds", "get_positions", "get_holdings", "get_orderbook"}
+    {
+        "list_indicators",
+        "get_funds",
+        "get_positions",
+        "get_holdings",
+        "get_orderbook",
+        "usage_report",
+    }
 )
 
 
@@ -1109,6 +1117,7 @@ class TestTheToolFactoryKeepsTheTurn:
             skill_toolkits=frozenset({"market"}),
             skills_off=(("flow-builder", "Flow"),),
             commands=CommandGrant(level="ask", folder="/work", bot_id=7, bot_name="Desk"),
+            approval_level="full",
         )
         carried = [field.name for field in fields(ToolContext) if field.name != "session_state"]
         unset = ToolContext(api_key="unset")

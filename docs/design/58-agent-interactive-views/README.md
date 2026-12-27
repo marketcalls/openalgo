@@ -383,7 +383,17 @@ what the checks need (statements, calls, literals, member access), tested for
 parity on OpenUI's own spec fixtures (`spec/fixtures/1.0`, less its editing
 cases: a view is always a whole program). It refuses markup nested past 64
 levels or with more than 10,000 references to follow, rather than running out
-of stack. The browser runs the same checks through lang-core as a second line.
+of stack. Each component call is also checked against the library's
+parameters, which the generator writes from `library.toJSONSchema()` into
+`docs/prompt/openui-components.json`: more arguments than the component takes,
+a required one missing or `null`, or a literal outside the words a parameter
+takes (`Chart("doughnut", ...)`) is refused, naming the statement, with the
+signature and the allowed words. The browser runs the same checks through
+lang-core as a second line, and a part it still cannot draw is said on the
+view's Sources line until the program changes: "Part of this view could not be
+drawn. Ask again to redraw it." A warning, an argument past the last one and
+an optional argument the renderer drops leave the part drawn, so they add no
+such line.
 
 ## Actions
 
@@ -659,7 +669,16 @@ way, times as dates, with rows of every result. A routine run draws in a chat
 of its own, so its report, written into the bot's chat and sent to its
 channels, and a check-back's answer sent on carry each view's table in
 Markdown after the text (`data_text.tables_drawn`), escaped so a connector's
-label cannot become a link.
+label cannot become a link. A data tool's card goes the same way as its read's
+rows (a depth card as its last price and totals, then a Bids and an Asks
+table), its title naming when it was read and, in Analyzer mode, saying so. A
+`render_ui` view goes as the `Table` and `Chart` rows its program writes out,
+labelled as typed or with the sites it cites; a view that reads its figures
+with a Query adds nothing. A frame that cannot be read is left out and logged,
+so the turn still reports and sends what waits. A turn sent as text is told,
+in a prompt section of its own on every model kind
+(`prompts.SENT_AS_TEXT_SECTION`), to write those figures out in its answer;
+its opening, the heading of what is sent, stays its own.
 
 **Limits.**
 

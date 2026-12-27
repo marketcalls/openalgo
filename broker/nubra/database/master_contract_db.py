@@ -296,7 +296,7 @@ def process_nubra_indexes(path):
     - instrumenttype = 'EQ' (indices are told apart by the exchange)
     - symbol = Standardized OpenAlgo format (NIFTY, BANKNIFTY, SENSEX, etc.)
     - brsymbol = ZANSKAR_INDEX_SYMBOL (original broker symbol)
-    - token = ZANSKAR_INDEX_SYMBOL
+    - token = INDEX_SYMBOL (the name Market Data V2 takes)
     
     Common NSE Index Symbols: NIFTY, NIFTYNXT50, FINNIFTY, BANKNIFTY, MIDCPNIFTY, INDIAVIX
     Common BSE Index Symbols: SENSEX, BANKEX, SENSEX50
@@ -311,8 +311,9 @@ def process_nubra_indexes(path):
         'INDEX_NAME': 'name'
     })
 
-    # Use broker symbol as token
-    df['token'] = df['brsymbol'].astype(str)
+    # Market Data V2 knows an index by INDEX_SYMBOL only, so it is kept as the
+    # token before the symbol is renamed to OpenAlgo's.
+    df['token'] = df['symbol'].astype(str)
 
     # Map to OpenAlgo index exchange format
     # NSE indexes → NSE_INDEX, BSE indexes → BSE_INDEX

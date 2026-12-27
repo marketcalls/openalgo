@@ -1,44 +1,65 @@
-"""An engine safety-tested again by itself after its program changed.
+"""An engine's safety Test started by OpenAlgo itself: once after the trader signs
+the engine in, and again after its program changed.
 
 Security invariant: a program answers chats only once the program resolved now
-has passed the safety Test. Nothing here relaxes that. An update still refuses
-every turn until a Test passes; this module only starts that Test without
-waiting for the trader, through the Test button's own path
+has passed the safety Test. Nothing here relaxes that; this module only starts
+that Test without waiting for the trader, through the Test button's own path
 (:func:`services.agent.engines.chat.run_engine_test`), with the same tools,
 permissions, time limit and sign-in. A pass saves the fingerprint the Test read
 before it ran, and a program that changed while it ran is not saved as passed.
 
-An engine is due when the ``engine_retest`` setting is on; the engine is on for
-chats and saved ``confined``; it is not kept off after using its own tools; the
-program discovery found for it is installed, current and signed in, and
-fingerprints differently from the one that passed; and no Test of that
-fingerprint has run in this process. It is tested only while no turn or Test of
-that engine runs, and one engine at a time. A Test refused twice in a row for
-the same program waits :data:`REFUSED_RETRY_S`.
+Both need the ``engine_retest`` setting on, and a program that discovery found
+installed, current and signed in. They are tested one engine at a time, and only
+while no turn or Test of that engine runs. One refused before it sent anything is
+tried again on the next tick. Refused twice in a row for the same program, it is
+kept as the last Test with the reason, which the engine's row shows: a first Test
+then waits for Set up or Test, and one after an update is tried again after
+:data:`REFUSED_RETRY_S`.
+
+**The first Test** spends a request on the trader's own account, so it runs only
+for an engine the trader chose in OpenAlgo, on a request kept for it
+(``database.agent_engine_tests_db``). These acts make one, for an engine that
+answers chats and is saved ``untested``: a sign-in OpenAlgo started that ended
+signed in (:func:`_note_sign_ins`), an API key saved for the engine, Check again
+on the install or terminal sign-in step of an engine (:func:`ask_for_test`), and Set up
+pressed on an engine it installs, or finds signed in and not passed
+(:mod:`services.agent.engines.set_up`). An
+engine only found signed in waits for one of them. A request is spent in the database before its Test
+starts, so none runs twice, a restart included; it lapses after
+:data:`REQUEST_LASTS_S` and is dropped by a sign-out, a removed key or a Test of
+the trader's own.
+
+**The Test after an update** is due for an engine that is on for chats, saved
+``confined`` and not kept off after using its own tools, whose program
+fingerprints differently from the one that passed, when no Test of that
+fingerprint has run in this process. An engine an upgrade turned on, which its
+trader never did, has it only on the trader's first chat (:func:`_on_unasked`).
 
 The Test is an engine turn the server starts on its own, so it runs in one of
 the background run queue's engine slots (``run_queue``) and never in one of
 the trader's: the agent clock offers it on every tick with the rest of what is
-due, and it waits its turn like a routine's run on that engine, keeping its
-place in line however long it waits, since the engine answers no chat until
-it runs. Each tick also reads what the last discovery refresh found, and starts
-discovery's first check when it has none. A chat refused for the change starts
-the Test at once when a background engine slot is free, as Run now does, and
-is told to wait for it otherwise. Only once the engine is due and free does
-discovery look again, without a new search, before the Test runs, so the
-fingerprint it saves holds the new version.
+due, and a finished discovery check or sign-in wakes the clock at once. It waits
+its turn like a routine's run on that engine, keeping its place in line however
+long it waits, since the engine answers no chat until it runs. Each tick also
+reads what the last discovery refresh found, and starts discovery's first check
+when it has none. A chat refused for an update starts the Test at once when a
+background engine slot is free, as Run now does, and is told to wait for it
+otherwise. Only once the engine is due and free does discovery look again,
+without a new search, before the Test runs, so the fingerprint it saves holds the
+new version.
 
 How it ends:
 
-- pass: the engine answers again, and the engines page shows one line;
+- pass: the engine is on for chats;
 - fail: the Test switched the engine off, as a failed Test does, and one inbox
   line says so;
 - inconclusive or stopped at its time limit: the engine is saved ``untested``,
   so chats stay refused and the same program is not tested again after a
-  restart, and one inbox line asks for Test. When the program changed again
+  restart, and one inbox line asks for Test. When an updated program changed again
   after the Test read it, the newer one is due instead and no line is left;
-- ended by OpenAlgo stopping: nothing is saved or left, and it is due again
-  after the restart.
+- ended by OpenAlgo stopping: a Test after an update is due again after the
+  restart. A first Test is not, since its request was spent, and the engine's row
+  asks for Set up or Test (:func:`last_test`).
 """
 
 from __future__ import annotations
@@ -51,15 +72,22 @@ from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 
-from database import agent_db, agent_engines_db
+from database import agent_db, agent_engine_tests_db, agent_engines_db
+from database.agent_engine_tests_db import AutomaticTest
 from database.auth_db import get_api_key_for_tradingview
 from database.user_db import find_user_by_username
-from services.agent import events, inbox, run_queue
+from services.agent import clock_bell, events, inbox, run_queue
 from services.agent import settings as agent_settings
 from services.agent.engines import chat as engine_chat
-from services.agent.engines import confinement, discovery
+from services.agent.engines import confinement, device_login, discovery
 from services.agent.engines import run as engine_run
-from services.agent.engines.spec import EngineSpec, UnknownEngine, get_spec
+from services.agent.engines.spec import (
+    ENGINE_KINDS,
+    EngineSpec,
+    UnknownEngine,
+    get_spec,
+    known_engines,
+)
 from utils import real_threading
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
@@ -69,38 +97,25 @@ logger = get_logger(__name__)
 
 #: Where an inbox line about an engine sends the trader.
 ENGINES_PAGE = "/agent/config/engines"
-#: How long a Test refused twice in a row for the same program waits before it is tried again.
+#: How long a Test after an update waits once it was refused twice in a row for the same program.
 REFUSED_RETRY_S = 3600.0
-
-
-@dataclass(frozen=True)
-class Outcome:
-    """How the last automatic Test of an engine ended, for the engines page.
-
-    Attributes:
-        result: ``pass``, ``fail`` or ``inconclusive``.
-        message: What the trader reads.
-        at: When it ended, in Unix seconds.
-        fingerprint: The program it tested; the line is shown only while that
-            program is still the one installed.
-    """
-
-    result: str
-    message: str
-    at: float
-    fingerprint: str
-
-    def to_dict(self) -> dict[str, Any]:
-        """The outcome as the engine listing carries it."""
-        return {"result": self.result, "message": self.message, "at": int(self.at)}
+NO_API_KEY = (
+    "There is no OpenAlgo API key yet, and the safety test needs one. Generate it on the API "
+    "Key page (/apikey), then press Set up or Test."
+)
+#: How long after the trader's act its first Test may still start by itself.
+REQUEST_LASTS_S = 3600.0
 
 
 @dataclass(frozen=True)
 class _Due:
+    """A Test to start. ``request`` is what a first Test runs on; None after an update."""
+
     spec: EngineSpec
     fingerprint: str
     owner: str
     api_key: str = field(repr=False)
+    request: AutomaticTest | None = None
 
 
 @dataclass(frozen=True)
@@ -116,10 +131,11 @@ _running: str | None = None
 #: that broke before it could end is not started again for the same program.
 _attempted: dict[str, str] = {}
 _refused: dict[str, _Refused] = {}
-_outcomes: dict[str, Outcome] = {}
 #: When each engine's Test first came due for the program it is due for, its place in line.
 _due_since: dict[str, tuple[str, datetime]] = {}
 _first_check_asked = False
+#: The sign-in each engine's request was last made for, so one sign-in makes one.
+_sign_ins_noted: dict[str, str] = {}
 
 
 def running(kind: str) -> bool:
@@ -128,30 +144,167 @@ def running(kind: str) -> bool:
         return _running == kind
 
 
-def last_outcome(kind: str) -> dict[str, Any] | None:
-    """How the last automatic Test of ``kind`` ended, while its program is still installed."""
-    with _lock:
-        outcome = _outcomes.get(kind)
-    if outcome is None or confinement.current_fingerprint(kind) != outcome.fingerprint:
+def waiting(kind: str) -> bool:
+    """Whether a first Test of ``kind`` was asked for and starts by itself once it can."""
+    return _first_due(kind) is not None and agent_settings.retests_engines_after_update()
+
+
+def checking(kind: str) -> bool:
+    """Whether an engine that has not passed is in its Test, or about to be."""
+    return confinement.testing(kind) or running(kind) or waiting(kind)
+
+
+def last_test(kind: str) -> dict[str, Any] | None:
+    """How the last Test of ``kind`` ended, as the engine listing carries it, or None.
+
+    A first Test whose request was spent and that left no result was cut short
+    by OpenAlgo stopping.
+    """
+    request = agent_engine_tests_db.kept_request(kind)
+    if request is not None and request.started and not running(kind):
+        return {
+            "result": confinement.INCONCLUSIVE,
+            "message": confinement.stopped_during_sentence(get_spec(kind).title),
+            "at": int(request.at),
+            "automatic": True,
+            "version": None,
+            "refused": False,
+        }
+    last = agent_engine_tests_db.last_result(kind)
+    if last is None:
         return None
-    return outcome.to_dict()
+    return {
+        "result": last.result,
+        "message": last.message,
+        "at": int(last.at),
+        "automatic": last.automatic,
+        "version": last.version,
+        "refused": last.refused,
+    }
 
 
-def forget_outcome(kind: str) -> None:
-    """Drop the last automatic Test's line once a Test the trader ran has ended."""
+def tests_after_sign_in(spec: EngineSpec, confinement_state: str) -> bool:
+    """Whether signing ``spec`` in from OpenAlgo now is followed by its first Test. Never
+    without an OpenAlgo API key to run it, nor for an engine the trader switched off,
+    which only the trader's own Test turns on.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    return (
+        spec.kind in engine_chat.CHAT_ENGINES
+        and confinement_state == "untested"
+        and not engine_run.tripped(spec.kind)
+        and agent_settings.retests_engines_after_update()
+        and _owner() is not None
+        and not engine_chat.switched_off(spec)
+    )
+
+
+def follows_sign_in(spec: EngineSpec) -> bool:
+    """Whether the trader signing in ``spec`` from OpenAlgo now is followed by a Test: its
+    first one, or the one its changed program waits for.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    flow = device_login.status(spec.kind)
+    if flow.live:
+        with _lock:
+            if _sign_ins_noted.get(spec.kind) == flow.flow_id:
+                return False
+    switch = agent_engines_db.engine_switch(spec.kind)
+    return tests_after_sign_in(spec, switch.confinement) or _retest_waits(spec, switch)
+
+
+def follows_install(spec: EngineSpec) -> bool:
+    """Whether Set up installing ``spec`` now is followed by a Test: a first one it asks for,
+    or the one its changed program waits for.
+
+    Raises:
+        SQLAlchemyError: The engine's saved switch could not be read.
+    """
+    switch = agent_engines_db.engine_switch(spec.kind)
+    first = tests_after_sign_in(spec, switch.confinement) and _set_up_asks(spec.kind)
+    return first or _retest_waits(spec, switch)
+
+
+def _set_up_asks(kind: str) -> bool:
+    """Whether Set up is what asks for the next Test of ``kind``: it was never sent one, or the
+    last did not finish. One that passed was turned off since, as by another program path, and
+    one that ended asking for another model waits for the trader's choice."""
+    last = last_test(kind)
+    if last is not None and last["result"] != confinement.INCONCLUSIVE:
+        return False
+    return engine_chat.safety_test_note(kind, engine_chat.safety_test_model(kind)) is None
+
+
+def _retest_waits(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> bool:
+    """Whether the program of ``spec``, which passed, changed since, and the clock tests it
+    once it is signed in."""
+    if not _passed_switch(switch) or _on_unasked(spec.kind) or engine_run.tripped(spec.kind):
+        return False
+    if not confinement.program_changed(spec.kind, switch.confined_fingerprint):
+        return False
+    fingerprint = confinement.current_fingerprint(spec.kind)
+    if fingerprint is not None and _tried(spec.kind, fingerprint):
+        return False
+    return agent_settings.retests_engines_after_update() and _owner() is not None
+
+
+def leave_untested(kind: str, flow_id: str | None) -> None:
+    """Let no Test follow the sign-in ``flow_id`` of ``kind``, whose start announced none."""
+    if flow_id:
+        with _lock:
+            _sign_ins_noted[kind] = flow_id
+
+
+def no_api_key() -> str | None:
+    """What to do when there is no OpenAlgo API key for a Test to run with, or None."""
+    return NO_API_KEY if _owner() is None else None
+
+
+def ask_for_test(spec: EngineSpec, at: float | None = None) -> bool:
+    """Keep the trader's act on ``spec``, now or ``at``, as a request for its first Test,
+    which starts once discovery finds the engine signed in.
+
+    Returns:
+        False when no Test would follow, or the request could not be saved.
+    """
+    switch = agent_engines_db.engine_switch(spec.kind)
+    if not tests_after_sign_in(spec, switch.confinement):
+        return False
+    if not agent_engine_tests_db.request_test(spec.kind, at):
+        return False
     with _lock:
-        _outcomes.pop(kind, None)
+        _refused.pop(spec.kind, None)
+    clock_bell.ring_from_any_thread()
+    return True
+
+
+def tests_on_set_up(spec: EngineSpec, confinement_state: str) -> bool:
+    """Whether the trader pressing Set up on ``spec``, installed and signed in, starts its
+    Test: found able to run one, with none running or asked for, and the next one is Set up's
+    to ask for."""
+    return (
+        tests_after_sign_in(spec, confinement_state)
+        and _testable(spec) is not None
+        and not confinement.testing(spec.kind)
+        and not running(spec.kind)
+        and _open_request(spec.kind) is None
+        and _set_up_asks(spec.kind)
+    )
 
 
 def reset_state() -> None:
-    """Forget the running Test, the attempts, the refusals and the outcomes. For tests."""
+    """Forget the running Test, the attempts, the refusals and the sign-ins. For tests."""
     global _running, _first_check_asked
     with _lock:
         _running = None
         _first_check_asked = False
         _attempted.clear()
         _refused.clear()
-        _outcomes.clear()
+        _sign_ins_noted.clear()
         _due_since.clear()
 
 
@@ -183,20 +336,61 @@ def _utcnow() -> datetime:
 
 def _works(now: datetime, started: list[str]) -> list[run_queue.Work]:
     """The Tests that are due, each adding its engine to ``started`` when it starts."""
-    if not agent_settings.retests_engines_after_update():
+    wanted = agent_settings.retests_engines_after_update()
+    _note_sign_ins(ask=wanted)
+    _drop_unmet()
+    if not wanted:
         return []
-    saved = agent_db.engine_settings()
-    if not saved:
+    settings = agent_db.engine_settings()
+    if settings is None:
         return []
-    passed = {kind: str(row["confined_fingerprint"]) for kind, row in saved.items() if _passed(row)}
-    if any(discovery.current_state(kind) is None for kind in passed):
+    saved = known_engines(settings)
+    passed = {
+        kind: str(row["confined_fingerprint"])
+        for kind, row in saved.items()
+        if _passed(row) and not _on_unasked(kind)
+    }
+    asked = [kind for kind in ENGINE_KINDS if _open_request(kind) is not None]
+    if any(discovery.current_state(kind) is None for kind in (*passed, *asked)):
         _ask_first_check(saved)
-    works = []
-    for kind, fingerprint in passed.items():
-        due = _due(kind, fingerprint)
-        if due is not None:
-            works.append(_work(due, now, started))
-    return works
+    found = [_due(kind, fingerprint) for kind, fingerprint in passed.items()]
+    found += [_first_due(kind) for kind in asked]
+    return [_work(due, now, started) for due in found if due is not None]
+
+
+def _note_sign_ins(*, ask: bool) -> None:
+    """Make a request for each sign-in OpenAlgo started that ended signed in, once each.
+
+    Read from the flow's own status, so every way an engine signs in from
+    OpenAlgo counts. With ``ask`` false the sign-in is only noted, so turning the
+    setting on later tests nothing for it.
+    """
+    for kind in ENGINE_KINDS:
+        flow = device_login.status(kind)
+        if flow.state != "signed_in" or not flow.flow_id:
+            continue
+        with _lock:
+            if _sign_ins_noted.get(kind) == flow.flow_id:
+                continue
+            _sign_ins_noted[kind] = flow.flow_id
+        if ask:
+            ask_for_test(get_spec(kind), flow.ended_at)
+
+
+def _drop_unmet() -> None:
+    """Withdraw each request whose engine the check that followed it did not find ready for a
+    Test: missing, outdated, or not known to be signed in. So nothing the trader does later
+    starts a Test no press asked for."""
+    for kind in ENGINE_KINDS:
+        request = _open_request(kind)
+        if request is None or not discovery.checked_since(request.at):
+            continue
+        state = discovery.current_state(kind)
+        if state is None or device_login.status(kind).live:
+            continue
+        signed_in = state.sign_in is not None and state.sign_in.signed_in is True
+        if not state.installed or state.outdated or not signed_in:
+            agent_engine_tests_db.withdraw_request(kind, request)
 
 
 def _work(due: _Due, now: datetime, started: list[str]) -> run_queue.Work:
@@ -250,7 +444,7 @@ def after_change(spec: EngineSpec, switch: agent_engines_db.EngineSwitch) -> str
         return None
     if _start_now(due):
         return confinement.retesting_sentence(spec.title)
-    return confinement.retest_waits_sentence(spec.title)
+    return None if _on_unasked(spec.kind) else confinement.retest_waits_sentence(spec.title)
 
 
 def _start_now(due: _Due) -> bool:
@@ -272,22 +466,28 @@ def _passed(row: Mapping[str, Any]) -> bool:
     )
 
 
+def _on_unasked(kind: str) -> bool:
+    """Whether an upgrade turned ``kind`` on and nothing has run on it since. A chat on it
+    starts the Test its changed program needs; the clock, which no act of the trader
+    precedes, does not."""
+    return (
+        kind in agent_engines_db.turned_on_by_upgrade()
+        and agent_engine_tests_db.last_result(kind) is None
+        and not agent_engines_db.has_run_chats(kind)
+    )
+
+
 def _passed_switch(switch: agent_engines_db.EngineSwitch) -> bool:
     return switch.enabled and switch.confinement == "confined" and bool(switch.confined_fingerprint)
 
 
 def _due(kind: str, saved: str) -> _Due | None:
-    """The automatic Test ``kind`` is due for, from what discovery found last, or None."""
+    """The Test ``kind`` is due for after an update, from what discovery found last, or None."""
     try:
         spec = get_spec(kind)
     except UnknownEngine:
         return None
-    state = discovery.current_state(kind)
-    if state is None or state.sign_in is None or state.sign_in.signed_in is not True:
-        return None
-    if engine_run.tripped(kind) or engine_run.unavailable_sentence(spec) is not None:
-        return None
-    fingerprint = confinement.program_fingerprint(state)
+    fingerprint = _testable(spec)
     if fingerprint is None or fingerprint == saved or _tried(kind, fingerprint):
         return None
     owner = _owner()
@@ -296,17 +496,65 @@ def _due(kind: str, saved: str) -> _Due | None:
     return _Due(spec, fingerprint, owner[0], owner[1])
 
 
+def _open_request(kind: str) -> AutomaticTest | None:
+    """The request ``kind`` may still be tested on: not spent, not lapsed, and with no Test
+    begun since the trader's act, whether or not the clock had seen that act by then."""
+    request = agent_engine_tests_db.kept_request(kind)
+    if request is None or request.started:
+        return None
+    last = agent_engine_tests_db.last_result(kind)
+    if last is not None and last.began >= request.at:
+        return None
+    return request if 0 <= time.time() - request.at <= REQUEST_LASTS_S else None
+
+
+def _first_due(kind: str) -> _Due | None:
+    """The first Test ``kind`` is due for on its request, or None.
+
+    Never while a sign-in of it still runs: the sign-in it replaces would be tested.
+    """
+    request = _open_request(kind)
+    if request is None or device_login.status(kind).live:
+        return None
+    if agent_engines_db.engine_switch(kind).confinement != "untested":
+        return None
+    spec = get_spec(kind)
+    if engine_chat.switched_off(spec):
+        return None
+    fingerprint = _testable(spec)
+    if fingerprint is None:
+        return None
+    owner = _owner()
+    return None if owner is None else _Due(spec, fingerprint, owner[0], owner[1], request)
+
+
+def _testable(spec: EngineSpec) -> str | None:
+    """The fingerprint of ``spec``'s program when discovery found it able to run a Test."""
+    state = discovery.current_state(spec.kind)
+    if state is None or state.sign_in is None or state.sign_in.signed_in is not True:
+        return None
+    if engine_run.tripped(spec.kind) or engine_run.unavailable_sentence(spec) is not None:
+        return None
+    return confinement.program_fingerprint(state)
+
+
 def _tried(kind: str, fingerprint: str) -> bool:
     """Whether a Test already ran on ``fingerprint``, or was refused for it twice lately."""
     if confinement.tested_fingerprint(kind) == fingerprint:
         return True
     with _lock:
+        attempted = _attempted.get(kind) == fingerprint
+    return attempted or _refused_lately(kind, fingerprint)
+
+
+def _refused_lately(kind: str, fingerprint: str) -> bool:
+    with _lock:
         refused = _refused.get(kind)
-        return _attempted.get(kind) == fingerprint or (
-            refused is not None
-            and refused.fingerprint == fingerprint
-            and time.monotonic() < refused.retry_at
-        )
+    return (
+        refused is not None
+        and refused.fingerprint == fingerprint
+        and time.monotonic() < refused.retry_at
+    )
 
 
 def _owner() -> tuple[str, str] | None:
@@ -347,44 +595,45 @@ def _start(due: _Due, slot: run_queue.Slot) -> bool:
         _running = kind
     slot.keep()
     try:
-        spawn_background(lambda: _job(due.spec, slot), f"engine-retest-{kind}")
+        spawn_background(lambda: _job(due, slot), f"engine-retest-{kind}")
     except BaseException:
         slot.release()
-        _release(kind, None)
+        _release(kind)
         raise
     events.engines_checked()
     return True
 
 
-def _release(kind: str, outcome: Outcome | None) -> None:
+def _release(kind: str) -> None:
     global _running
     with _lock:
         if _running == kind:
             _running = None
-        if outcome is not None:
-            _outcomes[kind] = outcome
 
 
-def _job(spec: EngineSpec, slot: run_queue.Slot) -> None:
-    outcome = None
+def _job(due: _Due, slot: run_queue.Slot) -> None:
     try:
         with session_cleanup():
-            outcome = _retest(spec)
+            _test(due)
     except Exception:
-        logger.exception(f"The safety test of {spec.title} after its update did not finish")
+        logger.exception(f"The safety test OpenAlgo started for {due.spec.title} did not finish")
     finally:
         slot.release()
-        _release(spec.kind, outcome)
+        _release(due.spec.kind)
         events.engines_checked()
 
 
-def _still_due(spec: EngineSpec) -> _Due | None:
-    """The Test ``spec`` is due for now and free to run, from the saved switch, or None."""
-    switch = agent_engines_db.engine_switch(spec.kind)
-    if not _passed_switch(switch) or not agent_settings.retests_engines_after_update(fresh=True):
+def _still_due(due: _Due) -> _Due | None:
+    """The same Test as due now and free to run, from the saved switch, or None."""
+    spec = due.spec
+    if not agent_settings.retests_engines_after_update(fresh=True) or not _free(spec.kind):
         return None
-    due = _due(spec.kind, str(switch.confined_fingerprint))
-    return due if due is not None and _free(spec.kind) else None
+    if due.request is not None:
+        return _first_due(spec.kind)
+    switch = agent_engines_db.engine_switch(spec.kind)
+    if not _passed_switch(switch):
+        return None
+    return _due(spec.kind, str(switch.confined_fingerprint))
 
 
 def _look_again() -> None:
@@ -396,44 +645,92 @@ def _look_again() -> None:
         logger.warning("The engine check was still running when an updated engine was tested")
 
 
-def _retest(spec: EngineSpec) -> Outcome | None:
-    """Run the Test if it is still due and free once discovery looked again.
-
-    Returns:
-        How it ended, or None when it did not run, was ended by OpenAlgo
-        stopping, or the program changed again after the Test read it.
-    """
-    if _still_due(spec) is None:
-        return None
+def _test(wanted: _Due) -> None:
+    """Run the Test if it is still due and free once discovery looked again."""
+    if _still_due(wanted) is None:
+        return
     _look_again()
-    due = _still_due(spec)
+    due = _still_due(wanted)
     if due is None:
-        return None
+        return
+    if due.request is not None:
+        _first_test(due, due.request)
+        return
+    kind = due.spec.kind
     with _lock:
-        _attempted[spec.kind] = due.fingerprint
+        _attempted[kind] = due.fingerprint
+    result = _run(due, confinement.StartedBy.UPDATE)
+    if result is None:
+        with _lock:
+            _attempted.pop(kind, None)
+        return
+    _settle_update(due, result)
+
+
+def _first_test(due: _Due, request: AutomaticTest) -> None:
+    kind = due.spec.kind
+    started = agent_engine_tests_db.start_request(kind, request)
+    if started is None:
+        return
+    result = _run(due, confinement.StartedBy.SIGN_IN)
+    if result is None:
+        agent_engine_tests_db.hand_back(kind, started, request)
+        return
+    if result.interrupted and result.result == confinement.INCONCLUSIVE:
+        return
+    _tell(due, result, first_unfinished_sentence(due.spec.title, result.message))
+
+
+def _run(due: _Due, started_by: confinement.StartedBy) -> confinement.SafetyTestResult | None:
+    """Run the Test, or None when it was refused before it sent anything."""
+    spec = due.spec
     try:
         result = engine_chat.run_engine_test(
             spec.kind,
             api_key=due.api_key,
             sign_in_command=_sign_in_command(spec),
-            after_update=True,
+            started_by=started_by,
         )
     except engine_chat.EngineRefusal as exc:
-        logger.info(f"The safety test of {spec.title} after its update was refused: {exc.sentence}")
-        _note_refused(spec.kind, due.fingerprint)
+        logger.info(
+            f"The safety test OpenAlgo started for {spec.title} was refused: {exc.sentence}"
+        )
+        if _refused_again(spec.kind, due.fingerprint):
+            _keep_refusal(due, exc.sentence)
         return None
-    return _settle(due, result)
-
-
-def _note_refused(kind: str, fingerprint: str) -> None:
-    """Let a refused Test be tried again on the next tick, and after a second refusal of
-    the same program, only after :data:`REFUSED_RETRY_S`."""
     with _lock:
-        _attempted.pop(kind, None)
+        _refused.pop(spec.kind, None)
+    return result
+
+
+def _refused_again(kind: str, fingerprint: str) -> bool:
+    """Count a refused Test, and whether the same program's last one was refused too, which
+    holds a Test after an update back for :data:`REFUSED_RETRY_S`."""
+    with _lock:
         before = _refused.get(kind)
         times = before.times + 1 if before is not None and before.fingerprint == fingerprint else 1
         wait = REFUSED_RETRY_S if times > 1 else 0.0
         _refused[kind] = _Refused(fingerprint, times, time.monotonic() + wait)
+    return times > 1
+
+
+def _keep_refusal(due: _Due, reason: str) -> None:
+    """Keep ``reason`` as how the Test ended, which also ends a first Test's request."""
+    state = discovery.current_state(due.spec.kind)
+    now = time.time()
+    agent_engine_tests_db.record_last(
+        due.spec.kind,
+        agent_engine_tests_db.LastTest(
+            result=confinement.INCONCLUSIVE,
+            message=reason,
+            at=now,
+            automatic=True,
+            began=now,
+            version=state.version if state is not None else None,
+            fingerprint=due.fingerprint,
+            refused=True,
+        ),
+    )
 
 
 def _sign_in_command(spec: EngineSpec) -> str | None:
@@ -446,49 +743,65 @@ def _sign_in_command(spec: EngineSpec) -> str | None:
     )
 
 
-def _settle(due: _Due, result: confinement.SafetyTestResult) -> Outcome | None:
+def _settle_update(due: _Due, result: confinement.SafetyTestResult) -> None:
     """Tell the trader how the Test ended, and keep an unfinished one from running again."""
-    spec = due.spec
+    kind = due.spec.kind
     tested = result.fingerprint or due.fingerprint
+    interrupted = result.interrupted and result.result == confinement.INCONCLUSIVE
     with _lock:
-        _refused.pop(spec.kind, None)
-        if result.interrupted and result.result == confinement.INCONCLUSIVE:
-            _attempted.pop(spec.kind, None)
-            return None
-        _attempted[spec.kind] = tested
+        if interrupted:
+            _attempted.pop(kind, None)
+        else:
+            _attempted[kind] = tested
+    if interrupted:
+        return
+    if result.result == confinement.INCONCLUSIVE:
+        if confinement.current_fingerprint(kind) != tested:
+            return
+        if agent_engines_db.mark_untested(kind):
+            engine_chat.record_engine_rows(due.spec)
+    _tell(due, result, unfinished_sentence(due.spec.title, result.message))
+
+
+def _tell(due: _Due, result: confinement.SafetyTestResult, unfinished: str) -> None:
+    """Settle the engine's inbox line on a pass; open one otherwise, with ``unfinished``
+    for a Test that showed nothing."""
+    spec = due.spec
     named = f"{spec.title} {result.version}" if result.version else spec.title
     if result.result == confinement.PASS:
         inbox.engine_passed(spec.kind)
-        return Outcome(result.result, passed_sentence(named), time.time(), tested)
+        return
     if result.result == confinement.FAIL:
-        text = failed_sentence(named, result.reason or result.message)
-        inbox.engine_notice(
-            due.owner, spec.kind, f"{named} is switched off for chats", text, ENGINES_PAGE
+        subject = f"{named} did not pass its safety test"
+        text = failed_sentence(
+            named, result.reason or result.message, first=due.request is not None
         )
-        return Outcome(result.result, text, time.time(), tested)
-    if confinement.current_fingerprint(spec.kind) != tested:
-        return None
-    if agent_engines_db.mark_untested(spec.kind):
-        engine_chat.record_engine_rows(spec)
-    text = unfinished_sentence(spec.title, result.message)
-    inbox.engine_notice(due.owner, spec.kind, f"{named} needs its safety test", text, ENGINES_PAGE)
-    return Outcome(result.result, text, time.time(), tested)
+    else:
+        subject, text = f"{named} needs its safety test", unfinished
+    inbox.engine_notice(due.owner, spec.kind, subject, text, ENGINES_PAGE)
 
 
-def passed_sentence(named: str) -> str:
-    return f"{named} passed the safety test OpenAlgo ran by itself after the update."
-
-
-def failed_sentence(named: str, reason: str) -> str:
+def failed_sentence(named: str, reason: str, *, first: bool = False) -> str:
+    ran = (
+        "OpenAlgo ran the safety test after you connected the engine"
+        if first
+        else "OpenAlgo ran the safety test again by itself after the update"
+    )
     return (
-        f"OpenAlgo ran the safety test again by itself after the update, and {named} did not "
-        f"pass: {reason} It stays switched off for chats. Run Test in Agent settings, Engines, "
-        "once a newer version is installed."
+        f"{ran}, and {named} did not pass: {reason} It answers no chat until it does. Run Test "
+        "in Agent settings, Engines, once a newer version is installed."
     )
 
 
 def unfinished_sentence(title: str, message: str) -> str:
     return (
         f"OpenAlgo ran the safety test again by itself after the update. {message} Chats on "
+        f"{title} wait until it passes: press Test in Agent settings, Engines."
+    )
+
+
+def first_unfinished_sentence(title: str, message: str) -> str:
+    return (
+        f"OpenAlgo ran the safety test after you connected the engine. {message} Chats on "
         f"{title} wait until it passes: press Test in Agent settings, Engines."
     )

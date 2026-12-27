@@ -24,6 +24,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "engines"
 BIN = FIXTURES / "bin"
@@ -98,11 +99,19 @@ def set_knobs(home: Path, cli: str, **knobs) -> None:
     (folder / f"{cli}.json").write_text(json.dumps(knobs), encoding="utf-8")
 
 
-def calls(home: Path, cli: str) -> list[dict]:
-    path = home / ".oa-fake" / f"{cli}-calls.jsonl"
+def finished_lines(path: Path) -> list[Any]:
+    """The JSON lines a process has finished writing to ``path``: a line still
+    being written has no newline yet and is left for the next read. A finished
+    line that is not JSON raises."""
     if not path.exists():
         return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    data = path.read_bytes()
+    finished = data[: data.rfind(b"\n") + 1].decode("utf-8")
+    return [json.loads(line) for line in finished.splitlines() if line]
+
+
+def calls(home: Path, cli: str) -> list[dict]:
+    return finished_lines(home / ".oa-fake" / f"{cli}-calls.jsonl")
 
 
 def sample_env_names() -> set[str]:

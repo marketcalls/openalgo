@@ -70,13 +70,13 @@ from flask.typing import ResponseReturnValue
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.exceptions import RequestEntityTooLarge
 
-from database import agent_db, agent_engines_db
+from database import agent_db, agent_engine_tests_db, agent_engines_db
 from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
-from services.agent import attachments as agent_attachments
 from services.agent import (
+    approval_levels,
     automation_switches,
     backup_model,
     bot_history,
@@ -84,6 +84,8 @@ from services.agent import (
     bots,
     builder,
     catalog,
+    chat_app_service,
+    chat_app_store,
     chat_bridge,
     chatgpt_models,
     chatgpt_oauth,
@@ -124,6 +126,7 @@ from services.agent import (
     watches,
     whatsapp_chat,
 )
+from services.agent import attachments as agent_attachments
 from services.agent import channels as agent_channels
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
@@ -141,10 +144,17 @@ from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import keys as engine_keys
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
+from services.agent.engines import set_up as engine_set_up
 from services.agent.engines import standalone as engine_standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
-from services.agent.engines.spec import EngineSpec, UnknownEngine, current_platform, get_spec
+from services.agent.engines.spec import (
+    EngineSpec,
+    UnknownEngine,
+    current_platform,
+    get_spec,
+    known_engines,
+)
 from services.agent.frames import (
     SSE_HEADERS,
     BackupModel,
@@ -2534,8 +2544,20 @@ def _engine_snapshot(
         "sign_in_method": _sign_in_method(row),
         "confinement": confinement,
         "changed_since_test": changed,
-        "retesting": engine_retest.running(spec.kind),
-        "last_retest": engine_retest.last_outcome(spec.kind),
+        "retesting": changed and engine_retest.running(spec.kind),
+        "testing": engine_confinement.testing(spec.kind) or engine_retest.running(spec.kind),
+        "test_waiting": engine_retest.waiting(spec.kind),
+        "last_test": engine_retest.last_test(spec.kind),
+        "test_refusal": (
+            engine_set_up.under_way(spec)
+            or engine_chat.test_unready(spec)
+            or engine_retest.no_api_key()
+        ),
+        "tests_after_sign_in": engine_set_up.test_follows(spec),
+        "test_paid_with": engine_set_up.paid_with(spec, _sign_in_method(row)),
+        "set_up_step": engine_set_up.next_step(spec),
+        "signing_in": engine_set_up.signing_in(spec),
+        "checking": engine_set_up.checking(spec),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2543,7 +2565,8 @@ def _engine_snapshot(
         "tripped_by": list(spec.confinement.tripped_by),
         "sandbox_blocked": bool(row["sandbox_blocked"]),
         "enabled": bool(saved.get("enabled")),
-        "reason": row["reason"],
+        "switched_off": engine_chat.switched_off(spec),
+        "reason": row["reason"] or engine_set_up.does_not_start(spec),
         "install_command": install,
         "sign_in_kind": sign_in.kind,
         "sign_in_account": sign_in.account_label,
@@ -2729,20 +2752,92 @@ def refresh_engines():
     """Look for every engine again, the search path and login shell included.
 
     Returns at once. While a refresh runs, one more is queued behind it
-    however many times this is called.
+    however many times this is called. The body may name the engine
+    (``{signed_in: kind}``) the trader just installed or signed in to in a
+    terminal: found missing or signed out before, it then has its first safety
+    Test once the check finds it signed in.
 
     Returns:
-        202 ``{data: {refreshing: true}}``.
+        202 ``{data: {refreshing: true}}``; 404 for an unknown engine.
     """
+    body, refusal = _json_body(optional=True)
+    if refusal:
+        return refusal
+    signed_in = body.get("signed_in")
+    spec = None
+    if signed_in is not None:
+        if not isinstance(signed_in, str):
+            return _error("Name the engine you installed or signed in to.", 400)
+        spec, refusal = _engine_spec_or_404(signed_in)
+        if refusal:
+            return refusal
     settings, refusal = _saved_engines()
     if refusal:
         return refusal
     try:
+        if spec is not None and _waited_for_the_trader(spec):
+            engine_retest.ask_for_test(spec)
         engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings))
     except Exception:
         logger.exception("Could not start an engine refresh")
         return _error("OpenAlgo could not start a new check. Try again.", 500)
     return _ok({"data": {"refreshing": True}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>/set-up", methods=["POST"])
+@check_session_validity
+@_test_limit
+def set_up_engine(kind: str):
+    """The trader pressed Set up on the engine's row. The body is ``{step, test}``, the
+    snapshot's ``set_up_step`` and ``tests_after_sign_in`` that row showed: ``install`` its
+    own copy, start its ``sign_in``, or run its ``test``, which spends one short request.
+    ``test`` false lets no safety Test follow the first two. A step that is no longer the
+    next one is not taken, and the answer shows how the engine stands. Returns at once.
+
+    Returns:
+        202 ``{data: EngineSnapshot}``; 404 for an unknown engine; 400 or 409 with the
+        trader's sentence for a body that lacks either or a sign-in that cannot start.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    body, refusal = _json_body(optional=True)
+    if refusal:
+        return refusal
+    shown, test = body.get("step"), body.get("test")
+    if (
+        not isinstance(shown, str)
+        or shown not in list(engine_set_up.Step)
+        or not isinstance(test, bool)
+    ):
+        return _error("Load this page again, then press Set up.", 400)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
+    try:
+        engine_set_up.take(
+            spec,
+            engine_set_up.Step(shown),
+            engine_discovery.saved_cli_paths(settings),
+            test=test,
+        )
+        return _ok({"data": _one_engine(settings, spec.kind)}, 202)
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
+        logger.exception("Could not set up engine %s", spec.kind)
+        return _error(f"OpenAlgo could not set up {spec.title}. Try again.", 500)
+
+
+def _waited_for_the_trader(spec: EngineSpec) -> bool:
+    """Whether the engine was last found missing or signed out, for the trader to see to."""
+    state = engine_discovery.current_state(spec.kind)
+    if state is None:
+        return False
+    return state.installed is False or (
+        state.sign_in is not None and state.sign_in.signed_in is False
+    )
 
 
 @agent_bp.route("/api/engines/<kind>/install", methods=["POST"])
@@ -2763,12 +2858,7 @@ def install_engine(kind: str):
         return refusal
     if engine_standalone.offered(spec) is None:
         return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
-    settings, refusal = _saved_engines()
-    if refusal:
-        return refusal
-    paths = engine_discovery.saved_cli_paths(settings)
-    started = engine_standalone.start_install(spec, lambda: engine_discovery.request_refresh(paths))
-    if not started:
+    if not engine_set_up.install(spec):
         return _error(f"OpenAlgo is installing {spec.title} already.", 409)
     return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
 
@@ -2801,6 +2891,10 @@ def save_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s saved", kind, env)
+    try:
+        engine_retest.ask_for_test(spec)
+    except SQLAlchemyError:
+        logger.exception("Could not ask for the safety test of engine %s", kind)
     _check_engines_keeping_model_lists_their_keys_match(settings)
     return _ok(
         {
@@ -2838,6 +2932,7 @@ def remove_engine_key(kind: str, env: str):
     except engine_keys.KeyRefused as exc:
         return _error(exc.sentence, exc.status)
     logger.info("Engine %s key %s removed", kind, env)
+    agent_engine_tests_db.withdraw_request(kind)
     _check_engines_keeping_model_lists_their_keys_match(settings)
     return _ok(
         {
@@ -2851,13 +2946,15 @@ def remove_engine_key(kind: str, env: str):
 @check_session_validity
 @_test_limit
 def update_engine(kind: str):
-    """Switch an engine on or off for chats, or save or clear its program path.
+    """Save or clear an engine's program path, or switch the engine on or off for chats.
 
-    The body is ``{enabled}`` alone or ``{cli_path}`` alone. Turning an engine
-    on needs an engine that answers chats in this release, whose program
-    passed the safety Test and has not changed since, and is installed,
-    current and not signed out. Turning it off leaves its model rows; a chat
-    on one is refused.
+    The body is ``{enabled}`` alone or ``{cli_path}`` alone. An engine is on
+    once it passes the safety Test, so no page sends ``enabled``; it is kept
+    for clients that do. Turning an engine on needs an engine that answers
+    chats in this release, whose program passed the safety Test and has not
+    changed since, and is installed, current and not signed out. Turning it
+    off leaves its model rows; a chat on one is refused until it is turned on
+    or passes the Test again.
 
     A path is saved only when the program there answers ``--version`` as this
     engine, which refuses another program and a pasted install line. ``null``
@@ -2929,6 +3026,8 @@ def _switch_engine(spec: EngineSpec, enabled: Any) -> tuple[Response, int]:
     if refusal:
         return _error(refusal, 400)
     saved = agent_engines_db.set_enabled(spec.kind, enabled)
+    if not enabled:
+        agent_engine_tests_db.withdraw_request(spec.kind)
     if saved is agent_engines_db.SwitchSaved.KEPT_OFF:
         return _error(engine_run.kept_off_sentence(spec.title), 400)
     if saved is agent_engines_db.SwitchSaved.UNTESTED:
@@ -2965,7 +3064,7 @@ def test_engine(kind: str):
     ``model`` to test on, one the engine lists or null for its own default,
     which later Tests keep once this one starts; an empty body or one without
     ``model`` tests on the model kept. A pass saves the
-    engine as confined for the program installed now; a fail switches it off
+    engine as confined for the program installed now and turns it on for chats; a fail switches it off
     with the reason; an inconclusive Test changes nothing.
 
     Returns:
@@ -3248,6 +3347,7 @@ def sign_out_engine(kind: str):
     if refusal:
         return refusal
 
+    agent_engine_tests_db.withdraw_request(kind)
     try:
         result = _device_login().sign_out(
             kind, cli_paths=engine_discovery.saved_cli_paths(settings)
@@ -4690,7 +4790,7 @@ def routine_channels():
     """The channels set up now, which a routine's "Also send to" may choose."""
     if not _current_user():
         return _error("Not authenticated", 401)
-    return _ok({"data": report_delivery.channels_set_up()})
+    return _ok({"data": report_delivery.channels_set_up(_current_user())})
 
 
 @agent_bp.route("/api/bots/<bot_ref>/routines", methods=["POST"])
@@ -4711,7 +4811,7 @@ def create_bot_routine(bot_ref: str):
     if error:
         return error
     try:
-        values = routines.checked(_routine_body(), creating=True)
+        values = routines.checked(_routine_body(), creating=True, user_id=username)
         routines.check_report_chat(values.get("options") or {}, username, bot_id, {})
     except routines.RoutineRefusal as refusal:
         return _error(str(refusal), 400)
@@ -4743,7 +4843,7 @@ def change_routine(routine_id: int):
     if stored is None:
         return _error(agent_db.ROUTINE_NOT_FOUND, 404)
     try:
-        values = routines.checked(_routine_body(), creating=False, stored=stored)
+        values = routines.checked(_routine_body(), creating=False, stored=stored, user_id=username)
         routines.check_report_chat(
             values.get("options") or {},
             username,
@@ -4954,11 +5054,14 @@ def _change_send_to(
         )
     try:
         chosen = report_delivery.checked(
-            body.get("send_to"), agent_db.send_to_stored(model, row_id, username)
+            body.get("send_to"), agent_db.send_to_stored(model, row_id, username), username
         )
+        places = report_delivery.places_for(chosen, username)
     except report_delivery.SendToRefused as refusal:
         return _error(str(refusal), 400, {"kind": "input"})
-    done, message = agent_db.change_send_to(model, row_id, conversation_id, username, chosen)
+    done, message = agent_db.change_send_to(
+        model, row_id, conversation_id, username, chosen, places
+    )
     if not done:
         missing = message in (agent_db.CHECK_BACK_NOT_FOUND, agent_db.WATCH_NOT_FOUND)
         return _error(message or "Could not change it", 404 if missing else 500)
@@ -5249,6 +5352,15 @@ def _telegram_bot() -> dict[str, Any]:
     }
 
 
+def _chat_app_bot(kind: str) -> dict[str, Any]:
+    """Whether a Slack or Discord connection is on, and its bot's name, for pairing."""
+    who = chat_app_store.identity(kind) if kind in chat_app_store.KINDS else None
+    return {
+        "running": who is not None and chat_app_service.active(kind),
+        "bot_username": who.bot_name if who else None,
+    }
+
+
 def _whatsapp_config() -> dict[str, Any]:
     from database.whatsapp_db import get_bot_config
 
@@ -5282,6 +5394,8 @@ def channels_list():
                 "channels": paired,
                 "telegram": _telegram_bot(),
                 "whatsapp": _whatsapp_device(username, _whatsapp_config()),
+                "slack": chat_app_service.status(chat_app_store.SLACK),
+                "discord": chat_app_service.status(chat_app_store.DISCORD),
             }
         }
     )
@@ -5330,10 +5444,12 @@ def channel_code(kind: str):
         return _error("Not authenticated", 401)
     if kind not in agent_db.CHANNEL_KINDS:
         return _error("Unknown chat app", 404)
-    bot = _telegram_bot()
+    bot = _telegram_bot() if kind == "telegram" else _chat_app_bot(kind)
     if not bot["running"]:
         return _error(
-            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it.",
+            "Start OpenAlgo's Telegram bot on the Telegram page first: the code is sent to it."
+            if kind == "telegram"
+            else f"Connect {chat_bridge.APP_NAMES[kind]} above first: the code is sent to its bot.",
             409,
             {"kind": "config"},
         )
@@ -6294,7 +6410,7 @@ class _TurnRecorder:
         return "".join(self.text)
 
     def data_tables(self) -> list[str]:
-        """The Markdown table of each data view this turn drew, for a report sent as text."""
+        """The Markdown tables of the views and cards this turn drew, for a report sent as text."""
         return data_text.tables_drawn(self._viz)
 
     def questions(self) -> list[dict[str, Any]]:
@@ -6371,6 +6487,8 @@ def _record_stream(
     username: str,
     ticket: stream_registry.StreamTicket | None = None,
     on_recorded: Callable[[], None] | None = None,
+    *,
+    source: str | usage_ledger.Follow | None,
 ):
     """Pass SSE text through untouched while recording what it carried.
 
@@ -6392,6 +6510,8 @@ def _record_stream(
         ticket: The stream's slot, released once the turn is persisted.
         on_recorded: Called once the turn is persisted (an engine turn frees
             its conversation then).
+        source: Who started the turn, as the usage ledger books it
+            (:func:`usage_ledger.book`).
 
     Yields:
         Each chunk exactly as it arrived.
@@ -6430,6 +6550,7 @@ def _record_stream(
                 recorder.spent,
                 kind=usage_ledger.TURN,
                 conversation_id=conversation_id,
+                source=source,
                 run_id=recorder.run_id,
             )
         finally:
@@ -6507,6 +6628,13 @@ class _Unattended:
     also: report_delivery.AlsoSend | None = None
 
 
+def _usage_source(origin: str | None, body: Mapping[str, Any]) -> str | None:
+    """Who started a turn, for the usage ledger: the server for a turn with an ``origin``,
+    else a chat app or the trader, on the Agent page or the trading panel. None, booked as
+    not recorded, for an origin with no source."""
+    return usage_ledger.source_of(origin, chat_app=body.get(CHAT_APP_FIELD) is True)
+
+
 def _stream_response(
     chunks,
     recorder,
@@ -6516,12 +6644,17 @@ def _stream_response(
     on_recorded=None,
     *,
     surface: str,
+    source: str | usage_ledger.Follow | None,
     cancel: Callable[[str | None], None] = _cancel_api_run,
     unattended: _Unattended | None = None,
     trading: bool = False,
     read_mark: object | None = None,
 ) -> Response:
     """The SSE response for one turn, which the server drives to its end.
+
+    ``source`` is who started the turn, booked with its usage
+    (:func:`_usage_source`); :data:`usage_ledger.FOLLOW` for a resumed run, which
+    follows its first part.
 
     The turn holds ``ticket`` until its answer is stored, and the response only
     follows it. A chat turn, on the Agent page or the trading panel, goes on
@@ -6607,7 +6740,9 @@ def _stream_response(
 
     try:
         follower = turn.drive(
-            _record_stream(chunks, recorder, conversation_id, username, ticket, recorded),
+            _record_stream(
+                chunks, recorder, conversation_id, username, ticket, recorded, source=source
+            ),
             wrap=_carried,
             then=then,
         )
@@ -6634,6 +6769,7 @@ def _send_answer(
             also.send_to,
             inbox.subject_of(unattended.opening),
             answer,
+            places=also.places,
         )
     except Exception:
         logger.exception("Could not send check-back %s's answer on", also.check_back_id)
@@ -7095,7 +7231,7 @@ def _engine_chat_ready() -> bool:
         and (
             not engine_confinement.program_changed(kind, fingerprint) or engine_retest.running(kind)
         )
-        for kind, fingerprint in agent_db.ready_engine_fingerprints().items()
+        for kind, fingerprint in known_engines(agent_db.ready_engine_fingerprints()).items()
     )
 
 
@@ -7155,6 +7291,12 @@ def _chat_preconditions(*, api_model: bool = True):
 
 def _preconditions_for(username: str, *, api_model: bool = True):
     """``(api_key, error_response)`` for a turn of ``username``'s, with or without a request."""
+    if not agent_db.saved_keys_hidden():
+        return None, _error(
+            "OpenAlgo could not read its saved keys yet, so chats wait until it can. "
+            "Try again in a moment.",
+            503,
+        )
     if api_model and not agent_db.is_configured():
         return None, _not_configured()
     api_key = _openalgo_api_key(username)
@@ -7299,7 +7441,8 @@ def _build_context(
     A turn whose body sets :data:`CHAT_APP_FIELD` gets no data tool cards: its
     answer goes to a chat app, which cannot show one, so the data tools neither
     draw a card nor tell the model one is on screen. Neither that turn nor one
-    whose body sets ``report_delivery.SENT_AS_TEXT`` shows a connector's view.
+    whose body sets ``report_delivery.SENT_AS_TEXT`` shows a connector's view,
+    and the latter is told which of its figures must be written out.
 
     ``operator_message`` is the turn's own message from the person, and it is
     the surface's job to supply it. The web search taint boundary builds every
@@ -7332,11 +7475,14 @@ def _build_context(
     extras[live_frames.LIVE_KEY] = live_frames.LiveFrames()
     extras[web_sources_module.KEY] = web_sources_module.WebPageLog()
     extras[data_results.KEY] = data_results.TurnResults()
+    sent_as_text = body.get(report_delivery.SENT_AS_TEXT) is True
+    if sent_as_text:
+        extras[tools_module.SENT_AS_TEXT_KEY] = True
     if body.get(CHAT_APP_FIELD) is True:
         extras[tools_module.CHAT_APP_KEY] = True
     else:
         extras[snapshot_cards.KEY] = snapshot_cards.SnapshotCards()
-        if body.get(report_delivery.SENT_AS_TEXT) is not True:
+        if not sent_as_text:
             extras[mcp_views.KEY] = True
     return ToolContext(
         api_key=api_key,
@@ -8101,6 +8247,7 @@ def _open_chat_turn(
         tool_frames=viz_sink_module.frame_hook(viz_sink),
         user_message_id=user_message_id,
         live=live_frames.live_of(context),
+        approval_level=approval_levels.label_now(context),
         steering=_steering_for(conversation_id, background=origin is not None),
     )
 
@@ -8116,6 +8263,7 @@ def _open_chat_turn(
             _noticed_chat(conversation_id, username, turn_bot, body.get("model_id")),
         ),
         surface=surface,
+        source=_usage_source(origin, body),
         unattended=None if origin is None else _Unattended(origin, message, allowance, also),
         trading=context.trading_enabled,
         read_mark=read_mark,
@@ -8741,6 +8889,7 @@ def _backup_run(
             tool_frames=viz_sink_module.frame_hook(viz_sink),
             user_message_id=user_message_id,
             live=live_frames.live_of(context),
+            approval_level=approval_levels.label_now(context),
             steering=_steering_for(conversation_id, background=ask.origin is not None),
         )
 
@@ -8834,6 +8983,7 @@ def _signed_out_backup(
         username,
         ticket,
         surface=ask.surface,
+        source=_usage_source(ask.origin, body),
         cancel=cancel,
         unattended=None
         if ask.origin is None
@@ -9031,6 +9181,7 @@ def _engine_chat_turn(
                 run.recorded, _noticed_chat(conversation_id, username, ask.turn_bot)
             ),
             surface=ask.surface,
+            source=_usage_source(ask.origin, body),
             cancel=cancel,
             unattended=(
                 None
@@ -9230,6 +9381,7 @@ def _resume_paused_run(
                 tool_frames=viz_sink_module.frame_hook(viz_sink),
                 shown_cards=_shown_cards(conversation_id, run_id, decisions),
                 live=live_frames.live_of(context),
+                approval_level=approval_levels.label_now(context),
                 steering=_steering_for(conversation_id, background=unattended is not None),
             ),
         )
@@ -9246,6 +9398,7 @@ def _resume_paused_run(
                 _noticed_chat(conversation_id, username, turn_bot, turn_bot.model_id),
             ),
             surface=surface,
+            source=usage_ledger.FOLLOW,
             unattended=unattended,
             trading=context.trading_enabled,
         )

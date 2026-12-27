@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -365,6 +366,12 @@ def store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
 
 
 def toolkit(level: str, folder: Path, live: LiveFrames | None) -> CommandsToolkit:
+    """The commands tool of a built-in bot turn at ``level``, stored as the bot's level so
+    each call reads it."""
+    stored = agent_commands_db.stored_commands(None, USER)
+    agent_commands_db.save_commands(
+        None, USER, replace(stored, on=True, level=level, approval=level), []
+    )
     grant = levels.CommandGrant(level=level, folder=str(folder), bot_id=None, bot_name="Built-in")
     extras = {LIVE_KEY: live} if live is not None else {}
     context = ToolContext(
@@ -416,6 +423,24 @@ class TestTheApiTool:
         for shown in (live, said, str(row["command"])):
             assert [secret for secret in hidden if secret in shown] == []
         assert "saw" in live and "saw" in said
+
+    def test_in_a_container_a_level_lowered_below_full_access_mid_turn_runs_nothing(
+        self, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen = _Answerer("allow")
+        tools = toolkit("full", folder, _Live(seen))
+        monkeypatch.setattr(install_kind, "in_container", lambda: True)
+        stored = agent_commands_db.stored_commands(None, USER)
+        agent_commands_db.save_commands(
+            None, USER, replace(stored, level="ask", approval="ask"), []
+        )
+
+        said = tools.run_command(say("hello"))
+
+        assert "nothing ran" in said and "hello" not in said
+        assert not any(isinstance(frame, EngineRequest) for frame in seen.frames)
+        (row,) = agent_commands_db.list_runs(USER, None, 5)
+        assert (row["outcome"], row["level"]) == ("refused", "ask")
 
     def test_full_access_runs_at_once_and_records_it(self, folder: Path) -> None:
         seen = _Answerer("allow")

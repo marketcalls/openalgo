@@ -162,9 +162,9 @@ SURFACES = ("chat", "chart", "voice")
 #: How a bot's commands are approved: ask the trader, let the engine's own reviewer
 #: decide (an API model asks), or run without asking.
 COMMAND_LEVELS = ("ask", "auto", "full")
-#: A bot's command settings: on its row, changed only on its Commands page, never
-#: through the bot fields.
-COMMAND_BOT_FIELDS = ("commands_on", "command_level", "command_folder")
+#: A bot's command settings and approval level: on its row, changed only on its
+#: Commands and Approvals pages, never through the bot fields, so no tool sets one.
+COMMAND_BOT_FIELDS = ("commands_on", "command_level", "command_folder", "approval_level")
 #: Who let a command run: the trader on its card, an exact saved command, or the level.
 COMMAND_APPROVERS = ("trader", "saved", "level", "denied")
 COMMAND_OUTCOMES = ("ran", "failed", "denied", "stopped", "timed_out", "refused")
@@ -205,6 +205,10 @@ AUDIT_PHASES = ("attempt", "result", "decision")
 #: ``AgUsage.kind``: an answer, a summary of a chat's earlier turns, noticing what to
 #: remember from them, or an engine's safety Test.
 USAGE_KINDS = ("turn", "compaction", "memory", "safety_test")
+#: ``AgUsage.source``: who or what started the work: the trader on the Agent page or
+#: the trading panel, a routine (its schedule, check, webhook or order event, and a
+#: bot's check-backs and watches), a chat app, or another bot handing work on.
+USAGE_SOURCES = ("you", "routine", "chat_app", "bot")
 
 ENGINE_CONFINEMENTS = ("untested", "confined", "cannot_confine")
 
@@ -341,7 +345,8 @@ class AgSecret(Base):
     ``oauth:chatgpt_plan``, ``mcp:{connector_key}:header:{header_name}``, or a
     connector's OAuth sign-in: ``mcp:{connector_key}:oauth`` and its
     ``:access``, ``:refresh``, ``:client_secret`` and ``:spent`` rows, or an
-    engine's API key: ``engine:{kind}:{variable}``.
+    engine's API key: ``engine:{kind}:{variable}``, or a chat app's token:
+    ``chat_app:{kind}:{token}``.
     The value itself never leaves this module: everything that renders a secret
     renders the fingerprint and a boolean.
     """
@@ -404,6 +409,10 @@ class _BotProfile:
     command_level = Column(String(8), nullable=False, default="ask", server_default="ask")
     #: The folder its commands run in; None is its own folder in this user's data folder.
     command_folder = Column(Text, nullable=True)
+    #: The level every tool but a command asks at, one of COMMAND_LEVELS
+    #: (``services.agent.approval_levels``). Null on a bot saved before approval
+    #: levels: everything but its commands asks.
+    approval_level = Column(String(8), nullable=True, default="ask")
 
     created_at = Column(
         DateTime, nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
@@ -683,6 +692,8 @@ class AgConversation(Base):
     model_id = Column(Integer, nullable=True)
     #: The level this chat runs commands at, one of COMMAND_LEVELS; None follows its bot's.
     command_level = Column(String(8), nullable=True)
+    #: The level every other tool of this chat asks at; None follows its bot's.
+    approval_level = Column(String(8), nullable=True)
     #: The last message a noticing pass read; None before the first.
     noticed_through = Column(Integer, nullable=True)
     #: Opened by a pick on a new bot's setup card; its turns are setup until the bot
@@ -1028,7 +1039,7 @@ class AgInbox(Base):
     )
 
 
-CHANNEL_KINDS = ("telegram", "whatsapp")
+CHANNEL_KINDS = ("telegram", "whatsapp", "slack", "discord")
 
 
 class AgChannel(Base):
@@ -1039,6 +1050,8 @@ class AgChannel(Base):
     Messages are taken only from ``chat_id``, the private chat it paired in.
     WhatsApp has no code: its ``external_id`` is the OpenAlgo user who linked
     the device, and its ``chat_id`` is ``self``, their chat with themselves.
+    Slack and Discord pair with a code too: ``external_id`` is the member's or
+    user's id there and ``chat_id`` their direct-message channel with the bot.
     ``bot_id`` (None for the built-in bot) and ``conversation_id`` are where
     its next message goes. ``trading`` lets its turns use the order tools;
     it is off until the trader turns it on. ``enabled`` off keeps the pairing
@@ -1290,6 +1303,8 @@ class AgUsage(Base):
     ``engine``. ``cost_usd`` is None when the turn has no per-token price (a
     plan or an engine sign-in) or its model is missing from the price table.
     ``user_id`` and ``bot_id`` are stamped from the chat as ``ag_audit``'s are.
+    ``source`` is one of :data:`USAGE_SOURCES`; None on a row booked before
+    sources were recorded, which reads as not recorded.
     """
 
     __tablename__ = "ag_usage"
@@ -1313,10 +1328,13 @@ class AgUsage(Base):
 
     user_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     bot_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     __table_args__ = (
         Index("ix_ag_usage_ts", "ts"),
         Index("ix_ag_usage_owner_ts", "user_id", "ts"),
+        Index("ix_ag_usage_conversation", "conversation_id"),
+        Index("ix_ag_usage_run", "run_id"),
     )
 
 
@@ -1517,70 +1535,23 @@ def init_db() -> None:
     A message steered into a turn the last run of the app never finished waits
     again, so a restart loses nothing.
 
+    A store from an earlier release gains its approval level columns and the
+    places of its Slack and Discord sends, the same as
+    ``upgrade/migrate_agent_approval_levels.py`` and
+    ``upgrade/migrate_agent_send_places.py`` give it.
+
     The connector rows are the ones ``upgrade/migrate_agent_mcp_connectors.py``
     adds too, through the same function, so either may run first; the built-in
     bot's row is made the same way with ``upgrade/migrate_agent_builtin_bot.py``.
 
-    Failures are logged and swallowed. The agent is optional, and a platform
-    that will not boot because the agent could not create its tables is worse
-    than one that boots without it. The scoped session is released here because
-    this runs in a startup worker that then goes away.
+    Failures are logged and tried again in the background. The agent is
+    optional, and a platform that will not boot because the agent could not
+    create its tables is worse than one that boots without it. The steps are
+    ``agent_start_db.STEPS``.
     """
-    try:
-        from database.db_init_helper import init_db_with_logging
+    from database import agent_start_db
 
-        init_db_with_logging(Base, engine, "Agent DB", logger)
-    except Exception:
-        logger.exception("Agent DB: failed to initialize")
-        db_session.rollback()
-        db_session.remove()
-        return
-    try:
-        settle_conversation_id_floor()
-    except SQLAlchemyError:
-        logger.exception("Agent DB: could not keep the highest conversation id")
-    try:
-        from services.agent.mcp.store import seed_connector_rows
-
-        seed_connector_rows(engine)
-    except Exception:
-        logger.exception("Agent DB: could not add the MCP connector rows")
-    unsteer_all_queued()
-    # Sealed by the app as the user it runs as, never by an upgrade script: an
-    # update may run those as root, and a key file root makes is one the web
-    # server cannot read.
-    try:
-        reseal_secrets()
-    except VaultUnavailable as exc:
-        logger.warning(
-            "Agent DB: %s did not answer, so the saved agent keys stay as they are for now",
-            exc.where,
-        )
-    except Exception:
-        logger.exception("Agent DB: could not seal the saved agent keys")
-        db_session.rollback()
-    try:
-        settle_builtin_bot()
-    except SQLAlchemyError:
-        logger.exception(
-            "Agent DB: could not make the built-in bot's row; its first read tries again"
-        )
-    try:
-        from services.agent.skills.offer import settle_install
-
-        settle_install()
-    except Exception:
-        logger.exception("Agent DB: could not decide whether to ask about skills")
-    try:
-        from services.agent.skills.catalog import settle_uploaded_names
-
-        settle_uploaded_names()
-    except Exception:
-        logger.exception("Agent DB: could not settle the names of the uploaded skills")
-    try:
-        hold_secrets_for_masking()
-    finally:
-        db_session.remove()
+    agent_start_db.start(engine)
 
 
 # ---------------------------------------------------------------------------
@@ -1790,6 +1761,7 @@ def conversation_to_dict(row: AgConversation, engine_kind: str | None = None) ->
         "bot_id": row.bot_id,
         "model_id": row.model_id,
         "command_level": row.command_level,
+        "approval_level": row.approval_level,
         "setting_up": bool(row.setting_up),
         "opened_on": row.opened_on,
         "kind": row.kind,
@@ -2763,8 +2735,8 @@ def reseal_secrets() -> tuple[int, int]:
     """Seal under this install's key every saved secret an older release wrote.
 
     A row that does not open is left as it is, so nothing is lost and the
-    trader can still enter it again. Nothing is read from the key store when
-    every row is already sealed.
+    trader can still enter it again, and so is one they saved again meanwhile.
+    Nothing is read from the key store when every row is already sealed.
 
     Returns:
         ``(resealed, unreadable)``.
@@ -2786,8 +2758,13 @@ def reseal_secrets() -> tuple[int, int]:
                 _note_unreadable(exc)
                 unreadable += 1
                 continue
-            row.ciphertext = seal_secret(row.name, plain)
-            resealed += 1
+            resealed += (
+                db_session.query(AgSecret)
+                .filter(AgSecret.id == row.id, AgSecret.ciphertext == row.ciphertext)
+                .update(
+                    {AgSecret.ciphertext: seal_secret(row.name, plain)}, synchronize_session=False
+                )
+            )
         if resealed:
             db_session.commit()
             logger.info(
@@ -2804,7 +2781,8 @@ def reseal_secrets() -> tuple[int, int]:
 def hold_secrets_for_masking() -> int:
     """Hand every saved value that opens to the mask on tool results and logs.
 
-    Never raises: a mask that could not be refreshed keeps the values it had.
+    Never raises: a mask that could not be refreshed keeps the values it had,
+    and :func:`saved_keys_hidden` tries again before a turn starts.
 
     Returns:
         How many values are held.
@@ -2812,18 +2790,34 @@ def hold_secrets_for_masking() -> int:
     try:
         rows = db_session.query(AgSecret.name, AgSecret.ciphertext).all()
     except Exception as exc:
+        db_session.rollback()
+        agent_vault.note_unread()
         logger.error("Could not list agent secrets to mask: %s", type(exc).__name__)
         return 0
     values: list[str] = []
+    closed = False
     for name, stored in rows:
         if not stored:
             continue
         try:
             values.append(open_secret(name, stored))
-        except SecretUnreadable:
-            continue
-    agent_vault.hold_for_masking(values)
+        except SecretUnreadable as exc:
+            closed |= exc.reason == "unavailable"
+    agent_vault.hold_for_masking(values, closed=closed)
     return len(values)
+
+
+def saved_keys_hidden() -> bool:
+    """Whether the saved keys were read for the mask, read here when they were not.
+
+    SECURITY: a turn that starts while they are unknown could show the model,
+    the chat and the log a key as it is. Keys the key store left closed are read
+    again too, but do not make this False: a store that never answers would
+    then stop every chat.
+    """
+    if agent_vault.masking_unread() or agent_vault.masking_closed():
+        hold_secrets_for_masking()
+    return not agent_vault.masking_unread()
 
 
 def describe_secrets(names: list[str]) -> dict[str, dict]:
@@ -4946,7 +4940,7 @@ def check_back_to_dict(row: AgCheckBack) -> dict:
         "outcome": row.outcome,
         "watch_id": row.watch_id,
         "bot_id": row.bot_id,
-        "send_to": send_to_of(row.options),
+        **sending(send_to_of(row.options), send_places_of(row.options)),
         "sent": dict(row.sent) if isinstance(row.sent, Mapping) else None,
         "created_at": _iso(row.created_at),
     }
@@ -4956,6 +4950,32 @@ def send_to_of(options: Any) -> list[str]:
     """The channels a check-back's or a watch's answer is also sent to."""
     chosen = options.get("send_to") if isinstance(options, Mapping) else None
     return [str(name) for name in chosen] if isinstance(chosen, list) else []
+
+
+def send_places_of(options: Any) -> dict[str, str]:
+    """Where each Slack or Discord of ``send_to`` was chosen to reach the trader:
+    ``direct``, their direct message with the bot, or ``webhook``, the alert channel."""
+    chosen = options.get("send_places") if isinstance(options, Mapping) else None
+    if not isinstance(chosen, Mapping):
+        return {}
+    return {str(name): place for name, place in chosen.items() if place in ("direct", "webhook")}
+
+
+def sending(send_to: Sequence[str], places: Mapping[str, str]) -> dict[str, Any]:
+    """``send_to`` and the places of its channels, as options keep them."""
+    kept = {name: places[name] for name in send_to if name in places}
+    return {"send_to": list(send_to), **({"send_places": kept} if kept else {})}
+
+
+def places_kept(options: Any, places: Mapping[str, str]) -> dict[str, str]:
+    """``places`` for channels chosen now; one ``options`` already sent to keeps its own.
+
+    One kept with no place on record stays without one, so it is never
+    taken for a choice of the webhook.
+    """
+    stored = send_places_of(options)
+    before = set(send_to_of(options))
+    return {**{name: place for name, place in places.items() if name not in before}, **stored}
 
 
 def add_check_back(
@@ -5044,10 +5064,13 @@ def change_send_to(
     conversation_id: int | None,
     user_id: str,
     send_to: Sequence[str],
+    places: Mapping[str, str],
 ) -> tuple[bool, str | None]:
     """Set where a waiting or paused check-back's or watch's answer is also sent.
 
     ``conversation_id`` None finds the trader's row in any of their chats.
+    ``places`` is where Slack and Discord reach the trader now, kept for a
+    channel the row did not send to before.
 
     Returns:
         ``(done, error)``: the not-found message when no such row of theirs waits.
@@ -5064,7 +5087,8 @@ def change_send_to(
         if row is None:
             db_session.rollback()
             return False, missing
-        row.options = {**(row.options or {}), "send_to": list(send_to)}
+        kept = {key: value for key, value in (row.options or {}).items() if key != "send_places"}
+        row.options = {**kept, **sending(send_to, places_kept(row.options, places))}
         db_session.commit()
         return True, None
     except Exception:
@@ -5329,7 +5353,7 @@ def watch_to_dict(row: AgWatch) -> dict:
         "expires_at": _iso(row.expires_at),
         "created_at": _iso(row.created_at),
         "ended_at": _iso(row.ended_at),
-        "send_to": send_to_of(row.options),
+        **sending(send_to_of(row.options), send_places_of(row.options)),
     }
 
 
@@ -8151,19 +8175,31 @@ def hold_queued(conversation_id: int, queued_ids: Sequence[int], held: str) -> N
 
 
 def unsteer_all_queued() -> int:
-    """At app start: every message steered into a turn that no longer runs waits again."""
-    try:
-        count = (
-            db_session.query(AgQueuedMessage)
-            .filter(AgQueuedMessage.steer_group.is_not(None))
-            .update({AgQueuedMessage.steer_group: None}, synchronize_session=False)
+    """At app start: every message steered into a turn that no longer runs waits again.
+
+    Raises:
+        SQLAlchemyError: They could not be read or put back.
+    """
+    from services.agent import live_turns
+
+    steered = (
+        db_session.query(
+            AgQueuedMessage.conversation_id, AgQueuedMessage.user_id, AgQueuedMessage.steer_group
         )
-        db_session.commit()
-        return int(count or 0)
-    except Exception:
-        db_session.rollback()
-        logger.exception("Could not put back the steered messages")
-        return 0
+        .filter(AgQueuedMessage.steer_group.is_not(None))
+        .distinct()
+        .all()
+    )
+    ended = [group for chat, user, group in steered if live_turns.running(chat, user) is None]
+    count = (
+        db_session.query(AgQueuedMessage)
+        .filter(AgQueuedMessage.steer_group.in_(ended))
+        .update({AgQueuedMessage.steer_group: None}, synchronize_session=False)
+        if ended
+        else 0
+    )
+    db_session.commit()
+    return int(count)
 
 
 def settle_steered(conversation_id: int, content: str) -> list[int]:
@@ -8448,7 +8484,10 @@ class UsageTotals:
 
 @dataclass(frozen=True, slots=True)
 class UsageRow:
-    """One answer's or one summary's usage, as :func:`record_usage` books it."""
+    """One answer's or one summary's usage, as :func:`record_usage` books it.
+
+    ``source`` is one of :data:`USAGE_SOURCES`, or None for not recorded.
+    """
 
     kind: str
     billing: str
@@ -8460,6 +8499,7 @@ class UsageRow:
     cached_tokens: int
     reasoning_tokens: int
     cost_usd: float | None
+    source: str | None
 
 
 def record_usage(usage: UsageRow) -> bool:
@@ -8472,11 +8512,16 @@ def record_usage(usage: UsageRow) -> bool:
         logger.warning("Not booking agent usage of unknown kind %r", usage.kind)
         return False
     user_id, bot_id = _owner(usage.conversation_id)
+    source = usage.source
+    if source is not None and source not in USAGE_SOURCES:
+        logger.warning("Booking agent usage of unknown source %r as not recorded", source)
+        source = None
     try:
         db_session.add(
             AgUsage(
                 user_id=user_id,
                 bot_id=bot_id,
+                source=source,
                 kind=usage.kind,
                 billing=usage.billing[:16],
                 model=usage.model[:200] if usage.model else None,
@@ -9489,12 +9534,18 @@ def undo_skill_change(user_id: str, bot_id: int, change_id: int) -> tuple[bool, 
 
 @dataclass(frozen=True)
 class ChannelAccount:
-    """The account a chat app message came from, as the app names it."""
+    """The account a chat app message came from, as the app names it.
+
+    ``reply_to`` is where the answer goes when that is not the paired chat: a
+    Discord channel the trader picked, whose messages still belong to the
+    pairing of their direct messages. Empty answers in ``chat_id``.
+    """
 
     kind: str
     external_id: str
     chat_id: str
     label: str
+    reply_to: str = ""
 
 
 def channel_to_dict(row: AgChannel) -> dict:
@@ -9555,7 +9606,8 @@ def channels_of(user_id: str) -> list[dict] | None:
 
 
 def channel_link(kind: str, external_id: str, chat_id: str) -> dict | None:
-    """The pairing of an account in a chat app, in the chat it paired in, with its trader.
+    """The pairing of an account in a chat app, in the chat it paired in, with its trader
+    and the account itself.
 
     Raises:
         SQLAlchemyError: The read failed.
@@ -9569,7 +9621,40 @@ def channel_link(kind: str, external_id: str, chat_id: str) -> dict | None:
         )
         .first()
     )
-    return None if row is None else {**channel_to_dict(row), "user_id": str(row.user_id)}
+    if row is None:
+        return None
+    account = {"external_id": str(row.external_id), "chat_id": str(row.chat_id)}
+    return {**channel_to_dict(row), "user_id": str(row.user_id), **account}
+
+
+def paired_chat(kind: str, external_id: str) -> str | None:
+    """The chat an account in a chat app paired in, or None when it is not paired.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    row = (
+        db_session.query(AgChannel.chat_id)
+        .filter(AgChannel.kind == kind, AgChannel.external_id == external_id)
+        .first()
+    )
+    return None if row is None else str(row.chat_id)
+
+
+def account_of_trader(user_id: str, kind: str) -> ChannelAccount | None:
+    """The trader's paired account in ``kind``, or None when they have none there.
+
+    Raises:
+        SQLAlchemyError: The read failed.
+    """
+    row = (
+        db_session.query(AgChannel.external_id, AgChannel.chat_id, AgChannel.label)
+        .filter(AgChannel.user_id == user_id, AgChannel.kind == kind)
+        .first()
+    )
+    if row is None:
+        return None
+    return ChannelAccount(kind, str(row.external_id), str(row.chat_id), str(row.label))
 
 
 def point_channel(user_id: str, kind: str, bot_id: int | None, conversation_id: int | None) -> bool:

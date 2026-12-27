@@ -499,7 +499,14 @@ class TestAllowanceLifetime:
 
         with pytest.raises(RuntimeError):
             agent_routes._stream_response(
-                iter(()), object(), 7, USER, None, surface="chat", unattended=unattended
+                iter(()),
+                object(),
+                7,
+                USER,
+                None,
+                surface="chat",
+                source="routine",
+                unattended=unattended,
             )
 
         assert 7 not in routine_trading._answering

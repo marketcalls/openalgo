@@ -55,6 +55,7 @@ function engineRequest(
       missing: [],
       expires_at: Date.now() / 1000 + 300,
       paper: false,
+      level: null,
       ...overrides,
     },
     outcome,
@@ -512,5 +513,55 @@ describe('the engine request card in a message', () => {
 
     expect(screen.getByText('Expired.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+  })
+})
+
+describe('the approval level on an engine request', () => {
+  it('shows the chat level on an order and says orders keep their own approval', () => {
+    renderCard(engineRequest({ level: 'Full access' }))
+
+    expect(
+      screen.getByText('Approval level: Full access. Orders always keep their own approval.')
+    ).toBeInTheDocument()
+    expect(approve()).toBeEnabled()
+  })
+
+  it('shows the level on a save that waits at Ask for approval', () => {
+    renderCard(
+      engineRequest({
+        kind: 'confirmation',
+        tool: 'save_python_strategy',
+        args: { filename: 'ema.py', source: 'print(1)', description: '' },
+        level: 'Ask for approval',
+      })
+    )
+
+    expect(screen.getByText('Approval level: Ask for approval')).toBeInTheDocument()
+  })
+
+  it('reads a save the level ran as run without asking, with no buttons', () => {
+    const item = engineRequest({
+      kind: 'confirmation',
+      tool: 'save_python_strategy',
+      args: { filename: 'ema.py', source: 'print(1)', description: '' },
+      level: 'Full access',
+    })
+    const [resolved] = withResolution([item], {
+      request_id: 'req-1',
+      decision: 'allow',
+      source: 'level',
+    })
+
+    renderCard(resolved)
+
+    expect(
+      screen.getByText('Ran without asking: this chat is at Full access. The result follows below.')
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+  })
+
+  it('reads the level from the stream, and none when the server sent none', () => {
+    expect(readEngineRequest({ level: 'Approve for me' }).level).toBe('Approve for me')
+    expect(readEngineRequest({}).level).toBeNull()
   })
 })

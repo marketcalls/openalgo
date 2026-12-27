@@ -16,8 +16,19 @@ const mix = (colour: string, percent: number) =>
   `color-mix(in srgb, ${colour} ${percent}%, transparent)`
 const INK = token('foreground')
 
+export type DashboardTheme = NonNullable<ThemeProviderProps['lightTheme']>
+
+/**
+ * A chart's own series colours over the library's, in each theme, so a page
+ * of several charts gives each colour one meaning.
+ */
+export interface ChartMarks {
+  light: DashboardTheme
+  dark: DashboardTheme
+}
+
 /** The library's surface and text tokens, mapped onto ours, the same in light and dark. */
-export const DASHBOARD_THEME: NonNullable<ThemeProviderProps['lightTheme']> = {
+export const DASHBOARD_THEME: DashboardTheme = {
   page: token('card'),
   surface: token('card'),
   border: token('border'),
