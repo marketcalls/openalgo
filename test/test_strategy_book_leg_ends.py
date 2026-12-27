@@ -395,6 +395,48 @@ def test_a_close_filled_in_part_is_booked_once_and_its_rest_later(bus):
     assert booked == pytest.approx(1.5)
 
 
+def test_a_close_leaves_no_speck_of_a_fractional_position_to_end(bus):
+    """0.1 and 0.2 add up to a little more than 0.3."""
+    trade(bus, "1", "BUY", 0.1, 500.0, **PERPETUAL)
+    trade(bus, "2", "BUY", 0.2, 500.0, **PERPETUAL)
+    trade(bus, "3", "BUY", 0.05, 500.0, **PERPETUAL, product="NRML")
+    where = {**PERPETUAL, "product": "NRML"}
+
+    bus.publish(closing("4", **where))
+    bus.publish(part_of("4", "SELL", 0.3, 510.0, of=0.35, **where))
+
+    assert list(held().values()) == [0.0, 0.05]
+    tag = book.get_order_tag("4", "live")
+    assert tag is not None and list(tag.legs_at_close.values()) == [0.05]
+
+
+def test_a_part_of_a_close_leaves_the_next_product_whole(bus):
+    for number, (quantity, product) in enumerate([(0.7, "NRML"), (0.1, "MIS"), (0.05, "CNC")]):
+        trade(bus, str(number), "BUY", quantity, 500.0, **PERPETUAL, product=product)
+    where = {**PERPETUAL, "product": "NRML"}
+
+    bus.publish(closing("8", **where))
+    bus.publish(part_of("8", "SELL", 0.8, 510.0, of=0.85, **where))
+
+    assert list(held().values()) == [0.0, 0.0, 0.05]
+
+
+def test_shares_bought_and_sold_in_fractions_today_are_not_in_the_position(bus, monkeypatch):
+    trade(bus, "1", "BUY", 0.1, 500.0, **DELIVERY)
+    on_the_next_day(monkeypatch)
+    for number, (action, quantity) in enumerate([("BUY", 0.1), ("BUY", 0.2), ("SELL", 0.3)], 2):
+        trade(bus, str(number), action, quantity, 500.0, **DELIVERY)
+
+    bus.publish(closing("8", **DELIVERY))
+
+    tag = book.get_order_tag("8", "live")
+    assert tag is not None and tag.legs_at_close == {}
+
+
+def test_a_repeated_fill_that_differs_by_a_speck_is_no_new_part():
+    assert book.new_part(0.3, 150.0, 0.1 + 0.2, 510.0) == (0.0, 510.0)
+
+
 def test_a_leg_reset_since_was_another_holder_of_a_close_filled_in_part(bus):
     trade(bus, "1", "BUY", 0.2, 500.0, **PERPETUAL)
     trade(bus, "2", "BUY", 0.1, 500.0, **PERPETUAL, product="NRML")

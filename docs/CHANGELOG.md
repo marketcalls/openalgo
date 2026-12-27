@@ -101,7 +101,10 @@ fix, live in [docs/releases](releases/).
   order that was waiting when you pressed **Close** and has filled, unless your
   position at the broker shows that the close took it too. When OpenAlgo missed
   one order and saw later ones, the quantity is right, but its price and today's
-  profit are left out unless they are the same whichever came first.
+  profit are left out unless they are the same whichever came first. Without order
+  updates, orders count in the order you placed them. If one waited and filled
+  after a later one, the total profit is right, but the price of a strategy's
+  part, and how much of its profit is already realized, may not be.
 - **Delivery (CNC) shares count on the day they are traded.** From the next
   trading day they are in your holdings, and the position shows only that day's
   trades, so a strategy's part does too. When it already held shares, the price

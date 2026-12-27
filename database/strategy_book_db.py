@@ -469,7 +469,7 @@ def _in_position(leg: Any, figures: Any) -> float | None:
     if not _traded_today(figures):
         return 0.0
     before = figures.session_start_quantity
-    return None if before is None else quantity - before
+    return None if before is None else without_speck(quantity - before)
 
 
 def record_closing_order(
@@ -881,6 +881,11 @@ def _legs_closed_by(close: Any, mode: BookMode) -> list[tuple[Any, Any]]:
     return [(leg, leg if leg.mode == mode else _carried(leg, mode)) for leg in legs]
 
 
+def without_speck(quantity: float) -> float:
+    """A difference of quantities, or 0 for what binary fractions leave of 0.1 + 0.2 - 0.3."""
+    return 0.0 if abs(quantity) < 1e-9 else quantity
+
+
 def new_part(
     booked_quantity: float, booked_notional: float, filled_quantity: float, average_price: float
 ) -> tuple[float, float]:
@@ -889,7 +894,7 @@ def new_part(
     A price of 0 is one that is not known. A part booked without its price counts
     at the average of the whole.
     """
-    new = max(filled_quantity - booked_quantity, 0.0)
+    new = max(without_speck(filled_quantity - booked_quantity), 0.0)
     if not average_price or not new:
         return new, average_price
     before = booked_notional or booked_quantity * average_price
@@ -913,7 +918,7 @@ def _taken_from_one(
         if part and part * sold > 0:
             ended = min(part, sold, key=abs)
             taken[leg_id] = ended
-            sold -= ended
+            sold = without_speck(sold - ended)
     return taken
 
 
@@ -977,9 +982,9 @@ def _end_legs(
             _book(leg, figures, -ended, fill_price or average, known)
 
         close.legs_at_close = {
-            leg_id: part - (taken.get(leg_id) or 0.0)
+            leg_id: left
             for leg_id, part in held.items()
-            if part and part != taken.get(leg_id)
+            if part and (left := without_speck(part - (taken.get(leg_id) or 0.0)))
         }
         close.applied_quantity = filled_quantity
         close.applied_notional = filled_quantity * price
@@ -1006,8 +1011,8 @@ def net_fill(
 
     closing = min(abs(signed), abs(quantity))
     realized = closing * (price - average) * (1.0 if quantity > 0 else -1.0)
-    left = quantity + signed
-    if abs(left) < 1e-9:
+    left = without_speck(quantity + signed)
+    if not left:
         return 0.0, 0.0, realized
     return left, price if abs(signed) > closing else average, realized
 
