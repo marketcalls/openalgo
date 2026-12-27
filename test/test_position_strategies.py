@@ -1008,10 +1008,12 @@ def test_a_settled_delivery_leg_counts_what_it_traded_today(client, traded_today
 #: another platform, a Flow node's option strategy, and a log line without one.
 NOT_AN_ORDER_BY_HAND = {
     "GoCharting Alert",
+    "Strategy",
     "TradingView Line Alert",
     "TradingView Strategy",
     "Unknown",
     "straddle",
+    "strategy:",
 }
 NAMED_ON_A_SCREEN = re.compile(
     r"""(["']?)\bstrategy\1[ ]*[:=][ ]*["']([^"']+)["']"""
