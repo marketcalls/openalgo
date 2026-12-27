@@ -53,7 +53,18 @@ logger = get_logger(__name__)
 POSITIONS = StrategyPosition.__table__
 TAGS = StrategyOrderTag.__table__
 PENDING = StrategyPendingFill.__table__
-OLD_POSITIONS = "strategy_positions_before_modes"
+ADD_MODE = {
+    "strategy_order_tags": (
+        "ALTER TABLE strategy_order_tags ADD COLUMN mode VARCHAR(10) DEFAULT 'undecided' NOT NULL"
+    ),
+    "strategy_pending_fills": (
+        "ALTER TABLE strategy_pending_fills "
+        "ADD COLUMN mode VARCHAR(10) DEFAULT 'undecided' NOT NULL"
+    ),
+    "strategy_positions": (
+        "ALTER TABLE strategy_positions ADD COLUMN mode VARCHAR(10) DEFAULT 'undecided' NOT NULL"
+    ),
+}
 LEG_KEY = ("user_id", "strategy", "symbol", "exchange", "product")
 
 #: The logged calls that place orders. Others name an order id too, and one of
@@ -151,10 +162,7 @@ def separate_modes(engine: Engine, sandbox_engine: Engine | None) -> Outcome | N
     evidence = _gather(engine, sandbox_engine)
     with _write_transaction(engine) as conn:
         for table in tables_without_mode(engine):
-            conn.exec_driver_sql(
-                f"ALTER TABLE {table.name} "
-                f"ADD COLUMN mode VARCHAR(10) DEFAULT '{UNDECIDED}' NOT NULL"
-            )
+            conn.exec_driver_sql(ADD_MODE[table.name])
         outcome = _decide(conn, evidence)
         _widen_order_key(conn)
         _widen_leg_key(conn)
@@ -315,15 +323,11 @@ def _widen_leg_key(conn: Connection) -> None:
     if conn.dialect.name == "sqlite":
         _rebuild_positions(conn)
         return
-    columns = ", ".join(column.name for column in _leg_constraint().columns)
-    conn.exec_driver_sql(f"ALTER TABLE {POSITIONS.name} DROP CONSTRAINT uq_strategy_leg")
+    conn.exec_driver_sql("ALTER TABLE strategy_positions DROP CONSTRAINT uq_strategy_leg")
     conn.exec_driver_sql(
-        f"ALTER TABLE {POSITIONS.name} ADD CONSTRAINT uq_strategy_leg UNIQUE ({columns})"
+        "ALTER TABLE strategy_positions ADD CONSTRAINT uq_strategy_leg "
+        "UNIQUE (user_id, strategy, symbol, exchange, product, mode)"
     )
-
-
-def _leg_constraint() -> Any:
-    return next(item for item in POSITIONS.constraints if item.name == "uq_strategy_leg")
 
 
 def _rebuild_positions(conn: Connection) -> None:
@@ -332,11 +336,11 @@ def _rebuild_positions(conn: Connection) -> None:
     rows = [dict(row) for row in conn.execute(select(old)).mappings()]
     for index in old.indexes:
         index.drop(conn)
-    conn.exec_driver_sql(f"ALTER TABLE {POSITIONS.name} RENAME TO {OLD_POSITIONS}")
+    conn.exec_driver_sql("ALTER TABLE strategy_positions RENAME TO strategy_positions_before_modes")
     POSITIONS.create(conn)
     if rows:
         conn.execute(insert(POSITIONS), rows)
     moved = conn.scalar(select(func.count()).select_from(POSITIONS))
     if moved != len(rows):
         raise RuntimeError(f"Only {moved} of {len(rows)} strategy legs were copied")
-    conn.exec_driver_sql(f"DROP TABLE {OLD_POSITIONS}")
+    conn.exec_driver_sql("DROP TABLE strategy_positions_before_modes")
