@@ -238,7 +238,7 @@ def _own_totals(
     **The platform already keeps this per strategy.** Every order carries its
     deployment's tag, and `strategy_book_db` keeps a leg per tag and mode with
     the realised profit accumulated across sessions. `strategy_figures` takes
-    the legs of this run's own mode and marks the open part against the position
+    the legs that count in this run's own mode and marks the open part against the position
     book that has just been read, which is the same prices the rows in this
     answer carry.
 

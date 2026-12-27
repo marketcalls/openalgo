@@ -2,8 +2,8 @@
 
 Tested against the tables as they shipped before the mode was stored, holding
 rows, beside the order logs and the sandbox orders the decision is read from.
-A row goes to a mode only when every record of it agrees; one that does not
-must never read as a Live figure, because an exit trigger acts on those.
+A row goes to a mode only when every record of it agrees. The others are
+undecided, and count in both modes as they did before.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import pytest
 from sqlalchemy import create_engine
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
 
@@ -288,6 +288,7 @@ def test_an_interrupted_run_leaves_the_old_book_and_the_next_one_finishes(instal
 
 def test_the_upgraded_tables_are_the_ones_a_new_install_gets(install, tmp_path):
     install.leg("Live only")
+    book.Base.metadata.create_all(install.engine)
     install.separate()
     book.add_missing_columns(install.engine)
     new = create_engine(f"sqlite:///{(tmp_path / 'new.db').as_posix()}", poolclass=NullPool)
@@ -330,19 +331,23 @@ def test_a_leg_can_exist_once_in_each_mode_afterwards(install):
         conn.exec_driver_sql(copy)
 
 
-def test_a_sandbox_that_cannot_be_read_stops_the_upgrade(install):
-    """An unread sandbox must not pass for one that holds no orders."""
+def test_a_sandbox_that_cannot_be_read_leaves_live_undecided_and_upgrades(install, monkeypatch):
+    """No trace of Sandbox proves nothing then, while a trace in the logs still does."""
+    warned: list[str] = []
+    monkeypatch.setattr(migration.logger, "warning", warned.append)
+    install.leg("Live only")
+    install.tag("Live only", BROKER_ID)
     install.leg("Sandbox only")
-    install.tag("Sandbox only", SANDBOX_ID)
-    schema = install.schema()
-    with install.sandbox.begin() as conn:
-        conn.exec_driver_sql("DROP TABLE sandbox_orders")
-        conn.exec_driver_sql("CREATE TABLE sandbox_orders (id INTEGER)")
+    install.logged(AnalyzerLog, "Sandbox only", SANDBOX_ID)
+    install.engine.dispose()
+    install.sandbox.dispose()
+    Path(install.sandbox.url.database).write_bytes(b"not a database" * 100)
 
-    with pytest.raises(OperationalError):
-        install.separate()
+    install.separate()
 
-    assert install.schema() == schema
+    assert install.leg_modes() == {"Live only": "undecided", "Sandbox only": "sandbox"}
+    (message,) = warned
+    assert "sandbox database could not be read" in message
 
 
 # The upgrade script.
@@ -386,6 +391,16 @@ def test_the_script_names_the_undecided_legs_and_settles_them(install, run):
 
     code, said = run("--status")
     assert "Up to date" in said and "Unknown" not in said
+
+
+@pytest.mark.parametrize("missing", ["strategy_positions", "strategy_order_tags"])
+def test_the_script_has_nothing_to_do_for_a_table_that_is_not_there(install, run, missing):
+    with install.engine.begin() as conn:
+        conn.exec_driver_sql(f"DROP TABLE {missing}")
+
+    assert run("--status")[0] == 0
+    assert run()[0] == 0
+    assert "already kept apart" in run()[1]
 
 
 def test_settling_a_strategy_with_nothing_undecided_fails(install, run):

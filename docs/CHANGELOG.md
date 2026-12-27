@@ -20,20 +20,22 @@ fix, live in [docs/releases](releases/).
   scheduled reset included. They stayed before, so a Sandbox exit could fire on
   trades you had erased.
 - The node also answers `mode` and `undecided_legs`.
-- **Upgrade from 2.0.4.4:** there is nothing to set. The first start, or
+- An options order sent in parts (split size) is counted in the mode each part
+  was sent in, also when you switch between Live and Sandbox while it runs.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and a position you hold
+  keeps its figures in the mode you hold it in. The first start, or
   `upgrade/migrate_all.py`, sorts what each strategy already holds into Live or
-  Sandbox from the order logs, the sandbox's orders and the order numbers. No
-  record is removed. A position with orders from both modes, or with no record
-  left, counts towards neither. While you still hold it the Strategy P&L node
-  gives an error instead of a figure, **so an exit built on it does not fire**.
-  Run `uv run migrate_strategy_book_modes.py --status` in the `upgrade` folder to
-  see whether you have any, then stop OpenAlgo and add
-  `--strategy "NAME" --mode live` (or `sandbox`) in place of `--status` to say
-  which mode it was.
-- **If you go back to 2.0.4.4:** a strategy that has traded a contract in both
-  modes since the upgrade gets no new fills counted there. A position first
-  opened there counts towards neither mode once you come forward again, until
-  you say which it was.
+  Sandbox from the order logs, the sandbox's orders and the order numbers. A
+  position with orders from both modes, or with no record left, goes on counting
+  in both, as it does today, and your exits on it work as before. New trades
+  count only in their own mode. The log names these strategies at each start and
+  a Flow run says when one is included. To say which mode it was, stop OpenAlgo
+  and run `uv run migrate_strategy_book_modes.py --strategy "NAME" --mode live` (or
+  `sandbox`) in the `upgrade` folder; `--status` lists them.
+- **If you go back to 2.0.4.4:** a strategy with more than one record of a
+  contract, because it traded it in both modes or an older position counts in
+  both, shows them added together there and gets no new fills counted. What 2.0.4.4 does count is taken as
+  either mode when you come forward again, until you say which it was.
 
 ### A strategy's position ends when you close it, and an intraday one with its day
 
@@ -53,7 +55,8 @@ fix, live in [docs/releases](releases/).
   which orders it placed, and a position closed in the broker's own app. An
   intraday position then ends with the day; any other stays with the strategy.
   With a broker that sends OpenAlgo no order updates, **Close** in Live is not
-  seen either.
+  seen either. A position that counts in both modes ends only in the mode you
+  close it in.
 - **Upgrade from 2.0.4.4:** there is nothing to set and no record is removed. An
   intraday position left over from an earlier day shows no quantity from the
   first start. The profit or loss of the broker's own square-off is not known to
