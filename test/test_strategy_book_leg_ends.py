@@ -229,6 +229,29 @@ def test_an_intraday_leg_opened_before_the_upgrade_lasts_the_day_out(bus):
 
 
 @pytest.mark.parametrize(
+    ("expiry", "stored_at", "open_at", "ends_at"),
+    [
+        ("15:30", "2026-12-28 11:00", "2026-12-28 15:31", "2026-12-29 03:00"),
+        ("15:30", "2026-12-28 16:00", "2026-12-29 02:59", "2026-12-30 03:00"),
+        ("03:00", "2026-12-28 11:00", "2026-12-29 02:59", "2026-12-29 03:00"),
+        ("00:00", "2026-12-28 11:00", "2026-12-29 02:59", "2026-12-29 03:00"),
+    ],
+)
+def test_an_intraday_leg_of_the_older_version_lasts_until_three_after_its_session(
+    bus, monkeypatch, expiry, stored_at, open_at, ends_at
+):
+    """It kept the session and not the day, so the leg ends when it has for certain."""
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", expiry)
+    at(monkeypatch, stored_at)
+    undecided_leg(2.0, days_ago=0, **GOLD)
+
+    at(monkeypatch, open_at)
+    assert counted("live")[0] == 2.0
+    at(monkeypatch, ends_at)
+    assert counted("live")[0] == 0.0
+
+
+@pytest.mark.parametrize(
     ("mode", "left"), [("live", (-30.0, 510.0, 70.0)), ("sandbox", (0.0, 0.0, 70.0))]
 )
 def test_settling_an_intraday_leg_of_an_earlier_day_does_not_bring_it_back(bus, mode, left):
@@ -379,17 +402,138 @@ def test_a_close_that_fills_before_its_event_ends_what_the_legs_hold_at_the_even
     assert held() == {("EMA Cross", "SBIN", "MIS"): 0.0, ("Breakout", "SBIN", "MIS"): 25.0}
 
 
+def part_of(orderid, action, filled, price, *, of, status="partially filled", **where):
+    return fill(orderid, action, filled, price, of=of, status=status, **where)
+
+
 @pytest.mark.parametrize("event_first", [True, False])
-def test_a_close_filled_in_part_ends_nothing_until_it_completes(bus, event_first):
+def test_a_close_filled_in_part_books_that_part_of_the_only_leg(bus, event_first):
     trade(bus, "1", "BUY", 100, 500.0)
-    part = fill("2", "SELL", 60, 508.0, of=100, status="partially filled")
+    part = part_of("2", "SELL", 60, 508.0, of=100)
 
     for event in (closing("2"), part) if event_first else (part, closing("2")):
         bus.publish(event)
-    assert the_leg()["quantity"] == 100.0
+    bus.publish(part)
+    assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (40.0, 480.0)
 
     bus.publish(fill("2", "SELL", 100, 510.0))
+    bus.publish(part)
     assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (0.0, 1000.0)
+
+
+@pytest.mark.parametrize("status", ["cancelled", "complete"])
+def test_a_close_after_one_that_filled_in_part_books_only_the_rest(bus, status):
+    """Some brokers call an order complete once what is left of it was cancelled."""
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(closing("2"))
+    bus.publish(part_of("2", "SELL", 60, 510.0, of=100))
+    bus.publish(part_of("2", "SELL", 60, 510.0, of=100, status=status))
+    assert the_leg()["quantity"] == 40.0
+
+    bus.publish(closing("3"))
+    bus.publish(fill("3", "SELL", 40, 400.0))
+
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, -3400.0)
+
+
+def test_a_close_filled_in_part_books_nothing_when_several_legs_were_in_it(bus):
+    """Whose shares went is not known. The next close books what it sold itself."""
+    trade(bus, "1", "BUY", 60, 500.0)
+    trade(bus, "2", "BUY", 40, 500.0, strategy="Breakout")
+    bus.publish(closing("3"))
+    bus.publish(part_of("3", "SELL", 60, 510.0, of=100))
+    bus.publish(part_of("3", "SELL", 60, 510.0, of=100, status="cancelled"))
+    assert set(held().values()) == {60.0, 40.0}
+
+    bus.publish(closing("4"))
+    bus.publish(fill("4", "SELL", 40, 400.0))
+
+    legs = {leg["strategy"]: leg for leg in book.get_strategy_legs("live")}
+    assert {name: (leg["quantity"], leg["realized_pnl"]) for name, leg in legs.items()} == {
+        "EMA Cross": (0.0, -2400.0),
+        "Breakout": (0.0, -1600.0),
+    }
+
+
+def test_a_leg_whose_part_is_not_known_may_be_the_one_a_close_filled_in_part(bus):
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    trade(bus, "2", "BUY", 10, 500.0, strategy="Breakout", **DELIVERY)
+    book.db_session.query(book.StrategyPosition).filter_by(strategy="Breakout").update(
+        {"session_start_quantity": None}
+    )
+    book.db_session.commit()
+
+    bus.publish(closing("3", **DELIVERY))
+    bus.publish(part_of("3", "SELL", 8, 510.0, of=20, **DELIVERY))
+
+    assert set(held().values()) == {10.0}
+
+
+@pytest.mark.parametrize(("settled", "left"), [("live", 40.0), ("sandbox", 100.0)])
+def test_a_close_filled_in_part_books_that_part_of_an_undecided_leg(bus, settled, left):
+    undecided_leg(100.0, days_ago=0)
+    bus.publish(closing("1"))
+    bus.publish(part_of("1", "SELL", 60, 510.0, of=100))
+    assert (counted("live")[0], counted("sandbox")[0]) == (40.0, 100.0)
+
+    settle_undecided("EMA Cross", settled, USER)
+
+    assert held(settled) == {("EMA Cross", "SBIN", "MIS"): left}
+
+
+def test_a_close_books_all_its_profit_on_an_undecided_leg_it_may_not_have_held(bus):
+    """The undecided leg is the sandbox's, so the Live position was the ten bought since."""
+    undecided_leg(100.0, days_ago=0)
+    trade(bus, "1", "BUY", 10, 500.0)
+
+    bus.publish(closing("2"))
+    bus.publish(fill("2", "SELL", 10, 510.0))
+    settle_undecided("EMA Cross", "sandbox", USER)
+
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, 100.0)
+
+
+def test_a_close_that_buys_books_no_part_of_a_leg_that_is_long(bus):
+    """The position was short because of what was sold by hand."""
+    trade(bus, "1", "BUY", 40, 500.0)
+    bus.publish(closing("2"))
+
+    bus.publish(part_of("2", "BUY", 30, 510.0, of=60))
+    assert the_leg()["quantity"] == 40.0
+
+    bus.publish(fill("2", "BUY", 60, 510.0))
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, 400.0)
+
+
+def test_a_close_filled_in_part_buys_back_that_part_of_a_short_leg(bus):
+    trade(bus, "1", "SELL", 100, 500.0)
+    bus.publish(closing("2"))
+
+    bus.publish(part_of("2", "BUY", 60, 490.0, of=100))
+
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (-40.0, 600.0)
+
+
+def test_a_part_without_a_price_does_not_move_the_price_of_the_rest(bus):
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(closing("2"))
+
+    bus.publish(part_of("2", "SELL", 60, 0.0, of=100))
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (40.0, 0.0)
+
+    bus.publish(fill("2", "SELL", 100, 510.0))
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, 400.0)
+
+
+def test_a_close_does_not_end_what_was_bought_after_its_part_filled(bus):
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(closing("2"))
+    bus.publish(part_of("2", "SELL", 60, 500.0, of=100))
+    trade(bus, "3", "BUY", 30, 500.0)
+
+    bus.publish(fill("2", "SELL", 100, 500.0))
+
+    assert the_leg()["quantity"] == 30.0
 
 
 @pytest.mark.parametrize("status", ["rejected", "cancelled"])
@@ -397,18 +541,7 @@ def test_a_close_that_is_refused_or_cancelled_ends_nothing(bus, status):
     trade(bus, "1", "BUY", 100, 500.0)
 
     bus.publish(closing("2"))
-    bus.publish(fill("2", "SELL", 60, 508.0, of=100, status="partially filled"))
-    bus.publish(fill("2", "SELL", 60, 508.0, of=100, status=status))
-
-    assert the_leg()["quantity"] == 100.0
-
-
-def test_a_close_that_completes_short_of_its_quantity_ends_nothing(bus):
-    """Some brokers call an order complete once what is left of it was cancelled."""
-    trade(bus, "1", "BUY", 100, 500.0)
-    bus.publish(closing("2"))
-
-    bus.publish(fill("2", "SELL", 60, 510.0, of=100))
+    bus.publish(fill("2", "SELL", 0, 0.0, of=100, status=status))
 
     assert the_leg()["quantity"] == 100.0
 
@@ -435,7 +568,7 @@ def test_a_broker_message_about_one_fill_does_not_complete_a_close(bus):
 
     bus.publish(OrderUpdateEvent(mode="live", **normalize(message)))
 
-    assert the_leg()["quantity"] == 100.0
+    assert the_leg()["quantity"] == 40.0
 
 
 def test_a_close_reported_again_does_not_end_the_next_position(bus):

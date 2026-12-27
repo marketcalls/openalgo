@@ -49,10 +49,14 @@ fix, live in [docs/releases](releases/).
   broker squares it off without telling OpenAlgo, so the strategy went on holding
   it. It ends at 03:00 IST, also if you set another `SESSION_EXPIRY_TIME`. Crypto
   positions do carry over, as they do at the exchange.
-- Nothing ends until the closing order has filled completely. One that is
-  rejected, cancelled or filled in part changes nothing, and neither does a
-  close of another contract, product or mode. What a strategy buys or sells while
-  the closing order waits stays with it.
+- Nothing ends until the closing order fills. One that is rejected or cancelled
+  before that changes nothing, and neither does a close of another contract,
+  product or mode. What a strategy buys or sells while the closing order waits
+  stays with it.
+- **A closing order that fills in part** is booked as it fills if one strategy
+  held the position. If several did, OpenAlgo cannot tell whose quantity went, so
+  each keeps its own until the position is closed completely. Profit is then
+  booked only on as much as that last order closed.
 - **Closing a delivery (CNC) position ends only what was traded that day.** Shares
   bought earlier are in your holdings and are not sold by it, so they stay with
   the strategy and no profit is booked for them.
@@ -67,6 +71,10 @@ fix, live in [docs/releases](releases/).
   - An order that filled before you pressed **Close** and that the broker reports
     after it. It stays with the strategy.
   - A position that counts in both modes ends only in the mode you close it in.
+    If that close is rejected and you then go back to 2.0.4.4 and forward again,
+    that mode does not show what 2.0.4.4 counted in between.
+  - In Sandbox, a strategy that opens the position again in the moment after
+    **Close All**, before the close is counted. It then shows both quantities.
 - **Upgrade from 2.0.4.4:** there is nothing to set and no record is removed. An
   intraday position left over from an earlier day shows no quantity from the
   first start. The profit or loss of the broker's own square-off is not known to
