@@ -214,13 +214,20 @@ def test_an_id_is_shown_as_the_name_it_stands_for(client, monkeypatch):
 # Orders the book saw no fill for.
 
 
-def test_with_a_live_order_feed_an_unfilled_order_is_not_filled(client, order_book, monkeypatch):
+@pytest.mark.parametrize(
+    ("connected", "expected", "asked"),
+    [(True, {}, []), (False, {("EMA Cross", True): (100.0, None)}, ["any"])],
+)
+def test_an_order_is_unfilled_only_if_the_order_feed_is_up_to_say_so(
+    client, order_book, monkeypatch, connected, expected, asked
+):
     rows, reads = order_book
     rows.append(row("1", "BUY", 100))
-    monkeypatch.setattr(service, "get_order_update_status", lambda: {USER: {"connected": False}})
+    status = {USER: {"connected": connected}}
+    monkeypatch.setattr(service, "get_order_update_status", lambda: status)
     place("1")
 
-    assert (read(client)["legs"], reads) == ([], [])
+    assert (held(client), reads) == (expected, asked)
 
 
 def test_an_order_of_today_is_settled_after_a_session_that_expires_in_the_afternoon(

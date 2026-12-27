@@ -5,7 +5,7 @@ strategy book knows what each strategy bought and sold through OpenAlgo, and thi
 module turns it into an answer a page can put beside the broker's positions.
 
 It reads only. Where the broker sends no order updates the book sees no fills, so
-this session's orders are settled against the order book for the answer alone:
+the day's orders are settled against the order book for the answer alone:
 the book itself is fed by order events and nothing else, or a fill could be
 counted twice.
 """
@@ -133,8 +133,8 @@ class _Fill(NamedTuple):
 def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> StrategyPositions:
     """What each of a user's strategies holds in one mode, by contract.
 
-    It adds up to the position book, so delivery shares count in the session
-    that traded them. From the next one on they are holdings.
+    It adds up to the position book, so delivery shares count on the day that
+    traded them. From the next one on they are holdings.
 
     Args:
         user_id: The trader, from their session.
@@ -151,7 +151,7 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     for leg in book["legs"]:
         shares.setdefault(_holder(leg), _Share()).add(leg)
     unconfirmed = [_holder(leg) for leg in book["unknown_legs"]]
-    if mode == LIVE and book["unfilled_orders"] and user_id not in get_order_update_status():
+    if mode == LIVE and book["unfilled_orders"] and not _feed_is_up(user_id):
         unconfirmed += _settle(shares, book["unfilled_orders"], user_id, broker)
 
     # An order without a product, which the sandbox's Close left in books before
@@ -177,6 +177,11 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
             for leg in undecided
         ],
     }
+
+
+def _feed_is_up(user_id: str) -> bool:
+    """Whether the broker is telling the book about fills now."""
+    return bool(get_order_update_status().get(user_id, {}).get("connected"))
 
 
 def _holder(row: StrategyLeg | UnfilledOrder) -> _Holder:
