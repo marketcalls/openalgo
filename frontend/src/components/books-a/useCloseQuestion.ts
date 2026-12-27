@@ -68,7 +68,8 @@ function whyWithdrawn<T extends Asked>(
 ): string | null {
   if (book.failed) return 'The positions could not be refreshed, so nothing was closed.'
   if (book.mode !== asked.mode) {
-    return `OpenAlgo changed mode while you were asked about ${MODE_NAMES[asked.mode]}, so nothing was closed.`
+    const change = book.mode ? `changed to ${MODE_NAMES[book.mode]}` : 'changed mode'
+    return `OpenAlgo ${change} while you were asked about ${MODE_NAMES[asked.mode]}, so nothing was closed.`
   }
   return whyChanged(asked, book.positions)
 }

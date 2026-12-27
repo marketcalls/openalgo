@@ -483,9 +483,13 @@ describe('Close on a shared position', () => {
     [
       'the other mode',
       book([{ ...SBIN, quantity: 9000 }], { mode: 'analyze' }),
-      'OpenAlgo changed mode',
+      'OpenAlgo changed to Sandbox while you were asked about Live',
     ],
-    ['the same quantity in the other mode', book([SBIN], { mode: 'analyze' }), 'changed mode'],
+    [
+      'the same quantity in the other mode',
+      book([SBIN], { mode: 'analyze' }),
+      'changed to Sandbox',
+    ],
     ['a refresh that failed', { status: 'error', message: 'x' }, 'could not be refreshed'],
   ])('is withdrawn, with the reason, by %s', async (_, next, reason) => {
     await open([SBIN])
@@ -588,7 +592,7 @@ describe('Close All', () => {
     ['a changed quantity', book([{ ...SBIN, quantity: 170 }, INFY]), 'positions changed'],
     ['a new position', book([SBIN, INFY, position('RELIANCE', 5)]), 'positions changed'],
     ['a position that is gone', book([SBIN]), 'positions changed'],
-    ['the other mode', book([SBIN, INFY], { mode: 'analyze' }), 'OpenAlgo changed mode'],
+    ['the other mode', book([SBIN, INFY], { mode: 'analyze' }), 'changed to Sandbox'],
     ['a refresh that failed', { status: 'error', message: 'x' }, 'could not be refreshed'],
   ])('is withdrawn, with the reason, by %s', async (_, next, reason) => {
     await open([SBIN, INFY])
