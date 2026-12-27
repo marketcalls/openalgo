@@ -476,10 +476,10 @@ ones named at the end of this section: no page sits in a centred container.
 - **[layout.scroll]** The page never scrolls sideways at any width. A wide
   table scrolls inside its own container, with the symbol column sticky.
 - **[layout.scrollbar]** A scrollbar is drawn only while it is in use: while
-  its container scrolls and, for a native bar, while the mouse is on it. It
-  keeps its place at rest, or lies over the content (`ScrollArea`), so nothing
-  moves when it shows. A container that scrolls sideways needs another cue
-  that there is more, such as a fade at its edge.
+  its container scrolls, and while the mouse is on the bar. It keeps its place
+  at rest, or lies over the content (`ScrollArea`), so nothing moves when it
+  shows. A container that scrolls sideways needs another cue that there is
+  more, such as a fade at its edge.
 - **[layout.overflow]** No text is clipped or overflows its box. Text that
   may not fit (a long symbol such as `BANKNIFTY30DEC2554000CE`, a strategy
   name) truncates with an ellipsis and carries the full text in a `title`, or

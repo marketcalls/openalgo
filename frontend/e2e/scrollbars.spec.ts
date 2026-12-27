@@ -49,12 +49,23 @@ test("the rail's scrollbar shows while its list scrolls and hides again", async 
   const rail = page.getByRole('navigation', { name: 'Main' })
   const bar = rail.locator('[data-slot=scroll-area-scrollbar]')
   await expect(rail.getByRole('link', { name: 'Positions' })).toBeVisible()
-  await expect(bar).toHaveCount(0)
+  await expect(bar).toHaveCSS('opacity', '0')
 
   await rail.getByRole('link', { name: 'Positions' }).hover()
   await page.mouse.wheel(0, 120)
-  await expect(bar).toBeVisible()
-  await expect(bar).toHaveCount(0)
+  await expect(bar).toHaveCSS('opacity', '1')
+  await expect(bar).toHaveCSS('opacity', '0')
+})
+
+test('a mouse at the edge finds a hidden scrollbar and keeps it', async ({ page }) => {
+  await openDashboard(page)
+  const rail = page.getByRole('navigation', { name: 'Main' })
+  const bar = rail.locator('[data-slot=scroll-area-scrollbar]')
+  await expect(bar).toHaveCSS('opacity', '0')
+  const box = await bar.boundingBox()
+  await page.mouse.move((box?.x ?? 0) + 4, (box?.y ?? 0) + 40)
+  await page.waitForTimeout(1200)
+  await expect(bar).toHaveCSS('opacity', '1')
 })
 
 test('the rail folds and opens from its head', async ({ page }) => {

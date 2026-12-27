@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SCROLLBAR_HIDE_MS, showScrollbarsInUse } from './scrollbars'
+import { MOUSE_CHECK_MS, SCROLLBAR_HIDE_MS, showScrollbarsInUse } from './scrollbars'
 
 let stop: () => void
 let list: HTMLElement
@@ -12,13 +12,12 @@ function layOut(element: HTMLElement, sizes: Record<string, number>) {
   }
 }
 
-function moveMouse(x: number, at: number, init: { pointerType?: string } = {}) {
+function movePointer(x: number, pointerType = 'mouse') {
   const event = new MouseEvent('pointermove', { bubbles: true })
   Object.defineProperties(event, {
-    pointerType: { value: init.pointerType ?? 'mouse' },
+    pointerType: { value: pointerType },
     offsetX: { value: x },
     offsetY: { value: 50 },
-    timeStamp: { value: at },
   })
   list.dispatchEvent(event)
 }
@@ -69,26 +68,53 @@ describe('showScrollbarsInUse', () => {
     expect(shown(document.documentElement)).toBe(true)
   })
 
-  it('shows the bar while the mouse is on it, and not over the content', () => {
-    moveMouse(100, 1000)
+  it('shows the bar as long as the mouse is on it, and not over the content', () => {
+    movePointer(100)
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
     expect(shown(list)).toBe(false)
-    moveMouse(195, 2000)
+
+    movePointer(195)
+    vi.advanceTimersByTime(SCROLLBAR_HIDE_MS * 5)
     expect(shown(list)).toBe(true)
+
+    movePointer(100)
+    vi.advanceTimersByTime(MOUSE_CHECK_MS + SCROLLBAR_HIDE_MS)
+    expect(shown(list)).toBe(false)
+  })
+
+  it('sees a mouse that is flicked to the bar and stops there', () => {
+    movePointer(100)
+    vi.advanceTimersByTime(1)
+    movePointer(195)
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
+    expect(shown(list)).toBe(true)
+  })
+
+  it('hides the bar when the mouse leaves the window from it', () => {
+    movePointer(195)
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
+    document.documentElement.dispatchEvent(new Event('pointerleave'))
+    vi.advanceTimersByTime(SCROLLBAR_HIDE_MS)
+    expect(shown(list)).toBe(false)
   })
 
   it('shows nothing at the edge of an element that has nothing to scroll', () => {
     layOut(list, { scrollHeight: 100 })
-    moveMouse(195, 1000)
+    movePointer(195)
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
     expect(shown(list)).toBe(false)
   })
 
   it('leaves a finger at the edge alone', () => {
-    moveMouse(195, 1000, { pointerType: 'touch' })
+    movePointer(195, 'touch')
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
     expect(shown(list)).toBe(false)
   })
 
   it('leaves no mark and no listener behind when stopped', () => {
     list.dispatchEvent(new Event('scroll'))
+    movePointer(195)
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
     stop()
     expect(shown(list)).toBe(false)
     list.dispatchEvent(new Event('scroll'))

@@ -15,9 +15,8 @@ fix, live in [docs/releases](releases/).
   under the mouse; click it to open the rail. On a touch screen the open icon
   always shows. The rail stays as you left it, as before.
 - **Scroll bars show only while you scroll**, on every page, and hide again a
-  moment later. On a page or a table, moving the mouse to the bar's place at
-  the edge shows it too, so it can still be dragged. Nothing on the page moves
-  when a bar shows.
+  moment later. Moving the mouse to a bar's place at the edge shows it too, so
+  it can still be dragged. Nothing on the page moves when a bar shows.
 - **Upgrade from 2.0.4.4:** there is nothing to set. Folded, the logo no longer
   leads to the Dashboard; the first icon below it does.
 

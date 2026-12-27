@@ -191,6 +191,19 @@ describe('AppChrome side rail', () => {
     )
   })
 
+  it('stays on the page when the folded logo is double clicked', async () => {
+    renderChrome('/positions')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand navigation' }))
+    // The logo's link is now where the pointer is.
+    fireEvent.click(within(rail()).getByRole('link', { name: 'OpenAlgo' }))
+    expect(screen.getByRole('banner')).toHaveTextContent('Positions')
+
+    await new Promise((resolve) => setTimeout(resolve, 510))
+    fireEvent.click(within(rail()).getByRole('link', { name: 'OpenAlgo' }))
+    expect(screen.getByRole('banner')).toHaveTextContent('Dashboard')
+  })
+
   it('keeps the keyboard on the toggle, so a second press undoes the first', async () => {
     const user = userEvent.setup()
     renderChrome('/dashboard')

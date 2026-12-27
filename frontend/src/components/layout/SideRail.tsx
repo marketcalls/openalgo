@@ -1,4 +1,5 @@
 import { ExternalLink, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { type MouseEvent, useRef } from 'react'
 import { Link, useLocation } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
@@ -11,6 +12,9 @@ import { cn } from '@/lib/utils'
 import { BrandMark } from './BrandMark'
 import { NavEntryLink } from './NavEntryLink'
 import { TOOL_HREFS } from './navPlace'
+
+// A second click this soon after the first belongs to it: the system's default for a double click.
+const DOUBLE_CLICK_MS = 500
 
 // Rows are 36 on tablets, where the rail is tapped, and 28 from 1280.
 const ROW =
@@ -70,7 +74,7 @@ function RailItem({
 
 interface RailToggleProps {
   expanded: boolean
-  onToggle: () => void
+  onToggle: (event: MouseEvent) => void
 }
 
 /**
@@ -132,6 +136,17 @@ export function SideRail({ expanded, onToggle, className }: SideRailProps) {
     TOOL_HREFS
   )
 
+  // Opening the rail puts the link to the dashboard under the pointer, where
+  // the second half of a double click would leave the page and its unsaved input.
+  const toggledAt = useRef(Number.NEGATIVE_INFINITY)
+  const toggle = (event: MouseEvent) => {
+    toggledAt.current = event.timeStamp
+    onToggle()
+  }
+  const refuseDoubleClick = (event: MouseEvent) => {
+    if (event.timeStamp - toggledAt.current < DOUBLE_CLICK_MS) event.preventDefault()
+  }
+
   return (
     <nav
       aria-label="Main"
@@ -153,12 +168,13 @@ export function SideRail({ expanded, onToggle, className }: SideRailProps) {
         {expanded && (
           <Link
             to="/dashboard"
+            onClick={refuseDoubleClick}
             className="flex items-center gap-3 rounded-md outline-ring outline-offset-2 focus-visible:outline-2"
           >
             <BrandMark />
           </Link>
         )}
-        <RailToggle expanded={expanded} onToggle={onToggle} />
+        <RailToggle expanded={expanded} onToggle={toggle} />
       </div>
 
       {/* Its bar lies over the list and takes no width, so the rows stay centred. */}
