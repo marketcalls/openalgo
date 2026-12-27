@@ -16,13 +16,23 @@ fix, live in [docs/releases](releases/).
 - **Group or filter by strategy** in **Settings**. Each row is then one
   strategy's share, with its own quantity, average price and P&L. A figure that
   OpenAlgo's own orders do not explain shows `--`, not a guess. Without a
-  strategy filter, Total P&L stays the broker's.
+  strategy filter, Total P&L stays the broker's. With one, a line above the table
+  says how many positions it hides because they are not confirmed.
+- **Strategies that cancel each other out keep their shares.** One long 100 and
+  one short 100 are 0 at the broker, and each still shows its own 100.
+- A strategy that is itself called Manual reads `"Manual" (strategy)`.
 - **Not confirmed** marks a part OpenAlgo cannot place: an order it has not seen
   fill, or a trade from before Live and Sandbox were kept apart. For the second,
   a notice above the table asks once whether it was Live or Sandbox.
 - **Close asks first when a position has more than one holder**, or when the
   page cannot tell who holds it, because the broker closes the whole position. A
   position with one known holder closes at once, as before.
+- **The question names the mode, Live or Sandbox, and does not change under
+  you.** If the mode or the quantity changes while Close or Close All is asking,
+  the question goes away, nothing is closed, and a message says why.
+- **When you switch mode, the old positions go at once**, and Close All waits for
+  the new ones. A switch made in another tab shows at the next refresh. Close All
+  is also off after a refresh that failed, until one succeeds.
 - **Close All counts and names every position it closes**, and says how many
   your filters hide. It counted only the rows shown, and closed them all.
 - **The CSV export has a Strategy column** after Product and holds the rows

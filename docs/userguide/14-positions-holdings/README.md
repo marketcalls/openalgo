@@ -13,8 +13,10 @@ Quantity is units, with positive net quantity long, negative short and zero flat
 Open **Positions** in the side rail (or the top bar; on a phone, the bottom bar) or `/positions`. Read symbol, exchange, product, strategy, net quantity, average price, LTP and P&L. Use the page's filters, sorting, Refresh and export controls to inspect the book. Price updates depend on feed availability; use broker books when reconciling a discrepancy.
 
 - **Chart** opens the instrument in `/trading`.
-- **Close** on a nonzero row requests a market exit for that symbol, exchange and product. It always closes the whole position at the broker. When more than one strategy holds it, or a strategy and you, or when the page cannot tell who holds it, Close first asks and names the whole quantity and each known holder. A squared-off row has no Close button.
-- **Close All** asks for confirmation and requests exits for the account's open positions, whatever the filters show. The question names each of them and says how many your filters hide. Review all exposure before confirming.
+- **Close** on a nonzero row requests a market exit for that symbol, exchange and product. It always closes the whole position at the broker. When more than one strategy holds it, or a strategy and you, or when the page cannot tell who holds it, Close first asks and names the mode (Live or Sandbox), the whole quantity and each known holder. A squared-off row has no Close button.
+- **Close All** asks for confirmation and requests exits for the account's open positions, whatever the filters show. The question names the mode and each position, and says how many your filters hide. Review all exposure before confirming. Close All is off after a refresh that failed, because the page can no longer say what is open; press Refresh.
+
+If the mode or a quantity changes while Close or Close All is asking, the question goes away, nothing is closed and a message says why. Press the button again to see the position as it is now. A switch of mode made in another tab shows here at the next refresh, so press Refresh before you close anything after one.
 
 ### Positions by strategy
 
@@ -27,14 +29,15 @@ The broker keeps one position per contract. OpenAlgo splits it between your stra
 | EMA Cross + Manual | Two holders share it |
 | 3 holders | More than two share it |
 | Not confirmed | OpenAlgo cannot say whose this part is: a strategy's order has not been seen to fill, or the trade is from before Live and Sandbox were kept apart |
+| "Manual" (strategy) | A strategy that is itself called Manual |
 | `--` | The strategies could not be read. The positions themselves are correct; press Refresh to try again |
 
-Point at a tag with a dotted line, move to it with the keyboard or tap it to see each share or the reason. Shares can point in opposite directions: 100 bought by one strategy and 150 sold by another is a position of -50. If you sell part of a strategy's quantity in the broker's own app, Manual shows a negative quantity.
+Point at a tag with a dotted line, move to it with the keyboard or tap it to see each share or the reason. Shares can point in opposite directions: 100 bought by one strategy and 150 sold by another is a position of -50. If you sell part of a strategy's quantity in the broker's own app, Manual shows a negative quantity. Two strategies can also cancel each other out: the broker then shows 0 and has nothing to close, while each strategy still shows its own share.
 
 In **Settings**, choose **Strategy** under Grouping to see the shares under each strategy, or pick names under Strategy to see only theirs. Each row is then one share.
 
 - A share's average price and P&L come from its own orders. When they do not explain the whole share, the figure is `--`, and so is any total that needs it. This is usual for Manual when you traded in the broker's own app.
-- Without a strategy filter, Total P&L is the broker's. With one, it is the total of the rows shown.
+- Without a strategy filter, Total P&L is the broker's. With one, it is the total of the rows shown, and a line above the table says how many positions the filter hides because they are not confirmed.
 - The shares are OpenAlgo's own count. The broker's average can differ, so the P&L of the shares need not add up to the broker's P&L for the position.
 - Export writes the rows shown, with a Strategy column.
 
