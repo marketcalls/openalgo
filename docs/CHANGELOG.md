@@ -94,7 +94,9 @@ fix, live in [docs/releases](releases/).
   as placed by hand.
 - **What is not known is said, not guessed.** With a broker that sends OpenAlgo no
   order updates, today's orders are checked against its order book. An order
-  of an earlier day that cannot be checked is listed as not confirmed.
+  of an earlier day that cannot be checked is listed as not confirmed. So is an
+  order that was waiting when you pressed **Close** and has filled, unless your
+  position at the broker shows that the close took it too.
 - **Delivery (CNC) shares count on the day they are traded.** From the next
   trading day they are in your holdings, and the position shows only that day's
   trades, so a strategy's part does too. When it already held shares, the price

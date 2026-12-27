@@ -73,6 +73,7 @@ from sqlalchemy import (
     and_,
     false,
     inspect,
+    or_,
     text,
 )
 from sqlalchemy.engine import Engine
@@ -258,6 +259,10 @@ class UnfilledOrder(TypedDict):
     placed_at: str
     placed_today: bool
     closes_position: bool
+    booked_quantity: float
+    booked_notional: float
+    #: What a close still has to end of each strategy: 0 where that is not known.
+    to_end: dict[str, float]
 
 
 class OpenBook(TypedDict):
@@ -1117,6 +1122,15 @@ def _position_part(leg: Any, today: str) -> StrategyLeg | None:
     return {**whole, "quantity": part, "average_price": average}
 
 
+def _by_strategy(held: dict[str, float | None], strategies: dict[str, str]) -> dict[str, float]:
+    """What a close has to end, by strategy. One has a second leg where one names no owner."""
+    totals: dict[str, float] = {}
+    for leg_id, part in held.items():
+        if strategy := strategies.get(leg_id):
+            totals[strategy] = totals.get(strategy, 0.0) + (part or 0.0)
+    return totals
+
+
 def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     """What one user's strategies hold in one mode, and what is still unexplained.
 
@@ -1133,7 +1147,7 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     arrived: the order may be open, rejected or cancelled, or it may have filled
     without the broker reporting it, so a caller settles each against the
     orderbook. A part-filled order is not listed, because a tag does not carry
-    the quantity ordered, nor is an intraday order of an earlier day, whose
+    the quantity ordered, unless it is a close that has more to end, nor is an intraday order of an earlier day, whose
     position ended with that day whether it filled or not.
 
     Raises:
@@ -1156,11 +1170,13 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
         parts = [(row, _position_part(row, today)) for row in shown]
         tags: list[Any] = (
             db_session.query(StrategyOrderTag)
-            .filter_by(mode=mode, applied_quantity=0.0)
+            .filter_by(mode=mode)
+            .filter(or_(StrategyOrderTag.applied_quantity == 0, StrategyOrderTag.closes_position))
             .filter(StrategyOrderTag.user_id.in_(owners))
             .order_by(StrategyOrderTag.id)
             .all()
         )
+        strategies = {str(row.id): row.strategy for row in rows if row.mode == mode}
         unfilled: list[UnfilledOrder] = [
             {
                 "orderid": tag.orderid,
@@ -1171,11 +1187,15 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
                 "placed_at": tag.created_at.isoformat(),
                 "placed_today": placed_today,
                 "closes_position": tag.closes_position,
+                "booked_quantity": float(tag.applied_quantity or 0),
+                "booked_notional": float(tag.applied_notional or 0),
+                "to_end": _by_strategy(tag.legs_at_close or {}, strategies),
             }
             for tag, placed_today in (
                 (tag, _exchange_day_of(tag.created_at) == get_exchange_date()) for tag in tags
             )
-            if placed_today or not _ends_with_its_day(tag)
+            if (placed_today or not _ends_with_its_day(tag))
+            and (tag.legs_at_close or not tag.applied_quantity)
         ]
         return {
             "legs": [part for _, part in parts if part],
