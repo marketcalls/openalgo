@@ -1,4 +1,4 @@
-import { BarChart3, BookOpen, LogOut, Moon, Sun, Zap } from 'lucide-react'
+import { BarChart3, LogOut, Moon, Sun, Zap } from 'lucide-react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { authApi } from '@/api/auth'
@@ -8,11 +8,14 @@ import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
+import { isOffsite, type NavItem } from '@/config/navigation'
+import { useAccountMenu } from '@/hooks/useAccountMenu'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -73,6 +76,27 @@ function ModeGlyph({ toggling, live }: { toggling: boolean; live: boolean }) {
   return live ? <Zap className="size-4" /> : <BarChart3 className="size-4" />
 }
 
+function MenuPage({ item }: { item: NavItem }) {
+  const navigate = useNavigate()
+  if (item.external) {
+    const newTab = isOffsite(item) ? { target: '_blank', rel: 'noopener noreferrer' } : {}
+    return (
+      <DropdownMenuItem asChild className="cursor-pointer">
+        <a href={item.href} {...newTab}>
+          <item.icon />
+          {item.label}
+        </a>
+      </DropdownMenuItem>
+    )
+  }
+  return (
+    <DropdownMenuItem onSelect={() => navigate(item.href)} className="cursor-pointer">
+      <item.icon />
+      {item.label}
+    </DropdownMenuItem>
+  )
+}
+
 /**
  * The account end of the app's header: the broker, which mode the platform is
  * in, the switch between Live and Analyze, light or dark, and the profile menu.
@@ -88,8 +112,18 @@ function ModeGlyph({ toggling, live }: { toggling: boolean; live: boolean }) {
  * theme toggle move into the phone menu (`AccountModeActions`). The toolbar
  * sizes everything to the terminal's 28px controls and keeps all four at every
  * width.
+ *
+ * `menu` says what the profile menu holds. `account` is the account's own pages
+ * and Logout, where the rail or the phone menu lists every other page. `pages`
+ * adds those pages in groups, where nothing else on the screen leads to them.
  */
-export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | 'toolbar' }) {
+export function AccountControls({
+  variant = 'navbar',
+  menu,
+}: {
+  variant?: 'navbar' | 'toolbar'
+  menu: 'account' | 'pages'
+}) {
   const navigate = useNavigate()
   const [showLogoutDialog, setShowLogoutDialog] = useState(false)
   const { user, logout } = useAuthStore()
@@ -104,8 +138,7 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
   } = useModeControls()
   const toolbar = variant === 'toolbar'
 
-  // Profile menu filtered by broker capabilities (shared hook, issue #1480)
-  const filteredProfileMenuItems = useProfileMenuItems()
+  const { account, groups } = useAccountMenu()
 
   const handleLogout = async () => {
     try {
@@ -188,37 +221,29 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
             </span>
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-56">
-          {filteredProfileMenuItems.map((item) =>
-            item.external ? (
-              <DropdownMenuItem key={item.href} asChild className="cursor-pointer">
-                <a href={item.href} className="flex items-center">
-                  <item.icon className="size-4" />
-                  {item.label}
-                </a>
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem
-                key={item.href}
-                onSelect={() => navigate(item.href)}
-                className="cursor-pointer"
-              >
-                <item.icon className="size-4" />
-                {item.label}
-              </DropdownMenuItem>
-            )
+        <DropdownMenuContent align="end" className={cn('w-56', menu === 'pages' && 'sm:w-96')}>
+          {account.map((item) => (
+            <MenuPage key={item.href} item={item} />
+          ))}
+          {menu === 'pages' && (
+            // Two columns, so Logout stays in view on a laptop's window.
+            <div className="sm:columns-2 sm:gap-1">
+              {groups.map((group) => (
+                <DropdownMenuGroup
+                  key={group.label}
+                  aria-label={group.label}
+                  className="break-inside-avoid"
+                >
+                  <DropdownMenuLabel aria-hidden="true" className="pt-2 pb-1">
+                    {group.label}
+                  </DropdownMenuLabel>
+                  {group.items.map((item) => (
+                    <MenuPage key={item.href} item={item} />
+                  ))}
+                </DropdownMenuGroup>
+              ))}
+            </div>
           )}
-          <DropdownMenuItem asChild>
-            <a
-              href="https://docs.openalgo.in"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-2"
-            >
-              <BookOpen className="size-4" />
-              Docs
-            </a>
-          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={() => setShowLogoutDialog(true)}>
             <LogOut className="size-4" />

@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { isActiveRoute, navItems } from '@/config/navigation'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { LG_UP_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
+import { LG_UP_QUERY, PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { AccountControls } from './AccountControls'
 import { BrandMark } from './BrandMark'
@@ -50,6 +50,8 @@ export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps) {
     lg: useMediaQuery(BREAKPOINT_QUERY.lg),
     xl: useMediaQuery(BREAKPOINT_QUERY.xl),
   }
+  // A phone has no tabs; its menu button lists every page.
+  const phone = useMediaQuery(PHONE_QUERY)
   const overflowItems = navItems.filter((item) => item.collapseBelow && !shown[item.collapseBelow])
   const moreActive = overflowItems.some((item) => isActive(item.href))
 
@@ -162,7 +164,7 @@ export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps) {
         <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-3">
           <UpdateBadge />
           <div className="flex items-center md:gap-1">
-            <AccountControls />
+            <AccountControls menu={phone ? 'account' : 'pages'} />
           </div>
         </div>
       </div>

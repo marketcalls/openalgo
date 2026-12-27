@@ -22,7 +22,7 @@ Funds load when the page opens and refresh after relevant order events and mode 
 
 The master-contract indicator shows **Checking**, **Downloading**, **Ready** (with a symbol count when available), or **Error**. OpenAlgo checks its status every five seconds until it is ready. Wait for readiness before searching for contracts or starting strategies that need symbol mappings.
 
-Use **Master Contract** from the profile menu to inspect the download. If it fails, check your broker connection and application logs.
+Use **Master Contract** in the side rail to inspect the download. If it fails, check your broker connection and application logs.
 
 ## Quick Access
 

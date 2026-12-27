@@ -1,7 +1,8 @@
 # Alerts
 
 OpenAlgo can tell you what your orders and your agent bots did on Telegram,
-WhatsApp, Slack and Discord. The **Alerts** page (`/alerts`, in the profile menu) shows every
+WhatsApp, Slack and Discord. The **Alerts** page (`/alerts`, under Automate in the side rail,
+or in the profile menu with the Top bar style) shows every
 channel in one place:
 
 - a card per channel with how it stands, an on/off switch, a test button and a

@@ -398,6 +398,8 @@ describe('terminal header', () => {
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: 'Profile' })).toBeVisible()
     expect(within(menu).getByRole('menuitem', { name: 'Logout' })).toBeVisible()
+    // No rail or tabs here: the menu itself leads to the other pages.
+    expect(within(menu).getByRole('menuitem', { name: 'Docs' })).toBeVisible()
   })
 })
 
