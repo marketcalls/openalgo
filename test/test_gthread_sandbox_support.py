@@ -120,7 +120,8 @@ def remove_symbols(specs) -> None:
 
 
 def prepare_databases() -> None:
-    """Create the sandbox tables once per process, and put the shared state right.
+    """Create the sandbox and strategy book tables once per process, and put the
+    shared state right.
 
     Every call also reseeds the symbol master (see :func:`seed_symbols`) and
     switches charges off. These suites pin margin and P&L arithmetic under
@@ -134,6 +135,7 @@ def prepare_databases() -> None:
     """
     global _prepared
     if not _prepared:
+        from database import strategy_book_db
         from database.sandbox_db import init_db as init_sandbox_db
         from database.symbol import init_db as init_symbol_db
 
@@ -142,6 +144,7 @@ def prepare_databases() -> None:
         except Exception:
             pass
         init_sandbox_db()
+        strategy_book_db.Base.metadata.create_all(bind=strategy_book_db.engine)
         _prepared = True
     seed_symbols()
     set_charges(False)

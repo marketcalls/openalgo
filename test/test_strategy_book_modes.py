@@ -7,15 +7,18 @@ trigger acts on them with real money.
 
 from __future__ import annotations
 
+import inspect
 from datetime import date, timedelta
 from typing import Any, cast
 
 import pytest
+from flask import Flask, session
 from sqlalchemy import create_engine
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
-from test_gthread_sandbox_support import prepare_databases
+from test_gthread_sandbox_support import prepare_databases, reset_user
 
+import blueprints.sandbox as sandbox_views
 import database.auth_db as auth_db
 import database.strategy_book_db as book
 import subscribers.strategy_book_subscriber as subscriber
@@ -333,3 +336,74 @@ def test_an_open_book_that_cannot_be_read_is_not_an_empty_one(own_book, monkeypa
 
     with pytest.raises(book.StrategyBookUnavailable):
         book.get_open_book(USER, "live")
+
+
+# Resetting the sandbox.
+
+
+def test_resetting_the_sandbox_clears_its_part_of_the_book_only(own_book):
+    trade("analyze", "26122700000001", "BUY", 100, 500.0)
+    trade("analyze", "26122700000002", "SELL", 100, 450.0)
+    trade("live", "261227000000001", "BUY", 10, 600.0)
+    assert breakout("analyze")["today_total"] == -5000.0
+
+    assert book.clear_sandbox_book(USER, orders_deleted=True) == 1
+
+    assert breakout("analyze")["today_total"] == 0.0
+    assert breakout("live", position(10, 610.0))["total"] == 100.0
+    assert book.get_order_tag("26122700000001", "sandbox") is None
+    assert book.get_order_tag("261227000000001", "live") is not None
+
+
+def test_a_reset_that_keeps_the_orders_still_books_the_one_left_resting(own_book):
+    trade("analyze", "26122700000001", "BUY", 100, 500.0)
+    book.record_order_tag("26122700000002", USER, "Breakout", "SBIN", "NSE", "MIS", mode="sandbox")
+
+    book.clear_sandbox_book(USER, orders_deleted=False)
+    book.apply_fill("26122700000001", 100, 500.0, "BUY", mode="sandbox")
+    book.apply_fill("26122700000002", 7, 400.0, "BUY", mode="sandbox")
+
+    assert [leg["quantity"] for leg in book.get_strategy_legs("sandbox")] == [7.0]
+
+
+def press_reset(monkeypatch):
+    """The reset on the sandbox page, without writing its settings."""
+    monkeypatch.setattr(sandbox_views, "set_config", lambda *_: True)
+    app = Flask(__name__)
+    app.secret_key = "test-only"
+    with app.test_request_context(json={}, method="POST"):
+        session["user"] = USER
+        return app.make_response(inspect.unwrap(sandbox_views.reset_config)())
+
+
+def test_the_reset_on_the_sandbox_page_clears_the_sandbox_legs(own_book, monkeypatch):
+    prepare_databases()
+    trade("analyze", "26122700000001", "BUY", 100, 500.0)
+
+    assert press_reset(monkeypatch).status_code == 200
+    assert book.get_strategy_legs("sandbox") == []
+
+
+def test_a_reset_that_fails_keeps_the_book_with_the_positions(own_book, monkeypatch):
+    def locked(*_):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(sandbox_views, "_wipe_sandbox_account", locked)
+    trade("analyze", "26122700000001", "BUY", 100, 500.0)
+
+    assert press_reset(monkeypatch).status_code == 500
+    assert [leg["quantity"] for leg in book.get_strategy_legs("sandbox")] == [100.0]
+
+
+def test_the_weekly_funds_reset_clears_the_sandbox_legs(own_book):
+    from sandbox.fund_manager import FundManager
+
+    prepare_databases()
+    reset_user(USER)
+    trade("analyze", "26122700000001", "BUY", 100, 500.0)
+    trade("live", "261227000000001", "BUY", 10, 600.0)
+    funds = FundManager(USER)
+    funds._reset_funds(funds._ensure_funds_initialized())
+
+    assert book.get_strategy_legs("sandbox") == []
+    assert [leg["quantity"] for leg in book.get_strategy_legs("live")] == [10.0]
