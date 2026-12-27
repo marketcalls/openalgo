@@ -25,7 +25,14 @@ from utils import runtime
 from utils.broker_backpressure import BrokerBusyError, busy_response
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    close_all_outcome,
+    read_close_all_book,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
+)
 from utils.smart_order_guard import (
     POSITION_BOOK_TTL_SECONDS,
     SMART_ORDER_LOCK_WAIT_SECONDS,
@@ -178,8 +185,9 @@ def get_positions(auth, strict=False):
         strict: Read AliceBlue's answer by its published meaning, which the
             smart order needs. "Failed to retrieve the position book" is the
             text of EC919, a read that failed, so it is an error here, the
-            same as the bare code. The Positions page and close all (strict
-            False) keep reading it as an empty book, as they always have.
+            same as the bare code. Close all also passes True, so a failed
+            read is not treated as a flat book. The Positions page keeps
+            reading it as an empty book, as it always has.
     """
     response = get_api_response("/open-api/od/v1/positions", auth)
     result = _extract_result(response)
@@ -500,51 +508,46 @@ def place_smartorder_api(data, auth):
 
 def close_all_positions(current_api_key, auth):
     AUTH_TOKEN = auth
-    # Fetch the current open positions
-    positions_response = get_positions(AUTH_TOKEN)
+    positions_response, unread = read_close_all_book(
+        "aliceblue", lambda: get_positions(AUTH_TOKEN, strict=True), _position_book_ok
+    )
+    if unread:
+        return unread
 
-    if isinstance(positions_response, dict):
-        if positions_response.get("stat") == "Not_Ok":
-            logger.debug(f"Error fetching position data: {positions_response.get('emsg')}")
-            positions_response = {}
-
-    # Check if the positions data is null or empty
-    if positions_response is None or not positions_response:
+    if not isinstance(positions_response, list) or not positions_response:
         return {"message": "No Open Positions Found"}, 200
 
-    if positions_response:
-        # Loop through each position to close
-        for position in positions_response:
-            # Skip if net quantity is zero
-            if int(position["Netqty"]) == 0:
-                continue
+    failures: list[str] = []
+    for position in positions_response:
+        if int(position["Netqty"]) == 0:
+            continue
 
-            # Determine action based on net quantity
-            action = "SELL" if int(position["Netqty"]) > 0 else "BUY"
-            quantity = abs(int(position["Netqty"]))
+        action = "SELL" if int(position["Netqty"]) > 0 else "BUY"
+        quantity = abs(int(position["Netqty"]))
+        symbol = get_oa_symbol(position["Tsym"], position["Exchange"])
+        if not symbol:
+            failures.append(unresolved_square_off(position["Tsym"], position["Exchange"]))
+            continue
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": position["Exchange"],
+            "pricetype": "MARKET",
+            "product": position["Pcode"],
+            "quantity": str(quantity),
+        }
 
-            # Get OA Symbol before sending to Place Order
-            symbol = get_oa_symbol(position["Tsym"], position["Exchange"])
-            # Prepare the order payload
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": position["Exchange"],
-                "pricetype": "MARKET",
-                "product": position["Pcode"],
-                "quantity": str(quantity),
-            }
+        logger.debug(f"{place_order_payload}")
+        res, api_response, orderid = place_order_api(place_order_payload, AUTH_TOKEN)
+        logger.debug(f"{api_response}")
+        reason = square_off_failure(res, api_response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({position['Exchange']}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-            logger.debug(f"{place_order_payload}")
-
-            # Place the order to close the position
-            _, api_response, _ = place_order_api(place_order_payload, AUTH_TOKEN)
-
-            logger.debug(f"{api_response}")
-
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 # ─── Cancel order ─────────────────────────────────────────────────────────────

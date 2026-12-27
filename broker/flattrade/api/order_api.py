@@ -24,7 +24,14 @@ from database.token_db import get_br_symbol, get_symbol, get_token
 from utils.broker_backpressure import BrokerBusyError, BusyResponse, busy_response
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    close_all_outcome,
+    read_close_all_book,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
@@ -348,57 +355,53 @@ def place_smartorder_api(data, auth):
 
 
 def close_all_positions(current_api_key, auth):
-    # Fetch the current open positions
     AUTH_TOKEN = auth
+    positions_response, unread = read_close_all_book(
+        "flattrade", lambda: get_positions(AUTH_TOKEN), _position_book_ok
+    )
+    if unread:
+        return unread
 
-    positions_response = get_positions(AUTH_TOKEN)
-
-    # Check if the positions data is null or empty
-    if positions_response is None or positions_response[0]["stat"] == "Not_Ok":
+    if not isinstance(positions_response, list) or not positions_response:
         return {"message": "No Open Positions Found"}, 200
 
     refused = 0
     attempted = 0
-    if positions_response:
-        # Loop through each position to close
-        for position in positions_response:
-            # Skip if net quantity is zero
-            if int(position["netqty"]) == 0:
-                continue
+    failures: list[str] = []
+    for position in positions_response:
+        if int(position["netqty"]) == 0:
+            continue
 
-            # Determine action based on net quantity
-            action = "SELL" if int(position["netqty"]) > 0 else "BUY"
-            quantity = abs(int(position["netqty"]))
+        action = "SELL" if int(position["netqty"]) > 0 else "BUY"
+        quantity = abs(int(position["netqty"]))
+        symbol = get_symbol(position["token"], position["exch"])
+        logger.debug(f"The Symbol is {symbol}")
+        if not symbol:
+            failures.append(unresolved_square_off(position["token"], position["exch"]))
+            continue
 
-            # get openalgo symbol to send to placeorder function
-            symbol = get_symbol(position["token"], position["exch"])
-            logger.debug(f"The Symbol is {symbol}")
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": position["exch"],
+            "pricetype": "MARKET",
+            "product": reverse_map_product_type(position["prd"]),
+            "quantity": str(quantity),
+        }
 
-            # Prepare the order payload
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": position["exch"],
-                "pricetype": "MARKET",
-                "product": reverse_map_product_type(position["prd"]),
-                "quantity": str(quantity),
-            }
-
-            logger.debug(f"{place_order_payload}")
-
-            # Place the order to close the position
-            res, response, orderid = place_order_api(place_order_payload, auth)
-            attempted += 1
-            if isinstance(res, BusyResponse):
-                refused += 1
-
-            # logger.debug(f"{res}")
-            # logger.debug(f"{response}")
-            # logger.debug(f"{orderid}")
-
-            # Note: Ensure place_order_api handles any errors and logs accordingly
+        logger.debug(f"{place_order_payload}")
+        res, response, orderid = place_order_api(place_order_payload, auth)
+        attempted += 1
+        if isinstance(res, BusyResponse):
+            refused += 1
+            failures.append(f"{symbol} ({position['exch']}): the broker was busy")
+            continue
+        reason = square_off_failure(res, response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({position['exch']}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
     if refused:
         # Only under the gthread worker, where the order window refuses a
@@ -414,7 +417,7 @@ def close_all_positions(current_api_key, auth):
             ),
         }, 429
 
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

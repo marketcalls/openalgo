@@ -18,6 +18,8 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
 )
@@ -152,7 +154,6 @@ def _invalidate_position_cache(auth):
     _position_cache.invalidate(auth)
 
 
-
 def get_open_position(tradingsymbol, exchange, product, auth):
     """Get open position for a specific symbol."""
     # Convert Trading Symbol from OpenAlgo Format to Broker Format Before Search in OpenPosition
@@ -248,7 +249,9 @@ def place_order_api(data, auth):
         # Prepare headers
         headers = {"Authorization": api_session_key, "Content-Type": "application/json"}
 
-        logger.debug(f"Place order payload being sent to Definedge: {json.dumps(newdata, indent=2)}")
+        logger.debug(
+            f"Place order payload being sent to Definedge: {json.dumps(newdata, indent=2)}"
+        )
 
         # Make the API request
         url = get_url("/placeorder")
@@ -446,35 +449,19 @@ def close_all_positions(current_api_key, auth):
     # Fetch the current open positions
     logger.debug("Fetching current open positions...")
     try:
-        positions_response = get_positions(auth)
+        positions_response, unread = read_close_all_book(
+            "definedge", lambda: get_positions(auth), _position_book_ok
+        )
     except BrokerBusyError as busy:
         # Refused under the gthread worker: the book was never read, so
         # this must not be reported as "No Open Positions Found".
         return {"status": "error", "message": str(busy)}, 429
+    if unread:
+        return unread
 
-    # Log the raw response for debugging
     logger.debug(
         f"Positions response: {json.dumps(positions_response, indent=2) if positions_response else 'None'}"
     )
-
-    # Check if the positions data is null or empty
-    if not positions_response:
-        logger.error("Failed to retrieve positions - response is None")
-        return {"message": "No Open Positions Found", "status": "success"}, 200
-
-    # Check for successful response based on Definedge format
-    is_successful = (
-        positions_response.get("stat") == "Ok"
-        or positions_response.get("status") == "SUCCESS"
-        or positions_response.get("status") == "OK"
-    )
-
-    if not is_successful:
-        error_msg = positions_response.get(
-            "emsg", positions_response.get("message", "Unknown error")
-        )
-        logger.error(f"Failed to retrieve positions: {error_msg}")
-        return {"message": "No Open Positions Found", "status": "success"}, 200
 
     # Get positions data - check different possible field names
     positions_data = positions_response.get("data", positions_response.get("positions", []))
@@ -493,6 +480,7 @@ def close_all_positions(current_api_key, auth):
     # Count positions to be closed
     positions_to_close = []
     positions_skipped = []
+    unreadable = []
 
     for position in positions_data:
         # Try different field names for net quantity
@@ -506,19 +494,22 @@ def close_all_positions(current_api_key, auth):
             else:
                 positions_to_close.append(position)
         except (ValueError, TypeError):
+            label = position.get("tradingsymbol", "Unknown")
             logger.warning(f"Invalid net quantity value: {netqty} for position: {position}")
-            continue
+            unreadable.append({"symbol": label, "error": "net quantity could not be read"})
 
     logger.debug(f"Positions to close: {len(positions_to_close)}")
     logger.debug(f"Positions skipped (zero quantity): {positions_skipped}")
 
     if not positions_to_close:
+        if unreadable:
+            return close_all_outcome([f"{item['symbol']}: {item['error']}" for item in unreadable])
         logger.debug("No open positions with non-zero quantity found")
         return {"message": "No Open Positions Found", "status": "success"}, 200
 
     # Track results
     closed_positions = []
-    failed_positions = []
+    failed_positions = list(unreadable)
     refused = 0
 
     # Loop through each position to close
@@ -548,7 +539,13 @@ def close_all_positions(current_api_key, auth):
 
             if not symbol:
                 logger.error(f"Failed to get OpenAlgo symbol for {tradingsymbol} on {exchange}")
-                symbol = tradingsymbol  # Use original as fallback
+                failed_positions.append(
+                    {
+                        "symbol": tradingsymbol,
+                        "error": "symbol not found in the master contract",
+                    }
+                )
+                continue
 
             logger.debug(f"OpenAlgo symbol: {symbol}")
 
@@ -614,7 +611,10 @@ def close_all_positions(current_api_key, auth):
             ),
         }, 429
 
-    # Return success even if some positions failed to close
+    if failed_positions:
+        failures = [f"{item['symbol']}: {item['error']}" for item in failed_positions]
+        return close_all_outcome(failures)
+
     return {"message": "All Open Positions SquaredOff", "status": "success"}, 200
 
 
@@ -721,7 +721,11 @@ def modify_order(data, auth):
     # Make the request using the shared client
     try:
         response = rate_limited_request(
-            client, "POST", get_url("/modify"), headers=headers, content=payload,
+            client,
+            "POST",
+            get_url("/modify"),
+            headers=headers,
+            content=payload,
             wait_kind="order",
         )
     except BrokerBusyError as busy:
@@ -795,7 +799,15 @@ def cancel_all_orders_api(data, auth):
 
     # Filter orders that are still cancellable
     # API order_status values: CANCELED / COMPLETE / NEW / OPEN / REJECTED / REPLACED
-    cancellable = ["open", "new", "replaced", "trigger pending", "pending", "open pending", "trigger_pending"]
+    cancellable = [
+        "open",
+        "new",
+        "replaced",
+        "trigger pending",
+        "pending",
+        "open pending",
+        "trigger_pending",
+    ]
     orders_to_cancel = [
         order
         for order in orders_data
@@ -828,9 +840,7 @@ def cancel_all_orders_api(data, auth):
                     logger.debug(f"Successfully cancelled order: {orderid}")
                 else:
                     failed_cancellations.append(orderid)
-                    logger.error(
-                        f"Failed to cancel order: {orderid}, Response: {cancel_response}"
-                    )
+                    logger.error(f"Failed to cancel order: {orderid}, Response: {cancel_response}")
             except Exception as e:
                 failed_cancellations.append(orderid)
                 logger.error(f"Exception while cancelling order {orderid}: {str(e)}")

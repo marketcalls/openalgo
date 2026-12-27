@@ -18,7 +18,14 @@ from database.auth_db import get_auth_token
 from database.token_db import get_br_symbol, get_oa_symbol, get_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    close_all_outcome,
+    read_close_all_book,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
@@ -370,66 +377,63 @@ def place_smartorder_api(data, auth):
 
 def close_all_positions(current_api_key, auth):
     AUTH_TOKEN = auth
-    # Fetch the current open positions
-    positions_response = get_positions(AUTH_TOKEN)
+    positions_response, unread = read_close_all_book(
+        "dhan_sandbox", lambda: get_positions(AUTH_TOKEN), _position_book_ok
+    )
+    if unread:
+        return unread
     logger.debug(
         "Positions fetched for squareoff: count=%s",
         len(positions_response) if isinstance(positions_response, list) else 0,
     )
 
-    # Check if the positions data is null or empty
-    if positions_response is None or not positions_response:
+    if not positions_response:
         return {"message": "No Open Positions Found"}, 200
 
-    if positions_response:
-        # Loop through each position to close
-        for position in positions_response:
-            # Skip if net quantity is zero
-            if int(position["netQty"]) == 0:
-                continue
+    failures: list[str] = []
+    for position in positions_response:
+        if int(position["netQty"]) == 0:
+            continue
 
-            # Determine action based on net quantity
-            action = "SELL" if int(position["netQty"]) > 0 else "BUY"
-            quantity = abs(int(position["netQty"]))
+        action = "SELL" if int(position["netQty"]) > 0 else "BUY"
+        quantity = abs(int(position["netQty"]))
+        exchange = map_exchange(position["exchangeSegment"])
+        symbol = get_symbol(position["securityId"], exchange)
+        logger.debug(f"The Symbol is {symbol}")
+        if not symbol:
+            failures.append(unresolved_square_off(position["securityId"], exchange))
+            continue
 
-            # print(f"Trading Symbol : {position['tradingsymbol']}")
-            # print(f"Exchange : {position['exchange']}")
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": exchange,
+            "pricetype": "MARKET",
+            "product": reverse_map_product_type(position["productType"]),
+            "quantity": str(quantity),
+        }
 
-            # get openalgo symbol to send to placeorder function
-            symbol = get_symbol(position["securityId"], map_exchange(position["exchangeSegment"]))
-            logger.debug(f"The Symbol is {symbol}")
+        logger.debug(
+            "Squareoff order: symbol=%s exchange=%s action=%s qty=%s",
+            place_order_payload.get("symbol"),
+            place_order_payload.get("exchange"),
+            place_order_payload.get("action"),
+            place_order_payload.get("quantity"),
+        )
 
-            # Prepare the order payload
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": map_exchange(position["exchangeSegment"]),
-                "pricetype": "MARKET",
-                "product": reverse_map_product_type(position["productType"]),
-                "quantity": str(quantity),
-            }
+        res, api_response, orderid = place_order_api(place_order_payload, AUTH_TOKEN)
+        logger.debug(
+            "Squareoff response keys=%s",
+            list(api_response.keys()) if isinstance(api_response, dict) else type(api_response).__name__,
+        )
+        reason = square_off_failure(res, api_response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({exchange}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-            logger.debug(
-                "Squareoff order: symbol=%s exchange=%s action=%s qty=%s",
-                place_order_payload.get("symbol"),
-                place_order_payload.get("exchange"),
-                place_order_payload.get("action"),
-                place_order_payload.get("quantity"),
-            )
-
-            # Place the order to close the position
-            _, api_response, _ = place_order_api(place_order_payload, AUTH_TOKEN)
-
-            logger.debug(
-                "Squareoff response keys=%s",
-                list(api_response.keys()) if isinstance(api_response, dict) else type(api_response).__name__,
-            )
-
-            # Note: Ensure place_order_api handles any errors and logs accordingly
-
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

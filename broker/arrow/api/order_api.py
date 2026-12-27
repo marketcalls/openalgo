@@ -15,8 +15,12 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
 )
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -271,11 +275,16 @@ def place_smartorder_api(data, auth):
 
 def close_all_positions(current_api_key, auth):
     """Square off all open positions by firing market orders."""
-    positions_response = get_positions(auth)
+    positions_response, unread = read_close_all_book(
+        "arrow", lambda: get_positions(auth), _position_book_ok
+    )
+    if unread:
+        return unread
 
-    if not positions_response or not positions_response.get("data"):
+    if not positions_response.get("data"):
         return {"message": "No Open Positions Found"}, 200
 
+    failures: list[str] = []
     for position in positions_response["data"]:
         qty = int(position.get("qty", 0))
         if qty == 0:
@@ -283,8 +292,10 @@ def close_all_positions(current_api_key, auth):
 
         action = "SELL" if qty > 0 else "BUY"
         quantity = abs(qty)
-
         symbol = get_oa_symbol(position["symbol"], position["exchange"])
+        if not symbol:
+            failures.append(unresolved_square_off(position["symbol"], position["exchange"]))
+            continue
         place_order_payload = {
             "apikey": current_api_key,
             "strategy": "Squareoff",
@@ -296,10 +307,14 @@ def close_all_positions(current_api_key, auth):
             "quantity": str(quantity),
         }
         logger.debug(f"Close position payload: {place_order_payload}")
-        _, api_response, _ = place_order_api(place_order_payload, auth)
+        res, api_response, orderid = place_order_api(place_order_payload, auth)
         logger.debug(f"Close position response: {api_response}")
+        reason = square_off_failure(res, api_response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({position['exchange']}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

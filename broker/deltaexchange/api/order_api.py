@@ -25,8 +25,12 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
 )
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -257,8 +261,8 @@ def get_positions(auth, strict=False):
     appear in the OpenAlgo position book alongside derivative positions.
 
     A half that cannot be read is logged and left out, which is right for the
-    position book. The smart order passes strict=True, because a missing half
-    reads as flat there: it then raises PositionReadError instead.
+    position book. The smart order and close all pass strict=True, because a
+    missing half reads as flat there: it then raises PositionReadError instead.
     """
     positions = []
     failures = []
@@ -701,10 +705,15 @@ def modify_order(data, auth):
 
 def close_all_positions(current_api_key, auth):
     """Square off all open positions (derivatives + spot) using market orders."""
-    positions = get_positions(auth)
+    positions, unread = read_close_all_book(
+        "deltaexchange", lambda: get_positions(auth, strict=True), _position_book_ok
+    )
+    if unread:
+        return unread
     if not positions:
         return {"message": "No Open Positions Found"}, 200
 
+    failures: list[str] = []
     for pos in positions:
         if not isinstance(pos, dict):
             continue
@@ -730,6 +739,9 @@ def close_all_positions(current_api_key, auth):
             symbol = get_oa_symbol(product_symbol, "CRYPTO") or product_symbol
         else:
             symbol = get_symbol(str(product_id), "CRYPTO") or product_symbol
+        if not symbol:
+            failures.append(unresolved_square_off(product_id or product_symbol, "CRYPTO"))
+            continue
         logger.debug(f"[DeltaExchange] Close: {action} {quantity} {symbol}")
 
         order_payload = {
@@ -742,7 +754,11 @@ def close_all_positions(current_api_key, auth):
             "product": "CNC" if is_spot else "NRML",
             "quantity": str(quantity),
         }
-        _, api_response, _ = place_order_api(order_payload, auth)
+        res, api_response, orderid = place_order_api(order_payload, auth)
         logger.debug(f"[DeltaExchange] Close response: {api_response}")
+        reason = square_off_failure(res, api_response, orderid)
+        if reason:
+            failures.append(f"{symbol} (CRYPTO): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)

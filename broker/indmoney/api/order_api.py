@@ -24,9 +24,13 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
     says_no_positions,
+    square_off_failure,
+    unresolved_square_off,
 )
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -838,85 +842,75 @@ def place_smartorder_api(data, auth):
 
 def close_all_positions(current_api_key, auth):
     AUTH_TOKEN = auth
-    # Fetch the current open positions. Squaring off only needs net quantity,
-    # so skip the LTP enrichment round trip.
-    positions_response = get_positions(AUTH_TOKEN, include_ltp=False)
+    # Squaring off only needs net quantity, so skip the LTP enrichment round
+    # trip. strict=True so a failed segment is not treated as a flat book.
+    positions_response, unread = read_close_all_book(
+        "indmoney",
+        lambda: get_positions(AUTH_TOKEN, include_ltp=False, strict=True),
+        _position_book_ok,
+    )
+    if unread:
+        return unread
     logger.debug(f"Positions response for closing all: {positions_response}")
 
-    # Handle the actual flat array format from IndMoney API
     all_positions = []
     if isinstance(positions_response, list):
-        # Direct flat list from actual API
         all_positions = positions_response
     elif isinstance(positions_response, dict):
-        # Fallback to handle documented nested format if it changes back
         net_positions = positions_response.get("net_positions", [])
         day_positions = positions_response.get("day_positions", [])
         all_positions = net_positions + day_positions
 
-    # Check if the positions data is null or empty
     if not all_positions:
         return {"message": "No Open Positions Found"}, 200
 
     refused = 0
     attempted = 0
-    if all_positions:
-        # Loop through each position to close
-        for position in all_positions:
-            if not isinstance(position, dict):
-                continue
+    failures: list[str] = []
+    for position in all_positions:
+        if not isinstance(position, dict):
+            continue
 
-            # Skip if net quantity is zero - documented field with legacy fallback
-            net_qty = position.get("net_qty", position.get("net_quantity", 0))
-            if int(net_qty or 0) == 0:
-                continue
+        net_qty = position.get("net_qty", position.get("net_quantity", 0))
+        if int(net_qty or 0) == 0:
+            continue
 
-            # Determine action based on net quantity
-            action = "SELL" if int(net_qty) > 0 else "BUY"
-            quantity = abs(int(net_qty))
+        action = "SELL" if int(net_qty) > 0 else "BUY"
+        quantity = abs(int(net_qty))
+        exchange = _position_exchange(position)
+        symbol = get_symbol(position["security_id"], exchange)
+        if not symbol:
+            failures.append(unresolved_square_off(position.get("security_id"), exchange))
+            continue
+        logger.debug(f"The Symbol is {symbol}")
 
-            exchange = _position_exchange(position)
+        product = map_product_to_openalgo(
+            position.get("query_product") or position.get("product", ""), exchange
+        )
 
-            # get openalgo symbol to send to placeorder function
-            symbol = get_symbol(position["security_id"], exchange)
-            if not symbol:
-                logger.error(
-                    f"Cannot square off token {position.get('security_id')} on {exchange}: "
-                    "symbol not found in the master contract; skipping"
-                )
-                continue
-            logger.debug(f"The Symbol is {symbol}")
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": exchange,
+            "pricetype": "MARKET",
+            "product": product,
+            "quantity": str(quantity),
+        }
 
-            # Determine product type. get_positions() tags each item with the
-            # query_product it was fetched under (cnc/intraday/margin); fall back
-            # to any product field the API returns.
-            product = map_product_to_openalgo(
-                position.get("query_product") or position.get("product", ""), exchange
-            )
-
-            # Prepare the order payload
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": exchange,
-                "pricetype": "MARKET",
-                "product": product,
-                "quantity": str(quantity),
-            }
-
-            logger.debug(f"Close position payload: {place_order_payload}")
-
-            # Place the order to close the position
-            res, api_response, _ = place_order_api(place_order_payload, AUTH_TOKEN)
-            attempted += 1
-            if isinstance(res, BusyResponse):
-                refused += 1
-
-            logger.debug(f"Close position response: {api_response}")
-
-            # Note: Ensure place_order_api handles any errors and logs accordingly
+        logger.debug(f"Close position payload: {place_order_payload}")
+        res, api_response, orderid = place_order_api(place_order_payload, AUTH_TOKEN)
+        attempted += 1
+        if isinstance(res, BusyResponse):
+            refused += 1
+            failures.append(f"{symbol} ({exchange}): the broker was busy")
+        else:
+            reason = square_off_failure(res, api_response, orderid)
+            if reason:
+                failures.append(f"{symbol} ({exchange}): {reason}")
+                logger.error(f"Square-off failed for {symbol}: {reason}")
+        logger.debug(f"Close position response: {api_response}")
 
     if refused:
         # Only under the gthread worker, where the order pacer refuses a
@@ -932,7 +926,7 @@ def close_all_positions(current_api_key, auth):
             ),
         }, 429
 
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

@@ -585,7 +585,7 @@ class TestCloseAllReportsRefusedExits:
             oa,
             "get_positions",
             lambda auth: {
-                "status": True,
+                "status": "success",
                 "data": {
                     "net": [
                         {

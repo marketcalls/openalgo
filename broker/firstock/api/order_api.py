@@ -12,7 +12,11 @@ from database.auth_db import get_auth_token
 from database.token_db import get_br_symbol, get_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    read_close_all_book,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 import threading
 import time
@@ -393,22 +397,18 @@ def close_all_positions(current_api_key, auth):
     Returns:
         tuple: (dict with status and message, HTTP status code)
     """
-    positions_response = get_positions(auth)
+    positions_response, unread = read_close_all_book(
+        "firstock", lambda: get_positions(auth), _position_book_ok
+    )
+    if unread:
+        return unread
 
     # Initialize counters for summary
     positions_closed = 0
     positions_failed = 0
     error_messages = []
 
-    # Check if the positions data is null or empty
-    if not positions_response or positions_response.get("status") != "success":
-        return {
-            "status": "error",
-            "message": "Failed to fetch positions",
-            "error": positions_response.get("error", {}).get("message", "Unknown error"),
-        }, 400
-
-    positions = positions_response.get("data", [])
+    positions = positions_response.get("data", []) if isinstance(positions_response, dict) else []
     if not positions:
         return {"status": "success", "message": "No Open Positions Found"}, 200
 
@@ -477,7 +477,16 @@ def close_all_positions(current_api_key, auth):
         },
     }
 
-    return response, 200 if positions_closed > 0 or positions_failed == 0 else 400
+    if positions_failed:
+        return {
+            "status": "error",
+            "message": (
+                f"{positions_failed} position(s) could not be squared off and are still "
+                f"open: {'; '.join(error_messages)}. Check your positions."
+            ),
+            "details": response["details"],
+        }, 500
+    return response, 200
 
 
 def cancel_order(orderid, auth):

@@ -12,7 +12,14 @@ from broker.tradesmart.mapping.transform_data import (
 )
 from database.token_db import get_br_symbol, get_symbol, get_token
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    close_all_outcome,
+    read_close_all_book,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
@@ -236,40 +243,46 @@ def place_smartorder_api(data, auth):
 
 def close_all_positions(current_api_key, auth):
     """Square off every open net position with market orders."""
-    positions_response = get_positions(auth)
+    positions_response, unread = read_close_all_book(
+        "tradesmart", lambda: get_positions(auth), _position_book_ok
+    )
+    if unread:
+        return unread
 
-    if positions_response is None or (
-        isinstance(positions_response, list)
-        and positions_response
-        and positions_response[0].get("stat") == "Not_Ok"
-    ):
+    if not isinstance(positions_response, list) or not positions_response:
         return {"message": "No Open Positions Found"}, 200
 
-    if positions_response and isinstance(positions_response, list):
-        for position in positions_response:
-            if int(position.get("netqty", 0)) == 0:
-                continue
+    failures: list[str] = []
+    for position in positions_response:
+        if int(position.get("netqty", 0)) == 0:
+            continue
 
-            action = "SELL" if int(position["netqty"]) > 0 else "BUY"
-            quantity = abs(int(position["netqty"]))
+        action = "SELL" if int(position["netqty"]) > 0 else "BUY"
+        quantity = abs(int(position["netqty"]))
+        symbol = get_symbol(position["token"], position["exch"])
+        logger.debug(f"Closing {symbol} qty {quantity} action {action}")
+        if not symbol:
+            failures.append(unresolved_square_off(position["token"], position["exch"]))
+            continue
 
-            symbol = get_symbol(position["token"], position["exch"])
-            logger.debug(f"Closing {symbol} qty {quantity} action {action}")
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": position["exch"],
+            "pricetype": "MARKET",
+            "product": reverse_map_product_type(position["prd"]),
+            "quantity": str(quantity),
+        }
 
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": position["exch"],
-                "pricetype": "MARKET",
-                "product": reverse_map_product_type(position["prd"]),
-                "quantity": str(quantity),
-            }
+        res, response, orderid = place_order_api(place_order_payload, auth)
+        reason = square_off_failure(res, response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({position['exch']}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-            place_order_api(place_order_payload, auth)
-
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

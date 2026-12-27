@@ -12,8 +12,12 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
 )
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -1316,32 +1320,26 @@ def close_all_positions(current_api_key, auth):
         auth (str): Authentication token
 
     Returns:
-        dict: Response with status and message in OpenAlgo format
-              {
-                  'status': 'success' or 'error',
-                  'message': 'Descriptive message'
-              }
+        tuple: (response dict with status and message, HTTP status code)
     """
     try:
         AUTH_TOKEN = auth
 
-        # Get positions instead of order book
-        positions_response = get_positions(auth)
+        positions_response, unread = read_close_all_book(
+            "tradejini", lambda: get_positions(auth, strict=True), _position_book_ok
+        )
+        if unread:
+            return unread
         logger.debug(f"close_all_positions - Positions response: {positions_response}")
 
-        if (
-            not positions_response
-            or positions_response.get("status") != "success"
-            or not positions_response.get("data")
-        ):
+        positions = positions_response.get("data") or []
+        if not positions:
             logger.debug("close_all_positions - No positions found")
-            return {"status": "success", "message": "No open positions found to close"}
+            return {"status": "success", "message": "No open positions found to close"}, 200
 
-        positions = positions_response.get("data", [])
         logger.debug(f"close_all_positions - Found {len(positions)} positions")
 
-        success_count = 0
-        failed_count = 0
+        failures: list[str] = []
 
         for position in positions:
             try:
@@ -1372,7 +1370,9 @@ def close_all_positions(current_api_key, auth):
                     logger.error(
                         f"close_all_positions - Cannot determine symbol for position: {position}"
                     )
-                    failed_count += 1
+                    failures.append(
+                        unresolved_square_off(position.get("token") or "unknown", exchange)
+                    )
                     continue
 
                 logger.debug(
@@ -1395,39 +1395,25 @@ def close_all_positions(current_api_key, auth):
 
                 logger.debug(f"close_all_positions - Placing order: {order_data}")
                 res, response, orderid = place_order_api(order_data, auth)
-
-                if response.get("status") == "success" and orderid:
+                reason = square_off_failure(res, response, orderid)
+                if reason:
+                    logger.error(
+                        f"close_all_positions - Failed to close position for {symbol}: {reason}"
+                    )
+                    failures.append(f"{symbol} ({exchange}): {reason}")
+                else:
                     logger.debug(
                         f"close_all_positions - Successfully closed position for {symbol} with order {orderid}"
                     )
-                    success_count += 1
-                else:
-                    error_msg = response.get("message", "Unknown error")
-                    logger.error(
-                        f"close_all_positions - Failed to close position for {symbol}: {error_msg}"
-                    )
-                    failed_count += 1
 
             except Exception as e:
                 error_msg = str(e)
                 logger.error(
                     f"close_all_positions - Error processing position {position}: {error_msg}"
                 )
-                failed_count += 1
+                failures.append(f"{position.get('symbol') or 'a position'}: {error_msg}")
 
-        # Prepare final response in OpenAlgo format
-        if success_count > 0 or failed_count == 0:
-            message = (
-                "All Open Positions SquaredOff" if success_count > 0 else "No positions to close"
-            )
-            response_data = {"status": "success", "message": message}
-            return response_data, 200
-        else:
-            response_data = {
-                "status": "error",
-                "message": f"Failed to close all positions. Success: {success_count}, Failed: {failed_count}",
-            }
-            return response_data, 400
+        return close_all_outcome(failures)
 
     except Exception as e:
         error_msg = f"Failed to close positions: {str(e)}"

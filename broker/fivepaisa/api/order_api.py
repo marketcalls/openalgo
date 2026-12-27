@@ -21,8 +21,12 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
 )
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -535,59 +539,53 @@ def _place_smartorder_locked(data, AUTH_TOKEN, symbol, exchange, product):
         return res, response, orderid
 
 
-def close_all_positions(current_api_key: str, auth: str) -> dict[str, Any]:
-    # Fetch the current open positions
+def close_all_positions(current_api_key: str, auth: str) -> tuple[dict[str, Any], int]:
     AUTH_TOKEN = auth
-
-    positions_response = get_positions(AUTH_TOKEN)
+    # get_positions turns a failed read into an empty book for the Positions
+    # page. Close all must not: a timeout would otherwise look like a flat
+    # account while live positions remain open.
+    positions_response, unread = read_close_all_book(
+        "fivepaisa", lambda: _request_positions(AUTH_TOKEN), _position_book_ok
+    )
+    if unread:
+        return unread
     logger.debug(f"{positions_response}")
-    # Check if the positions data is null or empty
-    if (
-        positions_response["body"]["NetPositionDetail"] is None
-        or not positions_response["body"]["NetPositionDetail"]
-    ):
+    rows = (positions_response.get("body") or {}).get("NetPositionDetail") or []
+    if not rows:
         return {"message": "No Open Positions Found"}, 200
 
-    if positions_response["body"]["NetPositionDetail"]:
-        # Loop through each position to close
-        for position in positions_response["body"]["NetPositionDetail"]:
-            # Skip if net quantity is zero
-            if int(position["NetQty"]) == 0:
-                continue
+    failures: list[str] = []
+    for position in rows:
+        if int(position["NetQty"]) == 0:
+            continue
 
-            # Determine action based on net quantity
-            action = "SELL" if int(position["NetQty"]) > 0 else "BUY"
-            quantity = abs(int(position["NetQty"]))
+        action = "SELL" if int(position["NetQty"]) > 0 else "BUY"
+        quantity = abs(int(position["NetQty"]))
+        exchange = reverse_map_exchange(position["Exch"], position["ExchType"])
+        symbol = get_symbol(position["ScripCode"], exchange)
+        if not symbol:
+            failures.append(unresolved_square_off(position["ScripCode"], exchange))
+            continue
 
-            exchange = reverse_map_exchange(position["Exch"], position["ExchType"])
-            # get openalgo symbol to send to placeorder function
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": exchange,
+            "pricetype": "MARKET",
+            "product": reverse_map_product_type(position["OrderFor"], exchange),
+            "quantity": str(quantity),
+        }
 
-            symbol = get_symbol(position["ScripCode"], exchange)
+        logger.debug(f"{place_order_payload}")
+        res, response, orderid = place_order_api(place_order_payload, auth)
+        reason = square_off_failure(res, response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({exchange}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-            # Prepare the order payload
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": exchange,
-                "pricetype": "MARKET",
-                "product": reverse_map_product_type(position["OrderFor"], exchange),
-                "quantity": str(quantity),
-            }
-
-            logger.debug(f"{place_order_payload}")
-
-            # Place the order to close the position
-            res, response, orderid = place_order_api(place_order_payload, auth)
-
-            # logger.debug(f"{res}")
-            # logger.debug(f"{response}")
-            # logger.debug(f"{orderid}")
-
-            # Note: Ensure place_order_api handles any errors and logs accordingly
-
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid: str, auth: str) -> dict[str, Any]:

@@ -163,7 +163,7 @@ def test_indmoney_close_all_reports_refused_legs(gthread, monkeypatch):
     monkeypatch.setattr(
         indmoney,
         "get_positions",
-        lambda auth, include_ltp=True: [
+        lambda auth, include_ltp=True, strict=False: [
             {"net_qty": 50, "security_id": "1", "query_product": "margin"},
         ],
     )

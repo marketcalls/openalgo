@@ -25,8 +25,12 @@ from utils.httpx_client import get_httpx_client, request_may_have_been_sent
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
 )
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -419,77 +423,60 @@ def place_smartorder_api(data, auth):
 
 def close_all_positions(current_api_key, auth):
     AUTH_TOKEN = auth
-    # Fetch the current open positions
-    positions_response = get_positions(AUTH_TOKEN)
+    positions_response, unread = read_close_all_book(
+        "zerodha", lambda: get_positions(AUTH_TOKEN), _position_book_ok
+    )
+    if unread:
+        return unread
 
-    # Check if the positions data is null or empty
-    if positions_response["data"] is None or not positions_response["data"]:
+    data = positions_response.get("data") if isinstance(positions_response, dict) else None
+    net = data.get("net") if isinstance(data, dict) else None
+    if not net:
         return {"message": "No Open Positions Found"}, 200
 
     failures: list[str] = []
+    for position in net:
+        if int(position["quantity"]) == 0:
+            continue
 
-    if positions_response["status"]:
-        # Loop through each position to close
-        for position in positions_response["data"]["net"]:
-            # Skip if net quantity is zero
-            if int(position["quantity"]) == 0:
-                continue
-
-            # Determine action based on net quantity
-            action = "SELL" if int(position["quantity"]) > 0 else "BUY"
-            # Same raw-response caveat as get_open_position: convert to OpenAlgo
-            # units here, because place_order_api converts back to contracts.
-            quantity = abs(
-                int(
-                    from_kite_quantity(
-                        position["quantity"], position["tradingsymbol"], position["exchange"]
-                    )
+        action = "SELL" if int(position["quantity"]) > 0 else "BUY"
+        # Same raw-response caveat as get_open_position: convert to OpenAlgo
+        # units here, because place_order_api converts back to contracts.
+        quantity = abs(
+            int(
+                from_kite_quantity(
+                    position["quantity"], position["tradingsymbol"], position["exchange"]
                 )
             )
+        )
 
-            # Get OA Symbol before sending to Place Order
-            symbol = get_oa_symbol(position["tradingsymbol"], position["exchange"])
-            # Prepare the order payload
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": position["exchange"],
-                "pricetype": "MARKET",
-                "product": reverse_map_product_type(position["exchange"], position["product"]),
-                "quantity": str(quantity),
-            }
+        symbol = get_oa_symbol(position["tradingsymbol"], position["exchange"])
+        if not symbol:
+            failures.append(
+                unresolved_square_off(position["tradingsymbol"], position["exchange"])
+            )
+            continue
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": position["exchange"],
+            "pricetype": "MARKET",
+            "product": reverse_map_product_type(position["exchange"], position["product"]),
+            "quantity": str(quantity),
+        }
 
-            logger.debug(f"Close position payload: {place_order_payload}")
+        logger.debug(f"Close position payload: {place_order_payload}")
+        res, api_response, order_id = place_order_api(place_order_payload, AUTH_TOKEN)
+        logger.debug(f"Close position response: {api_response}")
 
-            # Place the order to close the position
-            res, api_response, order_id = place_order_api(place_order_payload, AUTH_TOKEN)
+        reason = square_off_failure(res, api_response, order_id)
+        if reason:
+            failures.append(f"{symbol} ({position['exchange']}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-            logger.debug(f"Close position response: {api_response}")
-
-            # A refused exit leaves the position open. Reporting "squared off"
-            # anyway is the worst possible answer: the caller stops watching a
-            # position the broker still holds. Collect the failures and say so.
-            if getattr(res, "status", None) != 200 or not order_id:
-                reason = (
-                    api_response.get("message", "order was refused")
-                    if isinstance(api_response, dict)
-                    else "order was refused"
-                )
-                failures.append(f"{symbol} ({position['exchange']}): {reason}")
-                logger.error(f"Square-off failed for {symbol}: {reason}")
-
-    if failures:
-        return {
-            "status": "error",
-            "message": (
-                f"{len(failures)} position(s) could not be squared off and are still "
-                f"open: {'; '.join(failures)}"
-            ),
-        }, 500
-
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

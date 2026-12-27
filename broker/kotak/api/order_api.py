@@ -18,7 +18,14 @@ from database.auth_db import get_auth_token
 from database.token_db import get_br_symbol, get_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    close_all_outcome,
+    read_close_all_book,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 from utils.thread_safe_cache import LockedTTLCache
 
@@ -244,12 +251,9 @@ def get_positions(auth_token):
         # through surfaced as "list indices must be integers" from inside the
         # mapping layer, several frames from the cause.
         #
-        # Deliberately NOT normalized to an empty book. close_all_positions
-        # reads a response with no positions in it as "No Open Positions Found"
-        # and returns 200, which close_position_service reports as a successful
-        # square-off - so quietly standing in for a failed read would tell an
-        # operator their positions were closed while the broker still held them.
-        # A read that did not work has to say so.
+        # Deliberately NOT normalized to an empty book. A failed read has to
+        # say so, or close all would treat the account as flat and report a
+        # successful square-off while the broker still held the positions.
         raise Exception(
             f"Kotak returned a positions payload that is not an object: {type(response).__name__}"
         )
@@ -553,66 +557,59 @@ def _place_smartorder_locked_kotak(data, auth_token, symbol, exchange, product):
 
 
 def close_all_positions(current_api_key, auth_token):
-    # Fetch the current open positions
-    positions_response = get_positions(auth_token)
-    # logger.debug(f"{positions_response}")
-    # Check if the positions data is null or empty
-    if positions_response["data"] is None or not positions_response["data"]:
+    positions_response, unread = read_close_all_book(
+        "kotak", lambda: get_positions(auth_token), _position_book_ok
+    )
+    if unread:
+        return unread
+    if positions_response.get("data") is None or not positions_response.get("data"):
         return {"message": "No Open Positions Found"}, 200
 
-    if positions_response["data"]:
-        # Loop through each position to close
-        for position in positions_response["data"]:
-            # Skip if net quantity is zero
-            net_qty = (int(position.get("flBuyQty", 0)) - int(position.get("flSellQty", 0))) + (
-                int(position.get("cfBuyQty", 0)) - int(position.get("cfSellQty", 0))
-            )
-            if net_qty == 0:
-                continue
+    failures: list[str] = []
+    for position in positions_response["data"]:
+        net_qty = (int(position.get("flBuyQty", 0)) - int(position.get("flSellQty", 0))) + (
+            int(position.get("cfBuyQty", 0)) - int(position.get("cfSellQty", 0))
+        )
+        if net_qty == 0:
+            continue
 
-            # Determine action based on net quantity
-            action = "SELL" if net_qty > 0 else "BUY"
-            quantity = abs(net_qty)
+        action = "SELL" if net_qty > 0 else "BUY"
+        quantity = abs(net_qty)
+        symboltoken = position["tok"]
+        exchange = map_exchange(position["exSeg"])
+        position["exSeg"] = exchange
+        symbol = get_symbol(symboltoken, exchange)
+        logger.debug(f"The Symbol is {symbol}")
+        if not symbol:
+            failures.append(unresolved_square_off(symboltoken, exchange))
+            continue
 
-            # get openalgo symbol to send to placeorder function
-            symboltoken = position["tok"]
-            exchange = map_exchange(position["exSeg"])
-            position["exSeg"] = exchange
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": position["exSeg"],
+            "pricetype": "MARKET",
+            "product": reverse_map_product_type(position["prod"]),
+            "quantity": str(quantity),
+        }
 
-            # Use the get_symbol function to fetch the symbol from the database
-            symbol = get_symbol(symboltoken, exchange)
+        logger.debug(f"{place_order_payload}")
+        try:
+            res, response, orderid = place_order_api(place_order_payload, auth_token)
+        except httpx.TransportError as e:
+            logger.error(f"Square-off reply for {symbol} was lost, it may have been placed: {e}")
+            failures.append(f"{symbol} ({exchange}): the square-off reply was lost")
+            continue
 
-            logger.debug(f"The Symbol is {symbol}")
+        logger.debug(f"{response}")
+        reason = square_off_failure(res, response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({exchange}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-            # Prepare the order payload
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": position["exSeg"],
-                "pricetype": "MARKET",
-                "product": reverse_map_product_type(position["prod"]),
-                "quantity": str(quantity),
-            }
-
-            logger.debug(f"{place_order_payload}")
-
-            # Place the order to close the position. A lost reply raises (see
-            # place_order_api); keep squaring off the other positions.
-            try:
-                res, response, orderid = place_order_api(place_order_payload, auth_token)
-            except httpx.TransportError as e:
-                logger.error(f"Square-off reply for {symbol} was lost, it may have been placed: {e}")
-                continue
-
-            # logger.debug(f"{res}")
-            logger.debug(f"{response}")
-            # logger.debug(f"{orderid}")
-
-            # Note: Ensure place_order_api handles any errors and logs accordingly
-
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth_token):

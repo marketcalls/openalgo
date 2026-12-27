@@ -16,7 +16,14 @@ from database.auth_db import get_auth_token
 from database.token_db import get_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    close_all_outcome,
+    read_close_all_book,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
@@ -412,84 +419,76 @@ def close_all_positions(current_api_key, auth):
     """
     auth_token = auth
 
-    positions_response = get_positions(auth_token)
+    positions_response, unread = read_close_all_book(
+        "mstock", lambda: get_positions(auth_token), _position_book_ok
+    )
+    if unread:
+        return unread
 
-    # Check if the positions data is null or empty
     if positions_response.get("data") is None or not positions_response.get("data"):
         logger.info("No open positions to close")
         return {"message": "No Open Positions Found"}, 200
 
-    # Check status explicitly (mStock Type B returns "true" string or True boolean)
-    if is_success_payload(positions_response):
-        logger.info(f"Closing {len(positions_response['data'])} positions")
+    logger.info(f"Closing {len(positions_response['data'])} positions")
+    failures: list[str] = []
+    for position in positions_response["data"]:
+        try:
+            netqty = int(position.get("netqty", 0))
+        except (ValueError, TypeError):
+            logger.warning(f"Invalid netqty for position: {position.get('symboltoken')}")
+            failures.append(f"{position.get('symboltoken')}: net quantity could not be read")
+            continue
 
-        # Loop through each position to close
-        for position in positions_response["data"]:
-            # Convert netqty to int (API returns string like "-500")
-            try:
-                netqty = int(position.get("netqty", 0))
-            except (ValueError, TypeError):
-                logger.warning(f"Invalid netqty for position: {position.get('symboltoken')}")
-                continue
+        if netqty == 0:
+            continue
 
-            # Skip if net quantity is zero
-            if netqty == 0:
-                continue
+        action = "SELL" if netqty > 0 else "BUY"
+        quantity = abs(netqty)
+        exchange = position["exchange"]
+        instrumenttype = position.get("instrumenttype", "")
+        lookup_exchange = exchange
 
-            # Determine action based on net quantity
-            action = "SELL" if netqty > 0 else "BUY"
-            quantity = abs(netqty)
+        if instrumenttype in ["OPTIDX", "OPTSTK", "FUTIDX", "FUTSTK"]:
+            if exchange == "NSE":
+                lookup_exchange = "NFO"
+            elif exchange == "BSE":
+                lookup_exchange = "BFO"
 
-            # Determine correct exchange for symbol lookup
-            exchange = position["exchange"]
-            instrumenttype = position.get("instrumenttype", "")
-            lookup_exchange = exchange
+        symbol = get_symbol(position["symboltoken"], lookup_exchange)
+        if not symbol:
+            failures.append(unresolved_square_off(position["symboltoken"], lookup_exchange))
+            continue
 
-            # For derivatives, use NFO/BFO instead of NSE/BSE for symbol lookup
-            if instrumenttype in ["OPTIDX", "OPTSTK", "FUTIDX", "FUTSTK"]:
-                if exchange == "NSE":
-                    lookup_exchange = "NFO"
-                elif exchange == "BSE":
-                    lookup_exchange = "BFO"
+        logger.info(
+            f"Closing position for symbol: {symbol}, quantity: {quantity}, action: {action}"
+        )
 
-            # Get OpenAlgo symbol to send to placeorder function
-            symbol = get_symbol(position["symboltoken"], lookup_exchange)
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": lookup_exchange,
+            "pricetype": "MARKET",
+            "product": reverse_map_product_type(position["producttype"]),
+            "quantity": str(quantity),
+        }
 
-            # Skip if symbol not found
-            if not symbol:
-                logger.warning(
-                    f"Symbol not found for token {position['symboltoken']}, exchange {lookup_exchange} (original: {exchange}). Skipping position."
-                )
-                continue
+        logger.info(f"Square off payload: {place_order_payload}")
 
-            logger.info(
-                f"Closing position for symbol: {symbol}, quantity: {quantity}, action: {action}"
-            )
+        try:
+            res, response, orderid = place_order_api(place_order_payload, auth)
+            logger.info(f"Position closed - OrderID: {orderid}, Response: {response}")
+        except Exception as e:
+            logger.exception(f"Error closing position for {symbol}: {e}")
+            failures.append(f"{symbol} ({lookup_exchange}): {e}")
+            continue
+        reason = square_off_failure(res, response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({lookup_exchange}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-            # Prepare the order payload
-            # Use lookup_exchange (NFO/BFO for derivatives) instead of position exchange (NSE/BSE)
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": lookup_exchange,  # Use NFO/BFO for derivatives, not NSE/BSE
-                "pricetype": "MARKET",
-                "product": reverse_map_product_type(position["producttype"]),
-                "quantity": str(quantity),
-            }
-
-            logger.info(f"Square off payload: {place_order_payload}")
-
-            # Place the order to close the position
-            try:
-                res, response, orderid = place_order_api(place_order_payload, auth)
-                logger.info(f"Position closed - OrderID: {orderid}, Response: {response}")
-            except Exception as e:
-                logger.error(f"Error closing position for {symbol}: {e}")
-                continue
-
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

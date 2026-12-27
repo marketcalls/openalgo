@@ -39,6 +39,7 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
 )
@@ -402,7 +403,12 @@ def close_all_positions(current_api_key, auth):
     returns a non-200 status, which is what close_position_service turns into
     an error response for the caller.
     """
-    positions = _position_rows(get_positions(auth))
+    positions_data, unread = read_close_all_book(
+        "hdfcsecurities", lambda: get_positions(auth), _position_book_ok
+    )
+    if unread:
+        return unread
+    positions = _position_rows(positions_data)
     if not positions:
         return {"message": "No Open Positions Found"}, 200
 

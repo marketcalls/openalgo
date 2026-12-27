@@ -227,5 +227,6 @@ def test_square_off_continues_after_a_lost_reply(kotak_net, monkeypatch):
 
     body, status = kotak.close_all_positions("k", AUTH)
 
-    assert status == 200
+    assert status == 500
+    assert body["status"] == "error"
     assert len(fake.posts) == 2, "each position is sent once, the second despite the first failing"

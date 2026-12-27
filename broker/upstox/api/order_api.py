@@ -29,8 +29,12 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
 )
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -482,13 +486,18 @@ def close_all_positions(current_api_key, auth):
     """
     logger.debug("Attempting to close all open positions.")
     try:
-        positions_response = get_positions(auth)
-        if positions_response.get("status") != "success" or not positions_response.get("data"):
+        positions_response, unread = read_close_all_book(
+            "upstox", lambda: get_positions(auth), _position_book_ok
+        )
+        if unread:
+            return unread
+        if not positions_response.get("data"):
             logger.debug("No open positions found to close.")
             return {"message": "No Open Positions Found"}, 200
 
         refused = 0
         attempted = 0
+        failures: list[str] = []
         for position in positions_response["data"]:
             if int(position.get("quantity", 0)) == 0:
                 continue
@@ -498,8 +507,8 @@ def close_all_positions(current_api_key, auth):
             symbol = get_symbol(position["instrument_token"], position["exchange"])
 
             if not symbol:
-                logger.warning(
-                    f"Could not find symbol for instrument token {position['instrument_token']}. Skipping position."
+                failures.append(
+                    unresolved_square_off(position["instrument_token"], position["exchange"])
                 )
                 continue
 
@@ -514,10 +523,16 @@ def close_all_positions(current_api_key, auth):
                 "quantity": str(quantity),
             }
             logger.debug(f"Closing position with payload: {place_order_payload}")
-            res, api_response, _ = place_order_api(place_order_payload, auth)
+            res, api_response, orderid = place_order_api(place_order_payload, auth)
             attempted += 1
             if isinstance(res, BusyResponse):
                 refused += 1
+                failures.append(f"{symbol} ({position['exchange']}): the broker was busy")
+            else:
+                reason = square_off_failure(res, api_response, orderid)
+                if reason:
+                    failures.append(f"{symbol} ({position['exchange']}): {reason}")
+                    logger.error(f"Square-off failed for {symbol}: {reason}")
             logger.debug(f"Close position response for {symbol}: {api_response}")
 
         if refused:
@@ -535,7 +550,7 @@ def close_all_positions(current_api_key, auth):
             }, 429
 
         logger.debug("Successfully initiated closing of all open positions.")
-        return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+        return close_all_outcome(failures)
 
     except BrokerBusyError:
         # The positions read was refused (gthread only). The service answers

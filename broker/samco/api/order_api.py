@@ -14,7 +14,12 @@ from broker.samco.mapping.transform_data import (
 from database.token_db import get_br_symbol, get_oa_symbol, get_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    close_all_outcome,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+    square_off_failure,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
@@ -147,7 +152,6 @@ def _invalidate_position_cache(auth):
     it read.
     """
     _POSITION_BOOK.invalidate(auth)
-
 
 
 def get_open_position(tradingsymbol, exchange, producttype, auth):
@@ -398,6 +402,7 @@ def close_all_positions(current_api_key, auth):
     if not positions:
         return {"message": "No Open Positions Found"}, 200
 
+    failures: list[str] = []
     for position in positions:
         # Get net quantity and handle Samco's direction via transactionType
         net_qty = int(position.get("netQuantity", 0))
@@ -432,9 +437,19 @@ def close_all_positions(current_api_key, auth):
 
         logger.debug(f"Close position payload: {place_order_payload}")
 
-        res, response, orderid = place_order_api(place_order_payload, auth)
+        if not symbol:
+            failures.append(
+                f"{position.get('tradingSymbol')}: symbol not found in the master contract"
+            )
+            continue
 
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+        res, response, orderid = place_order_api(place_order_payload, auth)
+        reason = square_off_failure(res, response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({position['exchange']}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
+
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

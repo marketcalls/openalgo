@@ -387,7 +387,9 @@ def close_all_positions(current_api_key, auth):
         else:
             error_msg = response_data.get("message", "Failed to close positions")
             logger.warning(f"Failed to close all positions: {error_msg}")
-            return {"status": "error", "message": error_msg}, response.status_code
+            # The close-position service reads any 200 as every position closed.
+            status = response.status_code if response.status_code != 200 else 502
+            return {"status": "error", "message": error_msg}, status
 
     except httpx.HTTPError as e:
         logger.exception("HTTP error during close all positions")

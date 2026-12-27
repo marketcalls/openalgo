@@ -25,6 +25,12 @@ under the gthread worker (``BrokerBusyError``) passes through as it is, so it
 keeps its busy answer and its own sentence. Nothing here blocks, sleeps or
 takes a lock, so it behaves the same under eventlet, gthread and the
 development server.
+
+Close all uses the same read. ``read_close_all_book`` turns a failed book into
+an error response, and ``close_all_outcome`` reports success only when every
+open leg was squared off. The close-position service treats any plugin HTTP
+200 as every position closed, so a failed read or a refused exit must not
+come back as 200.
 """
 
 import functools
@@ -301,6 +307,65 @@ def read_position_book(
     detail = _preview(response)
     logger.error(f"{name} position book read failed, no order sent. Response: {detail}")
     raise PositionReadError(broker, detail)
+
+
+def close_all_unread(exc: PositionReadError) -> tuple[dict[str, Any], int]:
+    """Close all could not read the book, so no square-off order was sent."""
+    return {"status": "error", "message": str(exc)}, 502
+
+
+def read_close_all_book(
+    broker: str,
+    fetch: Callable[[], Any],
+    is_ok: Callable[[Any], bool],
+    is_empty: Callable[[Any], bool] | None = None,
+) -> tuple[Any, tuple[dict[str, Any], int] | None]:
+    """Read the position book Close all is about to square off.
+
+    Returns ``(book, None)`` on a successful or empty read, or
+    ``(None, error_response)`` when the book could not be read.
+    ``BrokerBusyError`` still passes through, so a refused read keeps its
+    busy answer.
+    """
+    try:
+        return read_position_book(broker, fetch, is_ok, is_empty), None
+    except PositionReadError as exc:
+        return None, close_all_unread(exc)
+
+
+def square_off_failure(res: Any, response: Any, order_id: Any) -> str | None:
+    """Why a square-off order left the position open, or None if it was accepted."""
+    status = getattr(res, "status", None)
+    if status is None:
+        status = getattr(res, "status_code", None)
+    if status == 200 and order_id:
+        return None
+    if isinstance(response, dict):
+        message = response.get("message")
+        if isinstance(message, str) and message:
+            return message
+    return "the broker refused the square-off order"
+
+
+def unresolved_square_off(token: Any, exchange: Any) -> str:
+    """A live position whose OpenAlgo symbol could not be resolved."""
+    return (
+        f"{token} ({exchange}): symbol not found in the master contract, "
+        "so no square-off order was sent"
+    )
+
+
+def close_all_outcome(failures: list[str]) -> tuple[dict[str, Any], int]:
+    """Success only when every open leg was squared off."""
+    if not failures:
+        return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return {
+        "status": "error",
+        "message": (
+            f"{len(failures)} position(s) could not be squared off and are still "
+            f"open: {'; '.join(failures)}. Check your positions."
+        ),
+    }, 500
 
 
 def refuse_smart_order_on_read_failure(func: Callable) -> Callable:

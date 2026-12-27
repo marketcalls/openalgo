@@ -18,7 +18,14 @@ from database.auth_db import get_auth_token
 from database.token_db import get_br_symbol, get_symbol, get_symbol_info, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    close_all_outcome,
+    read_close_all_book,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+    square_off_failure,
+    unresolved_square_off,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
@@ -571,84 +578,59 @@ def place_smartorder_api(data, auth):
 
 
 def close_all_positions(current_api_key, auth):
-    # Fetch the current open positions
     AUTH_TOKEN = auth
+    positions_response, unread = read_close_all_book(
+        "motilal", lambda: get_positions(AUTH_TOKEN), _position_book_ok
+    )
+    if unread:
+        return unread
 
-    positions_response = get_positions(AUTH_TOKEN)
-
-    # Surface a broker-side failure (expired token, MO2012, ...) instead of
-    # reporting it as "no positions".
-    if positions_response.get("status") == "error":
-        return {
-            "status": "error",
-            "message": positions_response.get("message", "Failed to fetch positions"),
-        }, 500
-
-    # Check if the positions data is null or empty - Motilal uses 'SUCCESS' string
-    if (
-        positions_response.get("status") != "SUCCESS"
-        or positions_response.get("data") is None
-        or not positions_response["data"]
-    ):
+    if positions_response.get("data") is None or not positions_response["data"]:
         return {"message": "No Open Positions Found"}, 200
 
-    if positions_response.get("status") == "SUCCESS":
-        # Loop through each position to close
-        for position in positions_response["data"]:
-            # Calculate net quantity from buy and sell quantities
-            buyqty = int(position.get("buyquantity", 0))
-            sellqty = int(position.get("sellquantity", 0))
-            net_qty = buyqty - sellqty
+    failures: list[str] = []
+    for position in positions_response["data"]:
+        buyqty = int(position.get("buyquantity", 0))
+        sellqty = int(position.get("sellquantity", 0))
+        net_qty = buyqty - sellqty
 
-            # Skip if net quantity is zero
-            if net_qty == 0:
-                continue
+        if net_qty == 0:
+            continue
 
-            # Determine action based on net quantity
-            action = "SELL" if net_qty > 0 else "BUY"
-            quantity = abs(net_qty)
+        action = "SELL" if net_qty > 0 else "BUY"
+        quantity = abs(net_qty)
+        motilal_exchange = position["exchange"]
+        openalgo_exchange = reverse_map_exchange(motilal_exchange)
 
-            # Convert Motilal exchange to OpenAlgo exchange for symbol lookup
-            motilal_exchange = position["exchange"]
-            openalgo_exchange = reverse_map_exchange(motilal_exchange)
+        # doc 22 returns symboltoken as a number; the token DB stores strings.
+        symbol = get_symbol(str(position["symboltoken"]), openalgo_exchange)
+        logger.debug(f"The Symbol is {symbol}")
 
-            # Get openalgo symbol to send to placeorder function.
-            # doc 22 returns symboltoken as a number; the token DB stores strings.
-            symbol = get_symbol(str(position["symboltoken"]), openalgo_exchange)
-            logger.debug(f"The Symbol is {symbol}")
+        if not symbol:
+            failures.append(unresolved_square_off(position["symboltoken"], openalgo_exchange))
+            continue
 
-            if not symbol:
-                logger.error(
-                    f"Symbol not found for token {position['symboltoken']} and exchange {openalgo_exchange}"
-                )
-                continue
+        place_order_payload = {
+            "apikey": current_api_key,
+            "strategy": "Squareoff",
+            "symbol": symbol,
+            "action": action,
+            "exchange": openalgo_exchange,
+            "pricetype": "MARKET",
+            # Exchange-aware reverse map: NORMAL means MIS on F&O, and
+            # DELIVERY/VALUEPLUS mean CNC/MIS on cash.
+            "product": reverse_map_product_type(position["productname"], openalgo_exchange),
+            "quantity": str(quantity),
+        }
 
-            # Prepare the order payload - Motilal uses 'productname' instead of 'producttype'
-            place_order_payload = {
-                "apikey": current_api_key,
-                "strategy": "Squareoff",
-                "symbol": symbol,
-                "action": action,
-                "exchange": openalgo_exchange,  # Use OpenAlgo exchange format
-                "pricetype": "MARKET",
-                # Exchange-aware reverse map: NORMAL means MIS on F&O, and
-                # DELIVERY/VALUEPLUS mean CNC/MIS on cash.
-                "product": reverse_map_product_type(position["productname"], openalgo_exchange),
-                "quantity": str(quantity),
-            }
+        logger.debug(f"{place_order_payload}")
+        res, response, orderid = place_order_api(place_order_payload, auth)
+        reason = square_off_failure(res, response, orderid)
+        if reason:
+            failures.append(f"{symbol} ({openalgo_exchange}): {reason}")
+            logger.error(f"Square-off failed for {symbol}: {reason}")
 
-            logger.debug(f"{place_order_payload}")
-
-            # Place the order to close the position
-            res, response, orderid = place_order_api(place_order_payload, auth)
-
-            # logger.debug(f"{res}")
-            # logger.debug(f"{response}")
-            # logger.debug(f"{orderid}")
-
-            # Note: Ensure place_order_api handles any errors and logs accordingly
-
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

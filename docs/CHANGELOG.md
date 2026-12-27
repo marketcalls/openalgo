@@ -8,6 +8,16 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Close all reports a failed square-off
+
+- **Close all no longer says that everything is closed** when your open
+  positions could not be read, for example because the broker had logged you
+  out, or when a square-off order was refused or a symbol could not be found.
+  It says which positions are still open, and sends nothing when the book
+  itself could not be read. A genuine empty book and a square-off that closed
+  every leg still report success.
+- **Upgrade from 2.0.4.4:** there is nothing to set.
+
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
 - **The side rail folds from its top.** The icon beside the OpenAlgo name

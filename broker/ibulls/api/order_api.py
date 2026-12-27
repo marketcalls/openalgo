@@ -21,8 +21,11 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    read_close_all_book,
     read_position_book,
     refuse_smart_order_on_read_failure,
+    square_off_failure,
 )
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
@@ -422,25 +425,27 @@ def close_all_positions(current_api_key, auth):
     # Fetch the current open positions
     AUTH_TOKEN = auth
 
-    positions_response = get_positions(AUTH_TOKEN)
+    positions_response, unread = read_close_all_book(
+        "ibulls", lambda: get_positions(AUTH_TOKEN), _position_book_ok
+    )
+    if unread:
+        return unread
     logger.debug(f"Open_positions : {positions_response}")
 
-    positions_list = positions_response.get("result", {}).get("positionList", [])
+    positions_list = (positions_response.get("result") or {}).get("positionList") or []
     if not positions_list:
         return {"message": "No Open Positions Found"}, 200
 
-    # If response has positions
+    failures: list[str] = []
     for position in positions_list:
-        # Skip if net quantity is zero
         if int(position["Quantity"]) == 0:
             continue
 
-        # Determine action based on net quantity
         action = "SELL" if int(position["Quantity"]) > 0 else "BUY"
         quantity = abs(int(position["Quantity"]))
-
         exchange_segment = position["ExchangeSegment"]
         instrument_id = position["ExchangeInstrumentId"]
+        label = f"{exchange_segment}:{instrument_id}"
 
         logger.debug(f"Exchange Segment: {exchange_segment}")
         logger.debug(f"Exchange Instrument ID: {instrument_id}")
@@ -461,7 +466,6 @@ def close_all_positions(current_api_key, auth):
             # Never let pricing stop a square-off: send it as MARKET.
             logger.exception(f"Could not price the square-off of {exchange_segment}:{instrument_id}")
 
-        # Prepare the order payload
         place_order_payload = {
             "exchangeSegment": exchange_segment,
             "exchangeInstrumentID": instrument_id,
@@ -476,16 +480,13 @@ def close_all_positions(current_api_key, auth):
             "orderUniqueIdentifier": "openalgo",
         }
 
-        # Place the order to close the position
         res, response, orderid = place_order_api(place_order_payload, auth)
+        reason = square_off_failure(res, response, orderid)
+        if reason:
+            failures.append(f"{label}: {reason}")
+            logger.error(f"Square-off failed for {label}: {reason}")
 
-        # logger.debug(f"{res}")
-        # logger.debug(f"{response}")
-        # logger.debug(f"{orderid}")
-
-        # Note: Ensure place_order_api handles any errors and logs accordingly
-
-    return {"status": "success", "message": "All Open Positions SquaredOff"}, 200
+    return close_all_outcome(failures)
 
 
 def cancel_order(orderid, auth):

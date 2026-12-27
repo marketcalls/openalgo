@@ -53,6 +53,8 @@ from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 from utils.position_read import (
     PositionReadError,
+    close_all_outcome,
+    position_read_failed_message,
     read_position_book,
     refuse_smart_order_on_read_failure,
     says_no_positions,
@@ -1384,11 +1386,24 @@ def close_all_positions(token=None, auth=None):
     """
     try:
         logger.debug("Starting close_all_positions function")
-        positions_data, status_code = get_positions(auth, include_ltp=False)
+        positions_data, status_code = get_positions(auth, strict=True, include_ltp=False)
 
-        if status_code != 200:
+        if (
+            status_code != 200
+            or not isinstance(positions_data, dict)
+            or positions_data.get("status") != "success"
+        ):
             logger.error(f"Failed to fetch positions: {positions_data}")
-            return {"status": "error", "message": "Failed to fetch positions"}, 500
+            return {"status": "error", "message": position_read_failed_message("groww")}, 502
+        if positions_data.get("failed_segments"):
+            logger.error(f"Groww close all: FNO book unread: {positions_data.get('failed_segments')}")
+            return {
+                "status": "error",
+                "message": (
+                    "OpenAlgo could not read your open F&O positions from Groww, "
+                    "so no order was sent. Check your positions and try again."
+                ),
+            }, 502
 
         positions = positions_data.get("data") or []
         if not positions:
@@ -1479,6 +1494,13 @@ def close_all_positions(token=None, auth=None):
 
         msg = f"Squared off {success_count} positions. Failed: {failure_count}"
         logger.debug(msg)
+        if failure_count:
+            failed = [
+                f"{row.get('symbol')}: {row.get('error_details') or row.get('error_message') or row.get('response')}"
+                for row in detailed_results
+                if row.get("status") != "success"
+            ]
+            return close_all_outcome(failed or [msg])
         return {"status": "success", "message": msg, "detailed_results": detailed_results}, 200
 
     except BrokerBusyError:

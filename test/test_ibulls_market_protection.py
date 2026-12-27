@@ -340,7 +340,9 @@ def test_close_all_squares_off_with_protected_limits(market, monkeypatch):
         },
     ]
     placed = []
-    monkeypatch.setattr(oa, "get_positions", lambda auth: {"result": {"positionList": positions}})
+    monkeypatch.setattr(
+        oa, "get_positions", lambda auth: {"type": "success", "result": {"positionList": positions}}
+    )
     monkeypatch.setattr(
         oa, "get_symbol", lambda token, exchange: "SBIN" if token == "3045" else None
     )
@@ -387,7 +389,9 @@ def test_a_square_off_that_cannot_be_priced_still_goes_out_and_the_rest_follow(m
             raise RuntimeError("database is locked")
         return "SBIN"
 
-    monkeypatch.setattr(oa, "get_positions", lambda auth: {"result": {"positionList": positions}})
+    monkeypatch.setattr(
+        oa, "get_positions", lambda auth: {"type": "success", "result": {"positionList": positions}}
+    )
     monkeypatch.setattr(oa, "get_symbol", symbol_of)
     monkeypatch.setattr(
         oa, "place_order_api", lambda payload, auth: placed.append(payload) or (None, {}, None)
