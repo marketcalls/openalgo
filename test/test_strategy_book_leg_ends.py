@@ -354,6 +354,21 @@ def test_a_close_reported_again_does_not_end_the_next_position(bus):
     assert (the_leg()["quantity"], the_leg()["average_price"]) == (25.0, 520.0)
 
 
+def test_a_close_reported_again_does_not_end_what_an_earlier_order_bought_since(bus):
+    """An order that rested through the close opens a position when it fills."""
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(
+        OrderPlacedEvent(mode="live", strategy="EMA Cross", orderid="2", api_key=KEY, **SBIN)
+    )
+    bus.publish(closing("3"))
+    bus.publish(fill("3", "SELL", 100, 510.0))
+    bus.publish(fill("2", "BUY", 25, 490.0))
+
+    bus.publish(fill("3", "SELL", 100, 510.0))
+
+    assert (the_leg()["quantity"], the_leg()["average_price"]) == (25.0, 490.0)
+
+
 def test_a_close_keeps_what_a_strategy_bought_after_it_was_sent(bus):
     """A close can rest at the broker while a strategy goes on trading."""
     trade(bus, "1", "BUY", 100, 500.0)
@@ -368,14 +383,15 @@ def test_a_close_keeps_what_a_strategy_bought_after_it_was_sent(bus):
     assert (ema["average_price"], ema["today_realized_pnl"]) == (500.0, 1000.0)
 
 
-def test_a_close_never_turns_a_leg_around(bus):
+@pytest.mark.parametrize(("sold", "left"), [(100, 0.0), (150, -50.0)])
+def test_a_close_leaves_a_leg_its_strategy_ended_or_turned_around_itself(bus, sold, left):
     trade(bus, "1", "BUY", 100, 500.0)
     bus.publish(closing("2"))
-    trade(bus, "3", "SELL", 100, 505.0)
+    trade(bus, "3", "SELL", sold, 505.0)
 
     bus.publish(fill("2", "SELL", 100, 510.0))
 
-    assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (0.0, 500.0)
+    assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (left, 500.0)
 
 
 def test_a_close_with_no_price_ends_the_leg_and_books_no_profit(bus):
