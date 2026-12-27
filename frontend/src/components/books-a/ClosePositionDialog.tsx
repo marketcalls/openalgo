@@ -9,85 +9,90 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { buttonVariants } from '@/components/ui/button'
-import { type ContractSplit, holderName } from '@/lib/positionStrategies'
+import {
+  type ContractSplit,
+  holderName,
+  UNCONFIRMED,
+  whyNotConfirmed,
+} from '@/lib/positionStrategies'
 import { cn } from '@/lib/utils'
-import type { Position } from '@/types/trading'
 import { HolderList } from './StrategyParts'
+import { type CloseOne, MODE_NAMES } from './useCloseQuestion'
+
+/** ", not only the 100 of EMA Cross", when Close was pressed on one share of several. */
+function notOnly({ holder }: CloseOne, split: ContractSplit | null): string {
+  const own = split?.shares.find((share) => share.holder === holder)
+  if (!own || split?.shares.length === 1) return ''
+  return own.holder === UNCONFIRMED
+    ? `, not only the ${own.quantity} not confirmed`
+    : `, not only the ${own.quantity} of ${holderName(own.holder)}`
+}
 
 /**
- * Asks before Close on a position that more than one holder has a part of, or
- * whose holders are not known, because Close ends all of it. The page keeps the
- * question open and passes the position as it is now, so a fill while it is
- * open changes what it says.
+ * Asks before Close on a position that is not all one known holder's, because
+ * Close ends all of it.
  */
 export function ClosePositionDialog({
   open,
-  symbol,
-  position,
+  asked,
   split,
   failed,
-  holder,
   isCrypto,
-  onOpenChange,
+  onDismiss,
   onConfirm,
   onCloseAutoFocus,
 }: {
   open: boolean
-  symbol: string
-  /** The broker's position now, or null when nothing is left to close. */
-  position: Position | null
+  asked: CloseOne | null
   /** Who holds it, or null while that is not known. */
   split: ContractSplit | null
   /** The strategies could not be read, rather than not yet. */
   failed: boolean
-  /** Whose part Close was pressed on, or null for the whole position. */
-  holder: string | null
   isCrypto: boolean
-  onOpenChange: (open: boolean) => void
-  onConfirm: (position: Position) => void
+  onDismiss: () => void
+  onConfirm: () => void
   onCloseAutoFocus: (event: Event) => void
 }) {
-  const own = split?.shares.find((share) => share.holder === holder)
+  if (!asked) return null
+  const { position, quantity, mode } = asked
   return (
-    <AlertDialog open={open} onOpenChange={onOpenChange}>
+    <AlertDialog open={open} onOpenChange={(next) => !next && onDismiss()}>
       <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle className="[overflow-wrap:anywhere]">
-            {position ? `Close the whole ${symbol} position?` : `${symbol} is already closed`}
+            Close the whole {position.symbol} position in {MODE_NAMES[mode]}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            {position
-              ? `This closes the full quantity of ${split?.quantity ?? position.quantity} (${position.exchange}${isCrypto ? '' : `, ${position.product}`}) at market price${own ? `, not only the ${own.quantity} of ${holderName(own.holder)}` : ''}. This action cannot be undone.`
-              : 'There is nothing left to close.'}
+            This closes the full quantity of {quantity} ({position.exchange}
+            {!isCrypto && `, ${position.product}`}) at market price{notOnly(asked, split)}. This
+            action cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {position &&
-          (split ? (
-            <div className="flex flex-col gap-1 text-sm">
-              <p className="text-text-2">Held by</p>
-              <HolderList
-                shares={split.shares}
-                className="flex max-h-48 flex-col gap-1 overflow-y-auto"
-              />
-            </div>
-          ) : (
-            <p className="text-text-2 text-sm">
-              {failed
-                ? 'OpenAlgo could not read who holds it.'
-                : 'OpenAlgo is reading who holds it.'}{' '}
-              A strategy may hold a part of it.
-            </p>
-          ))}
+        {split ? (
+          <div className="flex flex-col gap-1 text-sm">
+            <p className="text-text-2">Held by</p>
+            <HolderList
+              shares={split.shares}
+              className="flex max-h-48 flex-col gap-1 overflow-y-auto"
+            />
+            {split.shares.some((share) => share.holder === UNCONFIRMED) && (
+              <p className="text-text-2">{whyNotConfirmed(split)}</p>
+            )}
+          </div>
+        ) : (
+          <p className="text-text-2 text-sm">
+            {failed ? 'OpenAlgo could not read who holds it.' : 'OpenAlgo is reading who holds it.'}{' '}
+            A strategy may hold a part of it.
+          </p>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
-          {position && (
-            <AlertDialogAction
-              className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
-              onClick={() => onConfirm(position)}
-            >
-              Close whole position
-            </AlertDialogAction>
-          )}
+          <AlertDialogAction
+            className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
+            onClick={onConfirm}
+          >
+            Close whole position
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

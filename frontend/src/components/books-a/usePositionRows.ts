@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import type { QuotesData } from '@/api/trading'
 import { nonZero } from '@/components/agent/viz/spec'
 import {
   brokerRows,
@@ -134,6 +135,10 @@ function isOnSide(quantity: Position['quantity'], direction: string[]): boolean 
 
 const isOpen = (quantity: Position['quantity']) => (Number(quantity) || 0) !== 0
 
+/** A share that others cancel out is open, with nothing at the broker to close. */
+export const canClose = ({ quantity, position }: PositionRow) =>
+  isOpen(quantity) && isOpen(position.quantity)
+
 /**
  * The rows, groups and counts of the Positions page.
  *
@@ -145,6 +150,7 @@ const isOpen = (quantity: Position['quantity']) => (Number(quantity) || 0) !== 0
  */
 export function usePositionRows({
   positions,
+  quotes,
   strategies,
   grouping: chosenGrouping,
   filters,
@@ -153,6 +159,8 @@ export function usePositionRows({
 }: {
   /** The broker's positions with their live figures. */
   positions: Position[]
+  /** The latest quotes by `exchange:symbol`. */
+  quotes: ReadonlyMap<string, QuotesData>
   strategies: StrategiesState
   grouping: GroupingType
   filters: FilterState
@@ -164,18 +172,26 @@ export function usePositionRows({
   const grouping = chosenGrouping === 'strategy' && !read ? 'none' : chosenGrouping
 
   const book = useMemo(() => {
-    const splits = read ? splitPositions(positions, read) : new Map<string, ContractSplit>()
+    // A closed line keeps the price it closed at, which would misprice shares that cancel out.
+    const priced = positions.map((position) =>
+      isOpen(position.quantity)
+        ? position
+        : { ...position, ltp: quotes.get(`${position.exchange}:${position.symbol}`)?.ltp }
+    )
+    const splits = read ? splitPositions(priced, read) : new Map<string, ContractSplit>()
     const splitOf = (position: Position) =>
       (read && splits.get(contractKey(position, read.mode))) ?? null
     const whole = brokerRows(positions, splitOf)
     const all = byHolder || grouping === 'strategy' ? shareRows(positions, splitOf) : whole
 
-    const isShown = ({ position, holder, quantity }: PositionRow) => {
+    const isChosen = ({ holder }: PositionRow) =>
+      !byHolder || holder === null || filters.strategy.includes(holder)
+    const passesOthers = ({ position, quantity }: PositionRow) => {
       if (filters.product.length > 0 && !filters.product.includes(position.product)) return false
       if (filters.exchange.length > 0 && !filters.exchange.includes(position.exchange)) return false
-      if (byHolder && holder !== null && !filters.strategy.includes(holder)) return false
       return isOnSide(byHolder ? quantity : position.quantity, filters.direction)
     }
+    const isShown = (row: PositionRow) => isChosen(row) && passesOthers(row)
     const rows = all.filter(isShown)
 
     const counted = byHolder ? rows : whole.filter(isShown)
@@ -199,7 +215,13 @@ export function usePositionRows({
       openPositions: positions.filter((position) => isOpen(position.quantity)),
       /** How many of those the filters hide, in whole or in part. */
       hiddenPositions: new Set(
-        all.filter((row) => isOpen(row.quantity) && !isShown(row)).map((row) => row.position)
+        all.filter((row) => canClose(row) && !isShown(row)).map((row) => row.position)
+      ).size,
+      /** How many positions the Strategy filter alone hides because nobody is confirmed to hold them. */
+      hiddenUnconfirmed: new Set(
+        all
+          .filter((row) => row.holder === UNCONFIRMED && !isChosen(row) && passesOthers(row))
+          .map((row) => row.split)
       ).size,
       /** The Strategy filter's choices. A chosen one stays, so it can be switched off. */
       holders: [
@@ -211,7 +233,7 @@ export function usePositionRows({
         ]),
       ].sort(compareHolders),
     }
-  }, [positions, read, byHolder, grouping, filters])
+  }, [positions, quotes, read, byHolder, grouping, filters])
 
   const groups = useMemo(() => {
     const sorted = sortRows(book.rows, sortColumn, sortDirection)

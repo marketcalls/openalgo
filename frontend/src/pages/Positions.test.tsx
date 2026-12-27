@@ -61,6 +61,7 @@ vi.mock('@/hooks/useLivePrice', () => ({
     data: positions,
     isLive: false,
     isPaused: false,
+    multiQuotes: new Map(),
   }),
 }))
 

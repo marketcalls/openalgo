@@ -11,13 +11,18 @@ const mocks = vi.hoisted(() => ({
   closeAllPositions: vi.fn(),
   getPositionStrategies: vi.fn(),
   settleUndecidedStrategy: vi.fn(),
+  toastWarning: vi.fn(),
+  quotes: new Map<string, { ltp: number }>(),
   isCrypto: false,
   refresh: () => {},
   switchMode: () => {},
 }))
 
 vi.mock('@/api/trading', () => ({ tradingApi: mocks }))
-vi.mock('@/utils/toast', () => ({ showToast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('@/utils/toast', () => ({
+  showToast: { success: vi.fn(), error: vi.fn() },
+  toast: { warning: mocks.toastWarning },
+}))
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ apiKey: 'test-api-key', user: { broker: 'zerodha' } }),
 }))
@@ -28,7 +33,12 @@ vi.mock('@/stores/themeStore', () => ({
   },
 }))
 vi.mock('@/hooks/useLivePrice', () => ({
-  useLivePrice: (positions: Position[]) => ({ data: positions, isLive: false, isPaused: false }),
+  useLivePrice: (positions: Position[]) => ({
+    data: positions,
+    isLive: false,
+    isPaused: false,
+    multiQuotes: mocks.quotes,
+  }),
 }))
 vi.mock('@/hooks/useOrderEventRefresh', () => ({
   useOrderEventRefresh: (refresh: () => void) => {
@@ -45,6 +55,8 @@ vi.mock('@/hooks/useSupportedExchanges', () => ({
 import Positions from './Positions'
 
 const PREFERENCES = 'openalgo_positions_prefs'
+/** A figure that is not known: the missing sign, and the words a screen reader reads for it. */
+const UNKNOWN = '--Not known: no recorded order explains all of it'
 
 const position = (symbol: string, quantity: number, more: Partial<Position> = {}): Position => ({
   symbol,
@@ -132,6 +144,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
   mocks.isCrypto = false
+  mocks.quotes = new Map()
   mocks.closePosition.mockResolvedValue({ status: 'success' })
   mocks.closeAllPositions.mockResolvedValue({ status: 'success' })
 })
@@ -210,7 +223,7 @@ describe('while the strategies are not known', () => {
     render(<Positions />)
 
     expect(await screen.findByRole('status')).toHaveTextContent('could not be read')
-    expect(cells(row('SBIN')).slice(3, 5)).toEqual(['--', '150'])
+    expect(cells(row('SBIN')).slice(3, 5)).toEqual(['--The strategies could not be read', '150'])
     expect(headline()).toHaveTextContent('₹2,500.00')
   })
 
@@ -295,7 +308,14 @@ describe('grouping by strategy', () => {
       '₹1,000.00',
       '+1.23%',
     ])
-    expect(cells(manual).slice(3, 9)).toEqual(['Manual', '50', '--', '₹820.00', '--', '--'])
+    expect(cells(manual).slice(3, 9)).toEqual([
+      'Manual',
+      '50',
+      UNKNOWN,
+      '₹820.00',
+      UNKNOWN,
+      UNKNOWN,
+    ])
 
     const group = (name: string) =>
       screen
@@ -303,7 +323,7 @@ describe('grouping by strategy', () => {
         .map((each) => each.closest('tr') as HTMLElement)
         .find((each) => each.querySelector('td[colspan]')) as HTMLElement
     expect(cells(group('EMA Cross'))).toEqual(['EMA Cross2', '+₹1,700.00', '+2.10%', ''])
-    expect(cells(group('Manual'))).toEqual(['Manual1', '--', '--', ''])
+    expect(cells(group('Manual'))).toEqual(['Manual1', UNKNOWN, UNKNOWN, ''])
     expect(headline()).toHaveTextContent('₹3,200.00')
   })
 
@@ -388,7 +408,7 @@ describe('the strategy filter', () => {
 })
 
 describe('Close on a shared position', () => {
-  const closeSbin = () => screen.getAllByRole('button', { name: 'Close SBIN position' })[0]
+  const closeSbin = () => screen.getAllByRole('button', { name: /^Close SBIN position/ })[0]
 
   it('names the whole quantity and the holders before it closes anything', async () => {
     save({ filters: { strategy: ['strategy:EMA Cross'] } })
@@ -432,19 +452,98 @@ describe('Close on a shared position', () => {
     expect(mocks.closePosition).not.toHaveBeenCalled()
   })
 
-  it('follows the position while the question is open', async () => {
-    await open([SBIN])
+  it('asks when nobody is known to hold the position', async () => {
+    const unseen = leg('SBIN', 'RSI Dip', 0, { confirmed: false, average_price: null })
+    await open([SBIN], answer({ legs: [unseen] }))
     await userEvent.click(closeSbin())
     const question = await screen.findByRole('dialog')
+    expect(question).toHaveTextContent('full quantity of 150 (NSE, MIS)')
+    expect(question).toHaveTextContent('Not confirmed 150')
+    expect(question).toHaveTextContent('RSI Dip sent an order here')
+    expect(question).not.toHaveTextContent('not only')
+    expect(mocks.closePosition).not.toHaveBeenCalled()
+  })
 
-    mocks.getPositions.mockResolvedValue(book([{ ...SBIN, quantity: 170 }]))
-    await fire(mocks.refresh)
-    await waitFor(() => expect(question).toHaveTextContent('full quantity of 170'))
+  it('names the holders as soon as they are read, when it was asked before', async () => {
+    const names = deferred<PositionStrategies>()
+    mocks.getPositions.mockResolvedValue(book([SBIN]))
+    mocks.getPositionStrategies.mockReturnValue(names.promise)
+    render(<Positions />)
+    await screen.findByText('SBIN')
+    await userEvent.click(closeSbin())
+    const question = await screen.findByRole('dialog')
+    expect(question).toHaveTextContent('OpenAlgo is reading who holds it')
+    await act(async () => names.resolve(answer()))
+    expect(question).toHaveTextContent('EMA Cross 100')
+  })
 
-    mocks.getPositions.mockResolvedValue(book([{ ...SBIN, quantity: 0 }]))
+  it.each([
+    ['a changed quantity', book([{ ...SBIN, quantity: 170 }]), 'SBIN changed from 150 to 170'],
+    ['a position that is gone', book([INFY]), 'SBIN is already closed'],
+    [
+      'the other mode',
+      book([{ ...SBIN, quantity: 9000 }], { mode: 'analyze' }),
+      'OpenAlgo changed mode',
+    ],
+    ['the same quantity in the other mode', book([SBIN], { mode: 'analyze' }), 'changed mode'],
+    ['a refresh that failed', { status: 'error', message: 'x' }, 'could not be refreshed'],
+  ])('is withdrawn, with the reason, by %s', async (_, next, reason) => {
+    await open([SBIN])
+    await userEvent.click(closeSbin())
+    expect(await screen.findByRole('dialog')).toHaveTextContent('SBIN position in Live?')
+
+    mocks.getPositions.mockResolvedValue(next)
     await fire(mocks.refresh)
-    await waitFor(() => expect(question).toHaveTextContent('SBIN is already closed'))
-    expect(within(question).queryByRole('button', { name: /whole/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mocks.toastWarning).toHaveBeenCalledTimes(1)
+    expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining(reason))
+    expect(mocks.closePosition).not.toHaveBeenCalled()
+
+    mocks.getPositions.mockResolvedValue(book([SBIN]))
+    await fire(mocks.refresh)
+    await screen.findByText('SBIN')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('stays, as it was asked, while other things on the page move', async () => {
+    await open([SBIN, INFY])
+    await userEvent.click(closeSbin())
+    const question = await screen.findByRole('dialog')
+    mocks.getPositions.mockResolvedValue(
+      book([
+        { ...SBIN, ltp: 900 },
+        { ...INFY, quantity: -40 },
+      ])
+    )
+    mocks.getPositionStrategies.mockResolvedValue(
+      answer({ legs: [leg('SBIN', 'EMA Cross', 60), leg('SBIN', 'RSI Dip', 90)] })
+    )
+    await fire(mocks.refresh)
+    expect(question).toBeInTheDocument()
+    expect(question).toHaveTextContent('EMA Cross 100')
+    expect(mocks.toastWarning).not.toHaveBeenCalled()
+  })
+
+  it('names Sandbox when the positions are of the Sandbox', async () => {
+    mocks.getPositions.mockResolvedValue(book([SBIN], { mode: 'analyze' }))
+    mocks.getPositionStrategies.mockResolvedValue(answer({ mode: 'sandbox' }))
+    render(<Positions />)
+    await screen.findByText('EMA Cross + Manual')
+    await userEvent.click(closeSbin())
+    expect(await screen.findByRole('dialog')).toHaveTextContent(
+      'Close the whole SBIN position in Sandbox?'
+    )
+  })
+
+  it('gives the Close of each share a name of its own', async () => {
+    save({ grouping: 'strategy' })
+    await open([SBIN, { ...SBIN, product: 'CNC' }, INFY])
+    const names = screen
+      .getAllByRole('button', { name: /^Close .* position/ })
+      .map((button) => button.getAttribute('aria-label'))
+    expect(new Set(names).size).toBe(names.length)
+    expect(names).toContain('Close SBIN position (NSE, MIS), EMA Cross share')
+    expect(names).toContain('Close INFY position')
   })
 })
 
@@ -472,11 +571,232 @@ describe('Close All', () => {
     expect(screen.getByRole('button', { name: 'Close All' })).toBeEnabled()
   })
 
+  const askAll = async () => {
+    await userEvent.click(screen.getByRole('button', { name: 'Close All' }))
+    return screen.findByRole('dialog')
+  }
+
+  it('names the mode, and closes once', async () => {
+    await open()
+    const question = await askAll()
+    expect(question).toHaveTextContent('Close All Positions in Live?')
+    await userEvent.click(within(question).getByRole('button', { name: 'Close All' }))
+    expect(mocks.closeAllPositions).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['a changed quantity', book([{ ...SBIN, quantity: 170 }, INFY]), 'positions changed'],
+    ['a new position', book([SBIN, INFY, position('RELIANCE', 5)]), 'positions changed'],
+    ['a position that is gone', book([SBIN]), 'positions changed'],
+    ['the other mode', book([SBIN, INFY], { mode: 'analyze' }), 'OpenAlgo changed mode'],
+    ['a refresh that failed', { status: 'error', message: 'x' }, 'could not be refreshed'],
+  ])('is withdrawn, with the reason, by %s', async (_, next, reason) => {
+    await open([SBIN, INFY])
+    await askAll()
+    mocks.getPositions.mockResolvedValue(next)
+    await fire(mocks.refresh)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mocks.toastWarning).toHaveBeenCalledTimes(1)
+    expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining(reason))
+    expect(mocks.closeAllPositions).not.toHaveBeenCalled()
+  })
+
+  it('stays while only prices move', async () => {
+    await open([SBIN, INFY])
+    const question = await askAll()
+    mocks.getPositions.mockResolvedValue(book([{ ...SBIN, ltp: 900 }, INFY]))
+    await fire(mocks.refresh)
+    expect(question).toBeInTheDocument()
+    expect(mocks.toastWarning).not.toHaveBeenCalled()
+  })
+
   it('says nothing about filters when they hide nothing', async () => {
     save({ grouping: 'strategy' })
     await open()
     await userEvent.click(screen.getByRole('button', { name: 'Close All' }))
     expect(await screen.findByRole('dialog')).not.toHaveTextContent('Your filters')
+  })
+})
+
+describe('after a switch of mode', () => {
+  const closeAll = () => screen.getByRole('button', { name: 'Close All' })
+
+  it('takes the old positions away at once, before the new ones are read', async () => {
+    await open()
+    mocks.getPositions.mockReturnValue(new Promise(() => {}))
+    await fire(mocks.switchMode)
+    expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
+    expect(screen.queryByText('No positions match your filters')).not.toBeInTheDocument()
+    expect(closeAll()).toBeDisabled()
+  })
+
+  it.each([
+    ['refused', () => Promise.reject(new Error('x'))],
+    ['answered with an error', () => Promise.resolve({ status: 'error', message: 'Broker down' })],
+  ])('offers nothing to close when the refresh is %s', async (_, reply) => {
+    await open()
+    mocks.getPositions.mockImplementation(reply)
+    await fire(mocks.switchMode)
+    await waitFor(() => expect(headline()).toHaveTextContent('--'))
+    expect(closeAll()).toBeDisabled()
+    expect(screen.queryByRole('button', { name: /^Close SBIN/ })).not.toBeInTheDocument()
+  })
+
+  it('offers nothing to close after any refresh that failed, as another tab may have switched', async () => {
+    await open()
+    mocks.getPositions.mockResolvedValue({ status: 'error', message: 'Broker down' })
+    await fire(mocks.refresh)
+    await screen.findByText('Broker down')
+    expect(closeAll()).toBeDisabled()
+
+    mocks.getPositions.mockResolvedValue(book([SBIN]))
+    await fire(mocks.refresh)
+    expect(closeAll()).toBeEnabled()
+  })
+
+  it('drops a refresh asked before the switch, and waits for the one after it', async () => {
+    await open()
+    const before = deferred<object>()
+    const after = deferred<object>()
+    mocks.getPositions.mockReturnValueOnce(before.promise)
+    await fire(mocks.refresh)
+    mocks.getPositions.mockReturnValueOnce(after.promise)
+    await fire(mocks.switchMode)
+
+    await act(async () => before.resolve(book([SBIN])))
+    expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
+    expect(screen.queryByText('No positions match your filters')).not.toBeInTheDocument()
+
+    await act(async () => after.resolve(book([INFY], { mode: 'analyze' })))
+    expect(screen.getByText('INFY')).toBeInTheDocument()
+  })
+
+  it('withdraws an open question for the switch, not for a position that is gone', async () => {
+    await open([SBIN])
+    await userEvent.click(screen.getByRole('button', { name: /^Close SBIN/ }))
+    await screen.findByRole('dialog')
+    mocks.getPositions.mockReturnValue(new Promise(() => {}))
+    await fire(mocks.switchMode)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mocks.toastWarning.mock.calls).toEqual([[expect.stringContaining('changed mode')]])
+  })
+})
+
+describe('strategies that cancel each other out', () => {
+  const FLAT = { ...SBIN, quantity: 0, average_price: 0, pnl: 500, pnlpercent: 0 }
+  const legs = [leg('SBIN', 'EMA Cross', 100), leg('SBIN', 'RSI Dip', -100)]
+
+  it('show their shares at the live price, with nothing to close', async () => {
+    mocks.quotes = new Map([['NSE:SBIN', { ltp: 815 }]])
+    save({ filters: { strategy: ['strategy:EMA Cross'] } })
+    await open([FLAT], answer({ legs }))
+    expect(cells(row('SBIN')).slice(3, 8)).toEqual([
+      'EMA Cross',
+      '100',
+      '₹810.00',
+      '₹815.00',
+      '₹500.00',
+    ])
+    expect(screen.queryByRole('button', { name: /^Close SBIN/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close All' })).toBeDisabled()
+  })
+
+  it('have no P&L without a live price, as the broker keeps an old one on a closed line', async () => {
+    save({ filters: { strategy: ['strategy:EMA Cross'] } })
+    await open([FLAT], answer({ legs }))
+    expect(cells(row('SBIN')).slice(3, 6)).toEqual(['EMA Cross', '100', '₹810.00'])
+    expect(cells(row('SBIN'))[7]).toBe(UNKNOWN)
+  })
+
+  it('are named on the row of the broker, whose figures stay', async () => {
+    mocks.quotes = new Map([['NSE:SBIN', { ltp: 815 }]])
+    await open([FLAT], answer({ legs }))
+    expect(cells(row('SBIN')).slice(3, 8)).toEqual([
+      'EMA Cross + RSI Dip',
+      '0',
+      '₹0.00',
+      '₹820.00',
+      '₹500.00',
+    ])
+  })
+
+  it('are not counted among the positions the filters hide from Close All', async () => {
+    save({ filters: { strategy: ['strategy:EMA Cross'] } })
+    await open([FLAT, INFY], answer({ legs: [...legs, leg('INFY', 'EMA Cross', -10)] }))
+    await userEvent.click(screen.getByRole('button', { name: 'Close All' }))
+    expect(await screen.findByRole('dialog')).not.toHaveTextContent('Your filters')
+  })
+})
+
+describe('what a strategy filter leaves out', () => {
+  const unseen = (symbol: string) =>
+    leg(symbol, 'EMA Cross', 0, { confirmed: false, average_price: null })
+  const note = () => screen.queryByText(/Your Strategy filter hides/)
+
+  it('counts the positions that are not confirmed, in whole or in part', async () => {
+    save({ filters: { strategy: ['strategy:EMA Cross'] } })
+    await open(
+      [INFY, SBIN, position('RELIANCE', 5)],
+      answer({ legs: [unseen('SBIN'), leg('INFY', 'EMA Cross', -4), unseen('INFY')] })
+    )
+    expect(rows('INFY')).toHaveLength(1)
+    expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
+    expect(note()).toHaveTextContent(
+      'Your Strategy filter hides 2 positions that are not confirmed, in whole or in part. The total leaves that out.'
+    )
+  })
+
+  it('counts a contract once when the broker repeats its line', async () => {
+    save({ filters: { strategy: ['strategy:EMA Cross'] } })
+    mocks.getPositions.mockResolvedValue(book([SBIN, SBIN]))
+    mocks.getPositionStrategies.mockResolvedValue(answer({ legs: [unseen('SBIN')] }))
+    render(<Positions />)
+    await screen.findByText('No positions match your filters')
+    expect(note()).toHaveTextContent('hides 1 position that is not confirmed')
+  })
+
+  it('says so when it leaves nothing on the page', async () => {
+    save({ filters: { strategy: ['strategy:EMA Cross'] } })
+    mocks.getPositions.mockResolvedValue(book([SBIN]))
+    mocks.getPositionStrategies.mockResolvedValue(answer({ legs: [unseen('SBIN')] }))
+    render(<Positions />)
+    await screen.findByText('No positions match your filters')
+    expect(note()).toHaveTextContent('hides 1 position that is not confirmed')
+  })
+
+  it.each([
+    ['Not confirmed is chosen too', { strategy: ['strategy:EMA Cross', 'unconfirmed'] }],
+    ['no strategy is chosen', { strategy: [] }],
+    ['another filter hides it as well', { strategy: ['strategy:EMA Cross'], product: ['CNC'] }],
+  ])('says nothing when %s', async (_, filters) => {
+    save({ filters })
+    mocks.getPositions.mockResolvedValue(book([SBIN, { ...INFY, product: 'CNC' }]))
+    mocks.getPositionStrategies.mockResolvedValue(
+      answer({ legs: [unseen('SBIN'), leg('INFY', 'EMA Cross', -10, { product: 'CNC' })] })
+    )
+    render(<Positions />)
+    await screen.findByText('EMA Cross', { selector: 'td *' })
+    expect(note()).not.toBeInTheDocument()
+  })
+})
+
+describe('a strategy called Manual', () => {
+  it('is told apart from Manual on the row, in the filter and in the notice', async () => {
+    const old = {
+      strategy: 'Manual',
+      name: 'Manual',
+      symbol: 'TCS',
+      exchange: 'NSE',
+      product: 'MIS',
+      quantity: 5,
+    }
+    await open([SBIN], answer({ legs: [leg('SBIN', 'Manual', 100)], undecided: [old] }))
+    expect(cells(row('SBIN'))[3]).toBe('"Manual" (strategy) + Manual')
+    expect(screen.getByText(/^"Manual" \(strategy\) held TCS/)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('button', { name: '"Manual" (strategy)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Manual' })).toBeInTheDocument()
   })
 })
 
@@ -569,7 +889,9 @@ describe('on the phone list', () => {
     expect(screen.getByRole('button', { name: /^EMA Cross/, expanded: true })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Manual' })).toBeInTheDocument()
 
-    await userEvent.click(screen.getAllByRole('button', { name: 'Close SBIN position' })[1])
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Close SBIN position (NSE, MIS), Manual share' })
+    )
     expect(await screen.findByRole('dialog')).toHaveTextContent('not only the 50 of Manual')
   })
 })

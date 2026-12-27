@@ -33,9 +33,20 @@ import {
   Figure,
   StrategiesUnread,
   StrategyTag,
+  UnconfirmedHidden,
   UndecidedNotice,
+  Unknown,
 } from '@/components/books-a/StrategyParts'
 import {
+  askClose,
+  type CloseOne,
+  MODE_NAMES,
+  type PositionBook,
+  useCloseQuestion,
+  whyOneChanged,
+} from '@/components/books-a/useCloseQuestion'
+import {
+  canClose,
   type SortColumn,
   type SortDirection,
   usePositionRows,
@@ -63,10 +74,13 @@ import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import {
+  closeLabel,
+  hasOneHolder,
   holderName,
   keyedPositions,
   namedHolders,
   type PositionRow,
+  strategyLabel,
 } from '@/lib/positionStrategies'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -81,6 +95,7 @@ interface Preferences {
   filters: FilterState
 }
 
+const NOT_READ = { mode: null, positions: [] }
 const NO_FILTERS: FilterState = { strategy: [], product: [], direction: [], exchange: [] }
 
 /**
@@ -112,7 +127,8 @@ export default function Positions() {
   const { apiKey, user } = useAuthStore()
   const { isCrypto } = useSupportedExchanges()
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
-  const [positions, setPositions] = useState<Position[]>([])
+  const [{ mode, positions }, setRead] =
+    useState<Pick<PositionBook, 'mode' | 'positions'>>(NOT_READ)
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -133,8 +149,8 @@ export default function Positions() {
   // answers false, so a test sees the table unless it matches the phone query.
   const phone = useMediaQuery(PHONE_QUERY)
   const { strategies, read: readStrategies, readAgain } = usePositionStrategies()
-  // The position Close is asking about, and whose part of it was pressed.
-  const [asking, setAsking] = useState<{ position: Position; holder: string | null } | null>(null)
+  const book: PositionBook = { mode, positions, failed: error !== null }
+  const question = useCloseQuestion<CloseOne>(book, whyOneChanged)
   const askingFrom = useRef<HTMLElement | null>(null)
 
   // Centralized real-time price hook with WebSocket + MultiQuotes fallback
@@ -143,6 +159,7 @@ export default function Positions() {
     data: enhancedPositions,
     isLive,
     isPaused,
+    multiQuotes,
   } = useLivePrice(positions, {
     enabled: positions.length > 0,
     useMultiQuotesFallback: true,
@@ -189,29 +206,20 @@ export default function Positions() {
 
       if (showRefresh) setIsRefreshing(true)
       const asked = ++askedRef.current
+      const response = await tradingApi.getPositions(apiKey).catch(() => null)
       // An answer that a later request has already overtaken is of an older book, or of the other mode.
-      const isLatest = () => {
-        if (asked < shownRef.current) return false
-        shownRef.current = asked
-        return true
+      if (asked < shownRef.current) return
+      shownRef.current = asked
+      if (response?.status === 'success' && response.data) {
+        const read: BookMode = response.mode === 'analyze' ? 'sandbox' : 'live'
+        setRead({ mode: read, positions: response.data })
+        setError(null)
+        readStrategies(read, response.data)
+      } else {
+        setError(response?.message || 'Failed to fetch positions')
       }
-
-      try {
-        const response = await tradingApi.getPositions(apiKey)
-        if (!isLatest()) return
-        if (response.status === 'success' && response.data) {
-          setPositions(response.data)
-          setError(null)
-          readStrategies(response.mode === 'analyze' ? 'sandbox' : 'live', response.data)
-        } else {
-          setError(response.message || 'Failed to fetch positions')
-        }
-      } catch {
-        if (isLatest()) setError('Failed to fetch positions')
-      } finally {
-        setIsLoading(false)
-        setIsRefreshing(false)
-      }
+      setIsLoading(false)
+      setIsRefreshing(false)
     },
     [apiKey, readStrategies]
   )
@@ -252,9 +260,14 @@ export default function Positions() {
     return () => clearTimeout(timeout)
   }, [showStaleWarning])
 
-  // Listen for mode changes (live/analyze) and refresh data
+  // The server closes in the mode it is in, so after a switch the positions of the other mode go
+  // before the new ones are read, and an answer to an earlier request no longer counts.
   useEffect(() => {
     const unsubscribe = onModeChange(() => {
+      shownRef.current = askedRef.current + 1
+      setRead(NOT_READ)
+      setError(null)
+      setIsLoading(true)
       fetchPositions()
     })
     return () => unsubscribe()
@@ -268,9 +281,11 @@ export default function Positions() {
     stats,
     openPositions,
     hiddenPositions,
+    hiddenUnconfirmed,
     holders,
   } = usePositionRows({
     positions: enhancedPositions,
+    quotes: multiQuotes,
     strategies,
     grouping,
     filters,
@@ -349,31 +364,21 @@ export default function Positions() {
   // Close ends the whole contract at the broker, so it asks first unless one holder is known to
   // have all of it.
   const pressClose = ({ position, split, holder }: PositionRow, from: HTMLElement) => {
-    if (split?.shares.length === 1) {
+    if (hasOneHolder(split)) {
       handleClosePosition(position)
-    } else {
+    } else if (mode) {
       askingFrom.current = from
-      setAsking({ position, holder })
+      question.ask(askClose({ mode, position, split, holder }, book))
     }
   }
-  // The position being asked about as it is now, since a fill can change it under the question.
-  const askedNow =
-    asking &&
-    (openPositions.find(
-      ({ symbol, exchange, product }) =>
-        symbol === asking.position.symbol &&
-        exchange === asking.position.exchange &&
-        product === asking.position.product
-    ) ??
-      null)
 
-  const settleUndecided = async (strategy: string, name: string, mode: BookMode) => {
+  const settleUndecided = async (strategy: string, name: string, heldIn: BookMode) => {
     const failed = 'That could not be saved. Refresh the page and try again.'
     try {
-      const response = await tradingApi.settleUndecidedStrategy(strategy, mode)
+      const response = await tradingApi.settleUndecidedStrategy(strategy, heldIn)
       if (response.status === 'success') {
         showToast.success(
-          `${name} is now counted in ${mode === 'live' ? 'Live' : 'Sandbox'}`,
+          `${strategyLabel(name)} is now counted in ${MODE_NAMES[heldIn]}`,
           'positions'
         )
         await readAgain()
@@ -619,7 +624,7 @@ export default function Positions() {
                                 {position.ltp !== undefined ? (
                                   formatCurrency(position.ltp)
                                 ) : (
-                                  <span className="text-text-3">{MISSING}</span>
+                                  <Unknown why="The last price is not known" />
                                 )}
                               </TableCell>
                               <TableCell className="text-right font-mono">
@@ -629,7 +634,7 @@ export default function Positions() {
                                 <Figure value={row.pnlPercent} format={percent} />
                               </TableCell>
                               <TableCell className={cn('text-right', PIN_END, PIN_BODY)}>
-                                {isOpen && (
+                                {canClose(row) && (
                                   <Button
                                     variant="danger-outline"
                                     size="icon"
@@ -638,7 +643,7 @@ export default function Positions() {
                                     // does, the glyph alone in a 24 box.
                                     className="size-9 xl:size-6 xl:border-transparent"
                                     onClick={(event) => pressClose(row, event.currentTarget)}
-                                    aria-label={`Close ${position.symbol} position`}
+                                    aria-label={closeLabel(row, isCrypto)}
                                   >
                                     <X />
                                   </Button>
@@ -763,7 +768,11 @@ export default function Positions() {
                           <RowFigure
                             label="LTP"
                             value={
-                              position.ltp !== undefined ? formatCurrency(position.ltp) : MISSING
+                              position.ltp !== undefined ? (
+                                formatCurrency(position.ltp)
+                              ) : (
+                                <Unknown why="The last price is not known" />
+                              )
                             }
                           />
                         </>
@@ -771,12 +780,12 @@ export default function Positions() {
                       percent={<Figure value={row.pnlPercent} format={percent} />}
                       percentLabel="P&L %"
                       actions={
-                        isOpen ? (
+                        canClose(row) ? (
                           <Button
                             variant="danger-outline"
                             size="icon-touch"
                             onClick={(event) => pressClose(row, event.currentTarget)}
-                            aria-label={`Close ${position.symbol} position`}
+                            aria-label={closeLabel(row, isCrypto)}
                           >
                             <X />
                           </Button>
@@ -835,6 +844,7 @@ export default function Positions() {
             </Button>
 
             <CloseAllPositionsButton
+              book={book}
               positions={openPositions}
               hidden={hiddenPositions}
               isCrypto={isCrypto}
@@ -879,7 +889,8 @@ export default function Positions() {
           filtered={strategies.state !== 'ready' && filters.strategy.length > 0}
         />
       )}
-      {strategies.state === 'ready' && (
+      {!statsMissing && <UnconfirmedHidden count={hiddenUnconfirmed} />}
+      {!statsMissing && strategies.state === 'ready' && (
         <UndecidedNotice legs={strategies.undecided} onSettle={settleUndecided} />
       )}
 
@@ -889,15 +900,13 @@ export default function Positions() {
       </div>
 
       <ClosePositionDialog
-        open={asking !== null}
-        symbol={asking?.position.symbol ?? ''}
-        position={askedNow}
-        split={askedNow && splitOf(askedNow)}
+        open={question.open}
+        asked={question.asked}
+        split={question.asked && (question.asked.split ?? splitOf(question.asked.position))}
         failed={strategies.state === 'failed'}
-        holder={asking?.holder ?? null}
         isCrypto={isCrypto}
-        onOpenChange={(open) => !open && setAsking(null)}
-        onConfirm={handleClosePosition}
+        onDismiss={question.dismiss}
+        onConfirm={() => question.confirm(({ position }) => handleClosePosition(position))}
         // It has no trigger of its own to go back to, so focus returns to the Close that opened it.
         onCloseAutoFocus={(event) => {
           event.preventDefault()

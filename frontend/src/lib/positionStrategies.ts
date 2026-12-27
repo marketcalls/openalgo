@@ -15,16 +15,22 @@ const STRATEGY = 'strategy:'
 /** A strategy as a filter or a group keeps it, apart from Manual even when it is called "manual". */
 export const strategyHolder = (name: string) => `${STRATEGY}${name}`
 
+const NAMES: Record<string, string> = { [MANUAL]: 'Manual', [UNCONFIRMED]: 'Not confirmed' }
+const RESERVED = Object.values(NAMES).map((name) => name.toLowerCase())
+
+/** What a person reads for a holder. A strategy called "Manual" says that it is a strategy. */
 export function holderName(holder: string): string {
-  if (holder === MANUAL) return 'Manual'
-  if (holder === UNCONFIRMED) return 'Not confirmed'
-  return holder.slice(STRATEGY.length)
+  if (!holder.startsWith(STRATEGY)) return NAMES[holder]
+  const name = holder.slice(STRATEGY.length)
+  return RESERVED.includes(name.trim().toLowerCase()) ? `"${name}" (strategy)` : name
 }
+
+export const strategyLabel = (name: string) => holderName(strategyHolder(name))
 
 /** Strategies by name, then Manual, then Not confirmed. */
 export function compareHolders(a: string, b: string): number {
   const rank = (holder: string) => [MANUAL, UNCONFIRMED].indexOf(holder)
-  return rank(a) - rank(b) || holderName(a).localeCompare(holderName(b))
+  return rank(a) - rank(b) || a.localeCompare(b)
 }
 
 /** One holder's part of a contract. */
@@ -41,7 +47,7 @@ export interface ContractSplit {
   line: Position
   /** The broker's quantity, which the shares add up to. */
   quantity: number
-  /** Who holds a part of it now. Empty when the position is closed. */
+  /** Who holds a part of it now. Empty when the position is closed and no holders cancel out. */
   shares: Share[]
   /** Who traded a closed position, or has booked a P&L today in an open one and left it. */
   left: Share[]
@@ -94,7 +100,9 @@ function groupBy<T>(items: readonly T[], keyOf: (item: T) => string): Map<string
 
 const heldBy = (legs: StrategyLeg[]) => tidy(sum(legs.map((leg) => asNumber(leg.quantity) ?? 0)))
 
-const uniqueNames = (legs: Array<{ name: string }>) => [...new Set(legs.map((leg) => leg.name))]
+const uniqueNames = (legs: Array<{ name: string }>) => [
+  ...new Set(legs.map((leg) => strategyLabel(leg.name))),
+]
 
 /** One holder's legs as one share, at the live price of the broker's line. */
 function shareOf(holder: string, legs: StrategyLeg[], line: Position): Share {
@@ -158,7 +166,12 @@ export function splitContract(
   const manual = byHand.length > 0 ? shareOf(MANUAL, byHand, line) : null
   const split = { line, quantity, unconfirmedBy, undecidedBy }
 
-  if (closed) {
+  const shares = holders.filter((share) => share.quantity !== 0)
+  const rest = tidy(quantity - sum(shares.map((share) => share.quantity)))
+  const byHandIsRest = unexplained === MANUAL && manual?.quantity === rest
+  const cancelOut = shares.length > 0 && (rest === 0 || byHandIsRest)
+
+  if (closed && !cancelOut) {
     const traded = [...holders, ...(manual ? [manual] : [])].map((share) =>
       // It still holds a part in the book, so it was closed elsewhere at a price nobody recorded.
       share.quantity === 0 ? share : unknownShare(share.holder, 0)
@@ -167,11 +180,8 @@ export function splitContract(
     return { ...split, shares: [], left: traded.sort((a, b) => compareHolders(a.holder, b.holder)) }
   }
 
-  const shares = holders.filter((share) => share.quantity !== 0)
-  const rest = tidy(quantity - sum(shares.map((share) => share.quantity)))
   if (rest !== 0 || shares.length === 0) {
-    const explained = unexplained === MANUAL && manual?.quantity === rest
-    shares.push(explained && manual ? manual : unknownShare(unexplained, rest))
+    shares.push(byHandIsRest && manual ? manual : unknownShare(unexplained, rest))
   }
   return {
     ...split,
@@ -309,3 +319,31 @@ export function keyedPositions(rows: PositionRow[]) {
 export function namedHolders(split: ContractSplit): Share[] {
   return split.shares.length > 0 ? split.shares : split.left
 }
+
+/** Why a part of a position is nobody's for certain. */
+export function whyNotConfirmed({ unconfirmedBy, undecidedBy }: ContractSplit): string {
+  const reasons = []
+  if (unconfirmedBy.length > 0) {
+    reasons.push(
+      `${unconfirmedBy.join(', ')} sent an order here and OpenAlgo has not seen whether it filled. This part may come from it or from an order placed by hand.`
+    )
+  }
+  if (undecidedBy.length > 0) {
+    reasons.push(
+      `This part may be what ${undecidedBy.join(', ')} held before OpenAlgo kept Live and Sandbox apart. Answer the notice above the positions to settle it.`
+    )
+  }
+  return reasons.join(' ')
+}
+
+/** The name of a Close button, which tells the shares of one position apart. */
+export function closeLabel({ position, split, holder }: PositionRow, isCrypto: boolean): string {
+  const { symbol, exchange, product } = position
+  if (!holder || split?.shares.length === 1) return `Close ${symbol} position`
+  const contract = isCrypto ? exchange : `${exchange}, ${product}`
+  return `Close ${symbol} position (${contract}), ${holderName(holder)} share`
+}
+
+/** Whether one known holder has all of a position, so that Close ends nobody else's part. */
+export const hasOneHolder = (split: ContractSplit | null) =>
+  split?.shares.length === 1 && split.shares[0].holder !== UNCONFIRMED

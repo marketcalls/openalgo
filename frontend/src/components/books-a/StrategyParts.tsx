@@ -5,16 +5,18 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import {
-  type ContractSplit,
   holderName,
   namedHolders,
   type PositionRow,
   type Share,
+  strategyLabel,
   UNCONFIRMED,
+  whyNotConfirmed,
 } from '@/lib/positionStrategies'
 import { cn } from '@/lib/utils'
 import type { BookMode, UndecidedLeg } from '@/types/trading'
 import { MISSING, RULE, signTone } from './bookStyles'
+import { MODE_NAMES } from './useCloseQuestion'
 
 /*
  * What the Positions page shows of the strategies behind a position. The page
@@ -22,6 +24,16 @@ import { MISSING, RULE, signTone } from './bookStyles'
  */
 
 const BAND = cn('bg-surface border-b border-line px-3 xl:px-4', RULE)
+
+/** The missing sign, with the reason as a tooltip and as text for a screen reader. */
+export function Unknown({ why }: { why: string }) {
+  return (
+    <span className="text-text-3 relative" title={why}>
+      <span aria-hidden="true">{MISSING}</span>
+      <span className="sr-only">{why}</span>
+    </span>
+  )
+}
 
 /** A money or percent figure in its tone, or the missing sign while a part of it is not known. */
 export function Figure({
@@ -35,11 +47,7 @@ export function Figure({
   plain?: boolean
 }) {
   if (value === null) {
-    return (
-      <span className="text-text-3" title="Not known: no recorded order explains all of it">
-        {MISSING}
-      </span>
-    )
+    return <Unknown why="Not known: no recorded order explains all of it" />
   }
   return <span className={plain ? undefined : signTone(value)}>{format(value)}</span>
 }
@@ -56,21 +64,6 @@ export function HolderList({ shares, className }: { shares: Share[]; className?:
       ))}
     </ul>
   )
-}
-
-function whyNotConfirmed({ unconfirmedBy, undecidedBy }: ContractSplit): string {
-  const reasons = []
-  if (unconfirmedBy.length > 0) {
-    reasons.push(
-      `${unconfirmedBy.join(', ')} sent an order here and OpenAlgo has not seen whether it filled. This part may come from it or from an order placed by hand.`
-    )
-  }
-  if (undecidedBy.length > 0) {
-    reasons.push(
-      `This part may be what ${undecidedBy.join(', ')} held before OpenAlgo kept Live and Sandbox apart. Answer the notice above the positions to settle it.`
-    )
-  }
-  return reasons.join(' ')
 }
 
 /**
@@ -95,9 +88,7 @@ export function StrategyTag({
   const [open, setOpen] = useState(false)
   if (!split) {
     return failed ? (
-      <span className="text-text-3" title="The strategies could not be read">
-        {MISSING}
-      </span>
+      <Unknown why="The strategies could not be read" />
     ) : (
       <>
         <Skeleton aria-hidden="true" className="h-4 w-20" />
@@ -168,6 +159,20 @@ export function StrategiesUnread({ failed, filtered }: { failed: boolean; filter
   )
 }
 
+/** Says what a Strategy filter leaves out of the page because nobody is confirmed to hold it. */
+export function UnconfirmedHidden({ count }: { count: number }) {
+  if (count === 0) return null
+  return (
+    <p role="status" className={cn(BAND, 'text-text-2 py-2 text-sm leading-5')}>
+      Your Strategy filter hides{' '}
+      {count === 1
+        ? '1 position that is not confirmed'
+        : `${count} positions that are not confirmed`}
+      , in whole or in part. The total leaves that out.
+    </p>
+  )
+}
+
 /** Asks once per strategy whether what it held before belongs to Live or to Sandbox. */
 export function UndecidedNotice({
   legs,
@@ -196,8 +201,8 @@ export function UndecidedNotice({
           return (
             <div key={strategy} className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <p className="min-w-0 [overflow-wrap:anywhere]">
-                {name} held {[...new Set(symbols)].join(', ')} before OpenAlgo kept Live and Sandbox
-                apart. Which was it?
+                {strategyLabel(name)} held {[...new Set(symbols)].join(', ')} before OpenAlgo kept
+                Live and Sandbox apart. Which was it?
               </p>
               <div className="flex gap-2">
                 {(['live', 'sandbox'] as const).map((mode) => (
@@ -208,9 +213,9 @@ export function UndecidedNotice({
                     className="max-md:h-11 max-md:px-4 max-md:text-sm"
                     disabled={saving}
                     onClick={() => settle(strategy, name, mode)}
-                    aria-label={`${mode === 'live' ? 'Live' : 'Sandbox'}, for ${name}`}
+                    aria-label={`${MODE_NAMES[mode]}, for ${strategyLabel(name)}`}
                   >
-                    {mode === 'live' ? 'Live' : 'Sandbox'}
+                    {MODE_NAMES[mode]}
                   </Button>
                 ))}
               </div>

@@ -175,7 +175,10 @@ describe('splitting a position between its holders', () => {
   it('keeps a strategy called Manual apart from orders placed by hand', () => {
     const { shares } = split({}, [leg('Manual', 100)])
     expect(shares.map((share) => share.holder)).toEqual([strategyHolder('Manual'), MANUAL])
-    expect(shares.map((share) => holderName(share.holder))).toEqual(['Manual', 'Manual'])
+    expect(shares.map((share) => holderName(share.holder))).toEqual([
+      '"Manual" (strategy)',
+      'Manual',
+    ])
   })
 })
 
@@ -233,6 +236,37 @@ describe('a closed position', () => {
     expect(rows).toMatchObject([{ holder: EMA, quantity: 0, pnl: 700 }])
   })
 
+  it('keeps the shares of strategies that cancel each other out', () => {
+    const { quantity, shares, left } = split({ ...closed, ltp: 820 }, [
+      leg('EMA Cross', 100),
+      leg('RSI Dip', -100, { average_price: 815 }),
+      byHand(0, { today_realized_pnl: 200 }),
+    ])
+    expect(quantity).toBe(0)
+    expect(shares).toEqual([
+      { holder: EMA, quantity: 100, averagePrice: 810, pnl: 1000 },
+      { holder: RSI, quantity: -100, averagePrice: 815, pnl: -500 },
+    ])
+    expect(left).toMatchObject([{ holder: MANUAL, quantity: 0, pnl: 200 }])
+  })
+
+  it('keeps the shares of a strategy and an order by hand that cancel each other out', () => {
+    const { shares } = split(closed, [leg('EMA Cross', 100), byHand(-100, { average_price: 815 })])
+    expect(shares).toMatchObject([
+      { holder: EMA, quantity: 100, pnl: 1000 },
+      { holder: MANUAL, quantity: -100, pnl: -500 },
+    ])
+  })
+
+  it('has no shares when an unexplained order may be what closed it', () => {
+    const { shares, left } = split(closed, [leg('EMA Cross', 100), byHand(-100), unseen('RSI Dip')])
+    expect(shares).toEqual([])
+    expect(left).toMatchObject([
+      { holder: EMA, pnl: null },
+      { holder: MANUAL, pnl: null },
+    ])
+  })
+
   it('has no P&L for a strategy whose part was closed elsewhere', () => {
     const { left } = split(closed, [leg('EMA Cross', 100), byHand(0, { today_realized_pnl: 200 })])
     expect(left).toMatchObject([
@@ -244,6 +278,31 @@ describe('a closed position', () => {
   it('is Manual with no strategy, and Not confirmed when an order is unexplained', () => {
     expect(split(closed, []).left).toMatchObject([{ holder: MANUAL }])
     expect(split(closed, [unseen('EMA Cross')]).left).toMatchObject([{ holder: UNCONFIRMED }])
+  })
+})
+
+describe('a strategy named like a holder that is none', () => {
+  it.each([
+    'Manual',
+    'manual',
+    ' MANUAL ',
+    'Not confirmed',
+  ])('tells %j apart in its label', (name) => {
+    expect(holderName(strategyHolder(name))).toBe(`"${name}" (strategy)`)
+  })
+
+  it('leaves other names and the two real holders alone', () => {
+    expect(['EMA Cross', 'Manual Scalper'].map((name) => holderName(strategyHolder(name)))).toEqual(
+      ['EMA Cross', 'Manual Scalper']
+    )
+    expect([MANUAL, UNCONFIRMED].map(holderName)).toEqual(['Manual', 'Not confirmed'])
+  })
+
+  it('is told apart in the reason too', () => {
+    expect(split({}, [unseen('Manual')], [undecided('Manual', 5)])).toMatchObject({
+      unconfirmedBy: ['"Manual" (strategy)'],
+      undecidedBy: ['"Manual" (strategy)'],
+    })
   })
 })
 
