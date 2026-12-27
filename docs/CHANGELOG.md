@@ -104,6 +104,10 @@ fix, live in [docs/releases](releases/).
   strategy's own quantity and P&L still cover all its shares.
 - A position from before Live and Sandbox were counted apart can be given to one
   of them without stopping OpenAlgo.
+- **A Close pressed on a Sandbox screen can be kept out of Live.** The Positions
+  page can now say which mode it shows when it asks to close one position or all
+  of them. If OpenAlgo was switched to the other mode meanwhile, in another tab
+  for example, nothing is closed and the answer says so.
 - **Upgrade from 2.0.4.4:** there is nothing to set, and nothing about how orders
   are placed changes. Positions opened before the upgrade carry the names their
   orders were sent with. Delivery shares a strategy traded earlier on the day

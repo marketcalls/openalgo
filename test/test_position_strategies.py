@@ -20,8 +20,15 @@ from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 import blueprints.orders as orders_views
+import database.auth_db as auth_db
+import database.settings_db as settings_db
 import database.strategy_book_db as book
+import services.close_position_service as close_service
+import services.order_router_service as order_router
+import services.place_smart_order_service as smart_order_service
 import services.position_strategies_service as service
+import services.sandbox_service as sandbox_service
+import utils.latency_monitor as latency_monitor
 import utils.session as sessions
 from database.strategy_book_undecided import settle_undecided
 from limiter import limiter
@@ -916,3 +923,122 @@ def test_every_name_an_order_dialog_sends_is_known_as_placed_by_hand():
     }
 
     assert found - NOT_AN_ORDER_BY_HAND == service.MANUAL_STRATEGIES
+
+
+# Close and Close All on the page, when another tab has changed the mode since.
+
+CLOSES = {"/close_position": SBIN, "/close_all_positions": {}}
+
+
+@pytest.fixture
+def closes(client, monkeypatch):
+    """Where a close was sent. The mode is read by the code itself."""
+    sent: list[str] = []
+    accepted = {"status": "success", "message": "done"}
+
+    class Broker:
+        @staticmethod
+        def place_smartorder_api(_order, _auth_token):
+            sent.append("live")
+            return None, accepted, "1"
+
+        @staticmethod
+        def close_all_positions(_api_key, _auth_token):
+            sent.append("live")
+            return accepted, 200
+
+    def in_the_sandbox(*_order):
+        sent.append("sandbox")
+        return True, accepted, 200
+
+    monkeypatch.setattr(orders_views, "get_auth_token", lambda _user: "token")
+    monkeypatch.setattr(orders_views, "get_api_key_for_tradingview", lambda _user: "key")
+    monkeypatch.setattr(auth_db, "get_api_key_for_tradingview", lambda _user: "key")
+    monkeypatch.setattr(
+        orders_views,
+        "dynamic_import",
+        lambda *_: {"place_smartorder_api": Broker.place_smartorder_api},
+    )
+    monkeypatch.setattr(order_router, "hold_for_approval", lambda *_: None)
+    monkeypatch.setattr(smart_order_service, "get_auth_token_broker", lambda _key: ("token", "any"))
+    for module in (close_service, smart_order_service):
+        monkeypatch.setattr(module, "import_broker_module", lambda _broker: Broker)
+    monkeypatch.setattr(close_service.bus, "publish", lambda _event: None)
+    monkeypatch.setattr(latency_monitor, "_log_latency_async", lambda *_, **__: None)
+    monkeypatch.setattr(sandbox_service, "sandbox_place_smart_order", in_the_sandbox)
+    monkeypatch.setattr(sandbox_service, "sandbox_close_position", in_the_sandbox)
+    return sent
+
+
+def now_in(monkeypatch, mode, then=None):
+    """Put OpenAlgo in a mode, and in ``then`` as soon as the mode has been read once."""
+
+    class Setting(dict):
+        reads = 0
+
+        def get(self, _key, _default=None):
+            self.reads += 1
+            return (mode if self.reads == 1 or then is None else then) == "sandbox"
+
+    monkeypatch.setattr(settings_db, "_settings_cache", Setting())
+
+
+@pytest.mark.parametrize("route", CLOSES)
+@pytest.mark.parametrize("mode", ["live", "sandbox"])
+@pytest.mark.parametrize("named", [True, False])
+def test_a_close_goes_to_the_mode_openalgo_is_in(client, closes, monkeypatch, route, mode, named):
+    now_in(monkeypatch, mode)
+
+    answer = client.post(route, json={**CLOSES[route], **({"mode": mode} if named else {})})
+
+    assert (answer.status_code, closes) == (200, [mode])
+
+
+@pytest.mark.parametrize("route", CLOSES)
+@pytest.mark.parametrize(
+    ("screen", "now", "label"), [("sandbox", "live", "Live"), ("live", "sandbox", "Sandbox")]
+)
+def test_a_close_pressed_in_the_other_mode_closes_nothing(
+    client, closes, monkeypatch, route, screen, now, label
+):
+    now_in(monkeypatch, now)
+
+    answer = client.post(route, json={**CLOSES[route], "mode": screen})
+
+    assert (answer.status_code, closes) == (409, [])
+    assert answer.get_json() == {
+        "status": "error",
+        "code": "mode_changed",
+        "mode": now,
+        "message": f"OpenAlgo is now in {label} mode. Nothing was closed.",
+    }
+
+
+@pytest.mark.parametrize("route", CLOSES)
+@pytest.mark.parametrize("unknown", ["analyze", "", "LIVE", None, True, ["live"]])
+def test_a_close_that_names_no_known_mode_closes_nothing(
+    client, closes, monkeypatch, route, unknown
+):
+    now_in(monkeypatch, "live")
+
+    answer = client.post(route, json={**CLOSES[route], "mode": unknown})
+
+    assert (answer.status_code, closes) == (400, [])
+
+
+@pytest.mark.parametrize("route", CLOSES)
+@pytest.mark.parametrize(("mode", "then"), [("sandbox", "live"), ("live", "sandbox")])
+def test_a_close_never_reaches_a_mode_that_was_switched_to_while_it_was_sent(
+    client, closes, monkeypatch, route, mode, then
+):
+    now_in(monkeypatch, mode, then)
+
+    client.post(route, json={**CLOSES[route], "mode": mode})
+
+    assert then not in closes
+
+
+def test_close_all_needs_no_body(client, closes, monkeypatch):
+    now_in(monkeypatch, "live")
+
+    assert (client.post("/close_all_positions").status_code, closes) == (200, ["live"])
