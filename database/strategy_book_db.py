@@ -33,6 +33,11 @@ Design notes:
 * **Weighted-average cost**, matching how OpenAlgo and Indian brokers report
   `average_price`. A position flipping through zero realizes the closed leg
   and reopens the remainder at the fill price.
+* **A leg ends with its position.** An intraday leg is flat from the next
+  session on (`_held`), except on a crypto venue, which carries MIS over. What
+  the broker's square-off realized is not known, so nothing is booked for it.
+  An order that closes a whole position (`record_closing_order`) ends every leg
+  in that contract at its own fill price, once it has filled completely.
 * **Realized P&L accumulates**; `today_realized` resets on the first fill of
   a new trading date, which keeps it aligned with the ~3 AM IST session
   rollover without needing a scheduler.
@@ -50,6 +55,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal, TypedDict
 
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     Float,
@@ -58,13 +64,19 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     and_,
+    false,
+    inspect,
+    text,
 )
+from sqlalchemy.engine import Engine
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 from database.engine_factory import create_db_engine
+from utils.constants import CRYPTO_EXCHANGES
 from utils.env_config import env_int
 from utils.logging import get_logger
+from utils.session import get_trading_session_date
 
 logger = get_logger(__name__)
 
@@ -115,6 +127,11 @@ class StrategyOrderTag(Base):
     symbol = Column(String(64), nullable=False)
     exchange = Column(String(20), nullable=False)
     product = Column(String(20), nullable=False)
+    # True for an order that closes the whole position in its contract. It has
+    # no leg of its own: its fill ends the legs the strategies hold there.
+    closes_position = Column(Boolean, nullable=False, default=False, server_default=false())
+    # The side of the fills booked so far. NULL until the first one.
+    action = Column(String(10), nullable=True)
     # Cumulative quantity already booked for this order, so a repeated or
     # partial-fill update only contributes its unseen delta.
     applied_quantity = Column(Float, nullable=False, default=0.0)
@@ -144,6 +161,7 @@ class StrategyPendingFill(Base):
     filled_quantity = Column(Float, nullable=False)
     average_price = Column(Float, nullable=False)
     action = Column(String(10), nullable=False)
+    completes_order = Column(Boolean, nullable=False, default=False, server_default=false())
     created_at = Column(DateTime, nullable=False, default=datetime.now)
 
 
@@ -220,6 +238,8 @@ class UnfilledOrder(TypedDict):
     exchange: str
     product: str
     placed_at: str
+    placed_today: bool
+    closes_position: bool
 
 
 class OpenBook(TypedDict):
@@ -238,7 +258,7 @@ def init_strategy_book_db() -> None:
     from database.strategy_book_migration import separate_modes
 
     Base.metadata.create_all(bind=engine)
-    _migrate_add_columns()
+    add_missing_columns(engine)
     separate_modes(engine, sandbox_engine)
     strategy_book_undecided.take_back_mixed_legs()
     strategy_book_undecided.name_undecided_strategies()
@@ -292,29 +312,64 @@ def _prune_old_tags() -> None:
         db_session.remove()
 
 
-def _migrate_add_columns():
-    """Add columns introduced after the table's first release (idempotent).
+#: Columns introduced after a table's first release, as (table, column, statement).
+#: Each has a default in the database or takes NULL, so an older version, which
+#: does not name them, can still write its rows.
+_ADDED_COLUMNS = (
+    (
+        "strategy_order_tags",
+        "applied_notional",
+        text(
+            "ALTER TABLE strategy_order_tags ADD COLUMN applied_notional FLOAT NOT NULL DEFAULT 0.0"
+        ),
+    ),
+    (
+        "strategy_order_tags",
+        "closes_position",
+        text(
+            "ALTER TABLE strategy_order_tags "
+            "ADD COLUMN closes_position BOOLEAN NOT NULL DEFAULT false"
+        ),
+    ),
+    (
+        "strategy_order_tags",
+        "action",
+        text("ALTER TABLE strategy_order_tags ADD COLUMN action VARCHAR(10)"),
+    ),
+    (
+        "strategy_pending_fills",
+        "completes_order",
+        text(
+            "ALTER TABLE strategy_pending_fills "
+            "ADD COLUMN completes_order BOOLEAN NOT NULL DEFAULT false"
+        ),
+    ),
+)
+
+
+def add_missing_columns(bind: Engine, *, dry_run: bool = False) -> list[str]:
+    """Add columns introduced after a table's first release. Idempotent.
 
     create_all() only creates missing *tables*, so an install that already has
-    strategy_order_tags would otherwise never gain applied_notional and every
-    query against the model would fail. A failure therefore propagates, so the
-    book stays uninitialized and startup retries it.
-    """
-    from sqlalchemy import inspect, text
+    them would otherwise never gain a column and every query against the model
+    would fail. A failure therefore propagates, so the book stays uninitialized
+    and startup retries it.
 
-    inspector = inspect(engine)
-    if "strategy_order_tags" not in inspector.get_table_names():
-        return
-    existing = {c["name"] for c in inspector.get_columns("strategy_order_tags")}
-    with engine.begin() as conn:
-        if "applied_notional" not in existing:
-            conn.execute(
-                text(
-                    "ALTER TABLE strategy_order_tags "
-                    "ADD COLUMN applied_notional FLOAT NOT NULL DEFAULT 0.0"
-                )
-            )
-            logger.info("Strategy book DB: added applied_notional column")
+    Returns:
+        The columns added, or to be added in a dry run, as ``table.column``.
+    """
+    found = inspect(bind)
+    tables = found.get_table_names()
+    added = []
+    for table, column, statement in _ADDED_COLUMNS:
+        if table not in tables or column in {c["name"] for c in found.get_columns(table)}:
+            continue
+        if not dry_run:
+            with bind.begin() as conn:
+                conn.execute(statement)
+            logger.info(f"Strategy book DB: added {table}.{column}")
+        added.append(f"{table}.{column}")
+    return added
 
 
 def _session_date() -> str:
@@ -325,12 +380,58 @@ def _session_date() -> str:
     even IST on a host outside India.
     """
     try:
-        from utils.session import get_trading_session_date
-
         return get_trading_session_date()
     except Exception:
         logger.exception("Could not resolve trading session date; falling back to local date")
         return datetime.now().date().isoformat()
+
+
+def _session_of(created_at: datetime) -> str:
+    """The session a stored time falls in. The book stores the server's local time."""
+    return get_trading_session_date(created_at.astimezone())
+
+
+def _ends_with_its_day(row: Any) -> bool:
+    """Whether a position in a leg's or an order's contract is intraday.
+
+    The broker and the sandbox both square one off on its own day, without an
+    order from the strategy. A crypto venue carries it over.
+    """
+    return row.product == "MIS" and row.exchange not in CRYPTO_EXCHANGES
+
+
+def _held(leg: Any, figures: Any, today: str) -> tuple[float, float]:
+    """What a leg holds in the session ``today``: signed quantity and average price."""
+    if _ends_with_its_day(leg) and figures.trade_date != today:
+        return 0.0, 0.0
+    return float(figures.quantity or 0), float(figures.average_price or 0)
+
+
+def record_closing_order(
+    orderid: str,
+    user_id: str,
+    placed_by: str,
+    symbol: str,
+    exchange: str,
+    product: str,
+    *,
+    mode: BookMode,
+) -> bool:
+    """Remember an order that closes the whole position in a contract. Ignores duplicates.
+
+    Once it has filled completely, every leg of that user in that contract and
+    mode ends. Refused when the user or any part of the contract is not known,
+    because the legs it ended could then be another position's.
+    """
+    if not (user_id and symbol and exchange and product):
+        logger.warning(
+            f"Strategy book: the close order {orderid} does not name its position "
+            f"(symbol={symbol!r} exchange={exchange!r} product={product!r}), so it ends no leg"
+        )
+        return False
+    return record_order_tag(
+        orderid, user_id, placed_by, symbol, exchange, product, mode=mode, closes_position=True
+    )
 
 
 def record_order_tag(
@@ -342,6 +443,7 @@ def record_order_tag(
     product: str,
     *,
     mode: BookMode,
+    closes_position: bool = False,
 ) -> bool:
     """Remember which strategy placed an order, and in which mode. Ignores duplicates.
 
@@ -359,7 +461,7 @@ def record_order_tag(
         db_session.expire_all()
         try:
             return _record_order_tag_locked(
-                orderid, user_id, strategy, symbol, exchange, product, mode
+                orderid, user_id, strategy, symbol, exchange, product, mode, closes_position
             )
         finally:
             db_session.remove()
@@ -373,6 +475,7 @@ def _record_order_tag_locked(
     exchange: str,
     product: str,
     mode: BookMode,
+    closes_position: bool,
 ) -> bool:
     try:
         existing = (
@@ -391,6 +494,7 @@ def _record_order_tag_locked(
                 symbol=symbol or "",
                 exchange=exchange or "",
                 product=product or "",
+                closes_position=closes_position,
             )
         )
         db_session.commit()
@@ -418,16 +522,18 @@ def _drain_pending_fills(orderid: str, mode: BookMode) -> None:
             .order_by(StrategyPendingFill.id)
             .all()
         )
-        rows = [(p.id, p.filled_quantity, p.average_price, p.action) for p in pending]
+        rows = [
+            (p.id, p.filled_quantity, p.average_price, p.action, p.completes_order) for p in pending
+        ]
     except Exception:
         db_session.rollback()
         logger.exception(f"Could not read buffered fills for order {orderid}")
         return
 
-    for row_id, qty, price, action in rows:
+    for row_id, qty, price, action, completes in rows:
         try:
             logger.info(f"Applying buffered fill for order {orderid} (arrived before its tag)")
-            apply_fill(orderid, qty, price, action, mode=mode)
+            apply_fill(orderid, qty, price, action, mode=mode, completes_order=completes)
             db_session.query(StrategyPendingFill).filter_by(id=row_id).delete(
                 synchronize_session=False
             )
@@ -440,7 +546,12 @@ def _drain_pending_fills(orderid: str, mode: BookMode) -> None:
 
 
 def _buffer_fill(
-    orderid: str, filled_quantity: float, average_price: float, action: str, mode: BookMode
+    orderid: str,
+    filled_quantity: float,
+    average_price: float,
+    action: str,
+    mode: BookMode,
+    completes_order: bool,
 ) -> None:
     """Hold a fill until its order tag is recorded.
 
@@ -459,6 +570,7 @@ def _buffer_fill(
                 filled_quantity=abs(float(filled_quantity or 0)),
                 average_price=float(average_price or 0),
                 action=str(action or ""),
+                completes_order=completes_order,
             )
         )
         db_session.commit()
@@ -517,8 +629,12 @@ def apply_fill(
     action: str,
     *,
     mode: BookMode,
+    completes_order: bool = False,
 ) -> dict | None:
     """Book the unseen portion of a fill against its strategy's position.
+
+    ``completes_order`` says that this fill leaves nothing of the order open. An
+    order that closes a whole position acts on that alone (`_end_legs`).
 
     Returns a summary of the affected leg, or None when the order is unknown
     (not placed with a strategy tag) or the fill adds nothing new.
@@ -539,7 +655,9 @@ def apply_fill(
     with _fill_lock:
         db_session.expire_all()
         try:
-            return _apply_fill_locked(orderid, filled_quantity, average_price, action, mode)
+            return _apply_fill_locked(
+                orderid, filled_quantity, average_price, action, mode, completes_order
+            )
         finally:
             db_session.remove()
 
@@ -550,15 +668,21 @@ def _apply_fill_locked(
     average_price: float,
     action: str,
     mode: BookMode,
+    completes_order: bool,
 ) -> dict | None:
     tag = get_order_tag(orderid, mode)
     if tag is None:
         # The fill beat its own order.placed event. Buffer it; record_order_tag
         # drains the buffer as soon as the tag lands.
-        _buffer_fill(orderid, filled_quantity, average_price, action, mode)
+        _buffer_fill(orderid, filled_quantity, average_price, action, mode, completes_order)
         return None
 
     filled_quantity = abs(float(filled_quantity or 0))
+    if tag.closes_position:
+        if completes_order and not tag.applied_quantity:
+            _end_legs(tag, filled_quantity, float(average_price or 0), mode)
+        return None
+
     delta = filled_quantity - float(tag.applied_quantity or 0)
     if delta <= 0:
         return None  # already booked; duplicate or out-of-order event
@@ -580,11 +704,12 @@ def _apply_fill_locked(
         if leg is None:
             leg = StrategyPosition(**contract, mode=mode, trade_date=today)
             db_session.add(leg)
-        _book(leg, signed, price, today)
+        _book(leg, leg, signed, price, today)
         if UNDECIDED in legs:
-            _book(_carried(legs[UNDECIDED], mode), signed, price, today)
+            _book(legs[UNDECIDED], _carried(legs[UNDECIDED], mode), signed, price, today)
 
         tag.mode = mode
+        tag.action = "BUY" if signed > 0 else "SELL"
         tag.applied_quantity = filled_quantity
         tag.applied_notional = cumulative_notional
         db_session.commit()
@@ -636,19 +761,73 @@ def copy_figures(source: Any, target: Any) -> None:
         setattr(target, name, getattr(source, name))
 
 
-def _book(leg: Any, signed: float, price: float, today: str) -> None:
-    """Net ``signed`` more at ``price`` into a leg."""
-    if leg.trade_date != today:
-        leg.today_realized_pnl = 0.0
-        leg.trade_date = today
-    leg.quantity, leg.average_price, realized = _net(
-        float(leg.quantity or 0), float(leg.average_price or 0), signed, price
-    )
-    leg.realized_pnl = float(leg.realized_pnl or 0) + realized
-    leg.today_realized_pnl = float(leg.today_realized_pnl or 0) + realized
+def _book(leg: Any, figures: Any, signed: float, price: float, today: str) -> None:
+    """Net ``signed`` more at ``price`` into a leg, whose figures may be a carried row's."""
+    quantity, average = _held(leg, figures, today)
+    if figures.trade_date != today:
+        figures.today_realized_pnl = 0.0
+        figures.trade_date = today
+    figures.quantity, figures.average_price, realized = net_fill(quantity, average, signed, price)
+    figures.realized_pnl = float(figures.realized_pnl or 0) + realized
+    figures.today_realized_pnl = float(figures.today_realized_pnl or 0) + realized
 
 
-def _net(
+def _end_legs(close: Any, filled_quantity: float, price: float, mode: BookMode) -> None:
+    """End every leg in the contract that a completely filled close order emptied.
+
+    An undecided leg ends in this mode only: the other mode's position, if it
+    was that one, is still open.
+
+    A leg keeps what its strategy traded with orders placed after the close,
+    because that was not part of the position closed: a close can rest at the
+    broker, or be reported late, while the strategy goes on trading. What is
+    taken never exceeds what the leg holds now.
+
+    The filled quantity is stored on the close in the same commit, so a close
+    reported again finds it and cannot end the next position.
+    """
+    today = _session_date()
+    owners = owners_of(close.user_id)
+    contract = {name: getattr(close, name) for name in ("symbol", "exchange", "product")}
+    ended = set()
+    try:
+        traded_since: dict[tuple[str, str], float] = {}
+        for order in (
+            db_session.query(StrategyOrderTag)
+            .filter_by(mode=mode, closes_position=False, **contract)
+            .filter(StrategyOrderTag.id > close.id, StrategyOrderTag.action.isnot(None))
+        ):
+            signed = float(order.applied_quantity or 0) * (1 if order.action == "BUY" else -1)
+            trader = (order.user_id, order.strategy)
+            traded_since[trader] = traded_since.get(trader, 0.0) + signed
+
+        for leg in _narrowed(
+            db_session.query(StrategyPosition).filter_by(**contract), owners, None
+        ).filter(StrategyPosition.mode.in_((mode, UNDECIDED))):
+            figures = leg if leg.mode == mode else _carried(leg, mode)
+            quantity, average = _held(leg, figures, today)
+            closed = quantity - traded_since.get((leg.user_id, leg.strategy), 0.0)
+            if quantity * closed <= 0:
+                continue
+            # Without a price the P&L is not known, so none is booked: a fill
+            # at zero would read as the loss of the whole position.
+            _book(leg, figures, -min(quantity, closed, key=abs), price or average, today)
+            ended.add(leg.strategy)
+
+        close.applied_quantity = filled_quantity
+        db_session.commit()
+    except Exception:
+        db_session.rollback()
+        logger.exception(f"Could not end the legs that close order {close.orderid} emptied")
+        return
+    if ended:
+        logger.info(
+            f"Strategy book: {close.symbol} {close.product} closed at "
+            f"{price or 'an unknown price'}, which ends what {', '.join(sorted(ended))} held"
+        )
+
+
+def net_fill(
     quantity: float, average: float, signed: float, price: float
 ) -> tuple[float, float, float]:
     """A position after ``signed`` more at ``price``: quantity, average, realized P&L."""
@@ -787,13 +966,14 @@ def _read_legs(
 
 
 def _as_leg(leg: Any, figures: Any, today: str) -> StrategyLeg:
+    quantity, average = _held(leg, figures, today)
     return {
         "strategy": leg.strategy,
         "symbol": leg.symbol,
         "exchange": leg.exchange,
         "product": leg.product,
-        "quantity": float(figures.quantity or 0),
-        "average_price": float(figures.average_price or 0),
+        "quantity": quantity,
+        "average_price": average,
         "realized_pnl": float(figures.realized_pnl or 0),
         # Stale once the trading date rolls over. The stored value is only reset
         # by the next fill, so a strategy read early in a new session would
@@ -810,7 +990,8 @@ def _as_leg(leg: Any, figures: Any, today: str) -> StrategyLeg:
 def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     """What one user's strategies hold in one mode, and what is still unexplained.
 
-    ``legs`` are the trades known to be of this mode. ``undecided_legs`` are
+    ``legs`` are the trades known to be of this mode, a flat leg only if it
+    traded in this session. ``undecided_legs`` are
     listed apart, as they were left, for the trader to be asked about
     (`settle_undecided` takes the answer); the P&L figures of both modes include them.
 
@@ -819,13 +1000,33 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     arrived: the order may be open, rejected or cancelled, or it may have filled
     without the broker reporting it, so a caller settles each against the
     orderbook. A part-filled order is not listed, because a tag does not carry
-    the quantity ordered.
+    the quantity ordered, nor is an intraday order of an earlier session, whose
+    position ended with its day whether it filled or not.
 
     Raises:
         StrategyBookUnavailable: as `get_strategy_legs`.
     """
     owners = owners_of(user_id)
     with _reading():
+        today = _session_date()
+        rows: list[Any] = (
+            _narrowed(db_session.query(StrategyPosition), owners, None)
+            .filter(StrategyPosition.mode.in_((mode, UNDECIDED)))
+            .order_by(StrategyPosition.id)
+            .all()
+        )
+        shown = [
+            row
+            for row in rows
+            if _held(row, row, today)[0] or (row.mode == mode and row.trade_date == today)
+        ]
+        tags: list[Any] = (
+            db_session.query(StrategyOrderTag)
+            .filter_by(mode=mode, applied_quantity=0.0)
+            .filter(StrategyOrderTag.user_id.in_(owners))
+            .order_by(StrategyOrderTag.id)
+            .all()
+        )
         unfilled: list[UnfilledOrder] = [
             {
                 "orderid": tag.orderid,
@@ -834,19 +1035,17 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
                 "exchange": tag.exchange,
                 "product": tag.product,
                 "placed_at": tag.created_at.isoformat(),
+                "placed_today": placed_today,
+                "closes_position": tag.closes_position,
             }
-            for tag in db_session.query(StrategyOrderTag)
-            .filter_by(mode=mode, applied_quantity=0.0)
-            .filter(StrategyOrderTag.user_id.in_(owners))
-            .order_by(StrategyOrderTag.id)
+            for tag, placed_today in ((tag, _session_of(tag.created_at) == today) for tag in tags)
+            if placed_today or not _ends_with_its_day(tag)
         ]
-    return {
-        "legs": [leg for leg in _read_legs(mode, owners, None) if leg["quantity"] != 0],
-        "unfilled_orders": unfilled,
-        "undecided_legs": [
-            leg for leg in _read_legs(UNDECIDED, owners, None) if leg["quantity"] != 0
-        ],
-    }
+        return {
+            "legs": [_as_leg(row, row, today) for row in shown if row.mode == mode],
+            "unfilled_orders": unfilled,
+            "undecided_legs": [_as_leg(row, row, today) for row in shown if row.mode != mode],
+        }
 
 
 _FLAT = StrategyCarriedLeg(

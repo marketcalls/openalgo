@@ -290,6 +290,7 @@ def test_the_upgraded_tables_are_the_ones_a_new_install_gets(install, tmp_path):
     install.leg("Live only")
     book.Base.metadata.create_all(install.engine)
     install.separate()
+    book.add_missing_columns(install.engine)
     new = create_engine(f"sqlite:///{(tmp_path / 'new.db').as_posix()}", poolclass=NullPool)
     book.Base.metadata.create_all(new)
 
@@ -310,8 +311,6 @@ def test_the_upgraded_tables_are_the_ones_a_new_install_gets(install, tmp_path):
 
     upgraded, fresh = shape(install.engine), shape(new)
     new.dispose()
-    # Added at startup by _migrate_add_columns, which this script does not run.
-    fresh["strategy_order_tags"][0].discard("applied_notional")
     assert upgraded == fresh
 
 

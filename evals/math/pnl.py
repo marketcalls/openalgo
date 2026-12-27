@@ -90,6 +90,24 @@ def _book_totals(sequence: Mapping[str, Any]) -> dict[str, float]:
     }
 
 
+def _closed_book(sequence: Mapping[str, Any]) -> tuple[float, float]:
+    """What the book has realized, and still holds, once one order closed the position at the mark."""
+    import database.strategy_book_db as book
+
+    book.init_strategy_book_db()
+    strategy, user = f"eval-{sequence['id']}", f"eval-closed-{sequence['id']}"
+    contract = (SYMBOL, EXCHANGE, PRODUCT)
+    for index, (side, quantity, price) in enumerate(sequence["fills"]):
+        orderid = f"{user}-{index}"
+        book.record_order_tag(orderid, user, strategy, *contract, mode=book.LIVE)
+        book.apply_fill(orderid, quantity, float(price), side, mode=book.LIVE)
+    close, mark = f"{user}-close", float(sequence["mark"])
+    book.record_closing_order(close, user, "UI Exit Position", *contract, mode=book.LIVE)
+    book.apply_fill(close, 1, mark, "SELL", mode=book.LIVE, completes_order=True)
+    (leg,) = book.get_strategy_legs(book.LIVE, user, strategy)
+    return leg["realized_pnl"], leg["quantity"]
+
+
 def _sandbox_total(sequence: Mapping[str, Any]) -> float:
     """The sandbox books each fill, then marks what is open the way its position page does."""
     from database.sandbox_db import SandboxFunds, SandboxPositions, db_session, init_db
@@ -231,6 +249,13 @@ def check_strategy_book(check: Check) -> None:
         totals = _book_totals(sequence)
         check.near(f"total_{sequence['id']}", totals["live"], expected, "rupees")
         check.near(f"total_sandbox-{sequence['id']}", totals["sandbox"], -expected, "rupees")
+
+
+def check_strategy_book_closed(check: Check) -> None:
+    for sequence in _sequences():
+        realized, left = _closed_book(sequence)
+        check.near(f"total_{sequence['id']}", realized, sequence["expected"]["total"], "rupees")
+        check.same(f"quantity left in {sequence['id']}", left, 0.0)
 
 
 def check_sandbox(check: Check) -> None:
@@ -488,6 +513,13 @@ def specs() -> list[Spec]:
             "The strategy book's Live total for each fill sequence, fills reported in parts, is the cash-flow total, with the opposite trades in Sandbox under the same strategy and order ids.",
             PNL,
             check_strategy_book,
+            PNL_ISSUES,
+        ),
+        Spec(
+            "pnl-strategy-book-closed",
+            "An order that closes the whole position at the mark ends the strategy's leg and realizes the cash-flow total.",
+            PNL,
+            check_strategy_book_closed,
             PNL_ISSUES,
         ),
         Spec(

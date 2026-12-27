@@ -252,8 +252,8 @@ def last_rollover_boundary(now_ist=None):
     return boundary
 
 
-def get_trading_session_date():
-    """Return the current trading session's date as an ISO string (IST).
+def get_trading_session_date(moment: datetime | None = None) -> str:
+    """Return the trading session's date as an ISO string (IST), now or at an aware ``moment``.
 
     A trading session runs from SESSION_EXPIRY_TIME (default 03:00 IST) to the
     same time next day, matching the broker token rollover. Between midnight
@@ -262,7 +262,9 @@ def get_trading_session_date():
     ``date.today()`` - which is also the server's local date and may not be IST
     at all on a host outside India.
     """
-    now_ist = datetime.now(pytz.timezone("UTC")).astimezone(pytz.timezone("Asia/Kolkata"))
+    now_ist = (moment or datetime.now(pytz.timezone("UTC"))).astimezone(
+        pytz.timezone("Asia/Kolkata")
+    )
     boundary = _todays_rollover_boundary(now_ist)
     if now_ist < boundary:
         return (now_ist - timedelta(days=1)).date().isoformat()

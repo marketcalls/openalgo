@@ -107,6 +107,9 @@ class OrderUpdateEvent(OrderEvent):
     average_price: float = 0.0
     rejection_reason: str = ""
     broker: str = ""
+    # True when the broker's message describes one fill, sized as that fill, and
+    # not the order: its "complete" does not say the order is.
+    fill_only: bool = False
 
 
 # -----------------------------------------------------------------------------

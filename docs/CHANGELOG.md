@@ -37,6 +37,51 @@ fix, live in [docs/releases](releases/).
   both, shows them added together there and gets no new fills counted. What 2.0.4.4 does count is taken as
   either mode when you come forward again, until you say which it was.
 
+### A strategy's position ends when you close it, and an intraday one with its day
+
+- **Closing a position on the Positions page now ends it for every strategy that
+  held it**, at the price the closing order filled at. OpenAlgo counted only a
+  strategy's own orders, so after you pressed **Close** the strategy still
+  showed the quantity. The next position in that contract could take its name,
+  and an exit built on the **Strategy P&L** node could sell what you no longer
+  held. In Sandbox, **Close All** and the automatic square-off do the same.
+- **An intraday (MIS) position no longer carries into the next trading day.** The
+  broker squares it off without telling OpenAlgo, so the strategy went on holding
+  it. Crypto positions do carry over, as they do at the exchange.
+- Nothing ends until the closing order has filled completely. One that is
+  rejected, cancelled or filled in part changes nothing, and neither does a
+  close of another contract, product or mode.
+- **What is not covered:** **Close All** in Live, because the broker does not say
+  which orders it placed, and a position closed in the broker's own app. An
+  intraday position then ends with the day; any other stays with the strategy.
+  With a broker that sends OpenAlgo no order updates, **Close** in Live is not
+  seen either. A position that counts in both modes ends only in the mode you
+  close it in.
+- **Upgrade from 2.0.4.4:** there is nothing to set and no record is removed. An
+  intraday position left over from an earlier day shows no quantity from the
+  first start. The profit or loss of the broker's own square-off is not known to
+  OpenAlgo, so a strategy's total does not include it. A delivery or carry
+  forward position you closed by hand before the upgrade still shows, because
+  its closing order was not recorded.
+- **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
+  only a strategy's own orders again.
+
+### Which strategy holds each position
+
+- **OpenAlgo can now say which strategy holds each position**, in Live and in
+  Sandbox, for the Positions page to show: how much each one holds, at what
+  price, and what it has realized today. An OpenScript strategy and a routine go
+  by their own names, and orders you placed on OpenAlgo's own screens are marked
+  as placed by hand.
+- **What is not known is said, not guessed.** With a broker that sends OpenAlgo no
+  order updates, today's orders are checked against its order book. An order
+  of an earlier day that cannot be checked is listed as not confirmed.
+- A position from before Live and Sandbox were counted apart can be given to one
+  of them without stopping OpenAlgo.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and nothing about how orders
+  are placed changes. Positions opened before the upgrade carry the names their
+  orders were sent with.
+
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
 - **The side rail folds from its top.** The icon beside the OpenAlgo name

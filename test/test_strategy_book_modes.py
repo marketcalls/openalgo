@@ -303,9 +303,12 @@ def test_a_flow_run_says_that_undecided_legs_are_included_and_how_to_settle_them
 
 def test_settling_covers_the_users_legs_and_those_without_an_owner(own_book):
     held_before()
+    today = book._session_date()
     for owner in ("", "someone else"):
         book.db_session.add(
-            book.StrategyPosition(user_id=owner, strategy="Breakout", quantity=5.0, **LEG)
+            book.StrategyPosition(
+                user_id=owner, strategy="Breakout", quantity=5.0, trade_date=today, **LEG
+            )
         )
     book.db_session.commit()
 
@@ -501,7 +504,10 @@ def test_the_open_book_holds_one_users_open_legs_and_unfilled_orders_in_one_mode
 
     held = book.get_open_book(USER, "live")
 
-    assert [(leg["strategy"], leg["quantity"]) for leg in held["legs"]] == [("Breakout", 10.0)]
+    assert [(leg["strategy"], leg["quantity"]) for leg in held["legs"]] == [
+        ("Breakout", 10.0),
+        ("Closed", 0.0),
+    ]
     assert [order["orderid"] for order in held["unfilled_orders"]] == ["5"]
     assert [leg["quantity"] for leg in held["undecided_legs"]] == [50.0]
 
