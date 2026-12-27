@@ -8,7 +8,7 @@ Prefer tabs across the top? Choose **Top bar** under **Profile, Theme, Navigatio
 
 Scroll bars stay out of the way: one shows while you scroll and hides again after a moment. Moving the mouse to its place at the edge shows it too, so you can drag it.
 
-On phones, the bottom bar opens Dashboard, Orderbook, Positions and Trading. **Menu** opens every other page, with the Live and Analyze switch and the theme switch at the top.
+On phones, the bottom bar opens Dashboard, Orderbook, Positions and Charts. **Menu** opens every other page, with the Live and Analyze switch and the theme switch at the top.
 
 The charting terminal at `/charts` fills the viewport and has its own toolbar with **Dashboard**, mode control, theme toggle and profile menu. See [Charting Terminal](../32-charting-terminal/README.md). The agent and the Historify chart view start with the rail folded to icons, to give the page the width, until you fold or open it yourself.
 
@@ -20,7 +20,7 @@ The charting terminal at `/charts` fills the viewport and has its own toolbar wi
 | Orderbook | `/orderbook` | Orders and GTT triggers/history |
 | Tradebook | `/tradebook` | Executed trades |
 | Positions | `/positions` | Current positions and exits |
-| Trading | `/charts` | Charting terminal, chart orders, scripts, backtests and deployments |
+| Charts | `/charts` | Charting terminal, chart orders, scripts, backtests and deployments |
 | Platforms | `/platforms` | TradingView, GoCharting and other integration entry points |
 | Strategies | `/strategy` | Batch and signal strategies with RMS; see the [strategy guide](../../prompt/strategy_rms_documentation.md) |
 | Logs | `/logs` | Live/sandbox logs, security, traffic and latency views |

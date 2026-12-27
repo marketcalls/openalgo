@@ -925,7 +925,7 @@ Web-to-web sync is an open point for the owner.
 
 `frontend/src/lib/trading/chartSync.ts` (pure, no network) builds the body from
 what `/charts` already holds. Nothing it does can block or change the chart,
-and it touches only what changed ([Cost on /charts](#cost-on-trading)).
+and it touches only what changed ([Cost on /charts](#cost-on-charts)).
 
 1. **`workspace`** and **`workspace_context`**, built **per pane**, so one
    unavailable pane never blocks the rest:
@@ -1654,7 +1654,7 @@ do not mark the page.
   steps, `database/__init__.py`) are never held up by the size of the store.
 - **Cost on `/charts`:** a change reads, parses and fingerprints only what it
   marked dirty; the full scan runs only in a first run, in idle chunks
-  ([Cost on /charts](#cost-on-trading)).
+  ([Cost on /charts](#cost-on-charts)).
 - **Caches:** the module hash cache, the credential check cache and the gzip
   reply cache are `LockedTTLCache`s with `get_or_load`; no bare `cachetools`
   cache. Credentials themselves are never cached.
@@ -1887,8 +1887,8 @@ the suggested fix the note says why.
 | 16 | The API-key check fails open (operations) | Same defect as 2, same change | See 2 |
 | 17 | One entry the server refuses blocks syncing for good (upgrade safety) | Same defect as 8, plus `test/fixtures/chart_sync/versions.json`, pinned to the server's constants by a Python test and to the installed library by a Vitest test, and added to the openalgo-charts bump checklist | See 8; [Versioning](#versioning-and-compatibility); plan A1, C2, V1 |
 | 18 | A stale browser's kept drawings overwrite newer ones on its next unrelated change | Accepted (same root as 5): kept entries become settled with this browser's fingerprint. After a detected replacement the first run carries `acked_at` per entry, and an entry replaces a stored one only when the stored copy is older than this browser's acknowledgement, which can only happen after a restore | [Merge rules](#merge-rules); [When it saves](#when-it-saves); plan A4, C3 |
-| 19 | Every save re-hashes all stored drawings on the main thread | Accepted. A per-key `(text, fingerprint)` cache compared with `===`; FNV-1a 64 over two 32-bit halves with `Math.imul`, with test vectors; each entry sized once and each body serialised once; a test that one change in 3 MiB parses and hashes one entry, under a ceiling | [Cost on /charts](#cost-on-trading); plan C2 |
-| 20 | Every save rebuilds the whole body on the `/charts` main thread | Accepted (same as 19): dirty parts only, from the signal's key; captures without drawings; the full scan only in a first run, in idle chunks | [Cost on /charts](#cost-on-trading); plan C1, C2 |
+| 19 | Every save re-hashes all stored drawings on the main thread | Accepted. A per-key `(text, fingerprint)` cache compared with `===`; FNV-1a 64 over two 32-bit halves with `Math.imul`, with test vectors; each entry sized once and each body serialised once; a test that one change in 3 MiB parses and hashes one entry, under a ceiling | [Cost on /charts](#cost-on-charts); plan C2 |
+| 20 | Every save rebuilds the whole body on the `/charts` main thread | Accepted (same as 19): dirty parts only, from the signal's key; captures without drawings; the full scan only in a first run, in idle chunks | [Cost on /charts](#cost-on-charts); plan C1, C2 |
 | 21 | One refused entry stops a browser's saves forever, silently, and floods the logs | Accepted (same as 8): per-part skips, a 400 final for its body, 5xx retries capped, every promise caught. Verified that `app.py:587-613` is a generic `errorhandler(400)` and that Flask consults the blueprint's handler for a status first, so the blueprint answers a `CSRFError` with `reason: "csrf"`, which the web resends once with a fresh token | [Errors in the API's shape](#errors-in-the-apis-shape); [Failures](#failures); plan A7, C3 |
 | 22 | Startup and upgrade now depend on a feature traders without a device never use | Accepted, verified at `start.sh:496-500` and `update.sh:682-695`. The migration is not in `REQUIRED_MIGRATIONS`; startup creates the tables; the service answers a quiet 503 `unavailable`, logged once, while they are missing | [Migration](#migration-and-backwards-compatibility); [The write](#the-write); plan A3, A4 |
 | 23 | The API-key check fails open (secrets) | Same defect as 2, same change; both cases (a database error and a decrypt failure) are tested for the save, the state reply and the module download | See 2 |

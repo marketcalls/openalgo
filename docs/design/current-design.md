@@ -373,7 +373,7 @@ its rail with the `.oa-rail__btn` CSS component.
   login, errors) have no shared layout; each sets its own frame.
 - **Navbar.** 56px high, sticky, `z-50`, `bg-background/95` with a backdrop
   blur. Ten items from [`config/navigation.ts`](../../frontend/src/config/navigation.ts)
-  (Dashboard, Orderbook, Tradebook, Positions, Trading, Agent, Platforms,
+  (Dashboard, Orderbook, Tradebook, Positions, Charts, Agent, Platforms,
   Strategies, Logs, Tools); items collapse into a "More" menu below 1024px or
   1280px each, and labels show from 1280px. On the right: broker badge, Live
   or Analyze badge, mode switch, theme toggle, profile menu. Below 768px a
