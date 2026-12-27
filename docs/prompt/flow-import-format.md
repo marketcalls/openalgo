@@ -348,7 +348,7 @@ trigger pending SL and LIMIT orders.
 **Subscriptions are released with the workflow.** A subscribe node opens a
 broker-side subscription against a process-wide client, so one left behind is
 held for the life of the worker and counts against the per-broker symbol
-ceiling that `/trading` and the Sandbox engine share. Deactivating or deleting
+ceiling that `/charts` and the Sandbox engine share. Deactivating or deleting
 a workflow now gives back everything it opened. You still do not need an
 `unsubscribe` node for cleanup; use one only to drop a stream mid-run.
 

@@ -2,7 +2,7 @@
  * What a `viz` frame becomes once the thread has folded it in.
  *
  * Three renderers draw for the agent, chosen by domain, and none of them is
- * new: candles go to `openalgo-charts`, the engine `/trading` already runs;
+ * new: candles go to `openalgo-charts`, the engine `/charts` already runs;
  * option analytics go to the shared `Plot2D` and `Plot3D` wrappers that
  * `/strategybuilder` and the option pages already use; everything else goes to
  * OpenUI. `kind` picks one, and **an unknown kind renders nothing**, so a

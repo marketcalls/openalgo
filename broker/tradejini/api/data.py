@@ -1093,7 +1093,7 @@ class BrokerData:
         one bad bar ("History contains an invalid candle"). Tradejini's chart
         API returns such bars: MCX GOLDPETAL30NOV26FUT 1m at 2026-10-27 09:00,
         the session's first minute, came back open=14328 with low=14334, so
-        /trading could not load the contract on 1m.
+        /charts could not load the contract on 1m.
 
         Same repair as broker/shoonya and broker/kotak: the open and the close
         are prices that actually traded, so the wick is widened to cover them,

@@ -47,7 +47,7 @@ export function SettingsPage({
       ) : (
         <p className="mx-1 mt-3 text-[12px] leading-relaxed text-muted-foreground">
           {bot.name} answers every chat without a bot of its own and runs the Assistant on the
-          trading page, so it cannot be archived or deleted.
+          Charts page, so it cannot be archived or deleted.
         </p>
       )}
     </>

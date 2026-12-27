@@ -79,7 +79,7 @@ function isExpression(text: string): boolean {
 }
 
 /**
- * Symbol search modal for the /trading page.
+ * Symbol search modal for the /charts page.
  *
  * Searches broker-supported symbols (the master-contract cache is already
  * broker-scoped), groups them into segment chips derived from the broker's

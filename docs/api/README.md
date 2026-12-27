@@ -69,7 +69,7 @@ An access token lasts 15 minutes (900 s) and is renewed with the refresh token, 
 
 ### Chart sync for signed-in devices
 
-The chart setup the web saves on `/trading` (studies and their settings, chart settings, drawings, and the OpenScript studies they use) is read by a device given Charts (`read:charts`), with the same Bearer header, from three endpoints outside `/api/v1`. Discovery's `chart_sync` block carries their URLs, built from the address the device used, so an app never builds the paths itself. Saving is the web's alone: nothing a device does is written back. Design: [Device read API](../prd/chart-sync.md#device-read-api).
+The chart setup the web saves on `/charts` (studies and their settings, chart settings, drawings, and the OpenScript studies they use) is read by a device given Charts (`read:charts`), with the same Bearer header, from three endpoints outside `/api/v1`. Discovery's `chart_sync` block carries their URLs, built from the address the device used, so an app never builds the paths itself. Saving is the web's alone: nothing a device does is written back. Design: [Device read API](../prd/chart-sync.md#device-read-api).
 
 | Method | Path | Who | Purpose |
 |---|---|---|---|

@@ -12,7 +12,7 @@ Quantity is units, with positive net quantity long, negative short and zero flat
 
 Open **Positions** in the side rail (or the top bar; on a phone, the bottom bar) or `/positions`. Read symbol, exchange, product, strategy, net quantity, average price, LTP and P&L. Use the page's filters, sorting, Refresh and export controls to inspect the book. Price updates depend on feed availability; use broker books when reconciling a discrepancy.
 
-- **Chart** opens the instrument in `/trading`.
+- **Chart** opens the instrument in `/charts`.
 - **Close** on a nonzero row requests a market exit for that symbol, exchange and product. It always closes the whole position at the broker. When more than one strategy holds it, or a strategy and you, Close first asks and names the mode (Live or Sandbox), the whole quantity and each holder. In every other case it closes at once, also when the page cannot tell who holds the position. A squared-off row has no Close button.
 - **Close All** asks for confirmation and requests exits for the account's open positions, whatever the filters show. The question names the mode and each position, and says how many your filters hide. Review all exposure before confirming. Close All is off only when the positions were read and none is open.
 

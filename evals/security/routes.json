@@ -636,6 +636,7 @@
     "react.react_broker_samco_auth /broker/samco/auth": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_broker_totp /broker/<broker>/totp": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_chart_test /chart/test": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
+    "react.react_charts /charts": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_chartink_configure /chartink/<int:strategy_id>/configure": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_chartink_index /chartink": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
     "react.react_chartink_new /chartink/new": {"methods": ["GET"], "auth": "public", "why": "react-shell"},
