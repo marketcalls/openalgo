@@ -96,6 +96,7 @@ def attach(auth: str, position_id: str, data: dict) -> dict:
         auth,
         payload,
         clock="order",
+        is_order_write=True,
     )
     # HTTP 200 can include a failure for just one leg.
     return body if status == 200 and isinstance(body, dict) else {}

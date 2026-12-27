@@ -55,9 +55,10 @@ class Exchange:
         self.partial = False
         self.failure = None
 
-    def request(self, method, endpoint, auth, body, clock="private"):
+    def request(self, method, endpoint, auth, body, clock="private", *, is_order_write=False):
         assert method == "POST" and auth == "offline-token"
         call = endpoint.rsplit("/", 1)[1]
+        assert is_order_write == (call in {"create", "create_tpsl", "cancel"})
         if call == "positions":
             return 200, [self.position.copy()], ""
         if call == "orders":

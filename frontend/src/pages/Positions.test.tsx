@@ -22,14 +22,20 @@ import type { Position } from '@/types/trading'
 const mocks = vi.hoisted(() => ({
   getPositions: vi.fn(),
   closePosition: vi.fn(),
+  closeAllPositions: vi.fn(),
+  toastError: vi.fn(),
 }))
 
 vi.mock('@/api/trading', () => ({
   tradingApi: {
     getPositions: mocks.getPositions,
     closePosition: mocks.closePosition,
-    closeAllPositions: vi.fn(),
+    closeAllPositions: mocks.closeAllPositions,
   },
+}))
+
+vi.mock('@/utils/toast', () => ({
+  showToast: { success: vi.fn(), error: mocks.toastError },
 }))
 
 vi.mock('@/stores/authStore', () => ({
@@ -171,6 +177,48 @@ describe('Positions close button', () => {
     await renderPositions([CLOSED_POSITION])
 
     expect(screen.getByRole('button', { name: /Close All/ })).toBeDisabled()
+  })
+})
+
+describe('what a failed close says', () => {
+  const advice = 'The order may have been placed. Check the order book before sending it again.'
+  const answered = (message: unknown) => ({
+    response: { status: 500, data: { status: 'error', message } },
+  })
+  const refused = answered(advice)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+  })
+
+  it.each([
+    [refused, advice],
+    [new Error('Network Error'), 'Failed to close all positions'],
+    [answered('<!DOCTYPE html><h1>502</h1>'), 'Failed to close all positions'],
+    [answered({ quantity: ['Not a number.'] }), 'Failed to close all positions'],
+    [answered(''), 'Failed to close all positions'],
+  ])('Close All shows the words of the server, and its own only without them', async (error, said) => {
+    mocks.closeAllPositions.mockRejectedValue(error)
+    await renderPositions([OPEN_POSITION])
+
+    await userEvent.click(screen.getByRole('button', { name: /Close All/ }))
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close All' })
+    )
+
+    await vi.waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(said, 'positions'))
+  })
+
+  it('Close on a row shows the words of the server', async () => {
+    mocks.closePosition.mockRejectedValue(refused)
+    await renderPositions([OPEN_POSITION])
+
+    await userEvent.click(
+      screen.getByRole('button', { name: `Close ${OPEN_POSITION.symbol} position` })
+    )
+
+    await vi.waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(advice, 'positions'))
   })
 })
 
