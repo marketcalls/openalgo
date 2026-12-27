@@ -28,7 +28,13 @@ The charting terminal at `/trading` fills the viewport and has its own toolbar w
 
 ## Profile Menu and Quick Access
 
-The profile menu opens **Profile**, **API Key**, **Action Center**, **Connected devices**, **Master Contract**, **Alerts**, **Holdings**, **Flow Editor**, **Scalping**, **Python Strategies**, **PnL Tracker**, **Historify**, **Search**, **Sandbox**, **Leverage**, **Admin** and **Docs**. Each of them is also in the side rail and the phone menu. The Telegram and WhatsApp pages open from **Alerts**.
+With the side rail, and on a phone, the profile menu holds only what belongs to your account: **Profile**, **API Key**, **Connected devices** and **Logout**. The side rail and the phone menu list every other page.
+
+With the **Top bar** style, and in the charting terminal, nothing else on the screen leads to those pages, so the profile menu lists them too, under the side rail's headings: **PnL Tracker**, **Holdings** and **Action Center** under Books, **Scalping** under Terminals, **Python Strategies**, **Flow Editor** and **Alerts** under Automate, **Historify**, **Search** and **Master Contract** under Data, and **Sandbox**, **Leverage**, **Admin** and **Docs** under System. Where this guide says to open a page from the side rail, look there.
+
+The Flow editor, Historify and the Playground fill the screen and have a profile menu of their own, which lists all of these pages.
+
+The Telegram and WhatsApp pages open from **Alerts**.
 
 Entries follow broker capabilities: Holdings is hidden for a crypto broker, and Leverage appears only when the broker supports leverage configuration.
 

@@ -4,7 +4,7 @@
 
 **Positions** describe the broker/sandbox position book: intraday equity, derivatives, delivery trades where returned, and crypto derivatives on a compatible broker. Brokers can also return squared-off rows with quantity zero and realized P&L.
 
-**Holdings** describe delivery assets returned by the broker. Availability, average cost and fields vary by adapter. Holdings is hidden in the profile menu for crypto brokers.
+**Holdings** describe delivery assets returned by the broker. Availability, average cost and fields vary by adapter. Holdings is hidden for crypto brokers.
 
 Quantity is units, with positive net quantity long, negative short and zero flat. For derivatives, use the contract's current lot size when translating lots into an order quantity; do not assume the position quantity is already a number of lots.
 
@@ -49,7 +49,7 @@ The web row-level close is an authenticated session action. It is distinct from 
 
 ## Holdings Page
 
-Open **Holdings** from the profile menu or `/holdings` on a supported broker. It shows the holdings and values returned by the account service and offers export and order actions. Review the instrument, product and quantity in an order dialog before submitting an Add or Exit order.
+Open **Holdings** from the side rail or `/holdings` on a supported broker. It shows the holdings and values returned by the account service and offers export and order actions. Review the instrument, product and quantity in an order dialog before submitting an Add or Exit order.
 
 An unavailable average price does not establish a zero cost basis. Historical analysis of today's holdings is available in [Portfolio Analyzer](../31-tools/README.md#17-portfolio-analyzer-portfolio-analyzer); it is different from a record of your own purchases and realized returns.
 
