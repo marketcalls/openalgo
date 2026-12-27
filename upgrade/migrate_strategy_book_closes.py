@@ -32,14 +32,13 @@ from sqlalchemy.exc import SQLAlchemyError
 
 
 def migrate(engine: Engine, *, status: bool) -> None:
-    from database.strategy_book_db import add_missing_columns, missing_columns
+    from database.strategy_book_db import add_missing_columns
 
+    added = ", ".join(add_missing_columns(engine, dry_run=status))
     if status:
-        waiting = [f"{table}.{column}" for table, column, _ in missing_columns(engine)]
-        print(f"  Migration needed: {', '.join(waiting)}" if waiting else "  Up to date.")
-        return
-    added = add_missing_columns(engine)
-    print(f"  [OK] Added {', '.join(added)}" if added else "  [SKIP] Already up to date")
+        print(f"  Migration needed: {added}" if added else "  Up to date.")
+    else:
+        print(f"  [OK] Added {added}" if added else "  [SKIP] Already up to date")
 
 
 def main() -> int:
