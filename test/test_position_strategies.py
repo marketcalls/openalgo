@@ -20,8 +20,15 @@ from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
 
 import blueprints.orders as orders_views
+import database.auth_db as auth_db
+import database.settings_db as settings_db
 import database.strategy_book_db as book
+import services.close_position_service as close_service
+import services.order_router_service as order_router
+import services.place_smart_order_service as smart_order_service
 import services.position_strategies_service as service
+import services.sandbox_service as sandbox_service
+import utils.latency_monitor as latency_monitor
 import utils.session as sessions
 from database.strategy_book_undecided import settle_undecided
 from limiter import limiter
@@ -77,6 +84,19 @@ def order_book(monkeypatch):
     monkeypatch.setattr(service, "get_orderbook", read)
     rows_and_reads = (rows, reads)
     return rows_and_reads
+
+
+@pytest.fixture
+def positions(monkeypatch):
+    """What the broker's position book lists, by product. Emptying it is a flat account."""
+    quantities: dict[str, Any] = {}
+
+    def read(*, auth_token, broker):
+        listed = [{**SBIN, "product": key, "quantity": n} for key, n in quantities.items()]
+        return True, {"data": listed}, 200
+
+    monkeypatch.setattr(service, "get_positionbook", read, raising=False)
+    return quantities
 
 
 def at(monkeypatch, moment):
@@ -309,9 +329,10 @@ def test_an_order_placed_by_hand_is_never_unconfirmed(client, order_book):
 
 
 def test_the_order_book_nets_a_strategys_orders_and_its_position_ends_with_a_close(
-    client, order_book
+    client, order_book, positions
 ):
     rows, reads = order_book
+    positions["CNC"] = "5"
     place("1")
     place("2")
     book.record_closing_order("3", USER, "UI Exit Position", **SBIN, mode=book.LIVE)
@@ -333,6 +354,208 @@ def test_the_order_book_nets_a_strategys_orders_and_its_position_ends_with_a_clo
     assert (ema["quantity"], ema["today_realized_pnl"]) == (0.0, 1300.0)
     assert breakout["quantity"] == 5.0
     assert reads == ["any", "any"]
+
+
+def press_close(orderid):
+    book.record_closing_order(orderid, USER, "UI Exit Position", **SBIN, mode=book.LIVE)
+
+
+def legs_of(browser):
+    return {
+        leg["strategy"]: (leg["confirmed"], leg["quantity"], leg["today_realized_pnl"])
+        for leg in read(browser)["legs"]
+    }
+
+
+@pytest.mark.parametrize(
+    ("booked", "left", "expected"),
+    [
+        (True, {"CNC": 100}, {"EMA Cross": (True, 0.0, 600.0), "Breakout": (False, 0.0, 0.0)}),
+        (True, {}, {"EMA Cross": (True, 0.0, 600.0), "Breakout": (True, 0.0, 0.0)}),
+        (True, None, {"EMA Cross": (True, 0.0, 600.0), "Breakout": (False, 0.0, 0.0)}),
+        (False, {"CNC": 100}, {"EMA Cross": (False, 0.0, 0.0), "Breakout": (False, 0.0, 0.0)}),
+        (False, {}, {"EMA Cross": (True, 0.0, 0.0), "Breakout": (True, 0.0, 0.0)}),
+    ],
+)
+def test_an_order_that_may_have_filled_after_a_close_is_not_confirmed(
+    client, order_book, positions, monkeypatch, booked, left, expected
+):
+    """The order book does not say which of the two came first. A flat account does."""
+    rows, _reads = order_book
+    if left is None:
+        monkeypatch.setattr(service, "get_positionbook", lambda **_: (False, {}, 500))
+    else:
+        positions.update(left)
+    if booked:
+        trade("1", "BUY", 40, 500.0)
+    else:
+        place("1")
+        rows.append(row("1", "BUY", 40, average_price=500.0))
+    place("2", "Breakout")
+    press_close("3")
+    rows += [
+        row("2", "BUY", 100, average_price=495.0),
+        row("3", "SELL", 40, average_price=515.0),
+    ]
+
+    assert legs_of(client) == expected
+
+
+def test_an_order_whose_state_is_not_known_is_not_ended_by_a_close(client, order_book, positions):
+    rows, _reads = order_book
+    trade("1", "BUY", 40, 500.0)
+    place("2", "Breakout")
+    press_close("3")
+    rows.append(row("3", "SELL", 40, average_price=515.0))
+
+    positions["CNC"] = 100
+    assert legs_of(client)["Breakout"] == (False, 0.0, 0.0)
+    positions.clear()
+    assert legs_of(client) == {"EMA Cross": (True, 0.0, 600.0)}
+
+
+def test_a_close_the_order_book_reports_ends_only_what_was_held_when_it_was_pressed(
+    client, order_book
+):
+    rows, _reads = order_book
+    trade("1", "BUY", 40, 500.0)
+    press_close("2")
+    trade("3", "BUY", 25, 500.0)
+    rows.append(row("2", "SELL", 40, average_price=510.0))
+
+    assert legs_of(client) == {"EMA Cross": (True, 25.0, 400.0)}
+
+
+def test_a_close_the_book_saw_only_in_part_is_finished_by_the_order_book(client, order_book):
+    rows, _reads = order_book
+    trade("1", "BUY", 100, 500.0)
+    press_close("2")
+    book.apply_fill("2", 60, 510.0, "SELL", mode=book.LIVE)
+    assert legs_of(client) == {"EMA Cross": (True, 40.0, 600.0)}
+
+    rows.append(row("2", "SELL", 100, average_price=514.0))
+
+    assert legs_of(client) == {"EMA Cross": (True, 0.0, 1400.0)}
+
+
+@pytest.mark.parametrize(
+    ("others", "expected"),
+    [
+        ([], {"EMA Cross": (True, 40.0, 600.0)}),
+        (["Breakout"], {"EMA Cross": (True, 100.0, 0.0), "Breakout": (True, 100.0, 0.0)}),
+    ],
+)
+def test_a_close_cancelled_after_a_part_filled_ends_that_part_of_the_only_leg(
+    client, order_book, others, expected
+):
+    rows, _reads = order_book
+    for number, strategy in enumerate(["EMA Cross", *others]):
+        trade(str(number), "BUY", 100, 500.0, strategy)
+    press_close("8")
+    rows.append(row("8", "SELL", 200, "cancelled", filled_quantity=60, average_price=510.0))
+
+    assert legs_of(client) == expected
+
+
+@pytest.mark.parametrize(
+    ("left", "expected"), [(40, (True, 40.0, 600.0)), (100, (False, 0.0, 0.0))]
+)
+def test_an_order_beside_a_close_that_filled_in_part_is_confirmed_by_the_position(
+    client, order_book, positions, left, expected
+):
+    rows, _reads = order_book
+    positions["CNC"] = left
+    place("1")
+    press_close("2")
+    rows += [
+        row("1", "BUY", 100, average_price=500.0),
+        row("2", "SELL", 100, "cancelled", filled_quantity=60, average_price=510.0),
+    ]
+
+    assert legs_of(client) == {"EMA Cross": expected}
+
+
+def test_a_second_close_ends_what_the_first_left(client, order_book, positions):
+    rows, _reads = order_book
+    place("1")
+    press_close("2")
+    press_close("3")
+    rows += [
+        row("1", "BUY", 100, average_price=500.0),
+        row("2", "SELL", 100, "cancelled", filled_quantity=60, average_price=510.0),
+        row("3", "SELL", 40, average_price=400.0),
+    ]
+
+    assert (positions, legs_of(client)) == ({}, {"EMA Cross": (True, 0.0, -3400.0)})
+
+
+def test_a_part_of_a_close_is_nobodys_when_the_other_strategy_left_since(client, order_book):
+    rows, _reads = order_book
+    trade("1", "BUY", 100, 500.0)
+    trade("2", "BUY", 50, 500.0, "Breakout")
+    press_close("3")
+    trade("4", "SELL", 50, 500.0, "Breakout")
+    rows.append(row("3", "SELL", 150, "cancelled", filled_quantity=60, average_price=510.0))
+
+    assert legs_of(client)["EMA Cross"] == (True, 100.0, 0.0)
+
+
+def test_a_part_of_a_close_is_nobodys_when_one_leg_is_not_known(client, order_book):
+    rows, _reads = order_book
+    trade("1", "BUY", 10, 500.0, "Breakout")
+    before_the_upgrade()
+    trade("2", "BUY", 10, 500.0)
+    trade("3", "BUY", 1, 500.0, "Breakout")
+    press_close("4")
+    rows.append(row("4", "SELL", 21, "cancelled", filled_quantity=8, average_price=510.0))
+
+    assert legs_of(client)["EMA Cross"] == (True, 10.0, 0.0)
+
+
+def test_a_part_of_a_close_was_not_a_strategys_elsewhere_or_after_it(client, order_book):
+    rows, _reads = order_book
+    place("0", "On INFY", symbol="INFY")
+    rows.append(row("0", "BUY", 7, average_price=500.0))
+    trade("1", "BUY", 100, 500.0)
+    press_close("2")
+    trade("3", "BUY", 10, 500.0, "Breakout")
+    rows.append(row("2", "SELL", 100, "cancelled", filled_quantity=60, average_price=510.0))
+
+    assert legs_of(client) == {
+        "EMA Cross": (True, 40.0, 600.0),
+        "Breakout": (True, 10.0, 0.0),
+        "On INFY": (True, 7.0, 0.0),
+    }
+
+
+def test_a_close_does_not_end_again_what_an_earlier_one_ended(client, order_book, positions):
+    rows, _reads = order_book
+    positions["CNC"] = 25
+    place("1")
+    press_close("2")
+    press_close("3")
+    trade("4", "BUY", 25, 500.0)
+    rows += [
+        row("1", "BUY", 40, average_price=500.0),
+        row("2", "SELL", 40, average_price=500.0),
+        row("3", "SELL", 30, average_price=500.0),
+    ]
+
+    assert legs_of(client) == {"EMA Cross": (True, 25.0, 0.0)}
+
+
+def test_an_order_the_feed_had_not_reported_when_the_close_filled_came_after_it(client, order_book):
+    rows, _reads = order_book
+    trade("1", "BUY", 40, 500.0)
+    place("2", "Breakout")
+    press_close("3")
+    book.apply_fill("3", 40, 500.0, "SELL", mode=book.LIVE, completes_order=True)
+    rows += [
+        row("2", "BUY", 100, average_price=495.0),
+        row("3", "SELL", 40, average_price=500.0),
+    ]
+
+    assert legs_of(client)["Breakout"] == (True, 100.0, 0.0)
 
 
 def test_a_close_also_answers_for_the_earlier_orders_nobody_could_confirm(client, order_book):
@@ -700,3 +923,122 @@ def test_every_name_an_order_dialog_sends_is_known_as_placed_by_hand():
     }
 
     assert found - NOT_AN_ORDER_BY_HAND == service.MANUAL_STRATEGIES
+
+
+# Close and Close All on the page, when another tab has changed the mode since.
+
+CLOSES = {"/close_position": SBIN, "/close_all_positions": {}}
+
+
+@pytest.fixture
+def closes(client, monkeypatch):
+    """Where a close was sent. The mode is read by the code itself."""
+    sent: list[str] = []
+    accepted = {"status": "success", "message": "done"}
+
+    class Broker:
+        @staticmethod
+        def place_smartorder_api(_order, _auth_token):
+            sent.append("live")
+            return None, accepted, "1"
+
+        @staticmethod
+        def close_all_positions(_api_key, _auth_token):
+            sent.append("live")
+            return accepted, 200
+
+    def in_the_sandbox(*_order):
+        sent.append("sandbox")
+        return True, accepted, 200
+
+    monkeypatch.setattr(orders_views, "get_auth_token", lambda _user: "token")
+    monkeypatch.setattr(orders_views, "get_api_key_for_tradingview", lambda _user: "key")
+    monkeypatch.setattr(auth_db, "get_api_key_for_tradingview", lambda _user: "key")
+    monkeypatch.setattr(
+        orders_views,
+        "dynamic_import",
+        lambda *_: {"place_smartorder_api": Broker.place_smartorder_api},
+    )
+    monkeypatch.setattr(order_router, "hold_for_approval", lambda *_: None)
+    monkeypatch.setattr(smart_order_service, "get_auth_token_broker", lambda _key: ("token", "any"))
+    for module in (close_service, smart_order_service):
+        monkeypatch.setattr(module, "import_broker_module", lambda _broker: Broker)
+    monkeypatch.setattr(close_service.bus, "publish", lambda _event: None)
+    monkeypatch.setattr(latency_monitor, "_log_latency_async", lambda *_, **__: None)
+    monkeypatch.setattr(sandbox_service, "sandbox_place_smart_order", in_the_sandbox)
+    monkeypatch.setattr(sandbox_service, "sandbox_close_position", in_the_sandbox)
+    return sent
+
+
+def now_in(monkeypatch, mode, then=None):
+    """Put OpenAlgo in a mode, and in ``then`` as soon as the mode has been read once."""
+
+    class Setting(dict):
+        reads = 0
+
+        def get(self, _key, _default=None):
+            self.reads += 1
+            return (mode if self.reads == 1 or then is None else then) == "sandbox"
+
+    monkeypatch.setattr(settings_db, "_settings_cache", Setting())
+
+
+@pytest.mark.parametrize("route", CLOSES)
+@pytest.mark.parametrize("mode", ["live", "sandbox"])
+@pytest.mark.parametrize("named", [True, False])
+def test_a_close_goes_to_the_mode_openalgo_is_in(client, closes, monkeypatch, route, mode, named):
+    now_in(monkeypatch, mode)
+
+    answer = client.post(route, json={**CLOSES[route], **({"mode": mode} if named else {})})
+
+    assert (answer.status_code, closes) == (200, [mode])
+
+
+@pytest.mark.parametrize("route", CLOSES)
+@pytest.mark.parametrize(
+    ("screen", "now", "label"), [("sandbox", "live", "Live"), ("live", "sandbox", "Sandbox")]
+)
+def test_a_close_pressed_in_the_other_mode_closes_nothing(
+    client, closes, monkeypatch, route, screen, now, label
+):
+    now_in(monkeypatch, now)
+
+    answer = client.post(route, json={**CLOSES[route], "mode": screen})
+
+    assert (answer.status_code, closes) == (409, [])
+    assert answer.get_json() == {
+        "status": "error",
+        "code": "mode_changed",
+        "mode": now,
+        "message": f"OpenAlgo is now in {label} mode. Nothing was closed.",
+    }
+
+
+@pytest.mark.parametrize("route", CLOSES)
+@pytest.mark.parametrize("unknown", ["analyze", "", "LIVE", None, True, ["live"]])
+def test_a_close_that_names_no_known_mode_closes_nothing(
+    client, closes, monkeypatch, route, unknown
+):
+    now_in(monkeypatch, "live")
+
+    answer = client.post(route, json={**CLOSES[route], "mode": unknown})
+
+    assert (answer.status_code, closes) == (400, [])
+
+
+@pytest.mark.parametrize("route", CLOSES)
+@pytest.mark.parametrize(("mode", "then"), [("sandbox", "live"), ("live", "sandbox")])
+def test_a_close_never_reaches_a_mode_that_was_switched_to_while_it_was_sent(
+    client, closes, monkeypatch, route, mode, then
+):
+    now_in(monkeypatch, mode, then)
+
+    client.post(route, json={**CLOSES[route], "mode": mode})
+
+    assert then not in closes
+
+
+def test_close_all_needs_no_body(client, closes, monkeypatch):
+    now_in(monkeypatch, "live")
+
+    assert (client.post("/close_all_positions").status_code, closes) == (200, ["live"])

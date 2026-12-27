@@ -281,6 +281,16 @@ def get_exchange_date(moment: datetime | None = None) -> str:
     return (now_ist - timedelta(hours=3)).date().isoformat()
 
 
+def last_exchange_date(session_date: str) -> str:
+    """Return the exchange day a trading session ends in, as an ISO string (IST).
+
+    That is the session's own date, or the next one if SESSION_EXPIRY_TIME is after 03:00.
+    """
+    next_day = datetime.fromisoformat(session_date) + timedelta(days=1)
+    end = _todays_rollover_boundary(pytz.timezone("Asia/Kolkata").localize(next_day))
+    return get_exchange_date(end - timedelta(microseconds=1))
+
+
 def _has_fresher_session(username, current_session_id=None):
     """Return True if an active session for ``username`` (other than
     ``current_session_id``) authenticated at or after today's rollover boundary.

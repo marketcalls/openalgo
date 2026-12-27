@@ -12,7 +12,9 @@ counted twice.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, NamedTuple, TypedDict
 
@@ -25,12 +27,14 @@ from database.strategy_book_db import (
     UnfilledOrder,
     get_open_book,
     net_fill,
+    new_part,
 )
 from services.agent.routine_keys import is_routine_strategy, strategy_of
 from services.openscript_deployment import is_deployment_id, stem
 from services.openscript_run_config import all_run_configs
 from services.order_update_service import get_order_update_status
 from services.orderbook_service import get_orderbook
+from services.positionbook_service import get_positionbook
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -130,6 +134,12 @@ class _Fill(NamedTuple):
     complete: bool
 
 
+#: Symbol, exchange and product: a holder without its strategy.
+_Contract = tuple[str, str, str]
+#: An order, and what the order book says it filled, or None when it says nothing.
+_Settled = tuple[UnfilledOrder, _Fill | None]
+
+
 def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> StrategyPositions:
     """What each of a user's strategies holds in one mode, by contract.
 
@@ -208,33 +218,142 @@ def _settle(
 ) -> list[_Holder]:
     """Net into ``shares`` what the order book says of orders the book saw no fill for.
 
+    An order that rested when a Close was pressed may have filled before the Close
+    did, and been closed with the rest, or after it, and be open. The order book
+    does not say which. If the broker's position is what is left when all of them
+    were closed, they were; if not, they are not confirmed.
+
     Returns:
         The strategies' orders it says nothing about. One placed by hand is left
         out: a position nobody claims is the trader's own already.
     """
     todays = any(order["placed_today"] for order in orders)
     rows = _order_book(user_id, broker) if todays else {}
-    unconfirmed: dict[_Holder, None] = {}
-    for order in orders:
-        holder = _holder(order)
-        fill = _fill_of(rows.get(order["orderid"])) if order["placed_today"] else None
+    fills = [
+        (order, _fill_of(rows.get(order["orderid"])) if order["placed_today"] else None)
+        for order in orders
+    ]
+    doubtful = _beside_a_close(fills)
+    if doubtful:
+        all_closed = deepcopy(shares)
+        _replay(all_closed, fills, {})
+        left: dict[_Contract, float] = {}
+        for holder, share in all_closed.items():
+            left[holder[1:]] = left.get(holder[1:], 0.0) + share.quantity
+        positions = _position_book(user_id, broker)
+        doubtful = {
+            contract: close
+            for contract, close in doubtful.items()
+            if positions is None
+            or abs(positions.get(contract, 0.0) - left.get(contract, 0.0)) > 1e-9
+        }
+    return _replay(shares, fills, doubtful)
+
+
+def _beside_a_close(fills: list[_Settled]) -> dict[_Contract, int]:
+    """The contracts in which an order of today was placed before a Close that filled.
+
+    Returns:
+        For each, where in ``fills`` the last such Close is.
+    """
+    placed: set[_Contract] = set()
+    found: dict[_Contract, int] = {}
+    for place, (order, fill) in enumerate(fills):
+        contract = _holder(order)[1:]
         if order["closes_position"]:
-            if fill is not None and fill.complete:
-                _close(shares, holder, fill.price)
-                unconfirmed = {key: None for key in unconfirmed if key[1:] != holder[1:]}
-        elif fill is None:
+            if fill and fill.signed and contract in placed:
+                found[contract] = place
+        elif order["placed_today"] and (fill is None or fill.signed):
+            placed.add(contract)
+    return found
+
+
+def _replay(
+    shares: dict[_Holder, _Share], fills: list[_Settled], doubtful: dict[_Contract, int]
+) -> list[_Holder]:
+    """Net the fills into ``shares`` in the order they were placed.
+
+    What was placed before the Close that ``doubtful`` names is left out of them.
+
+    Returns:
+        The strategies whose orders are not confirmed.
+    """
+    unconfirmed: dict[_Holder, None] = {}
+    traded: dict[_Holder, float] = {}
+    for place, (order, fill) in enumerate(fills):
+        holder = _holder(order)
+        contract = holder[1:]
+        if order["closes_position"]:
+            if fill and fill.signed:
+                _close(shares, order, fill, traded)
+            if fill and fill.complete and contract not in doubtful:
+                unconfirmed = {key: None for key in unconfirmed if key[1:] != contract}
+        elif fill is None or (fill.signed and place < doubtful.get(contract, -1)):
             if holder.strategy not in MANUAL_STRATEGIES:
                 unconfirmed[holder] = None
         elif fill.signed:
             shares.setdefault(holder, _Share()).trade(fill.signed, fill.price)
+            traded[holder] = traded.get(holder, 0.0) + fill.signed
     return list(unconfirmed)
 
 
-def _close(shares: dict[_Holder, _Share], close: _Holder, price: float | None) -> None:
-    """End every share of the contract that an order closed."""
+def _close(
+    shares: dict[_Holder, _Share], order: UnfilledOrder, fill: _Fill, traded: dict[_Holder, float]
+) -> None:
+    """End what a Close closed: what the book held then, and what was ``traded`` before it.
+
+    A price is taken only for as much as the Close filled. A part of one is taken
+    only from a strategy that had the position alone, as the book does.
+    """
+    contract = _holder(order)[1:]
+    filled, price = new_part(
+        order["booked_quantity"], order["booked_notional"], abs(fill.signed), fill.price or 0.0
+    )
+    held = {*order["to_end"], *(key.strategy for key in traded if key[1:] == contract)}
+    if not fill.complete and len(held) != 1:
+        return
+    ending = []
     for holder, share in shares.items():
-        if holder[1:] == close[1:] and share.quantity:
-            share.trade(-share.quantity, price)
+        if holder[1:] != contract:
+            continue
+        known = _within(order["to_end"].get(holder.strategy, 0.0), share.quantity)
+        rest = _within(traded.get(holder, 0.0), share.quantity - known)
+        if fill.complete:
+            traded.pop(holder, None)
+        else:
+            known, rest = _within(-math.copysign(filled, fill.signed), known + rest), 0.0
+        ending.append((share, known, rest))
+    booked = abs(sum(known for _share, known, _rest in ending))
+    everything = abs(sum(known + rest for _share, known, rest in ending))
+    for share, known, rest in ending:
+        for ended, total in ((known, booked), (rest, everything)):
+            if ended:
+                share.trade(-ended, price if price and total <= filled else None)
+
+
+def _within(wanted: float, held: float) -> float:
+    """As much of ``wanted`` as is held on the same side."""
+    return min(wanted, held, key=abs) if wanted * held > 0 else 0.0
+
+
+def _position_book(user_id: str, broker: str | None) -> dict[_Contract, float] | None:
+    """The live net positions by contract; None when they cannot be read."""
+    auth_token = get_auth_token(user_id)
+    if not auth_token or not broker:
+        return None
+    ok, answer, _status = get_positionbook(auth_token=auth_token, broker=broker)
+    if not ok:
+        logger.warning(f"Strategy positions: no positions to check by: {answer.get('message')}")
+        return None
+    positions: dict[_Contract, float] = {}
+    try:
+        for row in answer.get("data") or []:
+            contract = (row["symbol"], row["exchange"], row["product"])
+            positions[contract] = positions.get(contract, 0.0) + float(row["quantity"] or 0)
+    except (KeyError, TypeError, ValueError):
+        logger.warning("Strategy positions: a position the broker listed cannot be read")
+        return None
+    return positions
 
 
 def _order_book(user_id: str, broker: str | None) -> dict[str, dict[str, Any]]:

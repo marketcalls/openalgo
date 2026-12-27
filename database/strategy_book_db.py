@@ -38,7 +38,8 @@ Design notes:
   What the broker's square-off realized is not known, so nothing is booked for
   it. An order that closes a whole position (`record_closing_order`) ends what
   every leg in that contract held when it was recorded, at its own fill price,
-  once it has filled completely.
+  once it has filled completely. What fills before that is booked only if one
+  leg was in the position: with several, whose it was is not known.
 * **Delivery shares are holdings from the next exchange day on**, and the
   position book then lists only what that day trades (`_in_position`). A leg
   holds both, because its strategy does, so a close ends only the part in the
@@ -72,6 +73,7 @@ from sqlalchemy import (
     and_,
     false,
     inspect,
+    or_,
     text,
 )
 from sqlalchemy.engine import Engine
@@ -82,7 +84,7 @@ from database.engine_factory import create_db_engine
 from utils.constants import CRYPTO_EXCHANGES
 from utils.env_config import env_int
 from utils.logging import get_logger
-from utils.session import get_exchange_date, get_trading_session_date
+from utils.session import get_exchange_date, get_trading_session_date, last_exchange_date
 
 logger = get_logger(__name__)
 
@@ -136,7 +138,8 @@ class StrategyOrderTag(Base):
     # True for an order that closes the whole position in its contract. It has
     # no leg of its own: its fill ends the legs the strategies hold there.
     closes_position = Column(Boolean, nullable=False, default=False, server_default=false())
-    # What that position held of each leg when the order was recorded, by leg id.
+    # What that position held of each leg when the order was recorded, by leg id,
+    # less what was booked since. None for a leg whose part is not known.
     legs_at_close = Column(JSON, nullable=True)
     # Cumulative quantity already booked for this order, so a repeated or
     # partial-fill update only contributes its unseen delta.
@@ -256,6 +259,10 @@ class UnfilledOrder(TypedDict):
     placed_at: str
     placed_today: bool
     closes_position: bool
+    booked_quantity: float
+    booked_notional: float
+    #: What a close still has to end of each strategy: 0 where that is not known.
+    to_end: dict[str, float]
 
 
 class OpenBook(TypedDict):
@@ -422,10 +429,16 @@ def _exchange_day_of(created_at: datetime) -> str:
 
 
 def _traded_today(figures: Any) -> bool:
-    """Whether the last fill of a leg was on the current exchange day."""
-    if figures.traded_on is None:
-        return figures.trade_date == _session_date()
-    return figures.traded_on == get_exchange_date()
+    """Whether the last fill of a leg was on the current exchange day.
+
+    Of a fill an older version booked, only the session is known. It counts until
+    the day that session ends in is over, so an open position is never taken as ended.
+    """
+    if figures.traded_on:
+        return figures.traded_on == get_exchange_date()
+    return bool(figures.trade_date) and get_exchange_date() <= last_exchange_date(
+        figures.trade_date
+    )
 
 
 def _ends_with_its_day(row: Any) -> bool:
@@ -472,8 +485,8 @@ def record_closing_order(
     """Remember an order that closes the whole position in a contract. Ignores duplicates.
 
     Once it has filled completely, it ends what every leg of that user in that
-    contract and mode holds now. Refused when the user or any part of the contract is not known,
-    because the legs it ended could then be another position's.
+    contract and mode holds now. Refused when the user or any part of the contract
+    is not known, because the legs it ended could then be another position's.
     """
     if not (user_id and symbol and exchange and product):
         logger.warning(
@@ -551,7 +564,7 @@ def _record_order_tag_locked(
             tag.legs_at_close = {
                 str(leg.id): part
                 for leg, figures in _legs_closed_by(tag, mode)
-                if (part := _in_position(leg, figures))
+                if (part := _in_position(leg, figures)) != 0
             }
         db_session.add(tag)
         db_session.commit()
@@ -690,8 +703,8 @@ def apply_fill(
 ) -> dict | None:
     """Book the unseen portion of a fill against its strategy's position.
 
-    ``completes_order`` says that this fill leaves nothing of the order open. An
-    order that closes a whole position acts on that alone (`_end_legs`).
+    ``completes_order`` says that this fill leaves nothing of the order open. It
+    matters for an order that closes a whole position (`_end_legs`).
 
     Returns a summary of the affected leg, or None when the order is unknown
     (not placed with a strategy tag) or the fill adds nothing new.
@@ -736,8 +749,8 @@ def _apply_fill_locked(
 
     filled_quantity = abs(float(filled_quantity or 0))
     if tag.closes_position:
-        if completes_order and not tag.applied_quantity:
-            _end_legs(tag, filled_quantity, float(average_price or 0), mode)
+        side = str(action).upper()
+        _end_legs(tag, filled_quantity, float(average_price or 0), side, mode, completes_order)
         return None
 
     delta = filled_quantity - float(tag.applied_quantity or 0)
@@ -818,8 +831,12 @@ def copy_figures(source: Any, target: Any) -> None:
         setattr(target, name, getattr(source, name))
 
 
-def _book(leg: Any, figures: Any, signed: float, price: float) -> None:
-    """Net ``signed`` more at ``price`` into a leg, whose figures may be a carried row's."""
+def _book(leg: Any, figures: Any, signed: float, price: float, known: float = 1.0) -> None:
+    """Net ``signed`` more at ``price`` into a leg, whose figures may be a carried row's.
+
+    ``known`` is the share of it that traded at that price. The P&L of the rest is
+    not known, so none is booked.
+    """
     quantity, average = _held(leg, figures)
     if not _traded_today(figures):
         figures.session_start_quantity = quantity
@@ -829,8 +846,8 @@ def _book(leg: Any, figures: Any, signed: float, price: float) -> None:
         figures.today_realized_pnl = 0.0
         figures.trade_date = today
     figures.quantity, figures.average_price, realized = net_fill(quantity, average, signed, price)
-    figures.realized_pnl = float(figures.realized_pnl or 0) + realized
-    figures.today_realized_pnl = float(figures.today_realized_pnl or 0) + realized
+    figures.realized_pnl = float(figures.realized_pnl or 0) + realized * known
+    figures.today_realized_pnl = float(figures.today_realized_pnl or 0) + realized * known
 
 
 def _legs_closed_by(close: Any, mode: BookMode) -> list[tuple[Any, Any]]:
@@ -846,7 +863,32 @@ def _legs_closed_by(close: Any, mode: BookMode) -> list[tuple[Any, Any]]:
     return [(leg, leg if leg.mode == mode else _carried(leg, mode)) for leg in legs]
 
 
-def _end_legs(close: Any, filled_quantity: float, price: float, mode: BookMode) -> None:
+def new_part(
+    booked_quantity: float, booked_notional: float, filled_quantity: float, average_price: float
+) -> tuple[float, float]:
+    """How much of an order's cumulative fill is not booked yet, and at what price.
+
+    A price of 0 is one that is not known. A part booked without its price counts
+    at the average of the whole.
+    """
+    new = max(filled_quantity - booked_quantity, 0.0)
+    if not average_price or not new:
+        return new, average_price
+    before = booked_notional or booked_quantity * average_price
+    return new, (filled_quantity * average_price - before) / new
+
+
+def _taken_from_one(held: dict[str, float | None], sold: float) -> dict[str, float | None]:
+    """What a part of a close order took of a leg: known only if one leg was in the position."""
+    if len(held) != 1:
+        return {}
+    ((leg_id, part),) = held.items()
+    return {leg_id: min(part, sold, key=abs)} if part and part * sold > 0 else {}
+
+
+def _end_legs(
+    close: Any, filled_quantity: float, price: float, action: str, mode: BookMode, completes: bool
+) -> None:
     """End what the position held of every leg, once a close order filled completely.
 
     That is what it held when the close was recorded. A close can rest at the
@@ -854,42 +896,70 @@ def _end_legs(close: Any, filled_quantity: float, price: float, mode: BookMode) 
     part of the position closed. Neither are delivery shares that are holdings.
     Where it is not known how many are, the leg is left alone.
 
+    A part of the order that filled is booked as it is reported if one leg was in
+    the position. With several, whose it was is not known, so nothing is booked
+    before the whole has filled.
+
     What is taken never exceeds what the leg holds now, or what it sold out of
     its holdings and has not bought back: an exit that filled before the close
-    may be reported after it.
+    may be reported after it. Where the order filled less than it ends, the rest
+    had been closed before at a price that is not known, so P&L is booked for the
+    share it filled.
 
-    The filled quantity is stored on the close in the same commit, so a close
-    reported again finds it and cannot end the next position.
+    What is left to end is stored on the close in the same commit, so a close
+    reported again cannot end the next position.
     """
-    held_then = close.legs_at_close or {}
-    ended = set()
+    held: dict[str, float | None] = close.legs_at_close or {}
+    filled, fill_price = new_part(
+        float(close.applied_quantity or 0),
+        float(close.applied_notional or 0),
+        filled_quantity,
+        price,
+    )
+    taken = held if completes else _taken_from_one(held, -filled if action == "BUY" else filled)
+    if not completes and not taken:
+        return
     try:
+        ending = []
         for leg, figures in _legs_closed_by(close, mode):
-            closed = held_then.get(str(leg.id), 0.0)
+            closed = taken.get(str(leg.id)) or 0.0
             quantity, average = _held(leg, figures)
             part = _in_position(leg, figures) or 0.0
             most = max(quantity, part) if closed > 0 else min(quantity, part)
             if closed * most <= 0:
                 continue
-            if not price and not quantity:
+            if not fill_price and not quantity:
                 # Shares bought back at an unknown price would read as all profit.
                 figures.session_start_quantity = None
                 continue
+            ending.append((leg, figures, min(closed, most, key=abs), average))
+
+        net = abs(sum(ended for _leg, _figures, ended, _average in ending))
+        # An undecided leg may be the other mode's, and then was not in this position.
+        undecided = any(leg.mode == UNDECIDED for leg, *_rest in ending)
+        known = min(1.0, filled / net) if net and not undecided else 1.0
+        for leg, figures, ended, average in ending:
             # Without a price the P&L is not known, so none is booked: a fill
             # at zero would read as the loss of the whole position.
-            _book(leg, figures, -min(closed, most, key=abs), price or average)
-            ended.add(leg.strategy)
+            _book(leg, figures, -ended, fill_price or average, known)
 
+        close.legs_at_close = {
+            leg_id: part - (taken[leg_id] or 0.0)
+            for leg_id, part in held.items()
+            if part and part != taken[leg_id]
+        }
         close.applied_quantity = filled_quantity
+        close.applied_notional = filled_quantity * price
         db_session.commit()
     except Exception:
         db_session.rollback()
         logger.exception(f"Could not end the legs that close order {close.orderid} emptied")
         return
-    if ended:
+    if ending:
+        names = ", ".join(sorted({leg.strategy for leg, *_rest in ending}))
         logger.info(
             f"Strategy book: {close.symbol} {close.product} closed at "
-            f"{price or 'an unknown price'}, which ends what {', '.join(sorted(ended))} held in the position"
+            f"{fill_price or 'an unknown price'}, which ends what {names} held in the position"
         )
 
 
@@ -1052,6 +1122,15 @@ def _position_part(leg: Any, today: str) -> StrategyLeg | None:
     return {**whole, "quantity": part, "average_price": average}
 
 
+def _by_strategy(held: dict[str, float | None], strategies: dict[str, str]) -> dict[str, float]:
+    """What a close has to end, by strategy. One has a second leg where one names no owner."""
+    totals: dict[str, float] = {}
+    for leg_id, part in held.items():
+        if strategy := strategies.get(leg_id):
+            totals[strategy] = totals.get(strategy, 0.0) + (part or 0.0)
+    return totals
+
+
 def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     """What one user's strategies hold in one mode, and what is still unexplained.
 
@@ -1068,7 +1147,7 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     arrived: the order may be open, rejected or cancelled, or it may have filled
     without the broker reporting it, so a caller settles each against the
     orderbook. A part-filled order is not listed, because a tag does not carry
-    the quantity ordered, nor is an intraday order of an earlier day, whose
+    the quantity ordered, unless it is a close that has more to end, nor is an intraday order of an earlier day, whose
     position ended with that day whether it filled or not.
 
     Raises:
@@ -1091,11 +1170,13 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
         parts = [(row, _position_part(row, today)) for row in shown]
         tags: list[Any] = (
             db_session.query(StrategyOrderTag)
-            .filter_by(mode=mode, applied_quantity=0.0)
+            .filter_by(mode=mode)
+            .filter(or_(StrategyOrderTag.applied_quantity == 0, StrategyOrderTag.closes_position))
             .filter(StrategyOrderTag.user_id.in_(owners))
             .order_by(StrategyOrderTag.id)
             .all()
         )
+        strategies = {str(row.id): row.strategy for row in rows if row.mode == mode}
         unfilled: list[UnfilledOrder] = [
             {
                 "orderid": tag.orderid,
@@ -1106,11 +1187,15 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
                 "placed_at": tag.created_at.isoformat(),
                 "placed_today": placed_today,
                 "closes_position": tag.closes_position,
+                "booked_quantity": float(tag.applied_quantity or 0),
+                "booked_notional": float(tag.applied_notional or 0),
+                "to_end": _by_strategy(tag.legs_at_close or {}, strategies),
             }
             for tag, placed_today in (
                 (tag, _exchange_day_of(tag.created_at) == get_exchange_date()) for tag in tags
             )
-            if placed_today or not _ends_with_its_day(tag)
+            if (placed_today or not _ends_with_its_day(tag))
+            and (tag.legs_at_close or not tag.applied_quantity)
         ]
         return {
             "legs": [part for _, part in parts if part],
