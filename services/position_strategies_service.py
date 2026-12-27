@@ -105,6 +105,12 @@ class _Share:
     average: float | None = 0.0
     realized: float = 0.0
 
+    def add(self, leg: StrategyLeg) -> None:
+        """Take in one of the book's legs. A contract has a second where one names no owner."""
+        if leg["quantity"]:
+            self.trade(leg["quantity"], leg["average_price"] or None)
+        self.realized += leg["today_realized_pnl"]
+
     def trade(self, signed: float, price: float | None) -> None:
         """Net ``signed`` more in. One unknown price leaves the whole share's P&L unknown."""
         self.quantity, average, realized = net_fill(
@@ -137,7 +143,9 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
             say that the trader placed every position by hand.
     """
     book = get_open_book(user_id, mode)
-    shares = {_holder(leg): _share(leg) for leg in book["legs"]}
+    shares: dict[_Holder, _Share] = {}
+    for leg in book["legs"]:
+        shares.setdefault(_holder(leg), _Share()).add(leg)
     unconfirmed: list[_Holder] = []
     if mode == LIVE and book["unfilled_orders"] and user_id not in get_order_update_status():
         unconfirmed = _settle(shares, book["unfilled_orders"], user_id, broker)
@@ -151,9 +159,7 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
         | {leg["strategy"] for leg in undecided},
     )
     return {
-        "legs": [
-            _leg(holder, names, share) for holder, share in shares.items() if holder.product
-        ]
+        "legs": [_leg(holder, names, share) for holder, share in shares.items() if holder.product]
         + [_leg(holder, names, None) for holder in unconfirmed],
         "undecided": [
             {
@@ -171,13 +177,6 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
 
 def _holder(row: StrategyLeg | UnfilledOrder) -> _Holder:
     return _Holder(row["strategy"], row["symbol"], row["exchange"], row["product"])
-
-
-def _share(leg: StrategyLeg) -> _Share:
-    unknown = leg["quantity"] != 0 and not leg["average_price"]
-    return _Share(
-        leg["quantity"], None if unknown else leg["average_price"], leg["today_realized_pnl"]
-    )
 
 
 def _leg(holder: _Holder, names: dict[str, str], share: _Share | None) -> PositionLeg:
@@ -213,6 +212,7 @@ def _settle(
         if order["closes_position"]:
             if fill is not None and fill.complete:
                 _close(shares, holder, fill.price)
+                unconfirmed = {key: None for key in unconfirmed if key[1:] != holder[1:]}
         elif fill is None:
             if holder.strategy not in MANUAL_STRATEGIES:
                 unconfirmed[holder] = None

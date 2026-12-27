@@ -7,10 +7,13 @@ from flask import Blueprint, Response, jsonify, redirect, render_template, reque
 
 from database.auth_db import get_api_key_for_tradingview, get_auth_token
 from database.settings_db import get_analyze_mode
+from database.strategy_book_db import LIVE, SANDBOX, BookMode, StrategyBookUnavailable
+from database.strategy_book_undecided import settle_undecided
 from limiter import limiter
 from services.holdings_service import get_holdings
 from services.orderbook_service import get_orderbook
 from services.place_smart_order_service import place_smart_order
+from services.position_strategies_service import strategy_positions
 from services.positionbook_service import get_positionbook
 from services.tradebook_service import get_tradebook
 from utils import runtime
@@ -274,6 +277,51 @@ def positions():
     positions_data = response.get("data", [])
 
     return render_template("positions.html", positions_data=positions_data)
+
+
+_BOOK_MODES: dict[str, BookMode] = {"live": LIVE, "sandbox": SANDBOX}
+_NO_MODE = {"status": "error", "message": "Choose Live or Sandbox."}
+
+
+@orders_bp.route("/positions/strategies")
+@check_session_validity
+@limiter.limit(API_RATE_LIMIT)
+def position_strategies() -> tuple[Response, int]:
+    """Which strategy holds each position in one mode."""
+    mode = _BOOK_MODES.get(request.args.get("mode", ""))
+    if mode is None:
+        return jsonify(_NO_MODE), 400
+    try:
+        held = strategy_positions(session["user"], mode, session.get("broker"))
+    except StrategyBookUnavailable:
+        message = (
+            "OpenAlgo could not read which strategy holds each position. "
+            "The positions themselves are not affected. Try again in a moment."
+        )
+        return jsonify({"status": "error", "message": message}), 503
+    return jsonify({"status": "success", "mode": mode, **held}), 200
+
+
+@orders_bp.route("/positions/strategies/undecided", methods=["POST"])
+@check_session_validity
+@limiter.limit(API_RATE_LIMIT)
+def settle_undecided_positions() -> tuple[Response, int]:
+    """Record whether a strategy's positions from before the modes were kept apart were Live."""
+    data = request.get_json(silent=True)
+    strategy = data.get("strategy") if isinstance(data, dict) else None
+    if not isinstance(strategy, str) or not strategy:
+        return jsonify({"status": "error", "message": "Choose a strategy."}), 400
+    chosen = data.get("mode")
+    mode = _BOOK_MODES.get(chosen) if isinstance(chosen, str) else None
+    if mode is None:
+        return jsonify(_NO_MODE), 400
+    try:
+        settled = settle_undecided(strategy, mode, session["user"])
+    except Exception:
+        logger.exception("Could not settle a strategy's undecided positions")
+        message = "OpenAlgo could not save your answer. Nothing was changed. Try again in a moment."
+        return jsonify({"status": "error", "message": message}), 503
+    return jsonify({"status": "success", "settled": settled}), 200
 
 
 @orders_bp.route("/holdings")
