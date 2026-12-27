@@ -344,6 +344,14 @@ export function closeLabel({ position, split, holder }: PositionRow, isCrypto: b
   return `Close ${symbol} position (${contract}), ${holderName(holder)} share`
 }
 
-/** Whether one known holder has all of a position, so that Close ends nobody else's part. */
-export const hasOneHolder = (split: ContractSplit | null) =>
-  split?.shares.length === 1 && split.shares[0].holder !== UNCONFIRMED
+/**
+ * Whether more than one holder had a part of a position when the strategies were read, so that Close
+ * ends another's part too. It still says so while a changed quantity waits to be split again.
+ */
+export function isShared(position: Position, read: ReadStrategies): boolean {
+  const key = contractKey(position, read.mode)
+  const isOfIt = (leg: Contract) => contractKey(leg, read.mode) === key
+  const asRead = { ...position, quantity: read.quantities.get(key) ?? 0 }
+  const split = splitContract([asRead], read.legs.filter(isOfIt), read.undecided.filter(isOfIt))
+  return split.shares.length > 1
+}

@@ -6,6 +6,7 @@ import {
   contractKey,
   contractQuantities,
   holderName,
+  isShared,
   keyedPositions,
   knownTotal,
   MANUAL,
@@ -449,5 +450,34 @@ describe('holders and totals', () => {
     expect(knownTotal([1, -3])).toBe(-2)
     expect(knownTotal([])).toBe(0)
     expect(knownTotal([1, null])).toBeNull()
+  })
+})
+
+describe('isShared', () => {
+  const read = (quantity: number, legs: StrategyLeg[], old: UndecidedLeg[] = []) => ({
+    mode: 'live' as const,
+    legs,
+    undecided: old,
+    quantities: contractQuantities([{ ...SBIN, quantity }], 'live'),
+  })
+
+  it('is so only when more than one holder has a part', () => {
+    expect(isShared(SBIN, read(150, [leg('EMA Cross', 100)]))).toBe(true)
+    expect(isShared(SBIN, read(150, [leg('EMA Cross', 100), unseen('RSI Dip')]))).toBe(true)
+    expect(isShared(SBIN, read(150, [leg('EMA Cross', 150)]))).toBe(false)
+    expect(isShared(SBIN, read(150, [unseen('RSI Dip')]))).toBe(false)
+    expect(isShared(SBIN, read(150, [], [undecided('RSI Dip', 40)]))).toBe(false)
+    expect(isShared(SBIN, read(150, []))).toBe(false)
+  })
+
+  it('goes by the quantity the strategies were read with, not by one that has changed since', () => {
+    const now = { ...SBIN, quantity: 170 }
+    expect(isShared(now, read(150, [leg('EMA Cross', 100)]))).toBe(true)
+    expect(isShared(now, read(150, [leg('EMA Cross', 150)]))).toBe(false)
+  })
+
+  it('is not so for a contract that was not there when they were read', () => {
+    const other = { ...SBIN, symbol: 'INFY' }
+    expect(isShared(other, read(150, [leg('EMA Cross', 100)]))).toBe(false)
   })
 })

@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   getPositionStrategies: vi.fn(),
   settleUndecidedStrategy: vi.fn(),
   toastError: vi.fn(),
-  refresh: { onOrderEvent: () => {}, onModeChange: () => {} },
+  refresh: { onOrderEvent: () => {} },
 }))
 
 vi.mock('@/api/trading', () => ({
@@ -45,13 +45,6 @@ vi.mock('@/utils/toast', () => ({
 
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ apiKey: 'test-api-key', user: { broker: 'zerodha' } }),
-}))
-
-vi.mock('@/stores/themeStore', () => ({
-  onModeChange: (callback: () => void) => {
-    mocks.refresh.onModeChange = callback
-    return () => {}
-  },
 }))
 
 // The live-price hook owns the WebSocket. Pass the positions straight through

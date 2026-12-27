@@ -1,23 +1,20 @@
 import {
   AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { buttonVariants } from '@/components/ui/button'
 import {
   type ContractSplit,
+  contractKey,
+  contractQuantities,
   holderName,
   UNCONFIRMED,
   whyNotConfirmed,
 } from '@/lib/positionStrategies'
-import { cn } from '@/lib/utils'
+import { CloseQuestionContent } from './CloseQuestionContent'
 import { HolderList } from './StrategyParts'
-import { type CloseOne, MODE_NAMES } from './useCloseQuestion'
+import { type CloseOne, MODE_NAMES, type PositionBook, whyUnsure } from './useCloseQuestion'
 
 /** ", not only the 100 of EMA Cross", when Close was pressed on one share of several. */
 function notOnly({ holder }: CloseOne, split: ContractSplit | null): string {
@@ -28,13 +25,11 @@ function notOnly({ holder }: CloseOne, split: ContractSplit | null): string {
     : `, not only the ${own.quantity} of ${holderName(own.holder)}`
 }
 
-/**
- * Asks before Close on a position that is not all one known holder's, because
- * Close ends all of it.
- */
+/** Asks before Close on a position that more than one holder has a part of, as Close ends all of it. */
 export function ClosePositionDialog({
   open,
   asked,
+  book,
   split,
   failed,
   isCrypto,
@@ -44,6 +39,7 @@ export function ClosePositionDialog({
 }: {
   open: boolean
   asked: CloseOne | null
+  book: PositionBook
   /** Who holds it, or null while that is not known. */
   split: ContractSplit | null
   /** The strategies could not be read, rather than not yet. */
@@ -54,18 +50,27 @@ export function ClosePositionDialog({
   onCloseAutoFocus: (event: Event) => void
 }) {
   if (!asked) return null
-  const { position, quantity, mode } = asked
+  const { position, mode } = asked
+  const quantity = contractQuantities(book.positions, mode).get(contractKey(position, mode))
+  const contract = isCrypto ? position.exchange : `${position.exchange}, ${position.product}`
+  const unsure = whyUnsure(book)
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && onDismiss()}>
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
+      <CloseQuestionContent
+        open={open}
+        action="Close whole position"
+        onConfirm={onConfirm}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle className="[overflow-wrap:anywhere]">
             Close the whole {position.symbol} position in {MODE_NAMES[mode]}?
           </AlertDialogTitle>
           <AlertDialogDescription>
-            This closes the full quantity of {quantity} ({position.exchange}
-            {!isCrypto && `, ${position.product}`}) at market price{notOnly(asked, split)}. This
-            action cannot be undone.
+            {unsure
+              ? `${unsure} This closes whatever is open of it in ${MODE_NAMES[mode]} (${contract}), at market price.`
+              : `This closes the full quantity of ${quantity} (${contract}) at market price${notOnly(asked, split)}.`}{' '}
+            This action cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {split ? (
@@ -73,7 +78,7 @@ export function ClosePositionDialog({
             <p className="text-text-2">Held by</p>
             <HolderList
               shares={split.shares}
-              className="flex max-h-48 flex-col gap-1 overflow-y-auto"
+              className="flex max-h-[min(12rem,25svh)] flex-col gap-1 overflow-y-auto"
             />
             {split.shares.some((share) => share.holder === UNCONFIRMED) && (
               <p className="text-text-2">{whyNotConfirmed(split)}</p>
@@ -85,16 +90,7 @@ export function ClosePositionDialog({
             A strategy may hold a part of it.
           </p>
         )}
-        <AlertDialogFooter>
-          <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
-            onClick={onConfirm}
-          >
-            Close whole position
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
+      </CloseQuestionContent>
     </AlertDialog>
   )
 }

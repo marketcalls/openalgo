@@ -38,12 +38,11 @@ import {
   Unknown,
 } from '@/components/books-a/StrategyParts'
 import {
-  askClose,
   type CloseOne,
   MODE_NAMES,
   type PositionBook,
   useCloseQuestion,
-  whyOneChanged,
+  whyClosed,
 } from '@/components/books-a/useCloseQuestion'
 import {
   canClose,
@@ -75,8 +74,8 @@ import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import {
   closeLabel,
-  hasOneHolder,
   holderName,
+  isShared,
   keyedPositions,
   namedHolders,
   type PositionRow,
@@ -95,7 +94,13 @@ interface Preferences {
   filters: FilterState
 }
 
-const NOT_READ = { mode: null, positions: [] }
+/** Before the first answer, and again after a switch of mode. */
+const nothingRead = (): Omit<PositionBook, 'failed'> => ({
+  mode: useThemeStore.getState().appMode === 'live' ? 'live' : 'sandbox',
+  positions: [],
+  read: false,
+  since: Date.now(),
+})
 const NO_FILTERS: FilterState = { strategy: [], product: [], direction: [], exchange: [] }
 
 /**
@@ -134,8 +139,8 @@ export default function Positions() {
   const { apiKey, user } = useAuthStore()
   const { isCrypto } = useSupportedExchanges()
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
-  const [{ mode, positions }, setRead] =
-    useState<Pick<PositionBook, 'mode' | 'positions'>>(NOT_READ)
+  const [lastRead, setLastRead] = useState(nothingRead)
+  const { mode, positions } = lastRead
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -156,8 +161,8 @@ export default function Positions() {
   // answers false, so a test sees the table unless it matches the phone query.
   const phone = useMediaQuery(PHONE_QUERY)
   const { strategies, read: readStrategies, readAgain } = usePositionStrategies()
-  const book: PositionBook = { mode, positions, failed: error !== null }
-  const question = useCloseQuestion<CloseOne>(book, whyOneChanged)
+  const book: PositionBook = { ...lastRead, failed: error !== null }
+  const question = useCloseQuestion<CloseOne>(book, whyClosed)
   const askingFrom = useRef<HTMLElement | null>(null)
 
   // Centralized real-time price hook with WebSocket + MultiQuotes fallback
@@ -216,12 +221,12 @@ export default function Positions() {
       const response = await tradingApi.getPositions(apiKey).catch(() => null)
       // An answer that a later request has already overtaken is of an older book, or of the other mode.
       if (asked < shownRef.current) return
-      shownRef.current = asked
       if (response?.status === 'success' && response.data) {
-        const read: BookMode = response.mode === 'analyze' ? 'sandbox' : 'live'
-        setRead({ mode: read, positions: response.data })
+        shownRef.current = asked
+        const heldIn: BookMode = response.mode === 'analyze' ? 'sandbox' : 'live'
+        setLastRead({ mode: heldIn, positions: response.data, read: true, since: Date.now() })
         setError(null)
-        readStrategies(read, response.data)
+        readStrategies(heldIn, response.data)
       } else {
         setError(response?.message || 'Failed to fetch positions')
       }
@@ -271,7 +276,7 @@ export default function Positions() {
   // before the new ones are read, and an answer to an earlier request no longer counts.
   const startOver = useCallback(() => {
     shownRef.current = askedRef.current + 1
-    setRead(NOT_READ)
+    setLastRead(nothingRead())
     setError(null)
     setIsLoading(true)
     fetchPositions()
@@ -383,15 +388,14 @@ export default function Positions() {
     }
   }
 
-  // Close ends the whole contract at the broker, so it asks first unless one holder is known to
-  // have all of it.
-  const pressClose = ({ position, split, holder }: PositionRow, from: HTMLElement) => {
-    if (!mode) return
-    if (hasOneHolder(split)) {
-      handleClosePosition(position, mode)
-    } else {
+  // Close ends the whole contract at the broker, so it asks first when that is known to end another
+  // holder's part. What is not known never holds an exit back.
+  const pressClose = ({ position, holder }: PositionRow, from: HTMLElement) => {
+    if (strategies.state === 'ready' && isShared(position, strategies)) {
       askingFrom.current = from
-      question.ask(askClose({ mode, position, split, holder }, book))
+      question.ask({ mode, position, holder })
+    } else {
+      handleClosePosition(position, mode)
     }
   }
 
@@ -925,7 +929,8 @@ export default function Positions() {
       <ClosePositionDialog
         open={question.open}
         asked={question.asked}
-        split={question.asked && (question.asked.split ?? splitOf(question.asked.position))}
+        book={book}
+        split={question.asked && splitOf(question.asked.position)}
         failed={strategies.state === 'failed'}
         isCrypto={isCrypto}
         onDismiss={question.dismiss}
