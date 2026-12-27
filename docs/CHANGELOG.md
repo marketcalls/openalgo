@@ -12,7 +12,9 @@ fix, live in [docs/releases](releases/).
 
 - **A Strategy column names who holds each position**: a strategy, **Manual**
   for what you placed by hand, or both. With more than two it says how many.
-  Point at the tag, move to it with the keyboard or tap it to see each share.
+  Point at the tag, move to it with the keyboard or tap it to see each share. It
+  works in Live and in Sandbox. An OpenScript strategy and a routine go by their
+  own names.
 - **Group or filter by strategy** in **Settings**. Each row is then one
   strategy's share, with its own quantity, average price and P&L. A figure that
   OpenAlgo's own orders do not explain shows `--`, not a guess. Without a
@@ -23,7 +25,13 @@ fix, live in [docs/releases](releases/).
 - A strategy that is itself called Manual reads `"Manual" (strategy)`.
 - **Not confirmed** marks a part OpenAlgo cannot place: an order it has not seen
   fill, or a trade from before Live and Sandbox were kept apart. For the second,
-  a notice above the table asks once whether it was Live or Sandbox.
+  a notice above the table asks once whether it was Live or Sandbox. With a
+  broker that sends OpenAlgo no order updates, today's orders are checked against
+  its order book first.
+- **Delivery (CNC) shares count on the day they are traded.** From the next
+  trading day they are in your holdings, so the position and a strategy's share
+  show only that day's trades. If the strategy already held shares, the price of
+  its share is not given, because its average includes the older ones.
 - **Close asks first when a position has more than one holder**, because the
   broker closes the whole position. Every other position closes at once, as
   before, also when OpenAlgo cannot tell who holds it.
@@ -43,9 +51,12 @@ fix, live in [docs/releases](releases/).
   your filters hide. It counted only the rows shown, and closed them all.
 - **The CSV export has a Strategy column** after Product and holds the rows
   shown. A script that reads the file by column number needs the new order.
-- **Upgrade from 2.0.4.4:** there is nothing to set. Your saved grouping and
-  filters stay. If the strategies cannot be read, the positions show as before
-  with one line saying so.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and orders are placed as
+  before. Your saved grouping and filters stay. Positions opened before the
+  upgrade carry the names their orders were sent with. Delivery shares a strategy
+  traded earlier on the day you upgrade are not confirmed until the next trading
+  day. If the strategies cannot be read, the positions show as before with one
+  line saying so.
 
 ### A strategy's Live and Sandbox P&L are kept apart
 
@@ -73,8 +84,9 @@ fix, live in [docs/releases](releases/).
   `sandbox`) in the `upgrade` folder; `--status` lists them.
 - **If you go back to 2.0.4.4:** a strategy with more than one record of a
   contract, because it traded it in both modes or an older position counts in
-  both, shows them added together there and gets no new fills counted. What 2.0.4.4 does count is taken as
-  either mode when you come forward again, until you say which it was.
+  both, shows them added together there and gets no new fills counted. What
+  2.0.4.4 does count is taken as either mode when you come forward again, until
+  you say which it was.
 
 ### A strategy's position ends when you close it, and an intraday one with its day
 
@@ -126,34 +138,6 @@ fix, live in [docs/releases](releases/).
   on the day you upgrade are not ended by a close until the next trading day.
 - **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
   only a strategy's own orders again.
-
-### Which strategy holds each position
-
-- **OpenAlgo can now say which strategy holds each position**, in Live and in
-  Sandbox, for the Positions page to show: how much each one holds, at what
-  price, and what it has realized today. An OpenScript strategy and a routine go
-  by their own names, and orders you placed on OpenAlgo's own screens are marked
-  as placed by hand.
-- **What is not known is said, not guessed.** With a broker that sends OpenAlgo no
-  order updates, today's orders are checked against its order book. An order
-  of an earlier day that cannot be checked is listed as not confirmed. So is an
-  order that was waiting when you pressed **Close** and has filled, unless your
-  position at the broker shows that the close took it too.
-- **Delivery (CNC) shares count on the day they are traded.** From the next
-  trading day they are in your holdings, and the position shows only that day's
-  trades, so a strategy's part does too. When it already held shares, the price
-  of its part is not given, because its average includes the older ones. The
-  strategy's own quantity and P&L still cover all its shares.
-- A position from before Live and Sandbox were counted apart can be given to one
-  of them without stopping OpenAlgo.
-- **A Close pressed on a Sandbox screen can be kept out of Live.** The Positions
-  page can now say which mode it shows when it asks to close one position or all
-  of them. If OpenAlgo was switched to the other mode meanwhile, in another tab
-  for example, nothing is closed and the answer says so.
-- **Upgrade from 2.0.4.4:** there is nothing to set, and nothing about how orders
-  are placed changes. Positions opened before the upgrade carry the names their
-  orders were sent with. Delivery shares a strategy traded earlier on the day
-  you upgrade are listed as not confirmed until the next trading day.
 
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
