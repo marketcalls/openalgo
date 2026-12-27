@@ -127,7 +127,7 @@ from typing import TYPE_CHECKING, Any
 import pytz
 
 from services import history_service, quotes_service, symbol_service
-from services.agent.tools.account import CURRENCY, current_mode, looks_flat
+from services.agent.tools.account import CURRENCY, account_allowed, current_mode, looks_flat
 from services.agent.tools.base import (
     OpenAlgoToolkit,
     as_number,
@@ -151,7 +151,7 @@ from services.agent.tools.viz import (
     normalise_indicators,
     tool_answer,
 )
-from services.agent.viz_sink import emit, no_sink_message, sink_of
+from services.agent.viz_sink import emit, not_drawn, sink_of
 from services.expiry_service import get_expiry_dates
 from services.intervals_service import get_intervals
 from services.option_greeks_service import (
@@ -328,8 +328,6 @@ _SELL = "SELL"
 _SEGMENT_OPTION = "OPTION"
 _SEGMENT_FUTURE = "FUTURE"
 
-_NO_SINK_CHART = no_sink_message("chart")
-_NO_SINK_PAYOFF = no_sink_message("payoff diagram")
 
 #: The window helpers in ``strategy_chart_service`` take a pytz zone, which is
 #: what ``straddle_chart_service`` hands them, so the fixed-leg series is framed
@@ -1138,89 +1136,32 @@ class OptionVizToolkit(OpenAlgoToolkit):
         underlying: str = "",
         exchange: str = "",
         expiry_date: str = "",
-        legs: list[str | dict[str, str | int | float | bool | None]]
-        | dict[str, str | int | float | bool | None]
+        legs: list[str | dict[str, str | int | float | None]]
+        | dict[str, str | int | float | None]
         | str
         | None = None,
         interval: str = DEFAULT_PREMIUM_INTERVAL,
         days: int = DEFAULT_PREMIUM_DAYS,
         indicators: list[str | dict] | dict | str | None = None,
     ) -> str:
-        """Chart the combined premium of several option legs over time.
-
-        Two different series live behind this one tool, and which you get is
-        decided by whether you name contracts. Say which one you asked for when
-        you describe the result, because they diverge as soon as spot moves:
-
-        - **Leave ``legs`` empty** and you get the **rolling ATM** straddle of
-          ``underlying``: for every candle the ATM strike is recomputed from the
-          underlying close and that straddle is priced, so the strike follows
-          spot. This is the volatility view, and it is what "the NIFTY straddle
-          today" usually means.
-        - **Name contracts in ``legs``** and you get those exact contracts,
-          summed, with the **strikes held constant**. As spot moves away from
-          the strike this becomes a directional position, which the rolling
-          series never is.
-
-        The series is built from closes and drawn as a line, deliberately. A
-        combined high is not the sum of the legs' highs: the legs move against
-        each other, so their highs happen at different moments inside one bar
-        and adding them invents a peak that never traded. Do not ask for a
-        combined candle and do not describe one.
-
-        Sensible defaults, so this usually answers in one call: the latest
-        session, five minute candles, and for the rolling series the nearest
-        listed expiry and whichever exchange the underlying is listed on. A
-        candle size this broker does not serve steps down to one minute rather
-        than refusing, because the operator asked to see a combination and the
-        size is incidental to that. The result says what was used, so correct it
-        on a second call only if the operator meant something else.
+        """Chart the combined premium of option legs over time as a line; never
+        ask for or describe a combined candle. Without ``legs``: the rolling ATM
+        straddle of ``underlying``, its strike following spot. With ``legs``: those
+        contracts summed, strikes fixed. Say which you drew.
 
         Args:
-            underlying: Underlying symbol for the rolling ATM series:
-                ``NIFTY``, ``BANKNIFTY``, ``SENSEX``, ``RELIANCE``,
-                ``CRUDEOIL``. Required when ``legs`` is empty. When ``legs`` is
-                given it is optional, and is only used to expand a shorthand leg
-                such as ``23850CE``.
-            exchange: Exchange of the **underlying**, not of the options:
-                ``NSE_INDEX`` for NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY;
-                ``BSE_INDEX`` for SENSEX, BANKEX; ``NSE`` or ``BSE`` for a
-                stock; ``MCX`` for a commodity. Leave it empty to have it looked
-                up in the instrument master, which is right almost always.
-            expiry_date: Which expiry to price. Either a date in DDMMMYY form,
-                for example ``08SEP26``, or one of ``current_week``,
-                ``next_week``, ``current_month`` and ``next_month``, which are
-                resolved against the listed expiries here. "The current month"
-                is the monthly contract, which is the last weekly of that
-                month, not the nearest one. Leave it empty for the nearest
-                listed expiry. Only the rolling series needs it; a named
-                contract carries its own.
-            legs: The contracts to sum, at most eight, each either an OpenAlgo
-                symbol such as ``"NIFTY08SEP2623850CE"``, an exchange-qualified
-                ``"NFO:NIFTY08SEP2623850CE"``, the shorthand ``"23850CE"`` when
-                ``underlying`` and ``expiry_date`` are set, or an object such as
-                ``{"symbol": "NIFTY08SEP2623850CE", "exchange": "NFO", "side":
-                "SELL", "lots": 1}``. ``side`` defaults to BUY, so a plain list
-                of two symbols is their sum; a sold leg is subtracted, which is
-                what makes a spread come out as a spread. ``action`` is read as
-                ``side``, and a ``quantity`` in units is converted to lots with
-                the contract's lot size. A contract that is not in the
-                instrument master is refused, never guessed.
-            interval: Candle size, defaulting to ``5m``. Call ``get_intervals``
-                for the ones this broker accepts. Case matters: ``1m`` is one
-                minute and ``M`` is one month.
-            days: How many recent trading sessions the series spans, defaulting
-                to 1, which is the latest session. At most 5.
-            indicators: Studies the chart computes from the **combined** series,
-                at most six. Either shorthand strings such as
-                ``["supertrend", "ema:20", "rsi:14"]`` or objects such as
-                ``[{"id": "supertrend", "inputs": {"length": 10, "multiplier":
-                3}}]``. They read the combination, not its legs, so a
-                supertrend here is a supertrend on the straddle. Ids are the
-                chart's own: ``sma``, ``ema``, ``vwap``, ``bollinger``,
-                ``supertrend``, ``rsi``, ``macd``, ``atr``, ``adx`` and the
-                rest. Leave it out when the question is about the premium
-                alone.
+            underlying: Such as NIFTY: needed without ``legs``, and expands a
+                shorthand leg such as "23850CE".
+            exchange: The underlying's exchange; empty to look it up.
+            expiry_date: DDMMMYY, current_week, next_week, current_month or
+                next_month; empty for the nearest.
+            legs: At most eight: symbols such as "NIFTY08SEP2623850CE", the
+                shorthand "23850CE", or objects such as {"symbol": ..., "side":
+                "SELL", "lots": 1}. A sold leg is subtracted.
+            interval: Candle size, 5m by default.
+            days: Recent sessions to span, 1 to 5.
+            indicators: At most six studies of the line, such as
+                ["supertrend", "ema:20"].
 
         Returns:
             One line naming which series was drawn, the last combined value and
@@ -1328,7 +1269,8 @@ class OptionVizToolkit(OpenAlgoToolkit):
             notices=notices,
         )
         if not drawn:
-            return tool_answer("plot_combined_premium", _NO_SINK_CHART, notices, underlying=base)
+            missing = not_drawn(self._sink, "chart", base)
+            return tool_answer("plot_combined_premium", missing, notices, underlying=base)
 
         last = series[-1]
         message = (
@@ -1503,7 +1445,8 @@ class OptionVizToolkit(OpenAlgoToolkit):
             notices=notices,
         )
         if not drawn:
-            return tool_answer("plot_combined_premium", _NO_SINK_CHART, notices)
+            missing = not_drawn(self._sink, "chart", heading)
+            return tool_answer("plot_combined_premium", missing, notices)
 
         parts = " plus ".join(
             f"{leg_label(leg)} at {format_price(seen[times[-1]])}"
@@ -1521,62 +1464,28 @@ class OptionVizToolkit(OpenAlgoToolkit):
 
     def plot_payoff(
         self,
-        legs: list[str | dict[str, str | int | float | bool | None]]
-        | dict[str, str | int | float | bool | None]
+        legs: list[str | dict[str, str | int | float | None]]
+        | dict[str, str | int | float | None]
         | str
         | None = None,
         underlying: str = "",
         expiry_date: str = "",
         include_open_positions: bool = False,
     ) -> str:
-        """Draw the payoff diagram of an option structure at expiry.
-
-        Reach for this whenever the operator asks what a structure makes or
-        loses, where it breaks even, what its maximum profit or loss is, or
-        simply "what is my payoff". Do not describe a payoff shape in prose and
-        never draw one out of characters: this tool exists so the operator sees
-        the real curve.
-
-        Two sources of legs, and they can be combined:
-
-        - **Contracts the operator named**, in ``legs``. Use this for a
-          structure they are considering.
-        - **Their own open positions.** Call with no arguments at all and the
-          position book is read: that is the right call for "what is my payoff"
-          and "show me my current risk". Set ``include_open_positions`` to add
-          the book to legs you also named.
-
-        Every number on the curve is fetched here: the lot size and tick size
-        from the instrument master, the premium from the live quote or, for a
-        held position, its own average price, the implied volatility from the
-        platform's Black-76 inversion, and the spot from the underlying's quote.
-        You supply which contracts, which side and how many, and nothing else.
-
-        Cash equity is not on the curve, because a payoff leg is an option or a
-        future. When the operator holds shares in the same underlying, the card
-        says so and so must you: a covered call charted without its shares looks
-        like a naked short call.
+        """Draw an option structure's payoff at expiry: profit and loss, breakevens,
+        maximum profit and loss. Never describe or draw a payoff in text. Name contracts
+        in ``legs``, set ``include_open_positions`` for the open positions, or both.
+        Every number on the curve is fetched here; you supply only which contracts,
+        which side and how many.
 
         Args:
-            legs: The contracts in the structure, at most eight, each either an
-                OpenAlgo symbol such as ``"NIFTY08SEP2623850CE"``, an
-                exchange-qualified ``"NFO:NIFTY08SEP2623850CE"``, the shorthand
-                ``"23850CE"`` when ``underlying`` and ``expiry_date`` are set,
-                or an object such as ``{"symbol": "NIFTY08SEP2623850CE",
-                "exchange": "NFO", "side": "SELL", "lots": 2}``. ``side``
-                defaults to BUY and ``lots`` to 1; ``action`` is read as
-                ``side``, and a ``quantity`` in units is converted to lots with
-                the contract's lot size. Leave the whole argument out
-                to chart the operator's own open positions instead. A contract
-                that is not in the instrument master is refused, never guessed.
-            underlying: Optional, and only used to expand a shorthand leg such
-                as ``23850CE``. The underlying of the curve itself is read from
-                the legs.
-            expiry_date: Optional, in DDMMMYY format, and only used to expand a
-                shorthand leg.
-            include_open_positions: True to add the operator's open F&O
-                positions to the legs named above. Ignored when ``legs`` is
-                empty, because the position book is then the source anyway.
+            legs: At most eight: symbols such as "NIFTY08SEP2623850CE", the shorthand
+                "23850CE" with ``underlying`` and ``expiry_date``, or objects such as
+                {"symbol": "NIFTY08SEP2623850CE", "side": "SELL", "lots": 2} (BUY and
+                1 lot by default). A contract not in the instrument master is refused.
+            underlying: Only to expand a shorthand leg.
+            expiry_date: DDMMMYY, only to expand a shorthand leg.
+            include_open_positions: True to chart the open F&O positions.
 
         Returns:
             One line naming the structure, the spot it was priced against and
@@ -1585,6 +1494,13 @@ class OptionVizToolkit(OpenAlgoToolkit):
             listing numbers you do not have.
         """
         entries = leg_entries(legs, "legs")
+        if not entries and not include_open_positions:
+            invalid_argument(
+                "legs",
+                "it names no contracts and include_open_positions is false.",
+                "Name the contracts in legs, or set include_open_positions to true for the "
+                "open positions.",
+            )
         base = str(underlying or "").strip().upper()
         shorthand_expiry = str(expiry_date or "").strip().upper()
         if shorthand_expiry:
@@ -1596,7 +1512,14 @@ class OptionVizToolkit(OpenAlgoToolkit):
 
         named = self._named_legs(entries, base, shorthand_expiry, notices)
         held: list[dict[str, Any]] = []
-        if not named or include_open_positions:
+        if include_open_positions:
+            if not account_allowed(self.context):
+                invalid_argument(
+                    "legs",
+                    "this bot has its account tools off, so its position book is not read.",
+                    "Name the contracts of the structure in legs and leave "
+                    "include_open_positions out.",
+                )
             held = self._position_legs(excluded)
             sources.append("positionbook_service")
 
@@ -1678,7 +1601,8 @@ class OptionVizToolkit(OpenAlgoToolkit):
             source=", ".join(sources),
         )
         if not drawn:
-            return tool_answer("plot_payoff", _NO_SINK_PAYOFF, notices)
+            missing = not_drawn(self._sink, "payoff diagram", chosen[0]["base"])
+            return tool_answer("plot_payoff", missing, notices)
 
         message = (
             f"Drew the payoff at expiry for {len(resolved)} "

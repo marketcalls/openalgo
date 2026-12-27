@@ -14,6 +14,7 @@
  * The level switches keep the menu open, since a trader usually sets more than
  * one; every other row closes it.
  */
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { PriceAxisCommand, PriceAxisMenu } from '@/lib/trading/priceAxis'
 import { AXIS_CHORDS, SCALE_MODES } from '@/lib/trading/priceAxis'
 import { cn } from '@/lib/utils'
@@ -29,11 +30,11 @@ interface Props {
 }
 
 const row =
-  'flex w-full items-center gap-2 rounded-sm px-2 py-1 text-left text-[13px] hover:bg-accent hover:text-accent-foreground'
+  'flex h-7 w-full shrink-0 items-center gap-2 rounded-sm px-2 text-left text-sm text-foreground hover:bg-pressed focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:h-11'
 
 function Chord({ text }: { text?: string }) {
   if (!text) return null
-  return <span className="ml-auto pl-3 text-[11px] text-muted-foreground">{text}</span>
+  return <span className="ml-auto pl-3 font-mono text-xs text-text-3">{text}</span>
 }
 
 /** A drawn checkbox or radio mark, so the state reads without a glyph. */
@@ -42,26 +43,31 @@ function Mark({ on, radio }: { on: boolean; radio?: boolean }) {
     <span
       aria-hidden="true"
       className={cn(
-        'flex h-3 w-3 shrink-0 items-center justify-center border',
-        radio ? 'rounded-full' : 'rounded-sm',
-        on ? 'border-primary' : 'border-muted-foreground/50',
-        on && !radio && 'bg-primary'
+        'flex size-3 shrink-0 items-center justify-center border',
+        radio ? 'rounded-full' : 'rounded-[3px]',
+        on ? 'border-brand' : 'border-line-strong',
+        on && !radio && 'bg-brand text-on-brand'
       )}
     >
-      {on && radio && <span className="h-1.5 w-1.5 rounded-full bg-primary" />}
+      {on && radio && <span className="size-1.5 rounded-full bg-brand" />}
+      {on && !radio && <ChromeIcon id="check" size={10} />}
     </span>
   )
 }
 
 function Heading({ children }: { children: string }) {
   return (
-    <div className="px-2 pb-0.5 pt-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+    <div className="flex h-6 items-center px-2 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]">
       {children}
     </div>
   )
 }
 
-const Separator = () => <div className="my-1 h-px bg-border" />
+const Separator = () => (
+  <div aria-hidden="true" className="py-1">
+    <div className="h-px bg-line" />
+  </div>
+)
 
 export function PriceScaleMenu({ menu, x, y, onCommand, onSettings }: Props) {
   const run = (command: PriceAxisCommand) => onCommand(command, false)
@@ -84,7 +90,7 @@ export function PriceScaleMenu({ menu, x, y, onCommand, onSettings }: Props) {
     <div
       role="menu"
       aria-label="Price scale"
-      className="fixed z-50 max-h-[calc(100vh-8px)] w-60 overflow-y-auto rounded-md border bg-popover p-1 shadow-lg"
+      className="fixed z-50 max-h-[calc(100vh-8px)] w-60 overflow-y-auto rounded-lg border border-line bg-overlay p-[3px] text-foreground shadow-overlay"
       style={{ left: x, top: y }}
     >
       {toggle('Auto-fit to the data', menu.autoFit, { type: 'autoFit' }, AXIS_CHORDS.autoFit)}
@@ -127,12 +133,10 @@ export function PriceScaleMenu({ menu, x, y, onCommand, onSettings }: Props) {
       <Separator />
       <Heading>Price levels</Heading>
       {menu.levels.map((level) => (
-        <div key={level.kind} className="flex items-center gap-2 px-2 py-0.5 text-[13px]">
+        <div key={level.kind} className="flex h-7 items-center gap-1 px-2 text-sm max-md:h-11">
           <span className={cn('min-w-0 flex-1 truncate', !level.available && 'opacity-50')}>
             {level.label}
-            {!level.available && (
-              <span className="ml-1.5 text-[11px] text-muted-foreground">no data</span>
-            )}
+            {!level.available && <span className="ml-1.5 text-xs text-text-3">no data</span>}
           </span>
           {(['line', 'tag'] as const).map((half) => {
             const on = half === 'line' ? level.line : level.tag
@@ -147,11 +151,12 @@ export function PriceScaleMenu({ menu, x, y, onCommand, onSettings }: Props) {
                 disabled={disabled}
                 title={disabled ? `No ${level.label.toLowerCase()} to show yet` : undefined}
                 className={cn(
-                  'rounded border px-1.5 py-px text-[11px] transition-colors',
+                  'relative isolate h-5 rounded-sm border px-1 text-xs leading-4 transition-colors duration-120 ease-out focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring motion-reduce:transition-none',
+                  "before:absolute before:-inset-y-1 before:inset-x-0 before:-z-10 before:content-[''] max-md:before:-inset-y-3",
                   on
-                    ? 'border-primary/60 bg-primary/15 text-foreground'
-                    : 'border-border text-muted-foreground hover:bg-accent hover:text-foreground',
-                  disabled && 'cursor-not-allowed opacity-40 hover:bg-transparent'
+                    ? 'border-brand bg-brand-soft text-foreground'
+                    : 'border-line text-text-3 hover:bg-pressed hover:text-foreground',
+                  disabled && 'cursor-not-allowed opacity-40 hover:bg-transparent hover:text-text-3'
                 )}
                 onClick={(e) => {
                   // The menu closes on any window click; this one keeps it.

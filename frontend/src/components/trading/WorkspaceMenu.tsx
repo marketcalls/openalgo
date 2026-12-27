@@ -12,6 +12,8 @@ import {
 import { Input } from '@/components/ui/input'
 import type { ChartWorkspaceCatalogState } from '@/hooks/useChartWorkspaceCatalog'
 import { ChromeIcon } from '@/lib/trading/glyphs'
+import { cn } from '@/lib/utils'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 import { TickBox } from './TickBox'
 import { Tip } from './Tip'
 import { TB_BTN, TB_LABEL_WIDE } from './toolbarStyles'
@@ -33,6 +35,16 @@ interface Result {
   select?: string
   clearName?: boolean
 }
+
+/** A section of the dialog: full-width hairline above, the dialog's 20px inset inside. */
+const SECTION = 'grid gap-2 border-t border-line px-5 py-4 [--tw-border-style:var(--rule-style)]'
+/** A field label on a calm form. */
+const FIELD_LABEL = 'text-sm font-medium text-foreground'
+/** A native select drawn as the app's select trigger, inside a SelectFrame that draws the chevron. */
+const SELECT = cn(
+  'h-8 min-w-0 rounded-md border border-edge bg-raised pl-[9px] text-sm text-foreground outline-none focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11',
+  FRAMED_SELECT
+)
 
 export function WorkspaceMenu({
   catalog,
@@ -76,10 +88,14 @@ export function WorkspaceMenu({
   useEffect(() => {
     setSavedName(selected?.name ?? '')
   }, [selected?.name])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the question belongs to the workspace it was asked about
-  useEffect(() => {
+  // The question belongs to the workspace it was asked about: choosing another
+  // one withdraws it. Done while rendering, so the question is never drawn
+  // under the next workspace's name for a frame.
+  const [askedAbout, setAskedAbout] = useState(selected?.id)
+  if (selected?.id !== askedAbout) {
+    setAskedAbout(selected?.id)
     setConfirmDelete(false)
-  }, [selected?.id])
+  }
 
   async function perform(operation: () => Promise<Result>) {
     if (disabled || inFlight.current) return
@@ -127,82 +143,87 @@ export function WorkspaceMenu({
       </Tip>
       <DialogContent
         data-workspace-control
-        className="max-h-[90dvh] overflow-y-auto sm:max-w-xl"
+        className="max-h-[90dvh] gap-0 overflow-y-auto p-0 sm:max-w-xl"
         style={{ maxWidth: 'min(36rem, calc(100vw - 2rem))' }}
       >
-        <DialogHeader>
+        <DialogHeader className="pt-4 pr-14 pb-4 pl-5">
           <DialogTitle>Chart workspaces</DialogTitle>
           <DialogDescription>
             Save the complete chart grid for your account in this browser. Export a workspace to
             share its chart configuration.
           </DialogDescription>
         </DialogHeader>
-        <p className="text-sm">
-          {active ? `Current: ${active.name}` : 'Current: unnamed workspace'}
-          {status ? ` (${status})` : ''}
-        </p>
-        {(failure || error) && (
-          <p role="alert" className="text-sm text-destructive">
-            {failure || error}
+        <div className={SECTION}>
+          <p className="text-sm text-text-2">
+            {active ? `Current: ${active.name}` : 'Current: unnamed workspace'}
+            {status ? ` (${status})` : ''}
           </p>
-        )}
-        {message && <output className="text-sm text-muted-foreground">{message}</output>}
-        {loading && <p className="text-sm">Loading workspaces...</p>}
-        {transitionPending && cancelOpening && (
-          <Button variant="outline" onClick={cancelOpening}>
-            Cancel workspace loading
-          </Button>
-        )}
-        <label className="flex items-center gap-2 text-sm">
-          <TickBox
-            label="Autosave chart changes"
-            checked={catalog?.autosave === true}
-            disabled={disabled}
-            onChange={(enabled) =>
-              void perform(async () => {
-                await run((repository) => repository.setAutosave(enabled))
-                return { message: enabled ? 'Autosave enabled' : 'Autosave disabled' }
-              })
-            }
-          />
-          Autosave chart changes
-        </label>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            disabled={disabled || !active}
-            onClick={() =>
-              void perform(async () => {
-                await save()
-                return { message: 'Workspace saved' }
-              })
-            }
-          >
-            Save
-          </Button>
-          <Button
-            variant="outline"
-            disabled={disabled}
-            onClick={() =>
-              void perform(async () => {
-                await reload()
-                return { message: 'Workspace list refreshed' }
-              })
-            }
-          >
-            Refresh
-          </Button>
+          {(failure || error) && (
+            <p role="alert" className="text-sm text-loss">
+              {failure || error}
+            </p>
+          )}
+          {message && <output className="text-sm text-text-2">{message}</output>}
+          {loading && <p className="text-sm text-text-2">Loading workspaces...</p>}
+          {transitionPending && cancelOpening && (
+            <Button variant="outline" className="justify-self-start" onClick={cancelOpening}>
+              Cancel workspace loading
+            </Button>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <label className="flex items-center gap-2 text-sm text-foreground">
+              <TickBox
+                label="Autosave chart changes"
+                checked={catalog?.autosave === true}
+                disabled={disabled}
+                onChange={(enabled) =>
+                  void perform(async () => {
+                    await run((repository) => repository.setAutosave(enabled))
+                    return { message: enabled ? 'Autosave enabled' : 'Autosave disabled' }
+                  })
+                }
+              />
+              Autosave chart changes
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                disabled={disabled || !active}
+                onClick={() =>
+                  void perform(async () => {
+                    await save()
+                    return { message: 'Workspace saved' }
+                  })
+                }
+              >
+                Save
+              </Button>
+              <Button
+                variant="outline"
+                disabled={disabled}
+                onClick={() =>
+                  void perform(async () => {
+                    await reload()
+                    return { message: 'Workspace list refreshed' }
+                  })
+                }
+              >
+                Refresh
+              </Button>
+            </div>
+          </div>
         </div>
-        <div className="grid gap-2 border-t pt-3">
-          <label htmlFor={`${id}-name`} className="text-sm font-medium">
+        <div className={SECTION}>
+          <label htmlFor={`${id}-name`} className={FIELD_LABEL}>
             Workspace name
           </label>
-          <Input
-            id={`${id}-name`}
-            maxLength={120}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              id={`${id}-name`}
+              maxLength={120}
+              value={name}
+              className="min-w-40 flex-1"
+              onChange={(event) => setName(event.target.value)}
+            />
             <Button
               disabled={disabled || !name.trim()}
               onClick={() =>
@@ -228,26 +249,28 @@ export function WorkspaceMenu({
             </Button>
           </div>
         </div>
-        <div className="grid gap-2 border-t pt-3">
-          <label htmlFor={`${id}-saved`} className="text-sm font-medium">
+        <div className={SECTION}>
+          <label htmlFor={`${id}-saved`} className={FIELD_LABEL}>
             Saved workspace
           </label>
-          <select
-            id={`${id}-saved`}
-            value={selected?.id ?? ''}
-            disabled={disabled}
-            onChange={(event) => setSelectedId(event.target.value)}
-            className="h-9 min-w-0 rounded-md border bg-background px-3 text-sm"
-          >
-            <option value="">Choose a workspace</option>
-            {catalog?.workspaces.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+          <SelectFrame>
+            <select
+              id={`${id}-saved`}
+              value={selected?.id ?? ''}
+              disabled={disabled}
+              onChange={(event) => setSelectedId(event.target.value)}
+              className={SELECT}
+            >
+              <option value="">Choose a workspace</option>
+              {catalog?.workspaces.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </SelectFrame>
           {catalog?.workspaces.length === 0 && (
-            <p className="text-sm text-muted-foreground">No saved workspaces</p>
+            <p className="text-sm text-text-2">No saved workspaces</p>
           )}
           {selected && (
             <>
@@ -295,7 +318,7 @@ export function WorkspaceMenu({
                   Export JSON
                 </Button>
                 <Button
-                  variant="outline"
+                  variant="danger-outline"
                   disabled={disabled || confirmDelete}
                   onClick={() => setConfirmDelete(true)}
                 >
@@ -306,16 +329,16 @@ export function WorkspaceMenu({
                 <div
                   role="alertdialog"
                   aria-label="Delete workspace"
-                  className="grid gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3"
+                  className="grid gap-3 rounded-md border border-loss/40 bg-loss-soft p-3"
                 >
-                  <p className="text-sm">
+                  <p className="text-sm text-foreground">
                     Delete the saved workspace {selected.name}?
                     {selected.id === activeId
                       ? ' It is open now: the charts on screen stay, as an unnamed workspace.'
                       : ''}{' '}
                     This cannot be undone.
                   </p>
-                  <div className="flex flex-wrap justify-end gap-2">
+                  <div className="flex flex-wrap justify-end gap-2 max-sm:flex-col-reverse max-sm:items-stretch">
                     <Button variant="outline" onClick={() => setConfirmDelete(false)}>
                       Keep workspace
                     </Button>
@@ -340,7 +363,7 @@ export function WorkspaceMenu({
                   </div>
                 </div>
               )}
-              <label htmlFor={`${id}-rename`} className="text-sm font-medium">
+              <label htmlFor={`${id}-rename`} className={cn(FIELD_LABEL, 'pt-2')}>
                 Saved workspace name
               </label>
               <div className="flex gap-2">
@@ -369,15 +392,16 @@ export function WorkspaceMenu({
           )}
         </div>
         {!!catalog?.recentWorkspaceIds.length && (
-          <div className="grid gap-1 border-t pt-3">
-            <p className="text-sm font-medium">Recent workspaces</p>
+          <div className={cn(SECTION, 'gap-1')}>
+            <p className={FIELD_LABEL}>Recent workspaces</p>
             {catalog.recentWorkspaceIds.map((key) => {
               const document = catalog.workspaces.find((item) => item.id === key)
               return document ? (
                 <Button
                   key={key}
                   variant="ghost"
-                  className="justify-start"
+                  size="sm"
+                  className="justify-start px-2 text-sm font-normal"
                   disabled={disabled}
                   onClick={() => void openSaved(document)}
                 >
@@ -387,27 +411,29 @@ export function WorkspaceMenu({
             })}
           </div>
         )}
-        <label htmlFor={`${id}-import`} className="text-sm font-medium">
-          Import workspace JSON
-        </label>
-        <Input
-          id={`${id}-import`}
-          type="file"
-          accept=".json,application/json"
-          disabled={disabled}
-          onChange={(event) => {
-            const file = event.target.files?.[0]
-            event.target.value = ''
-            if (!file) return
-            void perform(async () => {
-              if (file.size > 5 * 1024 * 1024)
-                throw new Error('Workspace file size must be at most 5 MB')
-              const document = parseWorkspaceDocument(await file.text())
-              const saved = await importWorkspace(document)
-              return { message: 'Workspace imported and opened', select: saved.id }
-            })
-          }}
-        />
+        <div className={cn(SECTION, 'pb-5')}>
+          <label htmlFor={`${id}-import`} className={FIELD_LABEL}>
+            Import workspace JSON
+          </label>
+          <Input
+            id={`${id}-import`}
+            type="file"
+            accept=".json,application/json"
+            disabled={disabled}
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (!file) return
+              void perform(async () => {
+                if (file.size > 5 * 1024 * 1024)
+                  throw new Error('Workspace file size must be at most 5 MB')
+                const document = parseWorkspaceDocument(await file.text())
+                const saved = await importWorkspace(document)
+                return { message: 'Workspace imported and opened', select: saved.id }
+              })
+            }}
+          />
+        </div>
       </DialogContent>
     </Dialog>
   )

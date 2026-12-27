@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { CardSnapshotContext, CardSnapshots } from '@/lib/agent/cardImage'
 import { PlotlyViz } from './PlotlyViz'
 
 type Captured = {
@@ -15,9 +16,11 @@ const captured: { plot2d: Captured | null; plot3d: Captured | null } = {
 vi.mock('@/lib/Plot2D', () => ({
   default: (props: Captured) => {
     captured.plot2d = props
-    return <div data-testid="plot-2d" />
+    return <div data-testid="plot-2d" className="js-plotly-plot" />
   },
 }))
+const toImage = vi.hoisted(() => vi.fn(async () => 'data:image/png;base64,PLOT'))
+vi.mock('@/lib/plotly-2d', () => ({ default: { toImage } }))
 vi.mock('@/lib/Plot3D', () => ({
   default: (props: Captured) => {
     captured.plot3d = props
@@ -66,9 +69,30 @@ const SURFACE_SPEC = {
 beforeEach(() => {
   captured.plot2d = null
   captured.plot3d = null
+  toImage.mockClear()
 })
 
 describe('PlotlyViz', () => {
+  it("offers its card Plotly's own picture of the chart", async () => {
+    const snapshots = new CardSnapshots()
+    const view = render(
+      <CardSnapshotContext.Provider value={snapshots}>
+        <PlotlyViz spec={OI_SPEC} title="NIFTY open interest" />
+      </CardSnapshotContext.Provider>
+    )
+    const graph = await screen.findByTestId('plot-2d')
+
+    const [[, snapshot]] = snapshots.within(view.container)
+    await expect(snapshot()).resolves.toBe('data:image/png;base64,PLOT')
+    expect(toImage).toHaveBeenCalledWith(
+      graph,
+      expect.objectContaining({ format: 'png', scale: 2 })
+    )
+
+    view.unmount()
+    expect(snapshots.within(document.body)).toEqual([])
+  })
+
   it('renders a 2d bar spec through the 2D build and merges the theme underneath it', async () => {
     render(
       <PlotlyViz spec={OI_SPEC} title="NIFTY 08SEP26 open interest" source="option_chain_service" />

@@ -82,6 +82,9 @@ VOICE_READ_ONLY = {
     # one does, and the surface is built on the ear taking the conclusion while
     # the screen keeps the detail.
     "openui",
+    # show_data draws what this turn read, so it reaches voice for the same
+    # reason: the view lands on screen while the ear takes the conclusion.
+    "show_data",
 }
 
 
@@ -112,7 +115,7 @@ class TestVoiceWidensNothing:
 
     def test_voice_can_draw(self):
         spoken = keys_for(surface=SURFACE_VOICE)
-        assert {"openui", "viz", "option_viz"} <= spoken
+        assert {"openui", "viz", "option_viz", "show_data"} <= spoken
 
     def test_chat_still_gets_them(self):
         # The other half of the claim above: the narrowing removed them from
@@ -137,13 +140,13 @@ class TestVoiceWidensNothing:
         assert "chart" not in keys_for(surface=SURFACE_VOICE, trading_enabled=True)
         assert "chart" not in keys_for(surface=SURFACE_CHAT)
 
-    def test_the_chart_panel_is_unchanged_by_the_new_surface(self):
+    def test_the_chart_panel_is_offered_what_the_chat_is(self):
         # Orders reach the chart panel through the trading capability alone, the
-        # same gate as chat and voice; the chat-only authoring tools do not.
+        # same gate as chat and voice, and it is the same bot as the Agent chat.
         chart = keys_for(surface=SURFACE_CHART, trading_enabled=True)
         assert "orders" in chart
         assert "orders" not in keys_for(surface=SURFACE_CHART, trading_enabled=False)
-        assert not ({"openui", "strategy_gen", "flow_gen"} & chart)
+        assert {"openui", "strategy_gen", "flow_gen"} <= chart
 
     def test_a_context_that_does_not_carry_the_capability_is_refused_it(self):
         class Bare:

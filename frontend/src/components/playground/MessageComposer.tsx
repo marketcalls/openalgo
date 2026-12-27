@@ -134,6 +134,19 @@ function getMessageTemplates(isCrypto: boolean): CategorizedTemplate[] {
       },
       category: 'depth',
     },
+    {
+      key: 'subscribe_depth_200',
+      label: 'Depth 200 Levels',
+      description: 'Full Depth - 200 levels (Dhan Pro plan, NSE and NFO)',
+      template: {
+        action: 'subscribe',
+        symbol: `${sym}:200`,
+        exchange: exch,
+        mode: 3,
+        depth: 200,
+      },
+      category: 'depth',
+    },
     // Order Updates (account-level, no symbols)
     {
       key: 'subscribe_orders',
@@ -187,6 +200,32 @@ function getMessageTemplates(isCrypto: boolean): CategorizedTemplate[] {
       category: 'unsubscribe',
     },
     {
+      key: 'unsubscribe_depth_20',
+      label: 'Unsubscribe Depth 20',
+      description: 'Unsubscribe from 20-level Depth (broker dependent)',
+      template: {
+        action: 'unsubscribe',
+        symbol: sym,
+        exchange: exch,
+        mode: 3,
+        depth: 20,
+      },
+      category: 'unsubscribe',
+    },
+    {
+      key: 'unsubscribe_depth_30',
+      label: 'Unsubscribe Depth 30',
+      description: 'Unsubscribe from 30-level Depth (broker dependent)',
+      template: {
+        action: 'unsubscribe',
+        symbol: sym,
+        exchange: exch,
+        mode: 3,
+        depth: 30,
+      },
+      category: 'unsubscribe',
+    },
+    {
       key: 'unsubscribe_depth_50',
       label: 'Unsubscribe Depth 50',
       description: 'Unsubscribe from 50-level Depth (broker dependent)',
@@ -196,6 +235,19 @@ function getMessageTemplates(isCrypto: boolean): CategorizedTemplate[] {
         exchange: exch,
         mode: 3,
         depth: 50,
+      },
+      category: 'unsubscribe',
+    },
+    {
+      key: 'unsubscribe_depth_200',
+      label: 'Unsubscribe Depth 200',
+      description: 'Unsubscribe from 200-level Depth (Dhan Pro plan)',
+      template: {
+        action: 'unsubscribe',
+        symbol: `${sym}:200`,
+        exchange: exch,
+        mode: 3,
+        depth: 200,
       },
       category: 'unsubscribe',
     },
@@ -327,10 +379,10 @@ export function MessageComposer({
   }, [handleKeyDown])
 
   return (
-    <div className="flex flex-col h-full bg-card/50 rounded-lg border border-border overflow-hidden">
+    <div className="flex h-full flex-col gap-3 px-4 py-3 max-xl:px-3">
       {/* Template selector */}
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-border bg-card/30">
-        <FileText className="h-4 w-4 text-muted-foreground shrink-0" />
+      <div className="flex shrink-0 items-center gap-2">
+        <FileText className="size-4 shrink-0 text-text-3" />
         <Select
           value={selectedTemplate || ''}
           onValueChange={(value) => {
@@ -340,13 +392,13 @@ export function MessageComposer({
           }}
           disabled={disabled}
         >
-          <SelectTrigger className="flex-1 h-8 text-xs">
+          <SelectTrigger className="min-w-0 flex-1 max-md:data-[size=default]:h-11">
             <SelectValue placeholder="Select a template..." />
           </SelectTrigger>
           <SelectContent>
             {Object.entries(getTemplatesByCategory(isCrypto)).map(([category, templates]) => (
               <SelectGroup key={category}>
-                <SelectLabel className="text-xs font-semibold text-muted-foreground">
+                <SelectLabel className="text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]">
                   {CATEGORY_LABELS[category as CategorizedTemplate['category']]}
                 </SelectLabel>
                 {templates.map((template) => (
@@ -362,7 +414,7 @@ export function MessageComposer({
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+            className="max-md:h-11 max-md:px-3 max-md:text-sm"
             onClick={() => {
               setSelectedTemplate(null)
               onChange('')
@@ -374,7 +426,7 @@ export function MessageComposer({
       </div>
 
       {/* JSON Editor */}
-      <div className="flex-1 min-h-0">
+      <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-line">
         <JsonEditor
           value={value}
           onChange={onChange}
@@ -385,20 +437,18 @@ export function MessageComposer({
       </div>
 
       {/* Send button */}
-      <div className="flex items-center justify-between px-3 py-2 border-t border-border bg-card/30">
-        <span className="text-[10px] text-muted-foreground">Ctrl+Enter to send</span>
+      <div className="flex shrink-0 items-center justify-between gap-2">
+        <span className="font-mono text-xs text-text-3">Ctrl+Enter to send</span>
         <Button
           size="sm"
           className={cn(
-            'h-8 px-4',
-            disabled
-              ? 'bg-muted text-muted-foreground cursor-not-allowed'
-              : 'bg-sky-600 hover:bg-sky-700 text-white'
+            'max-md:h-11 max-md:px-[15px] max-md:text-sm',
+            disabled && 'cursor-not-allowed'
           )}
           onClick={handleSend}
           disabled={disabled || !value.trim()}
         >
-          <Send className="h-3.5 w-3.5 mr-1.5" />
+          <Send />
           Send Message
         </Button>
       </div>

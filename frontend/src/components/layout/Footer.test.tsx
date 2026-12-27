@@ -1,13 +1,16 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useSessionStore } from '@/stores/sessionStore'
 import { Footer } from './Footer'
+import { StatusStrip } from './StatusStrip'
 
 function mockAppInfoResponse(data: unknown) {
   const json = vi.fn().mockResolvedValue(data)
   vi.stubGlobal(
     'fetch',
     vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
       json,
     })
   )
@@ -72,6 +75,34 @@ describe('Footer', () => {
     expect(screen.getByText('3 sessions')).toBeInTheDocument()
     expect(screen.queryByText('v')).not.toBeInTheDocument()
     expect(separatorCount()).toBe(2)
+  })
+
+  it('names the community links alike in the footer and the status strip', async () => {
+    const json = mockAppInfoResponse({ status: 'success' })
+    const links = [
+      ['GitHub', 'https://github.com/marketcalls/openalgo', null],
+      ['Discord', 'https://openalgo.in/discord', 'Join our Discord community'],
+      ['X (Twitter)', 'https://x.com/openalgoHQ', 'Follow us on X'],
+      ['YouTube', 'https://www.youtube.com/@openalgo', 'Subscribe to our YouTube channel'],
+    ] as const
+
+    const { unmount } = render(<Footer />)
+    await waitFor(() => expect(json).toHaveBeenCalled())
+    const footer = screen.getByRole('contentinfo')
+    for (const [name, href, title] of links) {
+      const link = within(footer).getByRole('link', { name })
+      expect(link).toHaveAttribute('href', href)
+      expect(link.getAttribute('title')).toBe(title)
+    }
+    unmount()
+
+    render(<StatusStrip />)
+    const strip = screen.getByRole('contentinfo')
+    for (const [name, href, title] of links) {
+      const link = within(strip).getByRole('link', { name })
+      expect(link).toHaveAttribute('href', href)
+      expect(link.getAttribute('title')).toBe(title)
+    }
   })
 
   it('survives a failed app-info request', async () => {

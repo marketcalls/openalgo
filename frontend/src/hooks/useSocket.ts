@@ -122,6 +122,7 @@ export function useSocket() {
     }
   }, [])
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the returned cleanup removes the interaction listeners and disconnects the socket
   useEffect(() => {
     // Only connect when authenticated
     if (!isAuthenticated) {

@@ -298,6 +298,28 @@ describe('Login while another broker is logged in', () => {
     ).toBeInTheDocument()
     expect(assigned).toEqual([])
   })
+
+  // The broker ended the session while the list still marks it active (it
+  // did not answer, so the token was kept): the card must not leave Open
+  // Dashboard as the only way forward.
+  it('offers Login with Zerodha once Open Dashboard is refused, while the list still says active', async () => {
+    serve({ refuseResume: 'The broker did not answer. Try again, or log in to the broker again.' })
+    renderPage()
+    fireEvent.click((await card('zerodha')).getByRole('button', { name: 'Open Dashboard' }))
+    const login = await (await card('zerodha')).findByRole('button', {
+      name: 'Login with Zerodha',
+    })
+    expect((await card('zerodha')).getByText('Active')).toBeInTheDocument()
+    expect((await card('zerodha')).queryByRole('button', { name: 'Open Dashboard' })).toBeNull()
+
+    fireEvent.click(login)
+    await waitFor(() => expect(assigned).toEqual(['https://broker.example/zerodha/login?state=s']))
+    // Sent as a new sign-in, so the server does not answer with the dashboard.
+    expect(posts).toEqual([
+      { url: '/auth/broker/resume', body: {} },
+      { url: '/auth/broker/login', body: { broker: 'zerodha', relogin: true } },
+    ])
+  })
 })
 
 // A sign-in to another broker whose reply is lost leaves the logged-in broker
@@ -350,5 +372,36 @@ describe('A switch the server refuses', () => {
     expect(screen.queryByText('End your Zerodha session?')).toBeNull()
     expect(posts).toEqual([])
     expect(assigned).toEqual([])
+  })
+})
+
+// The server refuses a signed-out request that asks for JSON with 401 and
+// sends any other to its login page, as check_signed_in does.
+describe('A visit after the sign-in has ended', () => {
+  it('goes to sign in instead of showing a script error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url !== '/api/broker/list') return new Response('{}', { status: 404 })
+        const accept = new Headers(init?.headers).get('Accept') ?? ''
+        if (accept.startsWith('application/json')) {
+          return new Response(
+            JSON.stringify({
+              status: 'error',
+              error: 'session_expired',
+              message: 'Your session has expired. Please log in again.',
+            }),
+            { status: 401 }
+          )
+        }
+        return new Response('<!doctype html><title>Sign in</title>', { status: 200 })
+      })
+    )
+    const replaced = vi.spyOn(window.history, 'replaceState')
+
+    renderPage()
+
+    await waitFor(() => expect(replaced).toHaveBeenCalledWith(expect.anything(), '', '/login'))
+    expect(screen.queryByText(/Cannot read properties/)).toBeNull()
   })
 })

@@ -23,9 +23,9 @@
  * core tier draws no legend of its own.
  */
 
-import { type Chart, createChart, type SeriesApi } from 'openalgo-charts'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type Chart, createChart, type SeriesApi } from 'openalgo-charts'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import {
   type CustomStraddleData,
   customStraddleApi,
@@ -33,8 +33,21 @@ import {
   type TradeEntry,
 } from '@/api/custom-straddle'
 import { oiProfileApi } from '@/api/oi-profile'
+import { signTone } from '@/components/books-a/bookStyles'
+import {
+  CONTROL,
+  INSET,
+  LineSwatch,
+  LoadingVeil,
+  PanelHeader,
+  RULE,
+  SeriesToggle,
+  StatStrip,
+  ToolBand,
+  TRIGGER,
+} from '@/components/options-b/ToolParts'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Command,
   CommandEmpty,
@@ -54,7 +67,7 @@ import {
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { serverSentence } from '@/lib/serverSentence'
-import { buildChartTheme, isLightTheme, resolveCssColor } from '@/lib/trading/chartTheme'
+import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -80,8 +93,6 @@ const ADJUSTMENT_DEFAULTS: Record<string, number> = {
   BANKEX: 100,
 }
 
-const CHART_HEIGHT = 480
-
 /** Every value on this chart is rupees or index points: two decimals. */
 const PRICE_FORMAT = { type: 'price', precision: 2, minMove: 0.01 } as const
 
@@ -95,9 +106,9 @@ const INDEX_MARGIN = 0.05
  * The chrome (background, grid, axes, crosshair) is the app's own tokens
  * through `buildChartTheme`, and so are profit and loss: the P&L baseline
  * takes its line and fill from the theme's baseline colours, which are its
- * up and down pair. Spot is the text colour, the plainest line on the chart.
- * The synthetic future is a series identity rather than a token, blue as it
- * has always been on this page.
+ * up and down pair. Spot and the synthetic future are references beside it,
+ * neither a gain nor a loss, so they are drawn a step and two steps quieter
+ * than ink (text 2 and text 3).
  */
 function pnlLook(mode: ThemeMode, appMode: AppMode) {
   const base = buildChartTheme(mode, appMode)
@@ -105,8 +116,8 @@ function pnlLook(mode: ThemeMode, appMode: AppMode) {
     theme: base,
     profit: base.upColor,
     loss: base.downColor,
-    spot: resolveCssColor('var(--foreground)'),
-    synthetic: isLightTheme(mode, appMode) ? '#2563eb' : '#60a5fa',
+    spot: resolveCssColor('var(--text-2)'),
+    synthetic: resolveCssColor('var(--text-3)'),
   }
 }
 
@@ -245,9 +256,13 @@ export default function CustomStraddle() {
   // Read on every crosshair move and on every data load, so they are read from
   // refs rather than closed over.
   const lookRef = useRef<PnlLook>(look)
-  lookRef.current = look
   const visibleRef = useRef({ showPnL, showSpot, showSynthetic })
-  visibleRef.current = { showPnL, showSpot, showSynthetic }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    lookRef.current = look
+    visibleRef.current = { showPnL, showSpot, showSynthetic }
+  })
 
   /** Push the current look, toggles and last P&L into the chart's theme. */
   const applyTheme = useCallback(() => {
@@ -288,6 +303,9 @@ export default function CustomStraddle() {
   useEffect(() => {
     const host = chartContainerRef.current
     if (!host) return
+    // The tooltip this chart drew into, held for the cleanup: the ref may point
+    // elsewhere, or nowhere, by the time it runs.
+    const tooltip = tooltipRef.current
 
     const shown = visibleRef.current
     const chart = createChart(host, {
@@ -370,19 +388,19 @@ export default function CustomStraddle() {
           <span>${formatINR(point.pnl)}</span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-muted-foreground">Spot</span>
+          <span class="text-text-2">Spot</span>
           <span>${point.spot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-muted-foreground">ATM Strike</span>
+          <span class="text-text-2">ATM Strike</span>
           <span>${point.atm_strike}</span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-muted-foreground">Entry Strike</span>
+          <span class="text-text-2">Entry Strike</span>
           <span>${point.entry_strike}</span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-muted-foreground">Straddle</span>
+          <span class="text-text-2">Straddle</span>
           <span>${point.straddle.toFixed(2)}</span>
         </div>
         <div class="flex justify-between gap-4" style="color:${c.synthetic}">
@@ -390,10 +408,10 @@ export default function CustomStraddle() {
           <span>${point.synthetic_future.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-muted-foreground">Adjustments</span>
+          <span class="text-text-2">Adjustments</span>
           <span>${point.adjustments}</span>
         </div>
-        <div class="mt-1 flex justify-between gap-4 border-t border-border pt-1 text-muted-foreground">
+        <div class="mt-1 flex justify-between gap-4 border-t border-line pt-1 text-text-2">
           <span>${date}</span>
           <span>${timeStr}</span>
         </div>
@@ -422,7 +440,7 @@ export default function CustomStraddle() {
       // `destroy` releases the engine's listeners; clearing the host is what
       // guarantees a remount starts on an empty div.
       host.innerHTML = ''
-      if (tooltipRef.current) tooltipRef.current.style.display = ''
+      if (tooltip) tooltip.style.display = ''
       chartRef.current = null
       pnlSeriesRef.current = null
       spotSeriesRef.current = null
@@ -444,7 +462,9 @@ export default function CustomStraddle() {
 
   // ── Data fetching ────────────────────────────────────────────
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time fetch of available intervals on mount; selectedInterval is only read to seed the initial default and must not retrigger the network call when the user changes the interval.
+  // One-time fetch of the available intervals on mount. The current interval is
+  // read in the update, not captured, so a choice made while the list loads is
+  // kept when the list has it.
   useEffect(() => {
     const fetchIntervals = async () => {
       try {
@@ -456,8 +476,10 @@ export default function CustomStraddle() {
             ...(res.data.hours || []),
           ]
           setIntervals(all.length > 0 ? all : ['1m', '3m', '5m', '10m', '15m', '30m', '1h'])
-          if (all.length > 0 && !all.includes(selectedInterval)) {
-            setSelectedInterval(all.includes('1m') ? '1m' : all[0])
+          if (all.length > 0) {
+            setSelectedInterval((current) =>
+              all.includes(current) ? current : all.includes('1m') ? '1m' : all[0]
+            )
           }
         }
       } catch {
@@ -607,316 +629,360 @@ export default function CustomStraddle() {
   // ── Render ───────────────────────────────────────────────────
 
   return (
-    <div className="container mx-auto px-4 py-6 max-w-7xl">
-      <Card>
-        <CardHeader className="pb-4">
-          <CardTitle className="text-xl font-semibold">Straddle PnL Simulator</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {/* Row 1: Market controls */}
-          <div className="flex flex-wrap items-center gap-3 mb-3">
-            <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-              <SelectTrigger className="w-[100px]">
-                <SelectValue placeholder="Exchange" />
-              </SelectTrigger>
-              <SelectContent>
-                {fnoExchanges.map((ex) => (
-                  <SelectItem key={ex.value} value={ex.value}>
-                    {ex.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+    <div data-page-flush className="flex flex-col">
+      <h1 className="sr-only">Straddle PnL Simulator</h1>
+      {/* Market controls, then the strategy's own; one band from 1280, two below */}
+      <ToolBand className="grid-cols-12">
+        <Select value={selectedExchange} onValueChange={setSelectedExchange}>
+          <SelectTrigger className={`col-span-4 w-full font-mono md:w-[88px] ${TRIGGER}`}>
+            <SelectValue placeholder="Exchange" />
+          </SelectTrigger>
+          <SelectContent>
+            {fnoExchanges.map((ex) => (
+              <SelectItem key={ex.value} value={ex.value} className="font-mono">
+                {ex.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-            <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  role="combobox"
-                  aria-expanded={underlyingOpen}
-                  className="w-[140px] justify-between"
-                >
-                  {selectedUnderlying || 'Underlying'}
-                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-48 p-0" align="start">
-                <Command>
-                  <CommandInput placeholder="Search underlying..." />
-                  <CommandList>
-                    <CommandEmpty>No underlying found</CommandEmpty>
-                    <CommandGroup>
-                      {underlyings.map((u) => (
-                        <CommandItem
-                          key={u}
-                          value={u}
-                          onSelect={() => {
-                            setSelectedUnderlying(u)
-                            setUnderlyingOpen(false)
-                          }}
-                        >
-                          <Check
-                            className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
-                          />
-                          {u}
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
-
-            <Select value={selectedExpiry} onValueChange={setSelectedExpiry}>
-              <SelectTrigger className="w-[140px]">
-                <SelectValue placeholder="Expiry" />
-              </SelectTrigger>
-              <SelectContent>
-                {expiries.map((exp) => (
-                  <SelectItem key={exp} value={exp}>
-                    {exp}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select value={selectedInterval} onValueChange={setSelectedInterval}>
-              <SelectTrigger className="w-[100px]">
-                <SelectValue placeholder="Interval" />
-              </SelectTrigger>
-              <SelectContent>
-                {intervals.map((intv) => (
-                  <SelectItem key={intv} value={intv}>
-                    {intv}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select value={selectedDays} onValueChange={setSelectedDays}>
-              <SelectTrigger className="w-[100px]">
-                <SelectValue placeholder="Days" />
-              </SelectTrigger>
-              <SelectContent>
-                {['1', '3', '5', '7', '10'].map((d) => (
-                  <SelectItem key={d} value={d}>
-                    {d} {d === '1' ? 'Day' : 'Days'}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Row 2: Strategy controls */}
-          <div className="flex flex-wrap items-center gap-3 mb-4">
-            <div className="flex items-center gap-1.5">
-              <label className="text-xs text-muted-foreground whitespace-nowrap">Lot Size</label>
-              <Input
-                type="number"
-                value={lotSize}
-                onChange={(e) => setLotSize(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                className="w-[80px] h-9"
-                min={1}
-              />
-            </div>
-            <div className="flex items-center gap-1.5">
-              <label className="text-xs text-muted-foreground whitespace-nowrap">Lots</label>
-              <Input
-                type="number"
-                value={numLots}
-                onChange={(e) => setNumLots(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                className="w-[70px] h-9"
-                min={1}
-              />
-            </div>
-            <div className="flex items-center gap-1.5">
-              <label className="text-xs text-muted-foreground whitespace-nowrap">Adj Points</label>
-              <Input
-                type="number"
-                value={adjustmentPoints}
-                onChange={(e) =>
-                  setAdjustmentPoints(Math.max(1, parseInt(e.target.value, 10) || 1))
-                }
-                className="w-[80px] h-9"
-                min={1}
-              />
-            </div>
-            <div className="text-xs text-muted-foreground">
-              Qty: <span className="font-medium text-foreground">{lotSize * numLots}</span>
-            </div>
-            <Button variant="outline" size="sm" onClick={loadData} disabled={isLoading}>
-              {isLoading ? 'Simulating...' : 'Simulate'}
+        <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              variant="outline"
+              role="combobox"
+              aria-expanded={underlyingOpen}
+              className={`col-span-4 w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-32 ${CONTROL}`}
+            >
+              <span className="min-w-0 text-left leading-4 whitespace-normal [overflow-wrap:anywhere]">
+                {selectedUnderlying || 'Underlying'}
+              </span>
+              <ChevronsUpDown className="size-4 shrink-0 text-text-3" />
             </Button>
-          </div>
+          </PopoverTrigger>
+          <PopoverContent className="w-60 p-0" align="start">
+            <Command>
+              <CommandInput placeholder="Search underlying..." />
+              <CommandList>
+                <CommandEmpty>No underlying found</CommandEmpty>
+                <CommandGroup>
+                  {underlyings.map((u) => (
+                    <CommandItem
+                      key={u}
+                      value={u}
+                      className="font-mono"
+                      onSelect={() => {
+                        setSelectedUnderlying(u)
+                        setUnderlyingOpen(false)
+                      }}
+                    >
+                      <Check
+                        className={`size-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
+                      />
+                      {u}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
 
-          {/* Summary bar */}
-          {summary && latestPoint && (
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm">
-              <div>
-                <span className="text-muted-foreground">P&L </span>
-                <span
-                  className={`font-semibold ${summary.total_pnl >= 0 ? 'text-green-500' : 'text-red-500'}`}
-                >
-                  {formatINR(summary.total_pnl)}
-                </span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Adjustments </span>
-                <span className="font-medium">{summary.total_adjustments}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Max </span>
-                <span className="font-medium text-green-500">{formatINR(summary.max_pnl)}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Min </span>
-                <span className="font-medium text-red-500">{formatINR(summary.min_pnl)}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Spot </span>
-                <span className="font-medium">{latestPoint.spot.toFixed(2)}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Entry Strike </span>
-                <span className="font-medium">{latestPoint.entry_strike}</span>
-              </div>
-            </div>
-          )}
+        <Select value={selectedExpiry} onValueChange={setSelectedExpiry}>
+          <SelectTrigger className={`col-span-4 w-full font-mono md:w-32 ${TRIGGER}`}>
+            <SelectValue placeholder="Expiry" />
+          </SelectTrigger>
+          <SelectContent>
+            {expiries.map((exp) => (
+              <SelectItem key={exp} value={exp} className="font-mono">
+                {exp}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-          {/* Chart */}
-          <div className="relative">
-            {/* The engine tracks this box's size itself, so it needs a real height. */}
-            <div
-              ref={chartContainerRef}
-              className="relative w-full overflow-hidden rounded-lg border border-border/50"
-              style={{ height: CHART_HEIGHT }}
-            />
-            {/* Filled and placed from the crosshair; hidden until a bar is hovered. */}
-            <div
-              ref={tooltipRef}
-              data-testid="straddle-pnl-tooltip"
-              className="pointer-events-none absolute z-10 hidden whitespace-nowrap rounded-md border border-border bg-popover/95 px-3 py-2 font-mono text-xs leading-relaxed text-popover-foreground shadow-sm"
-            />
-            {isLoading && (
-              <div className="absolute inset-0 flex items-center justify-center bg-background/60 rounded-lg">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                  Running simulation...
-                </div>
-              </div>
-            )}
-          </div>
+        <Select value={selectedInterval} onValueChange={setSelectedInterval}>
+          <SelectTrigger className={`col-span-4 w-full font-mono md:w-[72px] ${TRIGGER}`}>
+            <SelectValue placeholder="Interval" />
+          </SelectTrigger>
+          <SelectContent>
+            {intervals.map((intv) => (
+              <SelectItem key={intv} value={intv} className="font-mono">
+                {intv}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-          {/* Legend toggles */}
-          <div className="flex items-center justify-center gap-4 mt-3">
-            <button
-              type="button"
-              onClick={() => setShowPnL((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${showPnL ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'}`}
-            >
-              <span
-                className="inline-block h-0.5 w-5 rounded"
-                style={{ backgroundColor: look.profit }}
-              />
-              P&L
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSpot((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${showSpot ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'}`}
-            >
-              <span
-                className="inline-block h-0.5 w-5 rounded"
-                style={{ backgroundColor: look.spot }}
-              />
-              Spot
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSynthetic((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${showSynthetic ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'}`}
-            >
-              <span
-                className="inline-block h-0.5 w-5 rounded border-dashed border-t-2"
-                style={{ borderColor: look.synthetic, backgroundColor: 'transparent' }}
-              />
-              Synthetic Fut
-            </button>
-          </div>
-        </CardContent>
-      </Card>
+        <Select value={selectedDays} onValueChange={setSelectedDays}>
+          <SelectTrigger className={`col-span-4 w-full font-mono md:w-[88px] ${TRIGGER}`}>
+            <SelectValue placeholder="Days" />
+          </SelectTrigger>
+          <SelectContent>
+            {['1', '3', '5', '7', '10'].map((d) => (
+              <SelectItem key={d} value={d} className="font-mono">
+                {d} {d === '1' ? 'Day' : 'Days'}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        {/* Beside Days on a phone; after the inputs from 768 */}
+        <div className="col-span-4 text-right text-xs whitespace-nowrap text-text-2 md:order-3 md:text-left">
+          Qty: <span className="font-mono font-medium text-foreground">{lotSize * numLots}</span>
+        </div>
+
+        {/* Starts the second band on a tablet */}
+        <div aria-hidden="true" className="hidden md:order-1 md:block md:basis-full xl:hidden" />
+
+        <div
+          className={`col-span-3 flex flex-col gap-1 md:order-2 md:flex-row md:items-center md:gap-1.5 xl:border-l xl:border-line xl:pl-3 ${RULE}`}
+        >
+          <label htmlFor="straddlepnl-lot-size" className="text-xs whitespace-nowrap text-text-2">
+            Lot Size
+          </label>
+          <Input
+            id="straddlepnl-lot-size"
+            type="number"
+            value={lotSize}
+            onChange={(e) => setLotSize(Math.max(1, parseInt(e.target.value, 10) || 1))}
+            className={`text-right font-mono md:w-[72px] ${CONTROL}`}
+            min={1}
+          />
+        </div>
+        <div className="col-span-3 flex flex-col gap-1 md:order-2 md:flex-row md:items-center md:gap-1.5">
+          <label htmlFor="straddlepnl-lots" className="text-xs whitespace-nowrap text-text-2">
+            Lots
+          </label>
+          <Input
+            id="straddlepnl-lots"
+            type="number"
+            value={numLots}
+            onChange={(e) => setNumLots(Math.max(1, parseInt(e.target.value, 10) || 1))}
+            className={`text-right font-mono md:w-16 ${CONTROL}`}
+            min={1}
+          />
+        </div>
+        <div className="col-span-3 flex flex-col gap-1 md:order-2 md:flex-row md:items-center md:gap-1.5">
+          <label htmlFor="straddlepnl-adj-points" className="text-xs whitespace-nowrap text-text-2">
+            Adj Points
+          </label>
+          <Input
+            id="straddlepnl-adj-points"
+            type="number"
+            value={adjustmentPoints}
+            onChange={(e) => setAdjustmentPoints(Math.max(1, parseInt(e.target.value, 10) || 1))}
+            className={`text-right font-mono md:w-[72px] ${CONTROL}`}
+            min={1}
+          />
+        </div>
+        <Button
+          onClick={loadData}
+          disabled={isLoading}
+          className={`col-span-3 self-end md:order-4 md:ml-auto ${CONTROL}`}
+        >
+          {isLoading ? 'Simulating...' : 'Simulate'}
+        </Button>
+      </ToolBand>
+
+      {/* Summary of the run */}
+      {summary && latestPoint && (
+        <StatStrip
+          items={[
+            {
+              label: 'P&L',
+              value: formatINR(summary.total_pnl),
+              tone: summary.total_pnl >= 0 ? 'text-profit' : 'text-loss',
+            },
+            { label: 'Adjustments', value: summary.total_adjustments },
+            { label: 'Max', value: formatINR(summary.max_pnl), tone: signTone(summary.max_pnl) },
+            { label: 'Min', value: formatINR(summary.min_pnl), tone: signTone(summary.min_pnl) },
+            { label: 'Spot', value: latestPoint.spot.toFixed(2) },
+            { label: 'Entry Strike', value: latestPoint.entry_strike },
+          ]}
+        />
+      )}
+
+      {/* The series toggles sit in the chart panel's header */}
+      <PanelHeader className="justify-start gap-x-1 py-1 md:py-1.5">
+        <SeriesToggle
+          on={showPnL}
+          onClick={() => setShowPnL((v) => !v)}
+          swatch={
+            <span data-swatch="" aria-hidden="true" className="flex w-5 shrink-0 flex-col gap-px">
+              <span className="h-0.5" style={{ backgroundColor: look.profit }} />
+              <span className="h-0.5" style={{ backgroundColor: look.loss }} />
+            </span>
+          }
+        >
+          P&L
+        </SeriesToggle>
+        <SeriesToggle
+          on={showSpot}
+          onClick={() => setShowSpot((v) => !v)}
+          swatch={<LineSwatch color={look.spot} />}
+        >
+          Spot
+        </SeriesToggle>
+        <SeriesToggle
+          on={showSynthetic}
+          onClick={() => setShowSynthetic((v) => !v)}
+          swatch={<LineSwatch color={look.synthetic} dashed />}
+        >
+          Synthetic Fut
+        </SeriesToggle>
+      </PanelHeader>
+
+      {/* Chart */}
+      <div className="relative h-[330px] md:h-[460px] xl:h-[max(320px,calc(100dvh-var(--frame-h)-25.25rem))]">
+        {/* The engine tracks this box's size itself, so it needs a real height. */}
+        <div ref={chartContainerRef} className="absolute inset-0 overflow-hidden" />
+        {/* Filled and placed from the crosshair; hidden until a bar is hovered. */}
+        <div
+          ref={tooltipRef}
+          data-testid="straddle-pnl-tooltip"
+          className="pointer-events-none absolute z-20 hidden whitespace-nowrap rounded-md border border-line bg-overlay px-3 py-2 font-mono text-xs leading-relaxed text-foreground shadow-overlay"
+        />
+        {isLoading && <LoadingVeil>Running simulation...</LoadingVeil>}
+      </div>
 
       {/* Trades Table */}
       {chartData?.trades && chartData.trades.length > 0 && (
-        <Card className="mt-4">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-lg font-semibold">
-              Trade Log ({chartData.trades.length} trades)
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="overflow-x-auto max-h-[400px] overflow-y-auto">
-              <table className="w-full text-sm">
-                <thead className="sticky top-0 bg-background border-b">
-                  <tr className="text-left text-muted-foreground">
-                    <th className="py-2 pr-4 font-medium">Time</th>
-                    <th className="py-2 pr-4 font-medium">Type</th>
-                    <th className="py-2 pr-4 font-medium text-right">Strike</th>
-                    <th className="py-2 pr-4 font-medium text-right">CE</th>
-                    <th className="py-2 pr-4 font-medium text-right">PE</th>
-                    <th className="py-2 pr-4 font-medium text-right">Straddle</th>
-                    <th className="py-2 pr-4 font-medium text-right">Spot</th>
-                    <th className="py-2 pr-4 font-medium text-right">Leg P&L</th>
-                    <th className="py-2 font-medium text-right">Cumulative</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {chartData.trades.map((trade, idx) => (
-                    <TradeRow key={idx} trade={trade} />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </CardContent>
-        </Card>
+        <section className={`border-t border-line ${RULE}`}>
+          <PanelHeader title={`Trade Log (${chartData.trades.length} trades)`} />
+          {/* A table from 768; three-line rows on a phone */}
+          <div className="hidden max-h-[400px] overflow-auto md:block">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 z-10 bg-raised">
+                <tr
+                  className={`border-b border-line text-left text-xs font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%] [&>th]:h-8 [&>th]:px-2 [&>th]:font-medium [&>th:first-child]:pl-3 xl:[&>th:first-child]:pl-4 [&>th:last-child]:pr-3 xl:[&>th:last-child]:pr-4 ${RULE}`}
+                >
+                  <th>Time</th>
+                  <th>Type</th>
+                  <th className="text-right">Strike</th>
+                  <th className="text-right">CE</th>
+                  <th className="text-right">PE</th>
+                  <th className="text-right">Straddle</th>
+                  <th className="text-right">Spot</th>
+                  <th className="text-right">Leg P&L</th>
+                  <th className="text-right">Cumulative</th>
+                </tr>
+              </thead>
+              <tbody>
+                {chartData.trades.map((trade, idx) => (
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- one run's trades in time order, replaced whole by the next run and never reordered, filtered or edited; time and type can repeat, so the place in the log is the identity
+                  <TradeRow key={idx} trade={trade} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <ul className="md:hidden">
+            {chartData.trades.map((trade, idx) => (
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the same log as the table above, in the same order
+              <TradeItem key={idx} trade={trade} />
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   )
 }
 
+/** The trade's type as a neutral code tag: ENTRY, ADJUSTMENT and EXIT are steps, not outcomes. */
+function TypeTag({ type }: { type: string }) {
+  return (
+    <Badge variant="secondary" className="font-mono">
+      {type}
+    </Badge>
+  )
+}
+
+function strikeText(trade: TradeEntry): string {
+  return trade.type === 'ADJUSTMENT' && trade.old_strike
+    ? `${trade.old_strike} -> ${trade.strike}`
+    : `${trade.strike}`
+}
+
+/** One trade on a phone: type and strike with Cumulative, the time with Leg P&L, then the prices. */
+function TradeItem({ trade }: { trade: TradeEntry }) {
+  const { date, time } = formatIST(trade.time)
+  return (
+    <li
+      className={`flex flex-col gap-1.5 border-b border-grid py-3 text-sm last:border-b-0 ${INSET}`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <span className="flex min-w-0 items-center gap-2">
+          <TypeTag type={trade.type} />
+          <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{strikeText(trade)}</span>
+        </span>
+        <span className="text-text-2">
+          Cumulative{' '}
+          <span className={`font-mono ${signTone(trade.cumulative_pnl)}`}>
+            {formatINR(trade.cumulative_pnl)}
+          </span>
+        </span>
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <span className="font-mono text-text-2">
+          {date} {time}
+        </span>
+        <span className="text-text-2">
+          Leg P&L{' '}
+          <span
+            className={`font-mono ${trade.type === 'ENTRY' ? 'text-text-3' : signTone(trade.leg_pnl)}`}
+          >
+            {trade.type === 'ENTRY' ? '-' : formatINR(trade.leg_pnl)}
+          </span>
+        </span>
+      </div>
+      <dl className="grid grid-cols-4 gap-2 text-xs">
+        {(
+          [
+            ['CE', trade.ce_price],
+            ['PE', trade.pe_price],
+            ['Straddle', trade.straddle],
+            ['Spot', trade.spot],
+          ] as const
+        ).map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-text-2">{label}</dt>
+            <dd className="font-mono text-sm [overflow-wrap:anywhere] text-foreground">
+              {value.toFixed(2)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </li>
+  )
+}
+
 function TradeRow({ trade }: { trade: TradeEntry }) {
   const { date, time } = formatIST(trade.time)
-  const typeColor =
-    trade.type === 'ENTRY'
-      ? 'text-blue-500'
-      : trade.type === 'ADJUSTMENT'
-        ? 'text-amber-500'
-        : 'text-purple-500'
-
-  const pnlColor = trade.leg_pnl > 0 ? 'text-green-500' : trade.leg_pnl < 0 ? 'text-red-500' : ''
-  const cumColor =
-    trade.cumulative_pnl > 0 ? 'text-green-500' : trade.cumulative_pnl < 0 ? 'text-red-500' : ''
-
-  const strikeDisplay =
-    trade.type === 'ADJUSTMENT' && trade.old_strike
-      ? `${trade.old_strike} -> ${trade.strike}`
-      : `${trade.strike}`
-
   return (
-    <tr className="border-b border-border/30 hover:bg-muted/30">
-      <td className="py-2 pr-4 whitespace-nowrap text-muted-foreground">
+    <tr
+      className={
+        'border-b border-grid hover:bg-raised [&>td]:h-8 [&>td]:px-2 [&>td]:whitespace-nowrap [&>td:first-child]:pl-3 xl:[&>td:first-child]:pl-4 [&>td:last-child]:pr-3 xl:[&>td:last-child]:pr-4'
+      }
+    >
+      <td className="font-mono text-text-2">
         {date} {time}
       </td>
-      <td className={`py-2 pr-4 font-medium ${typeColor}`}>{trade.type}</td>
-      <td className="py-2 pr-4 text-right font-mono">{strikeDisplay}</td>
-      <td className="py-2 pr-4 text-right font-mono">{trade.ce_price.toFixed(2)}</td>
-      <td className="py-2 pr-4 text-right font-mono">{trade.pe_price.toFixed(2)}</td>
-      <td className="py-2 pr-4 text-right font-mono">{trade.straddle.toFixed(2)}</td>
-      <td className="py-2 pr-4 text-right font-mono">{trade.spot.toFixed(2)}</td>
-      <td className={`py-2 pr-4 text-right font-mono ${pnlColor}`}>
+      <td>
+        <TypeTag type={trade.type} />
+      </td>
+      <td className="text-right font-mono">{strikeText(trade)}</td>
+      <td className="text-right font-mono">{trade.ce_price.toFixed(2)}</td>
+      <td className="text-right font-mono">{trade.pe_price.toFixed(2)}</td>
+      <td className="text-right font-mono">{trade.straddle.toFixed(2)}</td>
+      <td className="text-right font-mono">{trade.spot.toFixed(2)}</td>
+      <td
+        className={`text-right font-mono ${trade.type === 'ENTRY' ? 'text-text-3' : signTone(trade.leg_pnl)}`}
+      >
         {trade.type === 'ENTRY' ? '-' : formatINR(trade.leg_pnl)}
       </td>
-      <td className={`py-2 text-right font-mono ${cumColor}`}>{formatINR(trade.cumulative_pnl)}</td>
+      <td className={`text-right font-mono ${signTone(trade.cumulative_pnl)}`}>
+        {formatINR(trade.cumulative_pnl)}
+      </td>
     </tr>
   )
 }

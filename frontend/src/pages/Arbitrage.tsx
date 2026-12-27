@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type ArbitragePair, arbitrageApi } from '@/api/arbitrage'
 import { type BasketOrderItem, tradingApi } from '@/api/trading'
+import { BODY_ROW, CONTROL, HEAD_ROW, INSET, RULE, TRIGGER } from '@/components/options-b/ToolParts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
   DialogContent,
@@ -21,16 +21,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import { useMarketDataContextOptional } from '@/contexts/MarketDataContext'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { MarketDataManager, type SymbolData } from '@/lib/MarketDataManager'
 import { serverSentence } from '@/lib/serverSentence'
 import { useAuthStore } from '@/stores/authStore'
@@ -95,7 +90,7 @@ function roundToTick(price: number, tick?: number | null): number {
 }
 
 function fmt(n: number | undefined, digits = 2): string {
-  return n == null || Number.isNaN(n) ? '—' : n.toFixed(digits)
+  return n == null || Number.isNaN(n) ? '--' : n.toFixed(digits)
 }
 
 function computeRow(pair: ArbitragePair, quotes: Map<string, Quote>, now: number): SpreadRow {
@@ -175,6 +170,10 @@ export default function Arbitrage() {
   const [minSpread, setMinSpread] = useState('')
   const [search, setSearch] = useState('')
   const [onlyLiquid, setOnlyLiquid] = useState(false)
+  // From 768 the filters sit in a band and the pairs in a table; a phone gets
+  // a Filters sheet and one list row per pair.
+  const wide = useMediaQuery(TABLET_UP_QUERY)
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   // Live tick store (ref to avoid re-rendering on every tick)
   const quotesRef = useRef<Map<string, Quote>>(new Map())
@@ -210,6 +209,7 @@ export default function Arbitrage() {
 
   // Subscribe to all leg symbols in Depth mode for live bid/ask.
   // Re-subscribes only when the symbol set changes; managerRef/quotesRef are stable refs.
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the returned cleanup releases the state listener and every subscribe handle
   useEffect(() => {
     if (symbols.length === 0) return
 
@@ -412,208 +412,149 @@ export default function Arbitrage() {
     }
   }, [tradeRow, tradeDir, apiKey, lots, pricetype, product, nearPrice, farPrice])
 
-  const connBadge = () => {
-    if (conn.isFallbackMode) return <Badge variant="secondary">REST fallback (after-hours)</Badge>
-    if (conn.isAuthenticated) return <Badge className="bg-emerald-600 text-white">Live</Badge>
-    if (conn.isConnected) return <Badge variant="secondary">Authenticating…</Badge>
-    return <Badge variant="outline">Connecting…</Badge>
-  }
+  const meta = `${visibleRows.length} of ${pairs.length} pairs${
+    generatedAt ? ` · universe ${new Date(generatedAt).toLocaleTimeString()}` : ''
+  }`
+
+  // The five filters: inline in a band from 768, in a bottom sheet on a phone.
+  const filterControls = (
+    <>
+      <div className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-2">
+        <Label className="text-xs font-normal text-text-2">Exchange</Label>
+        <Select value={exchangeFilter} onValueChange={setExchangeFilter}>
+          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ALL">All</SelectItem>
+            {exchanges.map((ex) => (
+              <SelectItem key={ex} value={ex} className="font-mono">
+                {ex}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-2">
+        <Label className="text-xs font-normal text-text-2">Pair type</Label>
+        <Select value={typeFilter} onValueChange={setTypeFilter}>
+          <SelectTrigger className={`w-full md:w-36 ${TRIGGER}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="ALL">All</SelectItem>
+            <SelectItem value="near-next">Near vs Next</SelectItem>
+            <SelectItem value="near-third">Near vs Third</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-2">
+        <Label className="text-xs font-normal text-text-2">Min spread %</Label>
+        <Input
+          type="number"
+          inputMode="decimal"
+          step="0.05"
+          placeholder="e.g. 0.5"
+          value={minSpread}
+          onChange={(e) => setMinSpread(e.target.value)}
+          className={`text-right font-mono md:w-28 ${CONTROL}`}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-2">
+        <Label className="text-xs font-normal text-text-2">Underlying</Label>
+        <Input
+          placeholder="Search e.g. NIFTY"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className={`md:w-44 ${CONTROL}`}
+        />
+      </div>
+
+      <div className="flex min-h-11 items-center gap-2 md:min-h-0">
+        <Switch id="only-liquid" checked={onlyLiquid} onCheckedChange={setOnlyLiquid} />
+        <Label htmlFor="only-liquid" className="cursor-pointer font-normal">
+          Two-sided quotes only
+        </Label>
+      </div>
+    </>
+  )
 
   return (
-    <div className="py-6 space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">Arbitrage</h1>
-          <p className="text-muted-foreground mt-1">
-            Realtime futures calendar-spread scanner (NFO &amp; MCX). Ranks near-vs-next and
-            near-vs-third month pairs by executable bid/ask spread.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {connBadge()}
-          <Button variant="outline" size="sm" onClick={loadUniverse} disabled={loading}>
+    <div data-page-flush className="flex flex-col">
+      <h1 className="sr-only">Arbitrage</h1>
+
+      {/* Page band: what the scanner does, the feed, and the universe */}
+      <div
+        className={`flex flex-col gap-2 border-b border-line py-3 md:min-h-14 md:flex-row md:items-center md:justify-between md:gap-4 md:py-2 ${INSET} ${RULE}`}
+      >
+        <p className="text-sm text-text-2">
+          Realtime futures calendar-spread scanner (NFO &amp; MCX). Ranks near-vs-next and
+          near-vs-third month pairs by executable bid/ask spread.
+        </p>
+        <div className="flex shrink-0 items-center justify-between gap-2 md:justify-end">
+          <FeedState
+            fallback={conn.isFallbackMode}
+            authenticated={conn.isAuthenticated}
+            connected={conn.isConnected}
+          />
+          <Button variant="secondary" onClick={loadUniverse} disabled={loading} className={CONTROL}>
             {loading ? 'Loading…' : 'Refresh universe'}
           </Button>
         </div>
       </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Filters</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-            <div className="space-y-1.5">
-              <Label>Exchange</Label>
-              <Select value={exchangeFilter} onValueChange={setExchangeFilter}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">All</SelectItem>
-                  {exchanges.map((ex) => (
-                    <SelectItem key={ex} value={ex}>
-                      {ex}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+      {wide && (
+        <div
+          className={`flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line py-2 ${INSET} ${RULE}`}
+        >
+          <h2 className="text-xs leading-4 font-medium tracking-[0.06em] text-text-2 uppercase font-stretch-[90%]">
+            Filters
+          </h2>
+          {filterControls}
+        </div>
+      )}
 
-            <div className="space-y-1.5">
-              <Label>Pair type</Label>
-              <Select value={typeFilter} onValueChange={setTypeFilter}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="ALL">All</SelectItem>
-                  <SelectItem value="near-next">Near vs Next</SelectItem>
-                  <SelectItem value="near-third">Near vs Third</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Min spread %</Label>
-              <Input
-                type="number"
-                inputMode="decimal"
-                step="0.05"
-                placeholder="e.g. 0.5"
-                value={minSpread}
-                onChange={(e) => setMinSpread(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label>Underlying</Label>
-              <Input
-                placeholder="Search e.g. NIFTY"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </div>
-
-            <div className="flex items-end gap-2 pb-1">
-              <Switch id="only-liquid" checked={onlyLiquid} onCheckedChange={setOnlyLiquid} />
-              <Label htmlFor="only-liquid" className="cursor-pointer">
-                Two-sided quotes only
-              </Label>
-            </div>
+      <section className="flex flex-col">
+        <div
+          className={`flex min-h-10 items-center justify-between gap-3 border-b border-line py-1.5 ${INSET} ${RULE}`}
+        >
+          <div className="flex min-w-0 flex-col md:flex-row md:items-baseline md:gap-3">
+            <h2 className="text-sm leading-5 font-semibold text-foreground">Opportunities</h2>
+            <span className="font-mono text-xs text-text-2 md:hidden">{meta}</span>
           </div>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            Opportunities
-            <span className="text-sm font-normal text-muted-foreground">
-              {visibleRows.length} of {pairs.length} pairs
-              {generatedAt ? ` · universe ${new Date(generatedAt).toLocaleTimeString()}` : ''}
-            </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {universeError ? (
-            <div className="text-sm text-destructive py-8 text-center">{universeError}</div>
-          ) : loading ? (
-            <div className="text-sm text-muted-foreground py-8 text-center">
-              Loading futures universe…
-            </div>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-10">#</TableHead>
-                  <TableHead>Underlying</TableHead>
-                  <TableHead>Exch</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Near (bid/ask)</TableHead>
-                  <TableHead>Far (bid/ask)</TableHead>
-                  <TableHead className="text-right">Net</TableHead>
-                  <TableHead className="text-right">Spread %</TableHead>
-                  <TableHead>Direction</TableHead>
-                  <TableHead className="text-right">Trade</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleRows.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={10} className="text-center text-muted-foreground py-8">
-                      No pairs match the current filters (or no live quotes yet).
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  visibleRows.map((row, idx) => {
-                    const pctColor =
-                      row.spreadPct == null
-                        ? ''
-                        : row.spreadPct > 0
-                          ? 'text-emerald-600'
-                          : 'text-red-600'
-                    return (
-                      <TableRow key={row.pair.id}>
-                        <TableCell className="text-muted-foreground">{idx + 1}</TableCell>
-                        <TableCell className="font-medium">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className={`inline-block h-2 w-2 rounded-full ${
-                                row.fresh ? 'bg-emerald-500' : 'bg-muted-foreground/40'
-                              }`}
-                              title={row.fresh ? 'Live' : 'Stale / no recent tick'}
-                            />
-                            {row.pair.underlying}
-                          </div>
-                        </TableCell>
-                        <TableCell>{row.pair.exchange}</TableCell>
-                        <TableCell>
-                          <Badge variant="outline" className="font-normal">
-                            {row.pair.type === 'near-next' ? 'Next' : 'Third'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          <div className="text-xs text-muted-foreground">
-                            {row.pair.near.expiry}
-                          </div>
-                          {fmt(row.near?.bid)} / {fmt(row.near?.ask)}
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          <div className="text-xs text-muted-foreground">{row.pair.far.expiry}</div>
-                          {fmt(row.far?.bid)} / {fmt(row.far?.ask)}
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">
-                          {fmt(row.bestCredit)}
-                        </TableCell>
-                        <TableCell className={`text-right tabular-nums font-semibold ${pctColor}`}>
-                          {row.spreadPct == null ? '—' : `${row.spreadPct.toFixed(2)}%`}
-                        </TableCell>
-                        <TableCell className="text-xs">
-                          {row.direction ? directionLabel(row.direction) : '—'}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={!row.hasData}
-                            onClick={() => openTrade(row)}
-                          >
-                            Trade
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })
-                )}
-              </TableBody>
-            </Table>
+          <span className="hidden font-mono text-xs text-text-2 md:inline">{meta}</span>
+          {!wide && (
+            <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+              <SheetTrigger asChild>
+                <Button variant="outline" className="h-11 shrink-0">
+                  Filters
+                </Button>
+              </SheetTrigger>
+              <SheetContent side="bottom" aria-describedby={undefined} className="gap-0">
+                <SheetHeader>
+                  <SheetTitle>Filters</SheetTitle>
+                </SheetHeader>
+                <div className="flex flex-col gap-4 px-4 pb-4">{filterControls}</div>
+              </SheetContent>
+            </Sheet>
           )}
-        </CardContent>
-      </Card>
+        </div>
+
+        <Opportunities
+          universeError={universeError}
+          loading={loading}
+          rows={visibleRows}
+          wide={wide}
+          onTrade={openTrade}
+        />
+      </section>
 
       <Dialog open={tradeRow !== null} onOpenChange={(o) => !o && setTradeRow(null)}>
-        <DialogContent className="max-w-lg">
+        {/* A bottom sheet on a phone, a centred dialog from 640 */}
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           <DialogHeader>
             <DialogTitle>
               {tradeRow ? `${tradeRow.pair.underlying} calendar spread` : 'Spread order'}
@@ -628,7 +569,7 @@ export default function Arbitrage() {
               <div className="space-y-1.5">
                 <Label>Direction</Label>
                 <Select value={tradeDir} onValueChange={(v) => onChangeDir(v as Direction)}>
-                  <SelectTrigger>
+                  <SelectTrigger className={`w-full ${TRIGGER}`}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -640,7 +581,7 @@ export default function Arbitrage() {
                 </Select>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div className="space-y-1.5">
                   <Label>Lots</Label>
                   <Input
@@ -649,6 +590,7 @@ export default function Arbitrage() {
                     step="1"
                     value={lots}
                     onChange={(e) => setLots(e.target.value)}
+                    className={`text-right font-mono ${CONTROL}`}
                   />
                 </div>
                 <div className="space-y-1.5">
@@ -660,24 +602,32 @@ export default function Arbitrage() {
                       if (tradeRow) prefillPrices(tradeRow, tradeDir)
                     }}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger className={`w-full font-mono ${TRIGGER}`}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="LIMIT">LIMIT</SelectItem>
-                      <SelectItem value="MARKET">MARKET</SelectItem>
+                      <SelectItem value="LIMIT" className="font-mono">
+                        LIMIT
+                      </SelectItem>
+                      <SelectItem value="MARKET" className="font-mono">
+                        MARKET
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="space-y-1.5">
+                <div className="col-span-2 space-y-1.5 sm:col-span-1">
                   <Label>Product</Label>
                   <Select value={product} onValueChange={(v) => setProduct(v as 'NRML' | 'MIS')}>
-                    <SelectTrigger>
+                    <SelectTrigger className={`w-full font-mono ${TRIGGER}`}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="NRML">NRML</SelectItem>
-                      <SelectItem value="MIS">MIS</SelectItem>
+                      <SelectItem value="NRML" className="font-mono">
+                        NRML
+                      </SelectItem>
+                      <SelectItem value="MIS" className="font-mono">
+                        MIS
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -692,18 +642,15 @@ export default function Arbitrage() {
                 const nearQty = Number.isInteger(lotsN) && lotsN > 0 ? lotsN * nearLot : 0
                 const farQty = Number.isInteger(lotsN) && lotsN > 0 ? lotsN * farLot : 0
                 return (
-                  <div className="space-y-2 rounded-md border p-3 text-sm">
+                  <div className="space-y-2 rounded-md border border-line bg-surface p-3 text-sm">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium">
-                        <Badge
-                          variant={nearAction === 'BUY' ? 'default' : 'destructive'}
-                          className="mr-2"
-                        >
-                          {nearAction}
-                        </Badge>
-                        {tradeRow.pair.near.symbol}
+                      <span className="flex min-w-0 items-center font-medium">
+                        <SideTag side={nearAction} />
+                        <span className="min-w-0 font-mono [overflow-wrap:anywhere]">
+                          {tradeRow.pair.near.symbol}
+                        </span>
                       </span>
-                      <span className="text-muted-foreground">
+                      <span className="shrink-0 font-mono text-text-2">
                         {nearQty} ({lots || '0'}×{nearLot})
                       </span>
                     </div>
@@ -714,19 +661,17 @@ export default function Arbitrage() {
                         value={nearPrice}
                         onChange={(e) => setNearPrice(e.target.value)}
                         placeholder="Near leg limit price"
+                        className={`text-right font-mono ${CONTROL}`}
                       />
                     )}
                     <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="font-medium">
-                        <Badge
-                          variant={farAction === 'BUY' ? 'default' : 'destructive'}
-                          className="mr-2"
-                        >
-                          {farAction}
-                        </Badge>
-                        {tradeRow.pair.far.symbol}
+                      <span className="flex min-w-0 items-center font-medium">
+                        <SideTag side={farAction} />
+                        <span className="min-w-0 font-mono [overflow-wrap:anywhere]">
+                          {tradeRow.pair.far.symbol}
+                        </span>
                       </span>
-                      <span className="text-muted-foreground">
+                      <span className="shrink-0 font-mono text-text-2">
                         {farQty} ({lots || '0'}×{farLot})
                       </span>
                     </div>
@@ -737,12 +682,15 @@ export default function Arbitrage() {
                         value={farPrice}
                         onChange={(e) => setFarPrice(e.target.value)}
                         placeholder="Far leg limit price"
+                        className={`text-right font-mono ${CONTROL}`}
                       />
                     )}
-                    <div className="text-xs text-muted-foreground pt-1">
-                      Executable net {fmt(tradeRow.bestCredit)} ·{' '}
-                      {tradeRow.spreadPct == null ? '—' : `${tradeRow.spreadPct.toFixed(2)}%`} of
-                      near mid
+                    <div className="pt-1 text-xs text-text-2">
+                      Executable net <span className="font-mono">{fmt(tradeRow.bestCredit)}</span> ·{' '}
+                      <span className="font-mono">
+                        {tradeRow.spreadPct == null ? '--' : `${tradeRow.spreadPct.toFixed(2)}%`}
+                      </span>{' '}
+                      of near mid
                     </div>
                   </div>
                 )
@@ -751,15 +699,238 @@ export default function Arbitrage() {
           )}
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setTradeRow(null)} disabled={submitting}>
+            <Button
+              variant="secondary"
+              onClick={() => setTradeRow(null)}
+              disabled={submitting}
+              className={CONTROL}
+            >
               Cancel
             </Button>
-            <Button onClick={submitTrade} disabled={submitting}>
+            <Button onClick={submitTrade} disabled={submitting} className={CONTROL}>
               {submitting ? 'Placing…' : 'Place spread order'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
+  )
+}
+
+function spreadTone(row: SpreadRow): string {
+  return row.spreadPct == null ? 'text-text-3' : row.spreadPct > 0 ? 'text-profit' : 'text-loss'
+}
+
+function spreadText(row: SpreadRow): string {
+  return row.spreadPct == null ? '--' : `${row.spreadPct.toFixed(2)}%`
+}
+
+/** Whether a pair's legs ticked lately: the profit dot when live, text 3 when stale. */
+function FreshDot({ fresh }: { fresh: boolean }) {
+  return (
+    <span
+      className={`inline-block size-1.5 shrink-0 rounded-full ${fresh ? 'bg-profit' : 'bg-text-3'}`}
+      title={fresh ? 'Live' : 'Stale / no recent tick'}
+    />
+  )
+}
+
+/** The pairs as a table from 768 and as list rows on a phone, or the state that stands in for them. */
+function Opportunities({
+  universeError,
+  loading,
+  rows,
+  wide,
+  onTrade,
+}: {
+  universeError: string | null
+  loading: boolean
+  rows: SpreadRow[]
+  wide: boolean
+  onTrade: (row: SpreadRow) => void
+}) {
+  return universeError ? (
+    <div className="py-8 text-center text-sm text-loss">{universeError}</div>
+  ) : loading ? (
+    <div className="py-8 text-center text-sm text-text-2">Loading futures universe…</div>
+  ) : rows.length === 0 ? (
+    <div className="py-8 text-center text-sm text-text-2">
+      No pairs match the current filters (or no live quotes yet).
+    </div>
+  ) : wide ? (
+    <div className="overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="bg-raised">
+          <tr className={HEAD_ROW}>
+            <th className="w-10">#</th>
+            <th>Underlying</th>
+            <th>Exch</th>
+            <th>Type</th>
+            <th>Near (bid/ask)</th>
+            <th>Far (bid/ask)</th>
+            <th className="text-right">Net</th>
+            <th className="text-right">Spread %</th>
+            <th>Direction</th>
+            <th className="text-right">Trade</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, idx) => (
+            <PairRow key={row.pair.id} row={row} rank={idx + 1} onTrade={onTrade} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  ) : (
+    <ul>
+      {rows.map((row) => (
+        <PairItem key={row.pair.id} row={row} onTrade={onTrade} />
+      ))}
+    </ul>
+  )
+}
+
+/** One pair as a table row, from 768. */
+function PairRow({
+  row,
+  rank,
+  onTrade,
+}: {
+  row: SpreadRow
+  rank: number
+  onTrade: (row: SpreadRow) => void
+}) {
+  return (
+    <tr className={`${BODY_ROW} hover:bg-raised [&>td]:h-11 [&>td]:py-1`}>
+      <td className="font-mono text-text-2">{rank}</td>
+      <td className="font-medium">
+        <div className="flex items-center gap-1.5">
+          <FreshDot fresh={row.fresh} />
+          {row.pair.underlying}
+        </div>
+      </td>
+      <td>
+        <Badge variant="secondary" className="font-mono">
+          {row.pair.exchange}
+        </Badge>
+      </td>
+      <td>
+        <Badge variant="outline" className="font-normal">
+          {row.pair.type === 'near-next' ? 'Next' : 'Third'}
+        </Badge>
+      </td>
+      <td className="font-mono">
+        <div className="text-xs text-text-3">{row.pair.near.expiry}</div>
+        {fmt(row.near?.bid)} / {fmt(row.near?.ask)}
+      </td>
+      <td className="font-mono">
+        <div className="text-xs text-text-3">{row.pair.far.expiry}</div>
+        {fmt(row.far?.bid)} / {fmt(row.far?.ask)}
+      </td>
+      <td className="text-right font-mono">{fmt(row.bestCredit)}</td>
+      <td className={`text-right font-mono font-semibold ${spreadTone(row)}`}>{spreadText(row)}</td>
+      <td className="text-xs text-text-2">
+        {row.direction ? directionLabel(row.direction) : '--'}
+      </td>
+      <td className="text-right">
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-9 xl:h-7"
+          disabled={!row.hasData}
+          onClick={() => onTrade(row)}
+        >
+          Trade
+        </Button>
+      </td>
+    </tr>
+  )
+}
+
+/** One pair as a list row on a phone: the tags and spread, the legs and net, and Trade. */
+function PairItem({ row, onTrade }: { row: SpreadRow; onTrade: (row: SpreadRow) => void }) {
+  return (
+    <li
+      className={`grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-b border-grid py-3 text-sm ${INSET}`}
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        <FreshDot fresh={row.fresh} />
+        <span className="min-w-0 font-medium [overflow-wrap:anywhere]">{row.pair.underlying}</span>
+        <Badge variant="outline" className="font-normal">
+          {row.pair.type === 'near-next' ? 'Next' : 'Third'}
+        </Badge>
+        <Badge variant="secondary" className="font-mono">
+          {row.pair.exchange}
+        </Badge>
+      </div>
+      <span className={`text-right font-mono font-semibold ${spreadTone(row)}`}>
+        {spreadText(row)}
+      </span>
+      <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 text-xs">
+        <dt className="text-text-2">Near</dt>
+        <dd className="font-mono break-words">
+          <span className="text-text-2">{row.pair.near.expiry}</span> {fmt(row.near?.bid)} /{' '}
+          {fmt(row.near?.ask)}
+        </dd>
+        <dt className="text-text-2">Far</dt>
+        <dd className="font-mono break-words">
+          <span className="text-text-2">{row.pair.far.expiry}</span> {fmt(row.far?.bid)} /{' '}
+          {fmt(row.far?.ask)}
+        </dd>
+        <dt className="text-text-2">Net</dt>
+        <dd>
+          <span className="font-mono">{fmt(row.bestCredit)}</span>{' '}
+          <span className="text-text-2">
+            {row.direction ? directionLabel(row.direction) : '--'}
+          </span>
+        </dd>
+      </dl>
+      <Button
+        variant="outline"
+        className="h-11 self-center"
+        disabled={!row.hasData}
+        onClick={() => onTrade(row)}
+      >
+        Trade
+      </Button>
+    </li>
+  )
+}
+
+/** The feed's state as a tag: the first of REST fallback, Live, Authenticating and Connecting that holds. */
+function FeedState({
+  fallback,
+  authenticated,
+  connected,
+}: {
+  fallback: boolean
+  authenticated: boolean
+  connected: boolean
+}) {
+  if (fallback) return <FeedTag dot="bg-warning">REST fallback (after-hours)</FeedTag>
+  if (authenticated) return <FeedTag dot="bg-profit">Live</FeedTag>
+  if (connected) return <FeedTag dot="bg-text-2">Authenticating…</FeedTag>
+  return <FeedTag dot="bg-text-3">Connecting…</FeedTag>
+}
+
+/** The feed's state as an outline tag, its dot carrying the tone. */
+function FeedTag({ dot, children }: { dot: string; children: ReactNode }) {
+  return (
+    <Badge variant="outline" className="gap-1.5 font-normal text-foreground">
+      <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${dot}`} />
+      {children}
+    </Badge>
+  )
+}
+
+/** A leg's side as a solid tag: BUY in the buy colour, SELL in the sell colour. */
+function SideTag({ side }: { side: 'BUY' | 'SELL' }) {
+  return (
+    <Badge
+      variant={side === 'BUY' ? 'buy' : 'sell'}
+      className={`mr-2 font-mono ${side === 'BUY' ? 'bg-buy' : 'bg-sell'} text-on-fill`}
+    >
+      {side}
+    </Badge>
   )
 }

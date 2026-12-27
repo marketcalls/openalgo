@@ -12,8 +12,8 @@ classes, and singleton accessors directly instead of making HTTP calls back into
 the same OpenAlgo process. The document does not replace request schemas in
 [`docs/api`](../api/README.md) when a service also has a public endpoint.
 
-The current tree contains 80 direct `services/*.py` modules and 103 Python
-modules recursively under `services/`. The direct count is the inventory used
+The tree audited on November 6, 2026 contains 89 direct `services/*.py` modules and 174 Python
+modules recursively under `services/` (including package initializers). The direct count is the inventory used
 by this page; subpackages such as `services/strategy_module/` have their own
 reference. Some services back REST endpoints, while others run internal
 workflows, schedulers, streaming, analytics, alerts, or risk management. Do not
@@ -135,7 +135,7 @@ Action Center's approved-order executor currently dispatches `placeorder`,
 `optionsmultiorder`, and `placegttorder`. Multi-order results are tracked from
 their child order IDs. GTT results are tracked by `trigger_id`; the existing
 broker capability gate returns `501` when the active broker has no GTT module.
-Only Dhan and Zerodha currently provide `broker/<broker>/api/gtt_api.py`.
+Angel, Dhan, Fyers, Rupeezy, Upstox and Zerodha currently provide `broker/<broker>/api/gtt_api.py`. Sandbox GTT routing precedes the live broker capability gate. GTT behavior is not identical across these modules: Angel represents OCO as independent rules; Upstox OCO opens an entry before its exits. See [broker-specific behavior](../api/order-management/placegttorder.md#broker-specific-behaviour).
 
 The pending database row is authoritative. `queue_order(...)` returns success
 after the row commits even if the best-effort Socket.IO notification fails; the
@@ -144,6 +144,14 @@ notification error is logged without creating a false 500 response.
 Order services publish typed EventBus events for asynchronous logging,
 Socket.IO updates, and configured alert delivery. A successful return does not
 mean every asynchronous subscriber has completed.
+
+### Busy refusals and uncertain order outcomes
+
+Under the opt-in gthread worker, broker pacing/guard helpers can refuse a request before sending rather than occupy a fixed worker thread through a long queue wait. Preserve `utils.broker_backpressure.BrokerBusyError`; read services use `services/broker_busy.py:broker_busy_result(...)` to return `(False, {"status":"error","message":...}, 429)`. Do not catch that refusal and turn it into an empty position book, zero funds or a successful order. Eventlet and development keep their original wait behavior.
+
+A lost response after an order write is different from a refusal before sending. The shared transport's `watch_for_unanswered_writes()` lets place/smart order services return `502` with a possible-placement message; basket/split services record it on the affected child. That error does not prove that the broker rejected the order. Reconcile with broker books before retrying, and never resend an entire multi-order request merely because one acknowledgement was ambiguous.
+
+Smart-order position reads must fail closed: a failed or malformed read is unknown, not flat. Shared position locks and caches are managed by `utils/smart_order_guard.py`; use those helpers instead of a new lock/cache around a caller. Account-wide `cancel_all_orders` and `close_position` do not filter by the `strategy` tracking label. Use the strategy module's scoped lifecycle functions when managing a module strategy.
 
 ### Internal integration rules
 
@@ -168,8 +176,8 @@ mean every asynchronous subscriber has completed.
 These are the main stateless or request-scoped functions used by OpenAlgo
 features. Import the function from the listed `services` module. The REST path
 column identifies an existing caller when one exists; it does not mean internal
-code should make an HTTP request. The active API currently contains 57
-method/path pairs.
+code should make an HTTP request. The active API currently contains 74
+method/path pairs; the [REST inventory](../api/README.md) includes the analysis and messaging routes.
 
 ### Orders and GTT
 
@@ -190,8 +198,8 @@ method/path pairs.
 | `POST /api/v1/cancelgttorder` | `cancel_gtt_order(...)` | `services/cancel_gtt_order_service.py` |
 | `POST /api/v1/gttorderbook` | `get_gtt_orderbook(...)` | `services/gtt_orderbook_service.py` |
 
-GTT support is broker-dependent. The GTT services return `501` when a broker
-does not provide the required `gtt_api` capability.
+Live GTT support is broker-dependent. The GTT services return `501` when a broker
+does not provide the required `gtt_api` capability; analyzer/sandbox mode uses the sandbox engine before this gate.
 
 ### Order and account information
 
@@ -234,6 +242,21 @@ history or `source="db"` for DuckDB/Historify history.
 | `POST /api/v1/optiongreeks` | `get_option_greeks(...)` | `services/option_greeks_service.py` |
 | `POST /api/v1/multioptiongreeks` | `get_multi_option_greeks(...)` | `services/option_greeks_service.py` |
 | `POST /api/v1/syntheticfuture` | `calculate_synthetic_future(...)` | `services/synthetic_future_service.py` |
+
+### Portfolio, SIP, and sector analytics
+
+| REST surface | Service entry point | File |
+|---|---|---|
+| `GET /api/v1/portfolio/benchmarks` | `list_benchmarks()` | `services/portfolio_service.py` |
+| `POST /api/v1/portfolio/backtest` | `run_portfolio_backtest(...)` | `services/portfolio_service.py` |
+| `POST /api/v1/portfolio/tearsheet` | `generate_tearsheet(...)` | `services/portfolio_service.py` |
+| `POST /api/v1/portfolio/holdings` | `analyse_live_holdings(...)` | `services/portfolio_service.py` |
+| `GET /api/v1/sip/frequencies` | `list_frequencies()` | `services/sip_service.py` |
+| `POST /api/v1/sip/backtest` | `run_sip_backtest(...)` | `services/sip_service.py` |
+| `GET /api/v1/sectorrotation/options` | `list_options()` | `services/sector_rotation_service.py` |
+| `POST /api/v1/sectorrotation` | `compute_sector_rotation(...)` | `services/sector_rotation_service.py` |
+
+These functions return the service tuple, but have analysis-specific parameters rather than the ordinary order/data facade signature. The REST layer verifies API keys for every analysis, including local Historify reads, and resolves broker credentials for `source="api"`; internal callers own that authentication boundary. Live-holdings analysis always requires broker access. `generate_tearsheet()` returns HTML on success; do not treat its payload as a JSON dictionary. See the [portfolio](../api/analytics-services/portfolio.md), [SIP](../api/analytics-services/sip.md), and [sector rotation](../api/analytics-services/sectorrotation.md) references for request fields and limits.
 
 ### Calendar, analyzer, and chart preferences
 
@@ -353,8 +376,16 @@ update_chart_preferences(api_key, data)
 already fetched. It costs no extra broker requests and is not bound by the
 50-symbol cap that `get_multi_option_greeks` enforces, so prefer it over a second
 Greeks call whenever a whole chain is involved. The response also carries
-`expiry_ts`, `server_ts` and `forward_price`; the forward comes from the ATM call
-and put via put-call parity, not from spot.
+`expiry_ts`, `server_ts`, `forward_price` and `forward_source`; the forward comes
+from the ATM call and put via put-call parity, not from spot. The ATM pair is
+checked by `services/parity_forward.py` and replaced only on evidence that it is
+wrong: when it sits more than 2% under the underlying LTP, or more than 2% plus
+10% a year of carry over it, and most of the priced pairs of the two strikes
+either side agree with one another and not with it, their median is the forward.
+An ATM pair with no price is stood in for by two or more of those pairs that
+agree with one another. `forward_source` is
+`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm` or `underlying`.
+`calculate_synthetic_future` applies the same check and reports the same field.
 
 ## Payload rules
 
@@ -389,7 +420,7 @@ or risk monitor when an accessor already owns the process-wide instance.
 
 | Files | Responsibility |
 |---|---|
-| `order_router_service.py` | Decides whether an eligible API-key order queues in semi-auto mode. |
+| `order_router_service.py` | Reads the order mode for every API-key order path: queues an eligible order in semi-auto mode, refuses the blocked actions there, and refuses everything when the mode cannot be read. |
 | `action_center_service.py` | Parses pending orders and calculates Action Center views/statistics. |
 | `pending_order_execution_service.py` | Dispatches approved pending orders. |
 | `sandbox_service.py` | Simulated orders, books, funds, P&L symbols, and square-off controls. |
@@ -403,7 +434,9 @@ parse_pending_order(pending_order)
 calculate_action_center_stats(orders_list)
 get_action_center_data(user_id, status_filter=None)
 
-should_route_to_pending(api_key, api_type=None)
+hold_for_approval(api_key, order_data, api_type)
+refuse_unless_auto(api_key, api_type, semi_auto_message, publish_refusal, unreadable_message=...)
+order_mode_for_api_key(api_key)
 queue_order(api_key, order_data, api_type)
 execute_approved_order(pending_order_id)
 
@@ -444,6 +477,13 @@ Feature code normally calls the public order facade and lets it select the
 sandbox or Action Center path. Direct sandbox calls are appropriate for sandbox
 administration and analyzer-only features, not as a replacement for the normal
 order facade.
+
+A new API-key order path reads the order mode through `hold_for_approval` (an
+order the Action Center can execute after approval) or `refuse_unless_auto` (an
+action Semi-Auto mode blocks), never through `database.auth_db.get_order_mode`
+directly. `get_order_mode` returns an `OrderMode`, and `UNKNOWN` when the read
+failed or the stored value is neither mode; both helpers refuse `UNKNOWN` with
+503 and send nothing, and a test fails if another module reads the mode.
 
 ### Flow automation
 
@@ -614,8 +654,8 @@ claim returns 409 rather than overwriting a completed job with `cancelled`.
 | `websocket_service.py` | Per-user broker WebSocket subscriptions and cached data access. |
 | `websocket_client.py` | Client for the OpenAlgo WebSocket proxy. |
 
-The WebSocket client and server interfaces do not use the standard REST service
-tuple. Subscription mode and symbol validation must match the WebSocket
+The WebSocket client and raw server interfaces do not use the standard REST service
+tuple. The per-user facade functions in `websocket_service.py` do return the tuple, including some disconnected-state responses with HTTP 200; inspect their success flag and payload. Subscription mode and symbol validation must match the WebSocket
 protocol documentation.
 
 Process-wide market-data access:
@@ -635,7 +675,7 @@ get_health_status()
 ```
 
 Use `subscribe_critical(...)` for risk-management callbacks. Store the returned
-subscriber ID and unsubscribe it during feature shutdown.
+subscriber ID and unsubscribe it during feature shutdown. Registering a local callback does not subscribe its symbol on the broker feed: pair it with the existing per-user subscription service. Health/freshness checks remain the caller's responsibility; validator stale/large-move warnings do not automatically block every callback.
 
 Per-user WebSocket service access:
 
@@ -662,6 +702,38 @@ client.disconnect()
 close_all_clients()
 ```
 
+### OpenScript services
+
+OpenScript is separate from chart JavaScript indicators and Python SDK `ta`. The [OpenScript guide](../openscript.md) documents its save, compile, deployment, backtest and run surfaces. These internal modules are not public `/api/v1` resources and do not share one return shape:
+
+| File | Responsibility |
+|---|---|
+| `openscript_store.py` | Saved scripts, normalization/hashes, staged writes and conflict detection |
+| `openscript_deployment.py` | Deployment identities and webhook tokens |
+| `openscript_run_config.py` | Validated per-deployment instrument/product/mode configuration |
+| `openscript_runner_service.py` | Process ownership, start/stop/adoption, status, logs, recovery and shutdown |
+| `openscript_running.py` | Durable running/stopped markers |
+| `openscript_commands.py` | Locked control commands and confirmed-close records |
+| `openscript_books.py` | Deployment-tagged order/trade/position views |
+| `openscript_instrument_service.py` | Cached instrument facts for compiler, chart and runner |
+
+Use the deployment ID rather than a script name for a deployed run: one compiled strategy can run on several instruments. A stop command is a request until the runner records close confirmation; process exit alone does not prove the broker position is flat. Follow the existing store/command locks across threads and processes; do not write their files directly.
+
+### Shared Flow and analysis helpers
+
+| File | Entry points / responsibility |
+|---|---|
+| `flow_node_contracts.py` | `default_product_for_exchange`, expiry parsing/selection, status and underlying normalization |
+| `flow_workflow_validator.py` | `validate_workflow`, `assert_valid_workflow`, legacy node-data migration and trigger configuration |
+| `flow_order_update_monitor_service.py` | `get_flow_order_update_monitor`, account-scoped order-event watches and `restore_order_update_watches` |
+| `indicator_service.py` | Cached history, bounded history windows, input resolution and `compute_indicator` for chart/Flow callers |
+| `strategy_builder_reference_service.py` | `resolve_strategy_builder_reference` and quote-exchange selection |
+| `strategy_pnl_service.py` | `pnl_from_book` / `get_strategy_pnl`; realized/cost basis from the persisted strategy book, open marks from positions |
+| `strike_profile_service.py` | `get_strike_profile` / `find_gamma_flip`; GEX and DEX by strike/expiry |
+| `broker_busy.py` | Read-service `429` normalization described above |
+
+Workflow validation belongs before activation/execution; use [Flow import contracts](flow-import-format.md) for the caller-visible payload and strict/legacy behavior. Order-update watches require a resolvable owner and are not unscoped global event listeners. Strategy P&L read failures must remain errors rather than a zero P&L signal. Strike Profile reports exposures in rupees crore and a gamma flip only when a sign change exists inside the loaded range; it is a model calculation from option-chain data.
+
 ### Options and chart analytics
 
 | Files | Responsibility |
@@ -671,13 +743,14 @@ close_all_clients()
 | `gamma_density_service.py` | Gamma-density calculation. |
 | `gex_service.py` | Gamma-exposure data. |
 | `iv_chart_service.py` | Historical IV chart data. |
-| `iv_smile_service.py` | IV smile data. |
+| `iv_smile_service.py` | IV smile data, solved off the expiry's checked forward; the response carries `forward_price` and `forward_source`. |
 | `multi_strike_oi_service.py` | Multi-strike open-interest series. |
 | `oi_profile_service.py` | Open-interest profile. |
 | `oi_tracker_service.py` | OI tracking and max-pain calculation. |
+| `oi_units.py` | Open interest in the units the price is quoted in: NFO and BFO as published, MCX lots times each contract's price units from `utils/mcx_contracts.py`; CDS, BCD, NCDEX and CRYPTO, whose unit is not known, as each caller reads them (`oi_unit` null). |
 | `straddle_chart_service.py` | Straddle chart series. |
 | `strategy_chart_service.py` | Multi-leg strategy chart series. |
-| `vol_surface_service.py` | Multi-expiry volatility surface. |
+| `vol_surface_service.py` | Multi-expiry volatility surface, each expiry solved off its own checked forward; each row of `expiries` carries `forward_price` and `forward_source`. |
 
 These services are primarily called by authenticated application blueprints,
 not by the `/api/v1` namespace.
@@ -824,9 +897,16 @@ get_option_exchange(underlying_exchange)
 check_opengreeks_availability()
 parse_option_symbol(symbol, exchange, custom_expiry_time=None)
 get_underlying_exchange(base_symbol, options_exchange)
-get_exchange_expiry_time(exchange, custom_expiry_time=None)
-get_expiry_datetime(expiry_date, exchange, custom_expiry_time=None)
+get_exchange_expiry_time(exchange, custom_expiry_time=None, base_symbol=None,
+                         *, expiry_date)
+session_close(exchange, on_date)
+expiry_session_is_over(exchange, expiry)
+get_expiry_datetime(expiry_date, exchange, custom_expiry_time=None,
+                    base_symbol=None)
 calculate_time_to_expiry(expiry)
+option_instrument(base_symbol, exchange)
+exercise_delivers_underlying(base_symbol, exchange)
+delta_after_cutoff(opt_type, underlying_price, strike, delivers_underlying)
 calculate_greeks(option_symbol, exchange, spot_price, option_price,
                  interest_rate=None, expiry_time=None, api_key=None)
 calculate_chain_greeks(strikes, ce_prices, pe_prices, forward_price,
@@ -843,8 +923,21 @@ validate_attachment_path(path)
 the `opengreeks.black76` `*_array` batch functions, rather than calling
 `calculate_greeks` per leg. Use it for anything chain-wide. `get_exchange_expiry_time`
 and `get_expiry_datetime` are the single source of truth for expiry cut-off times
-(NFO and BFO 15:30, CDS 12:30, MCX 23:30) — read them instead of re-deriving the
-policy, so time to expiry stays consistent across services.
+(NFO and BFO 15:30, CDS 12:30, CRYPTO 17:30 and its XAUT 21:30, and for MCX and
+NCO the close of the expiry day's session, which `session_close` reads from the
+market calendar). Read them instead of re-deriving the policy, so time to
+expiry stays consistent across services. The NFO and BFO
+cut-off is when an expiring contract's settlement price is fixed, not when it
+stops trading: a stock option trades to 15:45 on its expiry day and still has
+no time value after 15:30. `calculate_time_to_expiry` returns the real time
+left, with no minimum, and zero at and after the cut-off. From there to the
+close of that day's session `calculate_greeks` and the option chain answer the
+leg's intrinsic value, no time value, no implied volatility, zero gamma, theta,
+vega and rho, and the delta of `delta_after_cutoff`: 1 or -1 for an
+in-the-money leg that `exercise_delivers_underlying` says is settled by
+delivery, 0 otherwise. `OPTION_SETTLEMENT` is the one table of which contracts
+those are. Once `expiry_session_is_over`, the contract has expired:
+`calculate_greeks` refuses it and the chain carries no Greeks.
 
 The following public-named functions are implementation helpers, not stable
 feature contracts: `import_broker_module`, `import_broker_gtt_module`,

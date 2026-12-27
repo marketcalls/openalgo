@@ -28,6 +28,7 @@ import {
 } from '@/api/openscriptRunner'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { cn } from '@/lib/utils'
+import { MICRO, NOTE, panelButton, segment } from './panels/panelStyles'
 
 type Tab = 'orders' | 'trades' | 'positions'
 
@@ -81,7 +82,7 @@ function cellOf(row: Record<string, unknown>, column: Column): unknown {
 }
 
 function shown(value: unknown): string {
-  if (value === null) return '-'
+  if (value === null) return '--'
   if (typeof value === 'number') {
     return Number.isInteger(value) ? String(value) : value.toFixed(2)
   }
@@ -123,10 +124,12 @@ export function StrategyBooks({ deployment, revision = 0 }: Props) {
       const controller = new AbortController()
       inflight.current = controller
       setLoading(true)
-      const answered = await READ[which](deployment, controller.signal)
-      if (!controller.signal.aborted) {
-        setBook(answered)
-        setLoading(false)
+      try {
+        const answered = await READ[which](deployment, controller.signal)
+        if (!controller.signal.aborted) setBook(answered)
+      } finally {
+        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- the reset is in finally; it skips only a load that a newer one aborted, whose spinner belongs to the newer load
+        if (!controller.signal.aborted) setLoading(false)
       }
     },
     [deployment]
@@ -167,18 +170,13 @@ export function StrategyBooks({ deployment, revision = 0 }: Props) {
   const columns = COLUMNS[tab]
 
   return (
-    <div className="flex flex-col gap-1.5 rounded bg-muted/30 p-1.5">
-      <div className="flex gap-1">
+    <div className="flex flex-col gap-2 rounded-md bg-raised p-2">
+      <div className="flex items-center gap-1">
         {(['orders', 'trades', 'positions'] as const).map((one) => (
           <button
             key={one}
             type="button"
-            className={cn(
-              'rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide',
-              tab === one
-                ? 'bg-accent text-foreground'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
+            className={segment(tab === one)}
             onClick={() => setTab(one)}
           >
             {LABEL[one]}
@@ -186,17 +184,17 @@ export function StrategyBooks({ deployment, revision = 0 }: Props) {
         ))}
         <button
           type="button"
-          className="ml-auto rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:text-foreground"
+          className={panelButton('ghost', 'xs', 'ml-auto text-text-2')}
           onClick={() => void load(tab)}
         >
           {loading ? 'Reading' : 'Refresh'}
         </button>
       </div>
 
-      {book?.problem && <p className="px-1 py-1 text-[10px] text-destructive">{book.problem}</p>}
+      {book?.problem && <p className="px-1 py-1 text-xs text-loss">{book.problem}</p>}
 
       {!book?.problem && book && book.rows.length === 0 && (
-        <p className="px-1 py-1 text-[10px] text-muted-foreground">
+        <p className="px-1 py-1 text-xs text-text-3">
           {tab === 'positions'
             ? 'No contracts from this strategy.'
             : `No ${LABEL[tab].toLowerCase()} from this strategy yet.`}
@@ -204,15 +202,15 @@ export function StrategyBooks({ deployment, revision = 0 }: Props) {
       )}
 
       {!book?.problem && book && book.rows.length > 0 && (
-        <div className="max-h-48 overflow-auto rounded border border-border">
-          <table className="w-full text-[10px]">
-            <thead className="sticky top-0 bg-muted/80 text-muted-foreground">
-              <tr>
+        <div className="max-h-48 overflow-auto rounded-md border border-line bg-background">
+          <table className="w-full text-xs">
+            <thead className={cn('sticky top-0 bg-raised', MICRO)}>
+              <tr className="h-7">
                 {columns.map((column) => (
                   <th
                     key={column.label}
                     className={cn(
-                      'px-1.5 py-1 font-normal',
+                      'px-2 font-medium whitespace-nowrap',
                       column.align === 'right' ? 'text-right' : 'text-left'
                     )}
                   >
@@ -221,14 +219,14 @@ export function StrategyBooks({ deployment, revision = 0 }: Props) {
                 ))}
               </tr>
             </thead>
-            <tbody className="font-mono tabular-nums">
+            <tbody className="font-mono tabular-nums text-foreground">
               {book.rows.map((row, at) => (
                 <tr
                   // The broker's own reference where there is one. Falling back
                   // to the index keeps a book renderable from a source that
                   // numbers nothing, which is better than refusing to draw it.
                   key={String(row.orderid ?? row.tradeid ?? `${row.symbol}-${at}`)}
-                  className="border-t border-border"
+                  className="h-7 border-t border-grid hover:bg-raised"
                 >
                   {columns.map((column) => {
                     const value = cellOf(row, column)
@@ -237,10 +235,10 @@ export function StrategyBooks({ deployment, revision = 0 }: Props) {
                       <td
                         key={column.label}
                         className={cn(
-                          'px-1.5 py-1',
+                          'px-2',
                           column.align === 'right' ? 'text-right' : 'text-left',
-                          way > 0 && 'text-emerald-500',
-                          way < 0 && 'text-destructive'
+                          way > 0 && 'text-profit',
+                          way < 0 && 'text-loss'
                         )}
                       >
                         {shown(value)}
@@ -255,7 +253,7 @@ export function StrategyBooks({ deployment, revision = 0 }: Props) {
       )}
 
       {tab === 'positions' && book && book.rows.length > 0 && (
-        <p className="px-1 text-[10px] leading-relaxed text-muted-foreground">
+        <p className={cn(NOTE, 'px-1')}>
           A position is held per contract and carries no strategy, so a row here may include size
           another strategy or a manual order opened. This says what you are in because of this
           strategy, not what the strategy is worth.

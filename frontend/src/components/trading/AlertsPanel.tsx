@@ -20,7 +20,7 @@
  * never happened are different things and the panel has to tell them apart.
  */
 
-import { Bell, Eraser, Loader2, MoreHorizontal, Pause, Play, Settings2, Trash2 } from 'lucide-react'
+import { Loader2, Play } from 'lucide-react'
 import type { Alert } from 'openalgo-charts'
 import { useMemo, useState } from 'react'
 import {
@@ -30,9 +30,24 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { ChromeIcon, lineStroke24 } from '@/lib/trading/glyphs'
 import type { AlertFire, AlertsView } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 import { PANEL_HEADER, PanelShell } from './panelShell'
+import {
+  COUNT,
+  FIELD,
+  HELP,
+  ICON_BTN,
+  panelButton,
+  ROW_BTN,
+  RULE,
+  SUBTITLE,
+  TAG,
+  TITLE,
+  underlineTab,
+} from './panels/panelStyles'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 
 interface Props {
   /** The chart's controller and clock, or null while no chart is ready. */
@@ -79,16 +94,17 @@ const STATE_LABEL: Record<Alert['state'], string> = {
 /**
  * The colour of the state dot.
  *
- * Only two of the four are coloured. An alert that is watching and one that has
- * just fired are the two a glance down the list is looking for; stopped and
- * expired are the absence of that, and giving them a colour each would make
- * four things compete for the same glance.
+ * Only one of the four carries a hue. An alert that has just fired is what a
+ * glance down the list is looking for; one that is watching is the steady
+ * state, in the secondary text colour rather than the accent, which would read
+ * as "the current thing" (and in Analyzer is the same cyan as info). Stopped
+ * and expired are the absence of both and sit quieter still.
  */
 const STATE_DOT: Record<Alert['state'], string> = {
-  armed: 'bg-emerald-500',
-  triggered: 'bg-primary',
-  expired: 'bg-muted-foreground/40',
-  disabled: 'bg-muted-foreground/40',
+  armed: 'bg-text-2',
+  triggered: 'bg-warning',
+  expired: 'bg-text-3',
+  disabled: 'bg-text-3',
 }
 
 /** Sorted so the ones still watching come first, then fired, then the rest. */
@@ -162,27 +178,15 @@ function TabButton({
       role="tab"
       aria-selected={active}
       onClick={onClick}
-      className={cn(
-        '-mb-px inline-flex items-center gap-1.5 border-b-2 px-2 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-        active
-          ? 'border-primary text-foreground'
-          : 'border-transparent text-muted-foreground hover:text-foreground'
-      )}
+      className={underlineTab(active)}
     >
       {label}
-      <span
-        className={cn(
-          'rounded px-1 text-[10px] leading-4 tabular-nums',
-          active ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground'
-        )}
-      >
-        {count}
-      </span>
+      <span className={COUNT}>{count}</span>
     </button>
   )
 }
 
-/** A hover action on a row: invisible until the row is under the pointer or focused. */
+/** An action on a row, shown at rest: a control that appears only under a pointer is one a touch screen never finds. */
 function RowAction({
   label,
   onClick,
@@ -200,10 +204,7 @@ function RowAction({
       aria-label={label}
       title={label}
       onClick={onClick}
-      className={cn(
-        'shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring group-hover:opacity-100',
-        danger && 'hover:text-destructive'
-      )}
+      className={cn(ROW_BTN, danger && 'hover:text-loss')}
     >
       {children}
     </button>
@@ -294,10 +295,10 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
       storageKey="trading.panel.alerts.width"
       defaultWidth={340}
     >
-      <div className={PANEL_HEADER}>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium">Alerts</div>
-          <div className="truncate text-[10px] text-muted-foreground">{paneLabel}</div>
+      <div className={cn(PANEL_HEADER, RULE)}>
+        <div className="flex min-w-0 flex-1 items-baseline gap-2 px-1">
+          <div className={TITLE}>Alerts</div>
+          <div className={SUBTITLE}>{paneLabel}</div>
         </div>
         {/* No New button. An alert is made where the price is, by
             right-clicking the chart at it, and a button here would be a second
@@ -310,9 +311,9 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
               type="button"
               aria-label="Alert list actions"
               disabled={view === null}
-              className="shrink-0 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
+              className={ICON_BTN}
             >
-              <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
+              <ChromeIcon id="more" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
@@ -346,7 +347,11 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
         </DropdownMenu>
       </div>
 
-      <div role="tablist" aria-label="Alerts and log" className="flex shrink-0 gap-1 border-b px-2">
+      <div
+        role="tablist"
+        aria-label="Alerts and log"
+        className={cn('flex shrink-0 gap-1 border-b px-2', RULE)}
+      >
         <TabButton
           label="Alerts"
           count={alerts.length}
@@ -361,28 +366,37 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
         />
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 border-b px-2 py-2">
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={tab === 'alerts' ? 'Search alerts' : 'Search log'}
-          aria-label={tab === 'alerts' ? 'Search alerts' : 'Search log'}
-          className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
-        />
+      <div className={cn('flex shrink-0 items-center gap-1.5 border-b px-2 py-2', RULE)}>
+        <div className="relative flex min-w-0 flex-1">
+          <ChromeIcon
+            id="search"
+            size={14}
+            className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-text-3"
+          />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder={tab === 'alerts' ? 'Search alerts' : 'Search log'}
+            aria-label={tab === 'alerts' ? 'Search alerts' : 'Search log'}
+            className={cn(FIELD, 'w-full pl-8')}
+          />
+        </div>
         {tab === 'alerts' && (
-          <select
-            value={sort}
-            onChange={(event) => setSort(event.target.value as Sort)}
-            aria-label="Sort alerts"
-            className="h-8 shrink-0 rounded-md border border-input bg-background px-1.5 text-[11px] outline-none focus-visible:ring-1 focus-visible:ring-ring"
-          >
-            {SORTS.map((one) => (
-              <option key={one.value} value={one.value}>
-                {one.label}
-              </option>
-            ))}
-          </select>
+          <SelectFrame className="shrink-0">
+            <select
+              value={sort}
+              onChange={(event) => setSort(event.target.value as Sort)}
+              aria-label="Sort alerts"
+              className={cn(FIELD, FRAMED_SELECT)}
+            >
+              {SORTS.map((one) => (
+                <option key={one.value} value={one.value}>
+                  {one.label}
+                </option>
+              ))}
+            </select>
+          </SelectFrame>
         )}
         {tab === 'log' && (
           // On the tab it acts on, rather than in the menu beside "Stop all".
@@ -392,9 +406,9 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
             type="button"
             onClick={onClearLog}
             disabled={log.length === 0}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-input px-2 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
+            className={panelButton('outline', 'sm', 'h-8')}
           >
-            <Eraser className="h-3 w-3" strokeWidth={1.5} />
+            <ChromeIcon id="eraser" size={14} className="size-3.5" />
             Clear
           </button>
         )}
@@ -403,13 +417,13 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
       <div className="min-h-0 flex-1 overflow-y-auto">
         {view === null ? (
           <div className="flex items-center justify-center py-10">
-            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" strokeWidth={1.5} />
+            <Loader2 className="size-4 animate-spin text-text-3" strokeWidth={lineStroke24(16)} />
           </div>
         ) : tab === 'alerts' ? (
           shown.length === 0 ? (
             <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
-              <Bell className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
-              <p className="max-w-[17rem] text-xs leading-relaxed text-muted-foreground">
+              <ChromeIcon id="bell" size={24} className="text-text-3" />
+              <p className={cn(HELP, 'max-w-[17rem]')}>
                 {alerts.length === 0
                   ? 'No alerts on this chart yet. Right-click the chart at a price to set one there and then, or use Alerts on the toolbar for one that needs a condition the defaults do not give it.'
                   : 'No alert matches that search.'}
@@ -419,35 +433,37 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
             shown.map((alert) => (
               <div
                 key={alert.id}
-                className="group flex items-start gap-2 border-b px-2 py-2 last:border-b-0 hover:bg-accent/50"
+                className="group flex items-start gap-2 border-b border-grid px-3 py-2 last:border-b-0 hover:bg-raised"
               >
                 <span
-                  className={cn('mt-1.5 h-2 w-2 shrink-0 rounded-full', STATE_DOT[alert.state])}
+                  className={cn('mt-[5px] size-1.5 shrink-0 rounded-full', STATE_DOT[alert.state])}
                   aria-hidden="true"
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline gap-1.5">
-                    <p className="min-w-0 flex-1 truncate text-xs font-medium">{alert.title}</p>
+                    <p className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                      {alert.title}
+                    </p>
                     {alert.lastTriggeredAt !== undefined && (
-                      <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                      <span className="shrink-0 font-mono text-xs tabular-nums text-text-3">
                         {firedText(alert.lastTriggeredAt)}
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                  <p className="mt-0.5 truncate text-xs text-text-2">
                     {alert.message?.trim() || conditionText(alert)}
                   </p>
-                  <div className="mt-1 flex items-center gap-1.5">
+                  <div className="mt-1 flex items-center gap-2">
                     {alert.scope.symbol && (
-                      <span className="shrink-0 rounded border border-border px-1 text-[10px] leading-4 text-muted-foreground">
+                      <span className={TAG}>
                         {alert.scope.symbol}
                         {alert.scope.interval ? ` · ${alert.scope.interval}` : ''}
                       </span>
                     )}
                     <span
                       className={cn(
-                        'shrink-0 text-[10px]',
-                        alert.state === 'armed' ? 'text-emerald-500' : 'text-muted-foreground'
+                        'shrink-0 text-xs',
+                        alert.state === 'armed' ? 'text-text-2' : 'text-text-3'
                       )}
                     >
                       {STATE_LABEL[alert.state]}
@@ -462,9 +478,7 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
                     timeframe to go back to.
                   */}
                   {paused[alert.id] && (
-                    <p className="mt-1 text-[10px] leading-4 text-amber-600 dark:text-amber-500">
-                      {paused[alert.id]}
-                    </p>
+                    <p className="mt-1 text-xs leading-4 text-warning">{paused[alert.id]}</p>
                   )}
                 </div>
                 <RowAction
@@ -478,28 +492,28 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
                   }
                 >
                   {alert.state === 'disabled' ? (
-                    <Play className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <Play className="size-3.5" strokeWidth={lineStroke24(14)} />
                   ) : (
-                    <Pause className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    <ChromeIcon id="pause" size={14} />
                   )}
                 </RowAction>
                 <RowAction label={`Edit ${alert.title}`} onClick={() => onEdit(alert.id)}>
-                  <Settings2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <ChromeIcon id="settings" size={14} />
                 </RowAction>
                 <RowAction
                   label={`Delete ${alert.title}`}
                   danger
                   onClick={() => view.alerts.remove(alert.id)}
                 >
-                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                  <ChromeIcon id="trash" size={14} />
                 </RowAction>
               </div>
             ))
           )
         ) : shownLog.length === 0 ? (
           <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
-            <Bell className="h-6 w-6 text-muted-foreground" strokeWidth={1.5} />
-            <p className="max-w-[17rem] text-xs leading-relaxed text-muted-foreground">
+            <ChromeIcon id="bell" size={24} className="text-text-3" />
+            <p className={cn(HELP, 'max-w-[17rem]')}>
               {log.length === 0
                 ? 'Nothing has fired yet. Alerts are evaluated by the chart that is open, so one only fires while /trading is running. What fires is kept here afterwards.'
                 : 'No firing matches that search.'}
@@ -507,26 +521,22 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
           </div>
         ) : (
           shownLog.map((fire) => (
-            <div key={fire.key} className="border-b px-2 py-2 last:border-b-0">
+            <div key={fire.key} className="border-b border-grid px-3 py-2 last:border-b-0">
               <div className="flex items-baseline gap-1.5">
-                <p className="min-w-0 flex-1 truncate text-xs font-medium">{fire.title}</p>
-                <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                <p className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                  {fire.title}
+                </p>
+                <span className="shrink-0 font-mono text-xs tabular-nums text-text-3">
                   {firedText(fire.firedAt)}
                 </span>
               </div>
               {fire.message.trim() !== '' && (
-                <p className="mt-0.5 break-words text-[11px] text-muted-foreground">
-                  {fire.message}
-                </p>
+                <p className="mt-0.5 break-words text-xs text-text-2">{fire.message}</p>
               )}
-              <div className="mt-1 flex items-center gap-1.5">
-                {fire.symbol && (
-                  <span className="shrink-0 rounded border border-border px-1 text-[10px] leading-4 text-muted-foreground">
-                    {fire.symbol}
-                  </span>
-                )}
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                {fire.symbol && <span className={TAG}>{fire.symbol}</span>}
                 {fire.price !== undefined && (
-                  <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
+                  <span className="shrink-0 font-mono text-xs tabular-nums text-text-3">
                     at {fire.price}
                   </span>
                 )}
@@ -537,10 +547,7 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
                   alert fired.
                 */}
                 {fire.delivered?.map((channel) => (
-                  <span
-                    key={channel}
-                    className="shrink-0 rounded bg-muted px-1 text-[10px] leading-4 text-muted-foreground"
-                  >
+                  <span key={channel} className={cn(TAG, 'font-sans')}>
                     {channel}
                   </span>
                 ))}

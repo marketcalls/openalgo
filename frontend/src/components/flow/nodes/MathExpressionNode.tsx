@@ -26,35 +26,30 @@ export const MathExpressionNode = memo(({ data, selected }: MathExpressionNodePr
   const displayExpr = expression.length > 25 ? `${expression.substring(0, 22)}...` : expression
 
   return (
-    <div
-      className={cn(
-        'workflow-node min-w-[140px] border-purple-500/50 bg-purple-500/5',
-        selected && 'selected'
-      )}
-    >
-      <Handle type="target" position={Position.Top} className="!bg-purple-500" />
-      <div className="p-2">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className="node-icon bg-purple-500/20">
-            <Sigma className="h-3 w-3 text-purple-500" />
+    <div className={cn('workflow-node', selected && 'selected')}>
+      <Handle type="target" position={Position.Top} />
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
+            <Sigma className="h-3 w-3" />
           </div>
-          <span className="node-title">Math</span>
+          <span className="text-sm leading-5 font-medium">Math</span>
         </div>
 
         {expression ? (
           <div className="space-y-1">
-            <div className="rounded bg-muted/50 px-2 py-1">
-              <code className="text-[10px] text-purple-400 font-mono">{displayExpr}</code>
+            <div className="rounded-sm bg-pressed px-2 py-1">
+              <code className="text-xs text-foreground font-mono">{displayExpr}</code>
             </div>
-            <div className="text-[9px] text-muted-foreground text-center">{outputVar} = ...</div>
+            <div className="text-xs text-text-2 text-center">{outputVar} = ...</div>
           </div>
         ) : (
-          <div className="rounded bg-muted/50 px-2 py-1 text-center">
-            <span className="text-[10px] text-muted-foreground">Configure expression</span>
+          <div className="rounded-sm bg-pressed px-2 py-1 text-center">
+            <span className="text-xs text-text-2">Configure expression</span>
           </div>
         )}
       </div>
-      <Handle type="source" position={Position.Bottom} className="!bg-purple-500" />
+      <Handle type="source" position={Position.Bottom} />
     </div>
   )
 })

@@ -12,6 +12,9 @@ import { ensureCalendarIntervals } from '@/lib/chart/intervalRegistry'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { IntervalGroup } from '@/lib/trading/intervals'
 import { cn } from '@/lib/utils'
+import { CloseButton } from './dialogs/DialogParts'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
+import { TB_HIT } from './toolbarStyles'
 
 const PRESETS = [
   '1s',
@@ -120,9 +123,11 @@ export function TimeframeMenu({
     }
   }
   return (
-    <div className="flex shrink-0 items-center gap-1" data-timeframe-controls>
+    <div className="flex shrink-0 items-center self-stretch" data-timeframe-controls>
+      {/* As tall as the band, so the taller touch target of each interval is not
+          clipped by the strip's own scrolling. */}
       <div
-        className="hidden max-w-56 items-center gap-0.5 overflow-x-auto sm:flex"
+        className="no-scrollbar hidden max-w-56 items-center self-stretch overflow-x-auto sm:flex"
         role="toolbar"
         aria-label="Favorite intervals"
       >
@@ -135,40 +140,62 @@ export function TimeframeMenu({
             disabled={!canSelectInterval(code)}
             onClick={() => choose(code)}
             className={cn(
-              'h-8 shrink-0 rounded px-1.5 text-xs text-muted-foreground hover:bg-accent disabled:opacity-40',
-              identity(current) === identity(code) && 'bg-primary/10 text-primary'
+              'h-[var(--tb-size,1.75rem)] min-w-[var(--tb-size,1.5rem)] shrink-0 rounded-md px-1 font-mono text-xs leading-4 font-medium text-text-2 transition-colors duration-120 ease-out hover:bg-surface hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none',
+              TB_HIT,
+              identity(current) === identity(code) && 'bg-pressed text-foreground hover:bg-pressed'
             )}
           >
             {code}
           </button>
         ))}
+        {/* The strip's right end. With room to spare it is a short gap before
+            the menu; once there are more favourites than fit, it sticks to the
+            edge and fades the ones underneath, so the strip says it scrolls
+            without a scrollbar in the band. */}
+        {favorites.length > 0 && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none sticky right-0 w-2 shrink-0 self-stretch bg-linear-to-r from-transparent to-canvas"
+          />
+        )}
       </div>
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded px-2 text-sm font-semibold hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+            className={cn(
+              'inline-flex h-[var(--tb-size,1.75rem)] min-w-6 shrink-0 items-center justify-center gap-0.5 rounded-md px-1 font-mono text-xs leading-4 font-medium text-foreground transition-colors duration-120 ease-out hover:bg-surface focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-pressed motion-reduce:transition-none',
+              TB_HIT
+            )}
             aria-label={`Interval ${current}`}
           >
-            {current || '-'}
-            <ChromeIcon id="chevron-down" size={14} />
+            {/* The current interval is always named here, even when it is also
+                a favourite: a strip with more favourites than fit can scroll
+                the lit one out of view, and the toolbar must still say which
+                interval the chart is on. */}
+            <span>{current || '--'}</span>
+            <ChromeIcon
+              id="chevron-down"
+              size={12}
+              className="text-text-3 [[data-state=open]>&]:text-foreground"
+            />
           </button>
         </PopoverTrigger>
         <PopoverContent
           container={container}
           align="start"
-          className="flex max-h-[min(36rem,var(--radix-popover-content-available-height))] w-72 max-w-[calc(100vw-1rem)] flex-col gap-0 p-1.5"
+          className="flex max-h-[min(36rem,var(--radix-popover-content-available-height))] w-72 max-w-[calc(100vw-1rem)] flex-col gap-0 p-[3px]"
           aria-label="Timeframes"
         >
           <button
             type="button"
-            className="flex h-10 shrink-0 items-center gap-2 rounded px-2 text-sm hover:bg-accent"
+            className="flex h-8 shrink-0 items-center gap-2 rounded-sm px-2 text-xs font-medium text-foreground hover:bg-pressed focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:h-11"
             onClick={() => {
               setOpen(false)
               setAdding(true)
             }}
           >
-            <ChromeIcon id="plus" size={18} />
+            <ChromeIcon id="plus" size={16} className="text-text-2" />
             Add custom interval
           </button>
           <div className="min-h-0 overflow-y-auto overscroll-contain">
@@ -181,10 +208,10 @@ export function TimeframeMenu({
                 )
               if (!rows.length) return null
               return (
-                <section key={group} className="border-t py-1">
+                <section key={group} className="mt-1 border-t border-line pt-1">
                   <button
                     type="button"
-                    className="flex h-9 w-full items-center justify-between px-2 text-xs uppercase tracking-wide text-muted-foreground"
+                    className="flex h-6 w-full items-center justify-between rounded-sm pr-1.5 pl-2 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%] hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:h-11"
                     aria-expanded={!folded.has(group)}
                     onClick={() =>
                       setFolded((before) => {
@@ -196,7 +223,7 @@ export function TimeframeMenu({
                     }
                   >
                     {GROUP_NAMES[index]}
-                    <ChromeIcon id={folded.has(group) ? 'chevron-down' : 'chevron-up'} size={14} />
+                    <ChromeIcon id={folded.has(group) ? 'chevron-down' : 'chevron-up'} size={12} />
                   </button>
                   {!folded.has(group) &&
                     rows.map((code) => {
@@ -208,13 +235,13 @@ export function TimeframeMenu({
                         <div
                           key={key}
                           className={cn(
-                            'grid grid-cols-[minmax(0,1fr)_2rem_2rem] items-center rounded hover:bg-accent',
-                            selected && 'bg-primary/10 text-primary'
+                            'grid grid-cols-[minmax(0,1fr)_1.5rem_1.5rem] items-center rounded-sm pr-0.5 text-foreground hover:bg-pressed max-md:grid-cols-[minmax(0,1fr)_2rem_2rem]',
+                            selected && 'bg-brand-soft text-brand hover:bg-brand-soft'
                           )}
                         >
                           <button
                             type="button"
-                            className="min-h-10 truncate rounded px-2 text-left text-sm disabled:opacity-40"
+                            className="h-7 truncate rounded-sm px-2 text-left text-xs leading-4 font-medium focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:opacity-50 max-md:h-10"
                             aria-pressed={selected}
                             disabled={!enabled}
                             title={
@@ -229,7 +256,7 @@ export function TimeframeMenu({
                           {customKeys.has(key) ? (
                             <button
                               type="button"
-                              className="flex h-8 w-8 items-center justify-center rounded text-muted-foreground hover:bg-foreground/10"
+                              className="flex size-6 items-center justify-center rounded-sm text-text-3 hover:text-foreground max-md:size-8"
                               aria-label={`Remove ${text}`}
                               onClick={() => preferences.removeCustom(code)}
                             >
@@ -241,8 +268,10 @@ export function TimeframeMenu({
                           <button
                             type="button"
                             className={cn(
-                              'flex h-8 w-8 items-center justify-center rounded hover:bg-foreground/10',
-                              favoriteKeys.has(key) ? 'text-primary' : 'text-muted-foreground'
+                              'flex size-6 items-center justify-center rounded-sm max-md:size-8',
+                              favoriteKeys.has(key)
+                                ? 'text-brand'
+                                : 'text-text-3 hover:text-foreground'
                             )}
                             aria-label={`${favoriteKeys.has(key) ? 'Remove' : 'Add'} ${text} ${favoriteKeys.has(key) ? 'from' : 'to'} favorites`}
                             aria-pressed={favoriteKeys.has(key)}
@@ -324,22 +353,15 @@ function CustomIntervalDialog({
       <DialogContent
         container={container}
         showCloseButton={false}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
+        className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-md"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           input.current?.focus()
         }}
       >
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3 pt-4 pr-4 pb-2 pl-5">
           <DialogTitle>Add custom interval</DialogTitle>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded hover:bg-accent"
-          >
-            <ChromeIcon id="close" size={18} />
-          </button>
+          <CloseButton onClick={onClose} />
         </div>
         <DialogDescription className="sr-only">
           Choose the interval type and a positive whole number.
@@ -349,23 +371,32 @@ function CustomIntervalDialog({
             event.preventDefault()
             submit()
           }}
-          className="grid gap-5 pt-2"
+          className="grid"
         >
-          <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-3">
-            <label htmlFor={`${id}-type`}>Type</label>
-            <select
-              id={`${id}-type`}
-              value={unit}
-              onChange={(event) => setUnit(event.target.value as TimeframeUnit)}
-              className="h-10 w-full rounded-md border bg-background px-3 text-sm focus:ring-2 focus:ring-ring"
-            >
-              {UNITS.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </select>
-            <label htmlFor={`${id}-count`}>Interval</label>
+          <div className="grid grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 px-5 pt-2">
+            <label htmlFor={`${id}-type`} className="text-sm font-medium">
+              Type
+            </label>
+            <SelectFrame>
+              <select
+                id={`${id}-type`}
+                value={unit}
+                onChange={(event) => setUnit(event.target.value as TimeframeUnit)}
+                className={cn(
+                  'h-9 rounded-md border border-edge bg-raised pl-[9px] text-sm text-foreground outline-none focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:h-11',
+                  FRAMED_SELECT
+                )}
+              >
+                {UNITS.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </SelectFrame>
+            <label htmlFor={`${id}-count`} className="text-sm font-medium">
+              Interval
+            </label>
             <input
               ref={input}
               id={`${id}-count`}
@@ -379,11 +410,13 @@ function CustomIntervalDialog({
                 setCount(event.target.value)
                 setFailure('')
               }}
-              className="h-10 w-full rounded-md border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+              className="h-9 w-full rounded-md border border-edge bg-raised px-[9px] text-right font-mono text-sm text-foreground tabular-nums outline-none focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:h-11"
             />
           </div>
-          <output className="min-h-5 text-sm text-muted-foreground">{reason || failure}</output>
-          <div className="flex justify-end gap-2 border-t pt-4">
+          <output className="min-h-12 px-5 pt-3 pb-4 text-sm text-text-2">
+            {reason || failure}
+          </output>
+          <div className="flex justify-end gap-2 border-t border-line px-5 py-3 [--tw-border-style:var(--rule-style)] max-sm:flex-col-reverse max-sm:items-stretch">
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>

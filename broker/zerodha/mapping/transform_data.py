@@ -4,6 +4,12 @@
 from broker.zerodha.mapping.mcx_contract_size import to_kite_quantity
 from database.token_db import get_br_symbol
 
+# Kite refuses a MARKET or SL-M order sent through the API without
+# market_protection, on a new order and on a modify alike. "-1" asks Kite to
+# apply its own automatic protection.
+MARKET_PROTECTED_ORDER_TYPES = frozenset({"MARKET", "SL-M"})
+AUTO_MARKET_PROTECTION = "-1"
+
 
 def _kite_qty(value, symbol, exchange, default="0", field="Quantity"):
     """Convert an outbound quantity field from OpenAlgo units to Kite contracts.
@@ -44,7 +50,7 @@ def transform_data(data, tag="openalgo"):
             field="Disclosed quantity",
         ),
         "validity": "DAY",
-        "market_protection": "-1",
+        "market_protection": AUTO_MARKET_PROTECTION,
         "tag": tag,
     }
 
@@ -56,8 +62,9 @@ def transform_data(data, tag="openalgo"):
 
 def transform_modify_order_data(data):
     symbol, exchange = data.get("symbol"), data.get("exchange")
-    return {
-        "order_type": map_order_type(data["pricetype"]),
+    order_type = map_order_type(data["pricetype"])
+    transformed = {
+        "order_type": order_type,
         "quantity": _kite_qty(data["quantity"], symbol, exchange),
         "price": data["price"],
         "trigger_price": data.get("trigger_price", "0"),
@@ -66,6 +73,10 @@ def transform_modify_order_data(data):
         ),
         "validity": "DAY",
     }
+    # LIMIT and SL carry no market_protection at all, not a zero.
+    if order_type in MARKET_PROTECTED_ORDER_TYPES:
+        transformed["market_protection"] = AUTO_MARKET_PROTECTION
+    return transformed
 
 
 def map_order_type(pricetype):

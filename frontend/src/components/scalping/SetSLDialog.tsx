@@ -2,7 +2,7 @@
  * SetSLDialog — configure a leg's stop-loss and optional auto-trailing.
  * Configure a leg's stop-loss: initial stop-loss + trailing step + enable toggle + target.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -13,10 +13,19 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { KeyValueList } from '@/components/ui/key-value-list'
 import { Label } from '@/components/ui/label'
 import type { SLState } from '@/hooks/useTrailingSL'
 import { priceDecimals } from '@/lib/scalpingPrice'
+import { cn } from '@/lib/utils'
 import type { ScalpingAction, ScalpingProduct, SelectedLeg } from '@/types/scalping'
+
+// A sheet from the bottom edge on a phone, a 440 dialog above it.
+const SHEET =
+  'sm:max-w-[440px] max-md:top-auto max-md:bottom-0 max-md:left-0 max-md:max-h-[90dvh] max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:overflow-y-auto max-md:rounded-b-none max-md:p-4 max-md:pb-[calc(1rem+env(safe-area-inset-bottom))]'
+// Prices are figures: mono and right-aligned, touch height on a phone.
+const FIGURE_INPUT = 'h-11 text-right font-mono md:h-9'
+const FOOTER_BUTTON = 'max-md:h-11 max-md:text-base'
 
 interface SetSLDialogProps {
   open: boolean
@@ -50,21 +59,23 @@ export function SetSLDialog({
   const [trailingStep, setTrailingStep] = useState('')
   const [targetPrice, setTargetPrice] = useState('')
 
-  // Seed fields when the dialog opens.
-  useEffect(() => {
-    if (!open) return
-    if (existing) {
-      setStoploss(String(existing.initialSl))
-      setTrailingEnabled(existing.trailingEnabled)
-      setTrailingStep(existing.trailingStep ? String(existing.trailingStep) : '')
-      setTargetPrice(existing.target ? String(existing.target) : '')
-    } else {
-      setStoploss('')
-      setTrailingEnabled(false)
-      setTrailingStep('')
-      setTargetPrice('')
+  // Seed fields when the dialog opens, and again if the stop it was opened
+  // for changes while it is open. Done during render, against the inputs the
+  // fields were last seeded from, so the dialog never paints one frame of the
+  // previous leg's values the way an effect would.
+  const [seededFrom, setSeededFrom] = useState<{ open: boolean; existing?: SLState }>({
+    open: false,
+    existing,
+  })
+  if (open !== seededFrom.open || existing !== seededFrom.existing) {
+    setSeededFrom({ open, existing })
+    if (open) {
+      setStoploss(existing ? String(existing.initialSl) : '')
+      setTrailingEnabled(existing ? existing.trailingEnabled : false)
+      setTrailingStep(existing?.trailingStep ? String(existing.trailingStep) : '')
+      setTargetPrice(existing?.target ? String(existing.target) : '')
     }
-  }, [open, existing])
+  }
 
   // Currency derivatives (CDS/BCD) display to 4 decimals; everything else to 2.
   const decimals = priceDecimals(leg?.exchange)
@@ -128,41 +139,44 @@ export function SetSLDialog({
     onOpenChange(false)
   }
 
+  const fieldError = (error: string | null | undefined) =>
+    error ? 'border-loss focus-visible:border-loss focus-visible:ring-loss/30' : undefined
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className={SHEET}>
+        <span
+          aria-hidden="true"
+          className="mx-auto -mt-1 h-1 w-9 rounded-full bg-line-strong md:hidden"
+        />
         <DialogHeader>
-          <DialogTitle>SL · Target · Trailing — {leg?.symbol ?? ''}</DialogTitle>
+          <DialogTitle>
+            SL · Target · Trailing —{' '}
+            <span className="inline-block max-w-full font-mono font-medium break-all">
+              {leg?.symbol ?? ''}
+            </span>
+          </DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <span className="text-muted-foreground">Entry</span>
-              <div className="font-mono">{entryPrice > 0 ? entryPrice.toFixed(decimals) : '—'}</div>
-            </div>
-            <div>
-              <span className="text-muted-foreground">LTP</span>
-              <div className="font-mono">{ltp != null ? ltp.toFixed(decimals) : '—'}</div>
-            </div>
-            <div>
-              <span className="text-muted-foreground">Side</span>
-              <div className="font-mono">{side}</div>
-            </div>
-            <div>
-              <span className="text-muted-foreground">Qty</span>
-              <div className="font-mono">{quantity}</div>
-            </div>
-          </div>
+        <div className="flex flex-col gap-4">
+          <KeyValueList
+            columns={2}
+            items={[
+              { label: 'Entry', value: entryPrice > 0 ? entryPrice.toFixed(decimals) : undefined },
+              { label: 'LTP', value: ltp != null ? ltp.toFixed(decimals) : undefined },
+              { label: 'Side', value: side, tone: side === 'BUY' ? 'buy' : 'sell' },
+              { label: 'Qty', value: quantity },
+            ]}
+          />
 
           {quantity <= 0 && (
-            <p className="text-xs text-red-600">
+            <p className="text-xs leading-4 text-loss">
               No quantity for this leg yet — open a position (or wait for chain data) before setting
               a stop-loss.
             </p>
           )}
 
-          <div className="space-y-1">
+          <div className="flex flex-col gap-1.5">
             <Label htmlFor="sl-price">Stop-loss price</Label>
             <Input
               id="sl-price"
@@ -171,20 +185,22 @@ export function SetSLDialog({
               value={stoploss}
               onChange={(e) => setStoploss(e.target.value)}
               placeholder="e.g. 270"
+              className={cn(FIGURE_INPUT, fieldError(directionError))}
             />
-            {directionError && <p className="text-xs text-red-600">{directionError}</p>}
+            {directionError && <p className="text-xs leading-4 text-loss">{directionError}</p>}
           </div>
 
-          <label className="flex items-center gap-2">
+          <label className="flex min-h-11 items-center gap-2 md:min-h-0">
             <Checkbox
               checked={trailingEnabled}
               onCheckedChange={(v) => setTrailingEnabled(v === true)}
+              className="max-md:size-5"
             />
-            <span className="text-sm">Enable trailing stop-loss</span>
+            <span className="text-base md:text-sm">Enable trailing stop-loss</span>
           </label>
 
           {trailingEnabled && (
-            <div className="space-y-1">
+            <div className="flex flex-col gap-1.5">
               <Label htmlFor="sl-step">Trailing step</Label>
               <Input
                 id="sl-step"
@@ -193,15 +209,16 @@ export function SetSLDialog({
                 value={trailingStep}
                 onChange={(e) => setTrailingStep(e.target.value)}
                 placeholder="e.g. 2"
+                className={cn(FIGURE_INPUT, fieldError(trailingError))}
               />
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs leading-4 text-text-2">
                 Trailing starts only once price is ≥1 in profit; the stop only moves in your favor.
               </p>
-              {trailingError && <p className="text-xs text-red-600">{trailingError}</p>}
+              {trailingError && <p className="text-xs leading-4 text-loss">{trailingError}</p>}
             </div>
           )}
 
-          <div className="space-y-1">
+          <div className="flex flex-col gap-1.5">
             <Label htmlFor="sl-target">Target price (optional)</Label>
             <Input
               id="sl-target"
@@ -210,15 +227,17 @@ export function SetSLDialog({
               value={targetPrice}
               onChange={(e) => setTargetPrice(e.target.value)}
               placeholder={side === 'BUY' ? 'above entry' : 'below entry'}
+              className={cn(FIGURE_INPUT, fieldError(targetError))}
             />
-            {targetError && <p className="text-xs text-red-600">{targetError}</p>}
+            {targetError && <p className="text-xs leading-4 text-loss">{targetError}</p>}
           </div>
         </div>
 
-        <DialogFooter className="gap-2">
+        <DialogFooter className="-mx-5 gap-2 border-t border-line px-5 pt-4 max-md:-mx-4 max-md:px-4">
           {existing && onClear && (
             <Button
-              variant="outline"
+              variant="danger-outline"
+              className={FOOTER_BUTTON}
               onClick={() => {
                 onClear()
                 onOpenChange(false)
@@ -227,10 +246,11 @@ export function SetSLDialog({
               Clear SL
             </Button>
           )}
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" className={FOOTER_BUTTON} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button
+            className={FOOTER_BUTTON}
             onClick={handleSave}
             disabled={
               quantity <= 0 || !stoploss || !!directionError || !!targetError || !!trailingError

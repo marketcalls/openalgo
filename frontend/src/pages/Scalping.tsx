@@ -1,12 +1,27 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
+import { signTone } from '@/components/books-a/bookStyles'
+import { LegQuote } from '@/components/scalping/LegQuote'
+import { ScalpBooks } from '@/components/scalping/ScalpBooks'
+import { ScalpCharts } from '@/components/scalping/ScalpCharts'
+import {
+  EquitySearch,
+  PresetField,
+  StrikeSelect,
+  UnderlyingSearch,
+} from '@/components/scalping/ScalpFields'
+import {
+  FeedBanner,
+  FeedPill,
+  type FeedTone,
+  Field,
+  KeysHint,
+} from '@/components/scalping/ScalpParts'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
-import { Badge } from '@/components/ui/badge'
+import { CONTROL_H, DIVIDER, MICRO, RULE, TRIGGER_H } from '@/components/scalping/scalpLook'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -16,21 +31,15 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMarketData } from '@/hooks/useMarketData'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
+import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { buildPositionRows } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import type {
@@ -45,13 +54,9 @@ import type {
 } from '@/types/scalping'
 import { showToast } from '@/utils/toast'
 
-// The charts draw with the openalgo-charts engine, and they are off until the
-// trader turns them on, so the engine is only fetched when they are.
-const ScalpChart = lazy(() =>
-  import('@/components/scalping/ScalpChart').then((m) => ({ default: m.ScalpChart }))
-)
-
-const DEFAULT_STRIKE_COUNT = 10
+// Strikes either side of ATM in the Call and Put strike lists. 50 is the most
+// the server returns; the list carries no quotes, so its length costs nothing.
+const DEFAULT_STRIKE_COUNT = 50
 const MAX_LOTS = 20
 const ORDER_COOLDOWN_MS = 120 // min gap between two order fires (anti double-fire)
 const ARMED_STORAGE_KEY = 'scalping.armed'
@@ -105,6 +110,38 @@ const TICK_STALE_MS = 5000
 // for several legs arriving together) into at most one refetch per window, so we don't
 // hammer the broker's order/trade/position endpoints.
 const REFRESH_THROTTLE_MS = 400
+
+// The feed badge's variants, as the pill's dot tones.
+const FEED_TONE: Record<'default' | 'secondary' | 'destructive', FeedTone> = {
+  default: 'status-done',
+  secondary: 'status-working',
+  destructive: 'status-failed',
+}
+
+// Order buttons are 48 on a phone's dock, 44 on a tablet and 36 on a desktop.
+// While One-Click is off they sit on soft grounds; on, they are full fills.
+const ORDER_BUTTON = 'h-12 min-w-0 flex-1 text-base md:h-11 md:text-sm xl:h-9'
+const BUY_OFF = 'border-buy/45 bg-buy-soft text-buy hover:bg-buy-soft/80 active:bg-buy-soft/70'
+const SELL_OFF =
+  'border-sell/45 bg-sell-soft text-sell hover:bg-sell-soft/80 active:bg-sell-soft/70'
+// Close All and Cancel All are always on screen. On a phone, and side by side
+// from 1280 up (where an open rail can leave each one about 150 wide), a label
+// that does not fit wraps rather than clips; two 16-high lines still fit in 36.
+const FLATTEN =
+  'h-11 min-w-0 flex-1 text-center text-sm max-md:h-auto max-md:min-h-11 max-md:px-2 max-md:leading-4 max-md:whitespace-normal md:w-full md:flex-none xl:h-auto xl:min-h-9 xl:w-auto xl:flex-1 xl:leading-4 xl:whitespace-normal'
+const SL_BUTTON = {
+  title: 'shrink-0',
+  deck: 'h-9 w-full',
+  phone: 'h-11 w-full',
+} as const
+const STEP = 'size-11 shrink-0 text-base md:size-9 xl:size-7 xl:text-sm'
+const SETTINGS_DIVIDER = cn(DIVIDER, 'mb-[9px] self-end xl:mb-0 xl:self-center')
+// The phone's order dock and the bottom bar cover about 270 at the foot of the
+// screen, so a control that takes focus scrolls clear of them. The dock's own
+// buttons are always in view and keep no margin, or focusing one would scroll
+// the page.
+const DOCK_CLEARANCE =
+  'max-md:[&_:is(a,button,input,select,textarea,[tabindex]):not([data-order-dock]_*)]:scroll-mb-[calc(17.5rem+env(safe-area-inset-bottom))]'
 
 // Which leg/product the Set-SL dialog is editing.
 interface SLTarget {
@@ -167,108 +204,6 @@ function buildLeg(
     lotsize: leg.lotsize ?? 0,
     tickSize: leg.tick_size ?? 0,
   }
-}
-
-interface TickerProps {
-  title: string
-  symbol?: string
-  ltp?: number
-  change?: number
-  changePercent?: number
-  open?: number
-  high?: number
-  low?: number
-  decimals?: number
-}
-
-const pctInRange = (v: number, low: number, high: number) =>
-  high > low ? Math.min(100, Math.max(0, ((v - low) / (high - low)) * 100)) : 50
-
-// Horizontal Low→High range bar with markers for Open (○) and current LTP (▼).
-function RangeBar({
-  ltp,
-  open,
-  high,
-  low,
-  decimals = 2,
-}: {
-  ltp?: number
-  open?: number
-  high?: number
-  low?: number
-  decimals?: number
-}) {
-  if (ltp == null || high == null || low == null || high <= low) {
-    return <div className="my-3 h-px w-full bg-border" />
-  }
-  const ltpPct = pctInRange(ltp, low, high)
-  const openPct = open != null ? pctInRange(open, low, high) : null
-  return (
-    <div className="my-1">
-      <div className="flex justify-between font-mono text-[11px] text-muted-foreground">
-        <span>L: {low.toFixed(decimals)}</span>
-        <span>{high.toFixed(decimals)} :H</span>
-      </div>
-      <div className="relative my-2 h-1 rounded bg-muted">
-        {openPct != null && (
-          <span
-            className="-translate-x-1/2 -translate-y-1/2 absolute top-1/2 h-2.5 w-2.5 rounded-full border-2 border-muted-foreground bg-background"
-            style={{ left: `${openPct}%` }}
-            title={`Open ${open?.toFixed(decimals)}`}
-          />
-        )}
-        <span
-          className="-translate-x-1/2 -top-1 absolute text-[10px] text-foreground"
-          style={{ left: `${ltpPct}%` }}
-          title={`LTP ${ltp.toFixed(decimals)}`}
-        >
-          ▲
-        </span>
-      </div>
-    </div>
-  )
-}
-
-function Ticker({
-  title,
-  symbol,
-  ltp,
-  change,
-  changePercent,
-  open,
-  high,
-  low,
-  decimals = 2,
-}: TickerProps) {
-  const isUp = (changePercent ?? change ?? 0) >= 0
-  return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardTitle className="text-sm text-muted-foreground">{title}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="font-mono text-xs text-muted-foreground">{symbol ?? '—'}</div>
-        <RangeBar ltp={ltp} open={open} high={high} low={low} decimals={decimals} />
-        <div className="flex items-baseline gap-2">
-          <span className="font-mono text-2xl font-semibold tabular-nums">
-            {ltp != null ? ltp.toFixed(decimals) : '—'}
-          </span>
-          {(change != null || changePercent != null) && (
-            <span className={`font-mono text-sm ${isUp ? 'text-green-600' : 'text-red-600'}`}>
-              {isUp ? '+' : ''}
-              {change != null ? change.toFixed(decimals) : ''}
-              {changePercent != null ? ` (${changePercent.toFixed(2)}%)` : ''}
-            </span>
-          )}
-        </div>
-        {open != null && (
-          <div className="mt-1 font-mono text-[11px] text-muted-foreground">
-            O {open.toFixed(decimals)}
-          </div>
-        )}
-      </CardContent>
-    </Card>
-  )
 }
 
 export default function Scalping() {
@@ -348,8 +283,8 @@ export default function Scalping() {
   }, [chartTf])
 
   // Exchange change: equity → EQUITY segment; F&O → keep Options/Futures (default
-  // Options) + default underlying. Reset transient selections.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run only on exchange change
+  // Options) + default underlying. Reset transient selections. isEquityExch
+  // follows the exchange, so this still runs only when the exchange changes.
   useEffect(() => {
     if (isEquityExch) {
       setSegment('EQUITY')
@@ -363,7 +298,7 @@ export default function Scalping() {
     setExpiry('')
     setCeStrike('')
     setPeStrike('')
-  }, [exchange])
+  }, [exchange, isEquityExch])
 
   // Default product per instrument class (MIS equity, NRML derivatives).
   useEffect(() => {
@@ -388,7 +323,7 @@ export default function Scalping() {
     enabled: !isEquityExch,
     staleTime: 5 * 60 * 1000, // master contracts change at most daily
   })
-  const allUnderlyings = allUndResp?.data ?? []
+  const allUnderlyings = useMemo(() => allUndResp?.data ?? [], [allUndResp])
   const underlyingMatches = useMemo(() => {
     const q = underlyingQuery.trim().toUpperCase()
     const list = q ? allUnderlyings.filter((u) => u.toUpperCase().includes(q)) : allUnderlyings
@@ -401,12 +336,13 @@ export default function Scalping() {
     queryFn: () => scalpingApi.getExpiry(underlying, exchange, 'options'),
     enabled: optionsMode && !!underlying,
   })
-  const expiries = expiryResp?.data ?? []
-  useEffect(() => {
-    if (optionsMode && underlying && !expiry && expiries.length > 0) {
-      setExpiry(expiries[0]) // nearest expiry
-    }
-  }, [expiries, underlying, expiry, optionsMode])
+  const expiries = useMemo(() => expiryResp?.data ?? [], [expiryResp])
+  // Default to the nearest expiry once the list arrives. Chosen while
+  // rendering, so the panel never shows an empty expiry for a frame; it settles
+  // at once, because the expiry is then set.
+  if (optionsMode && underlying && !expiry && expiries[0]) {
+    setExpiry(expiries[0]) // nearest expiry
+  }
 
   // Option chain (depends on underlying + expiry).
   const { data: chainResp } = useQuery({
@@ -426,18 +362,20 @@ export default function Scalping() {
     queryFn: () => scalpingApi.futures(underlying, exchange),
     enabled: !isEquityExch && segment === 'FUTURES' && !!underlying,
   })
-  const futContracts = futResp?.data ?? []
+  const futContracts = useMemo(() => futResp?.data ?? [], [futResp])
 
   // Default the futures contract to the nearest expiry when the list loads (and
   // keep a valid selection across underlying/exchange changes), so the Futures
   // panel shows a contract immediately instead of waiting for a manual pick.
-  useEffect(() => {
-    if (isEquityExch || segment !== 'FUTURES' || futContracts.length === 0) return
+  // Chosen while rendering; it settles at once, because the contract it picks
+  // is in the list.
+  if (!isEquityExch && segment === 'FUTURES' && futContracts.length > 0) {
     const stillValid = instrument && futContracts.some((c) => c.symbol === instrument.symbol)
-    if (stillValid) return
-    const c = futContracts[0] // nearest expiry (backend returns ascending)
-    setInstrument({ symbol: c.symbol, exchange, lotsize: c.lotsize, name: underlying })
-  }, [futContracts, isEquityExch, segment, instrument, exchange, underlying])
+    if (!stillValid) {
+      const c = futContracts[0] // nearest expiry (backend returns ascending)
+      setInstrument({ symbol: c.symbol, exchange, lotsize: c.lotsize, name: underlying })
+    }
+  }
 
   // Default the CE/PE strike to ATM when the chain loads — but preserve a valid
   // manual selection (only reset to ATM if the current pick isn't in this chain,
@@ -517,9 +455,11 @@ export default function Scalping() {
     queryKey: ['scalping', 'tracked', appMode],
     queryFn: () => scalpingApi.getTracked(),
   })
-  const positions = posResp?.data ?? []
-  const orders = ordResp?.data?.orders ?? []
-  const trades = trdResp?.data ?? []
+  // Memoised so an empty book is the same array from one render to the next,
+  // and the memos built on it only recompute when a reply changes it.
+  const positions = useMemo(() => posResp?.data ?? [], [posResp])
+  const orders = useMemo(() => ordResp?.data?.orders ?? [], [ordResp])
+  const trades = useMemo(() => trdResp?.data ?? [], [trdResp])
   const trackedKeys = useMemo(
     () => new Set((trackedResp?.data ?? []).map((t) => `${t.exchange}:${t.symbol}:${t.product}`)),
     [trackedResp]
@@ -643,6 +583,7 @@ export default function Scalping() {
       cancelled = true
       window.clearInterval(id)
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- keyed on symbolsKey, the content of symbols: the array is rebuilt whenever a book reply arrives, and the symbols this run captured always match its key
   }, [apiKey, symbolsKey])
 
   // Merged tick (live WS, MultiQuotes after-hours), field-by-field to avoid flicker.
@@ -675,16 +616,7 @@ export default function Scalping() {
 
   // Latest live data + predefined config for the (stable) order handler.
   const marketDataRef = useRef(marketData)
-  marketDataRef.current = marketData
-  const predefRef = useRef({
-    slOn: predefSlOn,
-    slValue: predefSlValue,
-    slUnit: predefSlUnit,
-    tgtOn: predefTgtOn,
-    tgtValue: predefTgtValue,
-    tgtUnit: predefTgtUnit,
-  })
-  predefRef.current = {
+  const predefConfig = {
     slOn: predefSlOn,
     slValue: predefSlValue,
     slUnit: predefSlUnit,
@@ -692,6 +624,13 @@ export default function Scalping() {
     tgtValue: predefTgtValue,
     tgtUnit: predefTgtUnit,
   }
+  const predefRef = useRef(predefConfig)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    marketDataRef.current = marketData
+    predefRef.current = predefConfig
+  })
 
   // SL / target / trailing config + display. The engine that watches ticks and
   // fires exits runs SERVER-SIDE (services/scalping_risk_monitor_service.py) so
@@ -755,18 +694,7 @@ export default function Scalping() {
   }
 
   // Latest order-entry state for the (stable) keyboard handler — avoids stale closures.
-  const stateRef = useRef({
-    armed,
-    lots,
-    product,
-    ceLeg,
-    peLeg,
-    singleLeg,
-    appMode,
-    segment,
-    equityShares,
-  })
-  stateRef.current = {
+  const entryState = {
     armed,
     lots,
     product,
@@ -777,6 +705,10 @@ export default function Scalping() {
     segment,
     equityShares,
   }
+  const stateRef = useRef(entryState)
+  useInsertionEffect(() => {
+    stateRef.current = entryState
+  })
 
   // Min gap between two order fires. Bounds the rate (prevents accidental
   // double-taps and held-key bursts) while still allowing deliberate fast
@@ -1045,816 +977,789 @@ export default function Scalping() {
         ? { label: 'Connecting…', variant: 'secondary' as const }
         : { label: 'Disconnected', variant: 'destructive' as const }
 
-  return (
-    <div className="space-y-4 p-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Scalping Terminal</h1>
-        <div className="flex items-center gap-3">
-          {lastLatencyMs != null && (
-            <span className="font-mono text-xs text-muted-foreground">order {lastLatencyMs}ms</span>
-          )}
-          <Badge variant={armed ? 'destructive' : 'secondary'}>
-            One-Click {armed ? 'ARMED' : 'off'}
-          </Badge>
-          <Badge variant={wsBadge.variant}>{wsBadge.label}</Badge>
-        </div>
-      </div>
+  // Where the terminal lays itself out: list rows and a pinned order dock on a
+  // phone, the SL buttons on each quote's title line from 1280 up.
+  const phone = useMediaQuery(PHONE_QUERY)
+  const wide = useMediaQuery(XL_UP_QUERY)
+  const slPlace: 'title' | 'deck' | 'phone' = phone ? 'phone' : wide ? 'title' : 'deck'
+  const slClass = SL_BUTTON[slPlace]
+  const slSize = slPlace === 'title' ? 'xs' : 'default'
 
-      {/* Feed-status banner — a stale/lost feed mid-position is dangerous. The
-          shared WebSocket manager auto-resubscribes active legs on reconnect. */}
-      {!isAuthenticated && (
-        <div className="rounded-md border border-red-500/50 bg-red-500/10 px-4 py-2 text-sm text-red-700 dark:text-red-400">
-          {isFallbackMode
-            ? 'Live feed lost — using slower REST polling. Prices may lag; trade with caution.'
-            : isConnected
-              ? 'Reconnecting to the live market-data feed… active legs will resubscribe automatically.'
-              : 'Market-data feed disconnected — prices are stale. Reconnecting…'}
+  // Quiet text. From 768 up it ends the toolbar's scrolling strip, so in a
+  // narrow toolbar it is the first thing to scroll away, never a chart control.
+  const latency = lastLatencyMs != null && (
+    <span className="ml-auto shrink-0 font-mono text-xs whitespace-nowrap text-text-3">
+      order {lastLatencyMs}ms
+    </span>
+  )
+
+  // One-Click: the switch and its state, loss-toned while it is on, the
+  // loudest thing on the terminal after the mode plate.
+  const oneClick = (
+    <div
+      className={cn(
+        'flex shrink-0 items-center gap-2 rounded-md border text-sm whitespace-nowrap max-md:text-base',
+        CONTROL_H,
+        armed ? 'border-loss bg-loss-soft px-2 text-loss' : 'border-transparent'
+      )}
+    >
+      <label className="flex min-h-11 items-center gap-2 md:min-h-0">
+        <Switch
+          checked={armed}
+          onCheckedChange={setArmed}
+          className="data-[state=checked]:border-loss data-[state=checked]:bg-loss"
+        />
+        <span>One-Click</span>
+      </label>
+      <span>{armed ? 'ARMED' : 'off'}</span>
+    </div>
+  )
+
+  const feedPill = <FeedPill label={wsBadge.label} tone={FEED_TONE[wsBadge.variant]} />
+
+  const exchangeField = (
+    <Field label="Exchange" inlineFrom="md" className="shrink-0">
+      <Select value={exchange} onValueChange={(v) => setExchange(v as ScalpingExchange)}>
+        <SelectTrigger className={cn(TRIGGER_H, 'font-mono md:w-20')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {EXCHANGES.map((x) => (
+            <SelectItem key={x} value={x} className="font-mono">
+              {x}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  )
+
+  const segmentField = (
+    <Field label="Segment" inlineFrom="md" className="shrink-0">
+      <Select value={segment} onValueChange={(v) => setSegment(v as Segment)}>
+        <SelectTrigger className={cn(TRIGGER_H, 'md:w-28')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {isEquityExch ? (
+            <SelectItem value="EQUITY">Equity</SelectItem>
+          ) : (
+            <>
+              <SelectItem value="OPTIONS">Options</SelectItem>
+              <SelectItem value="FUTURES">Futures</SelectItem>
+            </>
+          )}
+        </SelectContent>
+      </Select>
+    </Field>
+  )
+
+  // The Charts switch and the timeframe both persist. In the toolbar's strip
+  // these keep their size and the strip scrolls, rather than squeezing them
+  // over one another.
+  const chartsControl = (
+    <div className="flex shrink-0 items-center gap-3 max-md:justify-between xl:gap-4">
+      <label className="flex min-h-11 shrink-0 items-center gap-2 md:min-h-0">
+        <Switch checked={showCharts} onCheckedChange={setShowCharts} />
+        <span className="text-sm font-medium whitespace-nowrap max-md:text-base">Charts</span>
+      </label>
+      {showCharts && (
+        <div className="flex items-center gap-2">
+          <span className={cn(MICRO, 'max-md:sr-only')}>Timeframe</span>
+          <div className="inline-flex h-11 shrink-0 items-stretch rounded-md bg-raised p-0.5 md:h-9 xl:h-7">
+            {CHART_TIMEFRAMES.map((tf) => (
+              <button
+                type="button"
+                key={tf}
+                onClick={() => setChartTf(tf)}
+                className={cn(
+                  'rounded-sm border px-3 font-mono text-sm font-medium transition-colors outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2 md:px-2.5 xl:px-2 xl:text-xs',
+                  chartTf === tf
+                    ? 'border-line bg-surface text-foreground'
+                    : 'border-transparent text-text-2 hover:text-foreground'
+                )}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+
+  // Equity (NSE/BSE): symbol search.
+  const symbolField = (
+    <EquitySearch
+      value={instrument ? instrument.symbol : searchQuery}
+      onChange={(e) => {
+        setInstrument(null)
+        setSearchQuery(e.target.value)
+      }}
+      showResults={!instrument && equityResults.length > 0}
+      results={equityResults}
+      onPick={(r) => {
+        setInstrument(r)
+        setSearchQuery('')
+      }}
+    />
+  )
+
+  // Derivatives (NFO/BFO/MCX/CDS): underlying search shared by options and futures.
+  const underlyingField = (
+    <UnderlyingSearch
+      value={underlyingOpen ? underlyingQuery : underlying}
+      phoneLabel={!optionsMode}
+      open={underlyingOpen}
+      matches={underlyingMatches}
+      current={underlying}
+      onFocus={() => {
+        setUnderlyingQuery('')
+        setUnderlyingOpen(true)
+      }}
+      onChange={(e) => setUnderlyingQuery(e.target.value)}
+      onBlur={() => window.setTimeout(() => setUnderlyingOpen(false), 150)}
+      onPick={(nm) => {
+        setUnderlying(nm)
+        setUnderlyingQuery('')
+        setUnderlyingOpen(false)
+        setExpiry('')
+        setCeStrike('')
+        setPeStrike('')
+        setInstrument(null)
+      }}
+    />
+  )
+
+  // Options: expiry and the CE/PE strikes (dual-leg).
+  const optionsExpiryField = (
+    <Field label="Expiry" phoneLabel={false} className="w-[112px] shrink-0 md:w-[120px] xl:w-auto">
+      <Select value={expiry} onValueChange={setExpiry} disabled={!underlying}>
+        <SelectTrigger className={cn(TRIGGER_H, 'font-mono xl:w-[112px]')}>
+          <SelectValue placeholder="Select expiry" />
+        </SelectTrigger>
+        <SelectContent>
+          {expiries.map((e) => (
+            <SelectItem key={e} value={e} className="font-mono">
+              {e}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  )
+
+  const callStrikeField = (
+    <StrikeSelect
+      label="Call Strike"
+      side="ce"
+      value={ceStrike}
+      onValueChange={setCeStrike}
+      chain={chain}
+      placeholder="CE strike"
+    />
+  )
+
+  const putStrikeField = (
+    <StrikeSelect
+      label="Put Strike"
+      side="pe"
+      value={peStrike}
+      onValueChange={setPeStrike}
+      chain={chain}
+      placeholder="PE strike"
+    />
+  )
+
+  // Futures: expiry dropdown → framed FUT symbol.
+  const futuresExpiryField = (
+    <Field label="Expiry" className="w-[132px] shrink-0 md:w-[140px] xl:w-auto">
+      <Select
+        value={instrument?.symbol ?? ''}
+        disabled={!underlying || futContracts.length === 0}
+        onValueChange={(sym) => {
+          const c = futContracts.find((x) => x.symbol === sym)
+          if (c) {
+            setInstrument({
+              symbol: c.symbol,
+              exchange,
+              lotsize: c.lotsize,
+              name: underlying,
+            })
+          }
+        }}
+      >
+        <SelectTrigger className={cn(TRIGGER_H, 'font-mono xl:w-[132px]')}>
+          <SelectValue placeholder="Select expiry" />
+        </SelectTrigger>
+        <SelectContent>
+          {futContracts.map((c) => (
+            <SelectItem key={c.symbol} value={c.symbol} className="font-mono">
+              {c.expiry}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Field>
+  )
+
+  const callSL = (
+    <Button
+      variant="outline"
+      size={slSize}
+      className={slClass}
+      disabled={!ceLeg}
+      onClick={() => openLegSL(ceLeg)}
+    >
+      {ceSL ? 'Edit Call SL' : 'Set Call SL'}
+    </Button>
+  )
+  const putSL = (
+    <Button
+      variant="outline"
+      size={slSize}
+      className={slClass}
+      disabled={!peLeg}
+      onClick={() => openLegSL(peLeg)}
+    >
+      {peSL ? 'Edit Put SL' : 'Set Put SL'}
+    </Button>
+  )
+  const singleSL = (
+    <Button
+      variant="outline"
+      size={slSize}
+      className={slClass}
+      disabled={!singleLeg}
+      onClick={() => openLegSL(singleLeg)}
+    >
+      {singleLeg && findLegSL(slMap, singleLeg.symbol, singleLeg.exchange, product)
+        ? 'Edit SL'
+        : 'Set SL'}
+    </Button>
+  )
+
+  // The quotes, one column per leg; nothing above the order deck moves. The
+  // expiry drops under the underlying when the column is too narrow to show
+  // the underlying's name whole.
+  const contractRow = 'flex flex-wrap items-end gap-2 xl:items-center xl:gap-x-4'
+  const callQuote = (
+    <LegQuote
+      key="call"
+      title="Call (CE)"
+      symbol={ceLeg?.symbol}
+      ltp={ceTick?.ltp}
+      change={ceTick?.change}
+      changePercent={ceTick?.change_percent}
+      open={ceTick?.open}
+      high={ceTick?.high}
+      low={ceTick?.low}
+      decimals={priceDecimals(ceLeg?.exchange ?? foExchange)}
+      contract={callStrikeField}
+      action={slPlace === 'title' ? callSL : undefined}
+      className={cn('max-md:border-b md:border-r', RULE)}
+    />
+  )
+  // The underlying's name is in its own field, and on wider screens in its
+  // title too, so it is not printed a third time. A phone titles the row
+  // Underlying, as the field's label is hidden there.
+  const underlyingQuote = (
+    <LegQuote
+      key="underlying"
+      title={phone ? 'Underlying' : underlying || 'Underlying'}
+      showSymbol={false}
+      ltp={underlyingTick?.ltp}
+      change={underlyingTick?.change}
+      changePercent={underlyingTick?.change_percent}
+      open={underlyingTick?.open}
+      high={underlyingTick?.high}
+      low={underlyingTick?.low}
+      decimals={priceDecimals(underlyingExch)}
+      contract={
+        <div className={contractRow}>
+          {underlyingField}
+          {optionsExpiryField}
+        </div>
+      }
+      className={cn('max-md:border-b md:border-r', RULE)}
+    />
+  )
+  const putQuote = (
+    <LegQuote
+      key="put"
+      title="Put (PE)"
+      symbol={peLeg?.symbol}
+      ltp={peTick?.ltp}
+      change={peTick?.change}
+      changePercent={peTick?.change_percent}
+      open={peTick?.open}
+      high={peTick?.high}
+      low={peTick?.low}
+      decimals={priceDecimals(peLeg?.exchange ?? foExchange)}
+      contract={putStrikeField}
+      action={slPlace === 'title' ? putSL : undefined}
+    />
+  )
+  const quotes = isSingle ? (
+    <div className={cn('flex flex-col border-b md:grid md:grid-cols-3', RULE)}>
+      <LegQuote
+        single
+        title={segment === 'EQUITY' ? 'Equity' : 'Futures'}
+        symbol={singleLeg?.symbol}
+        ltp={singleTick?.ltp}
+        change={singleTick?.change}
+        changePercent={singleTick?.change_percent}
+        open={singleTick?.open}
+        high={singleTick?.high}
+        low={singleTick?.low}
+        decimals={priceDecimals(singleLeg?.exchange)}
+        contract={
+          <div className={contractRow}>
+            {isEquityExch && symbolField}
+            {!isEquityExch && underlyingField}
+            {!isEquityExch && segment === 'FUTURES' && futuresExpiryField}
+          </div>
+        }
+        action={slPlace === 'title' ? singleSL : undefined}
+        className={cn('md:border-r', RULE)}
+      />
+      <div aria-hidden="true" className={cn('hidden bg-surface md:block md:border-r', RULE)} />
+      <div aria-hidden="true" className="hidden bg-surface md:block" />
+    </div>
+  ) : (
+    // A phone reads the underlying first, so it comes first in the DOM there
+    // and focus and reading order follow the screen. Keyed, the three move
+    // rather than remount when the width crosses 768.
+    <div className={cn('flex flex-col border-b md:grid md:grid-cols-3', RULE)}>
+      {phone ? [underlyingQuote, callQuote, putQuote] : [callQuote, underlyingQuote, putQuote]}
+    </div>
+  )
+
+  // Qty: +/- stepper. Equity = shares; derivatives = lots (max 20).
+  const qtyField = (
+    <Field label={segment === 'EQUITY' ? 'Qty' : `Qty (In Lot: ${lots})`}>
+      {segment === 'EQUITY' ? (
+        <div className="flex items-center gap-1">
+          <Button
+            variant="outline"
+            size="icon-sm"
+            className={STEP}
+            onClick={() => setEquityShares((q) => Math.max(1, q - 1))}
+          >
+            −
+          </Button>
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            value={equityShares}
+            onChange={(e) => setEquityShares(Math.max(1, Number(e.target.value) || 1))}
+            className={cn(
+              CONTROL_H,
+              'min-w-0 text-right font-mono max-md:flex-1 md:w-20 xl:text-xs'
+            )}
+          />
+          <Button
+            variant="outline"
+            size="icon-sm"
+            className={STEP}
+            onClick={() => setEquityShares((q) => q + 1)}
+          >
+            +
+          </Button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-1">
+          <Button
+            variant="outline"
+            size="icon-sm"
+            className={STEP}
+            onClick={() => setLots((n) => Math.max(1, n - 1))}
+          >
+            −
+          </Button>
+          <span className="text-center font-mono text-base font-medium tabular-nums max-md:flex-1 md:w-10 md:text-sm">
+            {lots}
+          </span>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            className={STEP}
+            onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
+          >
+            +
+          </Button>
+        </div>
+      )}
+    </Field>
+  )
+
+  const productField = (
+    <Field label="Product Type">
+      <Select value={product} onValueChange={(v) => setProduct(v as ScalpingProduct)}>
+        <SelectTrigger className={cn(TRIGGER_H, 'font-mono md:w-28')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {/* Raw OpenAlgo product codes (docs/prompt/order-constants.md):
+              MIS / NRML / CNC — not Intraday/Margin/Delivery. */}
+          <SelectItem value="MIS">MIS</SelectItem>
+          {segment !== 'EQUITY' && <SelectItem value="NRML">NRML</SelectItem>}
+          {segment === 'EQUITY' && <SelectItem value="CNC">CNC</SelectItem>}
+        </SelectContent>
+      </Select>
+    </Field>
+  )
+
+  const orderTypeField = (
+    <Field label="Order Type">
+      <Select value="MARKET" disabled>
+        <SelectTrigger className={cn(TRIGGER_H, 'md:w-28')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="MARKET">Market</SelectItem>
+        </SelectContent>
+      </Select>
+    </Field>
+  )
+
+  // Global predefined SL: auto-attached to every entry when enabled.
+  const slPreset = (
+    <PresetField
+      label="SL"
+      title="Auto stop-loss on every entry"
+      checked={predefSlOn}
+      onCheckedChange={(v) => setPredefSlOn(v === true)}
+      value={predefSlValue}
+      onChange={(e) => setPredefSlValue(e.target.value)}
+      unit={predefSlUnit}
+      onUnitChange={(v) => setPredefSlUnit(v as 'PTS' | 'PCT')}
+    />
+  )
+
+  // Global predefined Target: auto take-profit on every entry.
+  const targetPreset = (
+    <PresetField
+      label="Target"
+      title="Auto target on every entry"
+      checked={predefTgtOn}
+      onCheckedChange={(v) => setPredefTgtOn(v === true)}
+      value={predefTgtValue}
+      onChange={(e) => setPredefTgtValue(e.target.value)}
+      unit={predefTgtUnit}
+      onUnitChange={(v) => setPredefTgtUnit(v as 'PTS' | 'PCT')}
+    />
+  )
+
+  const totals = (
+    <div
+      className="flex items-baseline gap-6 max-md:w-full max-md:justify-between"
+      title="Sum across the position-book rows below (open + today's closed trades)"
+    >
+      <span className="text-xs whitespace-nowrap text-text-2">
+        Net Qty:{' '}
+        <span className="font-mono text-sm font-semibold text-foreground tabular-nums">
+          {netQty}
+        </span>
+      </span>
+      <span className="text-xs whitespace-nowrap text-text-2">
+        MTM:{' '}
+        <span className={cn('font-mono text-lg font-semibold tabular-nums', signTone(mtm))}>
+          {mtm.toFixed(2)}
+        </span>
+      </span>
+    </div>
+  )
+
+  // Order buttons: soft grounds while One-Click is off (they stay clickable and
+  // only toast), full fills once it is on.
+  const buyClass = cn(ORDER_BUTTON, !armed && BUY_OFF)
+  const sellClass = cn(ORDER_BUTTON, !armed && SELL_OFF)
+  const orderButtons = isSingle ? (
+    <>
+      <Button
+        variant="buy"
+        className={buyClass}
+        disabled={!singleLeg}
+        onClick={() => submitOrder(singleLeg, 'BUY')}
+      >
+        ↑ Buy {segment === 'EQUITY' ? 'Stock' : ''}
+      </Button>
+      <Button
+        variant="sell"
+        className={sellClass}
+        disabled={!singleLeg}
+        onClick={() => submitOrder(singleLeg, 'SELL')}
+      >
+        ↓ Sell {segment === 'EQUITY' ? 'Stock' : ''}
+      </Button>
+    </>
+  ) : (
+    <>
+      <Button variant="buy" className={buyClass} onClick={() => submitOrder(ceLeg, 'BUY')}>
+        ↑ Buy Call
+      </Button>
+      <Button variant="sell" className={sellClass} onClick={() => submitOrder(ceLeg, 'SELL')}>
+        ↓ Sell Call
+      </Button>
+    </>
+  )
+  const putButtons = !isSingle && (
+    <>
+      <Button variant="buy" className={buyClass} onClick={() => submitOrder(peLeg, 'BUY')}>
+        → Buy Put
+      </Button>
+      <Button variant="sell" className={sellClass} onClick={() => submitOrder(peLeg, 'SELL')}>
+        ← Sell Put
+      </Button>
+    </>
+  )
+  const closeAllButton = (
+    <Button
+      variant="danger-outline"
+      className={cn(FLATTEN, 'md:h-11')}
+      onClick={doCloseAll}
+      title="Closes only the scalping strategy's positions (freeze-safe), not the whole account"
+    >
+      Close All Positions / F6
+    </Button>
+  )
+  const cancelAllButton = (
+    <Button
+      variant="danger-outline"
+      className={cn(FLATTEN, 'md:h-9')}
+      onClick={doCancelAll}
+      title="Cancels all open orders"
+    >
+      Cancel All Orders / F7
+    </Button>
+  )
+
+  const keysText = isSingle
+    ? 'Keys: ↑/→ Buy · ↓/← Sell · F6 close · F7 cancel'
+    : 'Keys: ↑ Buy Call · ↓ Sell Call · → Buy Put · ← Sell Put · F6 close · F7 cancel'
+
+  // Feed-status banner: a stale or lost feed mid-position is dangerous. The
+  // shared WebSocket manager auto-resubscribes active legs on reconnect. It
+  // opens under the order deck, so nothing above it moves.
+  const feedBanner = !isAuthenticated && (
+    <FeedBanner>
+      {isFallbackMode
+        ? 'Live feed lost — using slower REST polling. Prices may lag; trade with caution.'
+        : isConnected
+          ? 'Reconnecting to the live market-data feed… active legs will resubscribe automatically.'
+          : 'Market-data feed disconnected — prices are stale. Reconnecting…'}
+    </FeedBanner>
+  )
+
+  return (
+    <div data-page-flush className={cn('flex min-w-0 flex-col bg-surface', DOCK_CLEARANCE)}>
+      <h1 className="sr-only">Scalping Terminal</h1>
+
+      {phone ? (
+        // The feed's state and the latency drop to a second line rather than
+        // run off the screen beside an armed One-Click.
+        <div
+          className={cn(
+            'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-canvas px-3 py-1',
+            RULE
+          )}
+        >
+          {oneClick}
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+            {latency}
+            {feedPill}
+          </div>
+        </div>
+      ) : (
+        <div
+          className={cn('flex h-[52px] items-center gap-3 border-b bg-canvas px-4 xl:h-10', RULE)}
+        >
+          {oneClick}
+          <span className={DIVIDER} />
+          {/* Scrolls sideways with no scrollbar; a little tighter below 1280 so
+              the tablet's One-Click ARMED, Charts and all three timeframes fit
+              at 1024. */}
+          <div className="flex min-w-0 flex-1 items-center gap-2 self-stretch overflow-x-auto px-1 [scrollbar-width:none] xl:gap-3">
+            {exchangeField}
+            {segmentField}
+            <span className={DIVIDER} />
+            {chartsControl}
+            {latency}
+          </div>
+          {feedPill}
         </div>
       )}
 
-      {/* Selection controls */}
-      <Card>
-        <CardContent className="grid grid-cols-1 gap-4 pt-6 md:grid-cols-6">
-          <div className="space-y-1">
-            <label className="text-sm text-muted-foreground">Exchange</label>
-            <Select value={exchange} onValueChange={(v) => setExchange(v as ScalpingExchange)}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {EXCHANGES.map((x) => (
-                  <SelectItem key={x} value={x}>
-                    {x}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+      {phone && feedBanner && <div className={cn('border-b px-3 py-3', RULE)}>{feedBanner}</div>}
+
+      {quotes}
+
+      {phone ? (
+        <>
+          <div className={cn('grid grid-cols-2 gap-x-3 border-b bg-canvas px-3 py-3', RULE)}>
+            {qtyField}
+            {productField}
           </div>
-
-          <div className="space-y-1">
-            <label className="text-sm text-muted-foreground">Segment</label>
-            <Select value={segment} onValueChange={(v) => setSegment(v as Segment)}>
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {isEquityExch ? (
-                  <SelectItem value="EQUITY">Equity</SelectItem>
-                ) : (
-                  <>
-                    <SelectItem value="OPTIONS">Options</SelectItem>
-                    <SelectItem value="FUTURES">Futures</SelectItem>
-                  </>
-                )}
-              </SelectContent>
-            </Select>
+          <div className={cn('grid grid-cols-3 gap-x-3 gap-y-3 bg-canvas px-3 pt-3 pb-3', RULE)}>
+            {exchangeField}
+            {segmentField}
+            {orderTypeField}
+            <div className="col-span-3">{slPreset}</div>
+            <div className="col-span-3">{targetPreset}</div>
           </div>
-
-          {/* Equity (NSE/BSE): symbol search */}
-          {isEquityExch && (
-            <div className="relative space-y-1 md:col-span-2">
-              <label className="text-sm text-muted-foreground">Symbol</label>
-              <Input
-                value={instrument ? instrument.symbol : searchQuery}
-                placeholder="Search e.g. RELIANCE"
-                onChange={(e) => {
-                  setInstrument(null)
-                  setSearchQuery(e.target.value)
-                }}
-              />
-              {!instrument && equityResults.length > 0 && (
-                <div className="absolute z-10 mt-1 max-h-60 w-full overflow-auto rounded-md border bg-popover shadow-md">
-                  {equityResults.slice(0, 25).map((r) => (
-                    <button
-                      type="button"
-                      key={`${r.exchange}:${r.symbol}`}
-                      className="block w-full px-3 py-1.5 text-left font-mono text-sm hover:bg-muted"
-                      onClick={() => {
-                        setInstrument(r)
-                        setSearchQuery('')
-                      }}
-                    >
-                      {r.symbol}
-                      {r.name ? <span className="text-muted-foreground"> · {r.name}</span> : null}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+        </>
+      ) : (
+        <div
+          className={cn(
+            'flex flex-wrap items-end gap-x-4 gap-y-3 border-b bg-canvas px-4 py-3 xl:min-h-11 xl:items-center xl:gap-x-3 xl:py-1.5',
+            RULE
           )}
+        >
+          {qtyField}
+          <span className={SETTINGS_DIVIDER} />
+          {productField}
+          <span className={SETTINGS_DIVIDER} />
+          {orderTypeField}
+          <span className={SETTINGS_DIVIDER} />
+          {slPreset}
+          <span className={SETTINGS_DIVIDER} />
+          {targetPreset}
+        </div>
+      )}
 
-          {/* Derivatives (NFO/BFO/MCX/CDS): underlying search shared by options + futures */}
-          {!isEquityExch && (
-            <div className="relative space-y-1">
-              <label className="text-sm text-muted-foreground">Underlying</label>
-              <Input
-                value={underlyingOpen ? underlyingQuery : underlying}
-                placeholder="Select or search e.g. NIFTY / CRUDEOIL"
-                onFocus={() => {
-                  setUnderlyingQuery('')
-                  setUnderlyingOpen(true)
-                }}
-                onChange={(e) => setUnderlyingQuery(e.target.value)}
-                onBlur={() => window.setTimeout(() => setUnderlyingOpen(false), 150)}
-              />
-              {underlyingOpen && underlyingMatches.length > 0 && (
-                <div className="absolute z-10 mt-1 max-h-72 w-full overflow-auto rounded-md border bg-popover shadow-md">
-                  {underlyingMatches.map((nm) => (
-                    <button
-                      type="button"
-                      key={nm}
-                      className={`block w-full px-3 py-1.5 text-left font-mono text-sm hover:bg-muted ${
-                        nm === underlying ? 'bg-muted' : ''
-                      }`}
-                      onMouseDown={(ev) => ev.preventDefault()}
-                      onClick={() => {
-                        setUnderlying(nm)
-                        setUnderlyingQuery('')
-                        setUnderlyingOpen(false)
-                        setExpiry('')
-                        setCeStrike('')
-                        setPeStrike('')
-                        setInstrument(null)
-                      }}
-                    >
-                      {nm}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+      {phone && (
+        <div
+          className={cn(
+            'grid gap-2 border-y px-3 py-3',
+            isSingle ? 'grid-cols-1' : 'grid-cols-2',
+            RULE
           )}
-
-          {/* Options: expiry + CE/PE strikes (dual-leg) */}
-          {optionsMode && (
+        >
+          {isSingle ? (
+            singleSL
+          ) : (
             <>
-              <div className="space-y-1">
-                <label className="text-sm text-muted-foreground">Expiry</label>
-                <Select value={expiry} onValueChange={setExpiry} disabled={!underlying}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select expiry" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {expiries.map((e) => (
-                      <SelectItem key={e} value={e}>
-                        {e}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-sm text-muted-foreground">Call Strike</label>
-                <Select value={ceStrike} onValueChange={setCeStrike} disabled={chain.length === 0}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="CE strike" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {chain.map((r) => (
-                      <SelectItem key={`ce-${r.strike}`} value={String(r.strike)}>
-                        {r.strike} {r.ce.label ? `(${r.ce.label})` : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-sm text-muted-foreground">Put Strike</label>
-                <Select value={peStrike} onValueChange={setPeStrike} disabled={chain.length === 0}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="PE strike" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {chain.map((r) => (
-                      <SelectItem key={`pe-${r.strike}`} value={String(r.strike)}>
-                        {r.strike} {r.pe.label ? `(${r.pe.label})` : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              {callSL}
+              {putSL}
             </>
           )}
+        </div>
+      )}
+      {phone && <div className={cn('border-b px-3 py-1', RULE)}>{chartsControl}</div>}
 
-          {/* Futures: expiry dropdown → framed FUT symbol */}
-          {!isEquityExch && segment === 'FUTURES' && (
-            <div className="space-y-1">
-              <label className="text-sm text-muted-foreground">Expiry</label>
-              <Select
-                value={instrument?.symbol ?? ''}
-                disabled={!underlying || futContracts.length === 0}
-                onValueChange={(sym) => {
-                  const c = futContracts.find((x) => x.symbol === sym)
-                  if (c) {
-                    setInstrument({
-                      symbol: c.symbol,
-                      exchange,
-                      lotsize: c.lotsize,
-                      name: underlying,
-                    })
-                  }
-                }}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select expiry" />
-                </SelectTrigger>
-                <SelectContent>
-                  {futContracts.map((c) => (
-                    <SelectItem key={c.symbol} value={c.symbol}>
-                      {c.expiry}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+      {!phone && (
+        <div className="grid grid-cols-3 bg-surface">
+          <div className={cn('flex gap-2 border-r px-3 pt-3 pb-2 md:px-4', RULE)}>
+            {orderButtons}
+          </div>
+          <div
+            className={cn(
+              'flex flex-col justify-between gap-2 border-r px-3 py-3 md:row-span-2 md:px-4 xl:row-span-1 xl:flex-row xl:pb-2',
+              RULE
+            )}
+          >
+            {closeAllButton}
+            {cancelAllButton}
+          </div>
+          <div className="flex gap-2 px-3 pt-3 pb-2 md:px-4">{putButtons}</div>
+          {slPlace === 'deck' && (
+            <div className={cn('border-r px-3 pb-3 md:px-4', RULE)}>
+              {isSingle ? singleSL : callSL}
             </div>
           )}
-        </CardContent>
-      </Card>
-
-      {/* Live tickers */}
-      {isSingle ? (
-        <div className="grid grid-cols-1 gap-4">
-          <Ticker
-            title={segment === 'EQUITY' ? 'Equity' : 'Futures'}
-            symbol={singleLeg?.symbol}
-            ltp={singleTick?.ltp}
-            change={singleTick?.change}
-            changePercent={singleTick?.change_percent}
-            open={singleTick?.open}
-            high={singleTick?.high}
-            low={singleTick?.low}
-            decimals={priceDecimals(singleLeg?.exchange)}
-          />
+          {slPlace === 'deck' && <div className="px-3 pb-3 md:px-4">{!isSingle && putSL}</div>}
         </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          <Ticker
-            title="Call (CE)"
-            symbol={ceLeg?.symbol}
-            ltp={ceTick?.ltp}
-            change={ceTick?.change}
-            changePercent={ceTick?.change_percent}
-            open={ceTick?.open}
-            high={ceTick?.high}
-            low={ceTick?.low}
-            decimals={priceDecimals(ceLeg?.exchange ?? foExchange)}
-          />
-          <Ticker
-            title={underlying || 'Underlying'}
-            symbol={underlying}
-            ltp={underlyingTick?.ltp}
-            change={underlyingTick?.change}
-            changePercent={underlyingTick?.change_percent}
-            open={underlyingTick?.open}
-            high={underlyingTick?.high}
-            low={underlyingTick?.low}
-            decimals={priceDecimals(underlyingExch)}
-          />
-          <Ticker
-            title="Put (PE)"
-            symbol={peLeg?.symbol}
-            ltp={peTick?.ltp}
-            change={peTick?.change}
-            changePercent={peTick?.change_percent}
-            open={peTick?.open}
-            high={peTick?.high}
-            low={peTick?.low}
-            decimals={priceDecimals(peLeg?.exchange ?? foExchange)}
-          />
+      )}
+      {!phone && (
+        <div className={cn('border-b bg-surface px-4 pt-0.5 pb-2.5', RULE)}>
+          <KeysHint text={keysText} />
         </div>
+      )}
+      {!phone && feedBanner && (
+        <div className={cn('border-b bg-surface px-4 py-3', RULE)}>{feedBanner}</div>
       )}
 
       {/* Live charts (candles + volume + OHLC legend), shared timeframe. Charts
-          are off by default and only mount when toggled on — off means no chart
-          feed subscriptions. The Charts switch + timeframe both persist. */}
-      <div className="flex flex-wrap items-center gap-4">
-        <label className="flex items-center gap-2">
-          <Switch checked={showCharts} onCheckedChange={setShowCharts} />
-          <span className="text-sm font-medium">Charts</span>
-        </label>
-        {showCharts && (
-          <div className="flex items-center gap-1.5">
-            <span className="text-xs text-muted-foreground">Timeframe</span>
-            <div className="inline-flex items-center rounded-md border p-0.5">
-              {CHART_TIMEFRAMES.map((tf) => (
-                <button
-                  type="button"
-                  key={tf}
-                  onClick={() => setChartTf(tf)}
-                  className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                    chartTf === tf
-                      ? 'bg-primary text-primary-foreground'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {tf}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-      </div>
-
+          are off by default and only mount when toggled on: off means no chart
+          feed subscriptions. */}
       {showCharts && (
-        <Suspense fallback={<div className="h-[340px] rounded-lg border bg-card" />}>
-          {isSingle ? (
-            <div className="grid grid-cols-1 gap-3">
-              <div className="h-[340px]">
-                <ScalpChart
-                  symbol={singleLeg?.symbol ?? ''}
-                  exchange={singleLeg?.exchange ?? ''}
-                  interval={chartTf}
-                  title={segment === 'EQUITY' ? 'Equity' : 'Futures'}
-                />
-              </div>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-              <div className="h-[340px]">
-                <ScalpChart
-                  symbol={ceLeg?.symbol ?? ''}
-                  exchange={ceLeg?.exchange ?? ''}
-                  interval={chartTf}
-                  title="Call (CE)"
-                />
-              </div>
-              <div className="h-[340px]">
-                <ScalpChart
-                  symbol={underlyingSym}
-                  exchange={underlyingExch}
-                  interval={chartTf}
-                  title={underlying || 'Underlying'}
-                />
-              </div>
-              <div className="h-[340px]">
-                <ScalpChart
-                  symbol={peLeg?.symbol ?? ''}
-                  exchange={peLeg?.exchange ?? ''}
-                  interval={chartTf}
-                  title="Put (PE)"
-                />
-              </div>
-            </div>
-          )}
-        </Suspense>
+        <ScalpCharts
+          phone={phone}
+          interval={chartTf}
+          panes={
+            isSingle
+              ? {
+                  single: {
+                    symbol: singleLeg?.symbol ?? '',
+                    exchange: singleLeg?.exchange ?? '',
+                    title: segment === 'EQUITY' ? 'Equity' : 'Futures',
+                  },
+                }
+              : {
+                  call: {
+                    symbol: ceLeg?.symbol ?? '',
+                    exchange: ceLeg?.exchange ?? '',
+                    title: 'Call (CE)',
+                  },
+                  underlying: {
+                    symbol: underlyingSym,
+                    exchange: underlyingExch,
+                    title: underlying || 'Underlying',
+                  },
+                  put: {
+                    symbol: peLeg?.symbol ?? '',
+                    exchange: peLeg?.exchange ?? '',
+                    title: 'Put (PE)',
+                  },
+                }
+          }
+        />
       )}
 
-      {/* Order entry */}
-      <Card>
-        <CardContent className="space-y-4 pt-6">
-          <div className="flex flex-wrap items-center gap-6">
-            <label className="flex items-center gap-2">
-              <Switch checked={armed} onCheckedChange={setArmed} />
-              <span className="text-sm font-medium">One-Click</span>
-            </label>
+      <ScalpBooks
+        phone={phone}
+        positionRows={positionRows}
+        orders={scopedOrders}
+        trades={scopedTrades}
+        totals={totals}
+        onRisk={(r) =>
+          setSlDialogTarget({
+            symbol: r.symbol,
+            exchange: r.exchange,
+            product: r.product,
+            optionType: r.symbol.endsWith('PE') ? 'PE' : 'CE',
+          })
+        }
+        onClose={doCloseRow}
+      />
 
-            {/* Qty: +/- stepper. Equity = shares; derivatives = lots (max 20). */}
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">
-                {segment === 'EQUITY' ? 'Qty' : `Qty (In Lot: ${lots})`}
-              </span>
-              {segment === 'EQUITY' ? (
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="outline"
-                    size="icon-sm"
-                    onClick={() => setEquityShares((q) => Math.max(1, q - 1))}
-                  >
-                    −
-                  </Button>
-                  <Input
-                    type="number"
-                    inputMode="numeric"
-                    min={1}
-                    value={equityShares}
-                    onChange={(e) => setEquityShares(Math.max(1, Number(e.target.value) || 1))}
-                    className="w-20 text-center"
-                  />
-                  <Button
-                    variant="outline"
-                    size="icon-sm"
-                    onClick={() => setEquityShares((q) => q + 1)}
-                  >
-                    +
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex items-center gap-1">
-                  <Button
-                    variant="outline"
-                    size="icon-sm"
-                    onClick={() => setLots((n) => Math.max(1, n - 1))}
-                  >
-                    −
-                  </Button>
-                  <span className="w-10 text-center font-mono tabular-nums">{lots}</span>
-                  <Button
-                    variant="outline"
-                    size="icon-sm"
-                    onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
-                  >
-                    +
-                  </Button>
-                </div>
-              )}
-            </div>
+      {phone && (
+        <div className="px-3 py-3">
+          <KeysHint text={keysText} />
+        </div>
+      )}
 
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Product Type</span>
-              <Select value={product} onValueChange={(v) => setProduct(v as ScalpingProduct)}>
-                <SelectTrigger className="w-28">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {/* Raw OpenAlgo product codes (docs/prompt/order-constants.md):
-                      MIS / NRML / CNC — not Intraday/Margin/Delivery. */}
-                  <SelectItem value="MIS">MIS</SelectItem>
-                  {segment !== 'EQUITY' && <SelectItem value="NRML">NRML</SelectItem>}
-                  {segment === 'EQUITY' && <SelectItem value="CNC">CNC</SelectItem>}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Order Type</span>
-              <Select value="MARKET" disabled>
-                <SelectTrigger className="w-28">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="MARKET">Market</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Global predefined SL — auto-attached to every entry when enabled */}
-            <div className="flex items-center gap-1.5" title="Auto stop-loss on every entry">
-              <Checkbox checked={predefSlOn} onCheckedChange={(v) => setPredefSlOn(v === true)} />
-              <span className="text-sm text-muted-foreground">SL</span>
-              <Input
-                type="number"
-                inputMode="decimal"
-                disabled={!predefSlOn}
-                value={predefSlValue}
-                onChange={(e) => setPredefSlValue(e.target.value)}
-                placeholder="0"
-                className="w-16"
-              />
-              <Select
-                value={predefSlUnit}
-                onValueChange={(v) => setPredefSlUnit(v as 'PTS' | 'PCT')}
-              >
-                <SelectTrigger className="w-20">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="PTS">Pts</SelectItem>
-                  <SelectItem value="PCT">%</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Global predefined Target — auto take-profit on every entry */}
-            <div className="flex items-center gap-1.5" title="Auto target on every entry">
-              <Checkbox checked={predefTgtOn} onCheckedChange={(v) => setPredefTgtOn(v === true)} />
-              <span className="text-sm text-muted-foreground">Target</span>
-              <Input
-                type="number"
-                inputMode="decimal"
-                disabled={!predefTgtOn}
-                value={predefTgtValue}
-                onChange={(e) => setPredefTgtValue(e.target.value)}
-                placeholder="0"
-                className="w-16"
-              />
-              <Select
-                value={predefTgtUnit}
-                onValueChange={(v) => setPredefTgtUnit(v as 'PTS' | 'PCT')}
-              >
-                <SelectTrigger className="w-20">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="PTS">Pts</SelectItem>
-                  <SelectItem value="PCT">%</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div
-              className="ml-auto flex items-center gap-6 font-mono"
-              title="Sum across the position-book rows below (open + today's closed trades)"
-            >
-              <span>
-                Net Qty: <span className="font-semibold">{netQty}</span>
-              </span>
-              <span>
-                MTM:{' '}
-                <span className={`font-semibold ${mtm >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                  {mtm.toFixed(2)}
-                </span>
-              </span>
-            </div>
-          </div>
-
-          {isSingle ? (
-            <div className="grid grid-cols-2 gap-3">
-              <Button
-                className="bg-green-600 hover:bg-green-700"
-                disabled={!singleLeg}
-                onClick={() => submitOrder(singleLeg, 'BUY')}
-              >
-                ↑ Buy {segment === 'EQUITY' ? 'Stock' : ''}
-              </Button>
-              <Button
-                className="bg-red-600 hover:bg-red-700"
-                disabled={!singleLeg}
-                onClick={() => submitOrder(singleLeg, 'SELL')}
-              >
-                ↓ Sell {segment === 'EQUITY' ? 'Stock' : ''}
-              </Button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Button
-                className="bg-green-600 hover:bg-green-700"
-                onClick={() => submitOrder(ceLeg, 'BUY')}
-              >
-                ↑ Buy Call
-              </Button>
-              <Button
-                className="bg-red-600 hover:bg-red-700"
-                onClick={() => submitOrder(ceLeg, 'SELL')}
-              >
-                ↓ Sell Call
-              </Button>
-              <Button
-                className="bg-green-600 hover:bg-green-700"
-                onClick={() => submitOrder(peLeg, 'BUY')}
-              >
-                → Buy Put
-              </Button>
-              <Button
-                className="bg-red-600 hover:bg-red-700"
-                onClick={() => submitOrder(peLeg, 'SELL')}
-              >
-                ← Sell Put
-              </Button>
-            </div>
+      {/* The order dock: every order and flatten button stays under the thumb
+          while the rest of the terminal scrolls above it. */}
+      {phone && (
+        <div
+          data-order-dock
+          className={cn(
+            'sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-20 flex flex-col gap-2 border-t bg-canvas px-3 pt-2 pb-3',
+            RULE
           )}
-
-          <div className="flex flex-wrap items-center gap-3">
-            {isSingle ? (
-              <Button variant="outline" disabled={!singleLeg} onClick={() => openLegSL(singleLeg)}>
-                {singleLeg && findLegSL(slMap, singleLeg.symbol, singleLeg.exchange, product)
-                  ? 'Edit SL'
-                  : 'Set SL'}
-              </Button>
-            ) : (
-              <>
-                <Button variant="outline" disabled={!ceLeg} onClick={() => openLegSL(ceLeg)}>
-                  {ceSL ? 'Edit Call SL' : 'Set Call SL'}
-                </Button>
-                <Button variant="outline" disabled={!peLeg} onClick={() => openLegSL(peLeg)}>
-                  {peSL ? 'Edit Put SL' : 'Set Put SL'}
-                </Button>
-              </>
-            )}
-            <Button
-              variant="outline"
-              onClick={doCloseAll}
-              title="Closes only the scalping strategy's positions (freeze-safe), not the whole account"
-            >
-              Close All Positions / F6
-            </Button>
-            <Button variant="outline" onClick={doCancelAll} title="Cancels all open orders">
-              Cancel All Orders / F7
-            </Button>
+        >
+          {totals}
+          <div className="grid grid-cols-2 gap-2">
+            {orderButtons}
+            {putButtons}
+            {closeAllButton}
+            {cancelAllButton}
           </div>
-
-          <span className="text-xs text-muted-foreground">
-            {isSingle
-              ? 'Keys: ↑/→ Buy · ↓/← Sell · F6 close · F7 cancel'
-              : 'Keys: ↑ Buy Call · ↓ Sell Call · → Buy Put · ← Sell Put · F6 close · F7 cancel'}
-          </span>
-        </CardContent>
-      </Card>
-
-      {/* Books */}
-      <Tabs defaultValue="positions">
-        <TabsList>
-          <TabsTrigger value="positions">Positions</TabsTrigger>
-          <TabsTrigger value="orders">Order Book</TabsTrigger>
-          <TabsTrigger value="trades">Trade Book</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="positions">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Symbol</TableHead>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Side</TableHead>
-                  <TableHead className="text-right">Net Qty</TableHead>
-                  <TableHead className="text-right">LTP</TableHead>
-                  <TableHead className="text-right">SL</TableHead>
-                  <TableHead className="text-right">TP</TableHead>
-                  <TableHead className="text-right">TSL</TableHead>
-                  <TableHead>Risk</TableHead>
-                  <TableHead className="text-right">R. P&amp;L</TableHead>
-                  <TableHead className="text-right">UR. P&amp;L</TableHead>
-                  <TableHead className="text-right">P&amp;L</TableHead>
-                  <TableHead>Action</TableHead>
-                  <TableHead className="text-right">Avg Price</TableHead>
-                  <TableHead className="text-right">Buy Qty</TableHead>
-                  <TableHead className="text-right">Buy Price</TableHead>
-                  <TableHead className="text-right">Sell Price</TableHead>
-                  <TableHead className="text-right">Sell Qty</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {positionRows.map((r) => {
-                  const open = r.netQty !== 0
-                  const dec = priceDecimals(r.exchange)
-                  return (
-                    <TableRow key={`${r.exchange}:${r.symbol}:${r.product}`}>
-                      <TableCell className="font-mono text-sm">{r.symbol}</TableCell>
-                      <TableCell>{r.product}</TableCell>
-                      <TableCell
-                        className={
-                          r.side === 'BUY'
-                            ? 'text-green-600'
-                            : r.side === 'SELL'
-                              ? 'text-red-600'
-                              : 'text-muted-foreground'
-                        }
-                      >
-                        {r.side}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.netQty}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.ltp ? r.ltp.toFixed(dec) : '—'}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.sl != null ? r.sl.toFixed(dec) : '-'}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.target != null ? r.target.toFixed(dec) : '-'}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.trailingStep != null ? `±${r.trailingStep}` : '-'}
-                      </TableCell>
-                      <TableCell>
-                        {open ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              setSlDialogTarget({
-                                symbol: r.symbol,
-                                exchange: r.exchange,
-                                product: r.product,
-                                optionType: r.symbol.endsWith('PE') ? 'PE' : 'CE',
-                              })
-                            }
-                          >
-                            {r.sl != null || r.target != null ? 'Edit' : 'Set'}
-                          </Button>
-                        ) : (
-                          '-'
-                        )}
-                      </TableCell>
-                      <TableCell
-                        className={`text-right font-mono tabular-nums ${r.realizedPnl >= 0 ? 'text-green-600' : 'text-red-600'}`}
-                      >
-                        {r.realizedPnl.toFixed(2)}
-                      </TableCell>
-                      <TableCell
-                        className={`text-right font-mono tabular-nums ${r.unrealizedPnl >= 0 ? 'text-green-600' : 'text-red-600'}`}
-                      >
-                        {r.unrealizedPnl.toFixed(2)}
-                      </TableCell>
-                      <TableCell
-                        className={`text-right font-mono tabular-nums font-semibold ${r.totalPnl >= 0 ? 'text-green-600' : 'text-red-600'}`}
-                      >
-                        {r.totalPnl.toFixed(2)}
-                      </TableCell>
-                      <TableCell>
-                        {open ? (
-                          <Button variant="outline" size="sm" onClick={() => doCloseRow(r)}>
-                            Close
-                          </Button>
-                        ) : (
-                          '-'
-                        )}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.avgPrice ? r.avgPrice.toFixed(dec) : '—'}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.buyQty}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.buyAvg ? r.buyAvg.toFixed(dec) : '—'}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.sellAvg ? r.sellAvg.toFixed(dec) : '—'}
-                      </TableCell>
-                      <TableCell className="text-right font-mono tabular-nums">
-                        {r.sellQty}
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-                {positionRows.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={18} className="text-center text-muted-foreground">
-                      No positions or trades today
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="orders">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Symbol</TableHead>
-                <TableHead>Side</TableHead>
-                <TableHead className="text-right">Qty</TableHead>
-                <TableHead>Type</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Order ID</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {scopedOrders.map((o) => (
-                <TableRow key={o.orderid}>
-                  <TableCell className="font-mono text-sm">{o.symbol}</TableCell>
-                  <TableCell className={o.action === 'BUY' ? 'text-green-600' : 'text-red-600'}>
-                    {o.action}
-                  </TableCell>
-                  <TableCell className="text-right font-mono tabular-nums">{o.quantity}</TableCell>
-                  <TableCell>{o.pricetype}</TableCell>
-                  <TableCell>{o.order_status}</TableCell>
-                  <TableCell className="font-mono text-xs">{o.orderid}</TableCell>
-                </TableRow>
-              ))}
-              {scopedOrders.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground">
-                    No orders
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </TabsContent>
-
-        <TabsContent value="trades">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Symbol</TableHead>
-                <TableHead>Side</TableHead>
-                <TableHead className="text-right">Qty</TableHead>
-                <TableHead className="text-right">Avg Price</TableHead>
-                <TableHead>Order ID</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {scopedTrades.map((t) => (
-                <TableRow key={`${t.orderid}-${t.timestamp}`}>
-                  <TableCell className="font-mono text-sm">{t.symbol}</TableCell>
-                  <TableCell className={t.action === 'BUY' ? 'text-green-600' : 'text-red-600'}>
-                    {t.action}
-                  </TableCell>
-                  <TableCell className="text-right font-mono tabular-nums">{t.quantity}</TableCell>
-                  <TableCell className="text-right font-mono tabular-nums">
-                    {Number(t.average_price || 0).toFixed(priceDecimals(t.exchange))}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">{t.orderid}</TableCell>
-                </TableRow>
-              ))}
-              {scopedTrades.length === 0 && (
-                <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground">
-                    No trades
-                  </TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </TabsContent>
-      </Tabs>
+        </div>
+      )}
 
       <SetSLDialog
         open={slDialogOpen}

@@ -12,7 +12,9 @@
  * is its default zone.
  */
 
-import { AlertTriangle, Camera, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react'
+// Use html2canvas-pro which has native oklch color support
+import html2canvas from 'html2canvas-pro'
+import { Camera, RefreshCw } from 'lucide-react'
 import {
   type Chart,
   createChart,
@@ -22,30 +24,21 @@ import {
   withAlpha,
 } from 'openalgo-charts'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { fetchCSRFToken } from '@/api/client'
+import { BookBand, StatCell, StatStrip } from '@/components/books-a/BookParts'
+import { BAND_BUTTON, MISSING, RULE, signTone } from '@/components/books-a/bookStyles'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Spinner } from '@/components/ui/page-loader'
 import { buildChartTheme } from '@/lib/trading/chartTheme'
-import { makeFormatCurrency } from '@/lib/utils'
+import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', {
-    credentials: 'include',
-  })
-  const data = await response.json()
-  return data.csrf_token
-}
-
-// Use html2canvas-pro which has native oklch color support
-import html2canvas from 'html2canvas-pro'
 
 // PnL and drawdown are plotted in separate panes rather than sharing one price
 // scale. Drawdown is always <= 0 and usually an order of magnitude smaller than
 // MTM, so overlaying the two flattened both. Split 3:1 in favour of the PnL
 // curve, which is the one being read closely.
-const CHART_HEIGHT = 500
 const PNL_PANE_WEIGHT = 3
 const DRAWDOWN_PANE_WEIGHT = 1
 
@@ -115,6 +108,19 @@ interface PnLData {
   drawdown_series: PnLDataPoint[]
 }
 
+/** The four summary figures, as the last successful read sent them. */
+interface PnLMetrics {
+  currentMtm: number
+  maxMtm: number
+  maxMtmTime: string
+  minMtm: number
+  minMtmTime: string
+  maxDrawdown: number
+}
+
+/** What a high or low time reads when the server did not send one. */
+const MISSING_TIME = '--:--'
+
 export default function PnLTracker() {
   const mode = useThemeStore((state) => state.mode)
   const appMode = useThemeStore((state) => state.appMode)
@@ -124,14 +130,9 @@ export default function PnLTracker() {
   // State
   const [isLoading, setIsLoading] = useState(false)
   const [isCapturing, setIsCapturing] = useState(false)
-  const [metrics, setMetrics] = useState({
-    currentMtm: 0,
-    maxMtm: 0,
-    maxMtmTime: '--:--',
-    minMtm: 0,
-    minMtmTime: '--:--',
-    maxDrawdown: 0,
-  })
+  // Null until a read succeeds, so a failed read reads -- and never a zero;
+  // a Refresh that fails keeps the figures of the last read that worked.
+  const [metrics, setMetrics] = useState<PnLMetrics | null>(null)
 
   // Refs
   const chartContainerRef = useRef<HTMLDivElement>(null)
@@ -222,6 +223,7 @@ export default function PnLTracker() {
       drawdownSeriesRef.current = null
       drawdownLineRef.current = null
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- the theme only seeds the first colours; the re-theme effect below applies mode and appMode in place, so rebuilding the chart for them would drop its data
   }, [])
 
   // Re-theme the chart in place. No rebuild and no refetch: the data is the
@@ -257,9 +259,9 @@ export default function PnLTracker() {
         setMetrics({
           currentMtm: data.current_mtm,
           maxMtm: data.max_mtm,
-          maxMtmTime: data.max_mtm_time || '--:--',
+          maxMtmTime: data.max_mtm_time || MISSING_TIME,
           minMtm: data.min_mtm,
-          minMtmTime: data.min_mtm_time || '--:--',
+          minMtmTime: data.min_mtm_time || MISSING_TIME,
           maxDrawdown: data.max_drawdown,
         })
 
@@ -423,160 +425,153 @@ export default function PnLTracker() {
     loadPnLData()
   }, [loadPnLData])
 
+  const figure = (value: number | undefined) =>
+    value === undefined ? MISSING : formatCurrency(value)
+
   return (
-    <div className="container mx-auto py-6 px-4">
-      {/* Header */}
-      <div className="flex justify-between items-center mb-6">
-        <div>
-          <h1 className="text-3xl font-bold">PnL Tracker</h1>
-          <p className="text-muted-foreground">Monitor your intraday profit and loss</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="secondary" onClick={takeScreenshot} disabled={isCapturing}>
-            {isCapturing ? (
-              <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current mr-2"></div>
-                Capturing...
-              </>
-            ) : (
-              <>
-                <Camera className="h-4 w-4 mr-2" />
-                Screenshot
-              </>
-            )}
-          </Button>
-          <Button onClick={loadPnLData} disabled={isLoading}>
-            {isLoading ? (
-              <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current mr-2"></div>
-                Loading...
-              </>
-            ) : (
-              <>
-                <RefreshCw className="h-4 w-4 mr-2" />
-                Refresh
-              </>
-            )}
-          </Button>
-        </div>
-      </div>
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <BookBand
+        title="PnL Tracker"
+        description="Monitor your intraday profit and loss"
+        actionsClassName="max-md:ml-0 max-md:w-full"
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              className={cn(BAND_BUTTON, 'max-md:flex-1')}
+              onClick={takeScreenshot}
+              disabled={isCapturing}
+            >
+              {isCapturing ? (
+                <>
+                  <Spinner />
+                  Capturing...
+                </>
+              ) : (
+                <>
+                  <Camera />
+                  Screenshot
+                </>
+              )}
+            </Button>
+            <Button
+              className={cn(BAND_BUTTON, 'max-md:flex-1')}
+              onClick={loadPnLData}
+              disabled={isLoading}
+            >
+              {isLoading ? (
+                <>
+                  <Spinner />
+                  Loading...
+                </>
+              ) : (
+                <>
+                  <RefreshCw />
+                  Refresh
+                </>
+              )}
+            </Button>
+          </>
+        }
+      />
 
       {/* Screenshot Container */}
-      <div ref={screenshotContainerRef}>
-        {/* Metrics Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-          {/* Current MTM */}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
-                Current MTM
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div
-                className={`text-2xl font-bold font-mono ${metrics.currentMtm >= 0 ? 'text-green-500' : 'text-red-500'}`}
-              >
-                {formatCurrency(metrics.currentMtm)}
-              </div>
-              <div
-                className={`text-sm ${metrics.currentMtm >= 0 ? 'text-green-500' : 'text-red-500'}`}
-              >
-                {metrics.currentMtm >= 0 ? '+' : ''}
-                {((metrics.currentMtm / 100000) * 100).toFixed(2)}%
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Max MTM */}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-1">
-                <TrendingUp className="h-4 w-4 text-green-500" />
-                Max MTM
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold font-mono text-green-500">
-                {formatCurrency(metrics.maxMtm)}
-              </div>
-              <div className="text-sm text-muted-foreground">at {metrics.maxMtmTime}</div>
-            </CardContent>
-          </Card>
-
-          {/* Min MTM */}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-1">
-                <TrendingDown className="h-4 w-4 text-red-500" />
-                Min MTM
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold font-mono text-red-500">
-                {formatCurrency(metrics.minMtm)}
-              </div>
-              <div className="text-sm text-muted-foreground">at {metrics.minMtmTime}</div>
-            </CardContent>
-          </Card>
-
-          {/* Max Drawdown */}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-1">
-                <AlertTriangle className="h-4 w-4 text-yellow-500" />
-                Max Drawdown
-              </CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold font-mono text-yellow-500">
-                {formatCurrency(Math.abs(metrics.maxDrawdown))}
-              </div>
-              <div className="text-sm text-muted-foreground">Peak to trough</div>
-            </CardContent>
-          </Card>
-        </div>
+      <div ref={screenshotContainerRef} className="bg-surface flex min-w-0 flex-col">
+        {/* Metrics: Current MTM leads. Below 1024 it takes the first row, so
+            the three after it have room for six-figure amounts. */}
+        <StatStrip className="grid-cols-3 lg:grid-cols-[minmax(0,4fr)_repeat(3,minmax(0,3fr))]">
+          <StatCell
+            label="Current MTM"
+            value={figure(metrics?.currentMtm)}
+            tone={metrics ? signTone(metrics.currentMtm) : undefined}
+            size="hero"
+            className="col-span-3 lg:col-span-1"
+            caption={
+              metrics ? (
+                <span className={cn('font-mono', signTone(metrics.currentMtm))}>
+                  {metrics.currentMtm >= 0 ? '+' : ''}
+                  {((metrics.currentMtm / 100000) * 100).toFixed(2)}%
+                </span>
+              ) : (
+                MISSING
+              )
+            }
+          />
+          <StatCell
+            label="Max MTM"
+            size="trio"
+            value={figure(metrics?.maxMtm)}
+            tone="text-profit"
+            caption={`at ${metrics?.maxMtmTime ?? MISSING_TIME}`}
+          />
+          <StatCell
+            label="Min MTM"
+            size="trio"
+            value={figure(metrics?.minMtm)}
+            tone="text-loss"
+            caption={`at ${metrics?.minMtmTime ?? MISSING_TIME}`}
+          />
+          <StatCell
+            label="Max Drawdown"
+            size="trio"
+            value={figure(metrics ? Math.abs(metrics.maxDrawdown) : undefined)}
+            tone="text-warning"
+            caption="Peak to trough"
+          />
+        </StatStrip>
 
         {/* Chart Container */}
-        <Card>
-          <CardHeader>
-            <div className="flex flex-wrap justify-between items-center gap-2">
-              <CardTitle>Intraday PnL Curve</CardTitle>
-              <div className="flex items-center gap-4 text-sm text-muted-foreground">
-                <span className="flex items-center gap-1.5">
-                  {/* Split swatch: the MTM curve is green above break-even, red below */}
-                  <span className="inline-flex h-3 w-3 overflow-hidden rounded-full">
-                    <span className="h-full w-1/2 bg-green-500" />
-                    <span className="h-full w-1/2 bg-red-500" />
-                  </span>
-                  MTM PnL
+        <section aria-labelledby="pnl-curve-heading" className="flex min-w-0 flex-col">
+          <div
+            className={cn(
+              'flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-2 xl:px-4',
+              RULE
+            )}
+          >
+            <h2 id="pnl-curve-heading" className="text-sm leading-5 font-semibold">
+              Intraday PnL Curve
+            </h2>
+            <div className="text-text-2 flex items-center gap-4 text-xs leading-4 max-md:text-sm">
+              <span className="flex items-center gap-1.5">
+                {/* Split swatch: the MTM curve is green above break-even, red below */}
+                <span
+                  aria-hidden="true"
+                  className="inline-flex size-2.5 overflow-hidden rounded-full"
+                >
+                  <span className="bg-profit h-full w-1/2" />
+                  <span className="bg-loss h-full w-1/2" />
                 </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="inline-block w-3 h-3 rounded-full bg-yellow-500"></span>
-                  Drawdown
-                </span>
-              </div>
+                MTM PnL
+              </span>
+              <span className="flex items-center gap-1.5">
+                {/* The drawdown series' own colour, so the key matches the curve. */}
+                <span
+                  aria-hidden="true"
+                  className="inline-block size-2.5 rounded-full"
+                  style={{ backgroundColor: COLOR_DRAWDOWN }}
+                />
+                Drawdown
+              </span>
             </div>
-          </CardHeader>
-          <CardContent>
-            <div
-              ref={chartContainerRef}
-              data-pnl-chart=""
-              className="relative"
-              style={{ height: CHART_HEIGHT }}
-            />
-          </CardContent>
-        </Card>
+          </div>
+          {/* The chart fills what the frame (--frame-h) leaves below the band
+              and figures, never shorter than 420 from 768 up; 320 on a phone.
+              Below 1024 the figures take two rows, so the chart gives up the second. */}
+          <div
+            ref={chartContainerRef}
+            data-pnl-chart=""
+            className="relative h-80 md:h-[max(420px,calc(100dvh-var(--frame-h)-301px))] lg:h-[max(420px,calc(100dvh-var(--frame-h)-208px))]"
+          />
+        </section>
       </div>
 
       {/* Loading Overlay */}
       {isLoading && (
-        <div className="fixed inset-0 bg-background/50 z-50 flex items-center justify-center">
-          <Card className="p-8">
-            <div className="flex items-center gap-3">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-              <span className="text-lg">Loading PnL data...</span>
-            </div>
-          </Card>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--scrim)]">
+          <div className="bg-overlay border-line shadow-overlay flex items-center gap-3 rounded-xl border px-8 py-6">
+            <Spinner size={20} />
+            <span className="text-base">Loading PnL data...</span>
+          </div>
         </div>
       )}
     </div>

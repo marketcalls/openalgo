@@ -1,9 +1,9 @@
 """The first LiteLLM import must survive two requests making it at once.
 
-Opening /agent/config sends the catalogue, the ChatGPT plan status and the
-model list together. Before ``services/agent/litellm_loader.py`` the catalogue
-ran ``import litellm`` while the plan status ran
-``from litellm.llms.chatgpt.authenticator import ...``; Python's import system
+Opening /agent/config sends the catalogue, the model list and a model test
+together. Before ``services/agent/litellm_loader.py`` the catalogue ran
+``import litellm`` while another request imported a LiteLLM submodule such as
+``litellm.llms.openai.openai``; Python's import system
 deadlocked the two, one raised ``_DeadlockError``, the other
 ``KeyError: 'litellm'``, and the half-built package left behind had no
 ``exceptions`` attribute, so every model test failed until a restart.
@@ -33,7 +33,7 @@ _RACE = textwrap.dedent(
     {prelude}
     import threading
 
-    from services.agent import catalog, chatgpt_oauth
+    from services.agent import catalog, litellm_loader
 
     import time
 
@@ -43,7 +43,7 @@ _RACE = textwrap.dedent(
         if catalog._litellm() is None:
             errors.append("catalogue could not import litellm")
 
-    def plan_status():
+    def submodule():
         # Stage the race where it lives: the package body is running in the
         # other thread (it is in sys.modules, not finished), and this thread
         # now imports a submodule, taking litellm.llms on its way to litellm.
@@ -51,11 +51,11 @@ _RACE = textwrap.dedent(
         while "litellm" not in sys.modules and time.monotonic() < deadline:
             time.sleep(0.001)
         try:
-            chatgpt_oauth._bits()
+            litellm_loader.load("litellm.llms.openai.openai")
         except Exception as exc:
-            errors.append("chatgpt provider: %r" % (exc,))
+            errors.append("submodule: %r" % (exc,))
 
-    threads = [threading.Thread(target=catalogue), threading.Thread(target=plan_status)]
+    threads = [threading.Thread(target=catalogue), threading.Thread(target=submodule)]
     for t in threads:
         t.start()
     for t in threads:

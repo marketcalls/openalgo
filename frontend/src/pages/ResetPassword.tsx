@@ -1,9 +1,8 @@
 import {
-  AlertCircle,
   ArrowLeft,
-  Check,
-  CheckCircle,
   ChevronRight,
+  CircleAlert,
+  CircleCheck,
   Info,
   Lock,
   Mail,
@@ -12,12 +11,24 @@ import {
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
+import { PasswordRules } from '@/components/sign-in/PasswordRules'
+import { PlateTitle, SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import {
+  ACTION,
+  CAPTION,
+  FIELD,
+  FIELD_STACK,
+  FORM_STACK,
+  MICRO,
+  RULE,
+} from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
+import { readJsonReply } from '@/lib/jsonReply'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 type Step = 'email' | 'method' | 'totp' | 'email_sent' | 'password'
@@ -29,6 +40,10 @@ interface PasswordRequirements {
   number: boolean
   special: boolean
 }
+
+/** A verification method: one row, its glyph on a round tile, a chevron at the right. */
+const METHOD_ROW =
+  'flex w-full items-center gap-3 rounded-md border border-line bg-raised p-3 text-left transition-colors hover:bg-pressed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50'
 
 export default function ResetPassword() {
   const [searchParams] = useSearchParams()
@@ -51,7 +66,6 @@ export default function ResetPassword() {
     special: false,
   })
   const [passwordStrength, setPasswordStrength] = useState(0)
-  const [passwordsMatch, setPasswordsMatch] = useState<boolean | null>(null)
 
   // Check URL params for email link verification
   useEffect(() => {
@@ -103,22 +117,16 @@ export default function ResetPassword() {
     setPasswordStrength(score)
   }, [password])
 
-  // Check password match
-  useEffect(() => {
-    if (confirmPassword === '') {
-      setPasswordsMatch(null)
-    } else {
-      setPasswordsMatch(password === confirmPassword)
-    }
-  }, [password, confirmPassword])
+  // Whether the two boxes agree; null until the second one has been typed in.
+  const passwordsMatch = confirmPassword === '' ? null : password === confirmPassword
 
   const allRequirementsMet = Object.values(requirements).every(Boolean)
   const canSubmitPassword = allRequirementsMet && passwordsMatch === true
 
   const getStrengthLabel = () => {
-    if (passwordStrength >= 80) return { label: 'Strong', color: 'text-green-500' }
-    if (passwordStrength >= 50) return { label: 'Medium', color: 'text-yellow-500' }
-    if (passwordStrength > 0) return { label: 'Weak', color: 'text-red-500' }
+    if (passwordStrength >= 80) return { label: 'Strong', color: 'text-profit' }
+    if (passwordStrength >= 50) return { label: 'Medium', color: 'text-warning' }
+    if (passwordStrength > 0) return { label: 'Weak', color: 'text-loss' }
     return { label: '', color: '' }
   }
 
@@ -139,7 +147,7 @@ export default function ResetPassword() {
         body: JSON.stringify({ step: 'email', email }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setStep('method')
@@ -169,7 +177,7 @@ export default function ResetPassword() {
         body: JSON.stringify({ step: `select_${method}`, email }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         if (method === 'totp') {
@@ -204,7 +212,7 @@ export default function ResetPassword() {
         body: JSON.stringify({ step: 'totp', email, totp_code: totpCode }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setToken(data.token || '')
@@ -244,7 +252,7 @@ export default function ResetPassword() {
         }),
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setSuccess('Password reset successfully! Redirecting to login...')
@@ -262,43 +270,30 @@ export default function ResetPassword() {
     }
   }
 
-  const RequirementItem = ({ met, label }: { met: boolean; label: string }) => (
-    <div
-      className={`flex items-center gap-2 text-sm transition-colors ${met ? 'text-green-500' : 'text-muted-foreground'}`}
-    >
-      <Check className={`h-4 w-4 ${met ? 'opacity-100' : 'opacity-0'}`} />
-      <span>{label}</span>
-    </div>
-  )
-
   return (
-    <div className="min-h-[calc(100vh-8rem)] flex items-center justify-center p-4">
-      <div className="w-full max-w-lg">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-2xl">Reset Password</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
+    <SignInFrame>
+      <SignInSplit
+        head={<PlateTitle>Reset Password</PlateTitle>}
+        panel={
+          <div className={FORM_STACK}>
             {error && (
               <Alert variant="destructive">
-                <AlertCircle className="h-4 w-4" />
+                <CircleAlert />
                 <AlertDescription>{error}</AlertDescription>
               </Alert>
             )}
 
             {success && (
-              <Alert className="border-green-500 bg-green-50 dark:bg-green-950">
-                <CheckCircle className="h-4 w-4 text-green-500" />
-                <AlertDescription className="text-green-700 dark:text-green-300">
-                  {success}
-                </AlertDescription>
+              <Alert variant="profit">
+                <CircleCheck />
+                <AlertDescription>{success}</AlertDescription>
               </Alert>
             )}
 
             {/* Step 1: Email Form */}
             {step === 'email' && (
-              <form onSubmit={handleEmailSubmit} className="space-y-4">
-                <div className="space-y-2">
+              <form onSubmit={handleEmailSubmit} className={FORM_STACK}>
+                <div className={FIELD_STACK}>
                   <Label htmlFor="email">Email Address</Label>
                   <Input
                     id="email"
@@ -308,12 +303,11 @@ export default function ResetPassword() {
                     placeholder="Enter your email"
                     required
                     autoFocus
+                    className={FIELD}
                   />
-                  <p className="text-sm text-muted-foreground">
-                    Enter the email address associated with your account
-                  </p>
+                  <p className={CAPTION}>Enter the email address associated with your account</p>
                 </div>
-                <Button type="submit" className="w-full" disabled={loading}>
+                <Button type="submit" className={cn(ACTION, 'w-full')} disabled={loading}>
                   {loading ? 'Processing...' : 'Continue'}
                 </Button>
               </form>
@@ -321,10 +315,12 @@ export default function ResetPassword() {
 
             {/* Step 2: Choose Verification Method */}
             {step === 'method' && (
-              <div className="space-y-4">
-                <div className="text-center mb-6">
-                  <h3 className="text-lg font-semibold">Choose Verification Method</h3>
-                  <p className="text-muted-foreground text-sm mt-2">
+              <div className="flex flex-col gap-2">
+                <div className="mb-3 flex flex-col gap-1">
+                  <h3 className="text-base leading-6 font-semibold text-foreground">
+                    Choose Verification Method
+                  </h3>
+                  <p className="text-sm leading-5 text-text-2">
                     How would you like to verify your identity?
                   </p>
                 </div>
@@ -333,48 +329,46 @@ export default function ResetPassword() {
                   type="button"
                   onClick={() => handleMethodSelect('totp')}
                   disabled={loading}
-                  className="w-full p-4 rounded-lg border bg-muted/50 hover:bg-muted transition-colors text-left"
+                  className={METHOD_ROW}
                 >
-                  <div className="flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-full bg-primary flex items-center justify-center">
-                      <Shield className="h-6 w-6 text-primary-foreground" />
-                    </div>
-                    <div className="flex-1">
-                      <h4 className="font-semibold">Authenticator App (TOTP)</h4>
-                      <p className="text-sm text-muted-foreground">
-                        Use your authenticator app to generate a verification code
-                      </p>
-                    </div>
-                    <ChevronRight className="h-5 w-5 text-muted-foreground" />
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-ink text-on-ink">
+                    <Shield aria-hidden="true" className="size-5" />
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <h4 className="text-sm leading-5 font-medium text-foreground">
+                      Authenticator App (TOTP)
+                    </h4>
+                    <p className={CAPTION}>
+                      Use your authenticator app to generate a verification code
+                    </p>
                   </div>
+                  <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-text-3" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => handleMethodSelect('email')}
                   disabled={loading}
-                  className="w-full p-4 rounded-lg border bg-muted/50 hover:bg-muted transition-colors text-left"
+                  className={METHOD_ROW}
                 >
-                  <div className="flex items-center gap-4">
-                    <div className="w-12 h-12 rounded-full bg-secondary flex items-center justify-center">
-                      <Mail className="h-6 w-6 text-secondary-foreground" />
-                    </div>
-                    <div className="flex-1">
-                      <h4 className="font-semibold">Email Reset Link</h4>
-                      <p className="text-sm text-muted-foreground">
-                        Receive a password reset link via email
-                      </p>
-                    </div>
-                    <ChevronRight className="h-5 w-5 text-muted-foreground" />
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-foreground">
+                    <Mail aria-hidden="true" className="size-5" />
+                  </span>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <h4 className="text-sm leading-5 font-medium text-foreground">
+                      Email Reset Link
+                    </h4>
+                    <p className={CAPTION}>Receive a password reset link via email</p>
                   </div>
+                  <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-text-3" />
                 </button>
               </div>
             )}
 
             {/* Step 3a: TOTP Verification */}
             {step === 'totp' && (
-              <form onSubmit={handleTotpSubmit} className="space-y-4">
-                <div className="space-y-2">
+              <form onSubmit={handleTotpSubmit} className={FORM_STACK}>
+                <div className={FIELD_STACK}>
                   <Label htmlFor="totp">TOTP Code</Label>
                   <Input
                     id="totp"
@@ -385,17 +379,15 @@ export default function ResetPassword() {
                     placeholder="000000"
                     pattern="[0-9]{6}"
                     maxLength={6}
-                    className="text-center text-2xl tracking-widest"
+                    className="h-11 text-center font-mono text-2xl tracking-[0.3em] md:text-2xl"
                     required
                     autoFocus
                   />
-                  <p className="text-sm text-muted-foreground">
-                    Enter the 6-digit code from your authenticator app
-                  </p>
+                  <p className={CAPTION}>Enter the 6-digit code from your authenticator app</p>
                 </div>
                 <Button
                   type="submit"
-                  className="w-full"
+                  className={cn(ACTION, 'w-full')}
                   disabled={loading || totpCode.length !== 6}
                 >
                   {loading ? 'Verifying...' : 'Verify Code'}
@@ -405,33 +397,34 @@ export default function ResetPassword() {
 
             {/* Step 3b: Email Sent Confirmation */}
             {step === 'email_sent' && (
-              <div className="text-center space-y-4">
-                <div className="flex justify-center">
-                  <div className="w-16 h-16 rounded-full bg-green-500 flex items-center justify-center">
-                    <Mail className="h-8 w-8 text-white" />
-                  </div>
+              <div className="flex flex-col gap-4">
+                <div className="flex size-12 items-center justify-center rounded-full bg-profit-soft text-profit">
+                  <Mail aria-hidden="true" className="size-5" />
                 </div>
-                <h3 className="text-lg font-semibold">Check Your Email</h3>
-                <p className="text-muted-foreground">
-                  We've sent a password reset link to <strong>{email}</strong>. Click the link in
-                  the email to continue resetting your password.
+                <h3 className="text-base leading-6 font-semibold text-foreground">
+                  Check Your Email
+                </h3>
+                <p className="text-sm leading-5 text-text-2">
+                  We've sent a password reset link to{' '}
+                  <strong className="font-semibold text-foreground">{email}</strong>. Click the link
+                  in the email to continue resetting your password.
                 </p>
                 <Alert>
-                  <Info className="h-4 w-4" />
+                  <Info />
                   <AlertDescription>
-                    <strong>Didn't receive the email?</strong>
-                    <ul className="list-disc list-inside mt-2 space-y-1 text-sm">
+                    <strong className="font-medium">Didn't receive the email?</strong>
+                    <ul className="mt-1 list-inside list-disc text-text-2 marker:text-text-3">
                       <li>Check your spam/junk folder</li>
                       <li>Make sure {email} is correct</li>
                       <li>The link expires in 1 hour</li>
                     </ul>
                   </AlertDescription>
                 </Alert>
-                <div className="flex gap-2 justify-center">
-                  <Button variant="outline" size="sm" onClick={() => setStep('method')}>
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+                  <Button variant="outline" className={ACTION} onClick={() => setStep('method')}>
                     Try Different Method
                   </Button>
-                  <Button size="sm" asChild>
+                  <Button className={ACTION} asChild>
                     <Link to="/login">Back to Login</Link>
                   </Button>
                 </div>
@@ -440,8 +433,8 @@ export default function ResetPassword() {
 
             {/* Step 4: New Password */}
             {step === 'password' && (
-              <form onSubmit={handlePasswordSubmit} className="space-y-4">
-                <div className="space-y-2">
+              <form onSubmit={handlePasswordSubmit} className={FORM_STACK}>
+                <div className={FIELD_STACK}>
                   <Label htmlFor="password">New Password</Label>
                   <Input
                     id="password"
@@ -451,16 +444,18 @@ export default function ResetPassword() {
                     placeholder="Enter new password"
                     required
                     autoFocus
+                    className={FIELD}
                   />
-                  <Progress value={passwordStrength} className="h-2" />
+                  {/* The meter fills in the threshold colours; the label repeats its band in words. */}
+                  <Progress value={passwordStrength} />
                   {password && (
-                    <p className={`text-sm font-medium ${getStrengthLabel().color}`}>
+                    <p className={cn(CAPTION, 'font-medium', getStrengthLabel().color)}>
                       {getStrengthLabel().label}
                     </p>
                   )}
                 </div>
 
-                <div className="space-y-2">
+                <div className={FIELD_STACK}>
                   <Label htmlFor="confirmPassword">Confirm New Password</Label>
                   <Input
                     id="confirmPassword"
@@ -469,59 +464,46 @@ export default function ResetPassword() {
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Confirm new password"
                     required
+                    className={FIELD}
                   />
                   {passwordsMatch !== null && (
-                    <p className={`text-sm ${passwordsMatch ? 'text-green-500' : 'text-red-500'}`}>
+                    <p className={cn(CAPTION, passwordsMatch ? 'text-profit' : 'text-loss')}>
                       {passwordsMatch ? 'Passwords match' : 'Passwords do not match'}
                     </p>
                   )}
                 </div>
 
-                <div className="bg-muted rounded-lg p-4 space-y-2">
-                  <RequirementItem met={requirements.length} label="Minimum 8 characters" />
-                  <RequirementItem
-                    met={requirements.uppercase}
-                    label="At least 1 uppercase letter (A-Z)"
-                  />
-                  <RequirementItem
-                    met={requirements.lowercase}
-                    label="At least 1 lowercase letter (a-z)"
-                  />
-                  <RequirementItem met={requirements.number} label="At least 1 number (0-9)" />
-                  <RequirementItem
-                    met={requirements.special}
-                    label="At least 1 special character (!@#$%^&*)"
-                  />
-                </div>
+                <PasswordRules met={requirements} />
 
-                <Button type="submit" className="w-full" disabled={loading || !canSubmitPassword}>
-                  <Lock className="h-4 w-4 mr-2" />
+                <Button
+                  type="submit"
+                  className={cn(ACTION, 'w-full')}
+                  disabled={loading || !canSubmitPassword}
+                >
+                  <Lock />
                   {loading ? 'Resetting...' : 'Reset Password'}
                 </Button>
               </form>
             )}
 
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t" />
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-background px-2 text-muted-foreground">OR</span>
-              </div>
+            <div className="flex items-center gap-3">
+              <span className={cn('flex-1 border-t border-line', RULE)} />
+              <span className={MICRO}>OR</span>
+              <span className={cn('flex-1 border-t border-line', RULE)} />
             </div>
 
             <div className="text-center">
               <Link
                 to="/login"
-                className="text-sm text-primary hover:underline inline-flex items-center gap-1"
+                className="inline-flex h-11 items-center gap-1 rounded-sm text-sm leading-5 text-foreground hover:text-text-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring lg:h-auto"
               >
-                <ArrowLeft className="h-4 w-4" />
+                <ArrowLeft aria-hidden="true" className="size-4" />
                 Back to Login
               </Link>
             </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+          </div>
+        }
+      />
+    </SignInFrame>
   )
 }

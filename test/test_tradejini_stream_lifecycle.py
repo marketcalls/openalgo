@@ -260,10 +260,12 @@ def test_unsubscribe_drops_cached_ticks(monkeypatch):
 # --- Quote/depth request path (api/data.py) ---------------------------------
 
 
-def test_request_path_close_after_connect_timeout_aborts_the_handshake(monkeypatch, fake_ws):
+def test_request_path_close_after_connect_timeout_aborts_the_handshake(
+    monkeypatch, module_sleep, fake_ws
+):
     """A request gives up after 15s and closes while the handshake may still run."""
     monkeypatch.setattr(tjdata, "get_api_key", lambda: "key")
-    monkeypatch.setattr(tjdata.time, "sleep", lambda _s: None)  # skip the 15s wait
+    module_sleep(tjdata, lambda _s: None)  # skip the 15s wait
 
     ws = tjdata.TradejiniWebSocket()
     assert ws.connect("token") is False  # never reached "connected"
@@ -277,10 +279,10 @@ def test_request_path_close_after_connect_timeout_aborts_the_handshake(monkeypat
     assert app.sock is handshake
 
 
-def test_request_path_reconnect_after_close_opens_no_socket(monkeypatch, fake_ws):
+def test_request_path_reconnect_after_close_opens_no_socket(monkeypatch, module_sleep, fake_ws):
     """A drop's reconnect that loses the race with close() must not connect."""
     monkeypatch.setattr(tjdata, "get_api_key", lambda: "key")
-    monkeypatch.setattr(tjdata.time, "sleep", lambda _s: None)
+    module_sleep(tjdata, lambda _s: None)
 
     ws = tjdata.TradejiniWebSocket()
     ws.connect("token")

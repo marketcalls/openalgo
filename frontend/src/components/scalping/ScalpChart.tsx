@@ -135,7 +135,7 @@ export function ScalpChart({
       theme: buildChartTheme(mode, appMode),
       // See the module docstring: the arrow keys belong to order entry.
       shortcuts: false,
-      // The hover zoom rail is chrome a 340px chart has no room for.
+      // The hover zoom rail is chrome a pane 252px tall or less has no room for.
       timeNavigator: false,
       // The countdown to the forming candle's close, under the last price, as
       // /trading shows it. Off in the engine by default; a live chart is the
@@ -213,11 +213,12 @@ export function ScalpChart({
       candleRef.current = null
       volRef.current = null
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- built once per symbol: the theme is applied by the setTheme effect below and the interval by the history effect, so neither may rebuild the canvas
   }, [symbol, exchange, enabled])
 
   // Load history for the selected interval and run the reconcile loop. Re-runs
   // on timeframe change (instant flip; chart instance reused).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: volumeBar reads refs only
+  // biome-ignore lint/correctness/useExhaustiveDependencies: volumeBar reads refs only // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the timer handle is cleared by the returned cleanup and disposed stops any reschedule
   useEffect(() => {
     const chart = chartRef.current
     const candle = candleRef.current
@@ -427,7 +428,7 @@ export function ScalpChart({
 
   if (!enabled) {
     return (
-      <div className="flex h-full w-full items-center justify-center rounded-lg border bg-card text-xs text-muted-foreground">
+      <div className="flex h-full w-full items-center justify-center bg-surface text-xs text-text-3">
         {title ? `${title} — not selected` : 'No instrument'}
       </div>
     )
@@ -436,13 +437,13 @@ export function ScalpChart({
   // The engine tracks its own container size, so there is no ResizeObserver
   // here; the absolute fill gives it a box with a real height to measure.
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-lg border bg-card">
+    <div className="relative h-full w-full overflow-hidden bg-surface">
       <div ref={containerRef} className="absolute inset-0" />
       <div className="pointer-events-none absolute left-3 top-1.5 z-10">
         <div ref={legendRef} className="text-xs font-medium text-foreground" />
       </div>
       {status && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-text-3">
           {status}
         </div>
       )}

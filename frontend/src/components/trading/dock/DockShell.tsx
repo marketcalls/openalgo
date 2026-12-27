@@ -9,7 +9,8 @@
  * books and Escape can find the dock by where focus is.
  */
 
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
+import { Badge } from '@/components/ui/badge'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { cn } from '@/lib/utils'
 import { RAIL_BTN } from '../railStyles'
@@ -47,7 +48,11 @@ export function DockShell({ tab, onTabChange, counts, header, children }: Props)
   const [height, setHeight] = useState(() => readDockHeight(viewportHeight()))
   const [dragging, setDragging] = useState(false)
   const heightRef = useRef(height)
-  heightRef.current = height
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    heightRef.current = height
+  })
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
   // Detaches whatever the current drag attached to the window, for a dock
@@ -63,9 +68,12 @@ export function DockShell({ tab, onTabChange, counts, header, children }: Props)
    * right rail reclaims focus for a closed panel.
    */
   const previous = useRef<DockTab | null>(tab)
+  /** The book the strip's expand chevron reopens: the last one open, else the first. */
+  const lastOpen = useRef<DockTab>(tab ?? DOCK_TABS[0].id)
   useEffect(() => {
     const closed = previous.current
     previous.current = tab
+    if (tab !== null) lastOpen.current = tab
     if (tab !== null || closed === null) return
     if (document.activeElement === document.body) tabRefs.current[closed]?.focus()
   }, [tab])
@@ -118,10 +126,15 @@ export function DockShell({ tab, onTabChange, counts, header, children }: Props)
   const open = tab !== null
   const focusIndex = open ? DOCK_TABS.findIndex((t) => t.id === tab) : 0
 
-  // 24px buttons in a strip whose content box is 27px (28 less the top
-  // border), so a selected tab's fill never overpaints the hairline.
+  // Underline tabs the full height of the band. The current one takes the
+  // text colour and a 2px accent rule laid over the band's own hairline; the
+  // collapsed strip has no current tab and draws its labels a size smaller.
   const tabs = (
-    <div role="tablist" aria-label="Trading books" className="flex items-center gap-0.5">
+    <div
+      role="tablist"
+      aria-label="Trading books"
+      className="flex items-stretch self-stretch pl-1 max-lg:min-w-0 max-lg:flex-1"
+    >
       {DOCK_TABS.map(({ id, label }, index) => {
         const selected = tab === id
         const count = counts[id]
@@ -143,20 +156,17 @@ export function DockShell({ tab, onTabChange, counts, header, children }: Props)
             onClick={() => onTabChange(selected ? null : id)}
             onKeyDown={(e) => onTabKey(e, index)}
             className={cn(
-              'flex h-6 items-center gap-1.5 rounded-sm px-2.5 text-[12px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring',
-              selected && 'bg-accent text-foreground shadow-[inset_0_-2px_0_0_var(--color-primary)]'
+              'relative flex shrink-0 items-center gap-1.5 font-medium whitespace-nowrap text-text-2 transition-colors duration-120 ease-out hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+              open ? 'px-3 text-sm max-md:px-2' : 'px-2.5 text-xs md:pointer-coarse:text-sm',
+              selected &&
+                'text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-brand'
             )}
           >
             {label}
             {count !== undefined && (
-              <span
-                className={cn(
-                  'min-w-[18px] rounded-full px-1.5 py-px text-center text-[10px] tabular-nums',
-                  count > 0 ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground'
-                )}
-              >
+              <Badge variant="count" className="tabular-nums">
                 {count}
-              </span>
+              </Badge>
             )}
           </button>
         )
@@ -172,7 +182,12 @@ export function DockShell({ tab, onTabChange, counts, header, children }: Props)
     <section
       id={DOCK_ID}
       aria-label="Trading dock"
-      className="relative flex shrink-0 flex-col overflow-hidden border-t bg-background"
+      className={cn(
+        'relative flex shrink-0 flex-col overflow-hidden border-t border-line bg-surface [--tw-border-style:var(--rule-style)]',
+        // The strip is drawn at 28; on a touch screen it is the strip a finger
+        // has to hit, so a tablet draws it at 36 and a phone at 44.
+        !open && 'bg-canvas max-md:pointer-coarse:h-11! md:pointer-coarse:h-9!'
+      )}
       style={open ? { height, maxHeight: '60vh' } : { height: DOCK_STRIP_HEIGHT }}
     >
       {open && (
@@ -199,33 +214,82 @@ export function DockShell({ tab, onTabChange, counts, header, children }: Props)
             onKeyUp={() => writeDockHeight(heightRef.current)}
             onBlur={() => writeDockHeight(heightRef.current)}
             className={cn(
-              'absolute inset-x-0 top-0 z-20 h-1 cursor-row-resize transition-colors hover:bg-primary/40 focus-visible:bg-primary/60 focus-visible:outline-none',
-              dragging && 'bg-primary/60'
+              'absolute inset-x-0 top-0 z-20 h-1 cursor-row-resize transition-colors duration-120 hover:bg-line-strong focus-visible:bg-brand focus-visible:outline-none motion-reduce:transition-none',
+              dragging && 'bg-brand'
             )}
           />
         </>
       )}
+      {/* One row on a desk: tabs, the P&L strip, the chevron. Below a landscape
+          tablet the tabs take the band alone and the strip and the chevron
+          wrap to a row of their own under it, on the panel's ground, so focus
+          walks the screen in order: tabs, Cancel all, Close all, Collapse. The
+          tablist keeps its slot either way, so nothing remounts. */}
       <div
         className={cn(
-          'flex shrink-0 items-center gap-2 px-1',
-          open ? 'h-9 border-b' : 'min-h-0 flex-1'
+          'flex shrink-0 items-center',
+          open
+            ? 'flex-wrap border-b border-line bg-canvas [--tw-border-style:var(--rule-style)] lg:h-9 lg:gap-2'
+            : 'min-h-0 flex-1'
         )}
       >
-        {tabs}
-        {open && (
-          <>
-            <div className="flex min-w-0 flex-1 items-center justify-end gap-2">{header}</div>
-            <Tip side="left" tip={{ title: 'Collapse', chord: 'Esc', sub: 'Back to the strip' }}>
+        <div
+          className={cn(
+            'flex items-stretch',
+            open
+              ? // On a desk the band's content box, so the accent rule lands on its hairline.
+                'h-9 lg:h-full max-lg:min-w-0 max-lg:basis-full max-lg:pointer-coarse:h-11'
+              : 'h-full min-w-0 flex-1'
+          )}
+        >
+          {tabs}
+        </div>
+        {/* Two buttons, not one that changes its name: collapsing unmounts the
+            collapse button, which is what hands focus back to the strip's tab. */}
+        {open ? (
+          <div className="flex min-w-0 items-center gap-2 max-lg:min-h-9 max-lg:basis-full max-lg:border-t max-lg:border-line max-lg:bg-surface max-lg:[--tw-border-style:var(--rule-style)] lg:flex-1 max-lg:pointer-coarse:min-h-11">
+            <div className="flex min-w-0 flex-1 items-center justify-end gap-2 pl-2 max-lg:py-1 lg:pl-0">
+              {header}
+            </div>
+            <Tip
+              key="collapse"
+              side="left"
+              tip={{ title: 'Collapse', chord: 'Esc', sub: 'Back to the strip' }}
+            >
               <button
                 type="button"
                 onClick={() => onTabChange(null)}
-                className={cn(RAIL_BTN, 'h-7 w-7')}
+                className={cn(
+                  RAIL_BTN,
+                  'mr-1 h-7 w-7 shrink-0 max-md:pointer-coarse:size-11 md:pointer-coarse:size-9'
+                )}
                 aria-label="Collapse trading dock"
               >
                 <ChromeIcon id="chevron-down" />
               </button>
             </Tip>
-          </>
+          </div>
+        ) : (
+          <Tip key="expand" side="left" tip={{ title: 'Expand' }}>
+            <button
+              type="button"
+              // Focus moves to the tab first: opening swaps this button for the
+              // collapse one, and focus left on it would fall to the page, where
+              // Escape closes a side panel instead of the dock just opened.
+              onClick={() => {
+                const reopen = lastOpen.current
+                tabRefs.current[reopen]?.focus()
+                onTabChange(reopen)
+              }}
+              className={cn(
+                RAIL_BTN,
+                'mr-1 h-6 w-6 shrink-0 max-md:pointer-coarse:size-11 md:pointer-coarse:size-9'
+              )}
+              aria-label="Expand trading dock"
+            >
+              <ChromeIcon id="chevron-up" />
+            </button>
+          </Tip>
         )}
       </div>
       {open && (

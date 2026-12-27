@@ -20,9 +20,7 @@ from colorama import init as colorama_init
 colorama_init(autoreset=True)
 
 # ───────────────── CONFIG ─────────────────
-API_KEY = os.getenv(
-    "OPENALGO_API_KEY", "3bb8d260915ff680a7258108c0483b9eb7675ced31309a36f5846366943ee9fa"
-)
+API_KEY = os.environ.get("OPENALGO_API_KEY", "")
 HOST = os.getenv("OPENALGO_HOST", "http://127.0.0.1:5000")
 
 NSE_INDICES = ["NIFTY", "BANKNIFTY", "FINNIFTY", "NIFTYNXT50", "MIDCPNIFTY", "INDIAVIX"]
@@ -366,6 +364,9 @@ class Tester:
 
 # ─────────────────── main ───────────────────
 if __name__ == "__main__":
+    if not API_KEY:
+        sys.exit("OPENALGO_API_KEY is required before running this manual script")
+
     try:
         from openalgo import api as OAClient
     except ImportError:

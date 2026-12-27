@@ -19,40 +19,12 @@ import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
 /**
- * The account end of the app's header: the broker, which mode the platform is
- * in, the switch between Live and Analyze, light or dark, and the profile menu.
- *
- * One component in two places. The navbar shows it on every page, and the
- * charting terminal, which gives the whole viewport to the chart and has no
- * navbar, shows it at the end of its toolbar row. Both run the same mode
- * switch, the same warnings and the same logout, so the terminal cannot drift
- * into a second idea of what switching mode means.
- *
- * `variant` changes metrics only. The navbar keeps its own spacing and the
- * breakpoints its fit test holds it to; the toolbar sizes everything to the
- * terminal's 28px controls.
+ * The Live and Analyze switch with its toasts, and the light and dark toggle.
+ * The header and the phone menu both run this one copy, so switching mode
+ * means the same thing wherever the trader does it.
  */
-export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | 'toolbar' }) {
-  const navigate = useNavigate()
-  const [showLogoutDialog, setShowLogoutDialog] = useState(false)
+function useModeControls() {
   const { mode, appMode, toggleMode, toggleAppMode, isTogglingMode } = useThemeStore()
-  const { user, logout } = useAuthStore()
-  const toolbar = variant === 'toolbar'
-
-  // Profile menu filtered by broker capabilities (shared hook, issue #1480)
-  const filteredProfileMenuItems = useProfileMenuItems()
-
-  const handleLogout = async () => {
-    try {
-      await authApi.logout()
-      logout()
-      navigate('/login')
-      showToast.success('Logged out successfully')
-    } catch {
-      logout()
-      navigate('/login')
-    }
-  }
 
   const handleModeToggle = async () => {
     const result = await toggleAppMode()
@@ -73,11 +45,84 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
     }
   }
 
-  // The toolbar's quiet button: its glyph on the toolbar surface, a fill on hover.
-  const iconButton = toolbar
-    ? 'h-7 w-7 rounded-md text-foreground/80 hover:bg-accent hover:text-foreground dark:hover:bg-accent'
-    : 'h-8 w-8'
-  const glyph = 'h-4 w-4'
+  return {
+    mode,
+    appMode,
+    isTogglingMode,
+    toggleMode,
+    handleModeToggle,
+    modeSwitchLabel: `Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`,
+    themeToggleLabel: mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode',
+  }
+}
+
+// Live is a solid ink plate. Analyzer redraws it as a dashed accent outline on
+// the soft accent through the .analyzer class, so the plate's colours come from
+// the look and never from the mode this component reads for its words. Pages
+// that draw their own band import this one class and add only their own size and
+// hover, so every plate in the app reads the same.
+export const MODE_PLATE =
+  'inline-flex shrink-0 items-center rounded-sm border border-ink bg-ink font-mono text-xs leading-4 font-medium tracking-[0.06em] whitespace-nowrap text-on-ink uppercase [.analyzer_&]:border-dashed [.analyzer_&]:border-brand [.analyzer_&]:bg-brand-soft [.analyzer_&]:text-brand'
+
+function ModeGlyph({ toggling, live }: { toggling: boolean; live: boolean }) {
+  if (toggling) {
+    return (
+      <div className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+    )
+  }
+  return live ? <Zap className="size-4" /> : <BarChart3 className="size-4" />
+}
+
+/**
+ * The account end of the app's header: the broker, which mode the platform is
+ * in, the switch between Live and Analyze, light or dark, and the profile menu.
+ *
+ * One component in two places. The app's top bar shows it on every page, and
+ * the charting terminal, which gives the whole viewport to the chart and has
+ * no app bar, shows it at the end of its toolbar row. Both run the same mode
+ * switch, the same warnings and the same logout, so the terminal cannot drift
+ * into a second idea of what switching mode means.
+ *
+ * `variant` changes metrics only. The app bar keeps the breakpoints its fit
+ * test holds it to and gives phones 44 targets; below 768 its mode switch and
+ * theme toggle move into the phone menu (`AccountModeActions`). The toolbar
+ * sizes everything to the terminal's 28px controls and keeps all four at every
+ * width.
+ */
+export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | 'toolbar' }) {
+  const navigate = useNavigate()
+  const [showLogoutDialog, setShowLogoutDialog] = useState(false)
+  const { user, logout } = useAuthStore()
+  const {
+    mode,
+    appMode,
+    isTogglingMode,
+    toggleMode,
+    handleModeToggle,
+    modeSwitchLabel,
+    themeToggleLabel,
+  } = useModeControls()
+  const toolbar = variant === 'toolbar'
+
+  // Profile menu filtered by broker capabilities (shared hook, issue #1480)
+  const filteredProfileMenuItems = useProfileMenuItems()
+
+  const handleLogout = async () => {
+    try {
+      await authApi.logout()
+      logout()
+      navigate('/login')
+      showToast.success('Logged out successfully')
+    } catch {
+      logout()
+      navigate('/login')
+    }
+  }
+
+  const switchSize = toolbar ? 'icon-sm' : 'icon'
+  // Phones reach these two through the menu sheet, which leaves the bar room
+  // for the page title.
+  const switchPlace = toolbar ? undefined : 'hidden md:inline-flex'
   const modeLabel = appMode === 'live' ? 'Live' : 'Analyze'
 
   return (
@@ -85,63 +130,45 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
       {/* Broker badge: hidden below lg to keep the bar within narrow
           (portrait/small-laptop) widths */}
       {user?.broker && (
-        <Badge
-          variant="outline"
-          className={cn(
-            'hidden lg:flex',
-            toolbar ? 'h-6 px-2 text-[11px] font-medium text-muted-foreground' : 'text-xs'
-          )}
-        >
+        <Badge variant="outline" className="hidden font-mono lg:flex">
           {user.broker}
         </Badge>
       )}
 
-      {/* Mode Badge */}
-      <Badge
-        variant={appMode === 'live' ? 'default' : 'secondary'}
-        className={cn(
-          toolbar ? 'h-6 px-2 text-[11px]' : 'text-xs',
-          appMode === 'analyzer' && 'bg-purple-500 hover:bg-purple-600 text-white'
-        )}
-      >
+      {/* Mode plate */}
+      <span className={cn(MODE_PLATE, toolbar ? 'h-5 px-1.5' : 'h-6 px-2')}>
         {/* The toolbar shares its row with the whole chart toolbar, so the long
             wording waits for a wider screen there than in the navbar. */}
         <span className={toolbar ? 'hidden min-[1800px]:inline' : 'hidden 2xl:inline'}>
           {modeLabel} Mode
         </span>
         <span className={toolbar ? 'min-[1800px]:hidden' : '2xl:hidden'}>{modeLabel}</span>
-      </Badge>
+      </span>
 
       {/* Mode Toggle */}
       <Button
         variant="ghost"
-        size="icon"
-        className={iconButton}
+        size={switchSize}
+        className={switchPlace}
         onClick={handleModeToggle}
         disabled={isTogglingMode}
-        title={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
-        aria-label={`Switch to ${appMode === 'live' ? 'Analyze' : 'Live'} mode`}
+        title={modeSwitchLabel}
+        aria-label={modeSwitchLabel}
       >
-        {isTogglingMode ? (
-          <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-        ) : appMode === 'live' ? (
-          <Zap className={glyph} />
-        ) : (
-          <BarChart3 className={glyph} />
-        )}
+        <ModeGlyph toggling={isTogglingMode} live={appMode === 'live'} />
       </Button>
 
       {/* Theme Toggle */}
       <Button
         variant="ghost"
-        size="icon"
-        className={iconButton}
+        size={switchSize}
+        className={switchPlace}
         onClick={toggleMode}
         disabled={appMode !== 'live'}
-        title={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
-        aria-label={mode === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+        title={themeToggleLabel}
+        aria-label={themeToggleLabel}
       >
-        {mode === 'light' ? <Sun className={glyph} /> : <Moon className={glyph} />}
+        {mode === 'light' ? <Sun className="size-4" /> : <Moon className="size-4" />}
       </Button>
 
       {/* Profile Dropdown */}
@@ -149,16 +176,14 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
         <DropdownMenuTrigger asChild>
           <Button
             variant="ghost"
-            size="icon"
+            size={switchSize}
             className={cn(
-              'rounded-full bg-primary text-primary-foreground',
-              toolbar
-                ? 'ml-0.5 h-7 w-7 hover:bg-primary/90 hover:text-primary-foreground dark:hover:bg-primary/90'
-                : 'h-8 w-8'
+              'group rounded-full hover:bg-transparent active:bg-transparent data-[state=open]:bg-transparent',
+              toolbar ? 'ml-0.5' : 'size-11 md:size-8'
             )}
             aria-label="Open user menu"
           >
-            <span className={toolbar ? 'text-[13px] font-semibold' : 'text-sm font-medium'}>
+            <span className="flex size-7 items-center justify-center rounded-full bg-ink text-xs leading-4 font-semibold text-on-ink uppercase outline-brand outline-offset-2 group-hover:bg-ink/88 group-data-[state=open]:outline-2">
               {user?.username?.[0]?.toUpperCase() || 'O'}
             </span>
           </Button>
@@ -168,7 +193,7 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
             item.external ? (
               <DropdownMenuItem key={item.href} asChild className="cursor-pointer">
                 <a href={item.href} className="flex items-center">
-                  <item.icon className="h-4 w-4 mr-2" />
+                  <item.icon className="size-4" />
                   {item.label}
                 </a>
               </DropdownMenuItem>
@@ -178,7 +203,7 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
                 onSelect={() => navigate(item.href)}
                 className="cursor-pointer"
               >
-                <item.icon className="h-4 w-4 mr-2" />
+                <item.icon className="size-4" />
                 {item.label}
               </DropdownMenuItem>
             )
@@ -190,16 +215,13 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
               rel="noopener noreferrer"
               className="flex items-center gap-2"
             >
-              <BookOpen className="h-4 w-4" />
+              <BookOpen className="size-4" />
               Docs
             </a>
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem
-            onClick={() => setShowLogoutDialog(true)}
-            className="text-destructive focus:text-destructive"
-          >
-            <LogOut className="h-4 w-4 mr-2" />
+          <DropdownMenuItem variant="destructive" onClick={() => setShowLogoutDialog(true)}>
+            <LogOut className="size-4" />
             Logout
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -211,5 +233,61 @@ export function AccountControls({ variant = 'navbar' }: { variant?: 'navbar' | '
         onConfirm={handleLogout}
       />
     </>
+  )
+}
+
+// A 44 row on the phone sheet's surface: hover and press one step up.
+const SHEET_ROW =
+  'flex h-11 min-w-0 flex-1 items-center gap-3 rounded-md px-3 text-left text-sm text-foreground transition-colors duration-120 ease-out outline-ring hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 active:bg-pressed disabled:pointer-events-none disabled:opacity-50 motion-reduce:transition-none touch-manipulation'
+
+/**
+ * The mode switch and theme toggle as rows of the phone menu, where the app
+ * bar has no room for them. Same handlers as `AccountControls`; the broker
+ * badge rides beside the mode row as the bar shows it beside the plate.
+ */
+export function AccountModeActions({ className }: { className?: string }) {
+  const user = useAuthStore((state) => state.user)
+  const {
+    mode,
+    appMode,
+    isTogglingMode,
+    toggleMode,
+    handleModeToggle,
+    modeSwitchLabel,
+    themeToggleLabel,
+  } = useModeControls()
+
+  return (
+    <div className={cn('flex flex-col', className)}>
+      <div className="flex items-center gap-2 pr-3">
+        <button
+          type="button"
+          className={SHEET_ROW}
+          onClick={handleModeToggle}
+          disabled={isTogglingMode}
+        >
+          <span className="flex size-5 shrink-0 items-center justify-center text-text-2">
+            <ModeGlyph toggling={isTogglingMode} live={appMode === 'live'} />
+          </span>
+          {modeSwitchLabel}
+        </button>
+        {user?.broker && (
+          <Badge variant="outline" className="font-mono">
+            {user.broker}
+          </Badge>
+        )}
+      </div>
+      <button
+        type="button"
+        className={SHEET_ROW}
+        onClick={toggleMode}
+        disabled={appMode !== 'live'}
+      >
+        <span className="flex size-5 shrink-0 items-center justify-center text-text-2">
+          {mode === 'light' ? <Sun className="size-5" /> : <Moon className="size-5" />}
+        </span>
+        {themeToggleLabel}
+      </button>
+    </div>
   )
 }

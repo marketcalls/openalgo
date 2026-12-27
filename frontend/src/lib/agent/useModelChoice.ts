@@ -76,3 +76,23 @@ export function useModelChoice(): [number | null, (id: number | null) => void] {
 
   return [chosen, choose]
 }
+
+/**
+ * The model a chat follows when its bot has no model of its own and no model,
+ * API or engine, is the default: the one last picked, so a new chat starts on
+ * it rather than on nothing. Null otherwise, and the chat follows its
+ * bot or the default as before, and while the bot is not known yet
+ * (`botModelId` undefined). The second value remembers a pick.
+ */
+export function useLastPick(
+  botModelId: number | null | undefined
+): [number | null, (id: number) => void] {
+  const [chosen, choose] = useModelChoice()
+  const { data } = useQuery({
+    queryKey: agentQueryKeys.models(),
+    queryFn: listModels,
+    staleTime: 60_000,
+  })
+  const noDefault = data !== undefined && !data.some((model) => model.is_default && model.enabled)
+  return [botModelId === null && noDefault ? chosen : null, choose]
+}

@@ -14,6 +14,7 @@ from broker.indmoney.mapping.order_data import (
 )
 from broker.indmoney.mapping.transform_data import (
     map_product_type,
+    map_segment_from_orderid,
     transform_data,
     transform_modify_order_data,
 )
@@ -140,41 +141,23 @@ def get_order_book(auth):
 def get_trade_book(auth):
     """
     Fetch all trades for the current trading day.
-    Fetches trades from both EQUITY and DERIVATIVE segments.
+    Fetches trades from the EQUITY, DERIVATIVE and COMMODITY segments.
     Enriches trade data with order book information (product type, transaction type).
     """
     try:
         all_trades = []
 
-        # Fetch EQUITY trades
-        equity_result = get_api_response("/trade-book", auth, params={"segment": "EQUITY"})
-        if equity_result and isinstance(equity_result, list):
-            # Tag each trade with segment info for later mapping
-            for trade in equity_result:
-                if isinstance(trade, dict):
-                    trade["segment"] = "EQUITY"
-            all_trades.extend(equity_result)
-        elif (
-            equity_result
-            and isinstance(equity_result, dict)
-            and equity_result.get("status") != "error"
-        ):
-            logger.warning(f"Unexpected EQUITY trade response format: {equity_result}")
-
-        # Fetch DERIVATIVE trades
-        derivative_result = get_api_response("/trade-book", auth, params={"segment": "DERIVATIVE"})
-        if derivative_result and isinstance(derivative_result, list):
-            # Tag each trade with segment info for later mapping
-            for trade in derivative_result:
-                if isinstance(trade, dict):
-                    trade["segment"] = "DERIVATIVE"
-            all_trades.extend(derivative_result)
-        elif (
-            derivative_result
-            and isinstance(derivative_result, dict)
-            and derivative_result.get("status") != "error"
-        ):
-            logger.warning(f"Unexpected DERIVATIVE trade response format: {derivative_result}")
+        # /trade-book takes one segment per call (docs 09-order-management).
+        for segment in ("EQUITY", "DERIVATIVE", "COMMODITY"):
+            result = get_api_response("/trade-book", auth, params={"segment": segment})
+            if result and isinstance(result, list):
+                # Tag each trade with segment info for later mapping
+                for trade in result:
+                    if isinstance(trade, dict):
+                        trade["segment"] = segment
+                all_trades.extend(result)
+            elif result and isinstance(result, dict) and result.get("status") != "error":
+                logger.warning(f"Unexpected {segment} trade response format: {result}")
 
         # Fetch order book to enrich trade data with product and transaction type
         order_book = get_order_book(auth)
@@ -222,7 +205,7 @@ def get_trade_book(auth):
                     )
 
         logger.debug(
-            f"Fetched {len(all_trades)} total trades (EQUITY + DERIVATIVE), enriched with order book data"
+            f"Fetched {len(all_trades)} total trades (all segments), enriched with order book data"
         )
         return all_trades
     except Exception as e:
@@ -236,6 +219,7 @@ _QUOTE_SEGMENT_BY_EXCHANGE = {
     "BSE": "BSE",
     "NFO": "NFO",
     "BFO": "BFO",
+    "MCX": "MCX",
 }
 
 
@@ -328,6 +312,7 @@ _SEGMENT_BY_EXCHANGE = {
     "BSE": "equity",
     "NFO": "derivative",
     "BFO": "derivative",
+    "MCX": "commodity",
 }
 
 
@@ -360,6 +345,8 @@ def get_positions(auth, include_ltp=True, strict=False):
             {"segment": "derivative", "product": "intraday"},
             {"segment": "equity", "product": "cnc"},
             {"segment": "equity", "product": "intraday"},
+            {"segment": "commodity", "product": "margin"},
+            {"segment": "commodity", "product": "intraday"},
         ]
 
         # Fetch positions for each combination
@@ -581,6 +568,48 @@ def get_open_position(tradingsymbol, exchange, product, auth):
                 break  # Return the first match
 
     return net_qty
+
+
+def _find_order(orderid, auth):
+    """The order-book row for `orderid`, or None if it cannot be read or found."""
+    orderid = str(orderid or "")
+    try:
+        for order in get_order_book(auth) or []:
+            if isinstance(order, dict) and str(order.get("id", "")) == orderid:
+                return order
+    except BrokerBusyError:
+        # Refused before it was sent (gthread only): not the same as "not found".
+        raise
+    except Exception as e:
+        logger.warning(f"Could not read order {orderid} from the order book: {e}")
+    return None
+
+
+def _order_segment(orderid, auth, order=None):
+    """
+    The segment to send with a modify/cancel of `orderid`.
+
+    EQ- / DRV- / COM- ids name their segment (docs 16-glossary). A GTT- id does
+    not - it is a stop/target leg or a TRIGGER order in any segment - so it is
+    read from the order book. Sending EQUITY for a derivative or commodity GTT-
+    leg is refused by /smart/order/cancel and /smart/order/modify.
+    """
+    orderid = str(orderid or "")
+    if not orderid.startswith("GTT-"):
+        return map_segment_from_orderid(orderid)
+    if order is None:
+        order = _find_order(orderid, auth)
+    segment = str((order or {}).get("segment", "") or "").strip().upper()
+    if segment in ("EQUITY", "DERIVATIVE", "COMMODITY"):
+        return segment
+    logger.warning(f"Segment of {orderid} not found in the order book; sending EQUITY")
+    return "EQUITY"
+
+
+def _smart_algo_id(order):
+    """algo_id for a smart-order modify: 99999 for NSE and MCX, 16 nines for BSE."""
+    exchange = str((order or {}).get("exchange", "") or "").strip().upper()
+    return "9999999999999999" if exchange == "BSE" else "99999"
 
 
 def _is_smart_order(orderid, auth):
@@ -922,7 +951,7 @@ def cancel_order(orderid, auth):
 
     # Prepare the payload for Indmoney cancel order API
     payload = {
-        "segment": "DERIVATIVE" if orderid.startswith("DRV-") else "EQUITY",
+        "segment": _order_segment(orderid, AUTH_TOKEN),
         "order_id": orderid,
     }
 
@@ -972,8 +1001,15 @@ def modify_order(data, auth):
     # A stop/GTT order lives on the smart-order endpoint, which additionally
     # requires algo_id and takes trigger_price rather than a plain limit.
     is_smart = _is_smart_order(orderid, AUTH_TOKEN)
+    if str(orderid).startswith("GTT-"):
+        # A GTT- id names no segment; read it (and the venue) from the book.
+        order = _find_order(orderid, AUTH_TOKEN)
+        transformed_order_data["segment"] = _order_segment(orderid, AUTH_TOKEN, order)
+    else:
+        order = None
     if is_smart:
-        transformed_order_data["algo_id"] = "99999"  # smart orders are NSE-only
+        # Smart orders run on NSE and MCX, both of which take 99999.
+        transformed_order_data["algo_id"] = _smart_algo_id(order)
         trigger_price = data.get("trigger_price")
         if trigger_price:
             transformed_order_data["trigger_price"] = float(trigger_price)

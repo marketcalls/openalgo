@@ -5,6 +5,7 @@ Upstox V3 WebSocket adapter implementation (synchronous).
 Uses sync websocket-client (same as Angel/Dhan) to avoid asyncio event loop
 conflicts with eventlet in gunicorn+eventlet deployments.
 """
+
 import json
 import threading
 from typing import Any
@@ -49,6 +50,13 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
     # every subscribe — batched, replayed or direct — passes through its
     # subscribe(). See upstox-api-docs/21a-websocket-market-data-v3.md.
 
+    # Upstox sends 30 levels for these exchanges only. BSE, BFO, MCX and CDS keys
+    # subscribed in `full_d30` still carry 5 (checked live, 2026-12-22), so they
+    # stay on `full` rather than use up one of its 50 keys.
+    D30_EXCHANGES = frozenset({"NSE", "NFO"})
+    D30_LEVELS = 30
+    DEFAULT_LEVELS = 5
+
     def __init__(self):
         super().__init__()
         self.logger = get_logger("upstox_websocket")
@@ -73,15 +81,25 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # the only way to stop one that fired before cancel() could reach it.
         self._batch_generation = 0
 
-        # Per-instrument LTPC cache. Upstox V3 sends incremental ticks where
-        # `fullFeed.marketFF.ltpc` may be absent on packets that only update
-        # `marketLevel`. We cache the last LTPC so quote/depth packets can
-        # carry forward a non-zero LTP into validation downstream.
-        self._last_ltpc: dict[str, dict[str, Any]] = {}
+        # Per-instrument merged snapshot, keyed by instrument key. Upstox V3
+        # ticks are incremental: a packet carries only what changed (ltpc,
+        # marketLevel, marketOHLC, atp, vtt, tbq/tsq, oi), and MessageToDict
+        # drops proto3 defaults. Every tick is merged here and each payload is
+        # built from the merged values, so a field the tick did not carry keeps
+        # its last value and a field never sent is left out.
+        self._snapshots: dict[str, dict[str, Any]] = {}
 
-        # One-shot flag so a deeper-than-5 depth request reports its downgrade once
-        # rather than on every symbol (see _get_upstox_mode for why it downgrades).
+        # One-shot flag so a depth request served with fewer levels than asked is
+        # logged once rather than on every symbol.
         self._depth_downgrade_warned = False
+
+        # `full_d30` is for Upstox Plus accounts and no API reports the plan.
+        # A connection that closes after `full_d30` was sent and before any 30-level
+        # tick arrived is treated as a refusal, so the replay uses `full` and
+        # an account without Plus keeps its feed instead of reconnecting forever.
+        self._d30_pending = False
+        self._d30_confirmed = False
+        self._d30_refused = False
 
     def initialize(
         self, broker_name: str, user_id: str, auth_data: dict[str, Any] | None = None
@@ -183,14 +201,6 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         if not (self.connected or self.ws_client.running):
             return self._create_error_response("NOT_CONNECTED", "WebSocket is not connected")
 
-        if mode == 3 and depth_level > 5 and not self._depth_downgrade_warned:
-            self._depth_downgrade_warned = True
-            self.logger.warning(
-                f"Depth {depth_level} requested; Upstox is served as 5-level `full` depth. "
-                f"Upstox's 30-level feed (`full_d30`) is Plus-only and capped at 50 keys "
-                f"per connection — see _get_upstox_mode."
-            )
-
         token_info = SymbolMapper.get_token_from_symbol(symbol, exchange)
         if not token_info:
             return self._create_error_response(
@@ -201,25 +211,36 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         correlation_id = f"{symbol}_{exchange}_{mode}"
 
         with self.lock:
-            if correlation_id in self.subscriptions:
+            existing = self.subscriptions.get(correlation_id)
+            if existing is not None:
                 self.logger.debug(f"Already subscribed to {symbol} on {exchange} with mode {mode}")
+                extra = {"actual_depth": existing["depth_level"]} if mode == 3 else {}
                 return self._create_success_response(
-                    f"Already subscribed to {symbol} on {exchange}"
+                    f"Already subscribed to {symbol} on {exchange}", **extra
                 )
+            granted_depth = depth_level
+            if mode == 3:
+                granted_depth = self._grant_depth_level(instrument_key, exchange, depth_level)
 
-        subscription_info = {
-            "symbol": symbol,
-            "exchange": exchange,
-            "mode": mode,
-            "depth_level": depth_level,
-            "token": token_info["token"],
-            "instrument_key": instrument_key,
-        }
-
-        with self.lock:
+            subscription_info = {
+                "symbol": symbol,
+                "exchange": exchange,
+                "mode": mode,
+                "depth_level": granted_depth,
+                "token": token_info["token"],
+                "instrument_key": instrument_key,
+            }
             self.subscriptions[correlation_id] = subscription_info
             self.subscription_queue.append(subscription_info)
             self.logger.debug(f"Queued subscription: {correlation_id} -> {subscription_info}")
+
+        if mode == 3 and granted_depth < depth_level and not self._depth_downgrade_warned:
+            self._depth_downgrade_warned = True
+            self.logger.warning(
+                f"Depth {depth_level} requested for {symbol}.{exchange}; serving {granted_depth} "
+                f"levels. Upstox gives 30 levels to Plus accounts only, on NSE and NFO, for up "
+                f"to 50 symbols per connection."
+            )
 
         # Defer the actual WS send by `batch_delay` seconds so multiple
         # subscribes coalesce into a single grouped-by-mode message. The
@@ -234,6 +255,7 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             symbol=symbol,
             exchange=exchange,
             mode=mode,
+            **({"actual_depth": granted_depth} if mode == 3 else {}),
         )
 
     def _start_batch_timer(self) -> None:
@@ -299,17 +321,18 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             )
             return
 
-        # Group instrument keys by Upstox mode string ("ltpc" or "full").
-        keys_by_mode: dict[str, list[str]] = {}
-        for sub in queue:
-            mode_str = self._get_upstox_mode(sub["mode"], sub.get("depth_level", 0))
-            keys_by_mode.setdefault(mode_str, []).append(sub["instrument_key"])
+        # Group instrument keys by Upstox mode string. Upstox holds one mode per
+        # key, so each key is sent at the highest mode any live subscription needs: an ltpc subscribe never downgrades a key a
+        # quote or depth subscriber holds in full.
+        with self.lock:
+            keys_by_mode = self._group_keys_by_mode(sub["instrument_key"] for sub in queue)
 
         for mode_str, instrument_keys in keys_by_mode.items():
             try:
                 self.logger.info(
                     f"Batch subscribing {len(instrument_keys)} instrument(s) in {mode_str} mode"
                 )
+                self._note_d30_sent(mode_str)
                 self.ws_client.subscribe(instrument_keys, mode_str)
             except Exception as e:
                 self.logger.error(f"Batch subscribe failed for mode {mode_str}: {e}")
@@ -338,14 +361,45 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                         f"Not subscribed to {symbol} on {exchange}"
                     )
 
+            # Another mode of the same instrument may still be subscribed. Upstox
+            # unsubscribes a key for every mode at once, so the key stays on the
+            # feed while any subscription needs it, re-sent at the highest mode
+            # still needed when the one leaving was the only one needing `full`.
+            with self.lock:
+                before = self._needed_upstox_mode(instrument_key)
+                sub_info = self.subscriptions.pop(correlation_id, None)
+                after = self._needed_upstox_mode(instrument_key)
+
+            if after is not None:
+                if after != before and not self.ws_client.subscribe([instrument_key], after):
+                    # The key is still held in the old mode: keep this
+                    # subscription recorded so the state matches the feed and
+                    # a retry can try the change again.
+                    with self.lock:
+                        if sub_info is not None:
+                            self.subscriptions.setdefault(correlation_id, sub_info)
+                    return self._create_error_response(
+                        "UNSUBSCRIBE_FAILED",
+                        f"Failed to change {symbol} on {exchange} to {after} mode",
+                    )
+                self.logger.info(
+                    f"Unsubscribed {symbol} on {exchange} mode {mode}; "
+                    f"{instrument_key} stays subscribed in {after} mode"
+                )
+                return self._create_success_response(f"Unsubscribed from {symbol} on {exchange}")
+
             success = self.ws_client.unsubscribe([instrument_key])
 
             if success:
                 with self.lock:
-                    self.subscriptions.pop(correlation_id, None)
+                    self._snapshots.pop(instrument_key, None)
                 self.logger.info(f"Unsubscribed from {symbol} on {exchange}")
                 return self._create_success_response(f"Unsubscribed from {symbol} on {exchange}")
             else:
+                # Keep the subscription recorded so a retry can unsubscribe again.
+                with self.lock:
+                    if sub_info is not None:
+                        self.subscriptions.setdefault(correlation_id, sub_info)
                 return self._create_error_response(
                     "UNSUBSCRIBE_FAILED", f"Failed to unsubscribe from {symbol} on {exchange}"
                 )
@@ -366,10 +420,12 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
     def get_cas_phase(self, segment: str) -> str | None:
         """Current Closing Auction Session phase for a segment (e.g. "NSE_EQ").
 
-        One of CTS_CLOSE (~15:15, continuous trading ends), CAS_LM_START (~15:20,
-        auction opens to limit + market orders), CAS_M_STOP (~15:25, limit only),
-        CAS_STOP (15:28-15:30, randomised end of order entry), or None when no
-        CAS update has been received for that segment.
+        One of CTS_CLOSE (~15:30, continuous trading ends), CAS_LM_START (~15:31,
+        auction opens to limit + market orders), CAS_M_STOP (~15:36, limit only),
+        CAS_STOP (15:38-15:40, randomised end of order entry), or None when no
+        CAS update has been received for that segment. The times are the
+        auction's from 7 December 2026 (SEBI circular
+        HO/47/11/11(3)2025-MRD-POD2/I/23843/2026); matching follows to 15:45.
         """
         return self._phase_from_map("casMarketStatus", segment)
 
@@ -417,7 +473,7 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             with self.lock:
                 self.subscriptions.clear()
                 self.subscription_queue.clear()
-                self._last_ltpc.clear()
+                self._snapshots.clear()
 
             self.cleanup_zmq()
             self.logger.info("Disconnected from Upstox WebSocket")
@@ -533,23 +589,54 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
     def _get_upstox_mode(self, mode: int, depth_level: int) -> str:
         """Convert internal mode to Upstox mode string.
 
-        `depth_level` is deliberately NOT mapped onto Upstox's `full_d30`, and this
-        is the mapping to get right before touching any cap:
-
-        - OpenAlgo mode 3 (depth) maps to `full`, whose cap is 2000 keys. Capping
-          depth subscriptions at `full_d30`'s 50 keys because "depth means d30"
-          would throttle every depth feed to 1/40th of what Upstox allows.
-        - `full_d30` is Plus-only, so emitting it for a Standard account would turn
-          a working 5-level depth feed into a rejected subscription.
-        - `_extract_depth_data` publishes 5 levels regardless, so `full_d30` would
-          buy 30 levels of bandwidth and throw 25 of them away.
-
-        A request for more than 5 levels is therefore served as 5 (reported once by
-        subscribe()). If full_d30 is ever wired up, the client's MODE_KEY_LIMITS
-        already carries its 50-key cap and enforcement follows automatically.
+        `depth_level` is the level subscribe() granted, not the one requested:
+        only a granted 30 maps to `full_d30`. Ordinary depth stays on `full`,
+        whose cap is 2000 keys against 50 for `full_d30`.
         """
+        if mode == 3 and depth_level == self.D30_LEVELS and not self._d30_refused:
+            return "full_d30"
         mode_map = {1: "ltpc", 2: "full", 3: "full"}
         return mode_map.get(mode, "ltpc")
+
+    def _grant_depth_level(self, instrument_key: str, exchange: str, requested: int) -> int:
+        """Depth level this connection can serve for the key (caller holds lock)."""
+        if requested <= self.DEFAULT_LEVELS or exchange not in self.D30_EXCHANGES:
+            return self.DEFAULT_LEVELS
+        if self._d30_refused:
+            return self.DEFAULT_LEVELS
+        held = {
+            sub["instrument_key"]
+            for sub in self.subscriptions.values()
+            if self._get_upstox_mode(sub["mode"], sub.get("depth_level", 0)) == "full_d30"
+        }
+        if instrument_key in held or len(held) < UpstoxWebSocketClient.MODE_KEY_LIMITS["full_d30"]:
+            return self.D30_LEVELS
+        return self.DEFAULT_LEVELS
+
+    def _needed_upstox_mode(self, instrument_key: str) -> str | None:
+        """Highest Upstox mode any live subscription needs for this key (caller holds lock)."""
+        needed = {
+            self._get_upstox_mode(sub["mode"], sub.get("depth_level", 0))
+            for sub in self.subscriptions.values()
+            if sub.get("instrument_key") == instrument_key
+        }
+        for mode_str in ("full_d30", "full", "ltpc"):
+            if mode_str in needed:
+                return mode_str
+        return None
+
+    def _group_keys_by_mode(self, instrument_keys) -> dict[str, list[str]]:
+        """Group keys by the Upstox mode each needs, de-duplicated (caller holds lock)."""
+        keys_by_mode: dict[str, list[str]] = {}
+        seen: set = set()
+        for key in instrument_keys:
+            if key in seen:
+                continue
+            seen.add(key)
+            mode_str = self._needed_upstox_mode(key)
+            if mode_str is not None:
+                keys_by_mode.setdefault(mode_str, []).append(key)
+        return keys_by_mode
 
     def _create_topic(self, exchange: str, symbol: str, mode: int) -> str:
         """Create ZMQ topic for publishing"""
@@ -583,10 +670,8 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         if not all_subs or not self.ws_client:
             return
 
-        keys_by_mode: dict[str, list[str]] = {}
-        for sub in all_subs:
-            mode_str = self._get_upstox_mode(sub["mode"], sub.get("depth_level", 0))
-            keys_by_mode.setdefault(mode_str, []).append(sub["instrument_key"])
+        with self.lock:
+            keys_by_mode = self._group_keys_by_mode(sub["instrument_key"] for sub in all_subs)
 
         for mode_str, instrument_keys in keys_by_mode.items():
             try:
@@ -594,6 +679,7 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                     f"Replaying {len(instrument_keys)} subscription(s) in {mode_str} mode "
                     f"after WS handshake"
                 )
+                self._note_d30_sent(mode_str)
                 self.ws_client.subscribe(instrument_keys, mode_str)
             except Exception as e:
                 self.logger.error(f"Replay subscribe failed for mode {mode_str}: {e}")
@@ -607,6 +693,19 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
         """Handle WebSocket closure"""
         self.logger.info("WebSocket connection closed")
         self.connected = False
+        # disconnect() clears `running` first, so our own close is not a refusal.
+        if self.running and self._d30_pending and not self._d30_confirmed:
+            self._d30_refused = True
+            self.logger.warning(
+                "Upstox closed the connection before sending any 30-level depth; using "
+                "5-level depth from now on. 30 levels need an Upstox Plus account."
+            )
+        self._d30_pending = False
+
+    def _note_d30_sent(self, mode_str: str) -> None:
+        """Record that `full_d30` was asked for, so a close can be read as a refusal."""
+        if mode_str == "full_d30":
+            self._d30_pending = True
 
     def _on_market_data(self, data: dict[str, Any]):
         """Handle market data messages"""
@@ -625,6 +724,8 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             current_ts = data.get("currentTs", 0)
 
             for feed_key, feed_data in feeds.items():
+                if feed_data.get("requestMode") == "full_d30":
+                    self._d30_confirmed = True
                 self._process_feed(feed_key, feed_data, current_ts)
 
         except Exception as e:
@@ -692,94 +793,172 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self.logger.warning(f"No subscription found for feed key: {feed_key}")
                 return
 
-            for correlation_id, sub_info in matching_subscriptions:
+            # Merge the tick once per instrument, then build each subscriber's
+            # payload from the merged snapshot.
+            instrument_key = matching_subscriptions[0][1].get("instrument_key", feed_key)
+            snapshot = self._merge_feed(instrument_key, feed_data)
+
+            for _correlation_id, sub_info in matching_subscriptions:
                 symbol = sub_info["symbol"]
                 exchange = sub_info["exchange"]
                 mode = sub_info["mode"]
 
                 topic = self._create_topic(exchange, symbol, mode)
-                market_data = self._extract_market_data(feed_data, sub_info, current_ts)
+                market_data = self._build_payload(feed_data, snapshot, sub_info, current_ts)
 
                 if market_data:
-                    self.logger.debug(f"Publishing {symbol}.{exchange} mode={mode} topic={topic} ltp={market_data.get('ltp', 'N/A')}")
-                    if mode == 3:  # Depth mode
-                        depth_data = market_data.copy()
-                        depth_levels = {
-                            "buy": depth_data.pop("buy", []),
-                            "sell": depth_data.pop("sell", []),
-                            "timestamp": depth_data.get("timestamp", current_ts),
-                        }
-                        depth_data["depth"] = depth_levels
-                        self.publish_market_data(topic, depth_data)
-                    else:
-                        self.publish_market_data(topic, market_data)
+                    self.logger.debug(
+                        f"Publishing {symbol}.{exchange} mode={mode} topic={topic} "
+                        f"ltp={market_data.get('ltp', 'N/A')}"
+                    )
+                    self.publish_market_data(topic, market_data)
 
         except Exception as e:
             self.logger.error(f"Error processing feed for {feed_key}: {e}")
 
-    def _extract_market_data(
-        self, feed_data: dict[str, Any], sub_info: dict[str, Any], current_ts: int
+    @staticmethod
+    def _full_feed_body(feed_data: dict[str, Any]) -> dict[str, Any]:
+        """The MarketFullFeed or IndexFullFeed dict of a tick, or {}."""
+        full_feed = feed_data.get("fullFeed") or {}
+        return full_feed.get("marketFF") or full_feed.get("indexFF") or {}
+
+    def _merge_feed(self, instrument_key: str, feed_data: dict[str, Any]) -> dict[str, Any]:
+        """Merge one tick into the instrument's snapshot and return a copy of it."""
+        updates: dict[str, Any] = {}
+
+        ltpc = self._extract_tick_ltpc(feed_data)
+        if "ltp" in ltpc:
+            updates["ltp"] = float(ltpc["ltp"])
+        if "ltq" in ltpc:
+            updates["ltq"] = int(ltpc["ltq"])
+        if "ltt" in ltpc:
+            updates["ltt"] = int(ltpc["ltt"])
+        if "cp" in ltpc:
+            # LTPC.cp is the previous day's close (21a-websocket-market-data-v3.md).
+            updates["cp"] = float(ltpc["cp"])
+
+        ff = self._full_feed_body(feed_data)
+        # Only the day candle carries the session's OHLC. The other entries
+        # (e.g. I1) are intraday candles and must never stand in for it.
+        for candle in (ff.get("marketOHLC") or {}).get("ohlc") or []:
+            if candle.get("interval") != "1d":
+                continue
+            for key in ("open", "high", "low"):
+                if key in candle:
+                    updates[key] = float(candle[key])
+            if "vol" in candle:
+                updates["day_candle_volume"] = int(candle["vol"])
+            break
+
+        if "vtt" in ff:
+            updates["vtt"] = int(ff["vtt"])
+        if "atp" in ff:
+            updates["average_price"] = float(ff["atp"])
+        if "tbq" in ff:
+            updates["total_buy_quantity"] = int(float(ff["tbq"]))
+        if "tsq" in ff:
+            updates["total_sell_quantity"] = int(float(ff["tsq"]))
+        if "oi" in ff:
+            updates["oi"] = float(ff["oi"])
+
+        market_level = ff.get("marketLevel")
+        if isinstance(market_level, dict) and "bidAskQuote" in market_level:
+            buy_levels = []
+            sell_levels = []
+            for level in market_level.get("bidAskQuote") or []:
+                bid_price = float(level.get("bidP", 0))
+                if bid_price > 0:
+                    buy_levels.append(
+                        {"price": bid_price, "quantity": int(float(level.get("bidQ", 0)))}
+                    )
+                ask_price = float(level.get("askP", 0))
+                if ask_price > 0:
+                    sell_levels.append(
+                        {"price": ask_price, "quantity": int(float(level.get("askQ", 0)))}
+                    )
+            updates["buy"] = sorted(buy_levels, key=lambda x: x["price"], reverse=True)[
+                : self.D30_LEVELS
+            ]
+            updates["sell"] = sorted(sell_levels, key=lambda x: x["price"])[: self.D30_LEVELS]
+
+        with self.lock:
+            snapshot = self._snapshots.setdefault(instrument_key, {})
+            snapshot.update(updates)
+            return dict(snapshot)
+
+    @staticmethod
+    def _quote_fields(snapshot: dict[str, Any]) -> dict[str, Any]:
+        """Quote fields under OpenAlgo's names; only those Upstox has sent."""
+        out: dict[str, Any] = {}
+        if "ltp" in snapshot:
+            out["ltp"] = snapshot["ltp"]
+        for key in ("open", "high", "low"):
+            if key in snapshot:
+                out[key] = snapshot[key]
+        if "cp" in snapshot:
+            out["close"] = snapshot["cp"]
+        if "ltq" in snapshot:
+            out["last_trade_quantity"] = snapshot["ltq"]
+            out["last_quantity"] = snapshot["ltq"]
+        if "vtt" in snapshot:
+            out["volume"] = snapshot["vtt"]
+        elif "day_candle_volume" in snapshot:
+            out["volume"] = snapshot["day_candle_volume"]
+        for key in ("average_price", "total_buy_quantity", "total_sell_quantity", "oi"):
+            if key in snapshot:
+                out[key] = snapshot[key]
+        if "ltt" in snapshot:
+            out["ltt"] = snapshot["ltt"]
+            out["last_trade_time"] = snapshot["ltt"]
+        return out
+
+    def _build_payload(
+        self,
+        feed_data: dict[str, Any],
+        snapshot: dict[str, Any],
+        sub_info: dict[str, Any],
+        current_ts: Any,
     ) -> dict[str, Any]:
-        """Extract market data based on subscription mode.
-
-        Wraps the per-mode extractors with a per-instrument LTPC cache: if
-        the current tick is incremental and didn't include `ltpc`, we
-        backfill from the last-seen value so `ltp` is always present
-        downstream. Bug observed in production: mode-3 (depth) packets that
-        only update `marketLevel` were producing `Missing LTP value`
-        validation failures because ltpc.get("ltp", 0) was emitting 0
-        (and in some paths returning an empty dict that dropped the key
-        entirely).
-        """
+        """Build the payload for one subscription from the merged snapshot."""
+        if not snapshot:
+            return {}
         mode = sub_info["mode"]
-        symbol = sub_info["symbol"]
-        exchange = sub_info["exchange"]
-        token = sub_info["token"]
-        instrument_key = sub_info.get("instrument_key", token)
+        result: dict[str, Any] = {
+            "symbol": sub_info["symbol"],
+            "exchange": sub_info["exchange"],
+            "token": sub_info["token"],
+        }
 
-        base_data = {"symbol": symbol, "exchange": exchange, "token": token}
-
-        # Cache any LTPC that arrived on this tick, regardless of mode.
-        ltpc_in_tick = self._extract_tick_ltpc(feed_data)
-        if ltpc_in_tick:
-            with self.lock:
-                self._last_ltpc[instrument_key] = ltpc_in_tick
-
-        # Per-mode extraction.
         if mode == 1:
-            result = self._extract_ltp_data(feed_data, base_data)
-        elif mode == 2:
-            result = self._extract_quote_data(feed_data, base_data, current_ts)
-        elif mode == 3:
-            depth_data = self._extract_depth_data(feed_data, current_ts)
-            depth_data.update(base_data)
-            result = depth_data
-        else:
+            for key in ("ltp", "ltq", "ltt", "cp"):
+                if key in snapshot:
+                    result[key] = snapshot[key]
+            # The indicative equilibrium price is valid only for the tick that
+            # carried it, so it comes from this tick and is never cached.
+            iep = self._read_optional_double(self._extract_tick_ltpc(feed_data).get("iep"))
+            if iep is not None:
+                result["indicative_equilibrium_price"] = iep
+            return result
+
+        if mode not in (2, 3):
             return {}
 
-        # Carry-forward: if the extractor produced an empty dict (no fullFeed
-        # wrapper) or its `ltp` is 0/missing, splice in the cached LTPC. Only the
-        # trade fields are carried forward — a cached `iep` is deliberately not,
-        # because an indicative auction price is only valid for the tick that
-        # carried it and a stale one would look like a live auction.
-        if not result:
-            cached = self._last_ltpc.get(instrument_key)
-            if cached:
-                result = base_data.copy()
-                result.update(
-                    {
-                        "ltp": float(cached.get("ltp", 0) or 0),
-                        "ltq": int(cached.get("ltq", 0) or 0),
-                        "ltt": int(cached.get("ltt", 0) or 0),
-                        "cp": float(cached.get("cp", 0) or 0),
-                        "timestamp": current_ts,
-                    }
-                )
-        elif not result.get("ltp"):
-            cached = self._last_ltpc.get(instrument_key)
-            if cached and cached.get("ltp"):
-                result["ltp"] = float(cached["ltp"])
+        result.update(self._quote_fields(snapshot))
+        if current_ts:
+            result["timestamp"] = int(current_ts)
+        # Additive CAS/pre-open extras, from this tick only.
+        ff = self._full_feed_body(feed_data)
+        if ff:
+            result.update(self._extract_cas_fields(ff))
 
+        if mode == 3:
+            depth: dict[str, Any] = {
+                "buy": list(snapshot.get("buy", [])),
+                "sell": list(snapshot.get("sell", [])),
+            }
+            if current_ts:
+                depth["timestamp"] = int(current_ts)
+            result["depth"] = depth
         return result
 
     def _extract_tick_ltpc(self, feed_data: dict[str, Any]) -> dict[str, Any]:
@@ -860,120 +1039,3 @@ class UpstoxWebSocketAdapter(BaseBrokerWebSocketAdapter):
             cas["cas_eligible"] = bool(ff["casEligible"])
 
         return cas
-
-    def _extract_ltp_data(
-        self, feed_data: dict[str, Any], base_data: dict[str, Any]
-    ) -> dict[str, Any]:
-        """Extract LTP data from feed"""
-        market_data = base_data.copy()
-
-        if "ltpc" in feed_data:
-            ltpc = feed_data["ltpc"]
-            market_data.update(
-                {
-                    "ltp": float(ltpc.get("ltp", 0)),
-                    "ltq": int(ltpc.get("ltq", 0)),
-                    "ltt": int(ltpc.get("ltt", 0)),
-                    "cp": float(ltpc.get("cp", 0)),
-                }
-            )
-            # LTPC carries the wrapper-typed iep; the other CAS fields exist only
-            # on the full feed, so ltpc mode can gain this one and nothing else.
-            iep = self._read_optional_double(ltpc.get("iep"))
-            if iep is not None:
-                market_data["indicative_equilibrium_price"] = iep
-
-        return market_data
-
-    def _extract_quote_data(
-        self, feed_data: dict[str, Any], base_data: dict[str, Any], current_ts: int
-    ) -> dict[str, Any]:
-        """Extract QUOTE data from feed."""
-        if "fullFeed" not in feed_data:
-            return {}
-
-        full_feed = feed_data["fullFeed"]
-        ff = full_feed.get("marketFF") or full_feed.get("indexFF", {})
-
-        ltpc = ff.get("ltpc", {})
-        ltp = ltpc.get("ltp", 0)
-        ltq = ltpc.get("ltq", 0)
-
-        ohlc_list = ff.get("marketOHLC", {}).get("ohlc", [])
-        ohlc = next(
-            (o for o in ohlc_list if o.get("interval") == "1d"), ohlc_list[0] if ohlc_list else {}
-        )
-
-        volume = ohlc.get("vol", 0) if ohlc else 0
-        avg_price = float(ff.get("atp", 0))
-        total_buy_qty = int(ff.get("tbq", 0))
-        total_sell_qty = int(ff.get("tsq", 0))
-
-        market_data = base_data.copy()
-        market_data.update(
-            {
-                "open": float(ohlc.get("open", 0)),
-                "high": float(ohlc.get("high", 0)),
-                "low": float(ohlc.get("low", 0)),
-                "close": float(ohlc.get("close", 0)),
-                "ltp": float(ltp),
-                "last_trade_quantity": int(ltq),
-                "volume": int(volume),
-                "average_price": float(avg_price),
-                "total_buy_quantity": int(total_buy_qty),
-                "total_sell_quantity": int(total_sell_qty),
-                "timestamp": int(ohlc.get("ts", current_ts)),
-            }
-        )
-
-        # Additive CAS/pre-open extras — an empty merge outside an auction window.
-        market_data.update(self._extract_cas_fields(ff))
-
-        return market_data
-
-    def _extract_depth_data(self, feed_data: dict[str, Any], current_ts: int) -> dict[str, Any]:
-        """Extract depth data from feed."""
-        if "fullFeed" not in feed_data:
-            return {"buy": [], "sell": [], "timestamp": current_ts, "ltp": 0}
-
-        full_feed = feed_data["fullFeed"]
-        market_ff = full_feed.get("marketFF") or full_feed.get("indexFF", {})
-        market_level = market_ff.get("marketLevel", {})
-        bid_ask = market_level.get("bidAskQuote", [])
-
-        ltpc = market_ff.get("ltpc", {})
-        ltp = float(ltpc.get("ltp", 0))
-
-        buy_levels = []
-        sell_levels = []
-
-        for level in bid_ask:
-            bid_price = float(level.get("bidP", 0))
-            bid_qty = int(float(level.get("bidQ", 0)))
-            if bid_price > 0:
-                buy_levels.append({"price": bid_price, "quantity": bid_qty, "orders": 0})
-
-            ask_price = float(level.get("askP", 0))
-            ask_qty = int(float(level.get("askQ", 0)))
-            if ask_price > 0:
-                sell_levels.append({"price": ask_price, "quantity": ask_qty, "orders": 0})
-
-        buy_levels = sorted(buy_levels, key=lambda x: x["price"], reverse=True)
-        sell_levels = sorted(sell_levels, key=lambda x: x["price"])
-
-        buy_levels.extend([{"price": 0.0, "quantity": 0, "orders": 0}] * (5 - len(buy_levels)))
-        sell_levels.extend([{"price": 0.0, "quantity": 0, "orders": 0}] * (5 - len(sell_levels)))
-
-        depth_data = {
-            "buy": buy_levels[:5],
-            "sell": sell_levels[:5],
-            "timestamp": current_ts,
-            "ltp": ltp,
-        }
-
-        # Additive CAS/pre-open extras — an empty merge outside an auction window.
-        # They sit beside `depth` in the published payload, not inside it, since
-        # they describe the auction rather than a price level.
-        depth_data.update(self._extract_cas_fields(market_ff))
-
-        return depth_data

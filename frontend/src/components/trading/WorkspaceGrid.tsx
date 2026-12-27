@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react'
-import { useCallback, useMemo, useRef, useState } from 'react'
-import { layoutById, LAYOUTS } from '@/lib/chart/layouts'
+import { useCallback, useInsertionEffect, useMemo, useRef, useState } from 'react'
+import { LAYOUTS, layoutById } from '@/lib/chart/layouts'
 import { type GridWeights, parseAreas, parseTracks, tracksTemplate } from '@/lib/trading/gridSizes'
 import type { PreparedChartGrid } from '@/lib/trading/preparedGrid'
 import { ChartPane } from './ChartPane'
@@ -44,7 +44,11 @@ export function WorkspaceGrid({
   ...props
 }: Props) {
   const latest = useRef({ active, props })
-  latest.current = { active, props }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    latest.current = { active, props }
+  })
   const visible = () => latest.current.active && !owner.disposed
   const register = useCallback<NonNullable<PaneProps['onTerminalChange']>>(
     (id, terminal) => {
@@ -69,8 +73,11 @@ export function WorkspaceGrid({
     setWeights(next)
     if (owner.disposed) return
     owner.setWeights(next)
-    if (visible() && !latest.current.props.transitionLocked)
+    if (visible() && !latest.current.props.transitionLocked) {
+      // The split is part of the setup devices read as well as the workspace.
       latest.current.props.onWorkspaceChange?.()
+      latest.current.props.onSetupChange?.(focusedPaneId, { kind: 'layout' })
+    }
   }
   return (
     <>
@@ -79,7 +86,9 @@ export function WorkspaceGrid({
         data-workspace-active={active}
         aria-hidden={active ? undefined : true}
         inert={locked ? true : undefined}
-        className="grid h-full min-h-0 gap-2 p-2"
+        // Panes tile edge to edge, 1px apart, with GridDividers drawing the
+        // hairline in each gap; GridDividers reads the same geometry.
+        className="grid h-full min-h-0 gap-px"
         style={{
           gridTemplateColumns: tracksTemplate(weights.columns),
           gridTemplateRows: tracksTemplate(weights.rows),
@@ -106,6 +115,9 @@ export function WorkspaceGrid({
             }
             onWorkspaceChange={() => {
               if (visible() && !locked) latest.current.props.onWorkspaceChange?.()
+            }}
+            onSetupChange={(paneId, change) => {
+              if (visible() && !locked) latest.current.props.onSetupChange?.(paneId, change)
             }}
             onReplayStart={
               props.onReplayStart

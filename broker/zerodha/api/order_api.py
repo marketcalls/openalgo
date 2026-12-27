@@ -540,7 +540,7 @@ def modify_order(data, auth):
     AUTH_TOKEN = auth
 
     try:
-        newdata = transform_modify_order_data(data)  # You need to implement this function
+        newdata = transform_modify_order_data(data)
     except McxQuantityError as exc:
         logger.info(f"Rejected modify before sending to Kite: {exc}")
         return {"status": "error", "message": str(exc)}, 400
@@ -559,6 +559,9 @@ def modify_order(data, auth):
     # Only include trigger_price if it has a value
     if newdata.get("trigger_price"):
         payload["trigger_price"] = str(newdata["trigger_price"])
+
+    if "market_protection" in newdata:
+        payload["market_protection"] = newdata["market_protection"]
 
     logger.debug(f"Modify order payload: {payload}")
 

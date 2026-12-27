@@ -1,11 +1,14 @@
-import { Search } from 'lucide-react'
 import { isPlainSymbol, parseExpression } from 'openalgo-charts/transform'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Badge } from '@/components/ui/badge'
+import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import { SEARCH_INPUT_ATTR } from '@/lib/trading/quickEntry'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
+import { CloseButton } from './dialogs/DialogParts'
 
 /**
  * The operator keypad, in the order it is drawn. `1/` wraps the whole box
@@ -104,6 +107,19 @@ const EXCHANGE_CATEGORY: Record<string, Category> = {
 }
 
 const CHIP_ORDER: Category[] = ['Index', 'Cash', 'F&O', 'Currency', 'Commodity', 'Crypto']
+
+/**
+ * A row that is what the whole box says, rather than a match for part of it.
+ *
+ * Accepts the bare name and the exchange-qualified one, because both are
+ * things a trader types and `NSE:BAJAJ-AUTO` is what this dialog itself
+ * writes back into the box.
+ */
+function namesWholeBox(query: string, row: SearchRow): boolean {
+  const typed = query.trim().toUpperCase()
+  const symbol = String(row.symbol).toUpperCase()
+  return typed === symbol || typed === `${String(row.exchange).toUpperCase()}:${symbol}`
+}
 
 function categoryOf(exchange: string): Category {
   if (exchange.endsWith('_INDEX')) return 'Index'
@@ -220,7 +236,7 @@ function Highlight({ text, q }: { text: string; q: string }) {
   return (
     <>
       {text.slice(0, i)}
-      <span className="font-semibold text-primary">{text.slice(i, i + q.length)}</span>
+      <span className="font-semibold text-foreground">{text.slice(i, i + q.length)}</span>
       {text.slice(i + q.length)}
     </>
   )
@@ -286,19 +302,6 @@ export function SymbolSearchDialog({
   }, [allExchanges])
 
   /**
-   * A row that is what the whole box says, rather than a match for part of it.
-   *
-   * Accepts the bare name and the exchange-qualified one, because both are
-   * things a trader types and `NSE:BAJAJ-AUTO` is what this dialog itself
-   * writes back into the box.
-   */
-  const namesWholeBox = (row: SearchRow): boolean => {
-    const typed = query.trim().toUpperCase()
-    const symbol = String(row.symbol).toUpperCase()
-    return typed === symbol || typed === `${String(row.exchange).toUpperCase()}:${symbol}`
-  }
-
-  /**
    * Whether the box is arithmetic or an instrument whose name contains a `-`.
    *
    * **Decided from the search results, not from the grammar.** `BAJAJ-AUTO` is
@@ -314,8 +317,8 @@ export function SymbolSearchDialog({
    * the state this was reported in.
    */
   const expression = useMemo(
-    () => mode === 'symbol' && isExpression(query) && !rows.some(namesWholeBox),
-    // biome-ignore lint/correctness/useExhaustiveDependencies: namesWholeBox reads `query`
+    () =>
+      mode === 'symbol' && isExpression(query) && !rows.some((row) => namesWholeBox(query, row)),
     [query, mode, rows]
   )
   const { prefix, leg } = useMemo(
@@ -478,16 +481,24 @@ export function SymbolSearchDialog({
       <DialogContent
         container={container}
         className="flex max-h-[80vh] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
+        showCloseButton={false}
         onOpenAutoFocus={(e) => {
           e.preventDefault()
           if (!selectInitial) inputRef.current?.focus()
         }}
       >
-        <DialogTitle className="px-5 pt-5 pb-3 text-xl">{title}</DialogTitle>
+        <div className="flex shrink-0 items-center justify-between gap-3 pt-4 pr-4 pb-3 pl-5">
+          <DialogTitle className="leading-6">{title}</DialogTitle>
+          <DialogClose asChild>
+            <CloseButton />
+          </DialogClose>
+        </div>
 
         {/* Search input */}
-        <div className="flex items-center gap-2 border-y px-5 py-3">
-          <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <div className={cn('flex h-12 shrink-0 items-center gap-2 border-y px-5', RULE)}>
+          <span className="shrink-0 text-text-3">
+            <ChromeIcon id="search" size={16} />
+          </span>
           <input
             ref={inputRef}
             {...{ [SEARCH_INPUT_ATTR]: '' }}
@@ -499,7 +510,7 @@ export function SymbolSearchDialog({
                 ? 'Search comparison symbol'
                 : 'Search symbol, or build an expression…'
             }
-            className="w-full bg-transparent text-base outline-none placeholder:text-muted-foreground"
+            className="w-full min-w-0 bg-transparent font-mono text-base text-foreground outline-none placeholder:font-sans placeholder:text-text-3"
             aria-label={mode === 'comparison' ? 'Search comparison symbol' : 'Search symbol'}
           />
           {/* Each key carries its own label, so the row needs no group role of its
@@ -527,7 +538,7 @@ export function SymbolSearchDialog({
                     setQuery(next)
                     caretRef.current = op.insert === '1/' ? next.length : start + op.insert.length
                   }}
-                  className="flex h-6 w-6 items-center justify-center rounded text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  className="flex size-6 items-center justify-center rounded-sm border border-line bg-raised font-mono text-xs leading-4 font-medium text-text-2 transition-colors duration-120 hover:bg-pressed hover:text-foreground motion-reduce:transition-none"
                 >
                   {op.label}
                 </button>
@@ -537,17 +548,19 @@ export function SymbolSearchDialog({
         </div>
 
         {/* Segment chips (broker-supported only) */}
-        <div className="flex flex-wrap gap-2 px-5 py-3">
+        <div className="flex shrink-0 flex-wrap gap-2 px-5 py-3">
           {chips.map((c) => (
             <button
               type="button"
               key={c}
               onClick={() => setChip(c)}
+              aria-pressed={c === chip}
               className={cn(
-                'rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                'flex h-6 items-center rounded-full border px-[11px] text-xs leading-4 font-medium whitespace-nowrap transition-colors duration-120 motion-reduce:transition-none',
+                'focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                 c === chip
-                  ? 'bg-primary text-primary-foreground'
-                  : 'bg-muted text-muted-foreground hover:bg-muted/70'
+                  ? 'border-line-strong bg-pressed text-foreground'
+                  : 'border-line bg-raised text-text-2 hover:bg-pressed hover:text-foreground'
               )}
             >
               {c}
@@ -556,7 +569,13 @@ export function SymbolSearchDialog({
         </div>
 
         {/* Column headers */}
-        <div className="grid grid-cols-[1fr_1fr_auto] gap-3 border-b px-5 py-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+        <div
+          className={cn(
+            'grid h-7 shrink-0 grid-cols-[1fr_1fr_auto] items-center gap-3 border-b px-5',
+            RULE,
+            MICRO
+          )}
+        >
           <span>Symbol</span>
           <span>Description</span>
           <span className="text-right">Exchange</span>
@@ -565,7 +584,7 @@ export function SymbolSearchDialog({
         {/* Results */}
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
           {filtered.length === 0 ? (
-            <div className="px-5 py-10 text-center text-sm text-muted-foreground">
+            <div className="px-5 py-10 text-center text-sm text-text-2">
               {loading
                 ? 'Searching…'
                 : query.trim().length < 1
@@ -581,31 +600,46 @@ export function SymbolSearchDialog({
                 onClick={() => chooseRow(r)}
                 onMouseEnter={() => setSel(i)}
                 className={cn(
-                  'grid w-full grid-cols-[1fr_1fr_auto] items-center gap-3 px-5 py-2.5 text-left',
-                  i === sel ? 'bg-accent' : 'hover:bg-accent/50'
+                  // Keyboard focus is the inset accent ring the watchlist and
+                  // option chain rows wear. Tab does not move the highlight, so
+                  // the focused row needs its own mark: Enter loads that row.
+                  'grid h-9 w-full grid-cols-[1fr_1fr_auto] items-center gap-3 px-5 text-left outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-brand)]',
+                  i > 0 && 'border-t border-grid',
+                  // The highlighted row: the pressed ground and the accent rule
+                  // a current row carries everywhere in the terminal.
+                  i === sel && 'bg-pressed shadow-[inset_2px_0_0_0_var(--color-brand)]'
                 )}
               >
-                <span className="truncate text-sm font-medium">{r.symbol}</span>
-                <span className="truncate text-sm text-muted-foreground">
+                <span className="truncate font-mono text-sm font-medium text-foreground">
+                  {r.symbol}
+                </span>
+                <span className="truncate text-sm text-text-2">
                   <Highlight text={r.name || ''} q={leg.trim()} />
                 </span>
-                <span className="flex items-center justify-end gap-2 text-xs">
-                  <span className="text-[10px] font-medium uppercase text-muted-foreground">
+                <span className="flex items-center justify-end gap-2">
+                  <span className="font-mono text-xs leading-4 font-medium text-text-3 uppercase">
                     {typeBadge(r)}
                   </span>
-                  <span className="font-medium text-foreground">{String(r.exchange)}</span>
+                  <Badge variant="secondary" className="font-mono">
+                    {String(r.exchange)}
+                  </Badge>
                 </span>
               </button>
             ))
           )}
         </div>
 
-        <div className="border-t px-5 py-2.5 text-center text-xs text-muted-foreground">
+        <div
+          className={cn(
+            'shrink-0 border-t px-5 py-3 text-center text-xs leading-4 text-text-3',
+            RULE
+          )}
+        >
           {expression ? (
             <>
               Press Enter to chart{' '}
-              <span className="font-medium text-foreground">{query.trim()}</span>. A computed chart
-              cannot be traded.
+              <span className="font-mono font-medium text-foreground">{query.trim()}</span>. A
+              computed chart cannot be traded.
             </>
           ) : mode === 'comparison' ? (
             'Search and select a symbol to compare with the current chart.'

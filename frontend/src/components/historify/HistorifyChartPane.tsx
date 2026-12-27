@@ -75,6 +75,12 @@ import { chartTimeframePreferences } from '@/lib/trading/timeframePreferences'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
+/**
+ * What a pane reads before its symbol is in the catalog. One shared set, so
+ * the intervals worked out from it are not rebuilt on every render.
+ */
+const NO_SOURCES: CatalogSymbol['sources'] = new Set()
+
 export interface PaneState {
   symbol: string
   exchange: string
@@ -106,6 +112,11 @@ export interface HistorifyChartPaneProps {
    * same reason.
    */
   pageControls?: ReactNode
+  /**
+   * A control drawn first in the toolbar below 768 only: the page's way back,
+   * which a phone reaches before the chart's own controls.
+   */
+  phoneLeading?: ReactNode
 }
 
 export function HistorifyChartPane({
@@ -121,6 +132,7 @@ export function HistorifyChartPane({
   loading,
   persistKey,
   pageControls,
+  phoneLeading,
 }: HistorifyChartPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null)
   const widgetRef = useRef<Widget | null>(null)
@@ -138,7 +150,7 @@ export function HistorifyChartPane({
     () => symbols.find((s) => s.symbol === state.symbol && s.exchange === state.exchange) ?? null,
     [symbols, state.symbol, state.exchange]
   )
-  const stored = selected?.sources ?? new Set()
+  const stored = selected?.sources ?? NO_SOURCES
   const intervals = useMemo(() => availableIntervals(stored), [stored])
 
   /**
@@ -347,24 +359,27 @@ export function HistorifyChartPane({
         setMenuAt({ x: event.clientX, y: event.clientY })
       }}
       className={cn(
-        'relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border bg-card',
-        focused ? 'border-primary/60' : 'border-border'
+        'relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface',
+        // The accent marks the pane the page's controls act on, inside its hairlines.
+        focused &&
+          'after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-brand'
       )}
     >
-      <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b px-2 [scrollbar-width:thin] [&>*]:shrink-0">
+      <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-canvas px-2 [--tw-border-style:var(--rule-style)] [scrollbar-width:thin] max-md:h-[45px] max-md:pl-0 [&>*]:shrink-0">
+        {phoneLeading ? <div className="flex md:hidden">{phoneLeading}</div> : null}
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 font-semibold">
-              <Search className="h-3.5 w-3.5 text-muted-foreground" />
+            <Button variant="ghost" size="sm" className="h-7 gap-1.5 px-2 text-foreground">
+              <Search className="size-3.5 text-text-3" />
               {state.symbol ? (
                 <>
-                  <span className="truncate">{state.symbol}</span>
-                  <Badge variant="secondary" className="px-1 py-0 text-[10px]">
+                  <span className="truncate font-mono text-sm font-medium">{state.symbol}</span>
+                  <Badge variant="outline" className="font-mono">
                     {state.exchange}
                   </Badge>
                 </>
               ) : (
-                <span className="text-muted-foreground">Select symbol</span>
+                <span className="text-text-3">Select symbol</span>
               )}
             </Button>
           </PopoverTrigger>
@@ -390,16 +405,16 @@ export function HistorifyChartPane({
                       className="flex items-center justify-between gap-2"
                     >
                       <div className="min-w-0">
-                        <div className="truncate font-medium">{row.symbol}</div>
+                        <div className="truncate font-mono font-medium">{row.symbol}</div>
                         {row.name ? (
-                          <div className="truncate text-muted-foreground text-xs">{row.name}</div>
+                          <div className="truncate text-text-2 text-xs">{row.name}</div>
                         ) : null}
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge variant="outline" className="font-mono">
                           {row.exchange}
                         </Badge>
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="font-mono text-text-3 text-xs">
                           {[...row.sources].join(' ')}
                         </span>
                       </div>
@@ -437,7 +452,7 @@ export function HistorifyChartPane({
                   <DropdownMenuItem
                     key={def.value}
                     onSelect={() => onChange({ chartType: def.value })}
-                    className={cn('gap-2', def.value === state.chartType && 'text-primary')}
+                    className={cn('gap-2', def.value === state.chartType && 'text-brand')}
                   >
                     {chartTypeIcon(def.iconKey)}
                     <span>{def.label}</span>
@@ -461,7 +476,7 @@ export function HistorifyChartPane({
           <BarChart3 className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Indicators</span>
           {activeIndicators.length > 0 ? (
-            <span className="rounded bg-primary/15 px-1 font-medium text-[10px] text-primary">
+            <span className="min-w-[18px] rounded-full bg-raised px-1 font-mono text-text-2 text-xs">
               {activeIndicators.length}
             </span>
           ) : null}
@@ -477,7 +492,7 @@ export function HistorifyChartPane({
           size="sm"
           className={cn(
             'h-7 shrink-0 gap-1 px-2 text-xs',
-            replay.mode !== 'off' && 'border-primary text-primary'
+            replay.mode !== 'off' && 'border-brand text-brand'
           )}
           title="Bar replay"
           onClick={() => (replay.mode === 'off' ? replay.arm() : replay.exit())}
@@ -486,7 +501,7 @@ export function HistorifyChartPane({
           <span className="hidden sm:inline">Replay</span>
         </Button>
 
-        <div className="mx-1 h-4 w-px shrink-0 bg-border" />
+        <div className="mx-1 h-4 w-px shrink-0 bg-line" />
 
         <Button
           variant="ghost"
@@ -596,21 +611,21 @@ export function HistorifyChartPane({
         />
       ) : state.symbol && loading ? (
         <div className="flex min-h-0 flex-1 items-center justify-center p-4">
-          <p className="text-muted-foreground text-xs">Reading your local data</p>
+          <p className="text-text-2 text-xs">Reading your local data</p>
         </div>
       ) : state.symbol ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
-          <Layers className="h-8 w-8 text-muted-foreground/60" />
+          <Layers className="size-6 text-text-3" />
           <p className="font-medium text-sm">{state.symbol} is not in your local data</p>
-          <p className="max-w-xs text-muted-foreground text-xs">
+          <p className="max-w-xs text-text-2 text-xs">
             Download it from Historify on {state.exchange}, or pick a symbol you already hold.
           </p>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
-          <Layers className="h-8 w-8 text-muted-foreground/60" />
+          <Layers className="size-6 text-text-3" />
           <p className="font-medium text-sm">Pick a symbol to chart</p>
-          <p className="max-w-xs text-muted-foreground text-xs">
+          <p className="max-w-xs text-text-2 text-xs">
             {symbols.length === 0
               ? 'Nothing has been downloaded yet. Download a symbol from Historify and it will appear here.'
               : 'Only symbols in your local data are listed, so every chart here is data you already hold.'}
@@ -620,7 +635,7 @@ export function HistorifyChartPane({
 
       {emptyNotice && state.symbol ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-center p-3">
-          <p className="pointer-events-auto max-w-md rounded-md border bg-card/95 px-3 py-2 text-center text-muted-foreground text-xs shadow-sm">
+          <p className="pointer-events-auto max-w-md rounded-md border border-line bg-overlay px-3 py-2 text-center text-text-2 text-xs shadow-overlay">
             {emptyNotice}
           </p>
         </div>

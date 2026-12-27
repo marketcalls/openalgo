@@ -12,17 +12,9 @@
  * no second socket and no polling loop of its own.
  */
 
-import {
-  ChevronDown,
-  GripVertical,
-  MoreHorizontal,
-  Plus,
-  RefreshCw,
-  Search,
-  Trash2,
-} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type Watchlist, type WatchlistItem, watchlistApi, watchlistError } from '@/api/watchlist'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -39,23 +31,40 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { useMarketStatus } from '@/hooks/useMarketStatus'
+import { MICRO, RULE_LINE as RULE } from '@/lib/classes'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import { needsPreviousClose, previousClose } from '@/lib/trading/previousClose'
+import { quotedInDollars } from '@/lib/trading/quoteCurrency'
 import type { SearchRow } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 import { PANEL_HEADER, PanelShell } from './panelShell'
 import { SymbolSearchDialog } from './SymbolSearchDialog'
+import { TB_HIT } from './toolbarStyles'
+
+/** A dense menu row: 28 high, as menus in the terminal are. */
+const MENU_ROW = 'py-1'
 
 /** Remembers which list was open, so a reload lands where the user left off. */
 const ACTIVE_LIST_KEY = 'oa-trading-watchlist'
 
 /** Created on first open so the panel is never an empty shell with no list. */
 const DEFAULT_LIST_NAME = 'Watchlist'
+
+/**
+ * How wide the panel opens until the user drags it.
+ *
+ * Room for the three default columns beside a whole BANKNIFTY and its
+ * NSE_INDEX tag, the widest of the names a list usually starts with. At the
+ * shared 340 the move in price would have been paid for by the exchange tags.
+ */
+const DEFAULT_WIDTH = 392
 
 /**
  * How often the multiquote snapshot is refreshed.
@@ -82,6 +91,10 @@ interface Props {
 interface Quote {
   ltp: number
   /**
+   * The move from the previous close, in price. Rounded to the decimals the
+   * instrument is quoted in, so it is the difference of the two prices as
+   * they are printed, with no binary remainder left in it.
+   *
    * Null when the snapshot carries no previous close, which is not the same
    * as unchanged. Collapsing the two rendered a confident green +0.00% for a
    * pre-open or thinly quoted instrument, indistinguishable from a symbol
@@ -89,6 +102,10 @@ interface Quote {
    */
   change: number | null
   changePercent: number | null
+  /** How many decimals this instrument's prices are quoted in. */
+  decimals: number
+  /** How its figures are grouped: lakhs and crores, or thousands. */
+  grouping: Grouping
   volume?: number
   high?: number
   low?: number
@@ -114,35 +131,70 @@ interface Column {
   get(quote: Quote): string
 }
 
+/**
+ * Room for a six-figure price to the paisa (1,34,567.85) in a system font
+ * with wider digits than the one this was drawn in. Every price column is
+ * the same width, so a row reads as a table whichever of them are chosen.
+ */
+const PRICE_WIDTH = 70
+
 const COLUMNS: readonly Column[] = [
-  { id: 'last', label: 'Last', width: 64, get: (q: Quote) => fmt(q.ltp) },
+  {
+    id: 'last',
+    label: 'Last',
+    width: PRICE_WIDTH,
+    get: (q: Quote) => fmt(q.ltp, q.decimals, q.grouping),
+  },
   {
     id: 'change',
     label: 'Chg',
-    width: 60,
+    width: 62,
     tone: true,
-    get: (q: Quote) => (q.change == null ? '-' : `${q.change >= 0 ? '+' : ''}${fmt(q.change)}`),
+    get: (q: Quote) => (q.change == null ? '--' : signed(q.change, q.decimals, q.grouping)),
   },
   {
     id: 'changePercent',
     label: 'Chg%',
     width: 58,
     tone: true,
+    // Two decimals whatever the instrument: a percentage is not a price.
     get: (q: Quote) =>
-      q.changePercent == null
-        ? '-'
-        : `${q.changePercent >= 0 ? '+' : ''}${q.changePercent.toFixed(2)}%`,
+      q.changePercent == null ? '--' : `${signed(q.changePercent, 2, q.grouping)}%`,
   },
-  { id: 'volume', label: 'Vol', width: 58, get: (q: Quote) => compact(q.volume) },
-  { id: 'high', label: 'High', width: 60, get: (q: Quote) => (q.high ? fmt(q.high) : '-') },
-  { id: 'low', label: 'Low', width: 60, get: (q: Quote) => (q.low ? fmt(q.low) : '-') },
-  { id: 'open', label: 'Open', width: 60, get: (q: Quote) => (q.open ? fmt(q.open) : '-') },
+  { id: 'volume', label: 'Vol', width: 58, get: (q: Quote) => compact(q.volume, q.grouping) },
+  {
+    id: 'high',
+    label: 'High',
+    width: PRICE_WIDTH,
+    get: (q: Quote) => (q.high ? fmt(q.high, q.decimals, q.grouping) : '--'),
+  },
+  {
+    id: 'low',
+    label: 'Low',
+    width: PRICE_WIDTH,
+    get: (q: Quote) => (q.low ? fmt(q.low, q.decimals, q.grouping) : '--'),
+  },
+  {
+    id: 'open',
+    label: 'Open',
+    width: PRICE_WIDTH,
+    get: (q: Quote) => (q.open ? fmt(q.open, q.decimals, q.grouping) : '--'),
+  },
 ] as const
 type ColumnId = string
 
-/** Lakhs and crores: raw volume does not fit a 58px column. */
-function compact(value: number | undefined): string {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return '-'
+/**
+ * Lakhs and crores, or on a dollar market thousands, millions and billions:
+ * raw volume does not fit a 58px column.
+ */
+function compact(value: number | undefined, grouping: Grouping = 'en-IN'): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value === 0) return '--'
+  if (grouping === 'en-US') {
+    if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`
+    if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`
+    if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`
+    return String(Math.round(value))
+  }
   if (value >= 1e7) return `${(value / 1e7).toFixed(2)}Cr`
   if (value >= 1e5) return `${(value / 1e5).toFixed(2)}L`
   if (value >= 1e3) return `${(value / 1e3).toFixed(1)}K`
@@ -157,22 +209,51 @@ interface Display {
 }
 
 const DISPLAY_KEY = 'oa-trading-watchlist-display'
+/**
+ * Last, the move in price and the move in percent: the three figures a
+ * watchlist is read for. The percent says how big a move is and the price
+ * says what it is worth, and a trader comparing two instruments wants both.
+ */
 const DISPLAY_DEFAULT: Display = {
-  columns: ['last', 'changePercent'],
+  columns: ['last', 'change', 'changePercent'],
   logo: true,
   exchange: true,
 }
+
+/**
+ * Stamped on what is stored, so a later change of default can tell a
+ * selection it started from one the user made.
+ */
+const DISPLAY_VERSION = 2
+
+/**
+ * What the panel started every browser with before the price move joined the
+ * default. It was written to storage the first time the panel opened, touched
+ * or not, so a changed default alone would have reached nobody who had ever
+ * opened it.
+ */
+const FIRST_DEFAULT_COLUMNS: readonly ColumnId[] = ['last', 'changePercent']
 
 function readDisplay(): Display {
   try {
     const saved = JSON.parse(localStorage.getItem(DISPLAY_KEY) || '{}')
     const ids = COLUMNS.map((c) => c.id) as string[]
+    // Only the exact selection the older build wrote is moved to the new
+    // default, and only once: whatever is stored from here on carries the
+    // version, so switching the column off again is remembered. Any other
+    // selection is one the user made, and is left as it is.
+    const untouched =
+      typeof saved.version !== 'number' &&
+      Array.isArray(saved.columns) &&
+      saved.columns.length === FIRST_DEFAULT_COLUMNS.length &&
+      FIRST_DEFAULT_COLUMNS.every((id, i) => saved.columns[i] === id)
     return {
       // Filtered against the live column list, so a stored id from an older
       // build cannot leave the header and the rows disagreeing.
-      columns: Array.isArray(saved.columns)
-        ? (saved.columns.filter((c: unknown) => ids.includes(c as string)) as ColumnId[])
-        : DISPLAY_DEFAULT.columns,
+      columns:
+        Array.isArray(saved.columns) && !untouched
+          ? (saved.columns.filter((c: unknown) => ids.includes(c as string)) as ColumnId[])
+          : DISPLAY_DEFAULT.columns,
       logo: typeof saved.logo === 'boolean' ? saved.logo : true,
       exchange: typeof saved.exchange === 'boolean' ? saved.exchange : true,
     }
@@ -181,39 +262,86 @@ function readDisplay(): Display {
   }
 }
 
+/** The two ways a figure is grouped: Indian lakhs and crores, or thousands. */
+type Grouping = 'en-IN' | 'en-US'
+
 /**
- * Compact price.
- *
- * One decimal above a thousand so a five-figure index still fits the column,
- * two below it. Both bounds move together: toLocaleString throws a RangeError
- * if the minimum is ever left above the maximum, which is a throw inside
- * render, and the app's root error boundary turns that into a blank page.
+ * How an instrument's figures are grouped. Crypto is quoted in dollars and
+ * grouped in thousands, except a rupee pair, which a trader reads in lakhs
+ * like every other rupee figure.
  */
-function fmt(value: number): string {
-  if (!Number.isFinite(value)) return '-'
-  const dp = Math.abs(value) >= 1000 ? 1 : 2
-  return value.toLocaleString('en-IN', {
-    minimumFractionDigits: dp,
-    maximumFractionDigits: dp,
+function groupingFor(exchange: string, symbol: string): Grouping {
+  return quotedInDollars(exchange, symbol) ? 'en-US' : 'en-IN'
+}
+
+/** Exchanges whose contracts are quoted to four decimals. */
+const FOUR_DECIMAL_EXCHANGES = new Set(['CDS', 'BCD'])
+
+/**
+ * How many decimals an instrument's prices are quoted in.
+ *
+ * Paise everywhere except currency contracts, which trade in steps of a
+ * quarter paisa: at two decimals a USDINR future reads as unchanged through
+ * most of a session.
+ */
+function decimalsFor(exchange: string): number {
+  return FOUR_DECIMAL_EXCHANGES.has(exchange) ? 4 : 2
+}
+
+/**
+ * A figure at the decimals it is shown in, so the sign printed with it is the
+ * sign of what is printed: 62585.35 - 64635.2 is -2049.8499999999985 in binary,
+ * which is -2,049.85.
+ */
+function roundTo(value: number, decimals: number): number {
+  const scale = 10 ** decimals
+  return Math.round(value * scale) / scale
+}
+
+/**
+ * How far the last price is from the previous close, or exactly zero when the
+ * two are the same price.
+ *
+ * Two feeds can hand over the same price as two different binary numbers
+ * (1594.3 and 1594.3000000000002), and their difference is then a few parts
+ * in ten to the sixteenth rather than nothing. Read as a move, that put a
+ * green "+0.00%" on an instrument sitting on its close.
+ */
+function moveFrom(prevClose: number, ltp: number): number {
+  const move = ltp - prevClose
+  return Math.abs(move) < Math.abs(prevClose) * 1e-9 ? 0 : move
+}
+
+/**
+ * A price, to the decimals it is quoted in.
+ *
+ * It used to drop to one decimal above a thousand to save width, which put a
+ * price on screen that never traded (25,349.65 read 25,349.7) and a move that
+ * did not add up with it (-2,049.85 read -2,049.8). The columns are wide
+ * enough for the full figure.
+ *
+ * Both bounds are the same number: toLocaleString throws a RangeError if the
+ * minimum is ever left above the maximum, which is a throw inside render, and
+ * the app's root error boundary turns that into a blank page.
+ */
+function fmt(value: number, decimals = 2, grouping: Grouping = 'en-IN'): string {
+  if (!Number.isFinite(value)) return '--'
+  return value.toLocaleString(grouping, {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
   })
 }
 
 /**
- * A stable colour per instrument.
- *
- * A tinted initial, not a brand logo: we have no logo artwork, and inventing
- * one would misrepresent the company. What it buys is a fixed anchor at the
- * start of every row, so the eye finds a symbol by shape and position rather
- * than reading down a column of similar words. The hue is derived from the
- * symbol itself, so it never changes between sessions or devices.
+ * A move, with its sign. The sign is always printed for a gain and a loss so
+ * colour is never the only cue, and never for no move at all: a zero is not a
+ * gain, and "+0.00" in green said it was.
  */
-function symbolTint(symbol: string): string {
-  let hash = 0
-  for (let i = 0; i < symbol.length; i++) hash = (hash * 31 + symbol.charCodeAt(i)) | 0
-  return `hsl(${Math.abs(hash) % 360} 55% 45%)`
+function signed(value: number, decimals: number, grouping: Grouping = 'en-IN'): string {
+  const size = fmt(Math.abs(value), decimals, grouping)
+  return value > 0 ? `+${size}` : value < 0 ? `-${size}` : size
 }
 
-/** The row and its column header share this, so the two cannot drift apart. */
 /** The row and its header share this, so the two cannot drift apart. */
 function rowGrid(columns: typeof COLUMNS): string {
   // 1fr for the symbol, each chosen column at its own width, 16px for the
@@ -242,7 +370,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
 
   const [display, setDisplay] = useState<Display>(readDisplay)
   useEffect(() => {
-    localStorage.setItem(DISPLAY_KEY, JSON.stringify(display))
+    localStorage.setItem(DISPLAY_KEY, JSON.stringify({ version: DISPLAY_VERSION, ...display }))
   }, [display])
 
   /** The chosen columns, in the canonical order rather than click order. */
@@ -254,9 +382,10 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
    * The narrowest the panel can be drawn at with these columns chosen.
    *
    * 16px of padding, 16px for the remove control, 6px between each cell, the
-   * columns themselves, and 96px left for the symbol -- enough for a
-   * BANKNIFTY and its exchange tag. Without a floor the symbol column
-   * absorbed every column added and collapsed to two letters.
+   * columns themselves, and 96px left for the symbol: its letter and a name
+   * of about ten characters. The exchange tag is not counted, because it is
+   * the part that gives way. Without a floor the symbol column absorbed every
+   * column added and collapsed to two letters.
    */
   const minWidth = useMemo(
     () =>
@@ -370,6 +499,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
   // biome-ignore lint/correctness/useExhaustiveDependencies: symbolKey IS the identity of items; depending on the array itself resubscribes every render
   const priceable = useMemo<PriceableItem[]>(
     () => items.map((i) => ({ symbol: i.symbol, exchange: i.exchange })),
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- keyed on symbolKey, the content of items, so a new items array with the same symbols does not resubscribe the live prices
     [symbolKey]
   )
 
@@ -415,11 +545,14 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
       const prevClose = needsPreviousClose(snapshot?.prev_close, ltp)
         ? resolvedCloses[key]
         : snapshot?.prev_close
-      const known = typeof prevClose === 'number' && prevClose > 0
+      const decimals = decimalsFor(row.exchange)
+      const move = typeof prevClose === 'number' && prevClose > 0 ? moveFrom(prevClose, ltp) : null
       next[key] = {
         ltp,
-        change: known ? ltp - (prevClose as number) : null,
-        changePercent: known ? ((ltp - (prevClose as number)) / (prevClose as number)) * 100 : null,
+        change: move == null ? null : roundTo(move, decimals),
+        changePercent: move == null ? null : (move / (prevClose as number)) * 100,
+        decimals,
+        grouping: groupingFor(row.exchange, row.symbol),
         volume: snapshot?.volume,
         high: snapshot?.high,
         low: snapshot?.low,
@@ -659,27 +792,38 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
       id="oa-panel-watchlist"
       label="Watchlist"
       storageKey="oa-trading-watchlist-width"
+      defaultWidth={DEFAULT_WIDTH}
       minWidth={minWidth}
     >
       {/* Header: which list, and what can be done to it. Its height lands the
-          rule on the same line as every pane toolbar's. */}
+          rule on the same line as every pane toolbar's. Its controls draw 28
+          and reach 36 on a tablet and 44 on a phone (TB_HIT), as the toolbar's do. */}
       <div className={PANEL_HEADER}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="flex h-8 min-w-0 flex-1 items-center gap-1 rounded-md px-1.5 text-left text-[13px] font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className={cn(
+                TB_HIT,
+                'flex h-7 min-w-0 items-center gap-1 rounded-md pr-1 pl-2 text-left text-sm font-medium text-foreground transition-colors duration-120 hover:bg-raised focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50 data-[state=open]:bg-pressed motion-reduce:transition-none'
+              )}
               disabled={!active}
             >
               <span className="truncate">{active?.name ?? 'Watchlist'}</span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span className="shrink-0 text-text-3">
+                <ChromeIcon id="chevron-down" size={16} />
+              </span>
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-56">
-            <DropdownMenuItem onSelect={() => setNameDialog({ mode: 'create', value: '' })}>
+            <DropdownMenuItem
+              className={MENU_ROW}
+              onSelect={() => setNameDialog({ mode: 'create', value: '' })}
+            >
               Create new list...
             </DropdownMenuItem>
             <DropdownMenuItem
+              className={MENU_ROW}
               disabled={!active}
               onSelect={() =>
                 active && setNameDialog({ mode: 'copy', value: `${active.name} copy` })
@@ -688,28 +832,35 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
               Make a copy...
             </DropdownMenuItem>
             <DropdownMenuItem
+              className={MENU_ROW}
               disabled={!active}
               onSelect={() => active && setNameDialog({ mode: 'rename', value: active.name })}
             >
               Rename...
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => fileRef.current?.click()}>
+            <DropdownMenuItem className={MENU_ROW} onSelect={() => fileRef.current?.click()}>
               Import list...
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={!active || items.length === 0} onSelect={exportList}>
+            <DropdownMenuItem
+              className={MENU_ROW}
+              disabled={!active || items.length === 0}
+              onSelect={exportList}
+            >
               Export list...
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
+              className={MENU_ROW}
               disabled={!active || items.length === 0}
               onSelect={() => active && setConfirm({ kind: 'clear', name: active.name })}
             >
               Clear list
             </DropdownMenuItem>
             <DropdownMenuItem
+              variant="destructive"
+              className={MENU_ROW}
               disabled={!active}
-              className="text-destructive focus:text-destructive"
               onSelect={() => active && setConfirm({ kind: 'delete', name: active.name })}
             >
               Delete list
@@ -718,18 +869,28 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
             {lists.length > 1 && (
               <>
                 <DropdownMenuSeparator />
-                <div className="px-2 pb-1 pt-1.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
-                  Your lists
-                </div>
+                <DropdownMenuLabel>Your lists</DropdownMenuLabel>
                 {lists.map((list) => (
                   <DropdownMenuItem
                     key={list.id}
+                    className={MENU_ROW}
                     onSelect={() => setActiveId(list.id)}
-                    className={cn(list.id === active?.id && 'bg-accent')}
                   >
                     <span className="flex-1 truncate">{list.name}</span>
-                    <span className="ml-2 shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                    <DropdownMenuShortcut className="ml-2 shrink-0">
                       {list.items.length}
+                    </DropdownMenuShortcut>
+                    {/* The open list carries the accent check, as a chosen menu
+                        row does. The colour goes on the glyph itself: the menu
+                        row paints any svg without a text colour in text-2. */}
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        'flex size-4 shrink-0 items-center justify-center',
+                        list.id !== active?.id && 'invisible'
+                      )}
+                    >
+                      <ChromeIcon id="check" size={16} className="text-brand" />
                     </span>
                   </DropdownMenuItem>
                 ))}
@@ -738,16 +899,18 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
           </DropdownMenuContent>
         </DropdownMenu>
 
+        <span className="flex-1" />
+
         <Button
           variant="ghost"
-          size="icon"
-          className="h-8 w-8 shrink-0"
+          size="icon-sm"
+          className={cn(TB_HIT, 'shrink-0')}
           disabled={!active}
           onClick={() => setSearchOpen(true)}
           title="Add instrument"
           aria-label="Add instrument"
         >
-          <Plus className="h-4 w-4" />
+          <ChromeIcon id="plus" size={16} />
         </Button>
 
         {/* What the rows show. Separate from the list menu beside it: that
@@ -756,18 +919,20 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon"
-              className="h-8 w-8 shrink-0"
+              size="icon-sm"
+              className={cn(TB_HIT, 'shrink-0')}
               title="Customise columns"
               aria-label="Customise columns"
             >
-              <MoreHorizontal className="h-4 w-4" />
+              {/* The engine draws "more" as three zero-length strokes, dots of
+                  the 1.3px line that read far lighter than the plus beside
+                  them. Drawn at 2px until the glyph set gives its dots real
+                  weight. */}
+              <ChromeIcon id="more" size={16} className="[stroke-width:2]" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
-            <DropdownMenuLabel className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
-              Columns
-            </DropdownMenuLabel>
+            <DropdownMenuLabel>Columns</DropdownMenuLabel>
             {COLUMNS.map((column) => (
               <DropdownMenuCheckboxItem
                 key={column.id}
@@ -776,7 +941,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                 // and closing after each one would mean reopening every time.
                 onSelect={(e) => e.preventDefault()}
                 onCheckedChange={() => toggleColumn(column.id)}
-                className="text-[12px]"
+                className={MENU_ROW}
               >
                 {column.label === 'Chg'
                   ? 'Change'
@@ -789,14 +954,12 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
             ))}
 
             <DropdownMenuSeparator />
-            <DropdownMenuLabel className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
-              Symbol display
-            </DropdownMenuLabel>
+            <DropdownMenuLabel>Symbol display</DropdownMenuLabel>
             <DropdownMenuCheckboxItem
               checked={display.logo}
               onSelect={(e) => e.preventDefault()}
               onCheckedChange={(v) => setDisplay((prev) => ({ ...prev, logo: v }))}
-              className="text-[12px]"
+              className={MENU_ROW}
             >
               Symbol letter
             </DropdownMenuCheckboxItem>
@@ -804,7 +967,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
               checked={display.exchange}
               onSelect={(e) => e.preventDefault()}
               onCheckedChange={(v) => setDisplay((prev) => ({ ...prev, exchange: v }))}
-              className="text-[12px]"
+              className={MENU_ROW}
             >
               Exchange
             </DropdownMenuCheckboxItem>
@@ -812,41 +975,48 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
         </DropdownMenu>
       </div>
 
-      {/* Column header, built from the same selection as the rows below */}
-      <div
-        className="grid shrink-0 gap-x-1.5 border-b px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70"
-        style={{ gridTemplateColumns: gridTemplate }}
-      >
-        <span>Symbol</span>
-        {shownColumns.map((column) => (
-          <span key={column.id} className="text-right">
-            {column.label}
-          </span>
-        ))}
-        <span />
-      </div>
-
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {/* Column header, built from the same selection as the rows below.
+            It lives inside the scrolling box and sticks to its top, so it is
+            exactly as wide as the rows. Outside it, a list long enough to
+            scroll lost the scrollbar's width from every row and from none of
+            the labels, and each label sat that far to the right of the
+            figures under it. Above the rows' own controls, below the panel's
+            resize handle. */}
+        <div
+          data-testid="watchlist-columns"
+          className={cn(
+            'sticky top-0 z-[11] grid h-7 items-center gap-x-1.5 border-b border-line bg-surface pr-1 pl-3',
+            MICRO
+          )}
+          style={{ gridTemplateColumns: gridTemplate }}
+        >
+          <span>Symbol</span>
+          {shownColumns.map((column) => (
+            <span key={column.id} data-column={column.id} className="text-right">
+              {column.label}
+            </span>
+          ))}
+          <span />
+        </div>
+
         {loading ? (
-          <p className="p-3 text-[12px] text-muted-foreground">Loading...</p>
+          <p className="p-3 text-xs text-text-2">Loading...</p>
         ) : loadError ? (
           <div className="flex flex-col items-center gap-2 p-6 text-center">
-            <p className="text-[12px] text-muted-foreground">{loadError}</p>
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 gap-1.5"
-              onClick={() => void retry()}
-            >
-              <RefreshCw className="h-3.5 w-3.5" />
+            <p className="text-xs text-text-2">{loadError}</p>
+            <Button variant="outline" size="sm" onClick={() => void retry()}>
+              <ChromeIcon id="refresh" size={16} />
               Retry
             </Button>
           </div>
         ) : items.length === 0 ? (
           <div className="flex flex-col items-center gap-2 p-6 text-center">
-            <Search className="h-5 w-5 text-muted-foreground/50" />
-            <p className="text-[12px] text-muted-foreground">This list is empty.</p>
-            <Button variant="outline" size="sm" className="h-7" onClick={() => setSearchOpen(true)}>
+            <span className="text-text-3">
+              <ChromeIcon id="search" size={20} />
+            </span>
+            <p className="text-xs text-text-2">This list is empty.</p>
+            <Button variant="outline" size="sm" onClick={() => setSearchOpen(true)}>
               Add an instrument
             </Button>
           </div>
@@ -854,9 +1024,14 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
           items.map((item, index) => {
             const key = `${item.exchange}:${item.symbol}`
             const quote = quotes[key]
-            // Three states, not two: no previous close means no direction.
-            const direction =
-              quote?.changePercent == null ? 'flat' : quote.changePercent >= 0 ? 'up' : 'down'
+            // Three states, not two: no previous close means no direction, and
+            // neither does a close the price is sitting exactly on. Read from
+            // the percent, which is not rounded to the price's decimals.
+            const direction = !quote?.changePercent
+              ? 'flat'
+              : quote.changePercent > 0
+                ? 'up'
+                : 'down'
             // Which side of the hovered row the dragged one will land on.
             // dropOn splices out then re-inserts at the target index, so a
             // downward drag lands BELOW the row it was dropped on; drawing
@@ -865,6 +1040,7 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
             return (
               <div
                 key={item.id}
+                data-testid="watchlist-row"
                 draggable
                 onDragStart={(e) => {
                   // Firefox refuses to begin a drag unless dataTransfer carries
@@ -887,23 +1063,21 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                 style={{ gridTemplateColumns: gridTemplate }}
                 className={cn(
                   'grid gap-x-1.5',
-                  'group relative items-center px-2 py-1 text-[12px] transition-colors hover:bg-accent/50',
-                  // The charted row carries a left marker as well as a wash.
-                  // Hover alone was the same bg-accent, so pointing at any row
-                  // made it look like the one currently on the chart.
+                  'group relative h-7 items-center border-b border-grid pr-1 pl-3 text-xs transition-colors duration-120 hover:bg-raised motion-reduce:transition-none',
+                  // The charted row carries the accent rule at its left as well
+                  // as the pressed ground. A ground alone would match the hover,
+                  // so pointing at any row would make it look like the one
+                  // currently on the chart.
                   //
-                  // var(--color-primary), never hsl(var(--primary)): this app
-                  // carries two token systems and the later, unlayered one
-                  // defines --primary as a complete oklch(), so hsl() of it is
-                  // invalid and the whole box-shadow is dropped. Tailwind's
-                  // @theme maps --color-primary to whichever is live. See the
-                  // long-form account in TickBox.tsx.
+                  // var(--color-brand), never hsl(var(--brand)): the tokens are
+                  // complete colours, so hsl() of one is invalid and the whole
+                  // box-shadow is dropped. See the long-form account in
+                  // TickBox.tsx.
                   //
-                  // hover:bg-accent/50 outranks bg-accent on specificity, so the
-                  // wash needs !important or hovering the charted row lightens
+                  // hover:bg-raised outranks bg-pressed on specificity, so the
+                  // ground needs !important or hovering the charted row lightens
                   // it into looking like every other hovered row.
-                  activeSymbol === key &&
-                    '!bg-accent font-medium shadow-[inset_2px_0_0_0_var(--color-primary)]',
+                  activeSymbol === key && '!bg-pressed shadow-[inset_2px_0_0_0_var(--color-brand)]',
                   dragId === item.id && 'opacity-40',
                   // A line where the row will land. An inset shadow rather than
                   // a border: a border adds 2px to an auto-height row, so every
@@ -911,8 +1085,8 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                   overId === item.id &&
                     dragId !== item.id &&
                     (dropBelow
-                      ? 'shadow-[inset_0_-2px_0_0_var(--color-primary)]'
-                      : 'shadow-[inset_0_2px_0_0_var(--color-primary)]')
+                      ? 'shadow-[inset_0_-2px_0_0_var(--color-brand)]'
+                      : 'shadow-[inset_0_2px_0_0_var(--color-brand)]')
                 )}
               >
                 {/* A real button stretched over the row rather than a
@@ -934,8 +1108,13 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                       void removeSymbol(item)
                     }
                   }}
-                  className="absolute inset-0 cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="absolute inset-0 cursor-pointer outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-brand)]"
                   aria-label={`Chart ${item.symbol} on ${item.exchange}`}
+                  // The whole name and its exchange, for a row too narrow to
+                  // show both. It sits here because this button is what the
+                  // pointer is over: the cells above it take no pointer events,
+                  // so a title on the symbol itself never appeared.
+                  title={`${item.symbol} (${item.exchange})`}
                   // The charted row said so only in colour. This states it, so
                   // a screen reader hears which instrument is on the chart and a
                   // test can assert the fact rather than a Tailwind class that
@@ -945,25 +1124,49 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
 
                 {/* Out of flow: at rest the grip costs the symbol column no
                     width at all, which is the column under the most pressure. */}
-                <GripVertical className="pointer-events-none absolute left-0 top-1/2 h-3 w-3 -translate-y-1/2 text-transparent transition-colors group-hover:text-muted-foreground/50" />
+                <span className="pointer-events-none absolute top-1/2 left-0 -translate-y-1/2 text-transparent transition-colors group-hover:text-text-3">
+                  <ChromeIcon id="grip" size={12} />
+                </span>
 
-                <span className="pointer-events-none relative flex min-w-0 items-center gap-1.5">
-                  {display.logo && (
+                {/* The name outranks the exchange tag. The cell is one line
+                    high and wraps, so a tag with no room beside the whole name
+                    drops to a second line that is clipped away, and comes back
+                    as soon as the panel is wide enough. With the tag fixed in
+                    place the name paid for every column added, and NIFTY read
+                    "NI..." beside a complete NSE_INDEX. The letter and the name
+                    are one item so they can never be the part that wraps. */}
+                <span className="pointer-events-none relative flex h-5 min-w-0 flex-wrap content-start items-center gap-x-1.5 overflow-hidden leading-5">
+                  <span className="flex h-5 min-w-0 max-w-full items-center gap-1.5">
+                    {/* A neutral disc, not a logo: there is no logo artwork,
+                        and a colour per company would invent one. It is a
+                        fixed anchor at the start of the row, so the eye finds
+                        a symbol by shape and position. */}
+                    {display.logo && (
+                      <span
+                        className={cn(
+                          'flex size-4 shrink-0 items-center justify-center rounded-full border border-line font-mono text-xs leading-none font-medium text-text-2',
+                          activeSymbol === key ? 'bg-surface' : 'bg-raised'
+                        )}
+                        aria-hidden="true"
+                      >
+                        {item.symbol.charAt(0)}
+                      </span>
+                    )}
                     <span
-                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white"
-                      style={{ backgroundColor: symbolTint(item.symbol) }}
-                      aria-hidden="true"
+                      data-testid="watchlist-name"
+                      className="truncate font-mono font-medium text-foreground"
                     >
-                      {item.symbol.charAt(0)}
+                      {item.symbol}
                     </span>
-                  )}
-                  <span className="truncate font-medium" title={item.symbol}>
-                    {item.symbol}
                   </span>
                   {display.exchange && (
-                    <span className="shrink-0 text-[10px] text-muted-foreground">
+                    <Badge
+                      variant="secondary"
+                      data-testid="watchlist-exchange"
+                      className="font-mono group-hover:border-line group-hover:bg-transparent"
+                    >
                       {item.exchange}
-                    </span>
+                    </Badge>
                   )}
                 </span>
 
@@ -973,28 +1176,40 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
                 {shownColumns.map((column) => (
                   <span
                     key={column.id}
+                    data-column={column.id}
+                    // Which way the row moved, stated rather than only
+                    // coloured: a test can assert it, where a colour class
+                    // says nothing in a renderer with no cascade.
+                    data-direction={column.tone ? direction : undefined}
                     className={cn(
+                      // Tabular figures in the text face: the price columns are
+                      // sized for it, and a mono 1,28,412.00 is wider than 70.
                       'pointer-events-none relative text-right tabular-nums',
                       // Only a column carrying direction is coloured.
-                      column.tone && direction === 'up' && 'text-emerald-600 dark:text-emerald-400',
-                      column.tone && direction === 'down' && 'text-rose-600 dark:text-rose-400',
-                      (!column.tone || direction === 'flat') && 'text-muted-foreground',
-                      !column.tone && quote && 'text-foreground'
+                      column.tone && direction === 'up' && 'text-profit',
+                      column.tone && direction === 'down' && 'text-loss',
+                      !quote
+                        ? 'text-text-3'
+                        : column.id === 'last'
+                          ? 'font-medium text-foreground'
+                          : (!column.tone || direction === 'flat') && 'text-text-2'
                     )}
                   >
-                    {quote ? column.get(quote) : '-'}
+                    {quote ? column.get(quote) : '--'}
                   </span>
                 ))}
 
+                {/* Always shown, quietly: a control that appears only under
+                    the pointer cannot be found on a touch screen. */}
                 <button
                   type="button"
                   tabIndex={-1}
                   onClick={() => void removeSymbol(item)}
-                  className="relative z-10 flex h-4 w-4 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:text-destructive group-hover:opacity-100"
+                  className="relative z-10 flex size-4 items-center justify-center rounded-sm text-text-3 transition-colors group-hover:text-foreground hover:text-loss"
                   title={`Remove ${item.symbol}`}
                   aria-label={`Remove ${item.symbol}`}
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
+                  <ChromeIcon id="close" size={12} />
                 </button>
               </div>
             )
@@ -1021,8 +1236,9 @@ export function WatchlistPanel({ apiKey, onPick, search, activeSymbol }: Props) 
       {feedNote && (
         <p
           className={cn(
-            'shrink-0 border-t px-2 py-1 text-[10px]',
-            stale ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'
+            'shrink-0 border-t px-3 py-1.5 text-xs leading-4',
+            RULE,
+            stale ? 'text-warning' : 'text-text-3'
           )}
         >
           {feedNote}

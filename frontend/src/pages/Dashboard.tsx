@@ -1,9 +1,25 @@
-import { BarChart3, BookOpen, FileText, GraduationCap, Search, Zap } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import {
+  ArrowRight,
+  BarChart3,
+  BookOpen,
+  ChevronRight,
+  CircleAlert,
+  ExternalLink,
+  FileText,
+  GraduationCap,
+  Search,
+  Zap,
+} from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
+import { BookBand, StatCell, StatStrip } from '@/components/books-a/BookParts'
+import { MISSING, RULE } from '@/components/books-a/bookStyles'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
+import { LG_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { onModeChange } from '@/stores/themeStore'
 
@@ -44,19 +60,95 @@ function formatIndianNumber(value: string | number): string {
   return isNegative ? `-${formatted}` : formatted
 }
 
-// Get color class based on P&L value
+// The tone of a P&L figure: profit above zero, loss below, ink at zero.
 function getPnLColor(value: string | number): string {
   const num = typeof value === 'string' ? parseFloat(value) : value
-  if (num > 0) return 'text-green-600 dark:text-green-400'
-  if (num < 0) return 'text-red-600 dark:text-red-400'
+  if (num > 0) return 'text-profit'
+  if (num < 0) return 'text-loss'
   return 'text-foreground'
 }
 
-function getPnLBadgeVariant(value: string | number): 'default' | 'destructive' | 'secondary' {
-  const num = typeof value === 'string' ? parseFloat(value) : value
-  if (num > 0) return 'default'
-  if (num < 0) return 'destructive'
-  return 'secondary'
+// From 1024 the funds sit in one row.
+const WIDE = LG_UP_QUERY
+
+/** A Quick Access tile: a grid cell from 768 up, a 56-high row on a phone. */
+function QuickAccessTile({
+  card,
+}: {
+  card: {
+    href: string
+    label: string
+    description: string
+    icon: typeof Search
+    external?: boolean
+  }
+}) {
+  const className = cn(
+    'group relative flex min-h-14 items-center gap-3 border-b border-line px-3 py-2 transition-colors duration-120 hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
+    'md:min-h-34 md:flex-col md:items-start md:justify-start md:border-r md:p-3 xl:p-4',
+    // The tile grid's lines dash in Analyzer from 768; on a phone the tiles
+    // are list rows, whose lines stay solid.
+    'md:[--tw-border-style:var(--rule-style)]'
+  )
+  const content = (
+    <>
+      <span className="bg-raised flex size-10 shrink-0 items-center justify-center rounded-md border border-line md:size-9">
+        <card.icon aria-hidden="true" className="text-text-2 size-5 md:size-4" />
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5 md:mt-1">
+        <h3 className="text-foreground text-sm leading-5 font-medium md:font-semibold">
+          {card.label}
+        </h3>
+        <p className="text-text-2 text-xs leading-4 md:text-sm md:leading-5">{card.description}</p>
+      </div>
+      {card.external ? (
+        <ExternalLink
+          aria-hidden="true"
+          className="text-text-3 size-4 shrink-0 md:absolute md:top-3 md:right-3 xl:top-4 xl:right-4"
+        />
+      ) : (
+        <>
+          <ChevronRight aria-hidden="true" className="text-text-3 size-4 shrink-0 md:hidden" />
+          <ArrowRight
+            aria-hidden="true"
+            className="text-text-3 absolute top-3 right-3 hidden size-4 md:block xl:top-4 xl:right-4"
+          />
+        </>
+      )}
+    </>
+  )
+
+  if (card.external) {
+    return (
+      <a href={card.href} target="_blank" rel="noopener noreferrer" className={className}>
+        {content}
+      </a>
+    )
+  }
+  return (
+    <Link to={card.href} className={className}>
+      {content}
+    </Link>
+  )
+}
+
+/** The expired states replace the page: a centred title, one sentence and the way back. */
+function ExpiredNotice({
+  title,
+  message,
+  action,
+}: {
+  title: string
+  message: string
+  action: ReactNode
+}) {
+  return (
+    <div className="flex min-h-[60vh] flex-col items-center justify-center gap-3 px-3 text-center">
+      <h1 className="text-foreground text-lg leading-7 font-semibold md:text-xl">{title}</h1>
+      <p className="text-text-2 max-w-md text-sm leading-5">{message}</p>
+      <div className="mt-1 flex w-full justify-center max-md:[&>*]:w-full">{action}</div>
+    </div>
+  )
 }
 
 export default function Dashboard() {
@@ -70,6 +162,7 @@ export default function Dashboard() {
   // Broker token revoked/expired while the app session is still valid
   // (daily token rollover). Routes the user to /broker, not /login (#1400).
   const [brokerExpired, setBrokerExpired] = useState(false)
+  const wide = useMediaQuery(WIDE)
 
   // Fetch dashboard funds data
   const fetchFundsData = useCallback(async () => {
@@ -142,34 +235,35 @@ export default function Dashboard() {
     }
   }, [])
 
+  const masterContractRef = useRef(masterContract)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    masterContractRef.current = masterContract
+  })
   useEffect(() => {
     checkMasterContractStatus()
 
     // Poll every 5 seconds until successful
     const interval = setInterval(() => {
-      setMasterContract((prev) => {
-        if (prev.status === 'success') {
-          return prev // Don't check again if already successful
-        }
-        checkMasterContractStatus()
-        return prev
-      })
+      if (masterContractRef.current.status === 'success') return // Don't check again
+      checkMasterContractStatus()
     }, 5000)
 
     return () => clearInterval(interval)
   }, [checkMasterContractStatus])
 
-  // Master Contract LED color
+  // Master Contract LED: the dot carries the state's tone, the word stays in ink.
   const getMasterContractLedColor = () => {
     switch (masterContract.status) {
       case 'success':
-        return 'bg-green-500'
+        return 'bg-profit'
       case 'downloading':
-        return 'bg-yellow-500 animate-pulse'
+        return 'bg-warning motion-safe:animate-pulse'
       case 'error':
-        return 'bg-red-500'
+        return 'bg-loss'
       default:
-        return 'bg-gray-400 animate-pulse'
+        return 'bg-text-3 motion-safe:animate-pulse'
     }
   }
 
@@ -188,50 +282,24 @@ export default function Dashboard() {
     }
   }
 
-  const getMasterContractTextColor = () => {
-    switch (masterContract.status) {
-      case 'success':
-        return 'text-green-600 dark:text-green-400'
-      case 'downloading':
-        return 'text-yellow-600 dark:text-yellow-400'
-      case 'error':
-        return 'text-red-600 dark:text-red-400'
-      default:
-        return 'text-muted-foreground'
-    }
-  }
-
   const quickAccessCards = [
     {
       href: '/search',
       label: 'OpenAlgo Symbols',
       description: 'Universal symbology across brokers',
       icon: Search,
-      gradient: 'from-primary/10 to-primary/5 hover:from-primary/20 hover:to-primary/10',
-      iconBg: 'bg-primary/20',
-      iconColor: 'text-primary',
-      borderColor: 'border-primary/20 hover:border-primary/40',
     },
     {
       href: '/logs',
       label: 'Live Logs',
       description: 'Real-time trading activity logs',
       icon: FileText,
-      gradient:
-        'from-violet-500/10 to-violet-500/5 hover:from-violet-500/20 hover:to-violet-500/10',
-      iconBg: 'bg-violet-500/20',
-      iconColor: 'text-violet-500',
-      borderColor: 'border-violet-500/20 hover:border-violet-500/40',
     },
     {
       href: 'https://docs.openalgo.in',
       label: 'Documentation',
       description: 'Tutorials, API docs & features',
       icon: BookOpen,
-      gradient: 'from-cyan-500/10 to-cyan-500/5 hover:from-cyan-500/20 hover:to-cyan-500/10',
-      iconBg: 'bg-cyan-500/20',
-      iconColor: 'text-cyan-500',
-      borderColor: 'border-cyan-500/20 hover:border-cyan-500/40',
       external: true,
     },
     {
@@ -239,20 +307,12 @@ export default function Dashboard() {
       label: 'P&L Tracker',
       description: 'Live intraday MTM tracker',
       icon: BarChart3,
-      gradient: 'from-green-500/10 to-green-500/5 hover:from-green-500/20 hover:to-green-500/10',
-      iconBg: 'bg-green-500/20',
-      iconColor: 'text-green-500',
-      borderColor: 'border-green-500/20 hover:border-green-500/40',
     },
     {
       href: 'https://www.openalgo.in/learn',
       label: 'OpenVarsity',
       description: 'Learn algo trading with OpenAlgo',
       icon: GraduationCap,
-      gradient: 'from-blue-500/10 to-blue-500/5 hover:from-blue-500/20 hover:to-blue-500/10',
-      iconBg: 'bg-blue-500/20',
-      iconColor: 'text-blue-500',
-      borderColor: 'border-blue-500/20 hover:border-blue-500/40',
       external: true,
     },
     {
@@ -260,11 +320,6 @@ export default function Dashboard() {
       label: 'Latency Monitor',
       description: 'Monitor order & API latency',
       icon: Zap,
-      gradient:
-        'from-orange-500/10 to-orange-500/5 hover:from-orange-500/20 hover:to-orange-500/10',
-      iconBg: 'bg-orange-500/20',
-      iconColor: 'text-orange-500',
-      borderColor: 'border-orange-500/20 hover:border-orange-500/40',
     },
   ]
 
@@ -272,234 +327,155 @@ export default function Dashboard() {
   // broker reconnect flow, not /login (which would bounce back) — #1400.
   if (brokerExpired) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-4">
-        <h1 className="text-2xl font-bold">Broker Session Expired</h1>
-        <p className="text-muted-foreground">
-          Your broker token has expired (brokers roll tokens daily). Reconnect to continue trading.
-        </p>
-        <Link
-          to="/broker"
-          className="inline-flex items-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-        >
-          Reconnect Broker
-        </Link>
-      </div>
+      <ExpiredNotice
+        title="Broker Session Expired"
+        message="Your broker token has expired (brokers roll tokens daily). Reconnect to continue trading."
+        action={
+          <Button asChild className="max-md:h-11">
+            <Link to="/broker">Reconnect Broker</Link>
+          </Button>
+        }
+      />
     )
   }
 
   // If not authenticated, show login prompt
   if (!isAuthenticated) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-4">
-        <h1 className="text-2xl font-bold">Session Expired</h1>
-        <p className="text-muted-foreground">Please log in to access the dashboard.</p>
-        <Link to="/login" className="text-primary hover:underline">
-          Go to Login
-        </Link>
-      </div>
+      <ExpiredNotice
+        title="Session Expired"
+        message="Please log in to access the dashboard."
+        action={
+          <Button asChild variant="link" className="w-auto max-md:h-11">
+            <Link to="/login">Go to Login</Link>
+          </Button>
+        }
+      />
     )
   }
 
+  // A skeleton while the funds load, the missing dash for a figure that did not
+  // arrive (formatIndianNumber would read it as 0.00), or the figure as sent.
+  const fund = (value: string | undefined): ReactNode => {
+    if (isLoading) return <Skeleton aria-hidden="true" className="my-1.5 h-6 w-24" />
+    if (!marginData || value == null || value === '') return MISSING
+    return formatIndianNumber(value)
+  }
+
+  const balance = (
+    <StatCell
+      key="balance"
+      label="Available Balance"
+      value={fund(marginData?.availablecash)}
+      caption="Cash Balance"
+      size="hero"
+      className="col-span-2 lg:col-span-1"
+    />
+  )
+  const collateral = (
+    <StatCell
+      key="collateral"
+      label="Collateral"
+      value={fund(marginData?.collateral)}
+      caption="Total Collateral"
+      size="pair-lead"
+      className="md:col-span-3 lg:col-span-1"
+    />
+  )
+  const unrealized = (
+    <StatCell
+      key="unrealized"
+      label="Unrealized P&L"
+      value={fund(marginData?.m2munrealized)}
+      caption="Mark to Market"
+      size="pair-lead"
+      tone={marginData ? getPnLColor(marginData.m2munrealized) : undefined}
+      className="md:col-span-2 lg:col-span-1"
+    />
+  )
+  const realized = (
+    <StatCell
+      key="realized"
+      label="Realized P&L"
+      value={fund(marginData?.m2mrealized)}
+      caption="Booked P&L"
+      size="pair-lead"
+      tone={marginData ? getPnLColor(marginData.m2mrealized) : undefined}
+      className="md:col-span-2 lg:col-span-1"
+    />
+  )
+  const utilised = (
+    <StatCell
+      key="utilised"
+      label="Utilised Margin"
+      value={fund(marginData?.utiliseddebits)}
+      caption="Used Margin"
+      size="pair-lead"
+      className="md:col-span-3 lg:col-span-1"
+    />
+  )
+  // From 1024 the five figures sit in one row, balance first. Below
+  // that the money P&L reads first: Available Balance across the top, then
+  // the P&L pair, then Collateral and Utilised Margin. The order is the
+  // document's, not a CSS reorder, so a screen reader and the keyboard follow
+  // what is drawn.
+  const funds = wide
+    ? [balance, collateral, unrealized, realized, utilised]
+    : [balance, unrealized, realized, collateral, utilised]
+
   return (
-    <div className="space-y-6 md:space-y-12">
-      {/* Dashboard Header */}
-      <div className="flex flex-col lg:flex-row lg:items-start gap-4">
-        <div className="flex-1">
-          <h1 className="text-2xl md:text-3xl font-bold">Trading Dashboard</h1>
-          <p className="text-muted-foreground mt-1 md:mt-2 text-sm md:text-base">
-            Overview of your trading account and market positions
-          </p>
-        </div>
-        {/* Master Contract Status Indicator */}
-        <div className="flex items-center gap-2 md:gap-3 bg-muted rounded-lg px-3 md:px-4 py-2 md:py-3 w-fit lg:ml-auto lg:self-start">
-          <span className="text-xs md:text-sm font-medium whitespace-nowrap">Master Contract:</span>
-          <div className="flex items-center gap-2">
-            <div
-              className={cn('w-2.5 h-2.5 md:w-3 md:h-3 rounded-full', getMasterContractLedColor())}
-            />
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <BookBand
+        title="Trading Dashboard"
+        description="Overview of your trading account and market positions"
+        actionsClassName="max-md:ml-0 max-md:shrink"
+        actions={
+          // Master Contract readiness: the gate for the whole session.
+          <div className="bg-raised flex h-9 min-w-0 items-center gap-2 rounded-md border border-line px-3 text-sm leading-5 md:h-8">
+            <span className="text-text-2 whitespace-nowrap">Master Contract:</span>
             <span
-              className={cn('text-xs md:text-sm', getMasterContractTextColor())}
-              title={masterContract.message}
-            >
+              aria-hidden="true"
+              className={cn('size-2 shrink-0 rounded-full', getMasterContractLedColor())}
+            />
+            <span className="text-foreground truncate" title={masterContract.message}>
               {getMasterContractStatusText()}
             </span>
           </div>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Stats Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-4 md:gap-6">
-        {/* Available Balance */}
-        <Card>
-          <CardContent className="pt-6">
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">Available Balance</p>
-              <p className="text-2xl font-bold text-primary">
-                {isLoading
-                  ? '...'
-                  : marginData
-                    ? formatIndianNumber(marginData.availablecash)
-                    : '0.00'}
-              </p>
-              <Badge variant="secondary" className="mt-2">
-                Cash Balance
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Collateral */}
-        <Card>
-          <CardContent className="pt-6">
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">Collateral</p>
-              <p className="text-2xl font-bold text-violet-500 dark:text-violet-400">
-                {isLoading
-                  ? '...'
-                  : marginData
-                    ? formatIndianNumber(marginData.collateral)
-                    : '0.00'}
-              </p>
-              <Badge variant="secondary" className="mt-2">
-                Total Collateral
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Unrealized P&L */}
-        <Card>
-          <CardContent className="pt-6">
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">Unrealized P&L</p>
-              <p
-                className={cn(
-                  'text-2xl font-bold',
-                  marginData ? getPnLColor(marginData.m2munrealized) : ''
-                )}
-              >
-                {isLoading
-                  ? '...'
-                  : marginData
-                    ? formatIndianNumber(marginData.m2munrealized)
-                    : '0.00'}
-              </p>
-              <Badge
-                variant={marginData ? getPnLBadgeVariant(marginData.m2munrealized) : 'secondary'}
-                className="mt-2"
-              >
-                Mark to Market
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Realized P&L */}
-        <Card>
-          <CardContent className="pt-6">
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">Realized P&L</p>
-              <p
-                className={cn(
-                  'text-2xl font-bold',
-                  marginData ? getPnLColor(marginData.m2mrealized) : ''
-                )}
-              >
-                {isLoading
-                  ? '...'
-                  : marginData
-                    ? formatIndianNumber(marginData.m2mrealized)
-                    : '0.00'}
-              </p>
-              <Badge
-                variant={marginData ? getPnLBadgeVariant(marginData.m2mrealized) : 'secondary'}
-                className="mt-2"
-              >
-                Booked P&L
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Utilised Margin */}
-        <Card>
-          <CardContent className="pt-6">
-            <div className="space-y-1">
-              <p className="text-sm text-muted-foreground">Utilised Margin</p>
-              <p className="text-2xl font-bold text-cyan-500 dark:text-cyan-400">
-                {isLoading
-                  ? '...'
-                  : marginData
-                    ? formatIndianNumber(marginData.utiliseddebits)
-                    : '0.00'}
-              </p>
-              <Badge
-                variant="outline"
-                className="mt-2 border-cyan-500/50 text-cyan-600 dark:text-cyan-400"
-              >
-                Used Margin
-              </Badge>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      {/* Funds: one strip on hairlines. */}
+      <StatStrip className="grid-cols-2 md:grid-cols-6 lg:grid-cols-5">{funds}</StatStrip>
 
       {/* Error Alert */}
       {error && (
-        <Card className="border-destructive bg-destructive/5">
-          <CardContent className="pt-6">
-            <p className="text-destructive text-sm">{error}</p>
-          </CardContent>
-        </Card>
+        <div className={cn('bg-surface border-b border-line px-3 py-3 xl:px-4', RULE)}>
+          <Alert variant="destructive">
+            <CircleAlert />
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        </div>
       )}
 
       {/* Quick Access Tools */}
-      <div>
-        <h2 className="text-xl md:text-2xl font-semibold mb-4 md:mb-6">Quick Access</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 md:gap-5">
-          {quickAccessCards.map((card) => {
-            const cardClasses = cn(
-              'block rounded-lg border transition-all duration-300 hover:shadow-lg',
-              `bg-gradient-to-br ${card.gradient}`,
-              card.borderColor
-            )
-
-            const cardContent = (
-              <div className="p-4 md:p-5">
-                <div className="flex items-start gap-3 md:gap-4">
-                  <div className={cn('p-2.5 md:p-3 rounded-lg flex-shrink-0', card.iconBg)}>
-                    <card.icon className={cn('h-5 w-5 md:h-6 md:w-6', card.iconColor)} />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <h3 className="font-semibold mb-1 text-base md:text-lg">{card.label}</h3>
-                    <p className="text-sm text-muted-foreground">{card.description}</p>
-                  </div>
-                </div>
-              </div>
-            )
-
-            if (card.external) {
-              return (
-                <a
-                  key={card.href}
-                  href={card.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={cardClasses}
-                >
-                  {cardContent}
-                </a>
-              )
-            }
-
-            return (
-              <Link key={card.href} to={card.href} className={cardClasses}>
-                {cardContent}
-              </Link>
-            )
-          })}
+      <section aria-labelledby="quick-access-heading" className="bg-surface">
+        <h2
+          id="quick-access-heading"
+          className={cn(
+            'text-foreground flex min-h-10 items-center border-b border-line px-3 text-sm leading-5 font-semibold max-md:min-h-11 max-md:text-base xl:px-4',
+            RULE
+          )}
+        >
+          Quick Access
+        </h2>
+        <div className="overflow-hidden">
+          <div className="-mr-px grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3">
+            {quickAccessCards.map((card) => (
+              <QuickAccessTile key={card.href} card={card} />
+            ))}
+          </div>
         </div>
-      </div>
+      </section>
     </div>
   )
 }

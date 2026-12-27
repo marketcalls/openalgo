@@ -34,9 +34,9 @@ export default function ({
     placement: 'onchart',
 
     inputs: [
-      // A dedicated input type since 1.8.1. The host renders it and hints the
-      // shape; the indicator still parses it, which is why the guard below
-      // matters.
+      // A plain text input the indicator parses with parseSessionSpec.
+      // /trading refuses the library's `session` input type, so keep it text
+      // and guard the parse below.
       { key: 'window', type: 'text', label: 'Range Window', default: '0915-1015',
         tooltip: 'Start and end in HHMM, exchange time. Parsed with parseSessionSpec.' },
       { key: 'showSignals', type: 'boolean', label: 'Show Breakout Labels', default: true },

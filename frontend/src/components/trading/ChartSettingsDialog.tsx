@@ -13,14 +13,33 @@
  * it as two stacked colour rows costs three times the height for the property a
  * trader changes most.
  */
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { conditionHolds } from '@/lib/trading/inputConditions'
 import type {
   ChartSettingsField,
   ChartSettingsPairField,
   ChartSettingsRequest,
 } from '@/lib/trading/terminal'
-import { conditionHolds } from '@/lib/trading/inputConditions'
 import { cn } from '@/lib/utils'
+import { CloseButton } from './dialogs/DialogParts'
+import {
+  BODY,
+  FOOTER,
+  FOOTER_ACTIONS,
+  FORM_COLUMNS,
+  HEADER,
+  MICRO,
+  PANEL,
+  SCRIM,
+  SWATCH,
+  TAB_RULE,
+  TAB_STRIP,
+  TITLE,
+  TOUCH,
+  TOUCH_BUTTON,
+  tabClass,
+} from './dialogs/dialogLook'
 import { SettingsField } from './IndicatorSettingsDialog'
 import { TickBox } from './TickBox'
 
@@ -45,15 +64,17 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
 
   // Attached before the form is painted. The form mounts on its first opening,
   // and a passive effect can run after the first paint, so an Escape pressed
-  // the moment the form appeared went unheard.
+  // the moment the form appeared went unheard. The host's onClose is read when
+  // the key is pressed, so a new one does not re-attach the listener.
+  const close = useEffectEvent(onClose)
   useLayoutEffect(() => {
     if (!req) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [req, onClose])
+  }, [req])
 
   const tab = useMemo(
     () => req?.tabs.find((t) => t.id === tabId) ?? req?.tabs[0] ?? null,
@@ -79,13 +100,31 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
   /**
    * Whether anything, on any tab, currently deviates. Drives the reset
    * control's disabled state, which is the honest answer to "is this chart
-   * already at defaults" and cheaper to read than hunting five tabs for a
+   * already at defaults" and cheaper to read than hunting every tab for a
    * changed swatch.
    */
   const deviates = useMemo(
     () => Object.entries(defaults).some(([k, v]) => values[k] !== undefined && values[k] !== v),
     [defaults, values]
   )
+
+  /**
+   * The tabs at the strip's type size are wider than the dialog, so the strip
+   * scrolls sideways. The current tab is brought fully into it, with the
+   * strip's own 20 of padding beside it, so a tab pressed at the clipped edge
+   * is never left half shown. Only the strip scrolls, never the page.
+   */
+  const stripRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const strip = stripRef.current
+    const index = req && tab ? req.tabs.findIndex((t) => t.id === tab.id) : -1
+    const current = strip?.children[index]
+    if (!strip || !(current instanceof HTMLElement)) return
+    const left = current.offsetLeft - 20
+    const right = current.offsetLeft + current.offsetWidth + 20 - strip.clientWidth
+    if (strip.scrollLeft > left) strip.scrollLeft = left
+    else if (strip.scrollLeft < right) strip.scrollLeft = right
+  }, [req, tab])
 
   if (!req || !tab) return null
 
@@ -115,36 +154,19 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
 
   return (
     <div
-      className="absolute inset-0 z-40 flex items-center justify-center bg-black/50"
+      className={SCRIM}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="presentation"
     >
-      <div className="flex max-h-[92%] w-[380px] flex-col rounded-lg border bg-popover shadow-2xl">
+      <div className={cn(PANEL, 'w-[380px]')}>
         {/* Title */}
-        <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-3">
-          <h3 className="text-[15px] font-semibold tracking-tight">Chart settings</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="-mr-1 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+        <div className={HEADER}>
+          <h3 className={TITLE}>Chart settings</h3>
+          <CloseButton onClick={onClose} />
         </div>
 
-        {/* Tabs. Five of them, so the row scrolls rather than wraps: a wrapped
-            tab strip changes the dialog's height as you move between tabs.
+        {/* Tabs. The row scrolls rather than wraps: a wrapped tab strip
+            changes the dialog's height as you move between tabs.
 
             `shrink-0` is load-bearing, and its absence was a real bug. The
             fields panel below is `flex-1`, i.e. `flex: 1 1 0%`, and a flex item
@@ -159,34 +181,32 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
             those two tabs because their panels are the tall ones, so they are
             the ones that push the dialog into its `max-h` in the first place.
 
-            `leading-5` is belt and braces: `text-[13px]` is an arbitrary size,
-            which sets font-size ONLY and inherits its line-height, unlike
-            `text-sm` which ships a paired one. Pinning it makes the row's height
-            deterministic rather than a function of whatever leading it sits in. */}
-        <div className="flex shrink-0 gap-4 overflow-x-auto no-scrollbar border-b px-4">
-          {req.tabs.map((t) => (
-            <button
-              type="button"
-              key={t.id}
-              onClick={() => setTabId(t.id)}
-              className={cn(
-                '-mb-px shrink-0 border-b-2 pb-2 text-[13px] leading-5 transition-colors',
-                t.id === tab.id
-                  ? 'border-primary text-foreground'
-                  : 'border-transparent text-muted-foreground hover:text-foreground'
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
+            The strip and each tab are both pinned: the strip is a fixed 36
+            high (`h-9`) inside a `shrink-0` wrapper that draws its hairline,
+            and each tab is `shrink-0` with `leading-5`, so the row's height is
+            deterministic rather than a function of whatever leading it sits
+            in. */}
+        <div className={TAB_RULE}>
+          <div ref={stripRef} className={TAB_STRIP}>
+            {req.tabs.map((t) => (
+              <button
+                type="button"
+                key={t.id}
+                onClick={() => setTabId(t.id)}
+                className={tabClass(t.id === tab.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Fields */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className={BODY}>
           {tab.description && (
-            <p className="mb-4 text-xs leading-relaxed text-muted-foreground">{tab.description}</p>
+            <p className="mb-4 text-xs leading-4 text-text-2">{tab.description}</p>
           )}
-          <div className="grid grid-cols-[minmax(0,1fr)_150px] items-center gap-x-5 gap-y-3">
+          <div className={cn(FORM_COLUMNS, 'gap-y-2')}>
             {groupsOf(shownInputs).map(([heading, group]) => (
               <FieldGroup
                 key={`${tab.id}-${heading}`}
@@ -199,7 +219,7 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
             ))}
           </div>
           {shownInputs.length === 0 && (
-            <p className="py-3 text-[13px] text-muted-foreground">Nothing to configure here.</p>
+            <p className="py-3 text-sm text-text-2">Nothing to configure here.</p>
           )}
         </div>
 
@@ -211,9 +231,11 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
             stopped at the tab you happened to be looking at would be the kind
             of half-truth worth not shipping. It is deferred like every other
             edit here: it fills the form, and Cancel still walks away from it. */}
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-2.5">
-          <button
+        <div className={FOOTER}>
+          <Button
             type="button"
+            variant="ghost"
+            className={TOUCH_BUTTON}
             disabled={!deviates}
             onClick={() => setValues((prev) => ({ ...prev, ...defaults }))}
             title={
@@ -221,25 +243,16 @@ export function ChartSettingsDialog({ req, onApply, onClose }: Props) {
                 ? 'Restore every control on every tab to its default'
                 : 'Every control is already at its default'
             }
-            className="rounded px-2 py-1 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
           >
             Reset to defaults
-          </button>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded border border-foreground/25 px-3.5 py-1 text-[13px] transition-colors hover:border-foreground/50 hover:bg-accent"
-            >
+          </Button>
+          <div className={FOOTER_ACTIONS}>
+            <Button type="button" variant="outline" onClick={onClose} className={TOUCH_BUTTON}>
               Cancel
-            </button>
-            <button
-              type="button"
-              onClick={apply}
-              className="rounded bg-foreground px-5 py-1 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
-            >
+            </Button>
+            <Button type="button" onClick={apply} className={TOUCH_BUTTON}>
               Ok
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -275,11 +288,7 @@ function FieldGroup({
 }) {
   return (
     <>
-      {heading && (
-        <div className="col-span-2 pt-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-          {heading}
-        </div>
-      )}
+      {heading && <div className={cn(MICRO, 'col-span-2 pt-3 first:pt-0')}>{heading}</div>}
       {fields.map((f) =>
         isPair(f) ? (
           <ColorPairRow key={f.key} field={f} values={values} onChange={onChange} />
@@ -290,6 +299,7 @@ function FieldGroup({
             id={`chart-${tabId}-${f.key}`}
             value={values[f.key]}
             onChange={(v) => onChange(f.key, v)}
+            lane
           />
         )
       )}
@@ -302,7 +312,8 @@ function FieldGroup({
  *
  * The checkbox is drawn only when the pair actually has a visibility flag
  * behind it. A candle body is always painted, so a checkbox there would be a
- * control that does nothing.
+ * control that does nothing; its label keeps the checkbox's lane instead, so
+ * every label in the form starts at the same place.
  */
 export function ColorPairRow({
   field,
@@ -318,18 +329,20 @@ export function ColorPairRow({
 
   return (
     <>
-      <div className="flex items-center gap-2">
-        {enabledKey && (
+      <div className={cn('flex min-h-7 min-w-0 items-center gap-2', TOUCH)}>
+        {enabledKey ? (
           <TickBox
             id={`chart-${enabledKey}`}
             checked={on}
             onChange={(next) => onChange(enabledKey, next)}
             label={field.label}
           />
+        ) : (
+          <span aria-hidden="true" className="size-4 shrink-0" />
         )}
-        <span className="text-[13px] text-muted-foreground">{field.label}</span>
+        <span className="min-w-0 text-sm leading-5 break-words text-foreground">{field.label}</span>
       </div>
-      <div className={cn('flex items-center gap-2', !on && 'pointer-events-none opacity-40')}>
+      <div className={cn('flex items-center gap-2', !on && 'pointer-events-none opacity-50')}>
         {[field.up, field.down].map((side) => (
           <input
             key={side.key}
@@ -340,7 +353,7 @@ export function ColorPairRow({
             onChange={(e) => onChange(side.key, e.target.value)}
             aria-label={`${field.label} ${side.label}`}
             title={side.label}
-            className="h-[26px] w-[26px] cursor-pointer rounded-md border border-border bg-transparent p-0 [&::-moz-color-swatch]:rounded [&::-moz-color-swatch]:border-0 [&::-webkit-color-swatch-wrapper]:p-[3px] [&::-webkit-color-swatch]:rounded [&::-webkit-color-swatch]:border-0"
+            className={SWATCH}
           />
         ))}
       </div>

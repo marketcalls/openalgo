@@ -12,6 +12,8 @@
 // vocabulary they read is what stops a second copy of "which products are legal"
 // from appearing next to the form that asks the question.
 
+import { MISSING } from '@/lib/classes'
+
 // ---------------------------------------------------------------------------
 // Enumerations - each one is the store's tuple of the same name
 // ---------------------------------------------------------------------------
@@ -443,7 +445,7 @@ export const UNIVERSE_TABS: UniverseTab[] = ['weekly_monthly', 'monthly_only', '
 export const UNIVERSE_TAB_LABELS: Record<UniverseTab, string> = {
   weekly_monthly: 'Weekly & Monthly Expiries',
   monthly_only: 'Monthly Only Expiry',
-  stocks_fno: 'Stocks – Cash / F&O',
+  stocks_fno: 'Stocks: Cash / F&O',
   mcx: 'Commodities (MCX)',
 }
 
@@ -558,19 +560,18 @@ export const TAB_DEFAULT_EXCHANGE: Record<UniverseTab, string> = {
   mcx: 'MCX',
 }
 
-/** A strike named relative to the money - the validator's `ATM_OFFSETS`. */
+/** How many strikes either side of the money a leg can name - the validator's `MAX_ATM_OFFSET`. */
+export const MAX_ATM_OFFSET = 50
+
+/**
+ * A strike named relative to the money - the validator's `ATM_OFFSETS`.
+ * Listed in chain order (ITM50 down to ITM1, ATM, OTM1 up to OTM50), so the
+ * dropdown opens on ATM with the near strikes either side of it.
+ */
 export const ATM_OFFSETS: string[] = [
+  ...Array.from({ length: MAX_ATM_OFFSET }, (_, i) => `ITM${MAX_ATM_OFFSET - i}`),
   'ATM',
-  'ITM1',
-  'ITM2',
-  'ITM3',
-  'ITM4',
-  'ITM5',
-  'OTM1',
-  'OTM2',
-  'OTM3',
-  'OTM4',
-  'OTM5',
+  ...Array.from({ length: MAX_ATM_OFFSET }, (_, i) => `OTM${i + 1}`),
 ]
 
 export const STRATEGY_KIND_LABELS: Record<StrategyKind, string> = {
@@ -1199,8 +1200,6 @@ export function favorablePeakPoints(
 // measurement and prints as one.
 // ---------------------------------------------------------------------------
 
-const EM_DASH = '—'
-
 /**
  * A timestamp in IST.
  *
@@ -1209,7 +1208,7 @@ const EM_DASH = '—'
  * laptop is set to, so the zone is pinned and the suffix says which one it is.
  */
 export function formatIst(iso: string | null | undefined, withSeconds = true): string {
-  if (!iso) return EM_DASH
+  if (!iso) return MISSING
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return `${date.toLocaleString('en-IN', {
@@ -1226,41 +1225,41 @@ export function formatIst(iso: string | null | undefined, withSeconds = true): s
 
 /** P&L for the list: an untraded strategy reads as blank, not as 0.00. */
 export function formatListPnl(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value) || value === 0) return EM_DASH
+  if (value == null || Number.isNaN(value) || value === 0) return MISSING
   return `${value > 0 ? '+' : ''}${value.toFixed(2)}`
 }
 
 /** P&L for the detail page: zero is a measurement and prints as one. */
 export function formatPnl(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return EM_DASH
+  if (value == null || Number.isNaN(value)) return MISSING
   if (value === 0) return '0.00'
   return `${value > 0 ? '+' : ''}${value.toFixed(2)}`
 }
 
 /** P&L for a live tile, where an absent figure is not yet a zero. */
 export function formatLivePnl(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value) || value === 0) return EM_DASH
+  if (value == null || Number.isNaN(value) || value === 0) return MISSING
   return `${value > 0 ? '+' : ''}${value.toFixed(2)}`
 }
 
-/** A price, or an em dash when there is not one yet. */
+/** A price, or the missing mark when there is not one yet. */
 export function formatPrice(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(Number(value))) return EM_DASH
+  if (value == null || Number.isNaN(Number(value))) return MISSING
   return Number(value).toFixed(2)
 }
 
 /** A duration in minutes, in the largest unit that keeps it readable. */
 export function formatDuration(minutes: number): string {
-  if (!Number.isFinite(minutes) || minutes <= 0) return EM_DASH
+  if (!Number.isFinite(minutes) || minutes <= 0) return MISSING
   if (minutes < 60) return `${minutes.toFixed(1)}m`
   if (minutes < 24 * 60) return `${(minutes / 60).toFixed(1)}h`
   return `${(minutes / (24 * 60)).toFixed(1)}d`
 }
 
-/** Colour class for a signed number: green up, red down, inherited at zero. */
+/** Tone class for a signed number: profit up, loss down, inherited at zero. */
 export function pnlToneClass(value: number | null | undefined): string {
   if (value == null || Number.isNaN(value)) return ''
-  if (value > 0) return 'text-green-600'
-  if (value < 0) return 'text-red-600'
+  if (value > 0) return 'text-profit'
+  if (value < 0) return 'text-loss'
   return ''
 }

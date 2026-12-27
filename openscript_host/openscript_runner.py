@@ -57,11 +57,12 @@ reader assumes more of it than it promises:
 THE MOVING BAR, AND WHY THE STATE GOES BACK BETWEEN EXECUTIONS
 --------------------------------------------------------------
 
-The newest bar is still moving. Its high, its low and its close change while it
-is open, so it is executed again on every poll, and a script computing from it
-must see each execution as the first one: the same bar executed twice without
-the state going back would accumulate its own effects, and a run would then
-disagree with its own backtest for no reason a trader could see.
+The newest bar is still moving, unless the clock has passed its close. Its
+high, its low and its close change while it is open, so it is executed again
+on every poll, and a script computing from it must see each execution as the
+first one: the same bar executed twice without the state going back would
+accumulate its own effects, and a run would then disagree with its own
+backtest for no reason a trader could see.
 
 Two things make that go back, and they are different things.
 
@@ -241,10 +242,6 @@ STATED_FACTS = (
 # close before the session ends would never be closed. It is refused by name in
 # ``_check_readable`` instead, as is any session fact the engine adds later.
 STATED_SESSION_FACTS = ("session.isFirstBar",)
-
-# The ``stdlib.md`` 15.2 units a ``req.timeframe`` read folds by the calendar, in
-# the instrument's zone, rather than by counting. See ``_check_readable``.
-CALENDAR_UNITS = ("D", "W", "M")
 
 # The compiled program tag a program that places orders carries, and the word its
 # meta uses for a program that is one. Both are the compiled program format's own
@@ -560,6 +557,22 @@ def _calls_in(text: str) -> frozenset:
     )
 
 
+def _reads_in(text: str) -> bool:
+    """Whether a program reads another timeframe or instrument, from a copy of its text.
+
+    From openalgo-script 0.9.0 an intraday read is counted from the session's
+    open in the instrument's zone (``compiled-program.md`` 2.16.2), so a read is
+    a question about the clock as much as ``date.hour`` is, and needs the same
+    reader. A table that is not there reads nothing.
+    """
+    try:
+        parsed = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    requests = parsed.get("requests") if isinstance(parsed, dict) else None
+    return isinstance(requests, list) and len(requests) > 0
+
+
 # ---------------------------------------------------------------------------
 # The instrument
 # ---------------------------------------------------------------------------
@@ -740,6 +753,16 @@ def interval_seconds(interval: str) -> int:
     except ValueError:
         return 0
     return count * units[unit] if count > 0 else 0
+
+
+def wall_clock_ms() -> int:
+    """Now, in milliseconds since the epoch."""
+    return int(time.time() * 1000)
+
+
+def destination_of(answered: dict) -> str:
+    """Where the platform sent an accepted order: ``analyzer`` or ``live``."""
+    return "analyzer" if str(answered.get("mode", "")) == "analyze" else "live"
 
 
 #: ``stdlib.md`` 15.2's spelling of a timeframe: a count and an optional unit, a
@@ -1038,7 +1061,7 @@ class Session:
         # The calendar before the load, because the load is what checks every
         # call a program makes against the library it is handed. Read from the
         # same copy of the text as the kind above.
-        self._join_calendar(served, _calls_in(text))
+        self._join_calendar(served, _calls_in(text), _reads_in(text))
         loaded = engine.load_text(
             text,
             self._settings(),
@@ -1370,7 +1393,7 @@ class Session:
             say(f"Running with {', '.join(sorted(named))} set from the saved parameters.")
         return named
 
-    def _join_calendar(self, served, called) -> None:
+    def _join_calendar(self, served, called, reads_bars: bool = False) -> None:
         """Serve the calendar calls a program makes, in the instrument's zone, or refuse it.
 
         Two things stand between a script and a clock, and this host supplies
@@ -1394,9 +1417,21 @@ class Session:
         outside a copy kept in this file.
         """
         reads = sorted(set(called).intersection(self.engine.calendar_reads))
+        zone = self.instrument.get("timezone")
+        # A read of another timeframe needs the reader too: from openalgo-script
+        # 0.9.0 its candles are counted from the session's open, a wall clock
+        # time in the instrument's zone, and the engine's fold reads that zone
+        # through the same seam ``date.hour`` does. Without the reader every such
+        # read on this platform's zone would be absent on every bar.
+        if reads_bars and not self.engine.reads_calendar_in(zone):
+            raise Refusal(
+                f"{self.options.script} reads another timeframe with req.timeframe or "
+                f"req.symbol, whose candles start at the session's open in {zone}, and this "
+                "server cannot read a clock in that zone. Every one of those reads would come "
+                "back with no answer, so it will not be started."
+            )
         if not reads:
             return
-        zone = self.instrument.get("timezone")
         if not self.engine.reads_calendar_in(zone):
             raise Refusal(
                 f"{self.options.script} reads the clock, with {', '.join(reads)}, and this "
@@ -1422,12 +1457,11 @@ class Session:
         (``Engine.time_reader``), and refused only where this server cannot read
         a clock in that zone, for the reason ``_join_calendar`` gives.
 
-        **Then a day, a week or a month read by ``req.timeframe``.** The engine
-        folds one by the calendar in the instrument's zone, and its fold reads a
-        calendar in UTC alone: the reader this host supplies reaches the calendar
-        calls (``calendar_reader``) and not the fold. Such a read in any other
-        zone is absent on every bar with nothing said, so it is refused by name.
-        A read in minutes or hours is folded by counting and needs no zone.
+        **A read of another timeframe is not refused here.** From openalgo-script
+        0.9.0 the engine's fold reads the instrument's zone through the same seam
+        as the calendar calls, so the reader this host installs for any program
+        that reads one (``_join_calendar``) dates its days, weeks and months, and
+        counts its minutes from the session's open, in the platform's zone.
 
         **Then the session.** ``session.isFirstBar`` is a fact this driver states
         on every bar, from the session the market calendar holds for the
@@ -1454,25 +1488,6 @@ class Session:
                 f"{self.options.script} takes a written time, and this instrument's calendar is "
                 f"{zone}, which this server cannot read a clock in. It would read that time under "
                 "the wrong calendar, so it will not run it."
-            )
-
-        # The reads as the engine planned them at load, each with its timeframe
-        # resolved and the zone it is dated in. A run that makes none has none.
-        undated = sorted(
-            {
-                plan.query.timeframe
-                for plan in getattr(self.run, "plans", ())
-                if plan.timeframe.unit in CALENDAR_UNITS and plan.zone != self.engine.readable_zone
-            }
-        )
-        if undated:
-            raise Refusal(
-                f"{self.options.script} reads {', '.join(undated)} bars with req.timeframe, and "
-                f"the engine on this server can group bars into days, weeks or months only in "
-                f"UTC while this instrument's calendar is {zone}. Every one of those reads would "
-                "come back with no answer and the script would never act on one, so it will not "
-                "be started. Read a timeframe in minutes or hours instead, or remove the read and "
-                "save it again."
             )
 
         unstated = sorted(
@@ -1656,6 +1671,12 @@ class Session:
         the platform's own rule for a stop whose exit orders were refused, and it
         is why this answers False rather than raising.
 
+        **A close goes only where the position was opened.** The analyzer setting
+        decides where an order goes, so a close sent after it changed would fill
+        at the other destination and read as closed while the position stays
+        open. The setting is read before the close and the answer checked after
+        it, and either difference leaves the run running.
+
         **Nothing of this run may still be working when it measures itself.** Its
         size is what the fills it has already folded add up to, so an order sent
         on the last bar that has filled since, or a limit or stop order resting
@@ -1680,6 +1701,17 @@ class Session:
             say(
                 f"This run holds {held}, which cannot be sent as a whole number of units, so it "
                 "has not been closed. The position is still open and this run is still here."
+            )
+            return False
+
+        platform_at = self._platform_destination() if self._destination else None
+        if platform_at is not None and platform_at != self._destination:
+            say(
+                f"The closing order was not sent. This run's position was opened at the "
+                f"{self._destination} destination and the platform now sends orders to the "
+                f"{platform_at} one, so a close sent now would not reach it. The position is "
+                "still open and this run is still here. Switch the analyzer setting back and "
+                "stop this run again, or close the position yourself."
             )
             return False
 
@@ -1712,6 +1744,15 @@ class Session:
             return False
 
         order_id = str(answered.get("orderid", ""))
+        went_to = destination_of(answered)
+        if self._destination and went_to != self._destination:
+            say(
+                f"The closing order {order_id} went to the {went_to} destination, but this run's "
+                f"position was opened at the {self._destination} one. That position is still "
+                "open and this run is still here. Check both books: the closing order may have "
+                "opened a position where it went."
+            )
+            return False
         say(f"The closing order is {order_id}. Watching it.")
 
         # Watched to a fill rather than sent and forgotten. An order accepted
@@ -1850,7 +1891,10 @@ class Session:
             # the feed is not carrying the one after it yet. Nothing to execute.
             return None
 
-        confirmed, moving = fresh[:-1], fresh[-1]
+        if self._has_closed(fresh[-1]):
+            confirmed, moving = fresh, None
+        else:
+            confirmed, moving = fresh[:-1], fresh[-1]
 
         # How many bars this run has supplied, counted in the same space the bar
         # indices are counted in. It is NOT the length of the window that came
@@ -1867,7 +1911,7 @@ class Session:
         # strategy written to act on the final bar simply stops firing, with
         # nothing in the log to say why. That was the defect.
         #
-        # The greatest index this poll will hand over is the moving bar's, which
+        # The greatest index this poll will hand over is the newest bar's, which
         # is ``len(self._times) + len(fresh) - 1``, so one more than that is the
         # count that makes the newest bar the last one. It is worked out once,
         # before any bar of this batch is executed, because every bar of one
@@ -1898,7 +1942,22 @@ class Session:
             # should read that at the moment it happens rather than find it later.
             self._hand_over()
 
+        if moving is None:
+            return None
         return self._execute(moving, supplied, confirmed_bar=False)
+
+    def _has_closed(self, candle: Candle) -> bool:
+        """Whether the clock has passed this bar's close, as the live feed reads it.
+
+        History's newest bar is not always still forming: a run started after
+        the session, or on a broker whose history leaves out the forming bar,
+        is handed a newest bar that has already closed. Held as moving, it would
+        miss the silent replay and be sent a bar later.
+        """
+        seconds = interval_seconds(self.options.interval)
+        if seconds <= 0:
+            return False
+        return wall_clock_ms() >= candle.time + seconds * 1000 + int(LIVE_BAR_SETTLE * 1000)
 
     def _feed_ready(self) -> bool:
         """Whether a bar may be closed on the feed rather than on history.
@@ -2475,13 +2534,15 @@ class Session:
         ``services/place_order_service.py``. ``force_live`` is the documented way
         out and this runner deliberately does not take it, so instead the
         destination of the first accepted order is remembered and every later one
-        is checked against it. A run that was **holding** when its destination
-        changed is stopped, loudly, with the position named: continuing would be
-        sending an exit somewhere the entry never went, which is the one outcome
-        worse than stopping. A run that was flat follows the platform instead,
-        because there is nothing open anywhere to be stranded and an operator
-        moving the platform between live and analyzer is an ordinary thing to
-        do several times a day.
+        is checked against it: before it is sent, by reading the platform's
+        setting while this run holds something, and again from its answer, since
+        the setting can change between the two. A run that was **holding** when
+        its destination changed is stopped, loudly, with the position named:
+        continuing would be sending an exit somewhere the entry never went,
+        which is the one outcome worse than stopping. A run that was flat
+        follows the platform instead, because there is nothing open anywhere to
+        be stranded and an operator moving the platform between live and
+        analyzer is an ordinary thing to do several times a day.
         """
         # Read before the order goes out, because the answer afterwards is about
         # a position this order has already begun to move. Flat here means
@@ -2513,6 +2574,19 @@ class Session:
             self._reject(intent, f"a quantity of {quantity} cannot be sent as a whole number")
             return False
 
+        platform_at = self._platform_destination() if held_before and self._destination else None
+        if platform_at is not None and platform_at != self._destination:
+            self._reject(intent, f"the platform now sends orders to the {platform_at} destination")
+            self.stop()
+            say(
+                f"STOPPING: the platform now sends orders to the {platform_at} destination and "
+                f"every order this run sent went to the {self._destination} one. The platform's "
+                "analyzer setting changed while this run was holding a position, so this order "
+                "was not sent. Whatever is open was opened against the earlier destination and "
+                "must be checked and closed by a person: this run will send nothing further."
+            )
+            return False
+
         extra = {}
         if intent.placement.limit is not None:
             extra["price"] = intent.placement.limit
@@ -2541,7 +2615,7 @@ class Session:
             self._reject(intent, reason)
             return False
 
-        went_to = "analyzer" if str(answered.get("mode", "")) == "analyze" else "live"
+        went_to = destination_of(answered)
         if self._destination is None:
             self._destination = went_to
             say(f"Orders from this run are going to the {went_to} destination.")
@@ -2608,6 +2682,19 @@ class Session:
                 f"{price_type} {self.product}. Order {order_id}."
             )
         return True
+
+    def _platform_destination(self) -> str | None:
+        """Where the platform would send an order now, or None when it does not say.
+
+        Read before an order that could strand a position, so a changed analyzer
+        setting stops the run before the order goes rather than after. None
+        leaves the decision to the order's own answer, which ``_route`` checks.
+        """
+        answered = self.client.analyzerstatus()
+        data = answered.get("data") if isinstance(answered, dict) else None
+        if not isinstance(data, dict) or not isinstance(data.get("analyze_mode"), bool):
+            return None
+        return "analyzer" if data["analyze_mode"] else "live"
 
     def _position(self) -> float:
         """This run's net position in units, ``0`` while flat.

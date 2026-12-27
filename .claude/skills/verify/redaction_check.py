@@ -16,6 +16,12 @@ Usage:
 The value substitutes into every ``{...}`` slot. It must contain the marker
 SEKRET (or pass your own value containing it) so the check can tell whether the
 secret survived. Exits 1 when it leaks, so this works in a loop or a test.
+
+The redaction is utils.logging.redact_text, the function SensitiveDataFilter
+runs: URL credentials (utils/url_redaction.py) first, then SENSITIVE_PATTERNS,
+then every redactor registered with add_redactor. A registered redactor masks
+values known at run time (the agent vault's sealed keys), so a shape check
+here does not exercise it.
 """
 
 import re
@@ -25,16 +31,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
 
-from utils.logging import SENSITIVE_PATTERNS  # noqa: E402
+from utils.logging import redact_text  # noqa: E402
 
 MARKER = "SEKRET"
-
-
-def redact(text: str) -> str:
-    """Apply the production redaction patterns exactly as the filter does."""
-    for pattern, replacement in SENSITIVE_PATTERNS:
-        text = re.sub(pattern, replacement, text, flags=re.IGNORECASE)
-    return text
 
 
 def render(shape: str, value: str) -> str:
@@ -44,7 +43,7 @@ def render(shape: str, value: str) -> str:
 
 def leaks(shape: str, value: str = MARKER) -> bool:
     """True when the marker survives redaction, i.e. the shape leaks."""
-    return MARKER in redact(render(shape, value))
+    return MARKER in redact_text(render(shape, value))
 
 
 def main(argv: list[str]) -> int:
@@ -65,7 +64,7 @@ def main(argv: list[str]) -> int:
         print(f"value must contain the marker {MARKER!r} so the check can detect survival")
         return 2
 
-    out = redact(render(shape, value))
+    out = redact_text(render(shape, value))
     leaked = MARKER in out
     print(f"{'LEAKS ' if leaked else 'redact'} | {out}")
     return 1 if leaked else 0

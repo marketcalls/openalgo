@@ -18,6 +18,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CANDLE_PAIRS } from '@/lib/trading/chartTheme'
 import { useThemeStore } from '@/stores/themeStore'
+import { showToast } from '@/utils/toast'
 import PnLTracker from './PnLTracker'
 
 interface SeriesStub {
@@ -306,6 +307,44 @@ describe('PnLTracker', () => {
 
     await waitFor(() => expect(click).toHaveBeenCalled())
     click.mockRestore()
+  })
+
+  it('reads -- until a read succeeds, and a failed Refresh keeps the last figures', async () => {
+    let pnlReply: { ok: boolean; body: unknown } = { ok: false, body: {} }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const csrf = String(input).includes('/auth/csrf-token')
+        return {
+          ok: csrf || pnlReply.ok,
+          json: async () => (csrf ? { csrf_token: 'token' } : pnlReply.body),
+        } as Response
+      })
+    )
+    const cellText = (label: string) => screen.getByText(label).parentElement?.textContent ?? ''
+    const labels = ['Current MTM', 'Max MTM', 'Min MTM', 'Max Drawdown']
+
+    render(<PnLTracker />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
+    // The read failed, so no figure stands in for the missing ones, not even a zero.
+    for (const label of labels) {
+      expect(cellText(label)).toContain('--')
+      expect(cellText(label)).not.toMatch(/\d/)
+    }
+
+    pnlReply = { ok: true, body: nextResponse }
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(cellText('Current MTM')).toContain('400.00'))
+    // A zero the server sends is a real figure.
+    expect(cellText('Max MTM')).toContain('0.00')
+
+    pnlReply = { ok: true, body: { status: 'error', message: 'Session expired' } }
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() =>
+      expect(showToast.error).toHaveBeenLastCalledWith('Session expired', 'positions')
+    )
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
+    expect(cellText('Current MTM')).toContain('400.00')
   })
 
   it('destroys the chart and empties its host on unmount', () => {

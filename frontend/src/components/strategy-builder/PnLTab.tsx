@@ -1,4 +1,3 @@
-import { Radio, Wifi, WifiOff } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Table,
@@ -10,8 +9,11 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { useMarketData } from '@/hooks/useMarketData'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { isLegClosed, type StrategyLeg } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
+import { FEED_TAG, MICRO_LABEL, RULE, sideChipClass } from './tags'
 
 export interface PnLTabProps {
   legs: StrategyLeg[]
@@ -54,14 +56,14 @@ function PriceCell({
 }) {
   const flash = useFlashOnChange(isClosed ? undefined : value)
   if (isClosed || value === undefined) {
-    return <span className="text-muted-foreground">—</span>
+    return <span className="text-text-3">--</span>
   }
+  // A tick cue, not money: the flash is a raised ground, never green or red.
   return (
     <span
       className={cn(
-        'inline-block rounded px-1.5 py-0.5 tabular-nums transition-colors duration-300',
-        flash === 'up' && 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300',
-        flash === 'down' && 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+        'inline-block rounded-sm px-1 font-mono tabular-nums transition-colors duration-300',
+        flash && 'bg-raised'
       )}
     >
       {formatCurrency(value)}
@@ -80,15 +82,96 @@ function PnlCell({
   return (
     <span
       className={cn(
-        'inline-block rounded px-1.5 py-0.5 font-semibold tabular-nums transition-colors duration-300',
-        value > 0 && 'text-emerald-600 dark:text-emerald-400',
-        value < 0 && 'text-rose-600 dark:text-rose-400',
-        flash === 'up' && 'bg-emerald-500/20',
-        flash === 'down' && 'bg-rose-500/20'
+        'inline-block rounded-sm px-1 font-mono tabular-nums transition-colors duration-300',
+        value > 0 && 'text-profit',
+        value < 0 && 'text-loss',
+        flash && 'bg-raised'
       )}
     >
       {formatCurrency(value)}
     </span>
+  )
+}
+
+const HEAD = 'h-8 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase'
+
+/** One P&L row: the leg, its current price (open legs only) and its P&L. */
+interface PnlRow {
+  leg: StrategyLeg
+  current: number | undefined
+  pnl: number
+  isClosed: boolean
+}
+
+/** Below 768 each leg is two lines: the contract and its P&L, then its prices. */
+function PnlPhoneList({
+  rows,
+  total,
+  formatCurrency,
+}: {
+  rows: PnlRow[]
+  total: number
+  formatCurrency: (value: number) => string
+}) {
+  return (
+    <ul className={cn('border-t', RULE)}>
+      {rows.map(({ leg, current, pnl, isClosed }) => (
+        <li key={leg.id} className={cn('border-b px-4 py-2', RULE)}>
+          <div className="flex items-center gap-2">
+            <span
+              className={cn(sideChipClass(leg.side), 'size-6')}
+              title={leg.side === 'BUY' ? 'Buy' : 'Sell'}
+            >
+              {leg.side === 'BUY' ? 'B' : 'S'}
+            </span>
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-1.5">
+              <span className="font-mono text-sm font-medium [overflow-wrap:anywhere]">
+                <span className="sr-only">Lots </span>
+                <span className="tabular-nums">{leg.lots}×</span>{' '}
+                {leg.segment === 'OPTION' ? `${leg.strike}${leg.optionType}` : 'FUT'}
+              </span>
+              <span className="font-mono text-xs text-text-3 tabular-nums">{leg.expiry}</span>
+              {isClosed && (
+                <span className="rounded-sm bg-raised px-1 text-xs leading-4 text-text-2">
+                  Closed
+                </span>
+              )}
+            </span>
+            <span className="shrink-0 text-right text-sm whitespace-nowrap">
+              <PnlCell value={pnl} formatCurrency={formatCurrency} />
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-x-4 pt-1 pl-8 text-xs text-text-3">
+            <span className="whitespace-nowrap">
+              Entry{' '}
+              <span className="font-mono text-foreground tabular-nums">
+                {formatCurrency(leg.price)}
+              </span>
+            </span>
+            <span className="whitespace-nowrap text-foreground">
+              <span className="text-text-3">Current </span>
+              <PriceCell value={current} isClosed={isClosed} formatCurrency={formatCurrency} />
+            </span>
+            <span className="whitespace-nowrap">
+              Exit{' '}
+              {isClosed ? (
+                <span className="font-mono text-foreground tabular-nums">
+                  {formatCurrency(leg.exitPrice ?? 0)}
+                </span>
+              ) : (
+                <span className="font-mono">--</span>
+              )}
+            </span>
+          </div>
+        </li>
+      ))}
+      <li className="flex items-center justify-between gap-3 bg-raised px-4 py-2">
+        <span className={MICRO_LABEL}>Total P&amp;L</span>
+        <span className="text-sm whitespace-nowrap">
+          <PnlCell value={total} formatCurrency={formatCurrency} />
+        </span>
+      </li>
+    </ul>
   )
 }
 
@@ -143,7 +226,7 @@ export function PnLTab({ legs, fnoExchange, fallbackPrices, formatCurrency }: Pn
   //   3) Leg entry price (last resort).
   // Closed legs don't need a current price — realised P&L is computed
   // directly from exitPrice vs entry.
-  const rows = useMemo(() => {
+  const rows = useMemo((): PnlRow[] => {
     return legs
       .filter((leg) => leg.active)
       .map((leg) => {
@@ -172,6 +255,12 @@ export function PnLTab({ legs, fnoExchange, fallbackPrices, formatCurrency }: Pn
   const closedCount = rows.filter((r) => r.isClosed).length
   const excludedCount = legs.length - rows.length
   const hasOpen = openCount > 0
+  // Below 768 the seven columns do not fit, so each leg reads as two lines.
+  const phone = useMediaQuery(PHONE_QUERY)
+  const emptyMessage =
+    legs.length === 0
+      ? 'No legs yet.'
+      : 'All legs are excluded. Re-include at least one from the Positions panel.'
 
   const streamingState: 'streaming' | 'paused' | 'fallback' | 'connecting' | 'idle' = !hasOpen
     ? 'idle'
@@ -184,159 +273,154 @@ export function PnLTab({ legs, fnoExchange, fallbackPrices, formatCurrency }: Pn
           : 'connecting'
 
   return (
-    <div className="overflow-hidden rounded-xl border bg-card shadow-sm">
-      {/* Header — live streaming status */}
-      <div className="flex items-center justify-between gap-2 border-b bg-gradient-to-r from-muted/30 to-transparent px-4 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-            Live P&amp;L
-          </span>
+    <div className="min-w-0">
+      {/* Header: live streaming status */}
+      <div className="flex min-h-10 items-center justify-between gap-2 px-4 py-1.5">
+        <div className="flex items-center gap-2.5">
+          <span className="text-sm leading-5 font-semibold text-foreground">Live P&amp;L</span>
           {streamingState === 'streaming' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-              <span className="relative flex h-1.5 w-1.5">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              </span>
+            <span className={FEED_TAG}>
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-profit" />
               Streaming
             </span>
           )}
           {streamingState === 'paused' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-              <Radio className="h-2.5 w-2.5" />
+            <span className={FEED_TAG}>
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
               Paused
             </span>
           )}
           {streamingState === 'fallback' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-400">
-              <Wifi className="h-2.5 w-2.5" />
+            <span className={FEED_TAG}>
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-text-3" />
               Polling
             </span>
           )}
           {streamingState === 'connecting' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              <WifiOff className="h-2.5 w-2.5" />
+            <span className={FEED_TAG}>
+              <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-text-3" />
               Connecting
             </span>
           )}
           {streamingState === 'idle' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            <span className={FEED_TAG}>
+              <span aria-hidden="true" className="size-1.5 rounded-full border border-edge" />
               Idle
             </span>
           )}
         </div>
-        <span className="text-[10px] tabular-nums text-muted-foreground">
+        <span className="font-mono text-xs text-text-3 tabular-nums">
           {openCount} open · {closedCount} closed
           {excludedCount > 0 && ` · ${excludedCount} excluded`}
         </span>
       </div>
 
-      {/* table-fixed + explicit column widths prevent layout jitter when
+      {/* Below 768 the seven columns do not fit, so the phone list replaces the table. */}
+      {phone ? (
+        rows.length === 0 ? (
+          <p className="px-4 py-8 text-center text-sm text-text-2">{emptyMessage}</p>
+        ) : (
+          <PnlPhoneList rows={rows} total={total} formatCurrency={formatCurrency} />
+        )
+      ) : (
+        <>
+          {/* table-fixed + explicit column widths prevent layout jitter when
           streaming ticks change the character-length of Current/P&L cells
           (e.g. 29.20 → 29.5 → 129.00). Each numeric column reserves
           enough space for realistic maximum values and right-aligns content
           within; the Position column is the only fluid one. */}
-      <Table className="table-fixed">
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead className="w-[72px] text-center text-[10px] font-semibold uppercase tracking-wider">
-              Action
-            </TableHead>
-            <TableHead className="w-[56px] text-right text-[10px] font-semibold uppercase tracking-wider">
-              Lots
-            </TableHead>
-            <TableHead className="text-[10px] font-semibold uppercase tracking-wider">
-              Position
-            </TableHead>
-            <TableHead className="w-[96px] text-right text-[10px] font-semibold uppercase tracking-wider">
-              Entry
-            </TableHead>
-            <TableHead className="w-[112px] text-right text-[10px] font-semibold uppercase tracking-wider">
-              Current
-            </TableHead>
-            <TableHead className="w-[96px] text-right text-[10px] font-semibold uppercase tracking-wider">
-              Exit
-            </TableHead>
-            <TableHead className="w-[128px] text-right text-[10px] font-semibold uppercase tracking-wider">
-              P&amp;L
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.length === 0 && (
-            <TableRow>
-              <TableCell colSpan={7} className="py-8 text-center text-xs text-muted-foreground">
-                {legs.length === 0
-                  ? 'No legs yet.'
-                  : 'All legs are excluded. Re-include at least one from the Positions panel.'}
-              </TableCell>
-            </TableRow>
-          )}
-          {rows.map(({ leg, current, pnl, isClosed }) => (
-            <TableRow
-              key={leg.id}
-              className={cn(!leg.active && 'opacity-50', isClosed && 'bg-rose-500/5')}
-            >
-              <TableCell className="text-center">
-                <span
-                  className={cn(
-                    'inline-flex h-5 w-9 items-center justify-center rounded-md text-[10px] font-bold uppercase tracking-wider ring-1 ring-inset',
-                    leg.side === 'BUY'
-                      ? 'bg-emerald-500/15 text-emerald-700 ring-emerald-500/20 dark:text-emerald-400'
-                      : 'bg-rose-500/15 text-rose-700 ring-rose-500/20 dark:text-rose-400'
-                  )}
-                  title={leg.side === 'BUY' ? 'Buy' : 'Sell'}
-                >
-                  {leg.side === 'BUY' ? 'B' : 'S'}
-                </span>
-              </TableCell>
-              <TableCell className="text-right text-xs font-semibold tabular-nums">
-                {leg.lots}
-              </TableCell>
-              <TableCell className="min-w-0 text-xs font-medium">
-                <span className="flex min-w-0 items-center gap-2 truncate">
-                  <span className="font-semibold">
-                    {leg.segment === 'OPTION' ? `${leg.strike}${leg.optionType}` : 'FUT'}
-                  </span>
-                  <span className="tabular-nums text-muted-foreground">{leg.expiry}</span>
-                  {isClosed && (
-                    <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400">
-                      Closed
+          <Table className="min-w-[540px] table-fixed">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD, 'w-16 text-center')}>Action</TableHead>
+                <TableHead className={cn(HEAD, 'w-11 text-right')}>Lots</TableHead>
+                <TableHead className={HEAD}>Position</TableHead>
+                <TableHead className={cn(HEAD, 'w-20 text-right')}>Entry</TableHead>
+                <TableHead className={cn(HEAD, 'w-20 text-right')}>Current</TableHead>
+                <TableHead className={cn(HEAD, 'w-20 text-right')}>Exit</TableHead>
+                <TableHead className={cn(HEAD, 'w-28 pr-4 text-right')}>P&amp;L</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.length === 0 && (
+                <TableRow>
+                  <TableCell colSpan={7} className="py-8 text-center text-sm text-text-2">
+                    {emptyMessage}
+                  </TableCell>
+                </TableRow>
+              )}
+              {rows.map(({ leg, current, pnl, isClosed }) => (
+                <TableRow key={leg.id} className={cn(!leg.active && 'opacity-50')}>
+                  <TableCell className="text-center">
+                    <span
+                      className={cn(sideChipClass(leg.side), 'size-6')}
+                      title={leg.side === 'BUY' ? 'Buy' : 'Sell'}
+                    >
+                      {leg.side === 'BUY' ? 'B' : 'S'}
                     </span>
-                  )}
-                </span>
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-right text-xs tabular-nums">
-                {formatCurrency(leg.price)}
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-right text-xs">
-                <PriceCell value={current} isClosed={isClosed} formatCurrency={formatCurrency} />
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-right text-xs tabular-nums">
-                {isClosed ? (
-                  <span className="font-semibold">{formatCurrency(leg.exitPrice ?? 0)}</span>
-                ) : (
-                  <span className="text-muted-foreground">—</span>
-                )}
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-right text-xs">
-                <PnlCell value={pnl} formatCurrency={formatCurrency} />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-        {rows.length > 0 && (
-          <TableFooter>
-            <TableRow>
-              <TableCell colSpan={6} className="text-[10px] font-semibold uppercase tracking-wider">
-                Total P&amp;L
-              </TableCell>
-              <TableCell className="whitespace-nowrap text-right text-sm">
-                <PnlCell value={total} formatCurrency={formatCurrency} />
-              </TableCell>
-            </TableRow>
-          </TableFooter>
-        )}
-      </Table>
+                  </TableCell>
+                  <TableCell className="text-right font-mono text-sm tabular-nums">
+                    {leg.lots}
+                  </TableCell>
+                  <TableCell className="min-w-0 text-sm">
+                    {/* Two lines in a narrow column: the contract, then its expiry and state. */}
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="font-mono font-medium [overflow-wrap:anywhere]">
+                        {leg.segment === 'OPTION' ? `${leg.strike}${leg.optionType}` : 'FUT'}
+                      </span>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        <span className="font-mono text-xs text-text-3 tabular-nums">
+                          {leg.expiry}
+                        </span>
+                        {isClosed && (
+                          <span className="rounded-sm bg-raised px-1 text-xs leading-4 text-text-2">
+                            Closed
+                          </span>
+                        )}
+                      </span>
+                    </span>
+                  </TableCell>
+                  <TableCell className="text-right font-mono text-sm whitespace-nowrap tabular-nums">
+                    {formatCurrency(leg.price)}
+                  </TableCell>
+                  <TableCell className="text-right text-sm whitespace-nowrap">
+                    <PriceCell
+                      value={current}
+                      isClosed={isClosed}
+                      formatCurrency={formatCurrency}
+                    />
+                  </TableCell>
+                  <TableCell className="text-right font-mono text-sm whitespace-nowrap tabular-nums">
+                    {isClosed ? (
+                      <span>{formatCurrency(leg.exitPrice ?? 0)}</span>
+                    ) : (
+                      <span className="text-text-3">--</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="pr-4 text-right text-sm whitespace-nowrap">
+                    <PnlCell value={pnl} formatCurrency={formatCurrency} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+            {rows.length > 0 && (
+              <TableFooter>
+                <TableRow>
+                  <TableCell
+                    colSpan={6}
+                    className="pl-4 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase"
+                  >
+                    Total P&amp;L
+                  </TableCell>
+                  <TableCell className="pr-4 text-right text-sm whitespace-nowrap">
+                    <PnlCell value={total} formatCurrency={formatCurrency} />
+                  </TableCell>
+                </TableRow>
+              </TableFooter>
+            )}
+          </Table>
+        </>
+      )}
     </div>
   )
 }

@@ -10,7 +10,7 @@ from typing import Any
 # as one expression makes the same rule usable for a bare Flask path, a full
 # URL, a Werkzeug request line, and arbitrary application-log text.
 _URL_CREDENTIAL = re.compile(
-    r"(?P<prefix>/(?:strategy|flow|chartink)/webhook/)[^/\s?#'\"<>]+",
+    r"(?P<prefix>/(?:strategy|flow|chartink|agent)/webhook/)[^/\s?#'\"<>]+",
     flags=re.IGNORECASE,
 )
 
@@ -29,8 +29,20 @@ _QUERY_CREDENTIAL = re.compile(
     flags=re.IGNORECASE,
 )
 
+# Slack and Discord incoming webhooks (alert channels). The whole path after
+# the fixed prefix is the credential: anybody holding it can post into the
+# trader's channel. OpenAlgo never logs one on purpose; this catches the ones a
+# library puts in an exception or a debug line.
+_ALERT_WEBHOOK = re.compile(
+    r"(?P<prefix>hooks\.slack\.com(?::\d+)?/services/|"
+    r"(?:ptb\.|canary\.)?discord(?:app)?\.com(?::\d+)?/api(?:/v\d{1,2})?/webhooks/)"
+    r"[^\s?#'\"<>]+",
+    flags=re.IGNORECASE,
+)
+
 
 def redact_url_credentials(value: Any) -> str:
     """Return ``value`` with shipped path and query credentials masked."""
     redacted = _URL_CREDENTIAL.sub(r"\g<prefix><redacted>", str(value))
+    redacted = _ALERT_WEBHOOK.sub(r"\g<prefix><redacted>", redacted)
     return _QUERY_CREDENTIAL.sub(r"\g<prefix>[REDACTED]", redacted)

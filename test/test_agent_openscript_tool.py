@@ -249,7 +249,8 @@ class TestRegistration:
         [(SURFACE_CHAT, True), (SURFACE_CHART, True), (SURFACE_VOICE, False)],
     )
     def test_offered_on_chat_and_chart_not_voice(self, surface, offered):
-        keys = {spec.key for spec in select_specs(ToolContext(api_key="k", surface=surface))}
+        on = ToolContext(api_key="k", surface=surface, skills=frozenset({"openscript"}))
+        keys = {spec.key for spec in select_specs(on)}
         assert ("openscript_gen" in keys) is offered
         assert ("skills" in keys) is offered
 

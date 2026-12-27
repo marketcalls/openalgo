@@ -58,6 +58,45 @@ def _drop_bars_after_close(df: pd.DataFrame, symbol: str, exchange: str) -> pd.D
     return df[keep].reset_index(drop=True)
 
 
+def _repair_candles(df: pd.DataFrame, symbol: str, exchange: str, interval: str) -> pd.DataFrame:
+    """Make every candle satisfy low <= open, close <= high.
+
+    Dhan's daily futures history has candles whose close (sometimes the open)
+    lies outside their own high and low: CRUDEOIL on 2024-07-19 came back with
+    low 6712 and close 6702. The charts validate that and refuse the whole
+    series over one such candle ("History contains an invalid candle"), on D
+    and on any longer interval built from it (issue #2805).
+
+    The open and the close are prices the broker reported, so the wick is
+    widened to cover them and they are left as they are. A row with a zero
+    price has no price there (get_history writes 0 for an empty field), and
+    widening to it would draw a spike to zero, so it is dropped. The test is
+    for zero, not for a positive price: crude has settled below zero.
+    """
+    if df.empty:
+        return df
+    ohlc = ["open", "high", "low", "close"]
+
+    priced = (df[ohlc] != 0).all(axis=1)
+    if not priced.all():
+        logger.debug(
+            f"Dropped {int((~priced).sum())} Dhan candle(s) without a price for "
+            f"{exchange}:{symbol} {interval}"
+        )
+        df = df[priced].reset_index(drop=True)
+
+    high = df[ohlc].max(axis=1)
+    low = df[ohlc].min(axis=1)
+    broken = (high != df["high"]) | (low != df["low"])
+    if broken.any():
+        logger.debug(
+            f"Widened {int(broken.sum())} Dhan candle(s) whose high/low excluded their "
+            f"own open/close for {exchange}:{symbol} {interval}"
+        )
+        df = df.assign(high=high, low=low)
+    return df
+
+
 # Rate limiters for Dhan API. Dhan enforces different limits per API class:
 #   - Data/History APIs (/v2/charts/*):   5 req/s -> 0.2s spacing
 #   - Quote APIs (/v2/marketfeed/*):       1 req/s -> 1.1s spacing
@@ -790,6 +829,7 @@ class BrokerData:
                 )
                 if interval != "D":
                     df = _drop_bars_after_close(df, symbol, exchange)
+                df = _repair_candles(df, symbol, exchange, interval)
 
             return df
 

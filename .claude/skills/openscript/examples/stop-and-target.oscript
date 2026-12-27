@@ -26,6 +26,12 @@ version 1
 // strategy that enters and then waits for the next bar to send its stop is a
 // strategy holding an unprotected position in between, and the bar that gaps is
 // the bar it happens on.
+//
+// THIS BACKTESTS ON /trading AND IS NOT DEPLOYABLE YET. The server runner a
+// deployed strategy runs in cannot send a stop and a target as one order, so it
+// refuses any program that calls `order.bracket` or `exit` when it is started,
+// rather than send the entry unprotected. A strategy meant to run live checks
+// its stop and target on each bar and calls `close(tag = "Break")` itself.
 
 atrLen = input(14, "ATR length", min = 1, max = 200)
 stopMult = input(2.0, "Stop, in ATRs", min = 0.1, max = 10)

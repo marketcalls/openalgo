@@ -1,17 +1,25 @@
 import {
+  ArrowDown,
+  ArrowUp,
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
   Search as SearchIcon,
+  XCircle,
 } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Spinner } from '@/components/ui/page-loader'
 import {
   Select,
   SelectContent,
@@ -27,6 +35,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { PHONE_QUERY } from '@/lib/breakpoints'
+import { MICRO, RULE } from '@/lib/classes'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 type CopyFormat = 'exchange_symbol' | 'symbol_exchange' | 'symbol' | 'token' | 'broker_symbol'
@@ -77,6 +89,75 @@ type SortDirection = 'asc' | 'desc'
 
 const PAGE_SIZE_OPTIONS = [25, 50, 100, 250, 500, 'all'] as const
 
+/** Exchange codes as sent, in a quiet mono tag. */
+const TAG =
+  'inline-flex h-5 items-center rounded-sm border border-line px-1.5 font-mono text-xs leading-4 text-text-2'
+
+/** The columns a trader can sort by, in table order, with their headings. */
+const SORT_COLUMNS: { key: SortKey; label: string }[] = [
+  { key: 'symbol', label: 'Symbol' },
+  { key: 'brsymbol', label: 'Broker Symbol' },
+  { key: 'name', label: 'Name' },
+  { key: 'exchange', label: 'Exchange' },
+  { key: 'brexchange', label: 'Broker Exch' },
+  { key: 'token', label: 'Token' },
+  { key: 'lotsize', label: 'Lot Size' },
+  { key: 'freeze_qty', label: 'Freeze Qty' },
+]
+
+/** The arrow beside a heading: both ways at rest, the direction on the sorted column. */
+function SortGlyph({ direction }: { direction?: SortDirection }) {
+  if (direction === 'asc') return <ArrowUp className="size-3.5 text-foreground" />
+  if (direction === 'desc') return <ArrowDown className="size-3.5 text-foreground" />
+  return <ArrowUpDown className="size-3.5" />
+}
+
+/**
+ * A column heading that sorts the table. Defined at module scope so the heading
+ * keeps its identity across renders instead of being remounted on each one.
+ * Figures sit at the right, so their arrow goes before the word.
+ */
+function SortableHeader({
+  label,
+  onSort,
+  direction,
+  numeric = false,
+  className,
+  children,
+}: {
+  label: string
+  onSort: () => void
+  direction?: SortDirection
+  numeric?: boolean
+  className?: string
+  /** A second heading stacked into this column, such as Broker Symbol below 1280. */
+  children?: ReactNode
+}) {
+  return (
+    <TableHead
+      className={cn(
+        'cursor-pointer select-none hover:text-foreground',
+        direction && 'text-foreground',
+        numeric && 'text-right',
+        className
+      )}
+      onClick={onSort}
+    >
+      <div
+        className={cn(
+          'flex items-center gap-1',
+          numeric && 'flex-row-reverse',
+          children && 'flex-wrap gap-y-1'
+        )}
+      >
+        {label}
+        <SortGlyph direction={direction} />
+        {children}
+      </div>
+    </TableHead>
+  )
+}
+
 export default function Search() {
   const [searchParams] = useSearchParams()
   const [results, setResults] = useState<SearchResult[]>([])
@@ -89,62 +170,78 @@ export default function Search() {
   const [pageSize, setPageSize] = useState<number | 'all'>(25)
   const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const [copyFormat, setCopyFormat] = useState<CopyFormat>('exchange_symbol')
+  // Download CSV sits on the phone's first toolbar line and at the end of the
+  // row from 768; it is mounted where it is drawn so Tab follows the screen.
+  // Below 768 the results are rows and the toolbar is two lines.
+  const phone = useMediaQuery(PHONE_QUERY)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time fetch on mount; fetchResults reads the initial URL searchParams and must not re-run on every render
+  // The results follow the address: the search runs for the parameters in
+  // the URL, again if they change, and a reply for parameters that have since
+  // changed is dropped rather than shown.
+  const query = searchParams.toString()
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- every reply is checked against cancelled, which the cleanup sets, so a superseded search never lands
   useEffect(() => {
-    fetchResults()
-  }, [])
+    let cancelled = false
+    const urlParams = new URLSearchParams(query)
+    const fetchResults = async () => {
+      setIsLoading(true)
+      setError(null)
+      try {
+        // Build URL with all search params - use the API endpoint
+        const params = new URLSearchParams()
+        const symbol = urlParams.get('symbol')
+        const exchange = urlParams.get('exchange')
+        const underlying = urlParams.get('underlying')
+        const expiry = urlParams.get('expiry')
+        const instrumenttype = urlParams.get('instrumenttype')
+        const strike_min = urlParams.get('strike_min')
+        const strike_max = urlParams.get('strike_max')
 
-  const fetchResults = async () => {
-    setIsLoading(true)
-    setError(null)
-    try {
-      // Build URL with all search params - use the API endpoint
-      const params = new URLSearchParams()
-      const symbol = searchParams.get('symbol')
-      const exchange = searchParams.get('exchange')
-      const underlying = searchParams.get('underlying')
-      const expiry = searchParams.get('expiry')
-      const instrumenttype = searchParams.get('instrumenttype')
-      const strike_min = searchParams.get('strike_min')
-      const strike_max = searchParams.get('strike_max')
+        // Use 'q' parameter for the API endpoint
+        if (symbol) params.append('q', symbol)
+        if (exchange) params.append('exchange', exchange)
+        if (underlying) params.append('underlying', underlying)
+        if (expiry) params.append('expiry', expiry)
+        if (instrumenttype) params.append('instrumenttype', instrumenttype)
+        if (strike_min) params.append('strike_min', strike_min)
+        if (strike_max) params.append('strike_max', strike_max)
 
-      // Use 'q' parameter for the API endpoint
-      if (symbol) params.append('q', symbol)
-      if (exchange) params.append('exchange', exchange)
-      if (underlying) params.append('underlying', underlying)
-      if (expiry) params.append('expiry', expiry)
-      if (instrumenttype) params.append('instrumenttype', instrumenttype)
-      if (strike_min) params.append('strike_min', strike_min)
-      if (strike_max) params.append('strike_max', strike_max)
+        // Use the API search endpoint which returns JSON
+        const response = await fetch(`/search/api/search?${params.toString()}`, {
+          credentials: 'include',
+        })
 
-      // Use the API search endpoint which returns JSON
-      const response = await fetch(`/search/api/search?${params.toString()}`, {
-        credentials: 'include',
-      })
-
-      if (response.ok) {
-        const data = await response.json()
-        const rows = data.results || []
-        setResults(rows)
-        setTotal(typeof data.total === 'number' ? data.total : rows.length)
-      } else if (response.status === 401 || response.status === 403) {
-        setError('Session expired. Please log in again.')
-        showToast.error('Session expired. Please log in again.', 'system')
-        setResults([])
-      } else {
-        setError('Search failed. Please try again.')
+        if (cancelled) return
+        if (response.ok) {
+          const data = await response.json()
+          if (cancelled) return
+          const rows = data.results || []
+          setResults(rows)
+          setTotal(typeof data.total === 'number' ? data.total : rows.length)
+        } else if (response.status === 401 || response.status === 403) {
+          setError('Session expired. Please log in again.')
+          showToast.error('Session expired. Please log in again.', 'system')
+          setResults([])
+        } else {
+          setError('Search failed. Please try again.')
+          showToast.error('Failed to search symbols', 'system')
+          setResults([])
+        }
+      } catch (_err) {
+        if (cancelled) return
+        setError('Failed to search symbols. Please check your connection.')
         showToast.error('Failed to search symbols', 'system')
         setResults([])
+      } finally {
+        // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- it is in finally; a cancelled run skips it because the newer run that replaced it set the flag and clears it itself, so clearing it here would hide that run's spinner
+        if (!cancelled) setIsLoading(false)
       }
-    } catch (_err) {
-      setError('Failed to search symbols. Please check your connection.')
-      showToast.error('Failed to search symbols', 'system')
-      setResults([])
-    } finally {
-      setIsLoading(false)
     }
-  }
+    fetchResults()
+    return () => {
+      cancelled = true
+    }
+  }, [query])
 
   const copyToClipboard = (text: string) => {
     navigator.clipboard
@@ -329,235 +426,400 @@ export default function Search() {
     showToast.success(`Downloaded ${rows.length} ${rows.length === 1 ? 'row' : 'rows'}`, 'system')
   }
 
-  const SortableHeader = ({ column, label }: { column: SortKey; label: string }) => (
-    <TableHead
-      className="cursor-pointer hover:bg-muted/50 select-none"
-      onClick={() => handleSort(column)}
+  const sortableHeader = (
+    column: SortKey,
+    label: string,
+    numeric = false,
+    className?: string,
+    stacked?: ReactNode
+  ) => (
+    <SortableHeader
+      label={label}
+      onSort={() => handleSort(column)}
+      direction={sortKey === column ? sortDirection : undefined}
+      numeric={numeric}
+      className={className}
     >
-      <div className="flex items-center gap-1">
-        {label}
-        <ArrowUpDown className="h-4 w-4 opacity-50" />
-      </div>
-    </TableHead>
+      {stacked}
+    </SortableHeader>
   )
+
+  const lotSize = (row: SearchResult) =>
+    row.contract_value != null && row.contract_value !== 1
+      ? row.contract_value
+      : (row.lotsize ?? '--')
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center py-16">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      <div className="flex items-center justify-center py-16 text-text-2">
+        <Spinner size={24} />
       </div>
     )
   }
 
+  const downloadCsv = (
+    <div className="md:ml-auto">
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={downloadCSV}
+        disabled={sortedResults.length === 0}
+        title={
+          selected.size > 0
+            ? `Download ${selected.size} selected rows as CSV`
+            : 'Download all rows as CSV'
+        }
+        className="max-md:h-11 max-md:px-[15px] max-md:text-sm"
+      >
+        <Download />
+        Download CSV{selected.size > 0 ? ` (${selected.size})` : ''}
+      </Button>
+    </div>
+  )
+
+  const emptyRow = error ? (
+    <span className="inline-flex items-center gap-2 text-loss">
+      <XCircle className="size-4" />
+      {error}
+    </span>
+  ) : (
+    'No results found'
+  )
+
   return (
-    <div className="py-6 space-y-6">
+    <div data-page-flush className="flex min-w-0 flex-col">
       {/* Header */}
-      <Card>
-        <CardContent className="p-6">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
-            <h1 className="text-3xl font-bold">Search Results</h1>
-            <Button asChild>
-              <Link to="/search/token">
-                <SearchIcon className="h-5 w-5 mr-2" />
-                New Search
-              </Link>
-            </Button>
-          </div>
-          <div className="inline-flex flex-col items-center bg-muted p-4 rounded-lg">
-            <div className="text-sm text-muted-foreground">Found</div>
-            <div className="text-3xl font-bold text-primary">
-              {total !== null ? total.toLocaleString() : results.length.toLocaleString()}
-            </div>
-            <div className="text-sm text-muted-foreground">matching symbols</div>
-          </div>
-        </CardContent>
-      </Card>
+      <div
+        className={cn(
+          'flex min-h-12 items-center justify-between gap-3 border-b border-line px-3 py-2 md:min-h-14 xl:px-4',
+          RULE
+        )}
+      >
+        <h1 className="sr-only">Search Results</h1>
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span className={MICRO}>Found</span>
+          <span className="font-mono text-2xl leading-8 font-medium text-foreground">
+            {total !== null ? total.toLocaleString() : results.length.toLocaleString()}
+          </span>
+          <span className="truncate text-sm leading-5 text-text-2 max-md:hidden">
+            matching symbols
+          </span>
+        </div>
+        <Button asChild className="max-md:h-11 max-md:px-[15px]">
+          <Link to="/search/token">
+            <SearchIcon />
+            New Search
+          </Link>
+        </Button>
+      </div>
 
-      {/* Toolbar: copy + CSV */}
-      <Card>
-        <CardContent className="p-4 flex flex-wrap items-center gap-3">
-          <div className="text-sm">
-            <span className="font-semibold">{selected.size}</span>
-            <span className="text-muted-foreground"> selected</span>
-            {selected.size > 0 ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={clearSelection}
-                className="ml-2 h-7 px-2 text-xs"
-              >
-                Clear
-              </Button>
-            ) : null}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Select value={copyFormat} onValueChange={(v) => setCopyFormat(v as CopyFormat)}>
-              <SelectTrigger className="w-56 h-9">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {COPY_FORMAT_OPTIONS.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    {opt.label} <span className="text-muted-foreground">({opt.example})</span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+      {/* Toolbar: copy + CSV. On a phone the selection and Download CSV share the first line. */}
+      <div
+        className={cn(
+          'flex min-h-10 flex-wrap items-center gap-x-4 gap-y-2 border-b border-line px-3 py-1.5 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:py-3 xl:px-4',
+          RULE
+        )}
+      >
+        <div className="flex h-7 items-center gap-2 text-sm max-md:h-11">
+          <span>
+            <span className="font-mono font-medium">{selected.size}</span>
+            <span className="text-text-2"> selected</span>
+          </span>
+          {selected.size > 0 ? (
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
-              onClick={copySelected}
-              disabled={selected.size === 0}
-              title="Copy selected rows to clipboard"
+              onClick={clearSelection}
+              className="max-md:h-11 max-md:px-3 max-md:text-sm"
             >
-              <Copy className="h-4 w-4 mr-1" />
-              Copy selected
+              Clear
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={copyAllVisible}
-              disabled={sortedResults.length === 0}
-              title="Copy all rows currently displayed (after filters/sort)"
-            >
-              <Copy className="h-4 w-4 mr-1" />
-              Copy all
-            </Button>
-          </div>
+          ) : null}
+        </div>
 
-          <div className="ml-auto">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={downloadCSV}
-              disabled={sortedResults.length === 0}
-              title={
-                selected.size > 0
-                  ? `Download ${selected.size} selected rows as CSV`
-                  : 'Download all rows as CSV'
-              }
-            >
-              <Download className="h-4 w-4 mr-1" />
-              Download CSV{selected.size > 0 ? ` (${selected.size})` : ''}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+        {phone && downloadCsv}
 
-      {/* Results Table */}
-      <Card>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-12">
-                    <Checkbox
-                      checked={
-                        allOnPageSelected ? true : someOnPageSelected ? 'indeterminate' : false
-                      }
-                      onCheckedChange={togglePageSelection}
-                      aria-label="Select all rows on this page"
-                    />
-                  </TableHead>
-                  <SortableHeader column="symbol" label="Symbol" />
-                  <SortableHeader column="brsymbol" label="Broker Symbol" />
-                  <SortableHeader column="name" label="Name" />
-                  <SortableHeader column="exchange" label="Exchange" />
-                  <SortableHeader column="brexchange" label="Broker Exch" />
-                  <SortableHeader column="token" label="Token" />
-                  <SortableHeader column="lotsize" label="Lot Size" />
-                  <SortableHeader column="freeze_qty" label="Freeze Qty" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {paginatedResults.length === 0 ? (
-                  <TableRow>
-                    <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
-                      {error ? (
-                        <span className="text-destructive">{error}</span>
-                      ) : (
-                        'No results found'
-                      )}
+        <div className="flex flex-wrap items-center gap-2 max-md:col-span-2 max-md:grid max-md:grid-cols-2">
+          <Select value={copyFormat} onValueChange={(v) => setCopyFormat(v as CopyFormat)}>
+            <SelectTrigger
+              size="sm"
+              className="w-56 max-md:col-span-2 max-md:w-full max-md:data-[size=sm]:h-11 max-md:data-[size=sm]:text-sm"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {COPY_FORMAT_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label} <span className="text-text-3">({opt.example})</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={copySelected}
+            disabled={selected.size === 0}
+            title="Copy selected rows to clipboard"
+            className="max-md:h-11 max-md:text-sm"
+          >
+            <Copy />
+            Copy selected
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={copyAllVisible}
+            disabled={sortedResults.length === 0}
+            title="Copy all rows currently displayed (after filters/sort)"
+            className="max-md:h-11 max-md:text-sm"
+          >
+            <Copy />
+            Copy all
+          </Button>
+        </div>
+
+        {!phone && downloadCsv}
+      </div>
+
+      {/* Results table from 768; below that only the rows are mounted, so each result
+          and its checkbox exist once */}
+      {!phone && (
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-10 xl:w-12">
+                <Checkbox
+                  checked={allOnPageSelected ? true : someOnPageSelected ? 'indeterminate' : false}
+                  onCheckedChange={togglePageSelection}
+                  aria-label="Select all rows on this page"
+                />
+              </TableHead>
+              {/* Below 1280 Broker Symbol stacks under Symbol, heading and cell, and keeps its
+                  sort; below 1024 its heading takes a second line so the table fits. */}
+              {sortableHeader(
+                'symbol',
+                'Symbol',
+                false,
+                undefined,
+                <span
+                  className="hidden items-center gap-1 hover:text-foreground max-lg:basis-full max-xl:inline-flex lg:ml-3"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    handleSort('brsymbol')
+                  }}
+                >
+                  Broker Symbol
+                  <SortGlyph direction={sortKey === 'brsymbol' ? sortDirection : undefined} />
+                </span>
+              )}
+              {sortableHeader('brsymbol', 'Broker Symbol', false, 'max-xl:hidden')}
+              {sortableHeader('name', 'Name')}
+              {sortableHeader('exchange', 'Exchange')}
+              {sortableHeader('brexchange', 'Broker Exch')}
+              {sortableHeader('token', 'Token')}
+              {sortableHeader('lotsize', 'Lot Size', true)}
+              {sortableHeader('freeze_qty', 'Freeze Qty', true)}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {paginatedResults.length === 0 ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={9} className="py-8 text-center text-text-2">
+                  {emptyRow}
+                </TableCell>
+              </TableRow>
+            ) : (
+              paginatedResults.map((row) => {
+                const isSelected = selected.has(rowKey(row))
+                return (
+                  <TableRow key={rowKey(row)} data-state={isSelected ? 'selected' : undefined}>
+                    <TableCell className="w-10 py-1 xl:w-12">
+                      <Checkbox
+                        checked={isSelected}
+                        onCheckedChange={() => toggleRow(row)}
+                        aria-label={`Select ${row.symbol}`}
+                      />
+                    </TableCell>
+                    <TableCell className="py-1">
+                      <div className="flex items-center gap-1">
+                        <span className="font-mono font-semibold">{row.symbol}</span>
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          className="text-text-3"
+                          onClick={() => copyToClipboard(row.symbol)}
+                          title="Copy symbol"
+                          aria-label="Copy symbol"
+                        >
+                          <Copy className="size-3.5" />
+                        </Button>
+                      </div>
+                      <div className="font-mono text-xs leading-4 text-text-2 xl:hidden">
+                        {row.brsymbol}
+                      </div>
+                    </TableCell>
+                    <TableCell className="py-1 font-mono text-text-2 max-xl:hidden">
+                      {row.brsymbol}
+                    </TableCell>
+                    <TableCell className="max-w-[200px] py-1 whitespace-normal text-text-2 [overflow-wrap:anywhere] lg:max-xl:max-w-[140px]">
+                      {row.name}
+                    </TableCell>
+                    <TableCell className="py-1">
+                      <span className={TAG}>{row.exchange}</span>
+                    </TableCell>
+                    <TableCell className="py-1">
+                      <span className={TAG}>{row.brexchange}</span>
+                    </TableCell>
+                    <TableCell className="py-1 font-mono">{row.token}</TableCell>
+                    <TableCell className="py-1 text-right font-mono">{lotSize(row)}</TableCell>
+                    <TableCell className="py-1 text-right font-mono">
+                      {row.freeze_qty ?? '--'}
                     </TableCell>
                   </TableRow>
-                ) : (
-                  paginatedResults.map((row, index) => (
-                    <TableRow key={index} className="hover:bg-muted/50">
-                      <TableCell className="w-12">
-                        <Checkbox
-                          checked={selected.has(rowKey(row))}
-                          onCheckedChange={() => toggleRow(row)}
-                          aria-label={`Select ${row.symbol}`}
-                        />
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <span className="font-semibold">{row.symbol}</span>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="h-6 w-6 opacity-60 hover:opacity-100"
-                            onClick={() => copyToClipboard(row.symbol)}
-                            title="Copy symbol"
-                            aria-label="Copy symbol"
-                          >
-                            <Copy className="h-3 w-3" />
-                          </Button>
-                        </div>
-                      </TableCell>
-                      <TableCell>{row.brsymbol}</TableCell>
-                      <TableCell className="text-muted-foreground max-w-[200px] truncate">
-                        {row.name}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{row.exchange}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="secondary">{row.brexchange}</Badge>
-                      </TableCell>
-                      <TableCell className="font-mono text-sm">{row.token}</TableCell>
-                      <TableCell>
-                        {row.contract_value != null && row.contract_value !== 1
-                          ? row.contract_value
-                          : (row.lotsize ?? '-')}
-                      </TableCell>
-                      <TableCell>{row.freeze_qty ?? '-'}</TableCell>
-                    </TableRow>
-                  ))
-                )}
-              </TableBody>
-            </Table>
+                )
+              })
+            )}
+          </TableBody>
+        </Table>
+      )}
+
+      {/* Results as rows on a phone, with the sort the table headings give from 768 */}
+      {phone && (
+        <div>
+          <div
+            className={cn(
+              'flex h-11 items-center gap-3 border-b border-line bg-raised pr-1 pl-3',
+              RULE
+            )}
+          >
+            <Checkbox
+              checked={allOnPageSelected ? true : someOnPageSelected ? 'indeterminate' : false}
+              onCheckedChange={togglePageSelection}
+              aria-label="Select all rows on this page"
+            />
+            <span className={cn(MICRO, 'flex-1')}>
+              {SORT_COLUMNS.find((column) => column.key === sortKey)?.label ?? 'Symbol'}
+            </span>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" className="h-11 px-3 text-sm text-foreground">
+                  <SortGlyph direction={sortKey ? sortDirection : undefined} />
+                  Sort
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {SORT_COLUMNS.map((column) => (
+                  <DropdownMenuItem
+                    key={column.key}
+                    onSelect={() => handleSort(column.key)}
+                    className="h-11 justify-between"
+                  >
+                    {column.label}
+                    {sortKey === column.key ? <SortGlyph direction={sortDirection} /> : null}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
-        </CardContent>
-      </Card>
+          {paginatedResults.length === 0 ? (
+            <p className="px-3 py-8 text-center text-sm text-text-2">{emptyRow}</p>
+          ) : (
+            <ul>
+              {paginatedResults.map((row) => {
+                const isSelected = selected.has(rowKey(row))
+                return (
+                  <li
+                    key={rowKey(row)}
+                    className={cn(
+                      'flex items-center gap-3 border-b border-grid py-2 pr-1 pl-3',
+                      isSelected && 'bg-pressed shadow-[inset_2px_0_0_0_var(--color-brand)]'
+                    )}
+                  >
+                    <Checkbox
+                      checked={isSelected}
+                      onCheckedChange={() => toggleRow(row)}
+                      aria-label={`Select ${row.symbol}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="min-w-0 font-mono text-sm leading-5 font-semibold [overflow-wrap:anywhere]">
+                          {row.symbol}
+                        </span>
+                        <span className={TAG}>{row.exchange}</span>
+                      </div>
+                      <p className="flex flex-wrap items-center gap-x-2 text-xs leading-5 text-text-2">
+                        <span className="min-w-0 font-mono [overflow-wrap:anywhere]">
+                          {row.brsymbol}
+                        </span>
+                        <span className={TAG}>{row.brexchange}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{row.name}</span>
+                      </p>
+                      <p className="flex flex-wrap gap-x-3 text-xs leading-5 text-text-3">
+                        <span>
+                          Token <span className="font-mono text-foreground">{row.token}</span>
+                        </span>
+                        <span>
+                          Lot Size <span className="font-mono text-foreground">{lotSize(row)}</span>
+                        </span>
+                        <span>
+                          Freeze Qty{' '}
+                          <span className="font-mono text-foreground">
+                            {row.freeze_qty ?? '--'}
+                          </span>
+                        </span>
+                      </p>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="icon-touch"
+                      className="shrink-0 text-text-3"
+                      onClick={() => copyToClipboard(row.symbol)}
+                      title="Copy symbol"
+                      aria-label="Copy symbol"
+                    >
+                      <Copy />
+                    </Button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      )}
 
       {/* Pagination */}
       {results.length > 25 && (
-        <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
-          <div className="text-sm text-muted-foreground">
+        <div
+          className={cn(
+            'flex flex-col items-center justify-between gap-2 border-t border-line px-3 py-2 sm:flex-row xl:px-4',
+            RULE
+          )}
+        >
+          <div className="text-xs leading-4 text-text-2">
             Showing {showingStart} to {showingEnd} of {sortedResults.length} results
           </div>
           <div className="flex items-center gap-2">
             <Button
               variant="outline"
-              size="sm"
+              size="icon-sm"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage === 1}
+              className="max-md:size-11"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft />
             </Button>
-            <span className="text-sm px-2">
+            <span className="px-2 text-xs leading-4 max-md:text-sm">
               Page {currentPage} of {totalPages}
             </span>
             <Button
               variant="outline"
-              size="sm"
+              size="icon-sm"
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
               disabled={currentPage >= totalPages}
+              className="max-md:size-11"
             >
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight />
             </Button>
           </div>
           <Select
@@ -567,7 +829,7 @@ export default function Search() {
               setCurrentPage(1)
             }}
           >
-            <SelectTrigger className="w-36">
+            <SelectTrigger size="sm" className="w-36 max-md:data-[size=sm]:h-11">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

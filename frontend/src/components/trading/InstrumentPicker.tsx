@@ -26,7 +26,12 @@ import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { DERIVATIVE_EXCHANGES } from '@/lib/flow/constants'
 import { cn } from '@/lib/utils'
 
-const FIELD = 'h-7 w-full rounded border border-border bg-background px-1.5 text-[11px]'
+/**
+ * A 28px dense field. The deploy form sits on the canvas ground, where a
+ * control fills with surface and carries the solid edge outline.
+ */
+const FIELD =
+  'h-7 w-full min-w-0 rounded-md border border-edge bg-surface px-[9px] text-xs text-foreground transition-colors outline-none placeholder:text-text-3 focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
 
 /**
  * The products an exchange takes.
@@ -65,8 +70,14 @@ export function InstrumentPicker({ symbol, exchange, interval, product, onChange
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLDivElement>(null)
 
-  // Follow the parent when it fills the form from the chart.
-  useEffect(() => setQuery(symbol), [symbol])
+  // Follow the parent when it fills the form from the chart. Done while
+  // rendering, so the box never shows the previous symbol for a frame; typing
+  // still edits the draft until the parent's symbol changes again.
+  const [followed, setFollowed] = useState(symbol)
+  if (symbol !== followed) {
+    setFollowed(symbol)
+    setQuery(symbol)
+  }
 
   useEffect(() => {
     if (!open) return
@@ -108,11 +119,12 @@ export function InstrumentPicker({ symbol, exchange, interval, product, onChange
   const offered = bars.includes(interval) || !interval ? bars : [interval, ...bars]
 
   return (
-    <div className="grid grid-cols-2 gap-1.5">
+    <div className="grid grid-cols-2 gap-2">
       <div ref={box} className="relative col-span-2">
         <input
-          className={FIELD}
+          className={cn(FIELD, 'font-mono')}
           placeholder="Instrument"
+          aria-label="Instrument"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value.toUpperCase())
@@ -131,12 +143,12 @@ export function InstrumentPicker({ symbol, exchange, interval, product, onChange
           onBlur={() => onChange({ symbol: query.trim().toUpperCase() })}
         />
         {open && query.trim().length >= 2 && (
-          <div className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded border border-border bg-popover shadow-lg">
+          <div className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-line bg-overlay p-1 shadow-overlay">
             {isFetching && found.length === 0 && (
-              <div className="px-2 py-1.5 text-[11px] text-muted-foreground">Searching</div>
+              <div className="px-2 py-1.5 text-xs text-text-2">Searching</div>
             )}
             {!isFetching && found.length === 0 && (
-              <div className="px-2 py-1.5 text-[11px] text-muted-foreground">
+              <div className="px-2 py-1.5 text-xs text-text-2">
                 Nothing on {exchange || 'any exchange'} matching {query}
               </div>
             )}
@@ -157,13 +169,11 @@ export function InstrumentPicker({ symbol, exchange, interval, product, onChange
                     })
                   }
                 }}
-                className="flex w-full items-baseline gap-2 px-2 py-1 text-left text-[11px] hover:bg-accent"
+                className="flex w-full items-baseline gap-2 rounded-sm px-2 py-1.5 text-left text-xs transition-colors hover:bg-raised"
               >
-                <span className="font-medium">{row.symbol}</span>
-                <span className="truncate text-[10px] text-muted-foreground">{row.name}</span>
-                <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
-                  {row.exchange}
-                </span>
+                <span className="font-mono font-medium text-foreground">{row.symbol}</span>
+                <span className="truncate text-text-2">{row.name}</span>
+                <span className="ml-auto shrink-0 font-mono text-text-3">{row.exchange}</span>
               </button>
             ))}
           </div>

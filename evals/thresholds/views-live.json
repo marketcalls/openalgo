@@ -1,0 +1,14 @@
+{
+  "suite": "views-live",
+  "pass_rate": {
+    "min": 0.85,
+    "reason": "A reference model draws the right view, with the stored figures, for at least 85 percent of the view questions; below that the shape guide or the chooser is costing answers."
+  },
+  "budget": [
+    {
+      "measurement": "*.tool_calls",
+      "max": 7,
+      "reason": "No view question needs more than seven calls (five histories, the view and a look at a tool's arguments); more means the model is lost."
+    }
+  ]
+}

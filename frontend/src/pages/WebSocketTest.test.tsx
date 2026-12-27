@@ -35,6 +35,8 @@ describe('WebSocket tester lifetime', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => ({
+        ok: true,
+        status: 200,
         json: async () =>
           url.includes('csrf-token')
             ? { csrf_token: 'test' }
@@ -64,7 +66,7 @@ describe('WebSocket tester lifetime', () => {
       'fetch',
       vi.fn((url: string) =>
         url.includes('csrf-token')
-          ? Promise.resolve({ json: async () => ({ csrf_token: 'test' }) })
+          ? Promise.resolve({ ok: true, status: 200, json: async () => ({ csrf_token: 'test' }) })
           : config
       )
     )
@@ -73,7 +75,11 @@ describe('WebSocket tester lifetime', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.length).toBe(2))
     page.unmount()
-    finishConfig?.({ json: async () => ({ status: 'success', websocket_url: 'ws://test' }) })
+    finishConfig?.({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 'success', websocket_url: 'ws://test' }),
+    })
     await Promise.resolve()
     await Promise.resolve()
 

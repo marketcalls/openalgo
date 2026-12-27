@@ -18,7 +18,7 @@ interface ViewModeToggleProps {
 export function ViewModeToggle({ viewMode, onViewModeChange }: ViewModeToggleProps) {
   return (
     <fieldset
-      className="inline-flex h-9 items-center rounded-md border bg-muted/40 p-0.5"
+      className="bg-raised inline-flex h-8 shrink-0 items-stretch rounded-md p-0.5 max-md:h-11"
       aria-label="Chain view mode"
       title="Switch columns between prices and Greeks (shortcut: G)"
     >
@@ -33,10 +33,11 @@ export function ViewModeToggle({ viewMode, onViewModeChange }: ViewModeTogglePro
             aria-pressed={isActive}
             onClick={() => onViewModeChange(mode.value)}
             className={cn(
-              'h-8 px-3 text-xs font-medium transition-colors',
+              // A 1px border on both, transparent until chosen, so the lift adds no width.
+              'h-full rounded-sm border border-transparent px-[11px] text-xs font-medium transition-colors max-md:px-[15px] max-md:text-sm',
               isActive
-                ? 'bg-background text-foreground shadow-sm hover:bg-background'
-                : 'text-muted-foreground hover:text-foreground'
+                ? 'border-line bg-surface text-foreground hover:bg-surface'
+                : 'text-text-2 hover:text-foreground hover:bg-transparent'
             )}
           >
             {mode.label}

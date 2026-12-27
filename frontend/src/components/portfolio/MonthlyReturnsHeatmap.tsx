@@ -26,36 +26,33 @@ export function MonthlyReturnsHeatmap({ years, columns, values }: Props) {
   const cell = (v: number | null) => {
     if (v === null || Number.isNaN(v)) return 'transparent'
     const a = Math.min(Math.abs(v) / extent, 1) * 0.85
-    return v >= 0 ? `rgba(34,197,94,${a})` : `rgba(239,68,68,${a})`
+    // The theme's profit and loss at the same strength the size of the move earns.
+    return `color-mix(in oklab, var(${v >= 0 ? '--profit' : '--loss'}) ${(a * 100).toFixed(1)}%, transparent)`
   }
 
   return (
     <div className="overflow-x-auto">
       <div
         className="grid gap-1"
-        style={{ gridTemplateColumns: `3rem repeat(${columns.length}, minmax(2.5rem, 1fr))` }}
+        style={{ gridTemplateColumns: `2.5rem repeat(${columns.length}, minmax(2.25rem, 1fr))` }}
       >
         <div />
-        {columns.map((c, i) => (
-          <div
-            key={`${c}-${i}`}
-            className="pb-1 text-center text-xs font-medium text-muted-foreground"
-          >
+        {/* One column per month of the returns grid, so a month's label is unique. */}
+        {columns.map((c) => (
+          <div key={c} className="text-text-3 pb-1 text-center text-xs font-medium">
             {c.charAt(0)}
           </div>
         ))}
 
         {years.map((y, i) => (
           <div key={y} className="contents">
-            <div className="flex items-center text-xs font-medium text-muted-foreground">
-              {y}
-            </div>
+            <div className="text-text-2 flex items-center font-mono text-xs">{y}</div>
             {columns.map((c, j) => {
               const v = values[i]?.[j] ?? null
               return (
                 <div
                   key={`${y}-${c}-${j}`}
-                  className="rounded-md border border-border/40 p-2 text-center text-xs tabular-nums"
+                  className="text-foreground rounded-md border border-grid px-1 py-2 text-center font-mono text-xs tabular-nums"
                   style={{ background: cell(v) }}
                 >
                   {v === null || Number.isNaN(v) ? '' : (v * 100).toFixed(1)}

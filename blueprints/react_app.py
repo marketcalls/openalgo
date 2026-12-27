@@ -5,9 +5,11 @@ Serves the pre-built React app for migrated routes.
 
 import mimetypes
 import os
+import re
 from pathlib import Path
 
 from flask import Blueprint, abort, request, send_file, send_from_directory
+from flask.typing import ResponseReturnValue
 
 react_bp = Blueprint("react", __name__)
 
@@ -26,6 +28,7 @@ react_bp = Blueprint("react", __name__)
 # emits brotli gets it served without a code change. Missing variants always
 # fall back to the raw asset.
 _PRECOMPRESSED_ENCODINGS = ((".br", "br"), (".gz", "gzip"))
+_CONNECTOR_NAME = re.compile(r"\A[a-z][a-z0-9_]{1,31}\Z")
 
 
 def _accepts_encoding(header: str, encoding: str) -> bool:
@@ -151,6 +154,42 @@ def react_error():
 @react_bp.route("/rate-limited")
 def react_rate_limited():
     return serve_react_app()
+
+
+def _serve_unframed():
+    """The React shell for a device sign-in page, which no other site may frame (M-1).
+
+    The page's own Content-Security-Policy carries ``frame-ancestors 'none'``
+    whatever ``CSP_FRAME_ANCESTORS`` says, with the global directives otherwise
+    unchanged, plus ``X-Frame-Options: DENY``. The CSP middleware keeps a
+    policy a view has set. In report-only mode the global policy is only
+    reported, so the one enforced here is the framing rule alone.
+    """
+    from flask import make_response
+
+    from csp import build_csp_header, get_csp_config
+
+    response = make_response(serve_react_app())
+    config = get_csp_config()
+    report_only = os.getenv("CSP_REPORT_ONLY", "FALSE").upper() == "TRUE"
+    directives = dict(config) if config and not report_only else {}
+    directives["frame-ancestors"] = "'none'"
+    response.headers["Content-Security-Policy"] = build_csp_header(directives)
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
+# Device sign-in: the approval page a device's link opens. Public, so a
+# signed-out phone gets the page (and the login) instead of a counted 404.
+@react_bp.route("/device", strict_slashes=False)
+def react_device_approve():
+    return _serve_unframed()
+
+
+# Device sign-in: Connected devices, opened before a broker login too.
+@react_bp.route("/devices", strict_slashes=False)
+def react_connected_devices():
+    return _serve_unframed()
 
 
 # Broker selection - serve React at /broker (alias for /auth/broker)
@@ -422,6 +461,41 @@ def react_agent_config():
     return serve_react_app()
 
 
+# Each section of the agent configuration, so a link to one or a reload opens
+# it. Registered for the same Error404Tracker reason as /agent above.
+@react_bp.route(
+    "/agent/config/<any(models, engines, behaviour, usage, trading, 'chat-apps', connectors, 'web-search', voice, move):section>",
+    strict_slashes=False,
+)
+def react_agent_config_section(section: str):
+    return serve_react_app()
+
+
+# One connector's page: a bundled module by its slug, or one the trader added
+# by its key. Registered for the same Error404Tracker reason as /agent above.
+@react_bp.route("/agent/config/connectors/<any(module, custom):kind>/<name>", strict_slashes=False)
+def react_agent_connector(kind: str, name: str) -> ResponseReturnValue:
+    if not _CONNECTOR_NAME.match(name):
+        abort(404)
+    return serve_react_app()
+
+
+# A bot's automations: the built-in bot's, or one bot's by its id. Registered
+# for the same Error404Tracker reason as /agent above.
+@react_bp.route("/agent/automations", strict_slashes=False)
+@react_bp.route("/agent/automations/<any(builtin):bot>", strict_slashes=False)
+@react_bp.route("/agent/automations/<int:bot>", strict_slashes=False)
+def react_agent_automations(bot: str | int | None = None) -> ResponseReturnValue:
+    return serve_react_app()
+
+
+# One agent chat, by its id: a link to it, or a reload, opens that chat.
+# Registered for the same Error404Tracker reason as /agent above.
+@react_bp.route("/agent/c/<int:conversation_id>", strict_slashes=False)
+def react_agent_chat(conversation_id: int):
+    return serve_react_app()
+
+
 # Strategy Builder - multi-leg option strategy builder with payoff diagram
 @react_bp.route("/strategybuilder", strict_slashes=False)
 def react_strategybuilder():
@@ -480,6 +554,11 @@ def react_websocket_test_50():
     return serve_react_app()
 
 
+@react_bp.route("/websocket/test/200")
+def react_websocket_test_200():
+    return serve_react_app()
+
+
 # WebSocket order and trade update stream test page
 @react_bp.route("/websocket/order", strict_slashes=False)
 def react_websocket_order():
@@ -495,6 +574,18 @@ def react_sandbox():
 # Sandbox P&L history
 @react_bp.route("/sandbox/mypnl")
 def react_sandbox_mypnl():
+    return serve_react_app()
+
+
+# Sandbox brokerage plan and transaction cost report
+@react_bp.route("/sandbox/commissions", strict_slashes=False)
+def react_sandbox_commissions():
+    return serve_react_app()
+
+
+# Brokerage calculator
+@react_bp.route("/sandbox/calculator", strict_slashes=False)
+def react_sandbox_calculator():
     return serve_react_app()
 
 
@@ -632,6 +723,12 @@ def react_admin_remote_mcp():
     return serve_react_app()
 
 
+# Admin - Device sign-in (the OpenAlgo mobile and TV apps)
+@react_bp.route("/admin/device-sign-in", strict_slashes=False)
+def react_admin_device_sign_in():
+    return serve_react_app()
+
+
 # Leverage Configuration (Crypto)
 @react_bp.route("/leverage", strict_slashes=False)
 def react_leverage():
@@ -666,6 +763,25 @@ def react_telegram_analytics():
 # root route, so the bare path would otherwise 404.
 @react_bp.route("/whatsapp", strict_slashes=False)
 def react_whatsapp_index():
+    return serve_react_app()
+
+
+# Alerts - every alert channel on one page. alerts_bp (the chart's alert log)
+# and alert_channels_bp share the "/alerts" prefix but neither registers the
+# bare path, so the page is served here.
+@react_bp.route("/alerts", strict_slashes=False)
+def react_alerts_index():
+    return serve_react_app()
+
+
+# Slack and Discord alert setup (webhook channels).
+@react_bp.route("/slack", strict_slashes=False)
+def react_slack_alerts():
+    return serve_react_app()
+
+
+@react_bp.route("/discord", strict_slashes=False)
+def react_discord_alerts():
     return serve_react_app()
 
 

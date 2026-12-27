@@ -10,7 +10,7 @@ author-facing export is named in the docs but never appears inside real code.
 
 ## Reuse a built-in instead of porting its formula
 
-**The single highest-leverage technique in this skill.** The 112 built-ins are
+**The single highest-leverage technique in this skill.** The 113 built-ins are
 descriptors, and a descriptor is data plus a `calc`, so any of them doubles as a
 calculation. There is no reason to reimplement MACD.
 
@@ -192,7 +192,9 @@ export default function ({ fromGradient, withAlpha, roundToTick, precisionForSte
   const bounded = clamp(ratio, 0, 1)
 
   // The canonical price sources, for a `select` that mirrors a `source` input.
-  const sourceOptions = INDICATOR_SOURCES.map((s) => ({ label: s, value: s }))
+  // INDICATOR_SOURCES is already a list of { label, value } (the seven price
+  // sources, no volume), so it is the options list as it stands.
+  const sourceOptions = INDICATOR_SOURCES.map(({ label, value }) => ({ label, value }))
 }
 ```
 
@@ -251,43 +253,52 @@ inputs: [
   { key: 'source',  type: 'source',  label: 'Source',  default: 'close', group: 'Periods' },
   { key: 'mode',    type: 'select',  label: 'Mode',    default: 'fast', group: 'Periods',
     options: [{ label: 'Fast', value: 'fast' }, { label: 'Slow', value: 'slow' }] },
-
+  // 2.4.0. `/trading` renders an interval as a select of the intervals the
+  // broker serves ('' is the chart's own), and a time as a YYYY-MM-DD HH:MM
+  // text box in the chart zone with a Pick button that reads it off the chart.
+  { key: 'tf',      type: 'interval', label: 'Timeframe', default: '', group: 'Periods' },
+  { key: 'anchor',  type: 'time',    label: 'Anchor',  default: '', group: 'Periods' },
 ]
 ```
 
-**Those six are all there are.** There is no `session`, `timeframe`, `symbol`,
-`price`, `time` or `enum` type, and asking for one is worse than an error: the
-dialog switches on `input.type` with no default case, so an unknown type is
-dropped in silence. The default still applies and the study computes correctly,
-while the control never renders and the user cannot change it.
+**Those eight are all `/trading` takes.** The library added `symbol`,
+`session`, `multiline`, `price` and `timestamp` in 2.5.4, but the terminal's
+loader refuses a descriptor that declares one (pitfall 25), and there is no
+`timeframe` or `enum` type. In a host that does not refuse it, an unknown type
+is worse than an error: the dialog switches on `input.type` with no default
+case, so it is dropped in silence. The default still applies and the study
+computes correctly, while the control never renders and the user cannot change
+it.
 
-Express the same intent with the six that exist:
+Express the rest with the eight that exist:
 
 ```js
 inputs: [
-  // A session or a timeframe you parse yourself is a text box...
+  // A session you parse yourself is a text box.
   { key: 'window', type: 'text', label: 'Session', default: '0915-1015', group: 'Instrument',
     tooltip: 'Start and end in HHMM, exchange time. Parsed with parseSessionSpec.' },
-  // ...and one with a fixed set of choices is a select, which is also what a
-  // reference `input.timeframe(..., options=[...])` really is.
-  { key: 'tf', type: 'select', label: 'Timeframe', default: 'D', group: 'Instrument',
-    options: [{ label: 'Day', value: 'D' }, { label: 'Week', value: 'W' }, { label: 'Month', value: 'M' }] },
-  // A price or a time anchor is a number. Nothing resolves it from a chart click.
-  { key: 'anchor', type: 'number', label: 'Anchor Price', default: 0, group: 'Instrument' },
+  // A reference `input.timeframe(...)` is an interval input ('' is the chart's
+  // own); one limited to a fixed set of choices is a select.
+  { key: 'tf', type: 'interval', label: 'Timeframe', default: '', group: 'Instrument' },
+  // A time anchor is a time input. A price anchor is a number: /trading does
+  // not take the library's `price` type, so nothing picks it from the chart.
+  { key: 'at', type: 'time', label: 'Anchor Time', default: '', group: 'Instrument' },
+  { key: 'level', type: 'number', label: 'Anchor Price', default: 0, group: 'Instrument' },
 ]
 ```
 
 Do **not** add an input for the tick size: `ctx.tickSize` carries it. Do not add
 one for the symbol either: `ctx.symbol` carries it when the host has set a data
-context, and an indicator cannot fetch another instrument's bars anyway without
-a Tier-2 provider.
+context. Another instrument's bars come through `ctx.requestBars` in `attach`
+(or a Tier-2 descriptor), never from a symbol input the study fetches itself.
 
 ---
 
 ## Help text on an input (2.2.1)
 
-Every input variant takes `tooltip`. The dialog draws a focusable `?` after the
-label; the core ignores the field.
+Every input variant takes `tooltip`. `/trading`'s dialog draws it as a line of
+help text under the input's row (the packaged widget draws a focusable `?`
+after the label); the core ignores the field.
 
 ```js
 inputs: [
@@ -329,36 +340,41 @@ instrument's own axis.
 
 ---
 
-## Fills are flat, and a descriptor cannot grade one
+## Fills: flat, graded, or coloured per bar (2.5.4)
 
 ```js
 fills: [
+  // Flat, restyleable from the settings dialog.
   { between: ['upper', 'lower'], colorUpKey: 'bandColor', colorDownKey: 'bandColor', opacity: 0.12 },
+  // Graded by price across the whole band.
+  { between: ['ob', 'os'],
+    gradient: { topValue: 70, bottomValue: 30, topColor: '#ef5350', bottomColor: '#26a69a' } },
+  // Coloured per bar from the two edges; a per-bar `gradientBy` takes the same context.
+  { between: ['fast', 'slow'],
+    colorBy: ({ a, b }) => (a == null || b == null ? undefined : a > b ? '#26a69a' : '#ef5350') },
 ]
 ```
 
-`IndicatorFillSpec` has exactly six fields: `between`, `colorUp`, `colorDown`,
-`colorUpKey`, `colorDownKey` and `opacity`. **There is no `gradient` field.**
+`IndicatorFillSpec` takes `between`, `colorUp`, `colorDown`, `colorUpKey`,
+`colorDownKey` and `opacity`, and from 2.5.4 also:
 
-The engine does implement a vertical gradient, but one layer down, on
-`IndicatorFillOptions.gradient` of the `IndicatorFill` primitive, and no
-descriptor path passes one: the runtime builds the band from those six keys and
-nothing else. A `gradient` key on a fill spec is ignored silently.
+- `gradient`: a `FillGradient` (`topValue`, `bottomValue`, `topColor`,
+  `bottomColor`; an omitted value is the band's own extreme) for the whole band,
+  or a function of `{ bars, values, settings }` returning one, resolved after
+  each calculation.
+- `gradientBy({ index, a, b, values, settings })`: a gradient per bar, which
+  takes precedence over `gradient`.
+- `colorBy({ index, a, b, values, settings })`: a colour per bar, which takes
+  precedence over both gradients and the up and down colours. Return
+  `undefined` to keep the default for that bar.
+- `overlay: true`: draw the band on the price pane from a study in its own pane.
 
-If you genuinely need a graded band, the escape hatch is `attach`, which can
-construct the primitive directly:
+`between` may also name a column `calc` returns that no plot draws; that
+column uses the band's local scale.
 
-```js
-attach(ctx) {
-  const fill = new IndicatorFill({ colorUp: '#ef5350', colorDown: '#26a69a',
-    gradient: { topValue: 70, bottomValue: 30, topColor: '#ef5350', bottomColor: '#26a69a' } })
-  ctx.addPrimitive(fill)
-  return () => ctx.removePrimitive(fill)
-}
-```
-
-That means owning the point list and the teardown yourself, which `fills` does
-for you. Prefer the flat band unless the grade is the point of the study.
+The `IndicatorFill` primitive (`attach` plus `ctx.addPrimitive`) still exists
+for a band the descriptor cannot express, but it means owning the point list
+and the teardown yourself, which `fills` does for you.
 
 ---
 

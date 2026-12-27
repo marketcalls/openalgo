@@ -22,17 +22,26 @@
  * core tier draws no legend of its own.
  */
 
-import { type Chart, createChart, type SeriesApi } from 'openalgo-charts'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type Chart, createChart, type SeriesApi } from 'openalgo-charts'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { oiProfileApi } from '@/api/oi-profile'
 import {
   type StraddleChartData,
   type StraddleDataPoint,
   straddleChartApi,
 } from '@/api/straddle-chart'
+import {
+  CONTROL,
+  LineSwatch,
+  LoadingVeil,
+  PanelHeader,
+  SeriesToggle,
+  StatStrip,
+  ToolBand,
+  TRIGGER,
+} from '@/components/options-b/ToolParts'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Command,
   CommandEmpty,
@@ -51,13 +60,11 @@ import {
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { serverSentence } from '@/lib/serverSentence'
-import { buildChartTheme, isLightTheme, resolveCssColor } from '@/lib/trading/chartTheme'
+import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
 // FNO_EXCHANGES and DEFAULT_UNDERLYINGS are now provided by useSupportedExchanges() hook
-
-const CHART_HEIGHT = 500
 
 /** Every value on this chart is a price in rupees or index points: two decimals. */
 const PRICE_FORMAT = { type: 'price', precision: 2, minMove: 0.01 } as const
@@ -69,19 +76,17 @@ const SCALE_MARGIN = 0.05
  * The chart theme and the three series colours for one look.
  *
  * The chrome (background, grid, axes, crosshair) is the app's own tokens
- * through `buildChartTheme`. Spot is the text colour, the plainest line on the
- * chart. The straddle and the synthetic future are series identities rather
- * than tokens: green and blue in Live, and in Analyze the straddle takes the
- * mode's violet accent, as it always has on this page.
+ * through `buildChartTheme`, and so are the lines. A straddle premium is a
+ * price, neither a gain nor a loss, so it is drawn in ink, the plainest
+ * colour on the chart, in every look. Spot and the synthetic future are
+ * references beside it, a step and two steps quieter (text 2 and text 3).
  */
 function straddleLook(mode: ThemeMode, appMode: AppMode) {
-  const base = buildChartTheme(mode, appMode)
-  const light = isLightTheme(mode, appMode)
   return {
-    theme: base,
-    spot: resolveCssColor('var(--foreground)'),
-    straddle: appMode === 'analyzer' ? base.lineColor : light ? '#16a34a' : '#4ade80',
-    synthetic: light ? '#2563eb' : '#60a5fa',
+    theme: buildChartTheme(mode, appMode),
+    straddle: resolveCssColor('var(--foreground)'),
+    spot: resolveCssColor('var(--text-2)'),
+    synthetic: resolveCssColor('var(--text-3)'),
   }
 }
 
@@ -193,12 +198,16 @@ export default function StraddleChart() {
   // The tooltip reads the colours on every crosshair move, so it reads them
   // from a ref rather than closing over the look it was created with.
   const lookRef = useRef<StraddleLook>(look)
-  lookRef.current = look
 
   // The toggles as they stand when the chart is built, so a chart built after a
   // toggle starts with the reader's choice rather than the defaults.
   const visibleRef = useRef({ showStraddle, showSpot, showSynthetic })
-  visibleRef.current = { showStraddle, showSpot, showSynthetic }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    lookRef.current = look
+    visibleRef.current = { showStraddle, showSpot, showSynthetic }
+  })
 
   const applyDataToChart = useCallback((data: StraddleChartData) => {
     if (!data.series || data.series.length === 0) return
@@ -230,6 +239,9 @@ export default function StraddleChart() {
   useEffect(() => {
     const host = chartContainerRef.current
     if (!host) return
+    // Rendered beside the host, so it is attached by now; taken once so the
+    // cleanup restores this element rather than whatever the ref holds then.
+    const tooltip = tooltipRef.current
 
     const initial = lookRef.current
     const shown = visibleRef.current
@@ -311,11 +323,11 @@ export default function StraddleChart() {
           <span>${point.straddle.toFixed(2)}</span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-muted-foreground">&bull; ${point.atm_strike} Call:</span>
+          <span class="text-text-2">&bull; ${point.atm_strike} Call:</span>
           <span>${point.ce_price.toFixed(2)}</span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-muted-foreground">&bull; ${point.atm_strike} Put:</span>
+          <span class="text-text-2">&bull; ${point.atm_strike} Put:</span>
           <span>${point.pe_price.toFixed(2)}</span>
         </div>
         <div class="flex justify-between gap-4" style="color:${c.synthetic}">
@@ -323,10 +335,10 @@ export default function StraddleChart() {
           <span>${point.synthetic_future.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
         </div>
         <div class="flex justify-between gap-4">
-          <span class="text-muted-foreground">Spot Price</span>
+          <span class="text-text-2">Spot Price</span>
           <span>${point.spot.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
         </div>
-        <div class="mt-1 flex justify-between gap-4 border-t border-border pt-1 text-muted-foreground">
+        <div class="mt-1 flex justify-between gap-4 border-t border-line pt-1 text-text-2">
           <span>${date}</span>
           <span>${timeStr}</span>
         </div>
@@ -364,7 +376,7 @@ export default function StraddleChart() {
       // `destroy` releases the engine's listeners; clearing the host is what
       // guarantees a remount starts on an empty div.
       host.innerHTML = ''
-      if (tooltipRef.current) tooltipRef.current.style.display = ''
+      if (tooltip) tooltip.style.display = ''
       chartRef.current = null
       spotSeriesRef.current = null
       straddleSeriesRef.current = null
@@ -409,6 +421,7 @@ export default function StraddleChart() {
       }
     }
     fetchIntervals()
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- a one-time load of the intervals; selectedInterval is read only to seed the default and must not fetch them again when the trader picks another
   }, [])
 
   // Fetch underlyings when exchange changes
@@ -521,206 +534,166 @@ export default function StraddleChart() {
   // ── Render ────────────────────────────────────────────────────
 
   return (
-    <div className="container mx-auto px-4 py-6 max-w-7xl">
-      <Card>
-        <CardHeader className="pb-4">
-          <CardTitle className="text-xl font-semibold">Straddle Chart</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {/* Controls */}
-          <div className="flex flex-wrap items-center gap-3 mb-4">
-            <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-              <SelectTrigger className="w-[100px]">
-                <SelectValue placeholder="Exchange" />
-              </SelectTrigger>
-              <SelectContent>
-                {fnoExchanges.map((ex) => (
-                  <SelectItem key={ex.value} value={ex.value}>
-                    {ex.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+    <div data-page-flush className="flex min-h-[calc(100dvh-var(--frame-h))] flex-col">
+      <h1 className="sr-only">Straddle Chart</h1>
+      <ToolBand>
+        <Select value={selectedExchange} onValueChange={setSelectedExchange}>
+          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+            <SelectValue placeholder="Exchange" />
+          </SelectTrigger>
+          <SelectContent>
+            {fnoExchanges.map((ex) => (
+              <SelectItem key={ex.value} value={ex.value} className="font-mono">
+                {ex.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-            <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  role="combobox"
-                  aria-expanded={underlyingOpen}
-                  className="w-[140px] justify-between"
-                >
-                  {selectedUnderlying || 'Underlying'}
-                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-48 p-0" align="start">
-                <Command>
-                  <CommandInput placeholder="Search underlying..." />
-                  <CommandList>
-                    <CommandEmpty>No underlying found</CommandEmpty>
-                    <CommandGroup>
-                      {underlyings.map((u) => (
-                        <CommandItem
-                          key={u}
-                          value={u}
-                          onSelect={() => {
-                            setSelectedUnderlying(u)
-                            setUnderlyingOpen(false)
-                          }}
-                        >
-                          <Check
-                            className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
-                          />
-                          {u}
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
-
-            <Select value={selectedExpiry} onValueChange={setSelectedExpiry}>
-              <SelectTrigger className="w-[140px]">
-                <SelectValue placeholder="Expiry" />
-              </SelectTrigger>
-              <SelectContent>
-                {expiries.map((exp) => (
-                  <SelectItem key={exp} value={exp}>
-                    {exp}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select value={selectedInterval} onValueChange={setSelectedInterval}>
-              <SelectTrigger className="w-[100px]">
-                <SelectValue placeholder="Interval" />
-              </SelectTrigger>
-              <SelectContent>
-                {intervals.map((intv) => (
-                  <SelectItem key={intv} value={intv}>
-                    {intv}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select value={selectedDays} onValueChange={setSelectedDays}>
-              <SelectTrigger className="w-[100px]">
-                <SelectValue placeholder="Days" />
-              </SelectTrigger>
-              <SelectContent>
-                {['1', '3', '5'].map((d) => (
-                  <SelectItem key={d} value={d}>
-                    {d} {d === '1' ? 'Day' : 'Days'}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Button variant="outline" size="sm" onClick={loadData} disabled={isLoading}>
-              {isLoading ? 'Loading...' : 'Refresh'}
+        <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              variant="outline"
+              role="combobox"
+              aria-expanded={underlyingOpen}
+              className={`w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-[140px] ${CONTROL}`}
+            >
+              <span className="min-w-0 text-left leading-4 whitespace-normal [overflow-wrap:anywhere]">
+                {selectedUnderlying || 'Underlying'}
+              </span>
+              <ChevronsUpDown className="size-4 shrink-0 text-text-3" />
             </Button>
-          </div>
+          </PopoverTrigger>
+          <PopoverContent className="w-60 p-0" align="start">
+            <Command>
+              <CommandInput placeholder="Search underlying..." />
+              <CommandList>
+                <CommandEmpty>No underlying found</CommandEmpty>
+                <CommandGroup>
+                  {underlyings.map((u) => (
+                    <CommandItem
+                      key={u}
+                      value={u}
+                      className="font-mono"
+                      onSelect={() => {
+                        setSelectedUnderlying(u)
+                        setUnderlyingOpen(false)
+                      }}
+                    >
+                      <Check
+                        className={`size-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
+                      />
+                      {u}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
 
-          {/* Info bar */}
-          {latestPoint && chartData && (
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mb-4 text-sm">
-              <div>
-                <span className="text-muted-foreground">Straddle Price </span>
-                <span className="font-semibold" style={{ color: look.straddle }}>
-                  {latestPoint.straddle.toFixed(2)}
-                </span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Spot </span>
-                <span className="font-medium">{latestPoint.spot.toFixed(2)}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">Straddle Strike </span>
-                <span className="font-medium">{latestPoint.atm_strike}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">{latestPoint.atm_strike} CE </span>
-                <span className="font-medium">{latestPoint.ce_price.toFixed(2)}</span>
-              </div>
-              <div>
-                <span className="text-muted-foreground">{latestPoint.atm_strike} PE </span>
-                <span className="font-medium">{latestPoint.pe_price.toFixed(2)}</span>
-              </div>
-            </div>
-          )}
+        <Select value={selectedExpiry} onValueChange={setSelectedExpiry}>
+          <SelectTrigger className={`w-full font-mono md:w-[140px] ${TRIGGER}`}>
+            <SelectValue placeholder="Expiry" />
+          </SelectTrigger>
+          <SelectContent>
+            {expiries.map((exp) => (
+              <SelectItem key={exp} value={exp} className="font-mono">
+                {exp}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-          {/* Chart */}
-          <div className="relative">
-            {/* The engine tracks this box's size itself, so it needs a real height. */}
-            <div
-              ref={chartContainerRef}
-              className="relative w-full overflow-hidden rounded-lg border border-border/50"
-              style={{ height: CHART_HEIGHT }}
-            />
-            {/* Filled and placed from the crosshair; hidden until a bar is hovered. */}
-            <div
-              ref={tooltipRef}
-              data-testid="straddle-tooltip"
-              className="pointer-events-none absolute z-10 hidden whitespace-nowrap rounded-md border border-border bg-popover/95 px-3 py-2 font-mono text-xs leading-relaxed text-popover-foreground shadow-sm"
-            />
-            {isLoading && (
-              <div className="absolute inset-0 flex items-center justify-center bg-background/60 rounded-lg">
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                  Loading straddle data...
-                </div>
-              </div>
-            )}
-          </div>
+        <Select value={selectedInterval} onValueChange={setSelectedInterval}>
+          <SelectTrigger className={`w-full font-mono md:w-[88px] ${TRIGGER}`}>
+            <SelectValue placeholder="Interval" />
+          </SelectTrigger>
+          <SelectContent>
+            {intervals.map((intv) => (
+              <SelectItem key={intv} value={intv} className="font-mono">
+                {intv}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-          {/* Toggleable Legend */}
-          <div className="flex items-center justify-center gap-4 mt-3">
-            <button
-              type="button"
-              onClick={() => setShowStraddle((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                showStraddle ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'
-              }`}
-            >
-              <span
-                className="inline-block h-0.5 w-5 rounded"
-                style={{ backgroundColor: look.straddle }}
-              />
-              Straddle
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSpot((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                showSpot ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'
-              }`}
-            >
-              <span
-                className="inline-block h-0.5 w-5 rounded"
-                style={{ backgroundColor: look.spot }}
-              />
-              Spot
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSynthetic((v) => !v)}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs transition-colors ${
-                showSynthetic ? 'bg-muted font-medium' : 'opacity-50 hover:opacity-75'
-              }`}
-            >
-              <span
-                className="inline-block h-0.5 w-5 rounded border-dashed border-t-2"
-                style={{ borderColor: look.synthetic, backgroundColor: 'transparent' }}
-              />
-              Synthetic Fut
-            </button>
-          </div>
-        </CardContent>
-      </Card>
+        <Select value={selectedDays} onValueChange={setSelectedDays}>
+          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+            <SelectValue placeholder="Days" />
+          </SelectTrigger>
+          <SelectContent>
+            {['1', '3', '5'].map((d) => (
+              <SelectItem key={d} value={d} className="font-mono">
+                {d} {d === '1' ? 'Day' : 'Days'}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Button onClick={loadData} disabled={isLoading} className={`md:ml-auto ${CONTROL}`}>
+          {isLoading ? 'Loading...' : 'Refresh'}
+        </Button>
+      </ToolBand>
+
+      {/* The latest point's readouts */}
+      {latestPoint && chartData && (
+        <StatStrip
+          items={[
+            { label: 'Straddle Price', value: latestPoint.straddle.toFixed(2) },
+            { label: 'Spot', value: latestPoint.spot.toFixed(2) },
+            { label: 'Straddle Strike', value: latestPoint.atm_strike },
+            {
+              key: 'ce',
+              label: `${latestPoint.atm_strike} CE`,
+              value: latestPoint.ce_price.toFixed(2),
+            },
+            {
+              key: 'pe',
+              label: `${latestPoint.atm_strike} PE`,
+              value: latestPoint.pe_price.toFixed(2),
+            },
+          ]}
+        />
+      )}
+
+      {/* The series toggles sit in the chart panel's header */}
+      <PanelHeader className="justify-start gap-x-1 py-1 md:py-1.5">
+        <SeriesToggle
+          on={showStraddle}
+          onClick={() => setShowStraddle((v) => !v)}
+          swatch={<LineSwatch color={look.straddle} />}
+        >
+          Straddle
+        </SeriesToggle>
+        <SeriesToggle
+          on={showSpot}
+          onClick={() => setShowSpot((v) => !v)}
+          swatch={<LineSwatch color={look.spot} />}
+        >
+          Spot
+        </SeriesToggle>
+        <SeriesToggle
+          on={showSynthetic}
+          onClick={() => setShowSynthetic((v) => !v)}
+          swatch={<LineSwatch color={look.synthetic} dashed />}
+        >
+          Synthetic Fut
+        </SeriesToggle>
+      </PanelHeader>
+
+      {/* Chart: fills the page down to the status strip */}
+      <div className="relative min-h-[320px] flex-1">
+        {/* The engine tracks this box's size itself, so it needs a real height. */}
+        <div ref={chartContainerRef} className="absolute inset-0 overflow-hidden" />
+        {/* Filled and placed from the crosshair; hidden until a bar is hovered. */}
+        <div
+          ref={tooltipRef}
+          data-testid="straddle-tooltip"
+          className="pointer-events-none absolute z-20 hidden whitespace-nowrap rounded-md border border-line bg-overlay px-3 py-2 font-mono text-xs leading-relaxed text-foreground shadow-overlay"
+        />
+        {isLoading && <LoadingVeil>Loading straddle data...</LoadingVeil>}
+      </div>
     </div>
   )
 }

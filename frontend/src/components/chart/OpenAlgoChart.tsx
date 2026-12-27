@@ -27,7 +27,7 @@
 
 import type { DataFeed, DataLoadingOptions, SeriesApi } from 'openalgo-charts'
 import { createWidget, type SymbolSearch, type Widget } from 'openalgo-charts/widget'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { ensureCalendarIntervals, ensureInterval } from '@/lib/chart/intervalRegistry'
 import { buildChartTheme, volumeColor } from '@/lib/trading/chartTheme'
 import { loadCustomIndicators } from '@/lib/trading/customIndicators'
@@ -252,23 +252,7 @@ export function OpenAlgoChart({
    * lose the chart on each keystroke. The same applies to `intervals` and
    * `symbolSearch`, which are usually literals.
    */
-  const latest = useRef({
-    dataEndsAt,
-    symbol,
-    exchange,
-    interval,
-    chartType,
-    intervals,
-    symbolSearch,
-    onSymbolChange,
-    onIntervalChange,
-    onChartTypeChange,
-    onData,
-    onIntervalRejected,
-    onReady,
-    loading,
-  })
-  latest.current = {
+  const latestValues = {
     dataEndsAt,
     symbol,
     exchange,
@@ -284,7 +268,14 @@ export function OpenAlgoChart({
     onReady,
     loading,
   }
+  const latest = useRef(latestValues)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    latest.current = latestValues
+  })
 
+  // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- each widget.on unsubscribe is kept in offs and called by the returned cleanup
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
