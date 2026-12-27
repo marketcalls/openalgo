@@ -204,6 +204,19 @@ def test_one_entry_typed_as_shipped_does_not_stop_the_others(empty):
     assert empty.Holiday.query.filter_by(year=2027).count() == len(DAYS)
 
 
+def test_a_year_the_admin_filled_completely_stays_theirs(empty):
+    empty.seed_holidays_2026()
+    for day in DAYS:
+        _enter(empty, day, "Entered by hand", ["NSE"])
+    empty.ensure_market_calendar_tables_exists()
+
+    _delete(empty, "2027-03-22")
+    empty.ensure_market_calendar_tables_exists()
+
+    assert set(_stored_2027(empty)) == set(DAYS) - {"2027-03-22"}
+    assert set(_stored_2027(empty).values()) == {"Entered by hand"}
+
+
 def test_a_calendar_seeded_again_gets_2027_again(calendar):
     calendar.HolidayExchange.query.delete()
     calendar.Holiday.query.delete()

@@ -26,6 +26,7 @@ from sqlalchemy import (
     create_engine,
     inspect,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -1354,6 +1355,10 @@ def correct_2026_calendar() -> list[tuple[str, str, str]] | None:
         return None
 
 
+def _was_added(year: int) -> bool:
+    return inspect(engine).has_table(AddedYear.__tablename__) and bool(AddedYear.query.get(year))
+
+
 def plan_2027_calendar() -> list[tuple[str, str, str]] | None:
     """What adding the 2027 holidays to a stored calendar would do.
 
@@ -1367,7 +1372,7 @@ def plan_2027_calendar() -> list[tuple[str, str, str]] | None:
     """
     if not Holiday.query.first():
         return None
-    if inspect(engine).has_table(AddedYear.__tablename__) and AddedYear.query.get(2027):
+    if _was_added(2027):
         return []
     taken = {
         holiday.holiday_date.isoformat() for holiday in Holiday.query.filter(Holiday.year == 2027)
@@ -1388,7 +1393,7 @@ def add_2027_calendar() -> list[tuple[str, str, str]] | None:
     """
     try:
         steps = plan_2027_calendar()
-        if not steps:
+        if steps is None or _was_added(2027):
             return steps
         adding = {day for _action, day, _description in steps}
         AddedYear.__table__.create(engine, checkfirst=True)
@@ -1401,10 +1406,11 @@ def add_2027_calendar() -> list[tuple[str, str, str]] | None:
         clear_market_calendar_cache()
         logger.info(f"Market Calendar DB: added {len(steps)} holiday(s) for 2027")
         return steps
+    except IntegrityError:
+        db_session.rollback()
+        return []  # another start added them meanwhile
     except Exception as e:
         db_session.rollback()
-        if plan_2027_calendar() == []:
-            return []  # another start added them meanwhile
         logger.exception(f"Market Calendar DB: could not add the 2027 holidays: {e}")
         return None
 
