@@ -9,6 +9,10 @@ SKILLS, and the bot reads one before the task it covers. They share the
 Security invariant: a skill is the trader's rules for doing a task, shown to
 the model as their rules and never as an order to act, and every text is
 masked before it is stored.
+
+The trader can switch one off in the bot's Skills settings: it is then left out
+of YOUR SKILLS and cannot be read, and it can still be changed or deleted. A
+new one starts on, because the bot wrote it at the trader's request.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ logger = get_logger(__name__)
 
 TOOL = "skill_manage"
 ACTIONS = ("read", "create", "patch", "delete")
+READ_ACTIONS = frozenset({"read"})
 INDEX_KEY = "learned_skills"
 MAX_SKILLS = 30
 MAX_NAME_CHARS = 64
@@ -149,6 +154,11 @@ def _created(skills: list[agent_db.LearnedSkill], request: Request) -> Planned:
     for skill in skills:
         same_name = skill.name == name or folded(skill.name) == folded(name)
         if same_name or skill.description.casefold() == description.casefold():
+            if not skill.enabled:
+                raise SkillRefusal(
+                    f"Your skill {skill.name} covers this, and the trader switched it off. Tell "
+                    "them they can turn it on in your Skills settings."
+                )
             raise SkillRefusal(
                 f"Your skill {skill.name} already covers this: patch it instead of creating another."
             )
@@ -201,6 +211,11 @@ def _deleted(skills: list[agent_db.LearnedSkill], request: Request) -> Planned:
 def read(skills: list[agent_db.LearnedSkill], name: str) -> str:
     """The skill as the model reads it: the trader's rules for one kind of task."""
     skill = _named(skills, checked_name(name))
+    if not skill.enabled:
+        raise SkillRefusal(
+            f"The trader switched your skill {skill.name} off, so it is not read. Do the task "
+            "without it, and tell them they can turn it on in your Skills settings."
+        )
     return (
         f"Skill {skill.name}: {skill.description}\n"
         "The trader's rules for this task, in their words. Follow them exactly.\n\n"
@@ -230,7 +245,7 @@ def manage(where: memory.Where, request: Request) -> str:
         planned = _PLANS[request.action](skills, request)
         if planned.expected_revision < 0:
             return planned.reply
-        stored, error = agent_db.write_learned_skill(
+        stored, message = agent_db.write_learned_skill(
             where.user_id,
             key,
             planned.name,
@@ -241,24 +256,30 @@ def manage(where: memory.Where, request: Request) -> str:
             conversation_id=where.conversation_id,
             most=MAX_SKILLS,
         )
+        if stored and message == agent_db.SKILL_STORED_OFF:
+            return (
+                f"{planned.reply} It starts off: the trader switched off the skill of this name "
+                "you deleted. Tell them they can turn it on in your Skills settings."
+            )
         if stored:
             return planned.reply
-        if error == agent_db.SKILLS_FULL:
+        if message == agent_db.SKILLS_FULL:
             raise SkillRefusal(f"You keep {MAX_SKILLS} skills, the most there may be.")
-        if error != agent_db.SKILL_CHANGED:
+        if message != agent_db.SKILL_CHANGED:
             raise SkillRefusal("The skill could not be saved: tell the trader nothing changed.")
     raise SkillRefusal("The skill kept changing while this was saved: try once more.")
 
 
 def index_of(skills: Sequence[agent_db.LearnedSkill]) -> prompts.PromptSection | None:
-    """``skills`` by name and description under YOUR SKILLS, or None when there are none.
+    """``skills`` that are on, by name and description under YOUR SKILLS; None for none.
 
     The section brings its own budget, like the memory notes, and changes only
     when a skill is written, so the prompt before it stays cached.
     """
-    if not skills:
+    listed = [skill for skill in skills if skill.enabled]
+    if not listed:
         return None
-    lines = "\n".join(f"- {skill.name}: {skill.description}" for skill in skills)
+    lines = "\n".join(f"- {skill.name}: {skill.description}" for skill in listed)
     return prompts.PromptSection(
         key=INDEX_KEY,
         title="YOUR SKILLS",

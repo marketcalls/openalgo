@@ -289,7 +289,7 @@ A complete example for a fictional vendor:
 | `auth` | yes | See section 5. |
 | `surfaces` | no | Where the server is offered: `chat`, `chart`, `voice`. Default all three. |
 | `limits` | no | Lower OpenAlgo's defaults if your server is fast (see below). |
-| `tools` | yes | Every tool your server lists, each with its access level (see section 6) and, optionally, a `title` of at most 80 characters shown in place of its name on the Permissions tab. |
+| `tools` | yes | Every tool your server lists, each with its access level (see section 6) and, optionally, a `title` of at most 80 characters shown in place of its name on the Permissions tab, and for a `read` tool a `shape` (see section 6). |
 
 **Limits.** Each is optional, and none may exceed OpenAlgo's ceiling:
 
@@ -394,6 +394,20 @@ Rules:
   set to Ask first or Blocked, never to Allow.
 - **Be honest about `read`.** A `read` tool that turns out to change state is a
   reason to remove the module.
+
+A `read` tool may also name the `shape` of its answer, so the chat draws it as
+the right chart when the model leaves the choice to OpenAlgo: `ranking`,
+`change`, `composition` (parts of a whole), `composition_over_time`, `range`
+(before and after, or low and high), `meter` (one value within its range),
+`series` (over time), `compare` (two to four instruments side by side),
+`headline` (one number) or `table`. OpenAlgo draws that view when the answer's
+rows fit it, and otherwise reads the rows to choose one, so a wrong shape costs
+a chart, never a figure. The view is drawn from your answer as it was stored;
+the model never retypes a number.
+
+```json
+{ "name": "get_top_movers", "access": "read", "shape": "change" }
+```
 
 ---
 

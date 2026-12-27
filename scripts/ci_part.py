@@ -17,7 +17,7 @@ parts, and every file lands in exactly one part.
 
 The second form rewrites ``ci_part_durations.json`` from the job logs of
 finished CI runs, read with ``gh``: the mean seconds of each test file on each
-platform. GitHub stamps the time on every log line, and pytest ends a progress
+platform. GitHub keeps no log for some cancelled jobs; those are left out. GitHub stamps the time on every log line, and pytest ends a progress
 line when a test or a file ends, so the time between two progress lines
 belongs to the file the later line names.
 """
@@ -165,7 +165,11 @@ def refresh(run_ids: list[str]) -> int:
         )
         for job in jobs.splitlines():
             job_id, _, labels = job.partition(" ")
-            log = _gh_api(f"repos/{{owner}}/{{repo}}/actions/jobs/{job_id}/logs")
+            try:
+                log = _gh_api(f"repos/{{owner}}/{{repo}}/actions/jobs/{job_id}/logs")
+            except subprocess.CalledProcessError:
+                print(f"Job {job_id} of run {run_id} keeps no log; left out", file=sys.stderr)
+                continue
             for path, spent in file_seconds(log).items():
                 samples[platform_of(labels.split(","))][path].append(spent)
     recorded = {

@@ -31,6 +31,20 @@ export const viewTokens = {
   radiusXl: 'var(--openui-intelligent-radius-xl, 14px)',
 } as const
 
+/**
+ * A view's surface in OpenAlgo's theme, for the library's ThemeProvider in
+ * light and dark alike: each is a variable the app's theme (light, dark or
+ * Analyzer) sets. The chart colours are left at the library's own.
+ */
+export const VIEW_SURFACE = {
+  intelligentCanvas: 'var(--card)',
+  intelligentInk: 'var(--foreground)',
+  intelligentMuted: 'var(--muted-foreground)',
+  intelligentBorder: 'var(--border)',
+  textNeutralPrimary: 'var(--foreground)',
+  textNeutralSecondary: 'var(--muted-foreground)',
+} as const
+
 const shades = (family: string, steps: number[], value: string) =>
   Object.fromEntries(steps.map((step) => [`--color-${family}-${step}`, value]))
 

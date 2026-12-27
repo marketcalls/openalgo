@@ -24,7 +24,7 @@ These are browser session APIs, not public `/api/v1` API-key endpoints. They res
 
 ## Instruments And Execution
 
-Supported execution exchanges are `NSE`, `BSE`, `NFO`, `BFO`, `MCX`, and `CDS`. Derivatives allow `MIS`/`NRML`; equities allow `MIS`/`CNC`. Index underlyings map to their quote and F&O exchanges, while MCX/CDS option chains can use the current-month future as reference.
+Supported execution exchanges are `NSE`, `BSE`, `NFO`, `BFO`, `MCX`, and `CDS`. Derivatives allow `MIS`/`NRML`; equities allow `MIS`/`CNC`. Index underlyings map to their quote and F&O exchanges, while MCX/CDS option chains use the future the selected expiry's options are written on as reference.
 
 Server-side safety rails include:
 
@@ -41,7 +41,7 @@ Analyzer/live mode is read from the global application setting and used to segre
 
 The page uses the shared browser market-data manager for ticks and Socket.IO order events for throttled order/trade/position refresh. Stale ticks can fall back to multi-quotes. Client filtering keeps displayed book entries scoped to the current day when timestamps are parseable.
 
-History supports `1m`, `5m`, and `15m` with lookbacks of 1, 3, and 9 trading days. Returned bar times carry a +5:30 shift (IST wall-clock seconds), which `ScalpChart` uses for its bucket arithmetic. It removes the shift where it hands a bar to openalgo-charts, which takes real UTC seconds and renders them in IST itself. Indices carry zero volume, so their charts draw no volume bars and no volume readout, as `/trading` does for index symbols.
+History supports `1m`, `5m`, and `15m` with lookbacks of 1, 3, and 9 trading days. Returned bar times carry a +5:30 shift (IST wall-clock seconds), which `ScalpChart` uses for its bucket arithmetic. It removes the shift where it hands a bar to openalgo-charts, which takes real UTC seconds and renders them in IST itself. Indices carry zero volume, so their charts draw no volume bars and no volume readout, as `/charts` does for index symbols.
 
 Charts are off by default because three live charts create additional subscriptions and history reconciliation. `ScalpChart` is lazy-loaded, so the charting engine is only downloaded once a trader turns charts on. The engine's keyboard shortcuts are disabled on these charts because the scalper places orders on the arrow keys. The charts toggle and timeframe are stored in browser local storage.
 

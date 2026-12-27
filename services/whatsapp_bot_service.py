@@ -105,6 +105,7 @@ from database.whatsapp_db import (
     save_session_blob,
     update_bot_config,
 )
+from services import whatsapp_logout_notice as logout_notice
 from utils.db_sessions import remove_all_scoped_sessions
 from utils.logging import get_logger
 from utils.shared_executors import get_executor
@@ -499,6 +500,10 @@ class WhatsAppBotService:
         """
         self._wa = None  # owned exclusively by _bot_thread for its lifetime
         self._lock = threading.RLock()
+        # A logout is told, and a new pairing or an unlink takes over, one at a
+        # time, so the later of the two always has the last word. Taken before
+        # _lock, never while the bot thread is joined.
+        self._logout_lock = threading.Lock()
         self._is_running = False
         self._is_paired = False
         # WhatsApp logged the paired device out and it has not been paired
@@ -831,11 +836,13 @@ class WhatsAppBotService:
                 raise RuntimeError("Persisting WhatsApp session blob failed")
             logger.info("WhatsApp pair: session blob encrypted and saved to openalgo.db")
 
-            with self._lock:
-                self._pair_state["status"] = "paired"
-                self._pair_state["paired_at"] = datetime.utcnow().isoformat()
-                self._is_paired = True
-                self._logged_out = False
+            with self._logout_lock:
+                with self._lock:
+                    self._pair_state["status"] = "paired"
+                    self._pair_state["paired_at"] = datetime.utcnow().isoformat()
+                    self._is_paired = True
+                    self._logged_out = False
+                logout_notice.paired_again()
 
             # Emit BOTH events. whatsapp_paired carries the identity; the
             # status event re-broadcasts the full pair_state for any client
@@ -1247,9 +1254,12 @@ class WhatsAppBotService:
         except Exception:
             pass
         ok = clear_session_blob()
-        with self._lock:
-            self._is_paired = False
-            self._logged_out = False
+        with self._logout_lock:
+            with self._lock:
+                self._is_paired = False
+                self._logged_out = False
+            if ok:
+                logout_notice.unlinked()
         self._emit(
             "whatsapp_status", {"is_running": False, "is_paired": False, "status_message": None}
         )
@@ -1523,7 +1533,11 @@ class WhatsAppBotService:
         stops reconnecting after that: the device cannot come back without a
         new pairing. So its session is cleared from the database rather than
         left marked paired, where every restart restored it only to be logged
-        out again, and every surface says to pair again.
+        out again, and every surface says to pair again. The trader is told
+        once, through the Inbox and the other alert channels; the owner and
+        the pairing time are read before the clear forgets them. A pairing
+        that finishes meanwhile wins: either it is stored before the check
+        below and nobody is told, or it waits and settles what was told.
         """
         if gen is not None:
             gen.logged_out = True
@@ -1535,18 +1549,21 @@ class WhatsAppBotService:
             logger.info("WhatsApp logged out an earlier connection; the current one is unaffected")
             return
 
+        config = get_bot_config()
         cleared = gen is not None and gen.saved is not None and clear_rejected_session(gen.saved)
-        if not cleared and gen is not None and gen.saved is not None:
-            stored = load_session_blob()
-            if stored and stored != gen.saved:
-                # Paired again while this connection was ending: that pairing
-                # is the device now, and nothing here applies to it.
-                logger.info("WhatsApp logged out a session that a new pairing has replaced")
-                return
-        with self._lock:
-            self._logged_out = True
-            if cleared:
-                self._is_paired = False
+        with self._logout_lock:
+            if gen is not None and gen.saved is not None:
+                stored = load_session_blob()
+                if stored and stored != gen.saved:
+                    logger.info("WhatsApp logged out a session that a new pairing has replaced")
+                    return
+            with self._lock:
+                first = not self._logged_out
+                self._logged_out = True
+                if cleared:
+                    self._is_paired = False
+            if first:
+                logout_notice.tell_trader(config.get("owner_username"), config.get("paired_at"))
         logger.warning(LOGGED_OUT_MESSAGE)
         self._emit("whatsapp_status", self.status_payload())
 

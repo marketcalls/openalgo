@@ -19,21 +19,30 @@ import pytest
 from agent_engines_harness import scratch_agent_db
 
 from services.agent import builder, prompts, switches, tool_directory
+from services.agent import settings as agent_settings
 from services.agent import tools as agent_tools
-from services.agent.engines import bridge_tools
+from services.agent.engines import bridge_host, bridge_tools
+from services.agent.engines.claude import SPEC as CLAUDE_SPEC
 from services.agent.tools import ToolContext
+from services.agent.web_prompt import web_prompt_section
 
-PROMPT_CEILINGS = {"chat": 18_000, "chart": 19_500, "voice": 18_500}
+#: Raised by the view core every surface carries (``prompts.OPENUI_CORE``, about
+#: 2,300 characters with its routing lines): a first view is drawn right without
+#: a guide, and a dashboard is the root it reaches for.
+PROMPT_CEILINGS = {"chat": 20_000, "chart": 22_000, "voice": 21_000}
 #: A run with every switch its surface can have off at once names each one: on the
 #: chat surface, a chat app's turn of a bot with its orders, account tools and
 #: connectors off while the platform's trading and connectors are off too.
-EVERY_SWITCH_OFF_CEILINGS = {"chat": 19_000, "chart": 20_000, "voice": 19_500}
-ENGINE_PROMPT_CEILINGS = {"chat": 18_000, "chart": 20_500}
+EVERY_SWITCH_OFF_CEILINGS = {"chat": 20_500, "chart": 22_000, "voice": 21_000}
+ENGINE_PROMPT_CEILINGS = {"chat": 21_000, "chart": 23_000}
 ENGINE_PROMPT_WITHOUT_TOOLS_CEILING = 14_500
 TOOL_CEILINGS = {"chat": 72_500, "chart": 80_500, "voice": 82_500}
-CLAUDE_CODE_TOOLS_CEILING = 33_798
+#: The Claude Code listing measures 224 characters more on Python 3.12 and 3.13 than
+#: on 3.14 (the same tools, their schemas built by agno from each signature), so
+#: its ceilings are set from the larger size.
+CLAUDE_CODE_TOOLS_CEILING = 35_042
 CODEX_TOOLS_CEILING = 92_000
-CLAUDE_CODE_TOOLS_CEILINGS = {"chat": CLAUDE_CODE_TOOLS_CEILING, "chart": 29_500}
+CLAUDE_CODE_TOOLS_CEILINGS = {"chat": CLAUDE_CODE_TOOLS_CEILING, "chart": 31_964}
 CODEX_TOOLS_CEILINGS = {"chat": CODEX_TOOLS_CEILING, "chart": 102_500}
 #: The view guide ``read_ui_guide`` answers, read only before a view is drawn.
 OPENUI_GUIDE_CEILING = 44_000
@@ -55,19 +64,37 @@ def over(size: int, ceiling: int) -> str:
 
 
 #: Every switch that can be off on a surface at once: a chat app's own on the chat
-#: surface, where its turns run, the voice one on voice, and on the chart only the
-#: platform's, because the /trading panel always runs the built-in bot.
+#: surface, where its turns run, the voice one on voice, where no command runs, and
+#: on the chart the platform's and the built-in bot's commands, because the /charts
+#: panel always runs the built-in bot. A bot's commands are off by one switch at a
+#: time: their switch or, in a container, the chat's own level or the bot's; the
+#: chat's is the longest to name.
 SWITCHES_OFF = {
-    "chat": frozenset(switches.Switch) - {switches.Switch.VOICE_TRADING},
-    "chart": frozenset({switches.Switch.TRADING, switches.Switch.CONNECTORS}),
-    "voice": frozenset(switches.Switch) - {switches.Switch.CHAT_APP_TRADING},
+    "chat": frozenset(switches.Switch)
+    - {
+        switches.Switch.VOICE_TRADING,
+        switches.Switch.BOT_COMMANDS,
+        switches.Switch.BOT_COMMAND_LEVEL,
+    },
+    "chart": frozenset(
+        {switches.Switch.TRADING, switches.Switch.CONNECTORS, switches.Switch.BOT_COMMANDS}
+    ),
+    "voice": frozenset(switches.Switch)
+    - {switches.Switch.CHAT_APP_TRADING, *switches.COMMAND_SWITCHES},
+}
+#: What a run has off by default: the platform's trading, and its bot's commands
+#: where commands run.
+DEFAULT_OFF = {
+    "chat": {switches.Switch.TRADING, switches.Switch.BOT_COMMANDS},
+    "chart": {switches.Switch.TRADING, switches.Switch.BOT_COMMANDS},
+    "voice": {switches.Switch.TRADING},
 }
 
 
 def switches_off(surface: str, every: bool) -> dict[str, Any]:
-    """A run with orders off, told which switches turn them on: the platform's alone, as
+    """A run told which switches are off: the platform's trading and its bot's commands, as
     runs are by default, or every switch the surface can have off at once."""
-    off = SWITCHES_OFF[surface] if every else {switches.Switch.TRADING}
+    off = SWITCHES_OFF[surface] if every else DEFAULT_OFF[surface]
     ordered = [switch for switch in switches.Switch if switch in off]
     lines = switches.prompt_lines(ordered, 7, card=surface != "voice")
     return {"trading_enabled": False, "switch_lines": lines, "orders_named": True}
@@ -99,13 +126,28 @@ def test_the_engine_prompt_stays_under_its_ceiling(surface: str) -> None:
         told = switches_off(surface, every)
         told.pop("trading_enabled")
         variants.append(told)
+    missing = CLAUDE_SPEC.confinement.missing_tools
+    assert missing is not None
+    prefixes = ("", missing.prefix.format(server=bridge_host.bridge_name(1)))
+    own_web = web_prompt_section(
+        agent_settings.DEFAULT_WEBSEARCH_PREFERRED_SOURCES, own_web_tools=True
+    )
+    assert own_web is not None
     size = max(
         len(
             prompts.build_engine_system_prompt(
-                surface=surface, read_tools=True, analyzer_mode=analyzer, web=web, **variant
+                surface=surface,
+                read_tools=True,
+                analyzer_mode=analyzer,
+                web=web,
+                tool_prefix=prefix,
+                extra_sections=(own_web,) if web else (),
+                **variant,
             )
         )
-        for variant, analyzer, web in itertools.product(variants, (False, True), (False, True))
+        for variant, analyzer, web, prefix in itertools.product(
+            variants, (False, True), (False, True), prefixes
+        )
     )
     without_tools = len(prompts.build_engine_system_prompt())
 
@@ -158,6 +200,7 @@ SPEC_SENTENCES = {
     "strategy_gen": "Never starts it.",
     "openscript_gen": "Never compiles or runs it.",
     "flow_gen": "import a valid one as an inactive workflow.",
+    "backtest": "Never places an order.",
 }
 
 
@@ -220,3 +263,51 @@ def test_the_view_guide_stays_under_its_ceiling_and_out_of_every_prompt() -> Non
     for surface in PROMPT_CEILINGS:
         assert "## Component Signatures" not in prompts.build_system_prompt(surface=surface)
     assert "## Component Signatures" not in prompts.build_engine_system_prompt(read_tools=True)
+
+
+#: The view core every prompt carries in place of a pointer to the guide: the
+#: roots, the signatures a first view needs, the chooser rules and one example.
+OPENUI_CORE_CEILING = 3_500
+#: Budgets the core must survive: the default and one too small for the rest.
+TRIMMED_BUDGETS = (builder.DEFAULT_MAX_PROMPT_CHARS, 2_000)
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart", "voice"])
+def test_the_view_core_is_in_every_api_and_voice_prompt_and_survives_the_trim(
+    surface: str,
+) -> None:
+    core = prompts.OPENUI_CORE
+
+    assert 2_000 < len(core) <= OPENUI_CORE_CEILING, over(len(core), OPENUI_CORE_CEILING)
+    assert core in prompts.build_system_prompt(surface=surface)
+    for budget in TRIMMED_BUDGETS:
+        assert core in prompts.build_system_prompt(surface=surface, max_chars=budget), budget
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_the_view_core_is_in_every_engine_prompt(surface: str) -> None:
+    missing = CLAUDE_SPEC.confinement.missing_tools
+    assert missing is not None
+    prefix = missing.prefix.format(server=bridge_host.bridge_name(1))
+
+    for tool_prefix in ("", prefix):
+        prompt = prompts.build_engine_system_prompt(
+            surface=surface, read_tools=True, tool_prefix=tool_prefix
+        )
+        assert prompts.tools_in_full(prompts.OPENUI_CORE, tool_prefix) in prompt
+
+
+#: The dashboard guide ``read_ui_guide`` answers for topic dashboard: the 45
+#: dashboard components' signatures and chooser notes, read only before a
+#: dashboard is drawn.
+DASHBOARD_GUIDE_CEILING = 48_000
+
+
+def test_the_dashboard_guide_stays_under_its_ceiling_and_out_of_every_prompt() -> None:
+    guide = prompts.UI_GUIDES["dashboard"]
+
+    assert "## Component Signatures" in guide
+    assert len(guide) <= DASHBOARD_GUIDE_CEILING, over(len(guide), DASHBOARD_GUIDE_CEILING)
+    for surface in PROMPT_CEILINGS:
+        assert "Cohorts(cohorts: string[]" not in prompts.build_system_prompt(surface=surface)
+    assert "Cohorts(cohorts: string[]" not in prompts.build_engine_system_prompt(read_tools=True)

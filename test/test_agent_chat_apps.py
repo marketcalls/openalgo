@@ -36,6 +36,7 @@ from services.agent import (
 )
 from services.agent import stream as agent_stream
 from services.agent.unattended import ChannelResume, FollowedTurn, TurnStart
+from services.telegram_alert_service import telegram_alert_service
 
 USER = bot_tests.USER
 OTHER = bot_tests.OTHER
@@ -452,7 +453,7 @@ class Messages:
     def working(self) -> None:
         self.typing += 1
 
-    def ask(self, text: str, token: str, can_approve: bool) -> None:
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
         self.asked.append((text, token, can_approve))
         self.log.append("ask")
 
@@ -597,6 +598,27 @@ class TestTheBridge:
         chat_bridge.answer(account(), "again", app)
 
         assert (bridge.started, app.said) == ([], [chat_bridge.BUSY])
+
+    def test_a_message_sent_while_the_chat_answers_waits_for_its_turn(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: True)
+        queued: list[tuple[str, str, dict]] = []
+
+        def keep(user_id: str, _conversation_id: int, words: str, channel: Any) -> bool:
+            queued.append((user_id, words, dict(channel)))
+            return True
+
+        monkeypatch.setattr(chat_bridge._connection, "queue", keep)
+        app = Messages()
+
+        chat_bridge.answer(account(), "And my positions?", app)
+
+        assert (bridge.started, app.said) == ([], [chat_bridge.QUEUED])
+        assert [(user, words, channel["kind"]) for user, words, channel in queued] == [
+            (USER, "And my positions?", "telegram")
+        ]
 
     def test_a_turn_that_cannot_start_says_why(self, bridge: Any) -> None:
         paired()
@@ -965,8 +987,11 @@ def offered(frame: dict[str, Any]) -> str:
 
 
 class TestReportQuestions:
-    def asked(self, monkeypatch: pytest.MonkeyPatch, run_id: int = 7) -> tuple[int, int]:
-        """A routine's report that asks, written into the main chat and sent to Telegram."""
+    def asked(
+        self, monkeypatch: pytest.MonkeyPatch, run_id: int = 7, sent: list[str] | None = None
+    ) -> tuple[int, int]:
+        """A routine's report that asks, written into the main chat and sent to Telegram;
+        what Telegram was sent goes into ``sent``."""
         main = agent_db.special_chat(USER, None, "main", "Main")
         assert main is not None
         item_id = inbox.report_question(
@@ -980,7 +1005,13 @@ class TestReportQuestions:
             "Buy SBIN?",
         )
         assert item_id is not None
-        monkeypatch.setattr(report_delivery, "send_one", lambda *_args: report_delivery.DELIVERED)
+        said = [] if sent is None else sent
+
+        def send_one(_name: str, _user_id: str, text: str, _place: str | None) -> str:
+            said.append(text)
+            return report_delivery.DELIVERED
+
+        monkeypatch.setattr(report_delivery, "send_one", send_one)
         report_delivery._queue(
             "telegram",
             report_delivery.Outgoing(
@@ -1035,6 +1066,26 @@ class TestReportQuestions:
         bridge.refusal = None
         chat_bridge.answer(account(), "Yes, buy 1", Messages())
         assert bridge.started[-1][1] == main
+
+    def test_an_answer_sent_while_the_reports_chat_answers_is_never_queued_as_a_message(
+        self, bridge: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        paired()
+        _main, item_id = self.asked(monkeypatch)
+        monkeypatch.setattr(live_turns, "busy", lambda *_args: True)
+        queued: list[str] = []
+
+        def keep(_user_id: str, _conversation_id: int, words: str, _channel: Any) -> bool:
+            queued.append(words)
+            return True
+
+        monkeypatch.setattr(chat_bridge._connection, "queue", keep)
+        app = Messages()
+
+        chat_bridge.answer(account(), "Yes, buy 1", app)
+
+        assert (queued, app.said) == ([], [chat_bridge.BUSY])
+        assert agent_db.get_inbox_item(USER, item_id)["state"] == agent_db.INBOX_OPEN
 
     def test_a_reply_before_the_report_reaches_its_busy_chat_says_so_and_answers_later(
         self, bridge: Any, monkeypatch: pytest.MonkeyPatch
@@ -1707,6 +1758,7 @@ class TestTelegramMessages:
     ) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
 
         sender = telegram_chat.TelegramMessenger("42", telegram_api(posted))
         sender.say("Hello *there*")
@@ -1759,6 +1811,7 @@ class TestTelegramMessages:
     ) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
         calls = "\n".join(f"Send this to a connector: {n} " + "z" * 1361 for n in range(4))
         offer = chat_bridge.ASKS.format(what=calls)
 
@@ -1781,6 +1834,7 @@ class TestTelegramMessages:
             return httpx.Response(429 if len(posted) == 1 else 200, json={"ok": len(posted) > 1})
 
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
         sender = telegram_chat.TelegramMessenger(
             "42", httpx.Client(transport=httpx.MockTransport(busy_first))
         )
@@ -1796,6 +1850,7 @@ class TestTelegramMessages:
     def test_the_messenger_offers_approve_and_deny(self, monkeypatch: pytest.MonkeyPatch) -> None:
         posted: list[tuple[str, dict[str, Any]]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
         sender = telegram_chat.TelegramMessenger("42", telegram_api(posted))
 
         sender.ask("Buy 10 SBIN?", "tok", True)

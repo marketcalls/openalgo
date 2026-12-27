@@ -1,0 +1,1 @@
+function e(e,t){return e===`CRYPTO`&&!t.endsWith(`INR`)}function t(t,n){return e(t,n)?`$`:`₹`}export{e as n,t};

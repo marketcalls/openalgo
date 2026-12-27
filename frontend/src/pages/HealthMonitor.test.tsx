@@ -9,11 +9,16 @@
  * timestamp, so parsing it already gives real UTC, and the engine labels UTC
  * in IST by itself. A page that shifted the times again, or passed a formatter
  * that added the offset, would label every point 5h30m late without failing.
+ *
+ * The 24 h figures wait as skeletons only while the first read runs. A read
+ * that failed must leave the missing dash, because a skeleton that never ends
+ * tells the operator the figures are still coming when none will.
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useThemeStore } from '@/stores/themeStore'
+import { showToast } from '@/utils/toast'
 
 interface SeriesStub {
   type: string
@@ -244,5 +249,48 @@ describe('HealthMonitor charts', () => {
     expect(memory.destroyed).toBe(1)
     expect(fd.host.innerHTML).toBe('')
     expect(memory.host.innerHTML).toBe('')
+  })
+})
+
+const STATS_PANELS = ['File Descriptor Stats', 'Memory Stats', 'Connection Stats', 'Status Summary']
+
+function statsPanel(title: string): HTMLElement {
+  const panel = screen.getByText(title).closest<HTMLElement>('[data-slot="card"]')
+  if (!panel) throw new Error(`no panel around ${title}`)
+  return panel
+}
+
+describe('HealthMonitor 24 h figures', () => {
+  it('waits as skeletons while the first read runs, then reads -- when it failed', async () => {
+    vi.mocked(showToast.error).mockClear()
+    let fail: (reason: Error) => void = () => {}
+    const pending = new Promise<never>((_resolve, reject) => {
+      fail = reject
+    })
+    harness.api.getCurrentMetrics.mockReturnValue(pending)
+    harness.api.getMetricsHistory.mockReturnValue(pending)
+    harness.api.getHealthStats.mockReturnValue(pending)
+    harness.api.getActiveAlerts.mockReturnValue(pending)
+
+    render(<HealthMonitor />)
+
+    // Status Summary has four rows, the other three panels five.
+    const rows = [5, 5, 5, 4]
+    STATS_PANELS.forEach((title, index) => {
+      expect(statsPanel(title).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(rows[index])
+    })
+
+    await act(async () => fail(new Error('health service unreachable')))
+
+    expect(showToast.error).toHaveBeenCalledWith('Failed to fetch health metrics', 'monitoring')
+    await waitFor(() => {
+      for (const title of STATS_PANELS) {
+        expect(statsPanel(title).querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0)
+      }
+    })
+    STATS_PANELS.forEach((title, index) => {
+      const values = [...statsPanel(title).querySelectorAll('dd')].map((dd) => dd.textContent)
+      expect(values).toEqual(Array(rows[index]).fill('--'))
+    })
   })
 })

@@ -14,7 +14,14 @@ from dataclasses import dataclass
 import httpx
 
 from database.agent_db import ChannelAccount
-from services.agent import channel_approvals, channels, chat_bridge, chat_markdown, media_store
+from services.agent import (
+    channel_approvals,
+    channels,
+    chat_bridge,
+    chat_markdown,
+    media_store,
+    usage_report,
+)
 from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 
@@ -26,6 +33,7 @@ MESSAGE_CHARS = 4000
 BUTTON_PREFIX = "agent:bot:"
 APPROVE_PREFIX = "agent:ok:"
 DENY_PREFIX = "agent:no:"
+ALWAYS_PREFIX = "agent:always:"
 BUILTIN_REF = "builtin"
 
 #: Bot API upload limits: a photo, and any other file a bot sends.
@@ -106,6 +114,14 @@ def _bot_token() -> str | None:
     return (get_bot_config() or {}).get("bot_token") or None
 
 
+def _stop_pressed() -> bool:
+    """Whether Stop was pressed for the bot running in this process, whose stopped
+    state is saved only once its thread has ended."""
+    from services.telegram_bot_service import telegram_bot_service
+
+    return telegram_bot_service.stopping
+
+
 class TelegramMessenger:
     """Sends a bot's words to one Telegram chat as plain text, laid out for a phone."""
 
@@ -117,12 +133,27 @@ class TelegramMessenger:
     def _token(self) -> str | None:
         return _bot_token()
 
-    def _call(self, method: str, payload: dict) -> bool:
-        """Whether Telegram took the call."""
+    def _address(self, method: str, what: str) -> str | None:
+        """The Bot API address of ``method``, or None while there is no bot token or the
+        bot is stopped, checked at each send so a turn running at the Stop sends
+        nothing more."""
+        from services.telegram_alert_service import telegram_alert_service
+
+        log = logger.debug if what == "typing" else logger.warning
         if not self._token:
-            logger.warning("No Telegram bot token, so an agent reply was not sent")
+            log("No Telegram bot token, so an agent's %s was not sent", what)
+            return None
+        if not telegram_alert_service.is_bot_active() or _stop_pressed():
+            log("The Telegram bot is stopped, so an agent's %s was not sent", what)
+            return None
+        return f"{API_BASE}/bot{self._token}/{method}"
+
+    def _call(self, method: str, payload: dict, what: str = "reply") -> bool:
+        """Whether Telegram took the call."""
+        address = self._address(method, what)
+        if address is None:
             return False
-        response = self._client.post(f"{API_BASE}/bot{self._token}/{method}", json=payload)
+        response = self._client.post(address, json=payload)
         if response.status_code != 200:
             logger.warning("Telegram %s answered %s", method, response.status_code)
             return False
@@ -130,14 +161,14 @@ class TelegramMessenger:
 
     def _upload(self, method: str, field: str, media: media_store.Stored) -> bool:
         """Whether Telegram took the file, sent as a multipart upload."""
-        if not self._token:
-            logger.warning("No Telegram bot token, so an agent's media was not sent")
+        address = self._address(method, "media")
+        if address is None:
             return False
         data = {"chat_id": self.chat_id, "caption": media.alt[:CAPTION_CHARS]}
         try:
             with media.path.open("rb") as handle:
                 response = self._client.post(
-                    f"{API_BASE}/bot{self._token}/{method}",
+                    address,
                     data=data,
                     files={field: (media.path.name, handle, media.mime)},
                     timeout=UPLOAD_TIMEOUT_S,
@@ -173,14 +204,18 @@ class TelegramMessenger:
         return self._upload("sendAudio", "audio", media)
 
     def working(self) -> None:
-        self._call("sendChatAction", {"chat_id": self.chat_id, "action": "typing"})
+        self._call("sendChatAction", {"chat_id": self.chat_id, "action": "typing"}, "typing")
 
-    def ask(self, text: str, token: str, can_approve: bool) -> None:
-        approve = {"text": "Approve", "callback_data": f"{APPROVE_PREFIX}{token}"}
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
+        approve = {"text": "Approve once", "callback_data": f"{APPROVE_PREFIX}{token}"}
+        if not can_save:
+            approve["text"] = "Approve"
+        always = {"text": "Always allow", "callback_data": f"{ALWAYS_PREFIX}{token}"}
         deny = {"text": "Deny", "callback_data": f"{DENY_PREFIX}{token}"}
         *before, last = chat_markdown.pieces(text, MESSAGE_CHARS) or [""]
+        card = "approval card"
         for piece in before:
-            if not self._call("sendMessage", {"chat_id": self.chat_id, "text": piece}):
+            if not self._call("sendMessage", {"chat_id": self.chat_id, "text": piece}, card):
                 last, can_approve = PART_LOST, False
                 break
         self._call(
@@ -188,9 +223,20 @@ class TelegramMessenger:
             {
                 "chat_id": self.chat_id,
                 "text": last,
-                "reply_markup": {"inline_keyboard": [[approve, deny] if can_approve else [deny]]},
+                "reply_markup": {
+                    "inline_keyboard": [_buttons(approve, always, deny, can_approve, can_save)]
+                },
             },
+            card,
         )
+
+
+def _buttons(
+    approve: dict, always: dict, deny: dict, can_approve: bool, can_save: bool
+) -> list[dict]:
+    if not can_approve:
+        return [deny]
+    return [approve, always, deny] if can_save else [approve, deny]
 
 
 def on_message(external_id: str, chat_id: str, chat_type: str, label: str, words: str) -> None:
@@ -233,6 +279,19 @@ def stop_reply(external_id: str, chat_id: str) -> str:
         return NOT_READ
 
 
+def usage_reply(external_id: str, chat_id: str) -> str:
+    """``/usage``: this week's agent usage, by source and by bot."""
+    try:
+        with session_cleanup():
+            link = _link(external_id, chat_id)
+            if link is None:
+                return NOT_PAIRED
+            return usage_report.report_for(str(link["user_id"]))
+    except Exception:
+        logger.exception("Could not report the agent usage to Telegram")
+        return NOT_READ
+
+
 @dataclass(frozen=True)
 class BotButtons:
     """``/bots``: the words, and one button per bot as ``(label, callback data)``."""
@@ -268,7 +327,7 @@ def button_reply(external_id: str, chat_id: str, data: str, shown: str) -> str:
     """A pressed button of the agent's: the text to show in place of its message."""
     if data.startswith(BUTTON_PREFIX):
         return switch_reply(external_id, chat_id, data)
-    if data.startswith((APPROVE_PREFIX, DENY_PREFIX)):
+    if data.startswith((APPROVE_PREFIX, DENY_PREFIX, ALWAYS_PREFIX)):
         return f"{shown}\n\n{decide_reply(external_id, chat_id, data)}".strip()
     return shown
 
@@ -283,15 +342,20 @@ def buttons_open(data: str) -> bool:
 
 
 def decide_reply(external_id: str, chat_id: str, data: str) -> str:
-    """An Approve or Deny press: answer the call it names."""
-    approve = data.startswith(APPROVE_PREFIX)
-    token = data.removeprefix(APPROVE_PREFIX if approve else DENY_PREFIX)
+    """An Approve, Always allow or Deny press: answer the call it names."""
+    remember = data.startswith(ALWAYS_PREFIX)
+    approve = remember or data.startswith(APPROVE_PREFIX)
+    prefix = ALWAYS_PREFIX if remember else APPROVE_PREFIX if approve else DENY_PREFIX
+    token = data.removeprefix(prefix)
     try:
         with session_cleanup():
             link = _link(external_id, chat_id)
             if link is None:
                 return NOT_PAIRED
-            return chat_bridge.decide(link, token, approve, TelegramMessenger(chat_id))
+            sender = TelegramMessenger(chat_id)
+            if remember:
+                return chat_bridge.decide(link, token, True, sender, remember=True)
+            return chat_bridge.decide(link, token, approve, sender)
     except Exception:
         logger.exception("Could not take an approval from Telegram")
         return NOT_DECIDED

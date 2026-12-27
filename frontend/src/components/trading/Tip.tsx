@@ -183,14 +183,8 @@ export function Tip({ tip, side = 'bottom', disabled = false, children }: Props)
       {anchor && tip && !disabled && (
         <TipLabel id={id} anchor={anchor} side={side}>
           <span className="font-medium">{tip.title}</span>
-          {tip.chord && (
-            <span className="ml-2 font-mono text-[11px] text-muted-foreground">{tip.chord}</span>
-          )}
-          {tip.sub && (
-            <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
-              {tip.sub}
-            </span>
-          )}
+          {tip.chord && <span className="ml-2 font-mono opacity-80">{tip.chord}</span>}
+          {tip.sub && <span className="mt-0.5 block opacity-80">{tip.sub}</span>}
         </TipLabel>
       )}
     </>
@@ -228,7 +222,7 @@ function TipLabel({
       ref={label}
       id={id}
       role="tooltip"
-      className="pointer-events-none fixed z-[100] max-w-[260px] rounded-md border bg-popover px-2 py-1 text-[12px] leading-snug text-popover-foreground shadow-md"
+      className="pointer-events-none fixed z-[100] max-w-[260px] rounded-md bg-ink px-2 py-1.5 text-xs leading-4 text-on-ink"
       style={{ left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? 'visible' : 'hidden' }}
     >
       {children}

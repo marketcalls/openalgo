@@ -27,15 +27,20 @@ import {
 } from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  type UseAutomationSwitchesResult,
+  useAutomationSwitches,
+} from '@/lib/agent/automationSwitches'
 import { automationCount, botOfRoutine, groupByBot, ordered } from '@/lib/agent/automations'
 import { useRoutineCounts, useRoutines } from '@/lib/agent/routines'
-import { cn } from '@/lib/utils'
 import { BotAvatar } from '../BotAvatar'
 import { AutomationEditor } from './AutomationEditor'
 import { AutomationList, type AutomationRowActions } from './AutomationList'
 import { AutomationPanel } from './AutomationPanel'
+import { BotAutomationsSwitch, PauseAllButton, PausedNotice } from './AutomationSwitches'
 import { AutomationsCalendar } from './AutomationsCalendar'
 import { LimitWarnings } from './LimitWarnings'
+import { WatchesAndCheckBacks } from './WatchesAndCheckBacks'
 
 const WIDE = '(min-width: 1024px)'
 const LOADING_ROWS = 3
@@ -103,6 +108,7 @@ export function AutomationsPage({
   onOpenChat,
 }: AutomationsPageProps) {
   const routines = useRoutines(bot)
+  const switches = useAutomationSwitches(bot)
   const wide = useWide()
   const [view, setView] = useState<View>('list')
   const [openId, setOpenId] = useState<number | null>(openRoutine)
@@ -135,24 +141,30 @@ export function AutomationsPage({
         bots={bots}
         view={view}
         adding={!empty}
+        switches={switches}
         onChangeBot={onChangeBot}
         onView={setView}
         onAdd={add}
       />
       <div className="flex min-h-0 flex-1">
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-          <div
-            className={cn(
-              'mx-auto w-full space-y-4 p-4 md:p-6',
-              view === 'list' ? 'max-w-3xl' : 'max-w-6xl'
-            )}
-          >
-            <LimitWarnings routines={listed} onEdit={edit} />
+          {/* Full width: the list fills the tile on hairlines, the
+              notices sit together above it on the page inset. */}
+          <div className="w-full">
+            <div className="space-y-2 px-3 pt-3 empty:hidden xl:px-4 xl:pt-4">
+              <PausedNotice
+                bot={bot}
+                name={bot === 'all' ? ALL_BOTS : nameOf(bots, bot)}
+                switches={switches}
+              />
+              <LimitWarnings routines={listed} onEdit={edit} />
+            </div>
             <Body
               bot={bot}
               bots={bots}
               view={view}
               routines={routines}
+              switches={switches}
               listed={listed}
               openId={openId}
               empty={empty}
@@ -161,7 +173,12 @@ export function AutomationsPage({
               onAdd={add}
               onChangeBot={onChangeBot}
             />
-            <p className="text-sm text-muted-foreground">
+            <WatchesAndCheckBacks
+              bot={bot}
+              nameOf={(ref) => nameOf(bots, ref)}
+              onOpenChat={onOpenChat}
+            />
+            <p className="px-3 py-3 text-xs text-text-3 xl:px-4">
               {bot === 'all'
                 ? `Or ask a bot in a chat: ${ASK_EXAMPLE}.`
                 : `Or ask ${nameOf(bots, bot)} in a chat: ${ASK_EXAMPLE}.`}
@@ -213,7 +230,10 @@ interface PanelFrameProps {
 function PanelFrame({ wide, routine, onClose, children }: PanelFrameProps) {
   if (wide) {
     return (
-      <aside aria-label="Automation" className="w-96 shrink-0 border-l bg-background">
+      <aside
+        aria-label="Automation"
+        className="w-96 shrink-0 border-l border-line bg-surface [--tw-border-style:var(--rule-style)]"
+      >
         {children}
       </aside>
     )
@@ -280,15 +300,16 @@ interface ToolbarProps {
   bots: readonly BotChoice[]
   view: View
   adding: boolean
+  switches: UseAutomationSwitchesResult
   onChangeBot: (bot: RoutineScope) => void
   onView: (view: View) => void
   onAdd: (bot: RoutineBotRef) => void
 }
 
-function Toolbar({ bot, bots, view, adding, onChangeBot, onView, onAdd }: ToolbarProps) {
+function Toolbar({ bot, bots, view, adding, switches, onChangeBot, onView, onAdd }: ToolbarProps) {
   const shown = bots.filter((choice) => !choice.archived || choice.ref === bot)
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 md:px-6">
+    <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-line px-3 py-1.5 [--tw-border-style:var(--rule-style)] xl:px-4">
       <Select
         value={String(bot)}
         onValueChange={(value) => {
@@ -300,7 +321,12 @@ function Toolbar({ bot, bots, view, adding, onChangeBot, onView, onAdd }: Toolba
           if (chosen) onChangeBot(chosen.ref)
         }}
       >
-        <SelectTrigger size="sm" aria-label="Bot" className="w-48">
+        <SelectTrigger
+          size="sm"
+          aria-label="Bot"
+          // The size's own height is a data-size rule, so the phone height has to be one too.
+          className="w-48 max-md:w-auto max-md:min-w-0 max-md:grow max-md:basis-40 max-md:data-[size=sm]:h-11"
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -321,8 +347,19 @@ function Toolbar({ bot, bots, view, adding, onChangeBot, onView, onAdd }: Toolba
           <TabsTrigger value="calendar">Calendar</TabsTrigger>
         </TabsList>
       </Tabs>
+      {bot === 'all' ? (
+        <PauseAllButton switches={switches} className="max-md:h-11" />
+      ) : (
+        <BotAutomationsSwitch bot={bot} name={nameOf(bots, bot)} switches={switches} />
+      )}
       {adding ? (
-        <NewAutomation bot={bot} bots={bots} className="ml-auto" size="sm" onAdd={onAdd} />
+        <NewAutomation
+          bot={bot}
+          bots={bots}
+          className="ml-auto max-md:h-11"
+          size="sm"
+          onAdd={onAdd}
+        />
       ) : null}
     </div>
   )
@@ -380,6 +417,7 @@ interface BodyProps {
   bots: readonly BotChoice[]
   view: View
   routines: Routines
+  switches: UseAutomationSwitchesResult
   listed: Routine[]
   openId: number | null
   empty: boolean
@@ -393,7 +431,7 @@ function Body(props: BodyProps) {
   const { bot, bots, view, routines, listed, empty, onAdd } = props
   if (routines.listError) {
     return (
-      <Alert variant="destructive">
+      <Alert variant="destructive" className="m-3 w-auto xl:m-4">
         <AlertDescription className="flex flex-wrap items-center gap-4">
           <span className="min-w-0 flex-1">{`${routines.listError}. Check that OpenAlgo is running, then try again.`}</span>
           <Button type="button" size="sm" variant="outline" onClick={routines.retry}>
@@ -405,7 +443,7 @@ function Body(props: BodyProps) {
   }
   if (routines.loading) {
     return (
-      <output className="block space-y-2">
+      <output className="block space-y-2 p-3 xl:p-4">
         <span className="sr-only">Loading automations</span>
         {Array.from({ length: LOADING_ROWS }, (_, index) => (
           <Skeleton key={`row-${index}`} className="h-16 w-full" />
@@ -432,7 +470,11 @@ function Body(props: BodyProps) {
     )
   }
   if (view === 'calendar')
-    return <AutomationsCalendar bot={bot} routines={listed} onOpen={props.onOpen} />
+    return (
+      <div className="p-3 xl:p-4">
+        <AutomationsCalendar bot={bot} routines={listed} onOpen={props.onOpen} />
+      </div>
+    )
   const rows = {
     listed,
     hooks: routines,
@@ -440,7 +482,7 @@ function Body(props: BodyProps) {
     actions: props.actions,
     onOpen: props.onOpen,
   }
-  if (bot === 'all') return <GroupedByBot {...rows} bots={bots} />
+  if (bot === 'all') return <GroupedByBot {...rows} bots={bots} switches={props.switches} />
   return <Rows {...rows} />
 }
 
@@ -472,31 +514,39 @@ function Rows({ listed, hooks, openId, actions, onOpen, label }: RowsProps) {
 /** Every bot's automations, each bot's under its name and mascot, in the sidebar's order. */
 function GroupedByBot({
   bots,
+  switches,
   ...rows
-}: Omit<RowsProps, 'label'> & { bots: readonly BotChoice[] }) {
+}: Omit<RowsProps, 'label'> & {
+  bots: readonly BotChoice[]
+  switches: UseAutomationSwitchesResult
+}) {
   const groups = groupByBot(
     rows.listed,
     bots.map((choice) => choice.ref)
   )
   return (
-    <div className="space-y-6">
+    <div>
       {groups.map(({ bot, routines }) => {
         const choice = bots.find((each) => each.ref === bot)
         const name = choice?.name ?? UNLISTED_BOT
         return (
-          <section key={String(bot)} aria-label={name} className="space-y-2">
-            <h2 className="flex min-w-0 items-center gap-2 text-sm font-medium">
-              <BotAvatar
-                color={choice?.color}
-                faceColor={choice?.faceColor}
-                shape={choice?.shape}
-                size={22}
-              />
-              <span className="truncate">{name}</span>
-              <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                {automationCount(routines.length)}
-              </span>
-            </h2>
+          <section key={String(bot)} aria-label={name}>
+            {/* Each bot's panel header: a 40 band with mascot, name, count and its switch. */}
+            <div className="flex min-h-10 min-w-0 items-center gap-2 border-b border-line px-3 py-1.5 [--tw-border-style:var(--rule-style)] xl:px-4">
+              <h2 className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold text-foreground">
+                <BotAvatar
+                  color={choice?.color}
+                  faceColor={choice?.faceColor}
+                  shape={choice?.shape}
+                  size={22}
+                />
+                <span className="truncate">{name}</span>
+                <span className="shrink-0 text-xs font-normal text-text-3">
+                  {automationCount(routines.length)}
+                </span>
+              </h2>
+              <BotAutomationsSwitch bot={bot} name={name} switches={switches} />
+            </div>
             <Rows {...rows} listed={routines} label={`${name}'s automations`} />
           </section>
         )

@@ -364,6 +364,9 @@ def facts(market: Market) -> dict[str, Any]:
         out[f"quote.{symbol}.prev_close"] = quote["prev_close"]
         out[f"quote.{symbol}.change"] = round(quote["ltp"] - quote["prev_close"], 2)
         out[f"quote.{symbol}.change_pct"] = round((quote["ltp"] / quote["prev_close"] - 1) * 100, 2)
+        out[f"quote.{symbol}.low"] = quote["low"]
+        out[f"quote.{symbol}.high"] = quote["high"]
+        out[f"quote.{symbol}.volume"] = quote["volume"]
         out[f"hist.{symbol}.high_52w"] = max(c.high for c in year)
         out[f"hist.{symbol}.low_52w"] = min(c.low for c in year)
         month_ago = market.session - timedelta(days=30)
@@ -384,6 +387,11 @@ def facts(market: Market) -> dict[str, Any]:
     out["acct.worst_holding"] = worst["symbol"]
     out["acct.worst_holding_pnl"] = worst["pnl"]
     out["acct.holdings_pnl"] = book["holdings"]["statistics"]["totalprofitandloss"]
+    for holding in book["holdings"]["holdings"]:
+        for figure in ("quantity", "pnl", "pnlpercent"):
+            out[f"acct.holding.{holding['symbol']}.{figure}"] = holding[figure]
+    for position in book["positions"]:
+        out[f"acct.position.{position['symbol']}.pnl"] = float(position["pnl"])
     chain = option_chain(market, market.expiries[0])
     out["opt.NIFTY.expiry"] = expiry_label(market.expiries[0])
     out["opt.NIFTY.expiry_code"] = _expiry_code(market.expiries[0])

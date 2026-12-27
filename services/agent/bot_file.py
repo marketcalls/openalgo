@@ -1,18 +1,16 @@
-"""A bot as a file the trader keeps, or gives to another OpenAlgo.
+"""The one-bot file an earlier OpenAlgo exported, ``openalgo.bot`` version 1, read for import.
 
-The file is the bot's definition: its name, look, job, instructions, tool
-list and skills, and its notes only when the trader asks for them. Its ids,
-model, connectors, trading and paper switches, chats, journal, archive and
-history never go in, and an import keeps only the fields it knows.
+It holds a bot's name, look, job, instructions, tool list and skills, and its
+notes when the trader asked for them. OpenAlgo now exports an agent file
+(``services.agent.transfer``), and reads this one so a file kept from before
+still imports. An import keeps only the fields it knows.
 """
 
 from __future__ import annotations
 
 import json
-import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
 from typing import Any
 
 from database import agent_db
@@ -21,7 +19,6 @@ from services.agent import bots, learned_skills, memory
 FORMAT = "openalgo.bot"
 VERSION = 1
 MAX_BYTES = 1_000_000
-IMPORTED = "Imported from a file"
 
 _PROFILE = ("name", "description", "instructions", "color", "face_color", "shape")
 _MASKED = ("name", "description", "instructions")
@@ -38,44 +35,6 @@ class Imported:
     values: dict[str, Any]
     skills: tuple[agent_db.LearnedSkill, ...]
     notes: str
-
-
-def file_name(name: str) -> str:
-    """The download's name: the bot's name as lowercase words joined by hyphens."""
-    slug = "-".join(re.findall(r"[a-z0-9]+", name.lower()))[:40].strip("-")
-    return f"{slug or 'bot'}.openalgo-bot.json"
-
-
-def _skill_name(name: str, number: int) -> str:
-    """A skill's name for the file; one shaped like a credential is replaced, since a
-    masked name is not a name an import accepts."""
-    return name if memory.mask(name) == name else f"redacted-skill-{number}"
-
-
-def exported(
-    profile: Mapping[str, Any],
-    skills: Sequence[agent_db.LearnedSkill],
-    notes: str | None,
-    *,
-    today: date,
-) -> dict[str, Any]:
-    """The file for a bot: ``notes`` None leaves its memory out."""
-    bot: dict[str, Any] = {field: profile.get(field) for field in _PROFILE}
-    for field in _MASKED:
-        if bot[field]:
-            bot[field] = memory.mask(bot[field])
-    bot["toolkits"] = profile.get("toolkits")
-    bot["skills"] = [
-        {
-            "name": _skill_name(skill.name, number),
-            "description": memory.mask(skill.description),
-            "body": memory.mask(skill.body),
-        }
-        for number, skill in enumerate(skills, start=1)
-    ]
-    if notes is not None:
-        bot["memory"] = memory.person_edit(notes)
-    return {"format": FORMAT, "version": VERSION, "exported_on": today.isoformat(), "bot": bot}
 
 
 def _document(raw: bytes) -> dict[str, Any]:
@@ -169,14 +128,3 @@ def parsed(raw: bytes) -> Imported:
     """
     bot = _document(raw)
     return Imported(_profile(bot), _skills(bot.get("skills")), _notes(bot.get("memory")))
-
-
-def preview(imported: Imported) -> dict[str, Any]:
-    """What an import would store, for the trader to read before importing."""
-    values = imported.values
-    return {
-        **{field: values.get(field) for field in _PROFILE},
-        "toolkits": values.get("toolkits"),
-        "skills": [skill.name for skill in imported.skills],
-        "memory_lines": len([line for line in imported.notes.splitlines() if line.strip()]),
-    }

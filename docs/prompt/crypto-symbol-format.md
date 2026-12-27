@@ -18,8 +18,8 @@ integration** (`broker/deltaexchange/database/master_contract_db.py`,
 ### Exchange Code
 
 * **CRYPTO** — all crypto contracts (perpetuals, dated futures, options, spot).
-  `brexchange` carries the actual venue (`deltaexchange`, and future
-  `binance`, `coindcx`, `hyperliquid`).
+  `brexchange` carries the actual venue (Delta Exchange or CoinDCX today, and future
+  `binance`, `hyperliquid`).
 
 ### Perpetual Futures Format  *(crypto-specific)*
 
@@ -89,6 +89,30 @@ so `BTCINR` ≈ 62,000 × 96 = **₹59,52,000** (₹59.52 L). This is exactly wh
 **Currency resolver** is keyed on the *instrument's* quote currency, not the
 account's home currency — the same BTC contract is quoted ~62,000 on `BTCUSDFUT`
 (USD) and ~₹59.5 L on `BTCINR` (INR). Formatting must follow the instrument.
+
+### CoinDCX
+
+`brexchange = COINDCX`, exchange `CRYPTO`. CoinDCX lists spot markets and
+USDT-margined perpetual futures (`broker/coindcx/database/master_contract_db.py`).
+
+| Instrument | Venue native (`brsymbol`) | Token | OpenAlgo symbol | `instrumenttype` |
+| --- | --- | --- | --- | --- |
+| BTC/INR spot | `BTCINR` | `S:I-BTC_INR` | `BTCINR` | `SPOT` |
+| BTC/USDT spot | `BTCUSDT` | `S:B-BTC_USDT` | `BTCUSDT` | `SPOT` |
+| BTC perpetual (USDT margin) | `B-BTC_USDT` | `B-BTC_USDT` | `BTCUSDFUT` | `PERPFUT` |
+| BTC call, 17 Dec 2026, strike 44250 | `BTC-17DEC26-44250-C-USDT` | same | `BTC17DEC2644250CE` | `CE` |
+| BTC put, 17 Dec 2026, strike 44250 | `BTC-17DEC26-44250-P-USDT` | same | `BTC17DEC2644250PE` | `PE` |
+
+A spot token is `S:` plus the pair, because the spot market and the futures
+contract share the pair string (`B-BTC_USDT`). Quantities are in units of the
+underlying (0.001 BTC), and `lotsize` is the instrument's quantity step.
+The perpetual is named `{underlying}USDFUT` because the option chain, expiry and
+Greeks tools find a crypto underlying's perpetual by that name; the contract is
+USDT margined. Options (BTC, ETH, SOL, XAUT, USDT settled, expiring 13:30 IST)
+are market data only: prices, depth, the option chain, the live stream and
+mark-price candles (1m, 5m, 1h and D natively, the rest built from those, with
+no volume). CoinDCX has no API to place option orders, so an option order is
+refused with a message to use the CoinDCX app.
 
 ### Other Contract Types
 

@@ -41,6 +41,7 @@ OpenAlgo uses [Sonner](https://sonner.emilkowal.ski/) (v2.0.7) as the underlying
 | `frontend/src/stores/alertStore.ts` | Zustand store for user preferences |
 | `frontend/src/components/ui/sonner.tsx` | Sonner Toaster component |
 | `frontend/src/app/providers.tsx` | Toaster configuration (position, duration) |
+| `frontend/src/index.css` | Toast look on sonner's own attributes: the overlay ground, the type shown only in the icon's tone, the close button |
 | `frontend/src/pages/Profile.tsx` | Alerts settings UI (Profile > Alerts tab) |
 | `frontend/src/hooks/useSocket.ts` | Socket.IO toast events (real-time) |
 

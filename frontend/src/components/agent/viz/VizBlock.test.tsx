@@ -78,7 +78,7 @@ describe('VizBlock', () => {
     // pulls in the whole component library. Warming the module cache here
     // keeps that cost out of a per-test timeout.
     await import('./OpenUiViz')
-  }, 30000)
+  }, 120_000)
 
   it('renders nothing, and says nothing, for a kind it does not know', () => {
     for (const kind of [

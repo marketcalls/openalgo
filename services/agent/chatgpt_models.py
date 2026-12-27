@@ -47,6 +47,7 @@ PROVIDER = "chatgpt"
 SOURCE_LIVE = "live"
 SOURCE_FALLBACK = "fallback"
 LIVE_TTL_SECONDS = 300
+UNAVAILABLE_TTL_SECONDS = 60
 HTTP_TIMEOUT_SECONDS = 15.0
 MAX_RESPONSE_BYTES = 1_048_576
 MAX_MODELS = 200
@@ -62,6 +63,7 @@ _UNEXPECTED = (
 )
 
 _live: LockedTTLCache = LockedTTLCache(maxsize=4, ttl=LIVE_TTL_SECONDS)
+_unavailable: LockedTTLCache = LockedTTLCache(maxsize=4, ttl=UNAVAILABLE_TTL_SECONDS)
 
 
 class LiveListUnavailable(RuntimeError):
@@ -182,6 +184,8 @@ def _fetch(token: str) -> Any:
 def live_models() -> list[PlanModel]:
     """The signed-in plan's models from OpenAI, cached for five minutes.
 
+    A list that did not answer is not asked for again for a minute.
+
     Returns:
         The listed models, in the server's order.
 
@@ -195,7 +199,14 @@ def live_models() -> list[PlanModel]:
     cached = _live.get(key)
     if cached is not None:
         return list(cached)
-    models = parse_live_models(_fetch(token))
+    failed = _unavailable.get(key)
+    if failed is not None:
+        raise LiveListUnavailable(failed)
+    try:
+        models = parse_live_models(_fetch(token))
+    except LiveListUnavailable as exc:
+        _unavailable[key] = str(exc)
+        raise
     _live[key] = tuple(models)
     logger.info("ChatGPT listed %d models for this plan", len(models))
     return models

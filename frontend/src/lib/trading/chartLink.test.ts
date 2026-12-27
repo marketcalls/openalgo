@@ -6,7 +6,7 @@ const params = (href: string) => new URL(href, 'http://host.invalid').searchPara
 describe('chart links', () => {
   it('round-trips an option symbol and its exchange', () => {
     const href = chartHref('NIFTY28MAR2420800CE', 'NFO')
-    expect(href.startsWith('/trading?')).toBe(true)
+    expect(href.startsWith('/charts?')).toBe(true)
     expect(readChartRequest(params(href))).toEqual({
       symbol: 'NIFTY28MAR2420800CE',
       exchange: 'NFO',
@@ -19,19 +19,19 @@ describe('chart links', () => {
   })
 
   it('asks for nothing without both parts', () => {
-    expect(readChartRequest(params('/trading?symbol=SBIN'))).toBeNull()
-    expect(readChartRequest(params('/trading?exchange=NSE'))).toBeNull()
-    expect(readChartRequest(params('/trading?symbol=%20&exchange=NSE'))).toBeNull()
-    expect(hasChartRequest(params('/trading?symbol=SBIN'))).toBe(true)
-    expect(hasChartRequest(params('/trading'))).toBe(false)
+    expect(readChartRequest(params('/charts?symbol=SBIN'))).toBeNull()
+    expect(readChartRequest(params('/charts?exchange=NSE'))).toBeNull()
+    expect(readChartRequest(params('/charts?symbol=%20&exchange=NSE'))).toBeNull()
+    expect(hasChartRequest(params('/charts?symbol=SBIN'))).toBe(true)
+    expect(hasChartRequest(params('/charts'))).toBe(false)
   })
 
   it('normalises the exchange to the platform spelling', () => {
-    expect(readChartRequest(params('/trading?symbol=SBIN&exchange=nse'))?.exchange).toBe('NSE')
+    expect(readChartRequest(params('/charts?symbol=SBIN&exchange=nse'))?.exchange).toBe('NSE')
   })
 
   it('drops only its own parameters', () => {
-    const rest = withoutChartRequest(params('/trading?symbol=SBIN&exchange=NSE&other=1'))
+    const rest = withoutChartRequest(params('/charts?symbol=SBIN&exchange=NSE&other=1'))
     expect(rest.toString()).toBe('other=1')
   })
 })

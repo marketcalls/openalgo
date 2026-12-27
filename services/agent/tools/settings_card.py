@@ -17,6 +17,7 @@ class SettingsCardToolkit(OpenAlgoToolkit):
     def __init__(self, context: ToolContext) -> None:
         self._off = switches.off_for(context)
         self._bot_id = context.bot_id
+        self._conversation_id = context.conversation_id
         self._sink = sink_of(context)
         super().__init__(
             context,
@@ -40,7 +41,7 @@ class SettingsCardToolkit(OpenAlgoToolkit):
             return wrap_tool_result(
                 switches.SETTING_TOOL, f"No card shown. The switches off here are: {names}."
             )
-        spec = switches.card_spec(named, self._bot_id)
+        spec = switches.card_spec(named, self._bot_id, self._conversation_id)
         if not emit(
             self._sink,
             tool=switches.SETTING_TOOL,

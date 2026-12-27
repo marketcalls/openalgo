@@ -21,7 +21,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
@@ -29,6 +29,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { McpHeaderRows } from './McpHeaderRows'
 import type { useMcpSignIn } from './McpSignIn'
 import { McpSignInMethodFields } from './McpSignInMethod'
+import { McpViewsSwitch } from './McpViewsSwitch'
 import { composedValue, type HeaderDraft, headerRowsProblem, headersFromSaved } from './mcpHeaders'
 import { connectorUrlProblem } from './mcpPaste'
 import {
@@ -63,7 +64,7 @@ function Row({
           <p className="flex items-center gap-2 text-sm">
             {label}
             {badge ? (
-              <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
                 {badge}
               </span>
             ) : null}
@@ -152,7 +153,12 @@ function Confirm({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>{action}</AlertDialogAction>
+          <AlertDialogAction
+            className={buttonVariants({ variant: 'destructive' })}
+            onClick={onConfirm}
+          >
+            {action}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
@@ -307,7 +313,12 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
           >
             Replace
           </Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setRemovingKey(true)}>
+          <Button
+            type="button"
+            size="sm"
+            variant="danger-outline"
+            onClick={() => setRemovingKey(true)}
+          >
             Remove
           </Button>
         </div>
@@ -317,7 +328,7 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
   return (
     <section className="space-y-2">
       <h3 className="text-sm font-medium">How OpenAlgo connects to {connector.title}</h3>
-      <div className="divide-y divide-border rounded-lg border border-border">
+      <div className="divide-y divide-border rounded-md border border-line">
         {WAYS.map((way) => (
           <Row
             key={way.method}
@@ -342,7 +353,7 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
                     : 'OpenAlgo tests this first and keeps the current way if the server refuses it.'}
                 </p>
                 {problem ? (
-                  <p role="alert" className="text-sm text-destructive">
+                  <p role="alert" className="text-sm text-loss">
                     {problem}
                   </p>
                 ) : null}
@@ -366,7 +377,7 @@ function ConnectsSection({ connector, signIn }: { connector: McpConnector; signI
         ))}
       </div>
       {problem && !draft ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {problem}
         </p>
       ) : null}
@@ -485,7 +496,7 @@ function DetailsRows({ connector }: { connector: McpConnector }) {
   }
   return (
     <form
-      className="space-y-4 rounded-lg border border-border px-4 py-3"
+      className="space-y-4 rounded-md border border-line px-4 py-3"
       onSubmit={(event) => {
         event.preventDefault()
         submit()
@@ -557,7 +568,7 @@ function DetailsRows({ connector }: { connector: McpConnector }) {
         </p>
       ) : null}
       {problem ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {problem}
         </p>
       ) : null}
@@ -634,7 +645,7 @@ function ModuleKey({ connector }: { connector: McpConnector }) {
           <Button
             type="button"
             size="sm"
-            variant="ghost"
+            variant="danger-outline"
             disabled={patch.isPending}
             onClick={() => patch.mutate({ header_value: null })}
           >
@@ -643,7 +654,7 @@ function ModuleKey({ connector }: { connector: McpConnector }) {
         ) : null}
       </div>
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {error}
         </p>
       ) : null}
@@ -654,10 +665,20 @@ function ModuleKey({ connector }: { connector: McpConnector }) {
 /** The Configuration tab: how it signs in, and for one the trader added, its details. */
 export function McpConfiguration({ servers, signIn }: { servers: McpConnector[]; signIn: SignIn }) {
   const custom = servers.length === 1 && servers[0]?.source === 'custom' ? servers[0] : null
+  const viewed = servers.filter((server) => server.has_views || !server.show_views)
+  const views =
+    viewed.length > 0 ? (
+      <div className="divide-y divide-border rounded-md border border-line">
+        {viewed.map((server) => (
+          <McpViewsSwitch key={server.key} connector={server} />
+        ))}
+      </div>
+    ) : null
   if (custom) {
     return (
       <div className="space-y-6">
         <ConnectsSection connector={custom} signIn={signIn} />
+        {views}
         <DetailsRows key={custom.url} connector={custom} />
       </div>
     )
@@ -665,16 +686,22 @@ export function McpConfiguration({ servers, signIn }: { servers: McpConnector[];
   const keyed = servers.filter((server) => server.auth.type === 'header')
   if (keyed.length === 0) {
     return (
-      <p className="rounded-lg border border-border px-4 py-3 text-sm text-muted-foreground">
-        Nothing to set up: it needs no key, and its address and tools are fixed by its review.
-      </p>
+      <div className="space-y-6">
+        <p className="rounded-md border border-line px-4 py-3 text-sm text-muted-foreground">
+          Nothing to set up: it needs no key, and its address and tools are fixed by its review.
+        </p>
+        {views}
+      </div>
     )
   }
   return (
-    <div className="divide-y divide-border rounded-lg border border-border">
-      {keyed.map((server) => (
-        <ModuleKey key={server.key} connector={server} />
-      ))}
+    <div className="space-y-6">
+      <div className="divide-y divide-border rounded-md border border-line">
+        {keyed.map((server) => (
+          <ModuleKey key={server.key} connector={server} />
+        ))}
+      </div>
+      {views}
     </div>
   )
 }

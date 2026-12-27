@@ -116,8 +116,8 @@ _MISSING_ORDER_VALUE = object()
 
 #: MCX products that list options in the master contract.
 #:
-#: MCX has no spot instrument, so an option's ATM reference is the near-month
-#: future rather than an index level, and there is no separate derivatives
+#: MCX has no spot instrument, so an option's ATM reference is the future it
+#: is written on rather than an index level, and there is no separate derivatives
 #: segment the way NFO is to NSE -- the future, the option and the quote all
 #: live on MCX. option_symbol_service resolves that future itself for every
 #: exchange in its NO_SPOT_EXCHANGES set.
@@ -227,7 +227,7 @@ _locks_mutex = threading.Lock()
 # it: the websocket client is a process-wide singleton whose subscription set
 # outlives every run, so a workflow reading `{{webhook.symbol}}` accumulated one
 # per distinct symbol until the adapter ceiling (1000 x 3) was reached, after
-# which new subscriptions from /trading, the sandbox engine and the API began
+# which new subscriptions from /charts, the sandbox engine and the API began
 # failing. Deactivating or deleting the workflow now gives them back.
 _workflow_subscriptions: dict[int, set[tuple[str, str, str]]] = {}
 _workflow_subscriptions_lock = threading.Lock()

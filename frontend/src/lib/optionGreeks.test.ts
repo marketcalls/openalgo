@@ -436,7 +436,94 @@ describe('legGreeks fallbacks', () => {
     // leg is worth ~0 and has ~0 delta; keying the fallback off the option type
     // alone would wrongly report a full-delta position.
     const g = legGreeks('c', F, 26000, t, 0, 25000)
-    expect(g).toEqual({ iv: 0, delta: 0, gamma: 0, theta: 0, vega: 0 })
+    expect(g).toEqual({ iv: null, delta: 0, gamma: 0, theta: 0, vega: 0 })
+  })
+
+  it('gives a leg at the no-arbitrage bound no IV and the Greeks of its intrinsic value', () => {
+    const intrinsicOnly = (delta: number) => ({ iv: null, delta, gamma: 0, theta: 0, vega: 0 })
+    expect(legGreeks('c', F, 24000, t, 0, F)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', F, 20000, t, 0, F)).toEqual(intrinsicOnly(1))
+    expect(legGreeks('p', F, 21000, t, 0, 21000)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('p', F, 26000, t, 0, 26000)).toEqual(intrinsicOnly(-1))
+  })
+})
+
+/**
+ * Expected values from Black-76 written with math.erfc in Python, and its
+ * volatility found by bisection over sigma * sqrt(t): not from this module.
+ */
+describe('implied volatility above 500 percent', () => {
+  const F = 24000
+  const twoDays = 2 / 365
+  const oneSecond = 1 / (365 * 86400)
+
+  it('solves a call two days out at 600 percent and prices its Greeks there', () => {
+    const g = legGreeks('c', F, 26400, twoDays, 0, 3328.4919055857445)
+    expectClose(g?.iv ?? Number.NaN, 600, 1e-7, 'iv')
+    expectClose(g?.delta ?? Number.NaN, 0.502982075865889, 1e-7, 'delta')
+    expectClose(g?.gamma ?? Number.NaN, 3.742543654292068e-5, 1e-7, 'gamma')
+    expectClose(g?.theta ?? Number.NaN, -1063.087468704114, 1e-7, 'theta')
+    expectClose(g?.vega ?? Number.NaN, 7.087249791360761, 1e-7, 'vega')
+  })
+
+  it('solves a put at 750 percent with a 6.5 percent rate', () => {
+    const sigma = impliedVolatility(3556.6056051286873, 'p', F, 21000, twoDays, 0.065)
+    expectClose(sigma ?? Number.NaN, 7.5, 1e-7, 'sigma')
+  })
+
+  it('solves a stale price one second before the cut-off to its own volatility', () => {
+    expectClose(
+      impliedVolatility(10, 'c', F, 24000, oneSecond, 0) ?? Number.NaN,
+      5.865189057812988,
+      1e-7,
+      'at the money'
+    )
+    expectClose(
+      impliedVolatility(10, 'c', F, 24100, oneSecond, 0) ?? Number.NaN,
+      24.91030045156195,
+      1e-7,
+      'out of the money'
+    )
+  })
+
+  const intrinsicOnly = (delta: number) => ({ iv: null, delta, gamma: 0, theta: 0, vega: 0 })
+
+  it('reports no IV for a leg that needs more than 500 percent with under a day left', () => {
+    expect(legGreeks('c', F, 24000, oneSecond, 0, 10)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', F, 24100, oneSecond, 0, 10)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', F, 24000, oneSecond, 0, 300)).toEqual(intrinsicOnly(0))
+    expect(legGreeks('c', 24100, 24000, oneSecond, 0, 140)).toEqual(intrinsicOnly(1))
+  })
+
+  it('keeps the full delta of a deep in-the-money leg five minutes out', () => {
+    // 1002 is 2 points over intrinsic and solves to 618 percent (calls) and 593 (puts).
+    const fiveMinutes = 300 / (365 * 86400)
+    expect(legGreeks('c', F, 23000, fiveMinutes, 0, 1002)).toEqual(intrinsicOnly(1))
+    expect(legGreeks('p', F, 25000, fiveMinutes, 0, 1002)).toEqual(intrinsicOnly(-1))
+  })
+
+  it('draws the line at a day: 600 percent a minute inside it has no IV, a minute outside it does', () => {
+    expect(legGreeks('c', F, 24000, (86400 - 60) / (365 * 86400), 0, 2993.606214322437)).toEqual(
+      intrinsicOnly(0)
+    )
+    const outside = legGreeks('c', F, 24000, (86400 + 60) / (365 * 86400), 0, 2995.6687874000218)
+    expectClose(outside?.iv ?? Number.NaN, 600, 1e-7, 'iv a minute outside a day')
+  })
+
+  it('draws the line at 500 percent inside the day', () => {
+    const oneHour = 3600 / (365 * 86400)
+    expectClose(
+      legGreeks('c', F, 24000, oneHour, 0, 460.29890233814695)?.iv ?? Number.NaN,
+      450,
+      1e-7,
+      'iv at 450 percent an hour out'
+    )
+    expect(legGreeks('c', F, 24000, oneHour, 0, 562.5607912082596)).toEqual(intrinsicOnly(0))
+  })
+
+  it('finds no volatility for a call at its forward or a put at its strike', () => {
+    expect(impliedVolatility(F, 'c', F, 24000, twoDays, 0)).toBeNull()
+    expect(impliedVolatility(21000, 'p', F, 21000, twoDays, 0)).toBeNull()
   })
 })
 

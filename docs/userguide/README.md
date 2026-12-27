@@ -75,6 +75,7 @@ This guide takes you from zero to automated trading, covering everything from ba
 | Understand symbol formats | [Symbol Format Guide](./symbol-format/README.md) |
 | Connect TradingView | [Module 16](./16-tradingview-integration/README.md) |
 | Sign in the mobile or TV app | [Device sign-in](./device-sign-in.md) |
+| Run the Agent on Claude Code, Codex, OpenCode or Antigravity | [AI engines](./ai-engines.md) |
 | Build visual strategies | [Module 21](./21-flow-visual-builder/README.md) |
 | Get Telegram alerts | [Module 23](./23-telegram-bot/README.md) |
 | Use options and portfolio analytics | [Module 31](./31-tools/README.md) |
@@ -88,6 +89,8 @@ This guide takes you from zero to automated trading, covering everything from ba
 
 - **Developer Documentation**: [System design](../design/README.md) and [documentation index](../INDEX.md)
 - **Official Docs**: [docs.openalgo.in](https://docs.openalgo.in)
+- **Agent**: [what it can do, bots, engines and routines](https://docs.openalgo.in/new-features/agent)
+- **Mobile and TV apps**: [Mobile App](https://docs.openalgo.in/trading-platform/mobile-app) and [TV App](https://docs.openalgo.in/trading-platform/tv-app)
 - **Community**: [Discord](https://www.openalgo.in/discord)
 - **Video Tutorials**: [YouTube](https://www.youtube.com/@openalgo)
 

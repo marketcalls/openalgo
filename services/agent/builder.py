@@ -55,8 +55,17 @@ from zoneinfo import ZoneInfo
 from database import agent_db
 from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.engine_factory import create_db_engine
-from services.agent import chatgpt_oauth, chatgpt_plan, litellm_model, prompts, settings
+from services.agent import (
+    approval_levels,
+    chatgpt_oauth,
+    chatgpt_plan,
+    litellm_model,
+    prompts,
+    settings,
+)
 from services.agent import tools as agent_tools
+from services.agent.commands import levels as command_levels
+from services.agent.commands import prompt as command_prompt
 from services.agent.frames import ErrorKind
 from services.agent.providers import (
     litellm_kwargs,
@@ -176,7 +185,7 @@ DEFAULT_MAX_PROMPT_CHARS = 40000
 IST = ZoneInfo("Asia/Kolkata")
 
 #: The refusal for an engine model anywhere but a typed chat turn: the Agent chat
-#: or the agent panel on /trading.
+#: or the agent panel on /charts.
 ENGINE_CHAT_ONLY = "Engines answer in the Agent chat and the trading panel, for now."
 
 
@@ -416,7 +425,7 @@ def resolve_model(model_id: int | str | None = None) -> ResolvedModel:
     model_name = str(row.model_name or "").strip()
     base_url = str(row.base_url or "").strip() or None
     row_id = int(row.id)
-    display_name = str(row.display_name or model_name or f"model {row_id}")
+    display_name = str(agent_db.shown_name(row) or model_name or f"model {row_id}")
 
     # The key is fetched only to learn whether one exists. The plaintext is not
     # returned to the caller and does not leave this function.
@@ -1006,7 +1015,7 @@ def _mcp_section(
 
 
 def tool_prompt_sections(
-    context: ToolContext, *, approvals: bool = True
+    context: ToolContext, *, approvals: bool = True, own_web: bool = False
 ) -> list[prompts.PromptSection]:
     """The skills, connector and web source sections an engine turn with these tools
     is taught.
@@ -1015,19 +1024,42 @@ def tool_prompt_sections(
         context: The run's tool context, as the session asked.
         approvals: The run can ask the operator to approve a call; an engine
             turn cannot yet, so it is not taught ``request_mcp_action``.
+        own_web: The engine's own web search and page reading are on, in place of
+            OpenAlgo's web tools: it is taught the same sources, read with its own.
 
     Returns:
         The sections for the toolkits the run is offered, in prompt order.
     """
     return [
-        *skill_prompt_sections(context.surface, saves=context.turn_origin is None),
+        *skill_prompt_sections(context, saves=context.turn_origin is None),
         *_tool_sections(
             context.surface,
             build_session_state(context),
             approvals=approvals,
             connectors=context.connectors,
         ),
+        *_own_web_sections(own_web),
+        *_read_as_text_sections(context),
     ]
+
+
+def _own_web_sections(own_web: bool) -> list[prompts.PromptSection]:
+    """The web sources section of an engine turn with its own web tools on."""
+    if not own_web:
+        return []
+    from services.agent.web_prompt import web_prompt_section
+
+    section = web_prompt_section(settings.get_preferred_sources(), own_web_tools=True)
+    return [section] if section is not None else []
+
+
+def _read_as_text_sections(context: ToolContext) -> list[prompts.PromptSection]:
+    """What a turn whose answer is read as text is told: a chat app started it, or its
+    answer is also sent to chat apps."""
+    told = [prompts.CHAT_APP_SECTION] if context.in_chat_app else []
+    if context.sent_as_text:
+        told.append(prompts.SENT_AS_TEXT_SECTION)
+    return told
 
 
 @dataclass(frozen=True)
@@ -1055,19 +1087,32 @@ def switches_told(context: ToolContext) -> SwitchesTold:
     )
 
 
-def skill_prompt_sections(surface: str, *, saves: bool = True) -> list[prompts.PromptSection]:
-    """The skills offered on ``surface``, read from disk on every build so an edited
-    SKILL.md applies on the next message. A skill that cannot be read costs its
-    own line, never the run. ``saves`` is False on a turn not offered the saves
-    the skills end in."""
+def skill_prompt_sections(
+    context: ToolContext, *, saves: bool = True
+) -> list[prompts.PromptSection]:
+    """The skills on for the run's bot, read from disk on every build so an edited
+    SKILL.md applies on the next message, and the names of those off. A skill
+    that cannot be read costs its own line, never the run. ``saves`` is False on
+    a turn not offered the saves the skills end in."""
+    sections: list[prompts.PromptSection] = []
     try:
-        from services.agent.skills.prompt import skills_section
+        from services.agent.skills import catalog
+        from services.agent.skills.prompt import off_section, skills_section
 
-        section = skills_section(surface, saves=saves)
+        on = skills_section(catalog.loaded(context.skills, context.surface), saves=saves)
+        off = off_section(
+            context.skills_off,
+            card=bool(context.skills_off) and _offers(context, "skill_card"),
+        )
+        sections.extend(section for section in (on, off) if section is not None)
     except Exception:
         logger.exception("The agent skills section could not be built; continuing without it")
-        return []
-    return [section] if section is not None else []
+    return sections
+
+
+def _offers(context: ToolContext, key: str) -> bool:
+    """Whether a run's bot may be offered toolkit ``key`` on its surface."""
+    return any(spec.key == key for spec in agent_tools.select_specs(context, only=(key,)))
 
 
 def _tool_sections(
@@ -1139,6 +1184,26 @@ def _effective_trading_enabled(session_flag: Any) -> bool:
         return False
 
 
+def tool_hooks(context: ToolContext) -> list[Callable[..., Any]]:
+    """The hooks every tool of an API model's run goes through, outermost first.
+
+    The turn's result recorder, when the turn keeps results, comes before the
+    argument guard, so it keeps the answer the model is shown: a refusal of
+    the call's arguments already rewritten as a named correction, a saved key
+    already masked.
+    """
+    from services.agent import data_results, tool_guard
+
+    results = data_results.results_of(context)
+    recorder = [] if results is None else [data_results.recorder(results)]
+    return [
+        *recorder,
+        tool_guard.argument_guard,
+        tool_guard.asking_guard,
+        approval_levels.level_guard,
+    ]
+
+
 def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
     """Build the callable agno calls to decide which tools a run gets.
 
@@ -1196,12 +1261,18 @@ def tool_factory(context: ToolContext) -> Callable[..., list[Any]]:
             connectors=context.connectors,
             bot_id=context.bot_id,
             bot_setup=context.bot_setup,
+            commands=context.commands,
+            approval_level=context.approval_level,
             turn_origin=context.turn_origin,
             switches_off=context.switches_off,
+            skills=context.skills,
+            skill_toolkits=context.skill_toolkits,
+            skills_off=context.skills_off,
         )
         from services.agent import tool_directory
 
-        return tool_directory.as_sent(asked.surface, run_toolkits(asked))
+        sent = tool_directory.as_sent(asked.surface, run_toolkits(asked))
+        return approval_levels.for_api_run(sent, asked)
 
     return build_tools
 
@@ -1293,7 +1364,6 @@ def build_agent(
             and an HTTP status.
     """
     agent_cls, _litellm_cls, _db_cls = _require_agno()
-    from services.agent import tool_guard
 
     requested = model_id if model_id is not None else context.extras.get("model_id")
     resolved = resolve_model(requested)
@@ -1316,8 +1386,12 @@ def build_agent(
 
     state = build_session_state(context)
 
-    skill_sections = skill_prompt_sections(context.surface)
+    skill_sections = skill_prompt_sections(context)
     tool_sections = _tool_sections(context.surface, state, connectors=context.connectors)
+    taught = command_prompt.section(context.commands, command_levels.API)
+    if taught is not None:
+        tool_sections.append(taught)
+    tool_sections.extend(_read_as_text_sections(context))
 
     told = switches_told(context)
     system_prompt = prompts.build_system_prompt(
@@ -1328,7 +1402,7 @@ def build_agent(
         override=settings.get_system_prompt_override(),
         extra_sections=[*skill_sections, *tool_sections, *extra_sections],
         max_chars=max_prompt_chars,
-        toolkits=context.toolkits,
+        toolkits=context.offered_toolkits,
         switch_lines=told.lines,
         orders_named=told.orders_named,
     )
@@ -1361,9 +1435,7 @@ def build_agent(
         add_history_to_context=True,
         num_history_runs=num_history_runs,
         max_tool_calls_from_history=DEFAULT_MAX_TOOL_CALLS_FROM_HISTORY,
-        # Outermost on every tool: a call whose arguments pydantic refuses comes
-        # back to the model as a named correction rather than pydantic's text.
-        tool_hooks=[tool_guard.argument_guard, tool_guard.asking_guard],
+        tool_hooks=tool_hooks(context),
         markdown=True,
         # A verbatim system message, so the anti-injection rule is first and
         # stays first. Agno composes its own message from description and

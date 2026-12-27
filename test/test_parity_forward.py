@@ -271,7 +271,9 @@ def test_every_leg_keeps_its_volatility_when_the_atm_pair_is_bad():
     chain[2]["pe"]["ltp"] += 960.0
     expiry = datetime.now(IST) + timedelta(days=days)
 
-    _attach_chain_greeks(chain, expiry, _forward_from_chain(chain, 24000.0, 24000.0, expiry), None)
+    _attach_chain_greeks(
+        chain, expiry, _forward_from_chain(chain, 24000.0, 24000.0, expiry), None, "NFO", False
+    )
 
     others = [row for row in chain if row["strike"] != 24000.0]
     assert len(others) == 4

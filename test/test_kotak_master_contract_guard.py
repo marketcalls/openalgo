@@ -163,3 +163,34 @@ def test_a_good_refresh_still_replaces_the_table(kotak):
 
     assert symbols() == [f"NEW{i}" for i in range(6)]
     assert kotak.emitted[-1][1]["status"] == "success"
+
+
+def contract(symbol, token, exchange):
+    return {**row(symbol, token), "exchange": exchange}
+
+
+def stored():
+    return sorted((r.exchange, r.symbol) for r in mcd.SymToken.query.all())
+
+
+def test_a_token_shared_by_two_exchanges_keeps_both_contracts(kotak):
+    """Kotak reuses a token across exchanges; the later segment's row was lost."""
+    mcd.replace_symtoken_table(
+        [
+            ("BSE Cash", pd.DataFrame([contract("SILVERBEES", "590145", "BSE")])),
+            ("MCX", pd.DataFrame([contract("NATURALGAS27APR27FUT", 590145, "MCX")])),
+        ]
+    )
+
+    assert stored() == [("BSE", "SILVERBEES"), ("MCX", "NATURALGAS27APR27FUT")]
+
+
+def test_a_token_repeated_on_one_exchange_by_a_later_segment_is_still_dropped(kotak):
+    mcd.replace_symtoken_table(
+        [
+            ("NSE Cash", pd.DataFrame([contract("FIRST", "7", "NSE")])),
+            ("NSE F&O", pd.DataFrame([contract("SECOND", 7, "NSE")])),
+        ]
+    )
+
+    assert stored() == [("NSE", "FIRST")]

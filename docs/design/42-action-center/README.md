@@ -307,32 +307,35 @@ socket.on('pending_order_updated', () => {
 ### Tabbed Interface
 
 ```
-[Pending (3)]  [Approved]  [Rejected]  [All Orders]
+[Pending 3]  [Approved 15]  [Rejected]  [All Orders]
      ↓
-  (pulse animation when pending > 0)
+  (a warning count pill when pending > 0; Approved and Rejected
+   show a neutral count when above zero; nothing pulses)
 ```
 
 ### Statistics Dashboard
 
+Every record, whatever the tab:
+
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│  Pending: 3    │    Buy: 2    │    Sell: 1    │    Approved: 15 │
-│  (yellow)           (green)        (red)            (green)     │
-└─────────────────────────────────────────────────────────────────┘
+Pending Approval: 3 | Buy Orders: 2 | Sell Orders: 1 | Approved: 15 | Rejected: 0
 ```
+
+Pending Approval takes the warning tone when it is above zero; the other
+figures stay neutral.
 
 ### Order Table Columns
 
 | Column | Content |
 |--------|---------|
-| Strategy | Strategy name |
+| Strategy | Strategy name, with the API call (placeorder, smartorder, etc.) under it |
 | Symbol | Trading symbol |
-| Exchange | NSE/NFO/MCX badge |
-| Action | BUY (green) / SELL (red) |
+| Exchange | NSE/NFO/MCX tag (neutral) |
+| Action | BUY in the buy tone (blue) / SELL in the sell tone (orange) |
 | Quantity | Order quantity |
 | Price | Price or "MARKET" |
-| Order Type | placeorder/smartorder/etc |
-| Product | CNC/MIS/NRML badge |
+| Order Type | MARKET/LIMIT/SL/SL-M tag (neutral) |
+| Product | CNC/MIS/NRML tag (neutral) |
 | Created | Relative time ("5 min ago") |
 | Actions | Approve/Reject/Delete buttons |
 

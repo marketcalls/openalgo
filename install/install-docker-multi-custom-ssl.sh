@@ -517,6 +517,8 @@ ${BUILD_EXTRA_HOSTS_YAML}    container_name: ${PROJECT_NAME}-web
       - openalgo_strategies:/app/strategies
       - openalgo_keys:/app/keys
       - openalgo_tmp:/app/tmp
+      # appuser's home: the engines installed in the container and their sign-ins.
+      - openalgo_home:/home/appuser
       # Fails instead of creating a folder named .env when the file is missing.
       - type: bind
         source: ./.env
@@ -528,6 +530,7 @@ ${BUILD_EXTRA_HOSTS_YAML}    container_name: ${PROJECT_NAME}-web
       - FLASK_DEBUG=0
       - APP_MODE=standalone
       - TZ=Asia/Kolkata
+      - OPENALGO_CONTAINER=${PROJECT_NAME}-web
       # Resource limits auto-calculated for multi-instance deployment
       # See: https://github.com/marketcalls/openalgo/issues/822
       - OPENBLAS_NUM_THREADS=${THREAD_LIMIT}
@@ -559,6 +562,8 @@ volumes:
   openalgo_keys:
     driver: local
   openalgo_tmp:
+    driver: local
+  openalgo_home:
     driver: local
 EOF
 }

@@ -707,6 +707,16 @@ class ZerodhaWebSocket:
             self.logger.error(f"Error parsing binary message: {e}")
             return []
 
+    # Price divisor by segment (instrument_token & 0xff). Source: Kite websocket
+    # docs (https://kite.trade/docs/connect/v3/websocket/) and the official
+    # pykiteconnect, gokiteconnect and kiteconnectjs tickers.
+    _SEGMENT_PRICE_DIVISORS = {3: 10_000_000.0, 6: 10_000.0, 12: 10_000.0}  # cds, bcd, nco
+
+    @classmethod
+    def _price_divisor(cls, instrument_token: int) -> float:
+        """Return the divisor that turns an int32 price into a decimal price."""
+        return cls._SEGMENT_PRICE_DIVISORS.get(instrument_token & 0xFF, 100.0)
+
     def _parse_packet(self, packet: bytes) -> dict | None:
         """Parse individual packet with exchange info."""
         try:
@@ -714,8 +724,9 @@ class ZerodhaWebSocket:
                 return None
 
             instrument_token = struct.unpack(">I", packet[0:4])[0]
-            last_price_paise = struct.unpack(">i", packet[4:8])[0]
-            last_price = last_price_paise / 100.0
+            divisor = self._price_divisor(instrument_token)
+            last_price_raw = struct.unpack(">i", packet[4:8])[0]
+            last_price = last_price_raw / divisor
 
             if len(packet) == 8:
                 mode = self.MODE_LTP
@@ -750,17 +761,17 @@ class ZerodhaWebSocket:
                 # packets, so it must not go through the quote/full parser.
                 fields = struct.unpack(">7i", packet[0:28])
                 tick.update({
-                    "open_price": fields[4] / 100.0,
-                    "high_price": fields[2] / 100.0,
-                    "low_price": fields[3] / 100.0,
-                    "close_price": fields[5] / 100.0,
-                    "price_change": fields[6] / 100.0,
+                    "open_price": fields[4] / divisor,
+                    "high_price": fields[2] / divisor,
+                    "low_price": fields[3] / divisor,
+                    "close_price": fields[5] / divisor,
+                    "price_change": fields[6] / divisor,
                 })
                 tick["ohlc"] = {
-                    "open": fields[4] / 100.0,
-                    "high": fields[2] / 100.0,
-                    "low": fields[3] / 100.0,
-                    "close": fields[5] / 100.0,
+                    "open": fields[4] / divisor,
+                    "high": fields[2] / divisor,
+                    "low": fields[3] / divisor,
+                    "close": fields[5] / divisor,
                 }
                 if len(packet) == 32:
                     tick["exchange_timestamp"] = struct.unpack(">I", packet[28:32])[0]
@@ -771,26 +782,26 @@ class ZerodhaWebSocket:
                     fields = struct.unpack(">11i", packet[0:44])
                     tick.update({
                         "instrument_token": fields[0],
-                        "last_traded_price": fields[1] / 100.0,
-                        "last_price": fields[1] / 100.0,
+                        "last_traded_price": fields[1] / divisor,
+                        "last_price": fields[1] / divisor,
                         "last_traded_quantity": fields[2],
-                        "average_traded_price": fields[3] / 100.0,
-                        "average_price": fields[3] / 100.0,
+                        "average_traded_price": fields[3] / divisor,
+                        "average_price": fields[3] / divisor,
                         "volume_traded": fields[4],
                         "volume": fields[4],
                         "total_buy_quantity": fields[5],
                         "total_sell_quantity": fields[6],
-                        "open_price": fields[7] / 100.0,
-                        "high_price": fields[8] / 100.0,
-                        "low_price": fields[9] / 100.0,
-                        "close_price": fields[10] / 100.0,
+                        "open_price": fields[7] / divisor,
+                        "high_price": fields[8] / divisor,
+                        "low_price": fields[9] / divisor,
+                        "close_price": fields[10] / divisor,
                     })
 
                     tick["ohlc"] = {
-                        "open": fields[7] / 100.0,
-                        "high": fields[8] / 100.0,
-                        "low": fields[9] / 100.0,
-                        "close": fields[10] / 100.0,
+                        "open": fields[7] / divisor,
+                        "high": fields[8] / divisor,
+                        "low": fields[9] / divisor,
+                        "close": fields[10] / divisor,
                     }
                 except struct.error as e:
                     self.logger.debug(f"Could not parse extended quote: {e}")
@@ -816,7 +827,7 @@ class ZerodhaWebSocket:
                         base = depth_offset + (i * 12)
                         if base + 12 <= len(packet):
                             qty = struct.unpack(">I", packet[base:base + 4])[0]
-                            price = struct.unpack(">I", packet[base + 4:base + 8])[0] / 100.0
+                            price = struct.unpack(">I", packet[base + 4:base + 8])[0] / divisor
                             orders = struct.unpack(">H", packet[base + 8:base + 10])[0]
                             buy_depth.append({"quantity": qty, "price": price, "orders": orders})
 
@@ -824,7 +835,7 @@ class ZerodhaWebSocket:
                         base = depth_offset + 60 + (i * 12)
                         if base + 12 <= len(packet):
                             qty = struct.unpack(">I", packet[base:base + 4])[0]
-                            price = struct.unpack(">I", packet[base + 4:base + 8])[0] / 100.0
+                            price = struct.unpack(">I", packet[base + 4:base + 8])[0] / divisor
                             orders = struct.unpack(">H", packet[base + 8:base + 10])[0]
                             sell_depth.append({"quantity": qty, "price": price, "orders": orders})
 

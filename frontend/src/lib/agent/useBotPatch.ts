@@ -1,28 +1,29 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { agentQueryKeys, type BotListing, type BotValues, updateBot } from '@/api/agent'
+import {
+  agentQueryKeys,
+  type BotListing,
+  type BotRef,
+  type BotValues,
+  BUILTIN_REF,
+  updateBot,
+} from '@/api/agent'
 
 /**
- * Saves one or more of a bot's fields at once, showing them in every list
- * before the server answers and putting the old values back if it refuses.
- * One bot's saves reach the server in the order they were made, so a quick
- * on then off never ends on.
+ * Saves one or more of a bot's fields at once, the built-in bot's for
+ * `builtin`, showing them in every list before the server answers and putting
+ * the old values back if it refuses. One bot's saves reach the server in the
+ * order they were made, so a quick on then off never ends on.
  */
-export function useBotPatch(botId: number | null) {
+export function useBotPatch(ref: BotRef) {
   const queryClient = useQueryClient()
   return useMutation({
-    scope: { id: `agent-bot-${botId ?? 'builtin'}` },
-    mutationFn: (values: BotValues) => {
-      if (botId === null) throw new Error('The built-in bot has no settings to change')
-      return updateBot(botId, values)
-    },
+    scope: { id: `agent-bot-${ref}` },
+    mutationFn: (values: BotValues) => updateBot(ref, values),
     onMutate: async (values) => {
       await queryClient.cancelQueries({ queryKey: agentQueryKeys.bots() })
       const before = queryClient.getQueryData<BotListing>(agentQueryKeys.bots())
       if (before) {
-        queryClient.setQueryData<BotListing>(agentQueryKeys.bots(), {
-          ...before,
-          bots: before.bots.map((bot) => (bot.id === botId ? { ...bot, ...values } : bot)),
-        })
+        queryClient.setQueryData<BotListing>(agentQueryKeys.bots(), patched(before, ref, values))
       }
       return { before }
     },
@@ -31,9 +32,15 @@ export function useBotPatch(botId: number | null) {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.bots(), exact: true })
-      if (botId !== null) {
-        void queryClient.invalidateQueries({ queryKey: agentQueryKeys.botChanges(botId) })
-      }
+      void queryClient.invalidateQueries({ queryKey: agentQueryKeys.botChanges(ref) })
     },
   })
+}
+
+function patched(listing: BotListing, ref: BotRef, values: BotValues): BotListing {
+  if (ref === BUILTIN_REF) return { ...listing, builtin: { ...listing.builtin, ...values } }
+  return {
+    ...listing,
+    bots: listing.bots.map((bot) => (bot.id === ref ? { ...bot, ...values } : bot)),
+  }
 }

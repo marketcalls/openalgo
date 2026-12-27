@@ -13,6 +13,7 @@ import test_agent_bots as bot_tests
 import test_agent_inbox as inbox_tests
 
 from services.agent import chat_markdown, report_delivery, telegram_chat, whatsapp_chat
+from services.telegram_alert_service import telegram_alert_service
 
 USER = bot_tests.USER
 PAIRED_AT = datetime(2026, 12, 8, 9, 0)
@@ -155,6 +156,7 @@ def on_whatsapp(text: str) -> list[str]:
 def telegram(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], list[dict[str, Any]]]:
     """What a Telegram chat receives when its bot answers: each sendMessage call's body."""
     monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+    monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
 
     def say(text: str) -> list[dict[str, Any]]:
         posted: list[dict[str, Any]] = []
@@ -531,6 +533,7 @@ class TestApprovalOffers:
     def test_a_telegram_offer_is_sent_as_written(self, monkeypatch: pytest.MonkeyPatch) -> None:
         posted: list[dict[str, Any]] = []
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
 
         def answer(request: httpx.Request) -> httpx.Response:
             posted.append(json.loads(request.content))

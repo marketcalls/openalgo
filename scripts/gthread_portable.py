@@ -8,7 +8,7 @@ so what you run before pushing is what CI will run, and the two cannot drift.
 Usage::
 
     uv run python scripts/gthread_portable.py                 # every file, about 20 minutes
-    uv run python scripts/gthread_portable.py --part 2/3      # one part, as one CI cell runs it
+    uv run python scripts/gthread_portable.py --part 2/4      # one part, as one CI cell runs it
     uv run python scripts/gthread_portable.py --list          # print the files
     uv run python scripts/gthread_portable.py -- -x -k engine # extra pytest arguments
 
@@ -66,7 +66,7 @@ def job_command(workflow: Path = CI) -> tuple[list[str], list[str]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--part", help="run only part K of N, such as 2/3, as one CI cell does")
+    parser.add_argument("--part", help="run only part K of N, such as 2/4, as one CI cell does")
     parser.add_argument("--list", action="store_true", help="print the test files and stop")
     parser.add_argument("extra", nargs="*", help="more pytest arguments, after --")
     args = parser.parse_args(argv)

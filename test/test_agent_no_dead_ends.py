@@ -1,4 +1,4 @@
-"""No dead ends on any kind of model, the /trading Assistant panel included.
+"""No dead ends on any kind of model, the /charts Assistant panel included.
 
 A model that calls a tool before it has the tool's schema gets the schema back
 and a neutral step, never a red one; the option chain and Greeks, the payoff,
@@ -49,11 +49,13 @@ from services.agent import (
 )
 from services.agent import stream as agent_stream
 from services.agent import tools as agent_tools
+from services.agent.commands.levels import CommandGrant
 from services.agent.engines import bridge_host, bridge_tools, discovery
 from services.agent.engines import run as engine_run
 from services.agent.engines.claude import SPEC as CLAUDE_SPEC
 from services.agent.engines.claude_stream import ClaudeStream
 from services.agent.engines.turn import TurnRequest
+from services.agent.skills import registry as skill_registry
 from services.agent.tools import SURFACE_CHART, SURFACE_CHAT, ToolContext, agno_available
 from utils import stream_registry
 
@@ -63,7 +65,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "fixtures", "engines"
 from mcp_stdio_client import StdioMcpClient  # noqa: E402
 
 USER = "no-dead-ends-trader"
-#: The /trading Assistant panel runs the default agent on the chart surface.
+#: The /charts Assistant panel runs the default agent on the chart surface.
 MODEL_KINDS = ("api", "claude_code", "codex", "trading_panel")
 LEGS = [
     {"symbol": "NIFTY28NOV2524500CE", "side": "SELL"},
@@ -135,10 +137,18 @@ RUNS_BARE = {
     "get_positions": "reads every open position, with its card",
     "get_holdings": "reads every holding, with its card",
     "get_orderbook": "reads the day's order book, with its card",
+    "usage_report": "reads this week's agent usage, read-only",
 }
 #: Of those, the ones an engine is offered: the chart tools stay on the chart.
 RUNS_BARE_ON_ENGINES = frozenset(
-    {"list_indicators", "get_funds", "get_positions", "get_holdings", "get_orderbook"}
+    {
+        "list_indicators",
+        "get_funds",
+        "get_positions",
+        "get_holdings",
+        "get_orderbook",
+        "usage_report",
+    }
 )
 
 
@@ -175,6 +185,8 @@ def chat(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[int]:
 
 
 def _context(chat: int, surface: str = SURFACE_CHAT, **fields: Any) -> ToolContext:
+    """A run whose bot has every shipped skill on, unless the test names its skills."""
+    fields.setdefault("skills", skill_registry.builtin_names())
     return ToolContext(
         api_key="k",
         conversation_id=chat,
@@ -184,6 +196,14 @@ def _context(chat: int, surface: str = SURFACE_CHAT, **fields: Any) -> ToolConte
         extras={viz_sink.SINK_KEY: fields.pop("sink", viz_sink.new_sink())},
         **fields,
     )
+
+
+def _tool_payload(block: str) -> dict[str, Any]:
+    """The JSON inside a ``<tool_result>`` block."""
+    lines = block.strip().splitlines()
+    assert lines[0].startswith("<tool_result") and lines[-1] == "</tool_result>"
+    payload: dict[str, Any] = json.loads("\n".join(lines[1:-1]))
+    return payload
 
 
 def api_toolkits(context: ToolContext) -> list[Any]:
@@ -327,9 +347,11 @@ def tool_directory_names(tools: list[Any]) -> set[str]:
 class ClaudeChat:
     """A Claude Code turn: calls through the real bridge, read by its stream reader."""
 
-    def __init__(self, chat: int) -> None:
+    def __init__(self, chat: int, surface: str = SURFACE_CHAT) -> None:
         self.chat = chat
-        self.session = bridge_host.open_session(_context(chat), ask_trader=True, defer_tools=True)
+        self.session = bridge_host.open_session(
+            _context(chat, surface), ask_trader=True, defer_tools=True
+        )
         self.client = StdioMcpClient.from_entry(self.session.mcp_server)
         self.client.initialize()
         self.calls = 0
@@ -406,14 +428,18 @@ class ClaudeChat:
 class CodexChat:
     """A Codex turn: the fake app-server makes the calls through the real bridge."""
 
-    def __init__(self, chat: int, home: Path) -> None:
+    def __init__(self, chat: int, home: Path, surface: str = SURFACE_CHAT) -> None:
         self.chat = chat
         self.home = home
+        self.surface = surface
         self.session: bridge_host.BridgeSession | None = None
 
     def _open(self) -> bridge_host.BridgeSession:
         return bridge_host.open_session(
-            _context(self.chat), ask_trader=True, defer_tools=False, engine_defers=True
+            _context(self.chat, self.surface),
+            ask_trader=True,
+            defer_tools=False,
+            engine_defers=True,
         )
 
     def held(self, tool: str) -> bool:
@@ -537,6 +563,25 @@ class TestFirstCall:
 
         assert turn.steps == [(GREY, tool), (GREEN, tool), (RED, tool)]
 
+    @pytest.mark.parametrize("kind", ["claude_code", "codex"])
+    def test_beside_the_chart_a_guess_at_an_option_tool_is_grey_and_a_wrong_call_red(
+        self, kind: str, chat: int, request: pytest.FixtureRequest
+    ) -> None:
+        tool = "get_option_chain"
+        engine: ClaudeChat | CodexChat = (
+            ClaudeChat(chat, SURFACE_CHART)
+            if kind == "claude_code"
+            else CodexChat(chat, request.getfixturevalue("codex_home"), SURFACE_CHART)
+        )
+        right = {"underlying": "NIFTY", "exchange": "NSE_INDEX", "expiry_date": "28NOV25"}
+        try:
+            assert engine.reaches(tool) and not engine.held(tool)
+            turn = engine.turn([(tool, {}), (tool, right), (tool, {"sym": "NIFTY"})])
+        finally:
+            engine.close()
+
+        assert turn.steps == [(GREY, tool), (GREEN, tool), (RED, tool)]
+
     def test_a_bare_call_that_would_mean_nothing_runs_nothing(self, model: Any) -> None:
         turn = model.turn([("plot_payoff", {})])
 
@@ -614,6 +659,127 @@ class TestFirstCall:
 
         assert f"the one ending in __{prompts.UI_GUIDE_TOOL}" in with_tools
         assert "__" + prompts.UI_GUIDE_TOOL not in prompts.build_engine_system_prompt()
+
+    def test_claude_code_is_told_each_tool_to_call_by_the_name_in_its_tool_list(
+        self, chat: int
+    ) -> None:
+        from services.agent.engines import chat as engine_chat
+
+        tools = engine_chat.open_tools(_context(chat), CLAUDE_SPEC)
+        try:
+            prompt = engine_chat.system_prompt(tools=tools)
+            listed, bare = set(tools.bridge.allowed_tools), set(tools.bridge.tool_names)
+        finally:
+            tools.bridge.close()
+        called = [name for name in re.findall(r"`(\w+)`", prompt) if name in listed | bare]
+
+        assert tools.tool_prefix == f"mcp__{tools.bridge.name}__"
+        assert f"{tools.tool_prefix}{prompts.UI_GUIDE_TOOL}" in called
+        assert set(called) <= listed, f"named bare: {sorted(set(called) - listed)}"
+        assert f"by their full names, {tools.tool_prefix}<name>." in prompt
+
+    def test_codex_gets_no_prefix_and_is_told_the_names_its_tool_list_ends_in(
+        self, chat: int
+    ) -> None:
+        from services.agent.engines import chat as engine_chat
+        from services.agent.engines.codex import SPEC as CODEX_SPEC
+
+        tools = engine_chat.open_tools(_context(chat), CODEX_SPEC)
+        try:
+            prompt = engine_chat.system_prompt(tools=tools)
+            bare = set(tools.bridge.tool_names)
+        finally:
+            tools.bridge.close()
+        called = {name for name in re.findall(r"`(\w+)`", prompt) if name in bare}
+
+        assert tools.tool_prefix == ""
+        assert prompts.UI_GUIDE_TOOL in called
+        assert prompts.ENGINE_TOOL_NAMES_LINE in prompt
+        assert "mcp__" not in prompt
+        assert "by their full names" not in prompt
+
+    def test_claude_code_is_told_to_read_a_skill_by_the_names_in_its_tool_list(
+        self, chat: int
+    ) -> None:
+        from services.agent.engines import chat as engine_chat
+
+        tools = engine_chat.open_tools(_context(chat), CLAUDE_SPEC)
+        try:
+            prompt = engine_chat.system_prompt(tools=tools)
+            listed = set(tools.bridge.allowed_tools)
+        finally:
+            tools.bridge.close()
+        instructions, reference = (
+            f"{tools.tool_prefix}{tool}"
+            for tool in (prompts.SKILL_INSTRUCTIONS_TOOL, prompts.SKILL_REFERENCE_TOOL)
+        )
+        bare = re.findall(rf"(?<!\w)(?:{'|'.join(prompts.CALLED_BY_NAME)})(?!\w)", prompt)
+
+        assert {instructions, reference} <= listed
+        assert f"call {instructions} for it, then {reference} for each page" in " ".join(
+            prompt.split()
+        )
+        assert bare == []
+
+    @pytest.mark.parametrize("surface", [SURFACE_CHAT, SURFACE_CHART])
+    def test_claude_code_is_told_to_draw_by_the_names_in_its_tool_list(
+        self, chat: int, surface: str
+    ) -> None:
+        """A bare render_ui in the prompt was called bare, refused, and the chart dropped."""
+        from services.agent.engines import chat as engine_chat
+
+        tools = engine_chat.open_tools(_context(chat, surface), CLAUDE_SPEC)
+        try:
+            prompt = engine_chat.system_prompt(tools=tools)
+            listed = set(tools.bridge.allowed_tools)
+        finally:
+            tools.bridge.close()
+
+        for tool in ("render_ui", "show_data"):
+            assert f"{tools.tool_prefix}{tool}" in listed
+            assert f"{tools.tool_prefix}{tool}" in prompt, tool
+            bare = [
+                prompt[max(0, at.start() - 60) : at.end()]
+                for at in re.finditer(rf"(?<!\w){tool}(?!\w)", prompt)
+            ]
+            assert bare == [], tool
+
+    def test_a_skill_page_names_the_next_call_as_the_model_calls_it(
+        self, chat: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services.agent.engines import chat as engine_chat
+        from services.agent.skills import loader, registry
+        from services.agent.skills.registry import SkillSpec
+        from services.agent.tools.skills import SkillsToolkit
+
+        skill = tmp_path / "skills" / "long" / "SKILL.md"
+        skill.parent.mkdir(parents=True)
+        steps = "".join(f"Step {index}: check the level.\n" for index in range(2000))
+        skill.write_text(f"---\nname: long\ndescription: A long skill.\n---\n{steps}", "utf-8")
+        monkeypatch.setattr(loader, "REPO_ROOT", tmp_path)
+        spec = SkillSpec(
+            name="long", folder="skills/long", surfaces=frozenset({SURFACE_CHAT}), agent_notes=""
+        )
+        monkeypatch.setattr(registry, "SKILLS", (spec,))
+        tool = prompts.SKILL_INSTRUCTIONS_TOOL
+
+        tools = engine_chat.open_tools(_context(chat), CLAUDE_SPEC)
+        client = StdioMcpClient.from_entry(tools.bridge.mcp_server)
+        try:
+            client.initialize()
+            result = client.call_tool(tool, {"skill_name": "long"})
+        finally:
+            client.close()
+            tools.bridge.close()
+        on_engine = _tool_payload(result["content"][0]["text"])
+        on_api = _tool_payload(SkillsToolkit(_context(chat)).get_skill_instructions("long"))
+
+        assert tools.tool_prefix == f"mcp__{tools.bridge.name}__"
+        for page, called in ((on_engine, f"{tools.tool_prefix}{tool}"), (on_api, tool)):
+            assert page["next_offset"] is not None
+            assert page["note"].endswith(
+                f"Call {called} again with offset={page['next_offset']} to read the next page."
+            )
 
     def test_the_schema_answer_teaches_the_call_and_runs_nothing(self, chat: int) -> None:
         engine = ClaudeChat(chat)
@@ -774,7 +940,7 @@ class TestSwitchOff:
 
         assert not ORDER_TOOLS & asked.offered
         assert '"Let the agent place orders" [trading] in Agent settings, Trading' in asked.prompt
-        assert "never turn one on or say it was done." in asked.prompt
+        assert "and offer the closest thing; never turn one on or say it was done." in asked.prompt
         assert "cannot be done here" not in asked.prompt
         assert asked.card is not None
         assert asked.card["kind"] == switches.SETTING_CARD
@@ -874,6 +1040,29 @@ class TestSwitchOff:
 
         assert switches.chat_app_line(spec) is None
 
+    @pytest.mark.parametrize("surface", [SURFACE_CHAT, SURFACE_CHART])
+    def test_a_chat_s_own_level_card_opens_that_chat_on_the_agent_page(
+        self, chat: int, surface: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("HOST_SERVER", "https://algo.example.com")
+        off = frozenset({switches.Switch.CHAT_COMMAND_LEVEL.value})
+        context = replace(_context(chat, surface), switches_off=off)
+        functions = {name: f for kit in api_toolkits(context) for name, f in kit.functions.items()}
+
+        outcome = bridge_tools.run_function(
+            bridge_tools.prepare(functions[switches.SETTING_TOOL]),
+            {"switch": switches.Switch.CHAT_COMMAND_LEVEL.value},
+        )
+        sink = context.extras[viz_sink.SINK_KEY]
+        frames = viz_sink.frame_hook(sink)(switches.SETTING_TOOL, outcome.text)
+        spec = next(frame.to_dict() for frame in frames)["spec"]
+
+        assert spec["path"] == f"/agent/c/{chat}"
+        assert switches.chat_app_line(spec) == (
+            'Running commands in a container below Full access is off. Turn on "Full access" '
+            f"in this chat on the Agent page: https://algo.example.com/agent/c/{chat}"
+        )
+
     def test_a_chat_app_turn_with_trading_off_names_the_apps_switch(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -924,6 +1113,11 @@ class TestTheToolFactoryKeepsTheTurn:
             bot_setup=True,
             turn_origin=inbox.ROUTINE_ORIGIN,
             switches_off=frozenset({switches.Switch.CHAT_APP_TRADING.value}),
+            skills=frozenset({"openscript"}),
+            skill_toolkits=frozenset({"market"}),
+            skills_off=(("flow-builder", "Flow"),),
+            commands=CommandGrant(level="ask", folder="/work", bot_id=7, bot_name="Desk"),
+            approval_level="full",
         )
         carried = [field.name for field in fields(ToolContext) if field.name != "session_state"]
         unset = ToolContext(api_key="unset")
@@ -953,8 +1147,8 @@ class TestTheToolFactoryKeepsTheTurn:
 class TestNeverHandBack:
     RULE = (
         "Never ask the trader to run a script, open a terminal or install anything: use a tool "
-        "(live card, routine, connector, chart), or say what is missing and offer the closest "
-        "thing."
+        "(live card, routine, connector, chart); if none can, say what is missing and offer the "
+        "closest thing."
     )
 
     def test_the_rule_is_in_every_api_surface_and_the_engine_prompt(self, chat: int) -> None:

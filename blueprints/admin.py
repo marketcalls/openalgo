@@ -8,6 +8,7 @@ from flask import Blueprint, flash, jsonify, redirect, render_template, request,
 
 from database.market_calendar_db import (
     DEFAULT_MARKET_TIMINGS,
+    IST,
     SUPPORTED_EXCHANGES,
     Holiday,
     HolidayExchange,
@@ -479,6 +480,18 @@ def api_holiday_delete(id):
 # ============================================================================
 
 
+def _on_india_clock(timings: list[dict]) -> list[dict]:
+    """Each exchange's session as HH:MM in IST, whatever zone the server's clock is in."""
+    return [
+        {
+            "exchange": t["exchange"],
+            "start_time": datetime.fromtimestamp(t["start_time"] / 1000, IST).strftime("%H:%M"),
+            "end_time": datetime.fromtimestamp(t["end_time"] / 1000, IST).strftime("%H:%M"),
+        }
+        for t in timings
+    ]
+
+
 @admin_bp.route("/api/timings")
 @check_session_validity
 @limiter.limit(API_RATE_LIMIT)
@@ -487,21 +500,9 @@ def api_timings_list():
     try:
         timings_data = get_all_market_timings()
 
-        today = date.today()
+        today = datetime.now(IST).date()
         today_timings = get_market_timings_for_date(today)
-
-        # Convert epoch to readable time for today's timings (for display)
-        today_timings_formatted = []
-        for t in today_timings:
-            start_dt = datetime.fromtimestamp(t["start_time"] / 1000)
-            end_dt = datetime.fromtimestamp(t["end_time"] / 1000)
-            today_timings_formatted.append(
-                {
-                    "exchange": t["exchange"],
-                    "start_time": start_dt.strftime("%H:%M"),
-                    "end_time": end_dt.strftime("%H:%M"),
-                }
-            )
+        today_timings_formatted = _on_india_clock(today_timings)
 
         return jsonify(
             {
@@ -574,18 +575,7 @@ def api_timings_check():
         check_date = datetime.strptime(date_str, "%Y-%m-%d").date()
         check_timings = get_market_timings_for_date(check_date)
 
-        # Convert epoch to readable time
-        result_timings = []
-        for t in check_timings:
-            start_dt = datetime.fromtimestamp(t["start_time"] / 1000)
-            end_dt = datetime.fromtimestamp(t["end_time"] / 1000)
-            result_timings.append(
-                {
-                    "exchange": t["exchange"],
-                    "start_time": start_dt.strftime("%H:%M"),
-                    "end_time": end_dt.strftime("%H:%M"),
-                }
-            )
+        result_timings = _on_india_clock(check_timings)
 
         return jsonify({"status": "success", "date": date_str, "timings": result_timings})
     except Exception as e:

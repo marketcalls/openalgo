@@ -46,6 +46,7 @@ function checkBack(id: number, values: Partial<CheckBack> = {}): CheckBack {
   return {
     id,
     conversation_id: 7,
+    bot_id: null,
     note: 'Has NIFTY held 24000?',
     due_at: '2026-12-07T05:00:00+00:00',
     status: 'pending',
@@ -58,6 +59,43 @@ function checkBack(id: number, values: Partial<CheckBack> = {}): CheckBack {
 }
 
 describe('CheckBacks', () => {
+  it('says a paused check-back does not start, and where to resume it', () => {
+    render(
+      <CheckBacks
+        items={[checkBack(1, { status: 'paused' })]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+      />
+    )
+
+    expect(screen.getByRole('region', { name: 'Check-backs' })).toHaveTextContent(
+      'Paused, does not start until resumed on the Automations page (due Mon 7 Dec, 10:30 IST): Has NIFTY held 24000?'
+    )
+  })
+
+  it('changes where a paused one also sends, and it stays paused', async () => {
+    const onSendTo = vi.fn()
+    const item = checkBack(6, { status: 'paused', send_to: [] })
+    render(
+      <CheckBacks
+        items={[item]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+        channels={['telegram']}
+        onSendTo={onSendTo}
+      />
+    )
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Also send to: Has NIFTY held 24000?' })
+    )
+    await userEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Telegram' }))
+
+    expect(onSendTo).toHaveBeenCalledWith(item, 'telegram', true)
+  })
+
   it('says where its answer also goes and changes it from the menu', async () => {
     const onSendTo = vi.fn()
     const item = checkBack(5, { send_to: ['telegram'] })
@@ -200,7 +238,10 @@ describe('an opening the server wrote, in the thread', () => {
     expect(screen.queryByRole('button')).toBeNull()
   })
 
-  it("shows what a code run printed open, as the routine's text and not the bot's", () => {
+  it.each([
+    'code_run',
+    'routine',
+  ] as const)("shows what a code run printed open, as the routine's text and not the bot's (%s)", (origin) => {
     const run = createAgentMessage(
       'user',
       [
@@ -210,7 +251,7 @@ describe('an opening the server wrote, in the thread', () => {
         'NIFTY closed above 24000',
         '</outside_event>',
       ].join('\n'),
-      { origin: 'routine' }
+      { origin }
     )
     render(<Message message={run} onEdit={vi.fn()} />)
 

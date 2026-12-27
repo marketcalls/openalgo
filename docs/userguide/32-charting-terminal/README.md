@@ -2,7 +2,7 @@
 
 ## Introduction
 
-The **Charting Terminal** at `/trading` is where you read a chart and trade from
+The **Charting Terminal** at `/charts` is where you read a chart and trade from
 it. The terminal uses the pinned `openalgo-charts` package: a from-scratch canvas
 charting engine with 19 chart types, 113 built-in indicators plus any you write
 yourself, and 90 drawing tools, wired to the same broker session and market-data
@@ -13,15 +13,17 @@ and supply fields the live quote stream does not report.
 
 ## Opening It
 
-Navigate to **Trading** in the top bar, or go to
-`http://127.0.0.1:5000/trading`.
+Choose **Charts** under **Terminals** in the side rail (in the top bar if you
+chose that style, or in the bottom bar on a phone), or go to
+`http://127.0.0.1:5000/charts`. The page used to be called Trading, at `/trading`;
+old links and bookmarks still open it, with the symbol they name.
 
 You need an API key before the chart can load history. If none exists the page
 says so and links to `/apikey`.
 
 ## The Layout
 
-The terminal occupies the full viewport with no application navbar. **Dashboard**, the mode switch, theme toggle and profile menu stay accessible in its toolbar; the other controls can scroll or collapse to icons as the screen narrows. The broker badge appears where space permits. **Live/Analyze** has the same instance-wide effect as it does elsewhere in OpenAlgo.
+The terminal occupies the full viewport without the app's own navigation (the side rail, or the top bar if you chose that style). **Dashboard**, the mode switch, theme toggle and profile menu stay accessible in its toolbar; the other controls can scroll or collapse to icons as the screen narrows. The broker badge appears where space permits. **Live/Analyze** has the same instance-wide effect as it does elsewhere in OpenAlgo.
 
 | Region | What it holds |
 |---|---|
@@ -232,7 +234,7 @@ remain available until every replacement chart has loaded successfully. Loading
 locks chart interactions and order entry; a failed load leaves the previous grid
 in place and displays the error. **Cancel workspace loading** keeps the previous
 grid and releases the pending charts. Workspace changes turn One-Click off. The last
-successfully opened workspace is restored when the trading page reloads.
+successfully opened workspace is restored when the Charts page reloads.
 
 **New workspace** opens a clean single chart for BHEL on NSE at a five-minute
 interval, using the entered name. **Rename**, **Duplicate** and **Delete** manage
@@ -626,14 +628,14 @@ alone. Start a finished alert again from the rail, and if its expiry has passed,
 give it a new one first.
 
 **The log outlives the tab.** A firing is written to the database as it happens
-and read back the next time `/trading` opens, so closing the browser at four
+and read back the next time `/charts` opens, so closing the browser at four
 o'clock no longer takes the afternoon with it, and an alert that fired while you
 were on another screen still leaves a row. Each row also names the channels that
 accepted the message, so a firing that reached nobody can be told apart from one
 that never happened. **Clear** on the Log tab empties it for good.
 
 This is a record, not a scheduler. Alerts are still evaluated by the chart that
-is open, so an alert still only fires while `/trading` is running; what changed
+is open, so an alert still only fires while `/charts` is running; what changed
 is what is left behind afterwards. Firings are kept for 90 days.
 
 **Intrabar touch** is the default. It fires the moment the price is reached,

@@ -45,7 +45,7 @@ master behind them:
 - WebSocket: authenticate, ping, subscribe/unsubscribe (LTP / Quote / Depth),
   batch subscription, mode switching, unsubscribe-all, order updates
 - Master contract / `symtoken` integrity
-- The `/trading` chart terminal and `/historify`, through the history they
+- The `/charts` chart terminal and `/historify`, through the history they
   read (§5.1, §5.2)
 
 ### 0.2 Explicitly out of scope
@@ -295,7 +295,7 @@ bug the matrix exists to catch.
 | QT-09 | Price de-scaling | Quoted `ltp` matches the depth `ltp` and the last history candle close to within a tick — catches paise-vs-rupee (x100) errors |
 | QT-10 | Unsupported exchange | Fails fast with a clear message |
 | QT-11 | Unknown symbol | Clean 404/400 |
-| QT-12 | Concurrent quote and depth for one instrument (brokers whose REST quote is served from the WebSocket: AliceBlue, Pocketful, Motilal, Nubra, Tradejini; SKIP with reason otherwise) | 8 parallel `/quotes` plus `/depth` for one symbol all return data; none times out because another request unsubscribed it |
+| QT-12 | Concurrent quote and depth for one instrument (brokers whose REST quote is served from the WebSocket: AliceBlue, Pocketful, Motilal, Tradejini; SKIP with reason otherwise) | 8 parallel `/quotes` plus `/depth` for one symbol all return data; none times out because another request unsubscribed it |
 | QT-13 | Early return (same brokers) | A quote for a liquid instrument returns well under the old fixed wait (around 0.2 to 0.5 s, not 2 s); record it under the latency section |
 
 ### 4.2 MultiQuotes
@@ -357,13 +357,13 @@ not just the presence of a value.
 | HS-20 | Host time zone | Rerun HS-02, HS-03, HS-07 and HS-09 with the server process `TZ=UTC`: identical results (Angel #2176, #2290) |
 | HS-21 | Per-bar volume | Summed 1m volume over a session is within a few percent of that day's daily volume, and successive 1m volumes are not monotonically rising (a running total, Groww #2194) |
 | HS-22 | Multi-day vs single-day | For 5m and 1h over 3 sessions, each day's last bar equals the same bar fetched with `start == end` for that day (Shoonya #2360) |
-| HS-23 | No bar outside the session, bars on the grid | No intraday bar starts at or after the exchange's close from the market calendar (Dhan #2308) or before the open (no 09:14 pre-open bar); every 1m and 5m bar starts on the 09:15 grid, and /trading derived 45m and 2h load without a boundary error (Nuvama #2461) |
+| HS-23 | No bar outside the session, bars on the grid | No intraday bar starts at or after the exchange's close from the market calendar (Dhan #2308) or before the open (no 09:14 pre-open bar); every 1m and 5m bar starts on the 09:15 grid, and /charts derived 45m and 2h load without a boundary error (Nuvama #2461) |
 | HS-24 | Failure vs empty | An invalid symbol, or a request under a revoked token, is a clean error, never an empty success. A holiday-only window is an empty success, returned quickly with no retries visible in the latency (Fyers #2438) |
 | HS-25 | Lookback horizon | A range starting beyond the broker's maximum lookback returns the available part or an empty success, never a 400 or 500 (Kotak #2094) |
 
-### 5.1 `/trading` chart terminal
+### 5.1 `/charts` chart terminal
 
-`/trading` draws whatever `/history` returns, so it is audited through
+`/charts` draws whatever `/history` returns, so it is audited through
 `/history` (`source=api`), one sample per exchange in `supported_exchanges`
 (the §1.3 slots `EQ_LIQUID`, `EQ_BSE`, `IDX_NSE`, `IDX_BSE`, `IDX_MCX`,
 `IDX_GLOBAL`, `FUT_<exchange>`, `OPT_ATM_CE_<exchange>`). An exchange no slot
@@ -386,12 +386,13 @@ of 1m).
 
 | ID | Check | Pass criteria |
 | --- | --- | --- |
-| TR-01 | Page route | `GET /trading` answers 200 (the React shell) or a sign-in redirect, never a 404 |
+| TR-01 | Page route | `GET /charts` answers 200 (the React shell) or a sign-in redirect, never a 404 |
 | TR-02 | Interval coverage | Every minute and hour preset is native or buildable from a native one (seconds only where the broker serves some), and `D` is native. The native and built sets are recorded in the report |
 | TR-03 | Drawable candles, per exchange | Every native interval over the chart's range: ascending as the API sends them, unique timestamps, no zero price, `low <= open,close <= high`, `volume >= 0`. An interval with no bars is a WARN (the chart shows "No data"), correct only for a contract that has not traded |
-| TR-04 | Built-interval sources in session, per exchange | No source bar of 2m, 45m, 3h or 4h lies outside the calendar session for its day, **special sessions included**: on Muhurat day the session is only the hours the calendar gives it (2026: 14:20 to 15:30, F&O to 15:40). A failure names every interval `/trading` will refuse. TradeSmart failed on NSE, BSE and their indices (Muhurat 1m bars from 14:05; BSE 15m and 1h bars at 14:15), BFO (09:09 to 09:12 and 15:41 bars) and CDS (Muhurat bars to 15:39) until its history kept bars inside the session (the fix Flattrade made in #2482) |
+| TR-04 | Built-interval sources in session, per exchange | No source bar of 2m, 45m, 3h or 4h lies outside the calendar session for its day, **special sessions included**: on Muhurat day the session is only the hours the calendar gives it (2026: 14:20 to 15:30, F&O to 15:40). A failure names every interval `/charts` will refuse, and a source history the broker refuses (a 1s query across two dates, say) is named against its interval and does not stop the other intervals being checked: TR-03, TR-04 and TR-05 report every interval in one row. TradeSmart failed on NSE, BSE and their indices (Muhurat 1m bars from 14:05; BSE 15m and 1h bars at 14:15), BFO (09:09 to 09:12 and 15:41 bars) and CDS (Muhurat bars to 15:39) until its history kept bars inside the session (the fix Flattrade made in #2482) |
 | TR-05 | Session and grid, every native interval | No bar before the open or at or after the close on any native intraday interval; 1m and 5m bars start on the session open's grid (HS-23). A native 3m, 10m or 15m bar on the broker's own clock is drawn as sent and is not asserted on the grid |
 | TR-06 | Newest daily candle | Drawable (an untraded contract's quote has open and low 0: copying them into today's candle draws a bar from 0 that flattens the scale), and today's close within 2% of `ltp` |
+| TR-07 | Daily history behind Q and Y loads in time | The widest daily reads the chart makes (thirty years for Y, ten for Q) answer within 12 s (WARN above) and 30 s (FAIL above). A broker that pages D a year at a time with a pause between requests took 37 s for thirty years though every candle was valid, so Q and Y stayed on the loading card |
 
 The visual pass is not automated: each interval drawn, the price label moving
 on a liquid contract, and the console clean. Two behaviours are correct and
@@ -718,7 +719,7 @@ capability gate returns **501** and that 501 is itself the assertion.
 | WS-07 | **Subscribe LTP, multiple symbols in one message** | Frames for every symbol |
 | WS-08 | **Subscribe Quote, single and multiple** | `mode: 2` frames with `ltp` and, where the broker's feed carries them, `open`, `high`, `low`, `close`, `volume`, `timestamp`. A field the feed lacks is absent (see `websockets-format.md`, Field availability); a field sent as 0 is a fail |
 | WS-09 | **Subscribe Depth, single and multiple**, `depth: 5` | `mode: 3` frames with 5 buy + 5 sell levels, `totalbuyqty`, `totalsellqty` |
-| WS-10 | Depth levels 20 / 30 / 50 | Only for levels `get_supported_depth_levels()` claims. An over-declared level surfaces as a client-side `UNSUPPORTED_DEPTH_LEVEL`; an under-declared one means a working feature is unreachable. Both are findings |
+| WS-10 | Depth levels 20 / 30 / 50 / 200 | Only for levels `get_supported_depth_levels()` claims. An over-declared level surfaces as a client-side `UNSUPPORTED_DEPTH_LEVEL`; an under-declared one means a working feature is unreachable. Both are findings |
 | WS-11 | **Every exchange in `supported_exchanges`** | LTP, Quote and Depth each verified per exchange |
 | WS-12 | **Indices — `NSE_INDEX` and `BSE_INDEX`** | Subscribe succeeds and frames arrive. Index streaming frequently uses a separate broker exchange code from index REST quotes |
 | WS-13 | **Quote frame sanity — no zero values** | Every field present in the frame is non-zero for a liquid instrument; absent is a pass when the feed lacks the field, 0 is a fail. A `close` of `0.02` or similar is the classic binary-offset bug |
@@ -894,7 +895,7 @@ Rules the report must follow:
 3. Symbol services (§3) — resolves the test symbol matrix.
 4. Market data (§4, §5) — read-only, safe, and the fastest way to find the
    deep bugs (index quote vocabulary, price scaling, timestamp offsets).
-   `/trading` (§5.1) and `/historify` (§5.2) follow history, reusing its
+   `/charts` (§5.1) and `/historify` (§5.2) follow history, reusing its
    fetches.
 5. Options services (§6) — exercises the batch quote path under real load.
 6. WebSocket market data (§11) — start the order-update subscription here and

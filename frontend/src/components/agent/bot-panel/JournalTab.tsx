@@ -105,7 +105,11 @@ function JournalBody({ journal, onOpenChat }: { journal: BotJournal; onOpenChat?
         count={journal.calls.length}
       >
         {journal.calls.map((call) => (
-          <CallRow key={call.id} call={call} onOpenChat={onOpenChat} />
+          <CallRow
+            key={`${call.imported ? 'imported' : 'own'}-${call.id}`}
+            call={call}
+            onOpenChat={onOpenChat}
+          />
         ))}
         {journal.more_calls && <MoreLine />}
       </JournalSection>
@@ -192,13 +196,19 @@ function CallRow({ call, onOpenChat }: { call: JournalCall; onOpenChat?: () => v
       </div>
       {call.line && <p className="break-words font-mono text-[11px]">{call.line}</p>}
       <p className="text-[11px] text-muted-foreground">
-        In{' '}
-        <ChatLink
-          conversationId={call.conversation_id}
-          chat={call.chat}
-          deleted={call.chat_deleted}
-          onOpenChat={onOpenChat}
-        />
+        {call.imported ? (
+          <>Imported, from the chat {call.chat || 'Untitled chat'}</>
+        ) : (
+          <>
+            In{' '}
+            <ChatLink
+              conversationId={call.conversation_id}
+              chat={call.chat}
+              deleted={call.chat_deleted}
+              onOpenChat={onOpenChat}
+            />
+          </>
+        )}
         {call.order_ids.length > 0 && <>, order {call.order_ids.join(', ')}</>}
       </p>
     </li>

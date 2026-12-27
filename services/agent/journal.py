@@ -1,7 +1,8 @@
 """A bot's journal: what it did on one IST day.
 
 The day's tool calls that change something, each with how it ended and whether
-it ran on paper; the answers it gave, each cut to a line; and what its model
+it ran on paper, and those brought from another OpenAlgo with an agent file;
+the answers it gave, each cut to a line; and what its model
 calls spent. Read from the trade audit, the chats and the usage ledger, never
 written: deleting a chat takes its answers out of the journal and leaves its
 calls and spend, as it leaves them in the audit and the month's usage.
@@ -14,7 +15,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from database import agent_db
+from database import agent_db, agent_transfer_db
 from services.agent import memory
 from utils.logging import get_logger
 
@@ -49,6 +50,9 @@ class Call:
     conversation_id: int | None
     chat: str | None
     chat_deleted: bool
+    #: Brought from another OpenAlgo with an agent file: ``chat`` is its chat's
+    #: title there, and nothing here links to it.
+    imported: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,12 +147,46 @@ def tool_names(tools: Any) -> list[str]:
     return names
 
 
+def _own(call: agent_db.JournalCall, titles: dict[int, str | None]) -> Call:
+    return Call(
+        id=call.id,
+        at=call.at,
+        tool=call.tool,
+        line=args_line(call.args),
+        outcome=outcome(call),
+        paper=call.paper,
+        order_ids=[str(order_id) for order_id in call.order_ids or []],
+        conversation_id=call.conversation_id,
+        chat=titles.get(call.conversation_id) if call.conversation_id else None,
+        chat_deleted=call.conversation_id is not None and call.conversation_id not in titles,
+    )
+
+
+def _imported(row: agent_db.AgImportedCall) -> Call:
+    return Call(
+        id=row.id,
+        at=row.at,
+        tool=row.tool,
+        line=row.line,
+        outcome=row.outcome,
+        paper=row.paper,
+        order_ids=[str(order_id) for order_id in row.order_ids or []],
+        conversation_id=None,
+        chat=row.chat,
+        chat_deleted=False,
+        imported=True,
+    )
+
+
 def read(user_id: str, bot_id: int | None, day: date) -> Day | None:
     """The journal of ``bot_id`` (None: the built-in bot) on ``day``; None when the store
     cannot be read."""
     start, end = bounds(day)
     try:
         calls = agent_db.journal_calls(user_id, bot_id, start, end, ROWS + 1)
+        brought = agent_transfer_db.imported_calls(
+            user_id, bot_id, start=start, end=end, limit=ROWS + 1
+        )
         replies = agent_db.journal_replies(user_id, bot_id, start, end, ROWS + 1)
         spend = agent_db.journal_spend(user_id, bot_id, start, end)
         titles = agent_db.conversation_titles(
@@ -158,27 +196,16 @@ def read(user_id: str, bot_id: int | None, day: date) -> Day | None:
         agent_db.db_session.rollback()
         logger.exception("Could not read the journal of bot %s", bot_id)
         return None
+    shown = sorted(
+        [*(_own(call, titles) for call in calls), *map(_imported, brought)],
+        key=lambda call: call.at,
+    )
     return Day(
         day=day,
         previous=day - timedelta(days=1),
         next=None if day >= today() else day + timedelta(days=1),
-        calls=[
-            Call(
-                id=call.id,
-                at=call.at,
-                tool=call.tool,
-                line=args_line(call.args),
-                outcome=outcome(call),
-                paper=call.paper,
-                order_ids=[str(order_id) for order_id in call.order_ids or []],
-                conversation_id=call.conversation_id,
-                chat=titles.get(call.conversation_id) if call.conversation_id else None,
-                chat_deleted=call.conversation_id is not None
-                and call.conversation_id not in titles,
-            )
-            for call in calls[:ROWS]
-        ],
-        more_calls=len(calls) > ROWS,
+        calls=shown[:ROWS],
+        more_calls=len(shown) > ROWS,
         replies=[
             Reply(
                 id=reply.id,
@@ -216,6 +243,7 @@ def to_dict(day: Day) -> dict[str, Any]:
                 "conversation_id": None if call.chat_deleted else call.conversation_id,
                 "chat": call.chat,
                 "chat_deleted": call.chat_deleted,
+                "imported": call.imported,
             }
             for call in day.calls
         ],

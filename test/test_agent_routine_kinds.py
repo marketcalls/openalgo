@@ -367,14 +367,30 @@ class TestTheRunner:
             """
             import resource
             for name in ("RLIMIT_CPU", "RLIMIT_NOFILE"):
-                soft, hard = resource.getrlimit(getattr(resource, name))
-                print(name, soft == hard)
+                print(name, *resource.getrlimit(getattr(resource, name)))
             """
         )
 
         outcome = routine_code.run(script, seconds=20, handed={})
 
-        assert outcome.output == "RLIMIT_CPU True\nRLIMIT_NOFILE True", outcome
+        cpu, files = outcome.output.splitlines()
+        assert cpu == "RLIMIT_CPU 20 21", outcome
+        name, soft, hard = files.split()
+        assert name == "RLIMIT_NOFILE" and soft == hard, outcome
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="RLIMIT_CPU is POSIX")
+    def test_a_run_busy_past_its_time_is_stopped_for_its_time(self) -> None:
+        script = code(
+            """
+            while True:
+                pass
+            """
+        )
+
+        outcome = routine_code.run(script, seconds=3, handed={})
+
+        assert outcome.stopped == routine_code.STOPPED_FOR_TIME, outcome
+        assert outcome.failure() == "It ran past its time limit of 3 seconds, so it was stopped."
 
     @pytest.mark.skipif(sys.platform != "win32", reason="a Job Object is Windows")
     def test_a_run_starts_at_most_its_share_of_processes(
@@ -409,6 +425,27 @@ class TestTheRunner:
         outcome = routine_code.run(script, seconds=20, handed={})
         assert not outcome.ok
         assert outcome.stopped == routine_code.STOPPED_FOR_MEMORY or "Memory" in outcome.errors
+
+    @pytest.mark.skipif(sys.platform != "win32", reason="a Job Object is Windows")
+    def test_a_run_cannot_commit_past_its_memory_cap_between_two_polls(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(routine_code, "MEMORY_MB", 256)
+        script = code(
+            """
+            import time
+            started = time.monotonic()
+            try:
+                held = "a" * 2_000_000_000
+            except MemoryError:
+                print("refused", round(time.monotonic() - started, 2))
+            """
+        )
+
+        outcome = routine_code.run(script, seconds=20, handed={})
+
+        assert outcome.output.split()[:1] == ["refused"], outcome
+        assert float(outcome.output.split()[1]) < routine_code.MEMORY_EVERY_SECONDS
 
     def test_an_error_is_told_by_its_last_line(self) -> None:
         outcome = routine_code.run("1 / 0\n", seconds=20, handed={})
@@ -484,7 +521,7 @@ class TestCodeRoutines:
         assert run["output"] == "NIFTY closed above 24000"
         assert run["duration_ms"] is not None
         [message] = agent_db.list_messages(run["conversation_id"])
-        assert (message["role"], message["origin"]) == ("user", routines.ORIGIN)
+        assert (message["role"], message["origin"]) == ("user", agent_db.CODE_RUN_ORIGIN)
         assert message["content"].endswith(
             '<outside_event source="code" trust="outside" routine="Desk">\n'
             "NIFTY closed above 24000\n</outside_event>"
@@ -493,6 +530,51 @@ class TestCodeRoutines:
         [said] = reported()
         assert "NIFTY closed above 24000" in said
         assert ai_runs(routine_id) == 0
+
+    def test_a_turn_in_the_run_s_chat_reads_what_the_code_printed(self) -> None:
+        from blueprints import agent as agent_routes
+
+        routine_id = made("code", code="print('NIFTY closed above 24000')\n")
+        routines.run_due(Starter(), NOW)
+        [run] = runs(routine_id)
+        turn_bot = agent_routes._TurnBot(bots.builtin(), None, username=routine_tests.USER)
+
+        sections = turn_bot.sections(run["conversation_id"], trades_alone=False)
+
+        [printed] = [s for s in sections if s.key == reports.CODE_OUTPUT_SECTION_KEY]
+        assert '<outside_event source="code" trust="outside" routine="Desk">' in printed.body
+        assert "NIFTY closed above 24000" in printed.body
+        assert reports.code_output_section(bot_tests.conversation()) is None
+
+    def test_the_output_is_read_from_its_one_row_not_from_the_chat_s_messages(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def every_message(*_args: Any, **_kwargs: Any) -> list[dict]:
+            raise AssertionError("read the whole chat")
+
+        routine_id = made("code", code="print('NIFTY closed above 24000')\n")
+        routines.run_due(Starter(), NOW)
+        [run] = runs(routine_id)
+        monkeypatch.setattr(agent_db, "list_messages", every_message)
+
+        printed = reports.code_output_section(run["conversation_id"])
+
+        assert printed is not None and "NIFTY closed above 24000" in printed.body
+        assert reports.code_output_section(bot_tests.conversation()) is None
+
+    def test_a_fresh_start_leaves_the_output_behind(self) -> None:
+        from services.agent import compaction
+
+        routine_id = made("code", code="print('NIFTY closed above 24000')\n")
+        routines.run_due(Starter(), NOW)
+        [run] = runs(routine_id)
+        chat = run["conversation_id"]
+        agent_db.add_message(chat, "assistant", "Noted.")
+
+        row, reason = compaction.start_fresh(chat)
+
+        assert row is not None, reason
+        assert reports.code_output_section(chat) is None
 
     def test_a_code_routine_that_prints_nothing_says_nothing(self) -> None:
         routine_id = made("code", code="x = 1\n")

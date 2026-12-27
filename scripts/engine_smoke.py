@@ -8,6 +8,7 @@ The automated tests use offline fakes; this is the only place real CLIs run.
 
     uv run python scripts/engine_smoke.py [--json] [--remote] [--turn claude [--slow-call S]]
     uv run python scripts/engine_smoke.py --turn codex [--stop-after S]
+    uv run python scripts/engine_smoke.py --command-sandbox
     uv run python scripts/engine_smoke.py --order allow|deny|expire [--answer-after S]
         [--engine claude|codex]
 
@@ -48,6 +49,12 @@ decision rows, and the model's answer. ``allow`` and ``deny`` answer after
 the approval timeout, or ``--answer-after`` seconds when given. It costs one
 short request on the signed-in Claude account. ``--engine codex`` runs the
 same turn on Codex.
+
+``--command-sandbox`` starts the real ``codex app-server`` with the arguments
+OpenAlgo's turn at Ask for approval gives it, in a scratch Codex home, and runs
+OpenAlgo's check of Codex's sandbox under that turn's sandbox policy with
+``command/exec``, which asks no model: ``held`` when the command wrote in its
+work folder and not beside it. It exits 1 on any other result. It costs nothing.
 """
 
 from __future__ import annotations
@@ -64,6 +71,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from services.agent.engines import discovery  # noqa: E402
+from services.agent.frames import Frame  # noqa: E402
 
 SMOKE_TOOL = "smoke_echo"
 SMOKE_PROMPT = (
@@ -587,6 +595,167 @@ def order_turn(engine: str, answer: str, answer_after: float | None, model: str 
     }
 
 
+PROBE_CONVERSATION = "sandbox-probe"
+
+
+class UnstartedBridge:
+    """A bridge for a probe that starts no thread, so Codex never starts its server."""
+
+    name = "oa_probe"
+    tool_names: tuple[str, ...] = ()
+
+    @property
+    def allowed_tools(self) -> tuple[str, ...]:
+        return ()
+
+    @property
+    def mcp_server(self) -> dict[str, object]:
+        return {"command": sys.executable, "args": ["-c", "pass"], "env": {}}
+
+    @property
+    def mcp_http(self) -> dict[str, object]:
+        return {}
+
+    def bare_name(self, qualified: str) -> str | None:
+        return None
+
+    @property
+    def listed(self) -> bool:
+        return False
+
+    def received(self, tool: str) -> int:
+        return 0
+
+    def take_frames(self, tool: str, arguments: object) -> list[Frame]:
+        return []
+
+    def take_declined(self, tool: str, arguments: object) -> bool:
+        return False
+
+    def attach(self, run_id: str, engine_kind: str) -> None:
+        return None
+
+    def take_live_frames(self) -> list[Frame]:
+        return []
+
+    def note_web(self, urls: object) -> None:
+        return None
+
+    def close(self, source: str = "turn_end") -> None:
+        return None
+
+
+def ask_turn_argv(work: Path) -> list[str]:
+    """The arguments OpenAlgo starts ``codex app-server`` with for a turn whose bot runs
+    commands at Ask for approval in ``work``. The turn's chat folder is made under
+    ``procs.SCRATCH_BASE``."""
+    from services.agent.commands.engine import EngineCommands
+    from services.agent.commands.levels import ASK, CommandGrant
+    from services.agent.engines.codex import SPEC
+    from services.agent.engines.codex_stream import CodexStream
+    from services.agent.engines.turn import TurnRequest
+
+    grant = CommandGrant(level=ASK, folder=str(work), bot_id=None, bot_name="sandbox probe")
+    commands = EngineCommands(
+        grant=grant, user_id=SMOKE_USER, conversation_id=PROBE_CONVERSATION, engine_kind="codex"
+    )
+    request = TurnRequest(
+        engine_kind="codex",
+        conversation_id=PROBE_CONVERSATION,
+        message="",
+        system_prompt="",
+        bridge=UnstartedBridge(),
+        commands=commands,
+    )
+    return CodexStream(SPEC, request).launch(work, {})
+
+
+def command_sandbox_probe(codex: str, argv: list[str], scratch: Path) -> dict:
+    """OpenAlgo's check of Codex's sandbox (:mod:`codex_canary`), run as a turn at Ask
+    for approval runs it.
+
+    ``codex app-server`` starts with ``argv`` in a scratch Codex home, and
+    ``command/exec`` runs the check's command under the turn's own sandbox
+    policy: no model is asked and nothing needs a sign-in.
+    """
+    from services.agent.commands import codex_canary, codex_turn
+    from services.agent.commands.levels import ASK, CODEX_POLICIES
+    from services.agent.engines import procs
+    from utils import real_threading
+
+    home = scratch / "codex-home"
+    home.mkdir(parents=True, exist_ok=True)
+    canary = codex_canary.prepare()
+    child = procs.spawn(
+        [codex, *argv],
+        env={**os.environ, "CODEX_HOME": str(home)},
+        cwd=canary.work,
+        purpose="sandbox probe",
+        stdio=procs.Stdio(stdin=procs.PIPE, stdout=procs.PIPE, stderr=procs.DEVNULL),
+    )
+    answers: dict[int, dict] = {}
+
+    def read() -> None:
+        for raw in child.stdout:
+            try:
+                message = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(message, dict) and type(message.get("id")) is int:
+                answers[message["id"]] = message
+
+    def send(message: dict) -> None:
+        child.stdin.write((json.dumps({"jsonrpc": "2.0", **message}) + "\n").encode("utf-8"))
+        child.stdin.flush()
+
+    def ask(request_id: int, method: str, params: dict) -> dict:
+        send({"id": request_id, "method": method, "params": params})
+        deadline = time.monotonic() + 60
+        while request_id not in answers and child.poll() is None:
+            if time.monotonic() > deadline:
+                break
+            time.sleep(0.1)
+        return answers.get(request_id, {})
+
+    real_threading.Thread(target=read, daemon=True).start()
+    try:
+        ask(
+            1,
+            "initialize",
+            {
+                "clientInfo": {"name": "openalgo", "title": "OpenAlgo", "version": "1"},
+                "capabilities": {"experimentalApi": True},
+            },
+        )
+        send({"method": "initialized"})
+        work = codex_turn.long_path(str(canary.work))
+        config = ask(2, "config/read", {"cwd": work}).get("result", {}).get("config")
+        ran = ask(3, "command/exec", codex_canary.request(canary, CODEX_POLICIES[ASK]))
+    finally:
+        procs.kill_tree(child)
+    windows = config.get("windows") if isinstance(config, dict) else None
+    return {
+        "windows sandbox": windows.get("sandbox") if isinstance(windows, dict) else None,
+        "command ran": "result" in ran,
+        "check": codex_canary.judge(canary),
+        "answer": ran.get("result") or ran.get("error") or "none",
+    }
+
+
+def command_sandbox() -> dict:
+    """:func:`command_sandbox_probe` against the Codex discovery found, in a scratch folder."""
+    from services.agent.engines import procs
+
+    state = discovery.current_state("codex")
+    if state is None or not state.path:
+        return {"codex": "not installed"}
+    with tempfile.TemporaryDirectory(prefix="openalgo-sandbox-probe-") as folder:
+        scratch = Path(folder)
+        procs.SCRATCH_BASE = scratch / "engines"
+        argv = ask_turn_argv(scratch / "probe" / "work")
+        return {"codex": state.path, **command_sandbox_probe(state.path, argv, scratch / "probe")}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--json", action="store_true", help="print the rows as JSON")
@@ -619,6 +788,11 @@ def main() -> int:
     parser.add_argument(
         "--answer-after", type=float, help="seconds before --order answers, or expires"
     )
+    parser.add_argument(
+        "--command-sandbox",
+        action="store_true",
+        help="run one command as a Codex turn at Ask for approval would, with no model",
+    )
     args = parser.parse_args()
     if args.turn or args.order:
         from dotenv import load_dotenv
@@ -634,6 +808,15 @@ def main() -> int:
         time.sleep(0.2)
     data = discovery.engine_rows(remote_client=args.remote)
 
+    if args.command_sandbox:
+        probed = command_sandbox()
+        if args.json:
+            print(json.dumps(probed, indent=2))
+            return 0
+        print("Codex command at Ask for approval, run with no model")
+        for key, value in probed.items():
+            print(f"  {key}: {value}")
+        return 0 if probed.get("check") == "held" else 1
     if args.order:
         order = order_turn(args.engine, args.order, args.answer_after, args.model)
         if args.json:

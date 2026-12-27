@@ -1,8 +1,7 @@
 """Broker quote fan-outs: one shared pool under gthread, a pool per call elsewhere.
 
-IIFL Capital's open interest fan-out, TradeSmart's REST quote fallback and
-Nubra's REST quote fan-out each built a ThreadPoolExecutor per call, up to 32,
-90 and 5 threads. Under eventlet those are green threads and cost nothing.
+IIFL Capital's open interest fan-out and TradeSmart's REST quote fallback each
+built a ThreadPoolExecutor per call, up to 32 and 90 threads. Under eventlet those are green threads and cost nothing.
 Under the gthread worker they are real OS threads, outside the request pool,
 created and torn down on every request and multiplied by every option chain
 refreshing at once.
@@ -195,38 +194,3 @@ def test_tradesmart_rest_fallback_keeps_its_own_pool_outside_gthread(not_gthread
         assert len(quotes) == 82
 
     _assert_per_call_pools(pools, 82)
-
-
-# --- Nubra REST quote fan-out --------------------------------------------------
-
-
-def _nubra(monkeypatch):
-    from broker.nubra.api import data
-
-    monkeypatch.setattr(
-        data.BrokerData, "get_quotes", _slow(lambda self, symbol, exchange: {"ltp": 1.0})
-    )
-    symbols = [{"symbol": f"S{i}", "exchange": "NSE"} for i in range(20)]
-    return data, data.BrokerData("tok"), symbols
-
-
-def test_nubra_fanout_reuses_one_pool_under_gthread(gthread, monkeypatch):
-    data, broker, symbols = _nubra(monkeypatch)
-    pools = _record_pools(monkeypatch, data, "_quote_fanout_pool")
-
-    for _ in range(2):
-        quotes = broker._get_multiquotes_sequential(symbols)
-        assert len(quotes) == 20
-
-    _assert_shared_pool(pools, "nubra-quotes", data._QUOTE_FANOUT_WORKERS)
-
-
-def test_nubra_fanout_keeps_its_own_pool_outside_gthread(not_gthread, monkeypatch):
-    data, broker, symbols = _nubra(monkeypatch)
-    pools = _record_pools(monkeypatch, data, "_quote_fanout_pool")
-    monkeypatch.setattr(
-        data, "get_executor", lambda *a: pytest.fail("shared pool used outside gthread")
-    )
-    for _ in range(2):
-        assert len(broker._get_multiquotes_sequential(symbols)) == 20
-    _assert_per_call_pools(pools, 5)

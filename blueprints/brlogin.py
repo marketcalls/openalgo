@@ -208,7 +208,7 @@ def _broker_callback(broker, para=None):
     logger.info(f"Session has user key: {'user' in session}")
 
     # Special handling for brokers that come from external auth and might lose session
-    if broker in ("compositedge", "rmoney", "iiflcapital") and "user" not in session:
+    if broker in ("compositedge", "iiflcapital") and "user" not in session:
         # Session will be established after successful auth token validation
         logger.info(f"{broker} callback without session - will establish session after auth")
     # Special handling for mstock POST - check session but provide better error instead of redirect
@@ -750,6 +750,12 @@ def _broker_callback(broker, para=None):
             else:
                 logger.error(f"IndMoney authentication failed: {error_message}")
 
+    elif broker == "coindcx":
+        code = "coindcx"
+        logger.debug("CoinDCX broker - authentication initiated")
+        auth_token, error_message = auth_function(code)
+        forward_url = "broker.html"
+
     elif broker == "deltaexchange":
         code = "deltaexchange"
         logger.debug("DeltaExchange broker - authentication initiated")
@@ -1137,88 +1143,10 @@ def _broker_callback(broker, para=None):
                 forward_url = "broker.html"
 
     elif broker == "rmoney":
-        try:
-            # Extract session data from XTS OAuth callback
-            session_data = None
-            if request.method == "POST":
-                raw_data = request.get_data().decode("utf-8")
-                if request.headers.get("Content-Type") == "application/x-www-form-urlencoded":
-                    if raw_data.startswith("session="):
-                        from urllib.parse import unquote
-
-                        session_data = unquote(raw_data[8:])
-                    else:
-                        session_data = raw_data
-                else:
-                    session_data = raw_data
-            else:
-                session_data = request.args.get("session")
-
-            if session_data:
-                # XTS OAuth returns the full login session with token directly
-                session_json = json.loads(session_data)
-                if isinstance(session_json, str):
-                    session_json = json.loads(session_json)
-
-                # The session already contains the final auth token and userID
-                auth_token = session_json.get("token")
-                user_id = session_json.get("userID")
-
-                if not auth_token:
-                    logger.error(f"RMoney callback - No token in session. Keys: {list(session_json.keys())}")
-                    return jsonify({"error": "No token found in session data"}), 400
-
-                # The session arrives from RMoney's site, and the userID beside
-                # the token is only a label. RMoney itself names the token's
-                # account, and that account is the one compared and stored.
-                from broker.rmoney.api.auth_api import get_feed_token, session_account
-
-                user_id = session_account(auth_token)
-                if not user_id:
-                    logger.warning("Refused an RMoney login: RMoney did not confirm the account")
-                    return _refuse_login(
-                        "account_unverified",
-                        "RMoney did not confirm which account this login is for, so it was "
-                        "not stored. Log in again.",
-                        status=409,
-                    )
-
-                logger.info("RMoney OAuth authentication successful")
-
-                # Get feed token for market data
-                feed_token, feed_user_id, feed_error = get_feed_token()
-                if feed_error:
-                    logger.warning(f"RMoney feed token error: {feed_error}")
-                    feed_token = None
-                mismatch = _xts_account_mismatch(broker, user_id, feed_user_id)
-                if mismatch:
-                    return mismatch
-
-                error_message = None
-                forward_url = "broker.html"
-            else:
-                # No session data - initial request, redirect to RMoney OAuth login
-                from utils.broker_login import state_for, xts_login_url
-
-                # Built from HOST_SERVER, not the request Host header: this URL
-                # is handed to the broker as the OAuth return address, so a
-                # poisoned Host would send the callback (and its credentials)
-                # to an attacker-controlled origin. The state on it is what the
-                # post-back is checked against (it arrives without the cookie).
-                callback_url = build_external_url(
-                    url_for("brlogin.broker_callback", broker="rmoney")
-                )
-                return redirect(
-                    xts_login_url(
-                        "rmoney", os.getenv("BROKER_API_KEY") or "", callback_url, state_for("rmoney")
-                    )
-                )
-
-        except json.JSONDecodeError as e:
-            return jsonify({"error": f"Invalid session data format: {str(e)}"}), 400
-        except Exception as e:
-            logger.exception(f"RMoney callback error: {e}")
-            return jsonify({"error": f"Error processing request: {str(e)}"}), 500
+        # RMoney signs in with the saved Interactive app key and secret; there is
+        # no third-party (OAuth) redirect any more.
+        auth_token, feed_token, user_id, error_message = auth_function(None)
+        forward_url = "broker.html"
 
     elif broker == "arrow":
         # Arrow redirects back with `request-token` (hyphen, per its docs). The
@@ -1306,7 +1234,7 @@ def _broker_callback(broker, para=None):
         # For brokers that have user_id and feed_token from authenticate_broker
         if broker in ["angel", "compositedge", "pocketful", "definedge", "dhan", "motilal", "rmoney", "iiflcapital", "nuvama"]:
             # For OAuth brokers, handle missing session user
-            if broker in ("compositedge", "rmoney", "iiflcapital") and "user" not in session:
+            if broker in ("compositedge", "iiflcapital") and "user" not in session:
                 # Get the admin user from the database
                 from database.user_db import find_user_by_username
 

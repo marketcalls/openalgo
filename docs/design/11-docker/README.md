@@ -126,7 +126,7 @@ Container /app/
 │   └── matplotlib/        # Matplotlib config
 ├── keys/                  # Encryption keys (700 permissions)
 ├── .env                   # Environment configuration (666 for Railway)
-├── start.sh               # Entrypoint script (246 lines)
+├── start.sh               # Entrypoint script
 ├── upgrade/
 │   └── migrate_all.py     # Database migrations (run on startup)
 └── app.py                 # Main application
@@ -136,7 +136,11 @@ Container /app/
 
 `start.sh` prepares directories, generates configuration for supported cloud environments, runs `upgrade/migrate_all.py`, and starts the market-data proxy separately. The normal production path uses one eventlet worker. When `.env` selects gthread, it uses `install/openalgo-gunicorn.sh` with one worker and 64 request threads, supervision for the proxy, and graceful shutdown handling.
 
-Both modes keep the proxy outside the web worker. The proxy SUB socket binds the fixed loopback ZMQ endpoint; all broker and cache-invalidation PUB sockets connect. Port 5555 is internal and is not mapped to the host.
+Both modes keep the proxy outside the web worker. The proxy SUB socket binds the fixed loopback ZMQ endpoint; all broker, cache-invalidation, order-update and device sign-out (`DEVICE_REVOKE`) PUB sockets connect. Port 5555 is internal and is not mapped to the host.
+
+### Device Sign-in Behind The Host's nginx
+
+Inside the container every connection arrives from the Docker bridge gateway, whoever the client is. The Docker installers publish the container on the host's `127.0.0.1` behind the host's nginx, so for them that gateway is the proxy: set **Trusted proxies** to `local,docker_gateway` on **Admin, Device sign-in, Advanced** (the installers write nothing to `.env` for it). Until then the gateway is untrusted and its address is classed `unknown`: every device approval counts as coming from a different network (the trader types the code), it is never counted toward the IP ban, and the app logs one WARNING naming the setting when device sign-in is prepared; the admin page names the gateway and offers the value with one button. See [62 Device Sign-in and Chart Sync](../62-device-sign-in-and-chart-sync/README.md).
 
 For gthread, configure at least 45 seconds of container stop grace to allow the 30-second request drain plus cleanup. The supplied desktop runners set this; Compose users must add `stop_grace_period: 45s`. See the [gthread guide](../../gthread/README.md#switch-on-docker) for selection, verification and rollback.
 
@@ -283,7 +287,7 @@ fi
 | `/app/db` | SQLite databases and Historify DuckDB | Yes |
 | `/app/log` | Application logs | Recommended |
 | `/app/strategies` | User strategies | Optional |
-| `/app/keys` | API keys/certificates used by integrations | Yes when used |
+| `/app/keys` | Signing keys shared by Remote MCP and device sign-in | Yes when Remote MCP or device sign-in is enabled |
 | `/app/tmp` | Scientific-library temporary/cache files | Writable storage required |
 | `/app/.env` | Configuration and installation encryption secrets | Yes |
 

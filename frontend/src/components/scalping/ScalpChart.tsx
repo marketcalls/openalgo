@@ -12,15 +12,15 @@
  * Works for any exchange (options/futures/equity/indices). Index symbols carry
  * volume 0.
  *
- * Drawn by openalgo-charts, the engine /trading uses, driven the way the other
+ * Drawn by openalgo-charts, the engine /charts uses, driven the way the other
  * read-only charts drive it (`CandleViz`): `createChart` on a host div, the
  * app's theme tokens through `buildChartTheme`, and volume on the price pane's
- * hidden overlay scale, coloured by direction as /trading colours it. The
+ * hidden overlay scale, coloured by direction as /charts colours it. The
  * engine also supplies the countdown to the candle close. The legend stays this
- * component's own DOM overlay, as /trading keeps its own: the engine's status
+ * component's own DOM overlay, as /charts keeps its own: the engine's status
  * line belongs to its widget tier, which this chart does not use.
  *
- * Two things differ from /trading because this chart sits inside an order
+ * Two things differ from /charts because this chart sits inside an order
  * entry screen:
  *   - The engine's keyboard shortcuts are off. The scalper places orders on
  *     the arrow keys from a window listener, and a chart that claimed a chord
@@ -59,7 +59,7 @@ interface Candle {
 }
 
 // Indices trade no volume of their own (the backend sends 0), so their charts
-// draw no volume bars and no volume readout, as /trading treats its quote-only
+// draw no volume bars and no volume readout, as /charts treats its quote-only
 // exchanges. Every one of those ends in `_INDEX`.
 const hasVolume = (exchange: string) => !exchange.endsWith('_INDEX')
 
@@ -110,7 +110,7 @@ export function ScalpChart({
     autoReconnect: true,
   })
 
-  // Volume as /trading draws it by default: the candle pair, half way to the
+  // Volume as /charts draws it by default: the candle pair, half way to the
   // background. Read from the chart's live theme, so a theme switch recolours it.
   const volumeBar = (k: Candle, prevClose: number | undefined) => {
     const theme = chartRef.current?.theme()
@@ -135,10 +135,10 @@ export function ScalpChart({
       theme: buildChartTheme(mode, appMode),
       // See the module docstring: the arrow keys belong to order entry.
       shortcuts: false,
-      // The hover zoom rail is chrome a 340px chart has no room for.
+      // The hover zoom rail is chrome a pane 252px tall or less has no room for.
       timeNavigator: false,
       // The countdown to the forming candle's close, under the last price, as
-      // /trading shows it. Off in the engine by default; a live chart is the
+      // /charts shows it. Off in the engine by default; a live chart is the
       // case it is for.
       axisChrome: { barCountdown: true },
       ariaLabel: `${symbol} ${exchange} price chart`,
@@ -163,7 +163,7 @@ export function ScalpChart({
 
     // OHLC legend overlay: hovered bar, or the last bar when not hovering.
     // `time` is in the model's IST-shifted base. Built and rendered by the same
-    // two functions as the /trading legend, so the two read alike.
+    // two functions as the /charts legend, so the two read alike.
     const renderLegend = (time = hoveredTimeRef.current ?? undefined) => {
       const el = legendRef.current
       const arr = sortedRef.current
@@ -188,7 +188,7 @@ export function ScalpChart({
         fmt: (n) => n.toFixed(decimals),
         fmtVolume: compactVolume,
       })
-      // The volume readout is a show/hide switch on /trading. The scalper has
+      // The volume readout is a show/hide switch on /charts. The scalper has
       // no such switch, so it renders as plain text rather than as a control
       // that does nothing.
       el.innerHTML = legendHtml(runs.map((run) => ({ ...run, action: undefined })))
@@ -428,7 +428,7 @@ export function ScalpChart({
 
   if (!enabled) {
     return (
-      <div className="flex h-full w-full items-center justify-center rounded-lg border bg-card text-xs text-muted-foreground">
+      <div className="flex h-full w-full items-center justify-center bg-surface text-xs text-text-3">
         {title ? `${title} — not selected` : 'No instrument'}
       </div>
     )
@@ -437,13 +437,13 @@ export function ScalpChart({
   // The engine tracks its own container size, so there is no ResizeObserver
   // here; the absolute fill gives it a box with a real height to measure.
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-lg border bg-card">
+    <div className="relative h-full w-full overflow-hidden bg-surface">
       <div ref={containerRef} className="absolute inset-0" />
       <div className="pointer-events-none absolute left-3 top-1.5 z-10">
         <div ref={legendRef} className="text-xs font-medium text-foreground" />
       </div>
       {status && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-text-3">
           {status}
         </div>
       )}

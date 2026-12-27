@@ -7,7 +7,8 @@ authenticated" while it does, so only a second such answer counts as signed
 out. ``XAI_API_KEY`` never reaches it, or it would report the key as a sign-in
 and bill the API instead of the subscription.
 
-xAI publishes no Windows installer: the install script is POSIX shell only.
+xAI's Windows installer (``install.ps1``) is not offered: OpenAlgo has not been
+checked against Grok Build on Windows, so it looks for Grok only on macOS and Linux.
 """
 
 from __future__ import annotations
@@ -68,7 +69,6 @@ SPEC = EngineSpec(
     cli_names=("grok",),
     # The installer puts the program in ~/.grok/bin; discovery looks only at that
     # folder and the program in it, never at anything else under ~/.grok.
-    # Windows has no installer, so nothing is looked for there.
     known_folders={"posix": ("~/.grok/bin",)},
     # `grok --version` prints "grok 1.0.41 (4220f3b224a6)".
     version_pattern=re.compile(
@@ -80,7 +80,7 @@ SPEC = EngineSpec(
     install=Install(
         steps={"posix": script("https://x.ai/cli/install.sh")},
         docs_url="https://x.ai/cli",
-        unavailable="Grok Build is not available on Windows.",
+        unavailable="OpenAlgo does not support Grok Build on Windows yet.",
     ),
     sign_in=SignIn(
         kind="device",

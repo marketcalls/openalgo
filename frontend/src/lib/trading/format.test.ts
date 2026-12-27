@@ -8,6 +8,7 @@ import {
   formatDateTimeIst,
   formatIndian,
   formatPercent,
+  formatRatio,
   formatStrike,
   PLOTLY_INDIAN_LOCALE,
   quoteTick,
@@ -77,6 +78,12 @@ describe('fmtShownPrice', () => {
     expect(shownDecimals(undefined, -0.000123)).toBe(7)
   })
 
+  it('reads a price left long by float arithmetic as the price it is', () => {
+    expect(shownDecimals(undefined, 24400.15 + 1e-11)).toBe(2)
+    expect(shownDecimals(undefined, 0.1 + 0.2)).toBe(4)
+    expect(fmtShownPrice(0.1 + 0.2, quoteTick('CRYPTO'), 0.1 + 0.2)).toBe('0.3000')
+  })
+
   it('gives a crypto price of one or more the decimals it is written with, at least two', () => {
     expect(fmtShownPrice(2.1234, undefined, 2.1234)).toBe('2.1234')
     expect(fmtShownPrice(2.1235, quoteTick('CRYPTO'), 2.1234)).toBe('2.1235')
@@ -109,6 +116,19 @@ describe('formatPercent', () => {
 
   it('writes nothing for a missing value rather than a bare percent sign', () => {
     expect(formatPercent(null, 2)).toBe('')
+  })
+})
+
+describe('formatRatio', () => {
+  it('writes a ratio to two decimals, and a ratio of zero as zero', () => {
+    expect(formatRatio(0.53)).toBe('0.53')
+    expect(formatRatio(1.1)).toBe('1.10')
+    expect(formatRatio(0)).toBe('0.00')
+  })
+
+  it('writes a dash for a ratio with nothing to divide by', () => {
+    expect(formatRatio(null)).toBe('-')
+    expect(formatRatio(undefined)).toBe('-')
   })
 })
 

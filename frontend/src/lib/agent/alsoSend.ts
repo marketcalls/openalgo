@@ -1,11 +1,11 @@
-import type { ReportChannel } from '@/api/agent'
-import { CHANNEL_LABELS, REPORT_CHANNELS } from '@/lib/agent/automations'
+import type { ReportChannel, SendPlaces } from '@/api/agent'
+import { channelWords, REPORT_CHANNELS } from '@/lib/agent/automations'
 
 /** `Also sent to Telegram and WhatsApp.`; empty when the answer stays in its chat. */
-export function alsoSentLine(sendTo: readonly ReportChannel[]): string {
+export function alsoSentLine(sendTo: readonly ReportChannel[], places?: SendPlaces): string {
   const chosen = new Set(sendTo)
-  const names = REPORT_CHANNELS.filter((name) => chosen.has(name)).map(
-    (name) => CHANNEL_LABELS[name]
+  const names = REPORT_CHANNELS.filter((name) => chosen.has(name)).map((name) =>
+    channelWords(name, places)
   )
   if (names.length === 0) return ''
   const listed =

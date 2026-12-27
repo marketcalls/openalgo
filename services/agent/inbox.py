@@ -3,7 +3,8 @@
 Each item is a row of ``ag_inbox``: an approval (an order, a connector call, or
 a confirmation of a routine's code, a save or a routine's resume), a bot's
 question, a sign-in a run waits on, a routine or check-back that could not run
-(one item per failure streak), or an engine a failed re-test switched off. A
+(one item per failure streak), an engine a failed re-test switched off, or an
+alert channel that stopped (WhatsApp logged OpenAlgo out). A
 routine's results are never items: they report into the bot's chat
 (:mod:`services.agent.reports`).
 
@@ -53,6 +54,7 @@ logger = get_logger(__name__)
 PREVIEW_CHARS = 600
 SUBJECT_CHARS = 200
 ENGINE_ORIGIN = "engine"
+CHANNEL_ORIGIN = "channel"
 CHAT_ORIGIN = "chat"
 ROUTINE_ORIGIN = "routine"
 #: Who an engine's item is from: no bot, but the engines' safety test.
@@ -247,6 +249,9 @@ def approval_paused(
                 "session_id": str(confirm.get("session_id") or ""),
                 "requirements": requirements,
                 "trading": confirm.get("trading") is True,
+                "question_id": _asked_with(
+                    user_id, conversation_id, str(confirm.get("run_id") or "")
+                ),
             },
             run_id=str(confirm.get("run_id") or ""),
         ),
@@ -261,8 +266,10 @@ def question_asked(
     frame: Mapping[str, Any],
     *,
     trading: bool = False,
+    run_id: str = "",
 ) -> int | None:
-    """Open the item of an ``ask_trader`` card a turn showed, with the turn's trading switch."""
+    """Open the item of an ``ask_trader`` card run ``run_id`` showed, with the turn's trading
+    switch."""
     questions = [q for q in frame.get("questions") or () if isinstance(q, Mapping)]
     if not questions:
         return None
@@ -276,7 +283,11 @@ def question_asked(
             origin=origin or CHAT_ORIGIN,
             subject=_one_line(subject, SUBJECT_CHARS) or "A question for you",
             text=f"{first}{more}",
-            card={"questions": [dict(q) for q in questions], "trading": trading},
+            card={
+                "questions": [dict(q) for q in questions],
+                "trading": trading,
+                "question_id": _asked_with(user_id, conversation_id, run_id),
+            },
             request_id=str(frame.get("id") or "") or None,
         ),
     )
@@ -332,6 +343,38 @@ def _newest_question(conversation_id: int) -> str:
         if row.get("role") == "user":
             return subject_of(str(row.get("content") or ""))
     return ""
+
+
+def kept_question_id(card: Mapping[str, Any]) -> int | None:
+    """The id of the message whose turn opened an item, as its card kept it; None for none."""
+    kept = card.get("question_id")
+    return kept if isinstance(kept, int) and not isinstance(kept, bool) else None
+
+
+def question_of_run(user_id: str, run_id: str) -> int | None:
+    """The id of the message that started run ``run_id``, as its newest item kept it; None
+    when no item of the run kept one."""
+    try:
+        item = agent_db.inbox_item_of(user_id, run_id=run_id)
+    except agent_db.InboxUnreadable:
+        return None
+    return None if item is None else kept_question_id(item["card"])
+
+
+def _asked_with(user_id: str, conversation_id: int, run_id: str) -> int | None:
+    """The message an item's turn was asked with. A resumed run that pauses again was
+    started by its first message, not by one sent since; a new turn by the chat's newest."""
+    kept = question_of_run(user_id, run_id) if run_id else None
+    return kept if kept is not None else _turn_question_id(conversation_id)
+
+
+def _turn_question_id(conversation_id: int) -> int | None:
+    """The id of the message that started the chat's newest turn: its newest question
+    that did not join a turn already answering."""
+    for row in reversed(agent_db.list_messages(conversation_id, limit=20)):
+        if row.get("role") == "user" and not row.get("sent_mid_turn"):
+            return int(row["id"])
+    return None
 
 
 def _origin_of_chat(conversation_id: int | str | None) -> str:
@@ -552,6 +595,63 @@ def engine_passed(engine_kind: str) -> None:
         events.inbox_changed()
 
 
+def channel_stopped(
+    user_id: str,
+    channel: str,
+    subject: str,
+    text: str,
+    link: str,
+    *,
+    since: datetime | None = None,
+) -> bool | None:
+    """Open the item of an alert channel that stopped, unless one is open. Never raises.
+
+    It pings no channel as a needs-you item: the caller sends its own alert,
+    which reaches every channel that is on, whatever its groups. An item
+    opened before ``since``, when the channel was last set up, is of an
+    earlier stop and does not count.
+
+    Returns:
+        True when it opened, False when one was already open, None when it
+        could not be read or stored.
+    """
+    try:
+        item_id, opened = agent_db.open_inbox_item_once(
+            user_id,
+            agent_db.NewInboxItem(
+                kind="channel",
+                origin=CHANNEL_ORIGIN,
+                subject=_one_line(subject, SUBJECT_CHARS),
+                text=_one_line(text, PREVIEW_CHARS),
+                link=link,
+                card={"fix": link, "channel": channel},
+                request_id=f"channel:{channel}",
+            ),
+            since=since,
+        )
+    except Exception:
+        logger.exception("Could not open the inbox item of the %s channel", channel)
+        return None
+    if item_id is None:
+        return None
+    if opened:
+        events.inbox_changed()
+    return opened
+
+
+def channel_back(channel: str, outcome: str, *, before: datetime | None = None) -> None:
+    """Settle the item of an alert channel that works again; with ``before``, only one
+    opened before then."""
+    if agent_db.settle_inbox_items(
+        "resolved",
+        outcome,
+        kinds=("channel",),
+        request_id=f"channel:{channel}",
+        created_before=before,
+    ):
+        events.inbox_changed()
+
+
 def connector_signed_in(link: str) -> None:
     """Settle the sign-in items that point at a connector just signed in to. Never raises."""
     try:
@@ -571,12 +671,14 @@ class TurnLeft:
         link: The page of a connector a server-started turn waits to be signed in to.
         trading: The switch the turn was asked with, which an answer to its
             questions from the Inbox asks with too.
+        run_id: The turn's run; a resumed run keeps the id of the run it resumes.
     """
 
     confirm: Mapping[str, Any] | None = None
     questions: Sequence[Mapping[str, Any]] = ()
     link: str | None = None
     trading: bool = False
+    run_id: str = ""
 
 
 def turn_ended(
@@ -596,7 +698,13 @@ def turn_ended(
             approval_paused(user_id, conversation_id, origin or "", subject, left.confirm)
         for frame in left.questions:
             question_asked(
-                user_id, conversation_id, origin or "", subject, frame, trading=left.trading
+                user_id,
+                conversation_id,
+                origin or "",
+                subject,
+                frame,
+                trading=left.trading,
+                run_id=left.run_id,
             )
         if left.link and origin:
             sign_in_needed(user_id, conversation_id, origin, subject, left.link)
@@ -625,6 +733,15 @@ def _read(user_id: str, item_id: int) -> dict[str, Any]:
 def _must_be_open(item: Mapping[str, Any]) -> None:
     if item.get("state") != agent_db.INBOX_OPEN:
         raise Refused(str(item.get("outcome") or NOT_OPEN), 409)
+
+
+def has_ended(user_id: str, run_id: str, request_id: str | None = None) -> bool:
+    """Whether a call was answered or ended; False when it was never kept or cannot be read."""
+    try:
+        item = agent_db.inbox_item_of(user_id, run_id=run_id, request_id=request_id)
+    except agent_db.InboxUnreadable:
+        return False
+    return item is not None and item.get("state") != agent_db.INBOX_OPEN
 
 
 def _must_not_lack(item: Mapping[str, Any]) -> None:

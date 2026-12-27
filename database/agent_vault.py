@@ -58,6 +58,8 @@ SERVICE = "OpenAlgo agent"
 CUSTODY_FILE = "custody.json"
 KEY_FILE = "agent.key"
 LOCK_FILE = ".lock"
+#: The folder beside a database that holds its vault, one subfolder per database.
+FOLDER_NAME = "agent-vault"
 
 #: Longest a key store may take to answer before it counts as unreachable.
 OS_STORE_TIMEOUT_S = 10.0
@@ -217,9 +219,9 @@ def folder_for(database_url: str | URL | None) -> Path:
         and database != ":memory:"
     ):
         path = Path(database)
-        return path.parent / "agent-vault" / path.stem
+        return path.parent / FOLDER_NAME / path.stem
     name = re.sub(r"[^A-Za-z0-9_-]", "_", database or "") or "openalgo"
-    return Path("db") / "agent-vault" / name
+    return Path("db") / FOLDER_NAME / name
 
 
 def _private_folder(path: Path) -> None:
@@ -585,26 +587,47 @@ class Vault:
 
 
 class _Held:
-    """The saved values to hide, as one pattern swapped whole."""
+    """The saved values to hide, as one pattern swapped whole; whether this process has
+    not read them, or its last read failed; and whether the key store left some closed."""
 
     pattern: re.Pattern[str] | None = None
+    unread: bool = True
+    closed: bool = False
 
 
 _held = _Held()
 
 
-def hold_for_masking(values: Iterable[str]) -> None:
+def hold_for_masking(values: Iterable[str], *, closed: bool = False) -> None:
     """Replace the set of saved values that :func:`mask` hides.
 
     Longest first, so a value that contains another is hidden whole.
 
     Args:
         values: Every saved secret this process can open.
+        closed: Whether others stay closed because the key store did not answer.
     """
     wanted = sorted(
         {value for value in values if len(value) >= MIN_MASKED_CHARS}, key=len, reverse=True
     )
     _held.pattern = re.compile("|".join(re.escape(value) for value in wanted)) if wanted else None
+    _held.closed = closed
+    _held.unread = False
+
+
+def note_unread() -> None:
+    """Say that the saved values could not be read, so :func:`mask` may miss one."""
+    _held.unread = True
+
+
+def masking_unread() -> bool:
+    """Whether the saved values were never read here, or could not be when last asked for."""
+    return _held.unread
+
+
+def masking_closed() -> bool:
+    """Whether some saved values are not hidden because the key store did not answer."""
+    return _held.closed
 
 
 def mask(text: str) -> str:

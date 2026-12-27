@@ -107,7 +107,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from services.agent import page_reader, prompts, web_sources
+from services.agent import page_reader, prompts, web_prompt, web_sources
 from services.agent.tools import context_value
 from services.agent.tools.base import OpenAlgoToolkit, call_on_hub, dumps_capped
 from utils import real_threading
@@ -2681,13 +2681,14 @@ class WebSearchToolkit(OpenAlgoToolkit):
             failed = next((d for d in self.preferred_sources if host_matches(check.url, d)), None)
             if failed is not None:
                 self._failed_sources.add(failed)
-                remaining = self._live_preferred_sources()
+                after = web_prompt.next_sources(self._failed_sources, self.preferred_sources)
                 payload["preferred_source_failed"] = failed
                 payload["next_step"] = (
-                    f"{failed} could not be read, so move to {self._or_list(remaining)}. Search "
-                    'with topic="fundamentals" (or open a page of it you already have) and '
-                    "say that the first choice was not available."
-                    if remaining
+                    f"{failed} could not be read, so move to {self._or_list(after)}, the next "
+                    'sources in order. Find its page with web_search, topic="general" (or '
+                    "open one you already have), and say in one line which source you used and "
+                    "why."
+                    if after
                     else f"{failed} could not be read and no other preferred source is left. "
                     'Search the open web with topic="general" and say that the preferred sources '
                     "were not available."

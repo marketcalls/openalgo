@@ -116,7 +116,7 @@ function PasteBox({
         <Button type="button" size="sm" variant="outline" onClick={read}>
           Fill in
         </Button>
-        {message ? <p className="text-sm text-destructive">{message}</p> : null}
+        {message ? <p className="text-sm text-loss">{message}</p> : null}
         {skipped.map((item) => (
           <p key={item.name} className="text-xs text-muted-foreground">
             Skipped {item.name}: {item.reason}
@@ -331,7 +331,7 @@ function StepOne({
           disabled={probing}
           onChange={(event) => setUrl(event.target.value)}
         />
-        {urlProblem ? <p className="text-xs text-destructive">{urlProblem}</p> : null}
+        {urlProblem ? <p className="text-xs text-loss">{urlProblem}</p> : null}
       </div>
       <p className="text-xs text-muted-foreground">
         Only add connectors from developers you trust. A connector sees what the agent sends it, and
@@ -481,7 +481,7 @@ function StepTwo({
             }}
           />
           {pasteProblem ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="text-sm text-loss">
               {pasteProblem}
             </p>
           ) : null}
@@ -526,7 +526,7 @@ function WaitingPanel({
   onCancel: () => void
 }) {
   return (
-    <div className="space-y-3 rounded-md border border-border bg-muted/40 p-3">
+    <div className="space-y-3 rounded-md border border-border bg-raised p-3">
       <p className="text-sm">
         {saving
           ? `Signed in. Testing ${title} and saving it.`

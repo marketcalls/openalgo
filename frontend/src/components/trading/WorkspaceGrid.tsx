@@ -86,7 +86,9 @@ export function WorkspaceGrid({
         data-workspace-active={active}
         aria-hidden={active ? undefined : true}
         inert={locked ? true : undefined}
-        className="grid h-full min-h-0 gap-2 p-2"
+        // Panes tile edge to edge, 1px apart, with GridDividers drawing the
+        // hairline in each gap; GridDividers reads the same geometry.
+        className="grid h-full min-h-0 gap-px"
         style={{
           gridTemplateColumns: tracksTemplate(weights.columns),
           gridTemplateRows: tracksTemplate(weights.rows),

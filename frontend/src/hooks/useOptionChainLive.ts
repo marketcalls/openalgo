@@ -74,7 +74,7 @@ function withGreeks(
         ce: row.ce
           ? {
               ...row.ce,
-              implied_volatility: ceGreeks?.iv,
+              implied_volatility: ceGreeks?.iv ?? undefined,
               delta: ceGreeks?.delta,
               gamma: ceGreeks?.gamma,
               theta: ceGreeks?.theta,
@@ -84,7 +84,7 @@ function withGreeks(
         pe: row.pe
           ? {
               ...row.pe,
-              implied_volatility: peGreeks?.iv,
+              implied_volatility: peGreeks?.iv ?? undefined,
               delta: peGreeks?.delta,
               gamma: peGreeks?.gamma,
               theta: peGreeks?.theta,
@@ -254,7 +254,7 @@ export function useOptionChainLive(
     const symbols: Array<{ symbol: string; exchange: string }> = []
 
     // Add the canonical underlying reference for real-time price updates.
-    // The backend, rather than this hook, resolves a perpetual or near-month future when needed.
+    // The backend, rather than this hook, resolves a perpetual or the expiry's own future when needed.
     // For CRYPTO: bare underlying (e.g. BTC) isn't tradeable — use perpetual (e.g. BTCUSDFUT)
     if (polledData) {
       symbols.push({

@@ -63,6 +63,7 @@ from services.agent.mcp import client as mcp_client
 from services.agent.mcp import modules as mcp_modules
 from services.agent.mcp import registry, store
 from services.agent.tools import ALL_SURFACES, ToolContext, agno_available
+from services.agent.tools.mcp import MAX_ARGUMENT_CHARS
 
 pytestmark = pytest.mark.usefixtures("rollover_half_a_day_away")
 
@@ -1733,7 +1734,7 @@ class TestTheApprovalCard:
 
     @pytest.mark.parametrize(
         "arguments",
-        [json.dumps({"text": "x" * 5000}), "{not json", "[1, 2]"],
+        [json.dumps({"text": "x" * MAX_ARGUMENT_CHARS}), "{not json", "[1, 2]"],
         ids=["too long", "not JSON", "not an object"],
     )
     def test_arguments_that_cannot_be_sent_keep_approve_disabled(self, enabled_acme, arguments):
@@ -2090,6 +2091,22 @@ class TestConnectorMedia:
         from services.agent.frames import Media
 
         return [item for frame in frames if isinstance(frame, Media) for item in frame.items]
+
+    NOTES = {"notes": [{"title": "Breakout", "score": 2}, {"title": "Gap", "score": 1}]}
+
+    def test_structured_content_goes_beside_a_prose_answer(self, answering):
+        answering([{"type": "text", "text": "Two notes found."}], structured=self.NOTES)
+
+        answer, _frames = self.call()
+
+        assert answer["content"] == {"summary": "Two notes found.", "data": self.NOTES}
+
+    def test_an_answer_sent_as_json_is_read_as_it_was_sent(self, answering):
+        answering([{"type": "text", "text": json.dumps(self.NOTES)}], structured={"other": 1})
+
+        answer, _frames = self.call()
+
+        assert answer["content"] == self.NOTES
 
     def test_an_image_block_is_kept_and_shown_beside_the_call(self, answering, kept):
         encoded = base64.b64encode(PNG).decode()

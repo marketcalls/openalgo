@@ -11,8 +11,10 @@ request then ends exactly once:
 - its turn ends, because the trader pressed Stop, the turn hit a cap, the page
   closed or the server is stopping.
 
-Every end but the trader's allow, and an order a scheduled routine allows
-under its switch to trade on its own (:func:`allow_for_routine`), is a deny. The first end wins under the lock,
+Every end but the trader's allow, an order a scheduled routine allows under
+its switch to trade on its own (:func:`allow_for_routine`), and a save or
+connector call the chat's Full access level allows (:func:`allow_by_level`),
+is a deny. The first end wins under the lock,
 so an answer and an expiry that land together give one outcome, and a second
 answer gets :class:`AlreadyAnswered`.
 
@@ -52,18 +54,21 @@ class RequestKind(StrEnum):
     ``order`` places, changes or cancels an order. ``connector`` sends to a
     connector. ``confirmation`` is a call an API turn pauses on too, a
     routine's code or its resume, shown exactly as that turn's card shows it.
+    ``command`` runs a command on this computer, from any model kind.
     """
 
     ORDER = "order"
     CONNECTOR = "connector"
     CONFIRMATION = "confirmation"
+    COMMAND = "command"
 
 
 class Source(StrEnum):
-    """Who or what ended a request. Every source but ``user`` and ``routine`` denies."""
+    """Who or what ended a request. Every source but ``user``, ``routine`` and ``level`` denies."""
 
     USER = "user"
     ROUTINE = "routine"
+    LEVEL = "level"
     TIMEOUT = "timeout"
     DISCONNECT = "disconnect"
     TURN_END = "turn_end"
@@ -101,6 +106,7 @@ class Ask:
         summary: One sentence saying what approving does.
         missing: Arguments the call lacks.
         paper: An order that goes to the sandbox because the bot trades on paper.
+        level: The chat's approval level in words, as the card shows it.
     """
 
     kind: RequestKind
@@ -110,6 +116,7 @@ class Ask:
     summary: str
     missing: tuple[str, ...]
     paper: bool = False
+    level: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +140,7 @@ class PendingRequest:
         deadline: ``time.monotonic()`` seconds after which it is denied.
         on_decided: The bridge's callback, called once, outside the lock.
         paper: An order that goes to the sandbox because the bot trades on paper.
+        level: The chat's approval level in words, as the card shows it.
     """
 
     request_id: str
@@ -151,6 +159,7 @@ class PendingRequest:
     deadline: float
     on_decided: Callable[[Decision], None] = field(repr=False, compare=False)
     paper: bool = False
+    level: str | None = None
 
     def frame(self) -> EngineRequest:
         return EngineRequest(
@@ -164,6 +173,7 @@ class PendingRequest:
             missing=list(self.missing),
             expires_at=round(self.expires_at, 3),
             paper=self.paper,
+            level=self.level,
         )
 
 
@@ -233,6 +243,7 @@ def open_request(asker: Asker, ask: Ask, on_decided: Callable[[Decision], None])
         summary=ask.summary,
         missing=tuple(ask.missing),
         paper=ask.paper,
+        level=ask.level,
         expires_at=time.time() + timeout_s,
         deadline=time.monotonic() + timeout_s,
         on_decided=on_decided,
@@ -282,6 +293,41 @@ def allow_for_routine(
     return decision
 
 
+def allow_by_level(run_id: str, request_id: str, *, user_id: str, note: str) -> Decision:
+    """Allow a save the chat's Full access level approves.
+
+    SECURITY: the caller read the level for this request
+    (:func:`services.agent.approval_levels.current`) and found it runs there. An
+    order, a connector call, a command and a routine's code, delete or resume are
+    never allowed here, whatever the caller read.
+
+    Raises:
+        UnknownRequest: No such save request on ``run_id`` for ``user_id``.
+        AlreadyAnswered: It ended already.
+    """
+    from services.agent.approval_levels import level_approvable
+
+    with _lock:
+        request = _open_locked(run_id, request_id, user_id)
+        if request.kind is not RequestKind.CONFIRMATION or request.tool not in level_approvable():
+            raise UnknownRequest(request_id)
+        decision = Decision(request, True, Source.LEVEL, actor="level", note=note)
+        _take_locked(request)
+    _deliver(decision)
+    return decision
+
+
+def peek(run_id: str, request_id: str, user_id: str) -> PendingRequest:
+    """A request still waiting, without answering it.
+
+    Raises:
+        UnknownRequest: No such request on ``run_id`` for ``user_id``.
+        AlreadyAnswered: It ended already.
+    """
+    with _lock:
+        return _open_locked(run_id, request_id, user_id)
+
+
 def _open_locked(run_id: str, request_id: str, user_id: str) -> PendingRequest:
     request = _pending.get(request_id)
     if request is None:
@@ -318,6 +364,19 @@ def end_session(session_id: str, source: Source) -> list[Decision]:
     for decision in decisions:
         _deliver(decision)
     return decisions
+
+
+def withdraw(request_id: str) -> Decision | None:
+    """Deny one request still waiting because its engine gave up on the call
+    (``Source.DISCONNECT``); None when it already ended."""
+    with _lock:
+        request = _pending.get(request_id)
+        if request is None:
+            return None
+        _take_locked(request)
+    decision = Decision(request, False, Source.DISCONNECT)
+    _deliver(decision)
+    return decision
 
 
 def pending() -> list[PendingRequest]:
@@ -387,6 +446,8 @@ def _nothing_done(request: PendingRequest) -> str:
         return f"nothing was sent to {request.server}" if request.server else "nothing was sent"
     if request.kind is RequestKind.CONFIRMATION:
         return "nothing was changed"
+    if request.kind is RequestKind.COMMAND:
+        return "the command did not run"
     return "nothing was sent to the broker"
 
 

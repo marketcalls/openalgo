@@ -56,7 +56,8 @@ export function BotRowMenu({
         aria-label={label}
         title={label}
         className={cn(
-          'flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground data-[state=open]:opacity-100',
+          // No outline-none: it sets the outline style focus-visible:outline-2 reads to none.
+          'flex size-7 shrink-0 items-center justify-center rounded-md text-text-3 hover:bg-pressed hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=open]:bg-pressed data-[state=open]:text-foreground data-[state=open]:opacity-100 max-md:size-11 md:pointer-coarse:size-9',
           className
         )}
       >

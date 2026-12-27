@@ -57,6 +57,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, fields
 from typing import TYPE_CHECKING, Any, Literal
 
+from services.agent.commands.levels import CommandGrant
 from utils.logging import get_logger
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, never imported at runtime
@@ -77,7 +78,7 @@ SURFACE_VOICE = "voice"
 ALL_SURFACES: frozenset[str] = frozenset({SURFACE_CHAT, SURFACE_CHART, SURFACE_VOICE})
 
 #: The bot's typed chat: the Agent page and the panel beside the chart on
-#: ``/trading``, which is the built-in bot's chat too. A toolkit whose output is
+#: ``/charts``, which is the built-in bot's chat too. A toolkit whose output is
 #: a thing to read, edit and keep - a strategy, a flow - belongs here: reviewing
 #: one is a typing job, and the surface that asked for it by voice cannot do the
 #: reviewing. Drawing is not in that category and reaches voice, because a
@@ -97,26 +98,42 @@ NOT_ON_CHART: Mapping[str, str] = {}
 CAPABILITY_TRADING = "trading_enabled"
 CAPABILITY_WEB_SEARCH = "web_search_enabled"
 CAPABILITY_MCP = "mcp_enabled"
+#: The run has a skill on that its surface offers: ``ToolContext.skills`` is not empty.
+CAPABILITY_SKILLS = "skills"
+#: Its surface offers a skill that is off for the run's bot: ``ToolContext.skills_off``.
+CAPABILITY_SKILLS_OFF = "skills_off"
+CAPABILITY_COMMANDS = "commands_enabled"
 
 #: Every capability a spec may name. Validated on the spec so a typo is a build
 #: error rather than a gate that is silently always open.
 CAPABILITIES: frozenset[str] = frozenset(
-    {CAPABILITY_TRADING, CAPABILITY_WEB_SEARCH, CAPABILITY_MCP}
+    {
+        CAPABILITY_TRADING,
+        CAPABILITY_WEB_SEARCH,
+        CAPABILITY_MCP,
+        CAPABILITY_SKILLS,
+        CAPABILITY_SKILLS_OFF,
+        CAPABILITY_COMMANDS,
+    }
 )
 
 __all__ = [
     "ALL_SURFACES",
     "CAPABILITIES",
+    "CAPABILITY_COMMANDS",
     "CAPABILITY_MCP",
     "CAPABILITY_TRADING",
     "CAPABILITY_WEB_SEARCH",
     "CHART_ONLY",
+    "CHAT_APP_KEY",
     "CHAT_SURFACES",
     "NOT_ON_CHART",
+    "SENT_AS_TEXT_KEY",
     "SURFACE_VOICE",
     "SURFACE_CHART",
     "SURFACE_CHAT",
     "TOOLKITS",
+    "NOT_IN_CHAT_APPS",
     "NotForEngines",
     "ToolContext",
     "ToolkitSpec",
@@ -129,6 +146,19 @@ __all__ = [
     "registered_specs",
     "select_specs",
 ]
+
+
+#: Set True in a run's ``extras`` when a paired chat app started the turn. Its
+#: answer is read as text in Telegram or WhatsApp, which shows no view or card.
+CHAT_APP_KEY = "chat_app"
+
+#: Set True in a run's ``extras`` when a server-started turn's answer or report
+#: also goes to the trader's chat apps as text.
+SENT_AS_TEXT_KEY = "sent_as_text"
+
+#: The toolkits a chat app's turn is not offered: a view the model writes shows
+#: only in OpenAlgo's chat. show_data stays, its table sent as text.
+NOT_IN_CHAT_APPS = frozenset({"openui"})
 
 
 def _normalise_surface(value: Any) -> str:
@@ -200,6 +230,16 @@ class ToolContext:
             that keep an ability of this run off: values of
             :class:`services.agent.switches.Switch`. The run names them and
             offers their pages; it never turns one on.
+        skills: The skills on for this run's bot that its surface offers.
+            Empty withholds the skills toolkit and the skills prompt section.
+        skill_toolkits: The toolkits those skills bring, offered whatever
+            :attr:`toolkits` says.
+        skills_off: The skills its surface offers that are off for this
+            run's bot, ``(name, title)`` each, so it can say which to turn on.
+        commands: The commands this turn may run on this computer, None for
+            none. SECURITY: None in a run that may place orders without asking.
+        approval_level: The chat's approval level for every tool but a command, as
+            the turn read it when it started; None when it was not read.
     """
 
     api_key: str
@@ -221,6 +261,35 @@ class ToolContext:
     bot_setup: bool = False
     turn_origin: str | None = None
     switches_off: frozenset[str] = frozenset()
+    skills: frozenset[str] = frozenset()
+    skill_toolkits: frozenset[str] = frozenset()
+    skills_off: tuple[tuple[str, str], ...] = ()
+    commands: CommandGrant | None = None
+    approval_level: str | None = None
+
+    @property
+    def in_chat_app(self) -> bool:
+        """Whether a paired chat app started the turn (:data:`CHAT_APP_KEY`)."""
+        return self.extras.get(CHAT_APP_KEY) is True
+
+    @property
+    def sent_as_text(self) -> bool:
+        """Whether the turn's answer also goes to chat apps as text (:data:`SENT_AS_TEXT_KEY`)."""
+        return self.extras.get(SENT_AS_TEXT_KEY) is True
+
+    @property
+    def offered_toolkits(self) -> frozenset[str] | None:
+        """The toolkit keys this run is offered and taught: :attr:`toolkits`, less
+        :data:`NOT_IN_CHAT_APPS` in a chat app's turn. None for every one."""
+        if not self.in_chat_app:
+            return self.toolkits
+        every = self.toolkits if self.toolkits is not None else {s.key for s in TOOLKITS}
+        return frozenset(every) - NOT_IN_CHAT_APPS
+
+    @property
+    def commands_enabled(self) -> bool:
+        """Whether the run may run commands, the gate of the ``commands`` toolkit."""
+        return self.commands is not None
 
     def __post_init__(self) -> None:
         """Normalise the surface and reject a context with no API key."""
@@ -256,8 +325,10 @@ class ToolContext:
                 ``api_key``.
         """
         known = {f.name for f in fields(cls)} - {"session_state", "extras"}
+        # SECURITY: the command grant comes from the caller only, never from a
+        # session state agno persisted.
         values: dict[str, Any] = {
-            name: session_state[name] for name in known if name in session_state
+            name: session_state[name] for name in known - {"commands"} if name in session_state
         }
         values.update({name: value for name, value in overrides.items() if name in known})
         extras = overrides.get("extras")
@@ -568,6 +639,19 @@ TOOLKITS: list[ToolkitSpec] = [
         ),
     ),
     ToolkitSpec(
+        key="show_data",
+        engines=True,
+        module="services.agent.tools.show_data",
+        attr="ShowDataToolkit",
+        surfaces=ALL_SURFACES,
+        order=45,
+        description=(
+            "Draw a result this turn read as the chart or card its shape calls for: a "
+            "ranking, a change, parts of a whole, lines over time and the rest. The view and "
+            "its figures come from the stored result; the model names it and types no figure."
+        ),
+    ),
+    ToolkitSpec(
         key="ask",
         # An engine's CLI goes on after a tool result, so the bridge refuses
         # the turn's later calls and the engine ends the turn itself.
@@ -630,8 +714,33 @@ TOOLKITS: list[ToolkitSpec] = [
         # loudly instead of being listed in a prompt whose tools cannot read it.
         # Not voice: authoring is a typing job, for the reason CHAT_SURFACES gives.
         surfaces=CHAT_SURFACES,
+        requires=frozenset({CAPABILITY_SKILLS}),
         order=58,
-        description="Read a skill's authoring instructions and reference pages, live from disk.",
+        description="Read the instructions and reference pages of the skills turned on.",
+    ),
+    ToolkitSpec(
+        key="skill_card",
+        engines=True,
+        module="services.agent.tools.skill_card",
+        attr="SkillCardToolkit",
+        surfaces=CHAT_SURFACES,
+        requires=frozenset({CAPABILITY_SKILLS_OFF}),
+        order=59,
+        description="Show a button to a bot's Skills settings when a skill it needs is off.",
+    ),
+    ToolkitSpec(
+        key="backtest",
+        engines=True,
+        module="services.agent.tools.backtest",
+        attr="BacktestToolkit",
+        # The chart panel too: a backtest of the chart's own symbol marks its
+        # trades on that chart. Not voice, which writes no code.
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        order=62,
+        description=(
+            "Backtest a strategy the model writes on the trader's bars, in a sandbox, and show "
+            "its result card. Never places an order."
+        ),
     ),
     ToolkitSpec(
         key="openscript_gen",
@@ -641,9 +750,24 @@ TOOLKITS: list[ToolkitSpec] = [
         surfaces=CHAT_SURFACES,
         order=65,
         description=(
-            "Save an OpenScript source to strategies/openscript/ for the /trading editor to "
+            "Save an OpenScript source to strategies/openscript/ for the /charts editor to "
             "compile. Never compiles or runs it."
         ),
+    ),
+    ToolkitSpec(
+        key="commands",
+        engines=NotForEngines(
+            "Claude Code and Codex run commands with their own shell tool, which the bot's "
+            "command level governs (services.agent.commands.levels)"
+        ),
+        module="services.agent.tools.commands",
+        attr="CommandsToolkit",
+        # The /charts panel runs the built-in bot, whose command switch it
+        # follows. Not voice: a command is read and approved on a screen.
+        surfaces=frozenset({SURFACE_CHAT, SURFACE_CHART}),
+        requires=frozenset({CAPABILITY_COMMANDS}),
+        order=69,
+        description="Run a command on this computer, in the bot's working folder.",
     ),
     ToolkitSpec(
         key="flow_gen",
@@ -692,6 +816,15 @@ TOOLKITS: list[ToolkitSpec] = [
         surfaces=CHAT_SURFACES,
         order=78,
         description="Watch a price and come back to a chat when it gets there.",
+    ),
+    ToolkitSpec(
+        key="usage",
+        engines=True,
+        module="services.agent.tools.usage",
+        attr="UsageToolkit",
+        surfaces=CHAT_SURFACES,
+        order=79,
+        description="Read the agent's weekly usage report: tokens and spend by source and bot.",
     ),
     ToolkitSpec(
         key="websearch",
@@ -872,16 +1005,33 @@ def select_specs(context: Any, *, only: Collection[str] | None = None) -> list[T
             "Agent tool registry asked for unknown surface %r; no toolkit selected", surface
         )
         return []
-    allowed = getattr(context, "toolkits", None)
+    allowed = getattr(context, "offered_toolkits", getattr(context, "toolkits", None))
+    from services.agent.skills.registry import brought_toolkits
+
+    brought: Collection[str] = getattr(context, "skill_toolkits", frozenset())
     selected = [
         spec
         for spec in TOOLKITS
         if spec.matches(context)
         and (only is None or spec.key in only)
-        and (allowed is None or spec.key in allowed)
+        and _allowed(spec.key, allowed, brought, brought_toolkits())
     ]
     selected.sort(key=lambda spec: (spec.order, spec.key))
     return selected
+
+
+def _allowed(
+    key: str,
+    allowed: Collection[str] | None,
+    brought: Collection[str],
+    skill_owned: Collection[str],
+) -> bool:
+    """Whether a run's bot may use toolkit ``key``: a toolkit a skill brings comes
+    only with that skill on, whatever the bot's own list names; any other comes
+    with a list that names it, or with no list at all."""
+    if key in skill_owned:
+        return key in brought
+    return allowed is None or key in allowed
 
 
 def agno_available() -> bool:

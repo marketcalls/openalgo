@@ -21,8 +21,13 @@ import type { ForwardSource } from '@/types/option-chain'
 export type OptionFlag = 'c' | 'p'
 
 export interface Greeks {
-  /** Implied volatility as a percentage, e.g. 14.5 for 14.5% */
-  iv: number
+  /**
+   * Implied volatility as a percentage, e.g. 14.5 for 14.5%. Null when it is not
+   * reported: the price is at or above the no-arbitrage bound, or needs more
+   * volatility than the time left can carry. The Greeks are then those of a leg
+   * worth its intrinsic value.
+   */
+  iv: number | null
   delta: number
   gamma: number
   /** Per calendar day */
@@ -49,7 +54,22 @@ const MIN_TIME_TO_EXPIRY = 1e-8
 
 /** Volatility search bracket for the implied-volatility solver. */
 const MIN_VOL = 1e-4
-const MAX_VOL = 5.0
+/**
+ * The top of that bracket as sigma * sqrt(t), the only way volatility enters a
+ * Black-76 price. At 50 an option is worth its forward (call) or strike (put)
+ * to double precision, so every price below that bound has its volatility
+ * inside the bracket, however far above 500 percent.
+ */
+const MAX_TOTAL_VOL = 50
+
+/**
+ * With under a day to expiry an IV above 500 percent prices a move within hours,
+ * or seconds, that no listed underlying is priced for: the price is a last trade
+ * from earlier. Such a leg's IV is not reported, as on the server
+ * (`iv_too_high_for_time_left`). More than a day out it is reported.
+ */
+const IV_CEILING_INSIDE_A_DAY = 5
+const ONE_DAY_IN_YEARS = 1 / 365
 
 const SQRT_2PI = Math.sqrt(2 * Math.PI)
 
@@ -163,6 +183,7 @@ export function impliedVolatility(
   const upperBound = df * (flag === 'c' ? F : K)
   if (price <= intrinsic || price >= upperBound) return null
 
+  const maxVol = MAX_TOTAL_VOL / Math.sqrt(t)
   let sigma = 0.25
   for (let i = 0; i < 20; i++) {
     const diff = black76Price(flag, F, K, t, r, sigma) - price
@@ -172,14 +193,14 @@ export function impliedVolatility(
     if (!(v > 1e-10)) break
 
     const next = sigma - diff / v
-    if (!Number.isFinite(next) || next <= MIN_VOL || next >= MAX_VOL) break
+    if (!Number.isFinite(next) || next <= MIN_VOL || next >= maxVol) break
     if (Math.abs(next - sigma) < 1e-10) return next
     sigma = next
   }
 
   // Newton did not settle; bisect, which cannot diverge given the bracket above.
   let lo = MIN_VOL
-  let hi = MAX_VOL
+  let hi = maxVol
   for (let i = 0; i < 100; i++) {
     const mid = (lo + hi) / 2
     const diff = black76Price(flag, F, K, t, r, mid) - price
@@ -232,7 +253,9 @@ export function black76Greeks(
  * Mirrors the server's fallbacks so the two never disagree on an edge case:
  * a leg with no time value, or one whose volatility will not converge, returns
  * theoretical Greeks rather than noise. An in-the-money leg collapses to a
- * delta of +/-1; an out-of-the-money one to 0.
+ * delta of +/-1; an out-of-the-money one to 0. A leg priced at or above the
+ * no-arbitrage bound, or needing more volatility than the time left can carry,
+ * gets those theoretical Greeks with a null IV.
  *
  * @param ratePct - Risk-free rate as an annualized percentage
  * @returns Greeks, or null when the leg has no usable price at all
@@ -260,9 +283,11 @@ export function legGreeks(
   })
 
   if (timeValue <= 0 || (intrinsic > 0 && timeValue < 0.01)) return theoretical()
+  if (price >= Math.exp(-r * t) * (flag === 'c' ? F : K)) return { ...theoretical(), iv: null }
 
   const sigma = impliedVolatility(price, flag, F, K, t, r)
   if (sigma === null || !Number.isFinite(sigma) || sigma <= 0) return theoretical()
+  if (t < ONE_DAY_IN_YEARS && sigma > IV_CEILING_INSIDE_A_DAY) return { ...theoretical(), iv: null }
 
   const g = black76Greeks(flag, F, K, t, r, sigma)
   if (!Number.isFinite(g.delta) || !Number.isFinite(g.gamma)) return theoretical()

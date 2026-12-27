@@ -348,7 +348,7 @@ trigger pending SL and LIMIT orders.
 **Subscriptions are released with the workflow.** A subscribe node opens a
 broker-side subscription against a process-wide client, so one left behind is
 held for the life of the worker and counts against the per-broker symbol
-ceiling that `/trading` and the Sandbox engine share. Deactivating or deleting
+ceiling that `/charts` and the Sandbox engine share. Deactivating or deleting
 a workflow now gives back everything it opened. You still do not need an
 `unsubscribe` node for cleanup; use one only to drop a stream mid-run.
 
@@ -832,7 +832,7 @@ on. Every underlying in the table above decides both by name:
 |---|---|---|
 | NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50 | `NSE_INDEX` (the index level) | `NFO` |
 | SENSEX, BANKEX, SENSEX50 | `BSE_INDEX` (the index level) | `BFO` |
-| GOLD, GOLDM, SILVER, SILVERM, CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, MCXBULLDEX | `MCX` (the **near-month future**) | `MCX` |
+| GOLD, GOLDM, SILVER, SILVERM, CRUDEOIL, CRUDEOILM, NATURALGAS, NATGASMINI, COPPER, ZINC, MCXBULLDEX | `MCX` (the **future the expiry's options are written on**) | `MCX` |
 
 MCX differs from the equity segments in two ways that matter when writing a
 workflow by hand:
@@ -840,9 +840,11 @@ workflow by hand:
 - **There is no separate derivatives exchange.** NFO is to NSE what nothing is
   to MCX - the future, the option and the quote all live on `MCX`.
 - **There is no spot instrument.** `CRUDEOIL` on its own is not a tradable
-  symbol, so the ATM strike is priced off the nearest unexpired future
-  (`CRUDEOIL21SEP26FUT`), resolved automatically. If no unexpired future exists
-  the node fails rather than guessing a reference price.
+  symbol, so the ATM strike is priced off the future the chosen expiry's
+  options are written on, resolved automatically: the first future expiring on
+  or after the option, so a `17NOV26` leg reads `CRUDEOIL19NOV26FUT` even while
+  the October future is still trading. If no such future is listed the node
+  fails rather than guessing a reference price.
 
 The `exchange` field is a **fallback, not an override**: it is read only when
 `underlying` is not one of the names above, which is how you reach a stock
@@ -2607,7 +2609,7 @@ Valid `exchange` values across all nodes:
 | `BSE_INDEX` | BSE Indices (same usage as above) |
 | `MCX_INDEX` | MCX sectoral index feeds - MCXBULLDEX, MCXMETLDEX, MCXAGRI (quote only). The tradable MCXBULLDEX futures and options live on `MCX`, not here. |
 | `GLOBAL_INDEX` | Global indices - US30, JAPAN225, HANGSENG, GIFTNIFTY (quote only, Zerodha) |
-| `CRYPTO` | Crypto derivatives (Delta Exchange only) |
+| `CRYPTO` | Crypto spot and derivatives (Delta Exchange and CoinDCX only) |
 
 The index and crypto codes are quote-only or broker-specific; an order node
 using one is accepted by the validator but will be refused by a broker that

@@ -30,14 +30,15 @@ ss -ltnp | grep -E ':5000|:8765'
 mkdir -p /workspace/repos && cd /workspace/repos
 git clone --filter=blob:none https://github.com/marketcalls/openalgo.git
 cd openalgo
+uv python pin 3.13
 uv sync --locked
 ```
 
-- `pyproject.toml` declares `requires-python = ">=3.12"`, and the repo ships no
-  `.python-version` (it is git-ignored), so `uv sync` uses any installed
-  interpreter that satisfies it. For 3.13 run `uv python pin 3.13` in the
-  checkout first, or `uv sync --locked --python 3.13`; uv fetches it if the box
-  lacks it.
+- `pyproject.toml` declares `requires-python = ">=3.12"`. The repo ships no
+  `.python-version` (it is git-ignored), so pin one before the first sync:
+  `uv python pin 3.13`. Unpinned, uv picks the newest Python on the box (3.15
+  when this was written), where some packages have no wheel yet; building them
+  needs a C++ compiler, and the box has none.
 - Use uv only (`CLAUDE.md`). No `pip install`, no bare `python`.
 - `frontend/dist/` is committed on `main`, so no Node.js build is needed.
 
@@ -75,7 +76,7 @@ Rules from `.sample.env` and `upgrade/README.md`:
   account exists. `upgrade/rotate_pepper.py` is the only supported rotation, and
   it is an explicit operator action, never part of a routine.
 - `APP_KEY` signs session cookies and CSRF tokens. Rotating it only logs out
-  sessions; restart the app and log in again afterwards.
+  sessions; restart the app and log in to OpenAlgo again afterwards.
 - Never copy `.sample.env` over an existing `.env`; that discards the pepper and
   salt for good.
 
@@ -119,7 +120,7 @@ done
 ss -ltn | grep -E '127.0.0.1:(5000|8765)'
 ```
 
-Ports: `FLASK_PORT='5000'` (web, API, `/trading`), `WEBSOCKET_PORT='8765'`
+Ports: `FLASK_PORT='5000'` (web, API, `/charts`), `WEBSOCKET_PORT='8765'`
 (WebSocket proxy). ZeroMQ uses `127.0.0.1:5555` internally. Keep every host on
 `127.0.0.1`; `.sample.env` warns against exposing the WebSocket or ZeroMQ ports.
 
@@ -129,7 +130,13 @@ Stop:
 pkill -f "script -qfec uv run app.py"; pkill -f "openalgo/.venv/bin/python app.py"
 ```
 
-Restart = stop, wait until port 5000 is free, start again.
+Restart = stop, wait until port 5000 is free, start again. Restart the app,
+never the box, and do not log in to the broker afterwards: the daily login
+routine does that ([login-routines.md](login-routines.md)).
+
+**Other apps on the box.** OpenAlgo holds 5000 (web), 8765 (WebSocket) and 5555
+(ZeroMQ). Start any other web app on a different port and check it is free
+first (`ss -ltn`); an app with its own backend needs a second free port too.
 
 ## 4. Create the account
 
@@ -196,7 +203,7 @@ SDK calls, symbol format and indicators: `docs/prompt/openalgo python sdk.md`,
 `docs/prompt/symbol-format.md`, `docs/prompt/indicators/`. Pass `ta` arguments by
 name; some signatures differ from the docs order.
 
-Charts library (only for standalone chart work; the `/trading` page already ships
+Charts library (only for standalone chart work; the `/charts` page already ships
 it):
 
 ```bash

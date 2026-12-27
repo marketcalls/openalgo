@@ -61,7 +61,9 @@ class MemoryToolkit(OpenAlgoToolkit):
         """
         if not self.user_id:
             return wrap_tool_result(
-                memory.TOOL, "This chat has no trader, so there is no memory to change."
+                memory.TOOL,
+                "This chat has no trader, so there is no memory to change.",
+                failed=True,
             )
         action = str(action or "").strip().lower()
         if action not in memory.ACTIONS:
@@ -81,7 +83,7 @@ class MemoryToolkit(OpenAlgoToolkit):
                 memory.Request(action=action, text=text, old_text=old_text, until=until),
             )
         except memory.MemoryRefusal as refusal:
-            return wrap_tool_result(memory.TOOL, f"Not saved. {refusal}")
+            return wrap_tool_result(memory.TOOL, f"Not saved. {refusal}", failed=True)
         return wrap_tool_result(memory.TOOL, reply)
 
     def memory_search(self, query: str) -> str:
@@ -132,7 +134,7 @@ class MemoryToolkit(OpenAlgoToolkit):
         """
         if not self.user_id:
             return wrap_tool_result(
-                learned_skills.TOOL, "This chat has no trader to keep skills for."
+                learned_skills.TOOL, "This chat has no trader to keep skills for.", failed=True
             )
         action = str(action or "").strip().lower()
         if action not in learned_skills.ACTIONS:
@@ -141,8 +143,8 @@ class MemoryToolkit(OpenAlgoToolkit):
                 f"{action!r} is not an action.",
                 f"Use one of {', '.join(learned_skills.ACTIONS)}.",
             )
-        if action != "read" and self.context.turn_origin is not None:
-            return wrap_tool_result(learned_skills.TOOL, ORIGIN_SKILLS)
+        if action not in learned_skills.READ_ACTIONS and self.context.turn_origin is not None:
+            return wrap_tool_result(learned_skills.TOOL, ORIGIN_SKILLS, failed=True)
         request = learned_skills.Request(
             action=action,
             name=str(name or ""),
@@ -160,7 +162,7 @@ class MemoryToolkit(OpenAlgoToolkit):
         try:
             reply = learned_skills.manage(where, request)
         except learned_skills.SkillRefusal as refusal:
-            return wrap_tool_result(learned_skills.TOOL, f"Not done. {refusal}")
+            return wrap_tool_result(learned_skills.TOOL, f"Not done. {refusal}", failed=True)
         return wrap_tool_result(learned_skills.TOOL, reply)
 
     def profile_update(self, name: str = "", description: str = "", instructions: str = "") -> str:
@@ -176,7 +178,9 @@ class MemoryToolkit(OpenAlgoToolkit):
         """
         if not self.user_id:
             return wrap_tool_result(
-                bot_profile.TOOL, "This chat has no trader, so there is no profile to change."
+                bot_profile.TOOL,
+                "This chat has no trader, so there is no profile to change.",
+                failed=True,
             )
         try:
             reply = bot_profile.update(
@@ -188,7 +192,7 @@ class MemoryToolkit(OpenAlgoToolkit):
                 setup=self.setting_up,
             )
         except bot_profile.ProfileRefusal as refusal:
-            return wrap_tool_result(bot_profile.TOOL, f"Not changed. {refusal}")
+            return wrap_tool_result(bot_profile.TOOL, f"Not changed. {refusal}", failed=True)
         return wrap_tool_result(bot_profile.TOOL, reply)
 
     def _chat_title(self) -> str | None:

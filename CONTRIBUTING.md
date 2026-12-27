@@ -106,7 +106,7 @@ OpenAlgo uses a **Python Flask** backend with a **React 19** single-page applica
 Before you begin, make sure you have the following installed:
 
 - **Python 3.12+** - [Download Python](https://www.python.org/downloads/)
-- **Node.js (frontend contributors only)** - [Download Node.js](https://nodejs.org/). The `engines` field in `frontend/package.json` is the source of truth: `^22.23.4 || ^24.22.1 || >=26.12.1`. Use a version in one of those supported ranges. Skip this if you are working on the backend or documentation.
+- **Node.js (frontend contributors only)** - [Download Node.js](https://nodejs.org/). The `engines` field in `frontend/package.json` is the source of truth: `^22.24.0 || ^24.24.0 || >=26.15.1`. Use a version in one of those supported ranges. Skip this if you are working on the backend or documentation.
 - **Git** - [Download Git](https://git-scm.com/downloads)
 - **Code Editor** - VS Code recommended with extensions:
   - Python
@@ -1131,7 +1131,7 @@ tests not run (Markdown-only change)" when applicable.
 #### Frontend Build Errors
 
 ```bash
-# Ensure Node.js matches frontend/package.json: ^22.23.4 || ^24.22.1 || >=26.12.1
+# Ensure Node.js matches frontend/package.json: ^22.24.0 || ^24.24.0 || >=26.15.1
 # (the engines field in frontend/package.json is the source of truth)
 node --version
 

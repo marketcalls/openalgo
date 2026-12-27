@@ -19,6 +19,7 @@ from services.agent.engines.spec import (
     SignIn,
     StatusCheck,
     npm,
+    script,
 )
 from services.agent.engines.status import parse_claude_auth_status
 
@@ -65,6 +66,7 @@ SPEC = EngineSpec(
         },
         docs_url="https://claude.com/claude-code",
         update_args=("update",),
+        native=script("https://claude.ai/install.sh"),
     ),
     sign_in=SignIn(
         kind="terminal",
@@ -132,6 +134,7 @@ SPEC = EngineSpec(
                 "<tool_use_error>Error: No such tool available: {name}. {name} is still listed "
                 "for this conversation</tool_use_error>",
             ),
+            prefix="mcp__{server}__",
             # The client tools of Anthropic's tool schema (bash, computer use,
             # the text editor, memory), which a client may run under these names.
             never=frozenset(

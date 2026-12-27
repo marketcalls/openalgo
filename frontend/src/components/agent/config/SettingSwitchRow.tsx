@@ -24,10 +24,21 @@ export interface SettingSwitchRowProps {
   title: string
   /** Names the setting in a failure, as in "Could not change the {noun}". */
   noun: string
+  /** What the switch reads while the reply does not carry the setting. */
+  fallback?: boolean
+  /** The setting was changed: read again what the server answers from it. */
+  onSaved?: () => void
   children: ReactNode
 }
 
-export function SettingSwitchRow({ setting, title, noun, children }: SettingSwitchRowProps) {
+export function SettingSwitchRow({
+  setting,
+  title,
+  noun,
+  fallback = false,
+  onSaved,
+  children,
+}: SettingSwitchRowProps) {
   const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
 
@@ -46,6 +57,7 @@ export function SettingSwitchRow({ setting, title, noun, children }: SettingSwit
           : previous
       )
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.settings() })
+      onSaved?.()
     },
     onError: (cause) => setError(agentErrorMessage(cause, `Could not change the ${noun}`)),
   })
@@ -53,7 +65,7 @@ export function SettingSwitchRow({ setting, title, noun, children }: SettingSwit
   const unread = settings.isError
     ? agentErrorMessage(settings.error, `Could not read the ${noun}`)
     : null
-  const enabled = settings.data?.data[setting] ?? false
+  const enabled = settings.data?.data[setting] ?? fallback
   const busy = settings.isLoading || settings.isError || save.isPending
   const shown = error ?? unread
 
@@ -73,7 +85,7 @@ export function SettingSwitchRow({ setting, title, noun, children }: SettingSwit
       />
       <p className="px-4 pb-4 text-xs text-muted-foreground">{children}</p>
       {shown ? (
-        <p role="alert" className="px-4 pb-4 text-sm text-destructive">
+        <p role="alert" className="px-4 pb-4 text-sm text-loss">
           {shown}
         </p>
       ) : null}

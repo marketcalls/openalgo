@@ -1,5 +1,6 @@
 import { Minus, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
+import type { ResolveLegContract } from '@/components/strategy-builder/ManualLegBuilder'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -17,12 +18,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import type { ResolveLegContract } from '@/components/strategy-builder/ManualLegBuilder'
 import { parseFinitePrice, type ResolvedLegMarket } from '@/lib/strategyContracts'
 import type { StrategyLeg } from '@/lib/strategyMath'
 import { strikeMoneyness } from '@/lib/strategyMath'
 import { cn } from '@/lib/utils'
 import type { OptionStrike } from '@/types/option-chain'
+import { MICRO_LABEL, moneynessTagClass, PHONE_SHEET, SHEET_BUTTON } from './tags'
 
 export interface EditLegDialogProps {
   open: boolean
@@ -227,7 +228,7 @@ export function EditLegDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md">
+      <DialogContent className={cn('max-w-md', PHONE_SHEET)}>
         <DialogHeader>
           <DialogTitle>Edit Position</DialogTitle>
           <DialogDescription>
@@ -246,7 +247,10 @@ export function EditLegDialog({
                 resolveSelection(strike, optionType, v)
               }}
             >
-              <SelectTrigger aria-label="Expiry" className="h-10 text-sm font-semibold">
+              <SelectTrigger
+                aria-label="Expiry"
+                className="data-[size=default]:h-11 font-mono text-sm md:data-[size=default]:h-9"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -257,7 +261,7 @@ export function EditLegDialog({
                 ))}
               </SelectContent>
             </Select>
-            <p className="text-[11px] text-muted-foreground">Select Expiry</p>
+            <p className="text-xs leading-4 text-text-3">Select Expiry</p>
           </div>
 
           {/* Strike + Type (options only) */}
@@ -272,7 +276,10 @@ export function EditLegDialog({
                     resolveSelection(nextStrike, optionType, expiry)
                   }}
                 >
-                  <SelectTrigger aria-label="Strike" className="h-10 text-sm font-semibold">
+                  <SelectTrigger
+                    aria-label="Strike"
+                    className="data-[size=default]:h-11 font-mono text-sm md:data-[size=default]:h-9"
+                  >
                     <SelectValue placeholder="Strike" />
                   </SelectTrigger>
                   <SelectContent>
@@ -286,21 +293,12 @@ export function EditLegDialog({
                 {(() => {
                   const m = strikeMoneyness(strike, atmStrike, strikeStep, optionType)
                   if (!m) {
-                    return <p className="text-[11px] text-muted-foreground">Strike</p>
+                    return <p className="text-xs leading-4 text-text-3">Strike</p>
                   }
                   return (
-                    <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <p className="flex items-center gap-1.5 text-xs leading-4 text-text-3">
                       Strike
-                      <span
-                        className={cn(
-                          'rounded px-1 py-px text-[9px] font-semibold uppercase tracking-wider',
-                          m.kind === 'ATM' && 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
-                          m.kind === 'ITM' && 'bg-sky-500/15 text-sky-700 dark:text-sky-400',
-                          m.kind === 'OTM' && 'bg-muted text-muted-foreground'
-                        )}
-                      >
-                        {m.label}
-                      </span>
+                      <span className={moneynessTagClass(m.kind)}>{m.label}</span>
                     </p>
                   )
                 })()}
@@ -314,7 +312,10 @@ export function EditLegDialog({
                     resolveSelection(strike, nextType, expiry)
                   }}
                 >
-                  <SelectTrigger aria-label="Option type" className="h-10 text-sm font-semibold">
+                  <SelectTrigger
+                    aria-label="Option type"
+                    className="data-[size=default]:h-11 font-mono text-sm md:data-[size=default]:h-9"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -322,61 +323,65 @@ export function EditLegDialog({
                     <SelectItem value="PE">PE</SelectItem>
                   </SelectContent>
                 </Select>
-                <p className="text-[11px] text-muted-foreground">Option Type</p>
+                <p className="text-xs leading-4 text-text-3">Option Type</p>
               </div>
             </div>
           )}
 
           {/* Buy/Sell */}
           <div className="flex items-center gap-6">
-            <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-8">
               <input
                 type="radio"
                 name="side"
                 checked={side === 'BUY'}
                 onChange={() => setSide('BUY')}
-                className="h-4 w-4 accent-emerald-500"
+                className="size-4 accent-buy"
               />
-              <span className={cn(side === 'BUY' && 'font-semibold text-emerald-600')}>Buy</span>
+              <span className={cn(side === 'BUY' ? 'font-medium text-buy' : 'text-text-2')}>
+                Buy
+              </span>
             </label>
-            <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm md:min-h-8">
               <input
                 type="radio"
                 name="side"
                 checked={side === 'SELL'}
                 onChange={() => setSide('SELL')}
-                className="h-4 w-4 accent-rose-500"
+                className="size-4 accent-sell"
               />
-              <span className={cn(side === 'SELL' && 'font-semibold text-rose-600')}>Sell</span>
+              <span className={cn(side === 'SELL' ? 'font-medium text-sell' : 'text-text-2')}>
+                Sell
+              </span>
             </label>
           </div>
 
           {/* Lot Qty */}
           <div className="space-y-1">
-            <label className="text-sm font-medium">Lot Qty</label>
-            <div className="inline-flex h-10 w-[160px] items-center overflow-hidden rounded-md border">
+            <label className={MICRO_LABEL}>Lot Qty</label>
+            <div className="flex h-11 w-[160px] items-center overflow-hidden rounded-md border border-line-strong md:h-9">
               <button
                 type="button"
                 onClick={() => setLots(Math.max(1, lots - 1))}
-                className="flex h-full w-10 items-center justify-center text-muted-foreground hover:bg-muted"
+                className="flex h-full w-11 shrink-0 items-center justify-center text-text-2 hover:bg-raised hover:text-foreground md:w-9"
                 aria-label="Decrease lots"
               >
-                <Minus className="h-4 w-4" />
+                <Minus className="size-4" />
               </button>
               <input
                 type="number"
                 min={1}
                 value={lots}
                 onChange={(e) => setLots(Math.max(1, Number(e.target.value) || 1))}
-                className="h-full w-full border-x bg-transparent text-center text-sm font-semibold tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                className="h-full w-full min-w-0 border-x border-line bg-transparent text-center font-mono text-sm tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
               />
               <button
                 type="button"
                 onClick={() => setLots(lots + 1)}
-                className="flex h-full w-10 items-center justify-center text-muted-foreground hover:bg-muted"
+                className="flex h-full w-11 shrink-0 items-center justify-center text-text-2 hover:bg-raised hover:text-foreground md:w-9"
                 aria-label="Increase lots"
               >
-                <Plus className="h-4 w-4" />
+                <Plus className="size-4" />
               </button>
             </div>
           </div>
@@ -395,14 +400,14 @@ export function EditLegDialog({
                 setEntryPriceError(null)
               }}
               disabled={isPriceLoading}
-              className="h-10 text-base font-semibold"
+              className="h-11 font-mono text-base md:h-9 md:text-sm"
             />
             {entryPriceError ? (
-              <p id="entry-price-error" role="alert" className="text-[11px] text-destructive">
+              <p id="entry-price-error" role="alert" className="text-xs leading-4 text-loss">
                 {entryPriceError}
               </p>
             ) : (
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs leading-4 text-text-3">
                 {isPriceLoading
                   ? 'Resolving listed contract…'
                   : `Modify ${leg.segment === 'FUTURE' ? 'Futures' : 'Option'} Entry Price`}
@@ -425,17 +430,17 @@ export function EditLegDialog({
               }}
               placeholder="0"
               className={cn(
-                'h-10 text-base font-semibold',
-                isClosed && 'border-rose-400 text-rose-600 dark:text-rose-400'
+                'h-11 font-mono text-base md:h-9 md:text-sm',
+                isClosed && 'border-loss text-loss'
               )}
             />
             {exitPriceError ? (
-              <p id="exit-price-error" role="alert" className="text-[11px] text-destructive">
+              <p id="exit-price-error" role="alert" className="text-xs leading-4 text-loss">
                 {exitPriceError}
               </p>
             ) : (
-              <p className="text-[11px] text-muted-foreground">
-                Enter Exit Price {isClosed && '— leg will be marked as closed'}
+              <p className="text-xs leading-4 text-text-3">
+                Enter Exit Price{isClosed && ': leg will be marked as closed'}
               </p>
             )}
           </div>
@@ -443,8 +448,8 @@ export function EditLegDialog({
           {(resolvedContract || contractError) && (
             <p
               className={cn(
-                'font-mono text-[11px]',
-                contractError ? 'text-destructive' : 'text-muted-foreground'
+                'font-mono text-xs leading-4',
+                contractError ? 'text-loss' : 'text-text-2'
               )}
               role={contractError ? 'alert' : undefined}
             >
@@ -453,29 +458,29 @@ export function EditLegDialog({
           )}
         </div>
 
-        <DialogFooter className="flex-row items-center justify-between gap-2 sm:justify-between">
-          <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+        <DialogFooter className="sm:items-center sm:justify-between">
+          <Button variant="ghost" className={SHEET_BUTTON} onClick={() => onOpenChange(false)}>
             Close
           </Button>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="flex items-center gap-2 sm:ml-auto">
             <Button
-              size="sm"
+              className={cn('max-sm:flex-1', SHEET_BUTTON)}
               onClick={handleSave}
               disabled={isPriceLoading || resolvedContract === null}
             >
               Modify
             </Button>
             <Button
-              variant="ghost"
+              variant="danger-outline"
               size="icon"
-              className="h-9 w-9 text-rose-500 hover:bg-rose-500/10 hover:text-rose-600"
+              className="max-md:size-11"
               onClick={() => {
                 onDelete(leg.id)
                 onOpenChange(false)
               }}
               aria-label="Delete position"
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 />
             </Button>
           </div>
         </DialogFooter>

@@ -2,6 +2,7 @@ import type { MessageOrigin } from '@/api/agent'
 
 const MARKERS: Record<MessageOrigin, string> = {
   check_back: '[Check back] ',
+  code_run: '[Routine] ',
   routine: '[Routine] ',
   watch: '[Watch] ',
 }

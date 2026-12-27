@@ -385,3 +385,30 @@ def test_a_conversion_that_cannot_run_fails_the_migration(tmp_path, capsys):
         assert _defaults(engine)["acme"] == "ask"
     finally:
         engine.dispose()
+
+
+def test_a_table_from_before_views_gains_the_switch_and_every_row_shows_them(tmp_path, monkeypatch):
+    engine = _engine(tmp_path, "before-views.db")
+    try:
+        assert migration.apply(engine)
+        _legacy_row(engine, "acme", ["search_notes"], ["search_notes"])
+        with engine.begin() as connection:
+            connection.exec_driver_sql("ALTER TABLE ag_mcp_server DROP COLUMN show_views")
+        before = _rows(engine)
+
+        assert migration.apply(engine)
+        schema = _schema(engine)
+        assert migration.apply(engine)
+
+        assert _schema(engine) == schema and _rows(engine) == before
+        with engine.connect() as connection:
+            shown = connection.exec_driver_sql("SELECT key, show_views FROM ag_mcp_server").all()
+        assert dict(shown) == {key: None for key, *_ in before}
+        session = scoped_session(sessionmaker(bind=engine))
+        monkeypatch.setattr(agent_db, "db_session", session)
+        try:
+            assert [row.show_views for row in store.read_rows()] == [True] * len(before)
+        finally:
+            session.remove()
+    finally:
+        engine.dispose()

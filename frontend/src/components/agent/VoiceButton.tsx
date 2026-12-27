@@ -180,12 +180,9 @@ export function VoiceButton({
         ) : status.state === 'speaking' ? (
           <AudioLines className="h-4 w-4" aria-hidden />
         ) : status.state === 'error' ? (
-          <MicOff className="h-4 w-4 text-destructive" aria-hidden />
+          <MicOff className="h-4 w-4 text-loss" aria-hidden />
         ) : (
-          <Mic
-            className={cn('h-4 w-4', status.state === 'listening' && 'text-destructive')}
-            aria-hidden
-          />
+          <Mic className={cn('h-4 w-4', status.state === 'listening' && 'text-loss')} aria-hidden />
         )}
       </Button>
 
@@ -194,8 +191,8 @@ export function VoiceButton({
       <span
         aria-live="polite"
         className={cn(
-          'truncate text-[11px] leading-none',
-          status.state === 'error' ? 'text-destructive' : 'text-muted-foreground'
+          'truncate text-xs leading-none',
+          status.state === 'error' ? 'text-loss' : 'text-text-3'
         )}
       >
         {status.state === 'error' ? (status.error ?? STATE_LABEL.error) : STATE_LABEL[status.state]}
@@ -204,7 +201,7 @@ export function VoiceButton({
       {/* What was heard, so a mishearing is visible before the answer is. */}
       {live && heard && (
         <span
-          className="hidden max-w-[14rem] truncate text-[11px] leading-none text-muted-foreground sm:inline"
+          className="hidden max-w-[14rem] truncate text-xs leading-none text-text-3 sm:inline"
           title={heard.text}
         >
           {heard.role === 'trader' ? 'You: ' : `${name}: `}

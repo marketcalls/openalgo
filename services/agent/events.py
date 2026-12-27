@@ -9,7 +9,7 @@ socket connects). The connection itself is signed in
 The events, and what each payload holds:
 
 - ``agent_engines`` ``{}``: an engine check finished, or an engine's safety Test
-  after an update started or ended, so the engine listing changed.
+  started or ended, so the engine listing changed.
 - ``agent_conversations`` ``{"conversation_id": int, "running": bool}``: a turn
   started or ended in that conversation.
 - ``agent_sign_in`` ``{"provider": str}``: a sign-in flow moved on;
@@ -26,6 +26,11 @@ The events, and what each payload holds:
 - ``agent_inbox`` ``{}``: a line reached the inbox, or lines were read or
   cleared.
 - ``agent_channels`` ``{}``: a chat app was paired or unpaired.
+- ``agent_queue`` ``{"conversation_id": int}``: a message sent while that
+  conversation answered was queued, steered, taken in, sent or removed.
+- ``agent_status`` ``{"conversation_id": int, "step": str}``: the kind of step
+  a running turn is on, one of ``frames.STATUS_STEPS``. A fixed word, never a
+  symbol, query or file, so it carries no data either.
 """
 
 from __future__ import annotations
@@ -47,6 +52,8 @@ WATCHES = "agent_watches"
 INBOX = "agent_inbox"
 
 CHANNELS = "agent_channels"
+QUEUE = "agent_queue"
+STATUS = "agent_status"
 
 CHATGPT = "chatgpt"
 
@@ -110,3 +117,11 @@ def routines_changed() -> None:
 
 def bots_changed() -> None:
     publish(BOTS)
+
+
+def queue_changed(conversation_id: int) -> None:
+    publish(QUEUE, {"conversation_id": conversation_id})
+
+
+def status_changed(conversation_id: int, step: str) -> None:
+    publish(STATUS, {"conversation_id": conversation_id, "step": step})

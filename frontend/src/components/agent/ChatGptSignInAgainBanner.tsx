@@ -37,7 +37,7 @@ export function ChatGptSignInAgainBanner() {
   return (
     <section
       aria-label="Sign in to ChatGPT again"
-      className="flex shrink-0 flex-wrap items-center gap-3 border-b border-amber-500 bg-amber-50 px-4 py-2 text-sm text-amber-900 sm:px-6 dark:border-amber-600 dark:bg-amber-950/50 dark:text-amber-200"
+      className="flex shrink-0 flex-wrap items-center gap-3 border-b border-warning bg-warning-soft px-3 py-2 text-sm text-foreground [--tw-border-style:var(--rule-style)] xl:px-4"
     >
       <p className="min-w-0 flex-1">
         Sign in to ChatGPT again. OpenAlgo now connects to your ChatGPT plan through OpenAI's own

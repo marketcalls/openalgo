@@ -62,7 +62,6 @@ from zoneinfo import ZoneInfo
 
 from werkzeug.utils import secure_filename
 
-from services.agent.prompts import wrap_tool_result
 from services.agent.tools.base import OpenAlgoToolkit, refuse_reordering
 from utils.logging import get_logger
 
@@ -836,4 +835,4 @@ class StrategyGenToolkit(OpenAlgoToolkit):
         Returns:
             A ``<tool_result>`` block wrapping the capped JSON.
         """
-        return wrap_tool_result(tool, self.to_json(payload))
+        return self.wrap_result(tool, payload)

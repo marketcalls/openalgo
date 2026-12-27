@@ -194,6 +194,23 @@ class TestTheHistory:
         assert "Trader: Quote SBIN\n\nAnswer: SBIN is at 812." in handed
         assert "Old question" not in handed and "The engine's answer" not in handed
 
+    def test_a_report_written_after_a_backup_answer_does_not_hide_it(self, monkeypatch):
+        report = {"type": backup_model.agent_db.REPORT_NOTICE, "routine": "Breakouts"}
+        chat = [
+            _stored("user", "Old question"),
+            _stored("assistant", "The engine's answer"),
+            _stored("user", "Quote SBIN"),
+            _stored("assistant", "SBIN is at 812.", [BACKUP_NOTICE]),
+            _stored("assistant", "NIFTY broke out.", [report]),
+        ]
+        monkeypatch.setattr(backup_model.agent_db, "list_messages", lambda _cid: chat)
+
+        handed = backup_model.carryover(9, "Claude Code")
+
+        assert "Trader: Quote SBIN\n\nAnswer: SBIN is at 812." in handed
+        assert "NIFTY broke out." not in handed
+        assert "The engine's answer" not in handed
+
     def test_nothing_is_handed_over_when_the_engine_answered_last(self, monkeypatch):
         chat = [_stored("user", "Q"), _stored("assistant", "The engine's answer")]
         monkeypatch.setattr(backup_model.agent_db, "list_messages", lambda _cid: chat)
@@ -244,7 +261,12 @@ class TestTheRoute:
 
         assert status == 200
         frames = parse(text)
-        assert kinds(frames) == ["start", "backup_model", "token", "done"]
+        assert [kind for kind in kinds(frames) if kind != "status"] == [
+            "start",
+            "backup_model",
+            "token",
+            "done",
+        ]
         assert frames[1]["model"] == "GPT Test"
         assert frames[1]["reason"].startswith("Claude Code has reached its plan's usage limit")
         seen = backup["seen"]
@@ -274,7 +296,12 @@ class TestTheRoute:
 
         assert status == 200
         frames = parse(text)
-        assert kinds(frames) == ["start", "backup_model", "token", "done"]
+        assert [kind for kind in kinds(frames) if kind != "status"] == [
+            "start",
+            "backup_model",
+            "token",
+            "done",
+        ]
         assert frames[1]["reason"].startswith("Claude Code is signed out")
         assert turn_dumps(engines.home) == []
 
@@ -316,7 +343,7 @@ class TestTheRoute:
 
         assert len(turn_dumps(engines.home)) == (1 if engine == "signed_out" else 2)
         assert ("run" in seen) is (engine == "signed_out")
-        stored = agent_routes._run_options_of(agent_routes._last_user_row(conversation_id))
+        stored = agent_routes._run_options_of(agent_routes._turn_question_row(conversation_id))
         assert stored.switches_off == {Switch.CHAT_APP_TRADING.value}
 
     def test_a_chat_the_backup_opened_stays_the_engine_s(self, client, engines, ready, backup):

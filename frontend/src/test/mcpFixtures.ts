@@ -62,6 +62,8 @@ export function builtinConnector(overrides: Partial<McpConnector> = {}): McpConn
     oauth: null,
     auth_method: null,
     server_info: null,
+    has_views: false,
+    show_views: true,
     ...overrides,
   }
 }
@@ -121,6 +123,8 @@ export function moduleConnector(overrides: Partial<McpConnector> = {}): McpConne
     oauth: null,
     auth_method: null,
     server_info: null,
+    has_views: false,
+    show_views: true,
     ...overrides,
   }
 }
@@ -156,6 +160,8 @@ export function customConnector(overrides: Partial<McpConnector> = {}): McpConne
     oauth: null,
     auth_method: 'header',
     server_info: null,
+    has_views: false,
+    show_views: true,
     ...overrides,
   }
 }

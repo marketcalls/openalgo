@@ -30,6 +30,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from services.agent.mcp import adding, oauth, oauth_discovery, registry, store
+from services.agent.mcp import apps as mcp_apps
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp import modules as mcp_modules
 from services.agent.mcp import permissions as perms
@@ -177,6 +178,12 @@ def _tools(connector: Connector) -> list[dict[str, Any]]:
     ]
 
 
+def _has_views(connector: Connector) -> bool:
+    """Whether a tool of the connector's last passing test ships its own view."""
+    row = connector.row
+    return row is not None and any(tool.get("view") is True for tool in row.last_test_tools)
+
+
 def _signs_in(connector: Connector) -> bool:
     return connector.source == SOURCE_CUSTOM and connector.spec.oauth
 
@@ -291,6 +298,8 @@ def connector_payload(connector: Connector) -> dict[str, Any]:
         "oauth": sign_in,
         "auth_method": _auth_method(connector, sign_in),
         "server_info": _server_info(connector),
+        "has_views": _has_views(connector),
+        "show_views": connector.shows_views,
     }
 
 
@@ -412,6 +421,8 @@ def record_check(connector: Connector, check: mcp_client.ServerCheck) -> dict[st
             "description": str(tool.get("description") or "").strip()[:MAX_TEST_DESCRIPTION_CHARS],
             "read_only_hint": _read_only_hint(tool),
             "destructive_hint": _destructive_hint(tool),
+            **({"view": True} if mcp_apps.resource_uri(tool) is not None else {}),
+            **({"app_only": True} if not mcp_apps.model_visible(tool) else {}),
         }
         for tool in check.tools
     ]
@@ -514,7 +525,7 @@ def _switch_on_module(connector: Connector) -> None:
     registry.invalidate()
 
 
-_PATCH_FIELDS = ("header_value", "default_permission", "permissions", "enabled")
+_PATCH_FIELDS = ("header_value", "default_permission", "permissions", "show_views", "enabled")
 
 
 def _checked_permissions(connector: Connector, raw: Any) -> dict[str, str | None]:
@@ -557,7 +568,7 @@ def _checked_default(raw: Any) -> str:
 
 
 def patch(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
-    """Apply ``{header_value?, default_permission?, permissions?, enabled?}``, in that order.
+    """Apply ``{header_value?, default_permission?, permissions?, show_views?, enabled?}``, in that order.
 
     ``permissions`` maps a tool to ``allow``, ``ask`` or ``block``, or to null
     to put it back on the default; tools left out keep their setting.
@@ -569,7 +580,8 @@ def patch(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
     fields = [name for name in _PATCH_FIELDS if name in body]
     if not fields:
         raise StoreError(
-            "Nothing to change: send enabled, default_permission, permissions or header_value."
+            "Nothing to change: send enabled, default_permission, permissions, show_views or "
+            "header_value."
         )
     if connector.source == SOURCE_BUILTIN and "header_value" in fields:
         raise StoreError(
@@ -598,6 +610,12 @@ def patch(key: str, body: Mapping[str, Any]) -> dict[str, Any]:
             current.key, tools, default=default, set_default="default_permission" in body
         )
         registry.invalidate()
+
+    if "show_views" in body:
+        show_views = body["show_views"]
+        if not isinstance(show_views, bool):
+            raise StoreError("show_views must be true or false.")
+        store.set_show_views(connector.key, show_views)
 
     if "enabled" in body:
         enabled = body["enabled"]

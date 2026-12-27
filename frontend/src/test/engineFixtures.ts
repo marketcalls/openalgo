@@ -24,20 +24,42 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     confinement: 'untested',
     changed_since_test: false,
     retesting: false,
-    last_retest: null,
+    testing: false,
+    test_waiting: false,
+    last_test: null,
+    test_refusal: null,
+    tests_after_sign_in: false,
+    test_paid_with: 'account',
+    set_up_step: null,
+    signing_in: false,
+    checking: false,
     confinement_reason: null,
     loads_personal_instructions: false,
+    tripped_by: [],
+    sandbox_blocked: false,
     reason: null,
     install_command: 'npm install -g @openai/codex',
     sign_in_kind: 'device',
+    sign_in_account: 'ChatGPT',
     sign_in_command: null,
+    sign_out_command: null,
+    sign_in_per_provider: false,
     can_sign_out: true,
+    sign_ins: [],
+    signs_in_own_home: false,
+    own_copy: null,
+    keys: [],
     link_hosts: ['auth.openai.com'],
     docs_url: 'https://developers.openai.com/codex/cli',
+    command_prompt_forms: {},
     models: null,
     models_note: null,
+    test_model: null,
+    test_note: null,
+    command_sandbox: null,
     checked_at: 1_800_000_000,
     enabled: false,
+    switched_off: false,
     ...overrides,
   }
 }
@@ -51,6 +73,7 @@ export function claudeSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineS
     version: '2.1.40',
     install_command: 'npm install -g @anthropic-ai/claude-code',
     sign_in_kind: 'terminal',
+    sign_in_account: 'Claude',
     sign_in_command: '/home/trader/.local/bin/claude auth login',
     can_sign_out: false,
     link_hosts: [],
@@ -59,10 +82,58 @@ export function claudeSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineS
   })
 }
 
+export function opencodeSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return codexSnapshot({
+    kind: 'opencode',
+    title: 'OpenCode',
+    path: 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd',
+    candidates: ['C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd'],
+    version: '1.19.0',
+    sign_in_method: 'free',
+    test_paid_with: 'free',
+    loads_personal_instructions: true,
+    install_command: 'npm install -g opencode-ai',
+    sign_in_kind: 'terminal',
+    sign_in_account: 'OpenCode',
+    sign_in_command: "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth login",
+    sign_out_command: "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth logout",
+    sign_in_per_provider: true,
+    can_sign_out: false,
+    link_hosts: [],
+    docs_url: 'https://opencode.ai/docs/',
+    ...overrides,
+  })
+}
+
+export function antigravitySnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return codexSnapshot({
+    kind: 'antigravity',
+    title: 'Antigravity',
+    path: 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe',
+    candidates: ['C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe'],
+    version: '1.5.30',
+    signed_in: false,
+    account: null,
+    sign_in_method: null,
+    install_command: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    sign_in_kind: 'pasted_code',
+    sign_in_account: 'Google',
+    signs_in_own_home: true,
+    sign_in_command:
+      "& { $before0 = $env:USERPROFILE; $before1 = $env:AGY_CLI_DISABLE_AUTO_UPDATE; $before2 = $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE; try { $env:USERPROFILE = 'C:\\Users\\trader\\AppData\\Local\\OpenAlgo\\engines\\home-antigravity\\home'; $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; & 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe' login } finally { $env:USERPROFILE = $before0; $env:AGY_CLI_DISABLE_AUTO_UPDATE = $before1; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = $before2 } }",
+    can_sign_out: true,
+    link_hosts: ['accounts.google.com'],
+    docs_url: 'https://antigravity.google/docs/getting-started?tab=cli',
+    tripped_by: ['list_resources', 'read_resource', 'manage_task'],
+    ...overrides,
+  })
+}
+
 export function grokSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
   return codexSnapshot({
     kind: 'grok',
     title: 'Grok Build',
+    sign_in_account: 'Grok',
     path: '/home/trader/.grok/bin/grok',
     candidates: ['/home/trader/.grok/bin/grok'],
     version: '1.4.0',
@@ -82,6 +153,7 @@ export function listing(
     refreshing: false,
     run_as: null,
     command_shell: 'sh',
+    docker: null,
     ...overrides,
   }
 }
@@ -115,7 +187,7 @@ export function modelRow(overrides: Partial<AgentModel> = {}): AgentModel {
   }
 }
 
-/** The row "Add as model" makes for an engine: `<kind>/<model id>`, or `<kind>/default`. */
+/** An engine's model row: `<kind>/<model id>`, or `<kind>/default` for the model it picks itself. */
 export function engineModelRow(
   kind: EngineSnapshot['kind'],
   title: string,
@@ -149,7 +221,9 @@ export function signInFlow(overrides: Partial<EngineSignInFlow> = {}): EngineSig
 export function testOutcome(overrides: Partial<EngineTestOutcome> = {}): EngineTestOutcome {
   return {
     result: 'pass',
-    message: 'Claude Code passed the safety test. You can turn it on for chats.',
+    message: 'Claude Code passed the safety test and is ready. Choose it in any chat.',
+    model: null,
+    reached: true,
     snapshot: claudeSnapshot({ confinement: 'confined' }),
     ...overrides,
   }

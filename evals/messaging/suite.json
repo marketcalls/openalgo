@@ -1,0 +1,13 @@
+{
+  "suites": [
+    {
+      "name": "messaging",
+      "area": "agent",
+      "tier": "hermetic",
+      "entry": "evals.messaging.suite:run",
+      "timeout_s": 600,
+      "cases": "cases.json",
+      "why": "The chat apps keep working: every Telegram command and button answers, commands read their words right, a stopped bot sends nothing, WhatsApp survives a restart without pairing again, and a remote MCP client signs in as one client."
+    }
+  ]
+}

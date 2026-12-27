@@ -1,49 +1,45 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
   type ChannelListing,
+  type ChatAppKind,
   type ChatChannel,
   listChannels,
   makePairingCode,
   type PairingCode,
-  setChannelTrading,
   turnOnChannel,
-  unpairChannel,
 } from '@/api/agent'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
+import { ChatAppConnection } from './ChatAppConnection'
+import { AnswerSwitch, EndButton, type Kind, TradingSwitch } from './ChatAppSwitches'
 import { CopyButton } from './CopyButton'
+import { CHANNELS } from './chatAppNames'
 import { SettingsGroup, SettingsItem } from './SettingsList'
-import { telegramStatus, whatsappStatus } from './settingsStatus'
+import { chatAppStatus, telegramStatus, whatsappStatus } from './settingsStatus'
 import { useSecondsLeft } from './useSecondsLeft'
 
-type Kind = ChatChannel['kind']
-
-export const TELEGRAM_TRADING_LABEL = 'Trade from Telegram'
-export const WHATSAPP_TRADING_LABEL = 'Trade from WhatsApp'
-
-const TRADING_LABEL: Record<Kind, string> = {
-  telegram: TELEGRAM_TRADING_LABEL,
-  whatsapp: WHATSAPP_TRADING_LABEL,
-}
-
-const APP_NAME: Record<Kind, string> = { telegram: 'Telegram', whatsapp: 'WhatsApp' }
-
-const HOW_TO_APPROVE: Record<Kind, string> = {
-  telegram: 'press Approve, in Telegram or here',
-  whatsapp: 'reply approve, in WhatsApp or here',
-}
-
-const CHANNELS = { queryKey: agentQueryKeys.channels(), exact: true }
+export {
+  DISCORD_ANSWER_LABEL,
+  DISCORD_TRADING_LABEL,
+  SLACK_ANSWER_LABEL,
+  SLACK_TRADING_LABEL,
+  TELEGRAM_ANSWER_LABEL,
+  TELEGRAM_TRADING_LABEL,
+  WHATSAPP_ANSWER_LABEL,
+  WHATSAPP_TRADING_LABEL,
+} from './ChatAppSwitches'
 
 /**
  * The chat apps the trader talks to their bots from: Telegram, paired with a
- * one-time code, and WhatsApp, turned on by the trader who linked it.
+ * one-time code; WhatsApp, turned on by the trader who linked it; and Slack and
+ * Discord, connected with the trader's own app and then paired with a code.
  */
+const CONNECTED_APPS: ChatAppKind[] = ['slack', 'discord']
+const APP_TITLE: Record<ChatAppKind, string> = { slack: 'Slack', discord: 'Discord' }
+
 export function ChatAppsGroup() {
   const [open, setOpen] = useState<Kind | null>(null)
   const listing = useQuery({ queryKey: agentQueryKeys.channels(), queryFn: listChannels })
@@ -56,7 +52,7 @@ export function ChatAppsGroup() {
   return (
     <SettingsGroup
       label="Chat apps"
-      footnote="Only the account you pair reaches your bots, and on WhatsApp only your chat with yourself; messages from anyone else are ignored."
+      footnote="Only the account you pair reaches your bots, and on WhatsApp only your chat with yourself; messages and button presses from anyone else are ignored."
     >
       <SettingsItem
         title="Telegram"
@@ -84,6 +80,27 @@ export function ChatAppsGroup() {
           <TurnOnWhatsApp device={listing.data?.whatsapp ?? null} />
         )}
       </SettingsItem>
+      {CONNECTED_APPS.map((kind) => {
+        const status = listing.data?.[kind] ?? null
+        const connected = status?.tokens === 'set'
+        return (
+          <SettingsItem
+            key={kind}
+            title={APP_TITLE[kind]}
+            status={chatAppStatus(kind, listing.data, listing.isError)}
+            action={connected ? 'Manage' : 'Connect'}
+            open={open === kind}
+            onToggle={() => toggle(kind)}
+          >
+            <ChatAppConnection
+              key={status?.channel_id ?? ''}
+              kind={kind}
+              status={status}
+              paired={pairedOf(kind)}
+            />
+          </SettingsItem>
+        )
+      })}
     </SettingsGroup>
   )
 }
@@ -137,7 +154,7 @@ function PairTelegram({ running }: { running: boolean }) {
         </Button>
       )}
       {make.isError ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {agentErrorMessage(make.error, 'Could not make a code')}
         </p>
       ) : null}
@@ -152,6 +169,7 @@ function PairedTelegram({ channel }: { channel: ChatChannel }) {
         {channel.label} talks to your bots from its private chat with OpenAlgo's Telegram bot. Send
         /unpair there, or unpair here.
       </p>
+      <AnswerSwitch kind="telegram" enabled={channel.enabled} />
       <TradingSwitch kind="telegram" trading={channel.trading} />
       <EndButton kind="telegram" label="Unpair" />
     </div>
@@ -193,7 +211,7 @@ function TurnOnWhatsApp({ device }: { device: ChannelListing['whatsapp'] | null 
         Turn on WhatsApp
       </Button>
       {turnOn.isError ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {agentErrorMessage(turnOn.error, 'Could not turn on WhatsApp')}
         </p>
       ) : null}
@@ -217,65 +235,9 @@ function WhatsAppOn({ channel, running }: { channel: ChatChannel; running: boole
           .
         </p>
       )}
+      <AnswerSwitch kind="whatsapp" enabled={channel.enabled} />
       <TradingSwitch kind="whatsapp" trading={channel.trading} />
       <EndButton kind="whatsapp" label="Turn off" />
-    </div>
-  )
-}
-
-function EndButton({ kind, label }: { kind: Kind; label: string }) {
-  const queryClient = useQueryClient()
-  const end = useMutation({
-    mutationFn: () => unpairChannel(kind),
-    onSuccess: () => queryClient.invalidateQueries(CHANNELS),
-  })
-  return (
-    <>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() => end.mutate()}
-        disabled={end.isPending}
-      >
-        {label}
-      </Button>
-      {end.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {agentErrorMessage(end.error, `Could not ${label.toLowerCase()} ${APP_NAME[kind]}`)}
-        </p>
-      ) : null}
-    </>
-  )
-}
-
-function TradingSwitch({ kind, trading }: { kind: Kind; trading: boolean }) {
-  const id = useId()
-  const queryClient = useQueryClient()
-  const save = useMutation({
-    mutationFn: (next: boolean) => setChannelTrading(kind, next),
-    onSuccess: () => queryClient.invalidateQueries(CHANNELS),
-  })
-  return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-3">
-        <Switch
-          id={id}
-          checked={trading}
-          disabled={save.isPending}
-          onCheckedChange={(next) => save.mutate(next)}
-        />
-        <Label htmlFor={id}>{TRADING_LABEL[kind]}</Label>
-      </div>
-      <p className="text-xs text-muted-foreground">
-        Your bots may then propose orders from {APP_NAME[kind]}, when trading is also on in Trading
-        above. Each order still waits for you to {HOW_TO_APPROVE[kind]}.
-      </p>
-      {save.isError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {agentErrorMessage(save.error, `Could not change trading from ${APP_NAME[kind]}`)}
-        </p>
-      ) : null}
     </div>
   )
 }

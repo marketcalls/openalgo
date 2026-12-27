@@ -29,6 +29,7 @@ type Loose<T> = { [K in keyof T]?: unknown }
 const SOURCES: readonly EngineRequestSource[] = [
   'user',
   'routine',
+  'level',
   'timeout',
   'disconnect',
   'turn_end',
@@ -43,7 +44,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-const KINDS: readonly EngineRequestKind[] = ['order', 'connector', 'confirmation']
+const KINDS: readonly EngineRequestKind[] = ['order', 'connector', 'command', 'confirmation']
 
 export function readEngineRequest(entry: Loose<EngineRequest>): EngineRequest {
   return {
@@ -63,6 +64,7 @@ export function readEngineRequest(entry: Loose<EngineRequest>): EngineRequest {
         ? entry.expires_at
         : 0,
     paper: entry.paper === true,
+    level: typeof entry.level === 'string' && entry.level ? entry.level : null,
   }
 }
 

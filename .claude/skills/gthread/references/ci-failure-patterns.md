@@ -157,4 +157,4 @@ three parts; one migration job was cancelled by a newer push.
    the wait, the isolation or the deadline; never just raise a timeout or add a
    retry.
 4. A real race: fix it with the shared helpers and a test that lands the
-   competing writer at the write (CLAUDE.md, "Tests for a race").
+   competing writer at the write (SKILL.md, "Tests for a race").

@@ -23,6 +23,7 @@ import {
   notReadyReason,
   signInNeeded,
 } from './mcpConnectors'
+import { PASSED_DOT } from './SettingsList'
 
 type SignIn = ReturnType<typeof useMcpSignIn>
 
@@ -102,16 +103,17 @@ export function ServerOutcome({ actions }: { actions: ServerActions }) {
         <p
           className={cn(
             'rounded-md border px-3 py-2 text-xs',
+            // A pass is a state, not money: a quiet box with the done dot.
             actions.check.ok
-              ? 'border-emerald-500/50 bg-emerald-50 text-emerald-900 dark:border-emerald-600/60 dark:bg-emerald-950/40 dark:text-emerald-200'
-              : 'border-destructive/50 bg-destructive/5 text-destructive'
+              ? cn('border-line bg-raised text-foreground', PASSED_DOT)
+              : 'border-loss bg-loss-soft text-loss'
           )}
         >
           {actions.check.message || (actions.check.ok ? 'The test passed.' : 'The test failed.')}
         </p>
       ) : null}
       {actions.error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {actions.error}
         </p>
       ) : null}
@@ -140,7 +142,7 @@ function ServerCard({
   const actions = useServerActions(connector)
   const tested = testedWhen(connector)
   return (
-    <div className="space-y-3 rounded-lg border border-border px-4 py-3">
+    <div className="space-y-3 rounded-md border border-line px-4 py-3">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           {titled ? <p className="text-sm font-medium">{connector.title}</p> : null}
@@ -255,7 +257,7 @@ function CustomFacts({ connector }: { connector: McpConnector }) {
 function SideColumn({ entry }: { entry: ConnectorEntry }) {
   const custom = entry.kind === 'custom' ? entry.servers[0] : undefined
   return (
-    <dl className="space-y-3 rounded-lg border border-border px-4 py-3">
+    <dl className="space-y-3 rounded-md border border-line px-4 py-3">
       {entry.module ? <ModuleFacts module={entry.module} reviewed={entry.reviewed} /> : null}
       {custom ? <CustomFacts connector={custom} /> : null}
       <SideRow label="Safety and access">
@@ -332,7 +334,7 @@ export function McpOverview({ entry, signIn }: { entry: ConnectorEntry; signIn: 
         {module && module.highlights.length > 0 ? (
           <ul className="grid gap-3 sm:grid-cols-2">
             {module.highlights.map((item) => (
-              <li key={item.title} className="rounded-lg border border-border px-4 py-3">
+              <li key={item.title} className="rounded-md border border-line px-4 py-3">
                 <p className="text-sm font-medium">{item.title}</p>
                 {item.text ? (
                   <p className="mt-1 text-xs text-muted-foreground">{item.text}</p>

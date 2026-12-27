@@ -4,8 +4,8 @@
  * Sits in the right rail beside the watchlist and the objects panel and wears
  * the same clothes: `PanelShell` owns the width and the drag handle,
  * `PANEL_HEADER` gives it the terminal toolbar's band and height,
- * and every control is a shadcn token so the panel cannot drift from the app
- * around it.
+ * and every control takes the app's theme tokens so the panel cannot drift
+ * from the app around it.
  *
  * Three things make a script editor feel like one rather than like a text box,
  * and all three are here:
@@ -43,18 +43,7 @@
  * it does not parse yet.
  */
 
-import {
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  Loader2,
-  MoreHorizontal,
-  Play,
-  Plus,
-  TerminalSquare,
-  Trash2,
-  Undo2,
-} from 'lucide-react'
+import { Loader2, Play, TerminalSquare } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   DropdownMenu,
@@ -64,6 +53,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { ChromeIcon, lineStroke24 } from '@/lib/trading/glyphs'
 import {
   dropDraft,
   fingerprintOf,
@@ -98,10 +88,10 @@ import {
 } from '@/lib/trading/openscriptSession'
 import { cn } from '@/lib/utils'
 import { PANEL_HEADER, PanelShell } from './panelShell'
+import { FIELD, FOCUS, HELP, ICON_BTN, MICRO, panelButton, RULE } from './panels/panelStyles'
 
-/** A small header control, matching the objects panel's own. */
-const CHIP =
-  'inline-flex items-center gap-1 rounded border border-border px-1.5 py-1 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40'
+/** A small control in the panel's inline forms: the app's outline button at 24. */
+const CHIP = panelButton('outline', 'xs')
 
 /** The editor's line box. Shared so the gutter and the text cannot drift. */
 const LINE_HEIGHT = 18
@@ -792,33 +782,38 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
           already said, and the list shows twenty files to choose the one you
           are already in. The name is a menu instead, the scripts you actually
           move between sit at the top of it, and the height goes to the code. */}
-      <div className={PANEL_HEADER}>
+      <div className={cn(PANEL_HEADER, RULE)}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="flex min-w-0 max-w-[55%] items-center gap-1.5 rounded px-1.5 py-1 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className={cn(
+                'flex h-7 min-w-0 max-w-[55%] items-center gap-1.5 rounded-md px-1.5 text-left transition-colors duration-120 hover:bg-raised data-[state=open]:bg-pressed',
+                FOCUS
+              )}
               title={open ?? 'Choose a script'}
             >
-              <span className="truncate text-sm font-medium">
+              <span
+                className={cn(
+                  'truncate text-sm font-medium text-foreground',
+                  open !== null && 'font-mono'
+                )}
+              >
                 {open === null ? 'No script' : stemOf(open)}
               </span>
               {kind !== null && (
+                // A strategy places orders, so it wears the attention tone; a
+                // study only draws, and stays neutral.
                 <span
                   className={cn(
-                    'shrink-0 rounded px-1 py-px text-[9px] font-medium uppercase tracking-wide',
-                    kind === 'strategy'
-                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                      : 'bg-primary/15 text-primary'
+                    'shrink-0 rounded-sm px-1.5 font-mono text-xs leading-5 font-medium uppercase',
+                    kind === 'strategy' ? 'bg-warning-soft text-warning' : 'bg-raised text-text-2'
                   )}
                 >
                   {kind}
                 </span>
               )}
-              <ChevronDown
-                className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
-                strokeWidth={1.5}
-              />
+              <ChromeIcon id="chevron-down" size={12} className="shrink-0 text-text-3" />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent
@@ -828,17 +823,22 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
           >
             {recentlyOpened.length > 0 && (
               <>
-                <DropdownMenuLabel className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                  Recent
-                </DropdownMenuLabel>
+                <DropdownMenuLabel className={MICRO}>Recent</DropdownMenuLabel>
                 {recentlyOpened.map((file) => (
                   <DropdownMenuItem
                     key={`recent-${file}`}
                     onSelect={() => void openScript(file)}
-                    className={cn('text-xs', file === open && 'text-primary')}
+                    className="font-mono text-xs"
                   >
                     <span className="truncate">{stemOf(file)}</span>
                     {hasDraft(file) && <UnsavedMark />}
+                    {file === open && (
+                      <ChromeIcon
+                        id="check"
+                        size={14}
+                        className={cn('size-3.5 text-brand', !hasDraft(file) && 'ml-auto')}
+                      />
+                    )}
                   </DropdownMenuItem>
                 ))}
                 {others.length > 0 && <DropdownMenuSeparator />}
@@ -848,25 +848,25 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               <DropdownMenuItem
                 key={script.file}
                 onSelect={() => void openScript(script.file)}
-                className="text-xs"
+                className="font-mono text-xs"
               >
                 <span className="truncate">{stemOf(script.file)}</span>
                 {hasDraft(script.file) && <UnsavedMark />}
               </DropdownMenuItem>
             ))}
             {scripts !== null && scripts.length === 0 && (
-              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+              <DropdownMenuLabel className="text-xs font-normal text-text-3">
                 No scripts yet.
               </DropdownMenuLabel>
             )}
             {listError !== null && (
-              <DropdownMenuLabel className="text-xs font-normal text-destructive">
+              <DropdownMenuLabel className="text-xs font-normal text-loss">
                 {listError}
               </DropdownMenuLabel>
             )}
             <DropdownMenuSeparator />
             <DropdownMenuItem className="text-xs" onSelect={startNamingFromMenu}>
-              <Plus className="mr-1.5 h-3.5 w-3.5" strokeWidth={1.5} />
+              <ChromeIcon id="plus" size={14} className="size-3.5" />
               New script
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -887,9 +887,12 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               ? 'Apply to chart'
               : 'Save a script that compiles, and it can be applied to the chart.'
           }
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-border text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
+          className={cn(
+            'inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-line text-text-2 transition-colors duration-120 hover:bg-raised hover:text-foreground disabled:pointer-events-none disabled:opacity-50',
+            FOCUS
+          )}
         >
-          <Play className="h-3.5 w-3.5" strokeWidth={1.5} />
+          <Play className="size-3.5" strokeWidth={lineStroke24(14)} />
         </button>
 
         <div className="ml-auto flex shrink-0 items-center gap-1.5">
@@ -897,23 +900,19 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
             type="button"
             onClick={store}
             disabled={busy || !dirty}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-[11px] font-medium leading-none text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:translate-y-px disabled:pointer-events-none disabled:opacity-40"
+            className={panelButton('default', 'sm')}
           >
             Save
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="Script actions"
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-              >
-                <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
+              <button type="button" aria-label="Script actions" className={ICON_BTN}>
+                <ChromeIcon id="more" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48" onCloseAutoFocus={keepNameFocus}>
               <DropdownMenuItem className="text-xs" onSelect={startNamingFromMenu}>
-                <Plus className="mr-1.5 h-3.5 w-3.5" strokeWidth={1.5} />
+                <ChromeIcon id="plus" size={14} className="size-3.5" />
                 New script
               </DropdownMenuItem>
               <DropdownMenuItem
@@ -921,16 +920,17 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
                 disabled={busy || !dirty}
                 onSelect={askDiscardFromMenu}
               >
-                <Undo2 className="mr-1.5 h-3.5 w-3.5" strokeWidth={1.5} />
+                <ChromeIcon id="undo" size={14} className="size-3.5" />
                 Discard unsaved changes
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                className="text-xs text-destructive focus:text-destructive"
+                variant="destructive"
+                className="text-xs"
                 disabled={busy || open === null}
                 onSelect={() => void remove()}
               >
-                <Trash2 className="mr-1.5 h-3.5 w-3.5" strokeWidth={1.5} />
+                <ChromeIcon id="trash" size={14} className="size-3.5" />
                 Delete script
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -939,8 +939,8 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
       </div>
 
       {naming && (
-        <div className="shrink-0 space-y-1.5 border-b px-2 py-2">
-          <label className="block text-[11px] text-muted-foreground" htmlFor="new-script-name">
+        <div className={cn('shrink-0 space-y-1.5 border-b px-3 py-2', RULE)}>
+          <label className={cn(MICRO, 'block')} htmlFor="new-script-name">
             Name
           </label>
           <input
@@ -963,17 +963,17 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               }
               if (event.key === 'Escape') setNaming(false)
             }}
-            className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
+            className={cn(FIELD, 'w-full font-mono')}
             placeholder="range-breakout"
           />
-          {nameError && <p className="text-[11px] text-destructive">{nameError}</p>}
+          {nameError && <p className="text-xs text-loss">{nameError}</p>}
 
           {/* Which of the two it is, chosen before it is written rather than
               discovered from line two. They are different things: a study
               computes and draws, a strategy does that and also places orders,
               and the starter each one opens with is different because of it. */}
           <fieldset className="space-y-1">
-            <legend className="mb-1 text-[11px] text-muted-foreground">Kind</legend>
+            <legend className={cn(MICRO, 'mb-1')}>Kind</legend>
             <div className="flex gap-1.5">
               {(['study', 'strategy'] as const).map((kind) => (
                 <button
@@ -984,20 +984,20 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
                   className={cn(
                     CHIP,
                     'capitalize',
-                    newKind === kind && 'border-primary/70 bg-primary/15 text-foreground'
+                    newKind === kind && 'border-brand bg-brand-soft text-brand hover:bg-brand-soft'
                   )}
                 >
                   {kind}
                 </button>
               ))}
             </div>
-            <p className="text-[10px] leading-snug text-muted-foreground">{KIND_HINT[newKind]}</p>
+            <p className={HELP}>{KIND_HINT[newKind]}</p>
           </fieldset>
 
           <div className="flex gap-1.5">
             <button
               type="button"
-              className={CHIP}
+              className={panelButton('default', 'xs')}
               onClick={() => {
                 setNameTouched(true)
                 void create()
@@ -1022,15 +1022,15 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
         <div
           role="alertdialog"
           aria-label={`Discard unsaved changes to ${stemOf(open)}`}
-          className="shrink-0 space-y-1.5 border-b px-2 py-2"
+          className={cn('shrink-0 space-y-1.5 border-b px-3 py-2', RULE)}
         >
-          <p className="text-[11px] leading-snug">
+          <p className="text-xs leading-4 text-foreground">
             Discard your unsaved changes to {stemOf(open)}? The saved copy stays as it is.
           </p>
           <div className="flex gap-1.5">
             <button
               type="button"
-              className={cn(CHIP, 'text-destructive hover:text-destructive')}
+              className={panelButton('destructive', 'xs')}
               onClick={() => void discard()}
             >
               Discard changes
@@ -1051,12 +1051,17 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
           already calls it unsaved, but one typed over an older copy of the file
           would replace the newer copy on save. */}
       {movedUnder && open !== null && dirty && !confirmingDiscard && (
-        <div className="shrink-0 border-b bg-amber-500/10 px-2 py-1.5 text-[11px] leading-snug text-amber-700 dark:text-amber-400">
+        <div
+          className={cn(
+            'shrink-0 border-b bg-warning-soft px-3 py-1.5 text-xs leading-4 text-warning',
+            RULE
+          )}
+        >
           These are unsaved changes from earlier, and the saved copy of {stemOf(open)} has changed
           since. Saving replaces that copy with this one.{' '}
           <button
             type="button"
-            className="underline underline-offset-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            className={cn('underline underline-offset-2 hover:text-foreground', FOCUS)}
             onClick={() => {
               // This note gives way to the question, so the question's safe
               // answer takes the focus the button it came from is taking away.
@@ -1077,7 +1082,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               failure can take: the trader concludes the button is broken and
               there is nothing anywhere to correct them. */}
           {result?.problem && !result.ok && (
-            <pre className="max-h-40 w-full overflow-auto whitespace-pre-wrap rounded border border-destructive/40 bg-destructive/5 px-2 py-2 text-left font-mono text-[11px] leading-[1.45] text-destructive">
+            <pre className="max-h-40 w-full overflow-auto whitespace-pre-wrap rounded-md border border-loss/40 bg-loss-soft px-2 py-2 text-left font-mono text-xs leading-[1.45] text-loss">
               {result.problem}
             </pre>
           )}
@@ -1086,7 +1091,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               state has to say where it went: an instruction that names a
               control the reader can see beats one that assumes they will
               find it. */}
-          <p className="max-w-[16rem] text-xs leading-relaxed text-muted-foreground">
+          <p className={cn(HELP, 'max-w-[16rem]')}>
             {scripts !== null && scripts.length > 0
               ? 'Open one from the name at the top of this panel, or write a new one.'
               : 'Nothing written yet.'}
@@ -1095,9 +1100,9 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
             type="button"
             onClick={startNaming}
             disabled={busy}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[11px] font-medium leading-none transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40"
+            className={panelButton('secondary', 'sm')}
           >
-            <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <ChromeIcon id="plus" size={14} className="size-3.5" />
             New script
           </button>
         </div>
@@ -1110,7 +1115,10 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
           <div className="relative flex min-h-0 flex-1 overflow-hidden">
             <div
               aria-hidden
-              className="shrink-0 select-none overflow-hidden border-r bg-muted/30 py-2 pl-2 pr-1.5 text-right font-mono text-[12px] text-muted-foreground"
+              className={cn(
+                'shrink-0 select-none overflow-hidden border-r bg-canvas py-2 pl-2 pr-1.5 text-right font-mono text-[12px] text-text-3',
+                RULE
+              )}
               style={{ lineHeight: `${LINE_HEIGHT}px` }}
             >
               <div style={{ transform: `translateY(${-scrolled.top}px)` }}>
@@ -1118,7 +1126,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
                   <div
                     key={index}
                     className={cn(
-                      result?.line === index + 1 && !result.ok && 'font-medium text-destructive'
+                      result?.line === index + 1 && !result.ok && 'font-medium text-loss'
                     )}
                   >
                     {index + 1}
@@ -1214,33 +1222,29 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               status bar says in a sentence, on a panel whose whole problem was
               having no room for the code. */}
           {consoleOpen && (
-            <div className="max-h-[38%] shrink-0 overflow-auto border-t bg-muted/20">
+            <div className={cn('max-h-[38%] shrink-0 overflow-auto border-t bg-canvas', RULE)}>
               {noteCount === 0 && result?.problem === undefined && (
-                <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-                  Nothing to report.
-                </p>
+                <p className="px-3 py-3 text-center text-xs text-text-3">Nothing to report.</p>
               )}
               {noteCount > 0 && (
-                <div className="space-y-2 px-2 py-2">
+                <div className="space-y-3 px-3 py-2">
                   {result?.diagnostics.map((one) => {
                     const bad = one.severity === 'error'
                     return (
                       <div
                         key={`${one.code}:${one.line}:${one.column}`}
-                        className="font-mono text-[11px] leading-[1.45]"
+                        className="font-mono text-xs leading-[1.45]"
                       >
                         <div className="flex items-baseline gap-1.5">
                           <span
                             className={cn(
-                              'shrink-0 rounded px-1 py-px text-[10px] font-medium',
-                              bad
-                                ? 'bg-destructive/15 text-destructive'
-                                : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                              'shrink-0 rounded-sm px-1.5 text-xs leading-5 font-medium',
+                              bad ? 'bg-loss-soft text-loss' : 'bg-warning-soft text-warning'
                             )}
                           >
                             {one.code}
                           </span>
-                          <span className="text-muted-foreground">
+                          <span className="text-text-3">
                             line {one.line}, column {one.column}
                           </span>
                         </div>
@@ -1250,23 +1254,18 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
                           <pre className="mt-1 overflow-x-auto whitespace-pre text-foreground">
                             {one.sourceLine}
                             {'\n'}
-                            <span className={bad ? 'text-destructive' : 'text-amber-500'}>
+                            <span className={bad ? 'text-loss' : 'text-warning'}>
                               {' '.repeat(Math.max(0, one.column - 1))}
                               {'^'.repeat(one.length)}
                             </span>
                           </pre>
                         )}
-                        <p
-                          className={cn(
-                            'mt-1',
-                            bad ? 'text-destructive' : 'text-amber-600 dark:text-amber-400'
-                          )}
-                        >
+                        <p className={cn('mt-1 font-sans', bad ? 'text-loss' : 'text-warning')}>
                           {one.message}
                         </p>
                         {one.fix && (
-                          <p className="mt-0.5 text-muted-foreground">
-                            <span className="font-medium">Fix: </span>
+                          <p className="mt-0.5 font-sans text-text-2">
+                            <span className="font-medium text-foreground">Fix: </span>
                             {one.fix}
                           </p>
                         )}
@@ -1276,7 +1275,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
                 </div>
               )}
               {result?.problem && (
-                <pre className="whitespace-pre-wrap px-2 py-2 font-mono text-[11px] leading-[1.45] text-destructive">
+                <pre className="whitespace-pre-wrap px-3 py-2 font-mono text-xs leading-[1.45] text-loss">
                   {result.problem}
                 </pre>
               )}
@@ -1289,7 +1288,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               drawer shut. The caret sits on the right in the same counting the
               diagnostics use, so "line 7, column 12" there and "7:12" here
               mean the same place. */}
-          <div className="flex h-7 shrink-0 items-center gap-2 border-t px-1.5">
+          <div className={cn('flex h-7 shrink-0 items-center gap-2 border-t px-1.5', RULE)}>
             <button
               type="button"
               onClick={() => setConsoleOpen((down) => !down)}
@@ -1297,30 +1296,31 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
               aria-label={consoleOpen ? 'Hide the console' : 'Show the console'}
               title={consoleOpen ? 'Hide the console' : 'Show the console'}
               className={cn(
-                'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1 text-[10px] leading-none transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
-                consoleOpen ? 'bg-accent text-foreground' : 'text-muted-foreground',
-                errorCount > 0 && 'text-destructive'
+                'inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-1 font-mono text-xs leading-none transition-colors duration-120 hover:bg-raised',
+                FOCUS,
+                consoleOpen ? 'bg-pressed text-foreground' : 'text-text-2',
+                errorCount > 0 && 'bg-loss-soft text-loss hover:bg-loss-soft'
               )}
             >
-              <TerminalSquare className="h-3.5 w-3.5" strokeWidth={1.5} />
+              <TerminalSquare className="size-3.5" strokeWidth={lineStroke24(14)} />
               {noteCount > 0 && <span className="tabular-nums">{noteCount}</span>}
             </button>
-            <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate text-xs text-text-2">
               {busy ? (
                 <span className="inline-flex items-center gap-1.5">
-                  <Loader2 className="h-3 w-3 animate-spin" strokeWidth={1.5} />
+                  <Loader2 className="size-3 animate-spin" strokeWidth={lineStroke24(12)} />
                   Working
                 </span>
               ) : dirty ? (
                 'Unsaved changes'
               ) : result?.ok === false ? (
-                <span className="inline-flex items-center gap-1.5 text-destructive">
-                  <AlertTriangle className="h-3 w-3" strokeWidth={1.5} />
+                <span className="inline-flex items-center gap-1.5 text-loss">
+                  <ChromeIcon id="warning" size={12} />
                   {errorCount === 1 ? '1 error' : `${errorCount} errors`}, so it will not run yet
                 </span>
               ) : result?.ok ? (
                 <span className="inline-flex items-center gap-1.5">
-                  <Check className="h-3 w-3" strokeWidth={1.5} />
+                  <ChromeIcon id="check" size={12} />
                   {warningCount > 0
                     ? `Ready, with ${warningCount === 1 ? '1 warning' : `${warningCount} warnings`}`
                     : 'Ready'}
@@ -1334,14 +1334,14 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
                 screen reader, which would not otherwise hear that Escape did
                 anything. */}
             {tabHint !== null && (
-              <span aria-hidden className="shrink-0 text-[10px] text-muted-foreground">
+              <span aria-hidden className="shrink-0 text-xs text-text-3">
                 {tabHint === 'leave' ? 'Tab now leaves the editor' : 'Esc then Tab to leave'}
               </span>
             )}
             <span aria-live="polite" className="sr-only">
               {tabHint === 'leave' ? 'Tab now leaves the editor.' : ''}
             </span>
-            <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+            <span className="shrink-0 font-mono text-xs tabular-nums text-text-3">
               Ln {caret.line}, Col {caret.column}
             </span>
           </div>
@@ -1353,5 +1353,5 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
 
 /** The mark beside a script in the menu that has an edit waiting to be saved. */
 function UnsavedMark() {
-  return <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">unsaved</span>
+  return <span className="ml-auto shrink-0 font-sans text-xs text-text-3">unsaved</span>
 }

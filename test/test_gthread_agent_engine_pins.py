@@ -27,7 +27,9 @@ from agent_engines_harness import (
     agent_app,
     bound_marker_walk,
     confine,
+    finished_lines,
     isolate,
+    its_default_row,
     scratch_agent_db,
     signed_in,
     wait_until,
@@ -113,12 +115,10 @@ def chat(monkeypatch, tmp_path):
     app = agent_app()
     client = signed_in(app, USER)
     assert client.put(f"{API}/engines/claude_code", json={"enabled": True}).status_code == 200
-    added = client.post(f"{API}/engines/claude_code/models", json={"model": None})
-    assert added.status_code == 201, added.get_json()
     yield types.SimpleNamespace(
         app=app,
         client=client,
-        engine_id=added.get_json()["data"]["id"],
+        engine_id=its_default_row()["id"],
         api_id=created["id"],
         home=iso.home,
     )
@@ -131,10 +131,7 @@ def chat(monkeypatch, tmp_path):
 
 
 def _turns(home) -> list[dict]:
-    path = home / ".oa-fake" / "claude-turns.jsonl"
-    if not path.exists():
-        return []
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    return finished_lines(home / ".oa-fake" / "claude-turns.jsonl")
 
 
 def _frames(text: str) -> list[dict]:

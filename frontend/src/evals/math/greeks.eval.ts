@@ -56,7 +56,8 @@ for (const vector of black76.vectors) {
       vector.expected.price
     )
     expect(greeks, 'no Greeks for a priced leg').not.toBeNull()
-    if (!greeks) return
+    expect(greeks?.iv, 'no IV for a priced leg').not.toBeNull()
+    if (!greeks || greeks.iv === null) return
     record('iv', greeks.iv, vector.sigma * 100, '%')
     record('delta', greeks.delta, vector.expected.delta)
     record('gamma', greeks.gamma, vector.expected.gamma)
@@ -86,7 +87,10 @@ test('frontend-put-call-parity', ({ task }) => {
   for (const point of parity.points.filter(hasTimeValue)) {
     const { call, put } = pair(point)
     expect.soft(call && put, `${point.id}: no Greeks for a priced pair`).toBeTruthy()
-    if (!call || !put) continue
+    expect
+      .soft(call?.iv != null && put?.iv != null, `${point.id}: no IV for a priced pair`)
+      .toBe(true)
+    if (!call || !put || call.iv === null || put.iv === null) continue
     ivGap = Math.max(ivGap, Math.abs(call.iv - put.iv))
     deltaGap = Math.max(deltaGap, Math.abs(call.delta - put.delta - point.discount))
   }
@@ -98,8 +102,8 @@ test('frontend-iv-round-trip', ({ task }) => {
   let worst = 0
   for (const point of parity.points.filter(hasTimeValue)) {
     const { call } = pair(point)
-    expect.soft(call, `${point.id}: no IV for a priced call`).not.toBeNull()
-    if (call) worst = Math.max(worst, Math.abs(call.iv - point.sigma * 100))
+    expect.soft(call?.iv ?? null, `${point.id}: no IV for a priced call`).not.toBeNull()
+    if (call && call.iv !== null) worst = Math.max(worst, Math.abs(call.iv - point.sigma * 100))
   }
   recorder(task.meta)('iv_error_max', worst, 0, '%')
 })

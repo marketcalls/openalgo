@@ -6,48 +6,11 @@ OpenAlgo tracks order execution latency at multiple stages to help identify perf
 
 Every `/api/v1` call is timed, not only orders. The monitor reports them one group of endpoints at a time, with orders as the default, because an average across an order and a history download describes neither. See [Endpoint Groups](#endpoint-groups).
 
+Latency records live in their own database, `LATENCY_DATABASE_URL` (default `sqlite:///db/latency.db`), separate from both `openalgo.db` and `logs.db`.
+
 ## Architecture Diagram
 
-```
-┌──────────────────────────────────────────────────────────────────────────────┐
-│                       Latency Monitoring Architecture                        │
-└──────────────────────────────────────────────────────────────────────────────┘
-
-                              Order Request
-                                   │
-                                   ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                          Latency Tracking Points                             │
-│                                                                              │
-│  T0: Request Received ───────────────────────────────────────────────────►  │
-│           │                                                                  │
-│           ▼                                                                  │
-│  ┌─────────────────┐                                                         │
-│  │  Validation     │  ← T1: validation_latency_ms                           │
-│  │  (API key,      │                                                         │
-│  │   schema)       │                                                         │
-│  └────────┬────────┘                                                         │
-│           │                                                                  │
-│           ▼                                                                  │
-│  ┌─────────────────┐                                                         │
-│  │  Broker API     │  ← T2: rtt_ms (Round-Trip Time)                        │
-│  │  Request/       │                                                         │
-│  │  Response       │                                                         │
-│  └────────┬────────┘                                                         │
-│           │                                                                  │
-│           ▼                                                                  │
-│  ┌─────────────────┐                                                         │
-│  │  Response       │  ← T3: response_latency_ms                             │
-│  │  Processing     │                                                         │
-│  └────────┬────────┘                                                         │
-│           │                                                                  │
-│           ▼                                                                  │
-│  T4: Response Sent ─────────────────────────────────────────────────────►   │
-│                                                                              │
-│  total_latency_ms = T4 - T0                                                 │
-│  overhead_ms = validation_ms + response_ms                                  │
-└─────────────────────────────────────────────────────────────────────────────┘
-```
+> **In short:** Latency monitor: track_latency stages, httpx broker timing, async executor writing latency.db, and the /latency API feeding the dashboard
 
 ## Metrics Tracked
 
@@ -61,38 +24,40 @@ Every `/api/v1` call is timed, not only orders. The monitor reports them one gro
 | overhead_ms | Total OpenAlgo overhead |
 | total_latency_ms | End-to-end time |
 
+The column names on `OrderLatency` are `validation_latency_ms` and `response_latency_ms`. The `request_body` and `response_body` columns exist but are always written as `None`: `_log_latency_async()` passes `request_body=None, response_body=None` to save space, so no payloads are stored.
+
 ### Database Schema
 
 ```
-┌────────────────────────────────────────────────────┐
-│              order_latency table                    │
-├──────────────────┬──────────────┬──────────────────┤
-│ Column           │ Type         │ Description      │
-├──────────────────┼──────────────┼──────────────────┤
-│ id               │ INTEGER PK   │ Auto-increment   │
-│ timestamp        │ DATETIME     │ Log time         │
-│ order_id         │ VARCHAR(100) │ Order ID         │
-│ user_id          │ INTEGER      │ User ID          │
-│ broker           │ VARCHAR(50)  │ Broker name      │
-│ symbol           │ VARCHAR(50)  │ Trading symbol   │
-│ order_type       │ VARCHAR(20)  │ Endpoint tag     │
-│ rtt_ms           │ FLOAT        │ Round-trip time  │
-│ validation_ms    │ FLOAT        │ Validation time  │
-│ response_ms      │ FLOAT        │ Response time    │
-│ overhead_ms      │ FLOAT        │ OpenAlgo overhead│
-│ total_latency_ms │ FLOAT        │ Total time       │
-│ request_body     │ JSON         │ Original request │
-│ response_body    │ JSON         │ Broker response  │
-│ status           │ VARCHAR(20)  │ SUCCESS/FAILED   │
-│ error            │ VARCHAR(500) │ Error message    │
-└──────────────────┴──────────────┴──────────────────┘
+┌───────────────────────────────────────────────────────────────────────────┐
+│                            order_latency table                            │
+├───────────────────────┬─────────────┬─────────────────────────────────────┤
+│ Column                │ Type        │ Description                         │
+├───────────────────────┼─────────────┼─────────────────────────────────────┤
+│ id                    │ Integer PK  │ Auto-increment                      │
+│ timestamp             │ DateTime    │ Log time, server default now()      │
+│ order_id              │ String(100) │ Order ID, not null                  │
+│ user_id               │ Integer     │ User ID                             │
+│ broker                │ String(50)  │ Broker name                         │
+│ symbol                │ String(50)  │ Trading symbol                      │
+│ order_type            │ String(20)  │ Endpoint tag: PLACE, HISTORY, ...   │
+│ rtt_ms                │ Float       │ Broker API round-trip time          │
+│ validation_latency_ms │ Float       │ Pre-request processing              │
+│ response_latency_ms   │ Float       │ Post-response processing            │
+│ overhead_ms           │ Float       │ Total OpenAlgo overhead             │
+│ total_latency_ms      │ Float       │ End to end, not null                │
+│ request_body          │ JSON        │ Declared but always written as None │
+│ response_body         │ JSON        │ Declared but always written as None │
+│ status                │ String(20)  │ SUCCESS, FAILED, PARTIAL            │
+│ error                 │ String(500) │ Error message if any                │
+└───────────────────────┴─────────────┴─────────────────────────────────────┘
 ```
 
 `order_type` holds the endpoint the call was to (`PLACE`, `HISTORY`, `FUNDS` and so on), not the price type of an order. The column name is from when only orders were recorded.
 
 ## Endpoint Groups
 
-`database/latency_groups.py` is the one place that says which tag each endpoint is recorded under and which group it belongs to. The recorder, the statistics, the purge and the page all read it; none keeps a list of its own. The groups follow the sections of the [API reference](../../api/README.md).
+`database/latency_groups.py` is the one place that says which tag each endpoint is recorded under and which group it belongs to. The recorder, the statistics, the purge and the page all read it; none keeps a list of its own. The groups follow the sections of the [API reference](../../api/README.md#websocket-protocol).
 
 | Group | Endpoints | Kept |
 |-------|-----------|------|
@@ -113,55 +78,38 @@ Rules that follow from this:
 - **A new endpoint has to be placed.** `test/test_latency_groups.py` fails for a registered namespace that has no `Endpoint` in a group, and for a group that names a namespace that does not exist.
 - **Old spellings are read as what they are.** Options orders were once stored as `OPTIONSORDER` and `OPTIONSMULTIORDER`; `LEGACY_TAGS` counts those rows as options orders and keeps them.
 
-The browser routes take the group as a query parameter: `/latency/api/stats?group=orders`, `/latency/api/logs?group=market_data`, `/latency/export?group=orders`. The figures and records default to `orders`; the export defaults to everything. A name that is not a group is refused with a 400.
-
 ## Implementation
 
 ### Latency Tracker Class
 
+`utils/latency_monitor.LatencyTracker` records named stages rather than fixed marks:
+
 ```python
 class LatencyTracker:
-    def __init__(self):
-        self.start_time = time.perf_counter()
-        self.validation_start = None
-        self.validation_end = None
-        self.broker_start = None
-        self.broker_end = None
-        self.response_start = None
-
-    def mark_validation_start(self):
-        self.validation_start = time.perf_counter()
-
-    def mark_validation_end(self):
-        self.validation_end = time.perf_counter()
-
-    def mark_broker_start(self):
-        self.broker_start = time.perf_counter()
-
-    def mark_broker_end(self):
-        self.broker_end = time.perf_counter()
-
-    def get_metrics(self):
-        end_time = time.perf_counter()
-        return {
-            'validation_ms': (self.validation_end - self.validation_start) * 1000,
-            'rtt_ms': (self.broker_end - self.broker_start) * 1000,
-            'response_ms': (end_time - self.broker_end) * 1000,
-            'total_ms': (end_time - self.start_time) * 1000
-        }
+    def start_stage(self, stage_name): ...
+    def end_stage(self): ...
+    def get_total_time(self): ...
+    def get_rtt(self): ...
+    def get_overhead(self): ...
 ```
 
-### Decorator Usage
+`get_rtt()` returns the broker round trip, `get_overhead()` the sum of the non-broker stages, and `get_total_time()` the end-to-end elapsed time. The record itself is written off the request thread by `_log_latency_async()` on a single-worker `ThreadPoolExecutor`, so the SQLite commit never delays the order response.
+
+### Decorator Wiring
+
+`track_latency(api_type)` is not applied by hand to route functions. `init_latency_monitoring(app)` walks the Flask-RESTX namespaces and wraps every resource method through `wrap_resource_methods()`, taking each namespace's tag from `database/latency_groups.py`.
 
 ```python
-from utils.latency_monitor import track_latency
+# utils/latency_monitor.py
+from database.latency_groups import TAG_FOR_NAMESPACE
 
-@bp.route('/api/v1/placeorder', methods=['POST'])
-@track_latency('placeorder')
-def place_order():
-    # Latency automatically tracked
-    pass
+for namespace in api.namespaces:
+    api_type = TAG_FOR_NAMESPACE.get(namespace.name, namespace.name.upper())
+    for resource in namespace.resources:
+        wrap_resource_methods(resource.resource, api_type)
 ```
+
+A namespace placed in no group falls back to its uppercased name and is reported under **Other**; `test/test_latency_groups.py` fails until it is placed.
 
 ## Dashboard
 
@@ -170,106 +118,129 @@ def place_order():
 /logs/latency
 ```
 
+### Routes
+
+`latency_bp` is registered with `url_prefix="/latency"`. All routes require a valid session.
+
+| Route | Behavior |
+|-------|----------|
+| `GET /latency/` | Older server-side dashboard template, still registered |
+| `GET /latency/api/logs` | Recent records of one group; `limit` defaults to 100 and is capped at 1,000 |
+| `GET /latency/api/stats` | One group's overall stats, per-broker stats and per-endpoint stats, cached for 60 seconds |
+| `GET /latency/api/broker/<broker>/stats` | One broker's stats in a group, plus its RTT histogram |
+| `GET /latency/export` | Export as CSV: every record as `latency_logs.csv`, or one group as `latency_<group>.csv` |
+
+Each route takes the group in the query string: `/latency/api/stats?group=orders`, `/latency/api/logs?group=market_data`, `/latency/export?group=orders`. The figures and records default to `orders`; the export defaults to everything. A name that is not a group is refused with a 400.
+
+`/latency/api/stats` no longer attaches per-broker histograms: nothing on the page drew them, and building them read every record of every broker on each poll. Only the one-broker route still builds a histogram, with 30 numpy bins over that broker's observed RTT range.
+
 ### Dashboard View
 
 ```
-┌────────────────────────────────────────────────────────────────────────────┐
-│                         Latency Dashboard                                   │
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              Latency Dashboard                              │
 │                                                                             │
-│  Average Latency: 85ms     P95: 145ms     P99: 195ms     SLA: 98.5%       │
+│  Average Latency: 85ms     P95: 145ms     P99: 195ms     SLA: 98.5%         │
 │                                                                             │
-│ ┌─────────────────────────────────────────────────────────────────────────┐│
-│ │ Latency Distribution (Last 24h)                                          ││
-│ │                                                                          ││
-│ │  < 50ms  ████████████████████████████  45%                              ││
-│ │  50-100ms  ██████████████████  35%                                      ││
-│ │  100-150ms  ████████  15%                                               ││
-│ │  150-200ms  ██  4%                                                      ││
-│ │  > 200ms  █  1%                                                         ││
-│ └─────────────────────────────────────────────────────────────────────────┘│
+│ ┌─────────────────────────────────────────────────────────────────────────┐ │
+│ │ Latency Distribution (Last 24h)                                         │ │
+│ │                                                                         │ │
+│ │  < 50ms  ████████████████████████████  45%                              │ │
+│ │  50-100ms  ██████████████████  35%                                      │ │
+│ │  100-150ms  ████████  15%                                               │ │
+│ │  150-200ms  ██  4%                                                      │ │
+│ │  > 200ms  █  1%                                                         │ │
+│ └─────────────────────────────────────────────────────────────────────────┘ │
 │                                                                             │
-│ ┌─────────────────────────────────────────────────────────────────────────┐│
-│ │ Recent Orders                                                            ││
-│ │                                                                          ││
-│ │ Time      │ Symbol   │ Broker   │ RTT    │ Total  │ Status              ││
-│ ├───────────┼──────────┼──────────┼────────┼────────┼─────────────────────┤│
-│ │ 09:30:15  │ SBIN     │ zerodha  │ 65ms   │ 78ms   │ SUCCESS             ││
-│ │ 09:30:20  │ INFY     │ dhan     │ 45ms   │ 55ms   │ SUCCESS             ││
-│ │ 09:31:05  │ RELIANCE │ angel    │ 180ms  │ 195ms  │ SUCCESS             ││
-│ │ 09:32:10  │ TCS      │ zerodha  │ 350ms  │ 380ms  │ TIMEOUT             ││
-│ └─────────────────────────────────────────────────────────────────────────┘│
-└────────────────────────────────────────────────────────────────────────────┘
+│ ┌─────────────────────────────────────────────────────────────────────────┐ │
+│ │ Recent Orders                                                           │ │
+│ │                                                                         │ │
+│ │ Time      │ Symbol   │ Broker   │ RTT    │ Total  │ Status              │ │
+│ ├───────────┼──────────┼──────────┼────────┼────────┼─────────────────────┤ │
+│ │ 09:30:15  │ SBIN     │ zerodha  │ 65ms   │ 78ms   │ SUCCESS             │ │
+│ │ 09:30:20  │ INFY     │ dhan     │ 45ms   │ 55ms   │ SUCCESS             │ │
+│ │ 09:31:05  │ RELIANCE │ angel    │ 180ms  │ 195ms  │ SUCCESS             │ │
+│ │ 09:32:10  │ TCS      │ zerodha  │ 350ms  │ 380ms  │ TIMEOUT             │ │
+│ └─────────────────────────────────────────────────────────────────────────┘ │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## SLA Targets
 
 ### Performance Thresholds
 
-| Metric | Target | Description |
-|--------|--------|-------------|
-| P50 | < 100ms | 50% of requests |
-| P90 | < 150ms | 90% of requests |
-| P95 | < 175ms | 95% of requests |
-| P99 | < 200ms | 99% of requests |
+`get_latency_stats()` reports two independent things: the share of orders under three hard-coded millisecond thresholds, and four percentiles of `total_latency_ms`. The thresholds are not configurable and there is no 175 ms bucket.
+
+| Field | Meaning |
+|-------|---------|
+| sla_100ms | Percent of orders under 100 ms end to end |
+| sla_150ms | Percent of orders under 150 ms end to end |
+| sla_200ms | Percent of orders under 200 ms end to end |
+| p50_total, p90_total, p95_total, p99_total | Percentiles of `total_latency_ms` |
 
 ### SLA Calculation
 
 ```python
-def calculate_sla_compliance():
-    total = LatencyLog.query.count()
-    within_sla = LatencyLog.query.filter(
-        LatencyLog.total_latency_ms < 200
-    ).count()
+# database/latency_db.py, condensed
+overall = latency_session.query(
+    func.count(OrderLatency.id).label("total"),
+    func.sum(case((OrderLatency.total_latency_ms < 200, 1), else_=0)).label("under_200"),
+).first()
 
-    return (within_sla / total) * 100 if total > 0 else 100
+sla_200ms = (overall.under_200 / overall.total * 100) if overall.total else 0
 ```
+
+The whole statistics block is computed in a handful of aggregate queries and cached for 60 seconds (`_stats_cache`, a `LockedTTLCache` of size 1). Percentiles are computed only over the last `PERCENTILE_WINDOW_DAYS` (30) days so the fetch cannot grow without bound.
 
 ## Broker Comparison
 
 ### Per-Broker Stats
 
 ```
-┌────────────────────────────────────────────────────────────────┐
+┌─────────────────────────────────────────────────────────────────┐
 │                    Broker Latency Comparison                    │
 │                                                                 │
-│  Broker      │ Avg RTT  │ P95 RTT  │ Success Rate             │
-│  ────────────┼──────────┼──────────┼───────────────────────── │
-│  zerodha     │ 65ms     │ 120ms    │ 99.8%                    │
-│  dhan        │ 45ms     │ 95ms     │ 99.9%                    │
-│  angel       │ 85ms     │ 160ms    │ 99.5%                    │
-│  shoonya     │ 75ms     │ 140ms    │ 99.7%                    │
-│  firstock    │ 55ms     │ 110ms    │ 99.6%                    │
-└────────────────────────────────────────────────────────────────┘
+│  Broker      │ Avg RTT  │ P95 RTT  │ Success Rate               │
+│  ────────────┼──────────┼──────────┼─────────────────────────   │
+│  zerodha     │ 65ms     │ 120ms    │ 99.8%                      │
+│  dhan        │ 45ms     │ 95ms     │ 99.9%                      │
+│  angel       │ 85ms     │ 160ms    │ 99.5%                      │
+│  shoonya     │ 75ms     │ 140ms    │ 99.7%                      │
+│  firstock    │ 55ms     │ 110ms    │ 99.6%                      │
+└─────────────────────────────────────────────────────────────────┘
 ```
+
+## Retention
+
+`init_latency_monitoring(app)` calls `purge_old_data_logs(days=7)` once at startup.
+
+Order-execution records are kept forever. Everything else, meaning data and account queries, is deleted after seven days. The keep-forever set is the orders group, `ORDER_TAGS` in `database/latency_groups.py`, which both `utils/latency_monitor.KEEP_FOREVER_TYPES` and `database/latency_db.purge_old_data_logs` read, so there is one list to change. Before 2.0.3.4 the set was written out in two places and the tagging table misspelled the options orders, so options and options multi-leg orders were purged after a week; records stored under those old spellings (`LEGACY_TAGS`) are now counted as orders and kept.
 
 ## Alerting
 
-### Threshold Alerts
-
-```python
-def check_latency_alerts(metrics):
-    if metrics['total_ms'] > 500:
-        logger.warning(f"High latency: {metrics['total_ms']}ms")
-        send_alert('High latency detected')
-
-    if metrics['status'] == 'TIMEOUT':
-        logger.error('Broker request timeout')
-        send_alert('Broker timeout detected')
-```
+There is no latency alerting. Nothing in the codebase raises a notification on a slow order or a broker timeout. The monitor records, aggregates, and displays; acting on a threshold is left to the operator watching the dashboard.
 
 ## HTTP Client Integration
 
 ### Connection Timing
 
 ```python
-def _on_request(request):
-    request.extensions['start_time'] = time.perf_counter()
+# utils/httpx_client.py, registered as httpx event_hooks
+def log_request(request):
+    request.extensions["start_time"] = time.time()
 
-def _on_response(response):
-    start = response.request.extensions.get('start_time')
-    if start:
-        latency = (time.perf_counter() - start) * 1000
-        logger.debug(f"HTTP Request: {latency:.2f}ms")
+
+def log_response(response):
+    start_time = response.request.extensions.get("start_time")
+    if start_time:
+        duration_ms = (time.time() - start_time) * 1000
+        ...
+
+
+client = httpx.Client(
+    event_hooks={"request": [log_request], "response": [log_response]},
+    ...
+)
 ```
 
 ## Analytics Queries

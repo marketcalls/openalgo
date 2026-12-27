@@ -10,6 +10,7 @@ function watch(id: number, values: Partial<Watch> = {}): Watch {
   return {
     id,
     conversation_id: 7,
+    bot_id: null,
     symbol: 'NIFTY',
     exchange: 'NSE_INDEX',
     condition: 'above',
@@ -27,6 +28,21 @@ function watch(id: number, values: Partial<Watch> = {}): Watch {
 }
 
 describe('Watches', () => {
+  it('says a paused watch is not checked, and where to resume it', () => {
+    render(
+      <Watches
+        items={[watch(1, { status: 'paused' })]}
+        error={null}
+        botName="Desk"
+        onCancel={vi.fn()}
+      />
+    )
+
+    expect(screen.getByRole('region', { name: 'Watches' })).toHaveTextContent(
+      'Paused, not checked until resumed on the Automations page: NIFTY at or above 1,24,450.00: Check the straddle'
+    )
+  })
+
   it('says where its answer also goes and offers no channel that is not set up', async () => {
     const onSendTo = vi.fn()
     const item = watch(3, { send_to: ['telegram', 'whatsapp'] })

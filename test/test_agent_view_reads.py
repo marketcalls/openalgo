@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -18,14 +19,20 @@ from typing import Any
 
 import pytest
 from agent_engines_harness import wait_until
+from events import AlertRaisedEvent, OrderEvent
+from events.order_events import OrderPlacedEvent
 from sqlalchemy.exc import OperationalError
 
-from services.agent import bots, view_reads, views, viz_sink
+from services.agent import bots, data_text, view_reads, views, viz_sink
 from services.agent.frames import Viz
 from services.agent.tools import SURFACE_CHAT, ToolContext, agno_available, snapshot_cards
 from services.agent.tools.market import IST
+from utils.event_bus import bus
 
 pytestmark = pytest.mark.skipif(not agno_available(), reason="the agno package is not installed")
+
+#: The built-in bot on a new install: every toolkit and connector.
+BUILTIN = bots.Bot(id=None, name=bots.BUILTIN_NAME)
 
 FUNDS = {
     "availablecash": "1000.00",
@@ -295,7 +302,15 @@ _JSON_TYPES: dict[str, type | tuple[type, ...]] = {
     "integer": int,
     "number": (int, float),
     "boolean": bool,
+    "null": type(None),
 }
+
+
+def _is_a(value: Any, kind: str) -> bool:
+    """Whether a value is of one JSON type; a boolean is not a number."""
+    if isinstance(value, bool):
+        return kind == "boolean"
+    return isinstance(value, _JSON_TYPES[kind])
 
 
 class TestEveryServerReadAnswersItsOutline:
@@ -313,10 +328,10 @@ class TestEveryServerReadAnswersItsOutline:
         assert isinstance(data, dict)
         for field, schema in view.output["properties"].items():
             assert field in data, f"{name} answers no {field}; it answers {sorted(data)}"
-            kind = _JSON_TYPES[schema["type"]]
-            assert isinstance(data[field], kind) and not (
-                isinstance(data[field], bool) and schema["type"] != "boolean"
-            ), f"{name}.{field} is {data[field]!r}, not {schema['type']}"
+            kinds = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
+            assert any(_is_a(data[field], kind) for kind in kinds), (
+                f"{name}.{field} is {data[field]!r}, not {schema['type']}"
+            )
 
 
 class TestAMarketCardComesBackThroughARead:
@@ -332,7 +347,7 @@ class TestAMarketCardComesBackThroughARead:
         ],
     )
     def test_the_card_spec_comes_back(self, broker, name, args, fields):
-        answer = view_reads.read(_context(), bots.BUILTIN, name, args)
+        answer = view_reads.read(_context(), BUILTIN, name, args)
 
         assert answer.data["kind"] == name
         assert fields <= set(answer.data["spec"])
@@ -343,7 +358,7 @@ class TestAMarketCardComesBackThroughARead:
         broker.answers["get_multiquotes"] = {"status": "success", "results": []}
         broker.answers["get_symbol_info"] = {"status": "success", "data": {}}
         with pytest.raises(views.ViewRefused) as refused:
-            view_reads.read(_context(), bots.BUILTIN, "payoff", {"legs": [LEG]})
+            view_reads.read(_context(), BUILTIN, "payoff", {"legs": [LEG]})
         assert refused.value.status == 422
 
 
@@ -352,7 +367,7 @@ class TestTheHistoryRead:
 
     def _read(self, **args: Any) -> Any:
         asked = {**INFY, "interval": "5m", "start_date": "2026-12-07", "end_date": "2026-12-11"}
-        return view_reads.read(_context(), bots.BUILTIN, "history", {**asked, **args}).data
+        return view_reads.read(_context(), BUILTIN, "history", {**asked, **args}).data
 
     def test_intraday_candles_are_measured_against_the_previous_session_close(self, broker):
         data = self._read()
@@ -397,18 +412,18 @@ class TestTheHistoryRead:
 
 class TestAKeptAnswer:
     def test_it_is_never_served_across_a_mode(self, broker):
-        first = view_reads.read(_context(), bots.BUILTIN, "funds", {})
+        first = view_reads.read(_context(), BUILTIN, "funds", {})
         broker.analyze = True
-        analyzer = view_reads.read(_context(), bots.BUILTIN, "funds", {})
+        analyzer = view_reads.read(_context(), BUILTIN, "funds", {})
         broker.analyze = False
-        again = view_reads.read(_context(), bots.BUILTIN, "funds", {})
+        again = view_reads.read(_context(), BUILTIN, "funds", {})
 
         assert [first.cached, analyzer.cached, again.cached] == [False, False, True]
         assert len(_called(broker, "get_funds")) == 2
 
     def test_a_paper_bot_never_gets_the_live_answer(self, broker):
-        view_reads.read(_context(), bots.BUILTIN, "funds", {})
-        paper = view_reads.read(_context(), replace(bots.BUILTIN, paper=True), "funds", {})
+        view_reads.read(_context(), BUILTIN, "funds", {})
+        paper = view_reads.read(_context(), replace(BUILTIN, paper=True), "funds", {})
 
         assert paper.cached is False
         assert len(_called(broker, "get_funds")) == 2
@@ -420,7 +435,7 @@ class TestAKeptAnswer:
             raise OperationalError("SELECT", {}, Exception("locked"))
 
         monkeypatch.setattr(settings_db, "get_analyze_mode", unreadable)
-        answers = [view_reads.read(_context(), bots.BUILTIN, "funds", {}) for _ in range(2)]
+        answers = [view_reads.read(_context(), BUILTIN, "funds", {}) for _ in range(2)]
 
         assert [answer.cached for answer in answers] == [False, False]
         assert len(_called(broker, "get_funds")) == 2
@@ -443,7 +458,7 @@ class TestOneReadAtATime:
         answers: list[Any] = []
 
         def read() -> None:
-            answers.append(view_reads.read(_context(), bots.BUILTIN, "funds", {}))
+            answers.append(view_reads.read(_context(), BUILTIN, "funds", {}))
 
         first = threading.Thread(target=read)
         second = threading.Thread(target=read)
@@ -462,7 +477,176 @@ class TestOneReadAtATime:
         assert answers[0].data == answers[1].data
 
 
-NO_ACCOUNT = replace(bots.BUILTIN, toolkits=frozenset({"option_viz", "market", "options"}))
+def _order_events() -> list[type[OrderEvent]]:
+    found: list[type[OrderEvent]] = []
+    kinds: list[type[OrderEvent]] = [OrderEvent]
+    while kinds:
+        for kind in kinds.pop().__subclasses__():
+            if kind is not AlertRaisedEvent:
+                found.append(kind)
+                kinds.append(kind)
+    return sorted(found, key=lambda kind: kind.topic)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The time view reads see; it moves only when a test moves it."""
+    now = SimpleNamespace(at=1_000_000.0)
+    monkeypatch.setattr(
+        view_reads, "time", SimpleNamespace(time=lambda: now.at, monotonic=lambda: now.at)
+    )
+    return now
+
+
+@pytest.fixture
+def unheard(monkeypatch):
+    """No order event heard yet, as at app start before the subscribers are wired."""
+    topics = sorted(view_reads._order_topics())
+    was_heard = view_reads._hearing_orders.is_set()
+
+    def deaf() -> None:
+        for topic in topics:
+            bus.unsubscribe(topic, view_reads._on_order)
+
+    deaf()
+    monkeypatch.setattr(view_reads, "_hearing_orders", threading.Event())
+    yield
+    deaf()
+    if was_heard:
+        for topic in topics:
+            bus.subscribe(topic, view_reads._on_order, name="AgentViewReads", critical=True)
+
+
+def _fresh(name: str, args: dict[str, Any] | None = None) -> bool:
+    return not view_reads.read(_context(), BUILTIN, name, args or {}).cached
+
+
+class TestAnOrderMakesTheAccountReadsFresh:
+    """Positions, funds and the books change with every order, so a kept read of
+    them ends with the next order event; a market read is kept on."""
+
+    def test_the_walk_finds_every_order_event_a_trader_meets(self):
+        topics = {kind.topic for kind in _order_events()}
+        assert {
+            "order.placed",
+            "order.modified",
+            "order.cancelled",
+            "orders.all_cancelled",
+            "position.closed",
+            "basket.completed",
+            "split.completed",
+            "options.completed",
+            "multiorder.completed",
+            "order.update",
+            "sandbox.order_filled",
+            "sandbox.auto_squareoff",
+            "gtt.triggered",
+        } <= topics
+
+    @pytest.mark.parametrize("kind", _order_events(), ids=lambda kind: kind.topic)
+    def test_every_order_event_ends_the_kept_positions(self, broker, clock, kind):
+        view_reads.read(_context(), BUILTIN, "positions", {})
+        assert not _fresh("positions")
+
+        bus.publish(kind())
+
+        assert wait_until(lambda: _fresh("positions"), 5)
+
+    def test_every_account_read_ends_and_market_reads_stay(self, broker, clock):
+        account = ["positions", "holdings", "order_book", "trade_book", "funds"]
+        with_positions = {"legs": [LEG], "include_open_positions": True}
+        for name in account:
+            view_reads.read(_context(), BUILTIN, name, {})
+        view_reads.read(_context(), BUILTIN, "payoff", with_positions)
+        view_reads.read(_context(), BUILTIN, "payoff", {"legs": [LEG]})
+        view_reads.read(_context(), BUILTIN, "quotes", INFY)
+
+        bus.publish(OrderPlacedEvent(symbol="SBIN", exchange="NSE", orderid="1001"))
+
+        assert wait_until(lambda: _fresh("positions"), 5)
+        assert [_fresh(name) for name in account[1:]] == [True] * 4
+        assert _fresh("payoff", with_positions)
+        assert not _fresh("payoff", {"legs": [LEG]})
+        assert not _fresh("quotes", INFY)
+
+    def test_a_read_just_after_an_order_is_not_kept_until_the_fill_settles(self, broker, clock):
+        view_reads.forget_account()
+        clock.at += view_reads.ORDER_SETTLE_S - 1
+
+        assert [_fresh("positions"), _fresh("positions")] == [True, True]
+
+        clock.at += 1
+        assert [_fresh("positions"), _fresh("positions")] == [True, False]
+
+    def test_a_read_that_waited_on_another_while_an_order_landed_is_not_kept(
+        self, broker, clock, monkeypatch
+    ):
+        held = view_reads._flights.try_hold
+
+        @contextmanager
+        def order_lands_while_waiting(key: str, timeout: float):
+            view_reads.forget_account()
+            with held(key, timeout=timeout) as first:
+                yield first
+
+        monkeypatch.setattr(view_reads._flights, "try_hold", order_lands_while_waiting)
+        assert _fresh("holdings")
+        monkeypatch.setattr(view_reads._flights, "try_hold", held)
+
+        clock.at += view_reads.ORDER_SETTLE_S
+        assert [_fresh("holdings"), _fresh("holdings")] == [True, False]
+
+    def test_the_app_hears_orders_from_its_start(self, monkeypatch):
+        import subscribers
+
+        heard: list[bool] = []
+        monkeypatch.setattr(bus, "subscribe", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(view_reads, "hear_orders", lambda: heard.append(True))
+
+        subscribers.register_all()
+
+        assert heard == [True]
+
+    def test_an_order_before_the_first_account_read_is_heard(self, broker, clock, unheard):
+        view_reads.hear_orders()
+
+        bus.publish(OrderPlacedEvent(symbol="SBIN", exchange="NSE", orderid="1001"))
+
+        assert wait_until(lambda: view_reads._last_order_at == clock.at, 5)
+        assert [_fresh("holdings"), _fresh("holdings")] == [True, True]
+
+    @pytest.mark.parametrize("forget", ["forget_account", "clear_cache"])
+    def test_a_read_running_when_the_account_changed_is_not_kept(self, broker, clock, forget):
+        entered = threading.Event()
+        release = threading.Event()
+        answers: list[Any] = []
+
+        def slow_funds(**_: Any) -> dict[str, Any]:
+            entered.set()
+            assert release.wait(10)
+            return ANSWERS["get_funds"]
+
+        broker.answers["get_funds"] = slow_funds
+        running = threading.Thread(
+            target=lambda: answers.append(view_reads.read(_context(), BUILTIN, "funds", {}))
+        )
+        running.start()
+        try:
+            assert entered.wait(10)
+            getattr(view_reads, forget)()
+            clock.at += view_reads.ORDER_SETTLE_S
+        finally:
+            release.set()
+            running.join(10)
+
+        assert not running.is_alive()
+        assert [answer.cached for answer in answers] == [False]
+        broker.answers["get_funds"] = ANSWERS["get_funds"]
+        assert _fresh("funds")
+        assert len(_called(broker, "get_funds")) == 2
+
+
+NO_ACCOUNT = replace(BUILTIN, toolkits=frozenset({"option_viz", "market", "options"}))
 
 
 class TestThePositionBookNeedsTheAccountSwitch:
@@ -483,7 +667,9 @@ class TestThePositionBookNeedsTheAccountSwitch:
         assert _called(broker, "get_positionbook") == []
 
     @pytest.mark.parametrize(
-        "args", [{}, {"legs": [LEG], "include_open_positions": True}], ids=["no legs", "added"]
+        "args",
+        [{"include_open_positions": True}, {"legs": [LEG], "include_open_positions": True}],
+        ids=["open positions", "added"],
     )
     def test_the_model_tool_reads_no_position_book_either(self, broker, args):
         from agno.exceptions import RetryAgentRun
@@ -510,7 +696,7 @@ class TestThePositionBookNeedsTheAccountSwitch:
         context = ToolContext(
             api_key="k", surface=SURFACE_CHAT, extras={viz_sink.SINK_KEY: viz_sink.new_sink()}
         )
-        OptionVizToolkit(context).plot_payoff()
+        OptionVizToolkit(context).plot_payoff(include_open_positions=True)
         assert len(_called(broker, "get_positionbook")) == 1
 
 
@@ -573,7 +759,7 @@ class TestADataToolDrawsItsCard:
         said = _said(context, tool, arguments)
 
         (card,) = _cards(drawn)
-        answer = view_reads.read(_context(), bots.BUILTIN, read, read_args)
+        answer = view_reads.read(_context(), BUILTIN, read, read_args)
         assert card.kind == snapshot_cards.SNAPSHOT_KIND
         assert card.spec["read"] == read and card.spec["args"] == read_args
         assert card.spec["data"] == answer.data
@@ -663,7 +849,7 @@ class TestADataToolDrawsItsCard:
         context, drawn = _drawing()
         record = context.extras[snapshot_cards.KEY]
 
-        answer = view_reads.read(context, bots.BUILTIN, "quotes", INFY)
+        answer = view_reads.read(context, BUILTIN, "quotes", INFY)
 
         assert answer.data["quote"]["ltp"] == 1520.5
         assert _cards(drawn) == []
@@ -777,7 +963,7 @@ class TestGetHistoryChartsItsRange:
     def test_a_view_read_of_the_range_charts_nothing(self, broker):
         context, drawn = _drawing()
 
-        answer = view_reads.read(context, bots.BUILTIN, "history", RANGE)
+        answer = view_reads.read(context, BUILTIN, "history", RANGE)
 
         assert answer.data["rows_total"] == 5
         assert _cards(drawn) == []
@@ -818,6 +1004,17 @@ class TestAnMcxFutureDrawsItsCard:
         (card,) = _cards(drawn)
         assert card.spec["read"] == "depth" and card.spec["args"] == NATURALGAS
         assert card.spec["data"]["depth"]["bids"] == [{"price": 1520, "quantity": 5}]
+
+    def test_a_depth_card_sent_as_text_carries_its_price_totals_and_both_sides(self, broker):
+        context, drawn = _drawing()
+
+        _said(context, "get_depth", NATURALGAS)
+
+        (card,) = _cards(drawn)
+        (text,) = data_text.tables_drawn([card.to_dict()])
+        assert "LTP 1,520.5; total buy quantity 5; total sell quantity 7" in text
+        assert "**Bids**\n\n| Price | Quantity |\n|---|---|\n| 1,520 | 5 |" in text
+        assert "**Asks**\n\n| Price | Quantity |\n|---|---|\n| 1,521 | 7 |" in text
 
     def test_quotes_of_three_commodities_are_one_watchlist_card(self, broker):
         context, drawn = _drawing()

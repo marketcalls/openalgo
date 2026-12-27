@@ -42,6 +42,8 @@ from events import (
 )
 from events.agent_events import NEEDS_YOU_TOPIC, NeedsYouEvent
 from events.alert_events import ALERT_TOPIC, AlertRaisedEvent
+from events.channel_events import WHATSAPP_LOGGED_OUT_TOPIC
+from events.update_events import RELEASE_TOPIC
 from services.alerts import router, settings
 from services.alerts.categories import ALERT_TOPICS, CATEGORY_BY_TOPIC, CATEGORY_IDS
 from services.alerts.channels.base import AlertChannel, ChannelStatus, DeliveryResult
@@ -135,7 +137,11 @@ def _placed(**fields) -> OrderPlacedEvent:
 
 
 def test_the_same_order_topics_raise_an_alert_as_before():
-    assert set(ALERT_TOPICS) == PREVIOUSLY_ALERTED | {NEEDS_YOU_TOPIC}
+    assert set(ALERT_TOPICS) == PREVIOUSLY_ALERTED | {
+        NEEDS_YOU_TOPIC,
+        RELEASE_TOPIC,
+        WHATSAPP_LOGGED_OUT_TOPIC,
+    }
 
 
 @pytest.mark.parametrize(

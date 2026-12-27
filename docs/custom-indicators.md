@@ -1,6 +1,6 @@
 # Custom Chart Indicators
 
-Write your own indicators for the `/trading` charting terminal.
+Write your own indicators for the `/charts` charting terminal.
 
 Drop a `.js` file into `strategies/indicators/`, open the indicator picker, and
 it is there alongside the built-in studies. No build step, no Node.js, no restart of
@@ -56,7 +56,7 @@ container rather than in your checkout: see [On Docker](#on-docker).
 The chart loads your files over HTTP at runtime rather than compiling them in:
 
 ```
-/trading  ->  terminal.ts loadIndicators()
+/charts  ->  terminal.ts loadIndicators()
                  1. import 'openalgo-charts/indicators'      (built-in studies)
                  2. GET /custom-indicators/index.json        (your file list)
                  3. import each /custom-indicators/<file>.js
@@ -106,7 +106,7 @@ in that folder's `indicators/` is picked up directly, as without Docker.
 
 ## Chart Indicators, Python Indicators and OpenScript
 
-This guide is for runtime JavaScript descriptors on `/trading`. Python strategies and Flow use the separate `openalgo.ta` library. [OpenScript](openscript.md) is the compiled study/strategy language edited from the terminal's Scripts panel; use it when you need a study without arbitrary JavaScript access or a strategy to backtest and deploy.
+This guide is for runtime JavaScript descriptors on `/charts`. Python strategies and Flow use the separate `openalgo.ta` library. [OpenScript](openscript.md) is the compiled study/strategy language edited from the terminal's Scripts panel; use it when you need a study without arbitrary JavaScript access or a strategy to backtest and deploy.
 
 After installing a descriptor, use [Charting Terminal](userguide/32-charting-terminal/README.md) for study settings, templates, workspaces and replay. A chart library capability becomes available in the terminal only when its host supplies the required data and UI.
 
@@ -144,7 +144,7 @@ export default function ({ registerIndicator, sourceValues }) {
 }
 ```
 
-Open the indicator picker on `/trading` and **My SMA** is under a **Custom**
+Open the indicator picker on `/charts` and **My SMA** is under a **Custom**
 category. No page reload: the picker re-reads the folder every time it opens, so
 a file you just added appears immediately, and a file you just edited is
 re-imported because the chart cache-busts on its modification time.
@@ -523,11 +523,11 @@ are `null`.
 ## On a phone or TV
 
 When a phone or TV app is signed in to your OpenAlgo with Charts allowed, it
-shows the chart setup you made on `/trading`: the studies and their settings,
+shows the chart setup you made on `/charts`: the studies and their settings,
 the chart type, the drawings, and your own indicators from this folder. The web
 is where the setup is made. Each time the app opens it reads the setup again,
 and anything you changed on the phone in the meantime goes back to what the web
-has. Nothing changes on the web: `/trading` loads your indicators exactly as it
+has. Nothing changes on the web: `/charts` loads your indicators exactly as it
 did before.
 
 **How the app gets your files.** OpenAlgo lists each indicator by a fingerprint
@@ -570,7 +570,7 @@ is exactly `pin`, `mpin`, `totp`, `otp`, `jwt` or `bearer`, or is one of the
 few names the chart itself never saves, such as `auth`, `authorization`,
 `account` or `orders`. So an input with the key `botToken`, `api_key` or
 `webhookUrl` runs on the phone with its default value, whatever you typed on
-the web. Nothing changes on `/trading`: the web keeps what you
+the web. Nothing changes on `/charts`: the web keeps what you
 typed. Give an input that needs no secret an ordinary name.
 
 **On a phone your indicator runs apart from the chart.** The same file runs,
@@ -835,7 +835,7 @@ Check the file is `strategies/indicators/<name>.js`. The filename must be
 Then hard-refresh the chart (Ctrl+Shift+R). On Docker the file has to be inside
 the container, not in your checkout: see [On Docker](#on-docker).
 
-**A red toast appears on the chart.**
+**An error toast appears on the chart.**
 That is the chart telling you what is wrong with your file, and the message is
 the actual error. The other indicators keep working: one broken file never takes
 the picker down.

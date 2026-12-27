@@ -18,8 +18,10 @@
  * find the other button is how the wrong one gets pressed.
  */
 
-import { AlertTriangle } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { PositionSummary } from '@/lib/trading/strategyPosition'
+import { cn } from '@/lib/utils'
 
 interface Props {
   /** The strategy, which is the name a trader reads. */
@@ -51,13 +53,15 @@ export function ConfirmStop({ file, where, holding, busy, onCancel, onPause, onS
       role="alertdialog"
       aria-modal="true"
       aria-label={`Stop ${file}`}
-      className="flex flex-col gap-2 rounded border border-destructive/50 bg-destructive/5 p-2"
+      className="flex flex-col gap-3 rounded-md border border-loss/40 bg-loss-soft p-3"
     >
-      <div className="flex items-start gap-1.5">
-        <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden />
-        <div className="text-[11px] leading-relaxed">
-          <span className="font-medium">Stop closes this strategy's position.</span>{' '}
-          <span className="text-muted-foreground">
+      <div className="flex items-start gap-2">
+        <span className="mt-px shrink-0 text-loss">
+          <ChromeIcon id="warning" size={16} />
+        </span>
+        <div className="text-xs leading-4">
+          <span className="font-medium text-foreground">Stop closes this strategy's position.</span>{' '}
+          <span className="text-text-2">
             It sends a market order for everything {file} is holding on {where}, at whatever the
             market is at that moment. It cannot be undone.
           </span>
@@ -65,58 +69,71 @@ export function ConfirmStop({ file, where, holding, busy, onCancel, onPause, onS
       </div>
 
       {unknown ? (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs leading-4 text-text-2">
           What this strategy is holding could not be read just now, so check its position before you
           close it.
         </p>
       ) : open.length === 0 ? (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs leading-4 text-text-2">
           It is holding nothing, so nothing will be closed. The strategy will simply stop.
         </p>
       ) : (
-        <ul className="flex flex-col gap-0.5">
+        <ul className="flex flex-col gap-1">
           {open.map((one) => (
             <li
               key={`${one.symbol}-${one.exchange}-${one.side}`}
-              className="flex items-baseline gap-2 font-mono text-[10px]"
+              className="flex items-baseline gap-2 font-mono text-xs leading-4"
             >
-              <span className="font-medium">{one.symbol}</span>
-              <span className="text-muted-foreground">{one.exchange}</span>
-              <span className={one.side === 'short' ? 'text-destructive' : 'text-emerald-500'}>
+              <span className="font-medium text-foreground">{one.symbol}</span>
+              <span className="text-text-3">{one.exchange}</span>
+              {/* A side, not an outcome: short in the sell tone, long in the buy tone. */}
+              <span className={one.side === 'short' ? 'text-sell' : 'text-buy'}>
                 {one.side === 'short' ? '-' : '+'}
                 {one.quantity}
               </span>
-              <span className="ml-auto text-muted-foreground">{money(one.profit)}</span>
+              <span
+                className={cn(
+                  'ml-auto',
+                  typeof one.profit === 'number' && one.profit > 0
+                    ? 'text-profit'
+                    : typeof one.profit === 'number' && one.profit < 0
+                      ? 'text-loss'
+                      : 'text-text-2'
+                )}
+              >
+                {money(one.profit)}
+              </span>
             </li>
           ))}
         </ul>
       )}
 
-      <div className="flex gap-1.5">
-        <button
+      <div className="flex gap-2">
+        {/* The confirm's final button, so the one solid danger on the panel. */}
+        <Button
           type="button"
-          className="h-7 flex-1 rounded border border-destructive/60 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
+          variant="destructive"
+          size="sm"
+          className="flex-1"
           disabled={busy}
           onClick={onStop}
         >
           {busy ? 'Closing' : 'Close and stop'}
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
-          className="h-7 flex-1 rounded border border-border text-[11px] hover:bg-accent disabled:opacity-50"
+          variant="outline"
+          size="sm"
+          className="flex-1"
           disabled={busy}
           title="End the strategy and leave the position for you to manage"
           onClick={onPause}
         >
           Pause instead
-        </button>
-        <button
-          type="button"
-          className="h-7 rounded border border-border px-2 text-[11px] hover:bg-accent"
-          onClick={onCancel}
-        >
+        </Button>
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
     </div>
   )

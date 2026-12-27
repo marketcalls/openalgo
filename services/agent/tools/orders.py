@@ -98,7 +98,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from agno.exceptions import RetryAgentRun
 
-from services.agent import prompts
 from services.agent.safety import audit as audit_trail
 from services.agent.safety.risk import RiskCode, Verdict, get_guard
 from services.agent.tools.base import OpenAlgoToolkit, extract_detail
@@ -1296,7 +1295,7 @@ class OrdersToolkit(OpenAlgoToolkit):
         Returns:
             A ``<tool_result>`` block wrapping the capped JSON.
         """
-        return prompts.wrap_tool_result(tool, self.to_json(payload), **attributes)
+        return self.wrap_result(tool, payload, **attributes)
 
     def _guard(self) -> RiskGuard:
         """The risk guard for this agent session.

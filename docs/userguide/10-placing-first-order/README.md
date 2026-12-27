@@ -18,7 +18,7 @@ The Playground is the best way to start - it's a visual interface to test orders
 
 ### Step 1: Enable Analyzer Mode (Recommended for First Order)
 
-1. Use the header mode control to switch to **Analyze**
+1. Use the header mode control to switch to **Analyze** (on a phone, open **Menu**; the switch is at its top)
 2. Verify the **Analyze** badge before submitting an order
 3. Inspect `/sandbox` for the configured sandbox capital (INR 1 Crore by default)
 

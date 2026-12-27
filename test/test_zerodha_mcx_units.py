@@ -16,14 +16,12 @@ the round trip, because either half alone looks correct in isolation.
 import pytest
 
 from broker.zerodha.mapping.mcx_contract_size import (
-    MCX_CONTRACT_SIZES,
-    MCX_SIZE_REVISIONS,
     McxQuantityError,
     from_kite_quantity,
-    get_contract_size,
     to_kite_quantity,
     units_per_contract,
 )
+from utils.mcx_contracts import MCX_CONTRACT_SIZES, MCX_SIZE_REVISIONS, get_contract_size
 
 
 class TestUnitsPerContract:

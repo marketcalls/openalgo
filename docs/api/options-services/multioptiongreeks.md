@@ -57,6 +57,14 @@ Each `symbols` item requires `symbol` and `exchange`. Valid exchanges are `NFO`,
 }
 ```
 
-Individual items can fail while the batch response remains successful; inspect every item and the summary. Expired options are normalized to an expired-option Greeks response instead of failing the entire request.
+Individual items can fail while the batch response remains successful; inspect every item and the summary. Three kinds of leg do not fail the request even though no volatility is solved for them. Each answers as [OptionGreeks](optiongreeks.md) does: a success with its intrinsic value, `implied_volatility` null and a `note` saying which case it is.
+
+| Leg | `time_value` | `delta` | `gamma`, `theta`, `vega`, `rho` |
+|---|---|---|---|
+| Before its cut-off, with an IV that is not reported: its price needs more than 500 percent volatility with under a day to expiry (most likely a last trade from earlier), or no volatility gives it (a call at or above the forward, a put at or above the strike) | the price less its intrinsic value | 1 (call) or -1 (put) in the money, 0 out of it | 0 |
+| Between its expiry cut-off and the close of that day's session | 0 | 1 or -1 only for an in-the-money leg that is settled by delivery, else 0 | 0 |
+| Expired: its expiry session has closed | 0 | 0, since the option no longer exists | 0 |
+
+So a deep in-the-money leg in the last minutes keeps its full delta in the basket, a basket's delta between 15:30 and 15:45 on a stock expiry day counts the legs that will be delivered, a settled index leg adds nothing, and an expired leg adds nothing.
 
 **Back to**: [API documentation](../README.md)

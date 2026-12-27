@@ -20,7 +20,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -94,10 +94,11 @@ function RemoveDialog({
             sign-in are deleted with it.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+        {error ? <p className="text-sm text-loss">{error}</p> : null}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
           <AlertDialogAction
+            className={buttonVariants({ variant: 'destructive' })}
             disabled={remove.isPending}
             onClick={(event) => {
               event.preventDefault()
@@ -275,7 +276,7 @@ function Header({
       </div>
       <ServerOutcome actions={actions} />
       {switching.error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {switching.error}
         </p>
       ) : null}
@@ -343,7 +344,7 @@ export function McpConnectorPage({ kind, name }: { kind: string; name: string })
     return (
       <div className="space-y-3">
         <BackLink />
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {mcpErrorMessage(listing.error, 'OpenAlgo could not read the connectors.')}
         </p>
       </div>

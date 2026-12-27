@@ -18,7 +18,16 @@ import blueprints.agent as agent_routes
 from database import agent_db
 from database.agent_db import ChannelAccount
 from limiter import limiter
-from services.agent import channels, check_backs, clock, live_turns, report_delivery
+from services.agent import (
+    builder,
+    channels,
+    check_backs,
+    clock,
+    inbox,
+    live_turns,
+    prompts,
+    report_delivery,
+)
 from services.agent.tools import ToolContext, build_toolkits
 from services.agent.tools.check_back import CheckBackToolkit
 from services.agent.unattended import TurnStart
@@ -500,7 +509,7 @@ class TestUnattendedTurn:
         due = stored(chat, options={"send_to": ["telegram", "slack"]})
         sent: list[tuple[str, str]] = []
 
-        def send_one(name: str, _user: str, text: str) -> str:
+        def send_one(name: str, _user: str, text: str, _place: str | None = None) -> str:
             sent.append((name, text))
             return report_delivery.DELIVERED if name == "telegram" else "Slack refused it."
 
@@ -530,6 +539,48 @@ class TestUnattendedTurn:
             return row["sent"]
 
         assert wait_until(lambda: kept() == {"telegram": "delivered", "slack": "Slack refused it."})
+
+    def test_one_also_sent_as_text_is_told_in_its_prompt_and_its_heading_stays_its_own(
+        self, unattended: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = conversation()
+        stored(chat, options={"send_to": ["telegram"]})
+        headings: list[str] = []
+
+        def deliver_answer(
+            _id: int, _user: str, _to: Any, heading: str, _answer: str, *, places: Any
+        ) -> None:
+            headings.append(heading)
+
+        def stream_run(*_args: Any, **_kwargs: Any) -> Iterator[str]:
+            yield 'data: {"type": "token", "delta": "NIFTY held 24,000."}\n\n'
+            yield DONE
+
+        monkeypatch.setattr(report_delivery, "deliver_answer", deliver_answer)
+        monkeypatch.setattr(agent_routes.agent_stream, "stream_run", stream_run)
+
+        assert check_backs.run_due(agent_routes.start_unattended_turn, NOW) == 1
+
+        assert wait_until(lambda: len(headings) == 1)
+        (opening,) = [row for row in agent_db.list_messages(chat) if row["role"] == "user"]
+        assert opening["content"] == (
+            f"[Check back] Check-back set for {check_backs.label(NOW)}: NIFTY at 24000"
+        )
+        assert headings == [inbox.subject_of(opening["content"])]
+        assert "chat apps" not in headings[0]
+        ((asked, _kwargs),) = unattended.built
+        assert prompts.SENT_AS_TEXT_SECTION in builder.tool_prompt_sections(asked)
+
+    def test_one_only_in_its_chat_is_not_told_it_is_sent_as_text(self, unattended: Any) -> None:
+        chat = conversation()
+        stored(chat)
+        unattended.release.set()
+
+        assert check_backs.run_due(agent_routes.start_unattended_turn, NOW) == 1
+
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        ((asked, _kwargs),) = unattended.built
+        assert prompts.SENT_AS_TEXT_SECTION not in builder.tool_prompt_sections(asked)
 
     def test_it_answers_in_the_chat_with_no_page_and_marks_its_message(
         self, unattended: Any

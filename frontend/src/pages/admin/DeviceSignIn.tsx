@@ -1,27 +1,20 @@
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ChevronDown,
-  ChevronRight,
-  Loader2,
-  MonitorSmartphone,
-  Power,
-  RefreshCw,
-  Save,
-} from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronRight, Loader2, RefreshCw, Save } from 'lucide-react'
+import type * as React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { adminApi } from '@/api/admin'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
 import type { DeviceSignInResponse, DeviceSignInSettings } from '@/types/admin'
 import { showToast } from '@/utils/toast'
+import { AdminBand, AdminPage, AdminPanel, BAND_BUTTON, BackToAdmin, RULE } from './AdminParts'
 
 /**
  * Admin, Device sign-in: whether the OpenAlgo mobile and TV apps may sign in
@@ -83,14 +76,14 @@ function Status({ data }: { data: DeviceSignInResponse }) {
   const { state } = data
   if (state.ready) {
     return (
-      <p data-testid="device-sign-in-status" className="text-sm">
+      <p data-testid="device-sign-in-status" className="text-foreground text-sm leading-5">
         {`On. The OpenAlgo mobile and TV apps can sign in with a code.${devicesPhrase(state.active_devices)}`}
       </p>
     )
   }
   if (state.reason === 'turned_off') {
     return (
-      <p data-testid="device-sign-in-status" className="text-sm">
+      <p data-testid="device-sign-in-status" className="text-foreground text-sm leading-5">
         Off. No device can sign in, and signed-in devices are refused on the API and the live feed
         until you turn it back on. Nothing is signed out.
       </p>
@@ -100,7 +93,7 @@ function Status({ data }: { data: DeviceSignInResponse }) {
     ? 'API_KEY_PEPPER in .env is shorter than 32 characters, which device sign-in needs.'
     : 'its signing key or tables could not be prepared. The OpenAlgo log has the details; fix the cause, then turn it on again here.'
   return (
-    <p data-testid="device-sign-in-status" className="text-sm text-destructive">
+    <p data-testid="device-sign-in-status" className="text-loss text-sm leading-5">
       {`Not ready: ${why}`}
     </p>
   )
@@ -108,11 +101,74 @@ function Status({ data }: { data: DeviceSignInResponse }) {
 
 function badgeOf(data: DeviceSignInResponse): {
   label: string
-  variant: 'default' | 'secondary' | 'destructive'
+  variant: 'status-done' | 'status-off' | 'status-failed'
 } {
-  if (data.state.ready) return { label: 'On', variant: 'default' }
-  if (data.state.reason === 'turned_off') return { label: 'Off', variant: 'secondary' }
-  return { label: 'Not ready', variant: 'destructive' }
+  if (data.state.ready) return { label: 'On', variant: 'status-done' }
+  if (data.state.reason === 'turned_off') return { label: 'Off', variant: 'status-off' }
+  return { label: 'Not ready', variant: 'status-failed' }
+}
+
+/**
+ * One setting on its own hairline: the label, what it does, then its switch. From 1024 the
+ * three sit in columns; below that the switch stays at the right of the label.
+ */
+function SettingRow({
+  id,
+  label,
+  description,
+  checked,
+  onCheckedChange,
+}: {
+  id: string
+  label: string
+  description: string
+  checked: boolean
+  onCheckedChange: (checked: boolean) => void
+}) {
+  return (
+    <div className="border-grid grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 border-b px-(--card-pad) py-3 lg:grid-cols-[232px_minmax(0,536px)_auto]">
+      <Label
+        htmlFor={id}
+        className="text-foreground col-start-1 row-start-1 text-sm leading-5 font-medium"
+      >
+        {label}
+      </Label>
+      <p className="text-text-2 col-span-2 col-start-1 row-start-2 text-xs leading-4 lg:col-span-1 lg:col-start-2 lg:row-start-1">
+        {description}
+      </p>
+      <Switch
+        id={id}
+        checked={checked}
+        onCheckedChange={onCheckedChange}
+        className="col-start-2 row-start-1 mt-0.5 lg:col-start-3"
+      />
+    </div>
+  )
+}
+
+/** A field under Advanced: the label at the left from 1024, the input and its notes beside it. */
+function FieldRow({
+  id,
+  label,
+  children,
+}: {
+  id?: string
+  label?: string
+  children: React.ReactNode
+}) {
+  return (
+    <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 px-(--card-pad) py-3 lg:grid-cols-[232px_minmax(0,1fr)]">
+      {label ? (
+        <Label
+          htmlFor={id}
+          className="text-foreground self-start text-sm leading-5 font-medium lg:pt-1.5"
+        >
+          {label}
+        </Label>
+      ) : null}
+      <div className="min-w-0 space-y-1.5 lg:col-start-2 lg:max-w-[536px]">{children}</div>
+    </div>
+  )
 }
 
 export default function DeviceSignIn() {
@@ -173,232 +229,228 @@ export default function DeviceSignIn() {
     }
   }
 
-  if (loading && !data) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
-        <span className="sr-only">Loading</span>
-      </div>
-    )
-  }
+  const firstLoad = loading && !data
 
   const badge = data ? badgeOf(data) : null
   const fieldError = (name: keyof DeviceSignInSettings) =>
     refusal?.field === name ? (
-      <p role="alert" className="text-xs text-destructive">
+      <p role="alert" className="text-loss text-xs leading-4">
         {refusal.message}
       </p>
     ) : null
 
   return (
-    <div className="py-6 space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <Link to="/admin">
-            <Button variant="ghost" size="sm">
-              <ArrowLeft className="h-4 w-4 mr-1" aria-hidden="true" /> Back
-            </Button>
-          </Link>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <MonitorSmartphone className="h-6 w-6" aria-hidden="true" /> Device sign-in
-          </h1>
-        </div>
-        <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-          <RefreshCw className="h-4 w-4 mr-1" aria-hidden="true" /> Refresh
-        </Button>
-      </div>
-
-      <p className="text-muted-foreground max-w-3xl">
-        The OpenAlgo mobile and TV apps sign in to this OpenAlgo with a short code instead of your
-        API key. You approve each sign-in on this web, and see and sign out every device on{' '}
-        <Link to="/devices" className="font-medium underline">
-          Connected devices
-        </Link>
-        . Your API key keeps working exactly as before.
-      </p>
+    <AdminPage
+      title="Device sign-in"
+      aria-busy={loading || undefined}
+      // The first load blocks the page, so nothing is acted on before the data arrives; a
+      // refresh leaves the page usable.
+      inert={firstLoad || undefined}
+    >
+      <AdminBand
+        back={<BackToAdmin />}
+        description={
+          <p className="max-w-[60rem]">
+            The OpenAlgo mobile and TV apps sign in to this OpenAlgo with a short code instead of
+            your API key. You approve each sign-in on this web, and see and sign out every device on{' '}
+            <Link
+              to="/devices"
+              className="text-foreground font-medium underline underline-offset-2"
+            >
+              Connected devices
+            </Link>
+            . Your API key keeps working exactly as before.
+          </p>
+        }
+        actions={
+          <Button variant="outline" className={BAND_BUTTON} onClick={load} disabled={loading}>
+            <RefreshCw
+              className={cn(loading && 'animate-spin motion-reduce:animate-none')}
+              aria-hidden="true"
+            />
+            Refresh
+          </Button>
+        }
+      />
 
       {loadError && (
-        <Alert variant="destructive">
-          <AlertDescription>{loadError}</AlertDescription>
-        </Alert>
+        <div className={cn('border-b border-line p-3 xl:p-4', RULE)}>
+          <Alert variant="destructive">
+            <AlertDescription>{loadError}</AlertDescription>
+          </Alert>
+        </div>
       )}
 
+      {firstLoad ? (
+        <div className={cn('border-b border-line', RULE)}>
+          <span className="sr-only">Loading</span>
+          <div aria-hidden="true" className="space-y-3 p-3 xl:p-4">
+            <Skeleton className="h-5 w-24" />
+            <Skeleton className="h-4 w-full max-w-xl" />
+            <Skeleton className="h-12 w-full" />
+            <Skeleton className="h-12 w-full" />
+          </div>
+        </div>
+      ) : null}
+
       {data && pending && badge && (
-        <Card>
-          <CardHeader>
-            <div className="flex items-center justify-between flex-wrap gap-3">
-              <div>
-                <CardTitle className="flex items-center gap-2">
-                  <Power className="h-5 w-5" aria-hidden="true" />
-                  <h2>Settings</h2>
-                </CardTitle>
-                <CardDescription>
-                  Stored in OpenAlgo's database and applied at once, on the web and on the live
-                  feed. Nothing needs a restart or a change to .env.
-                </CardDescription>
-              </div>
-              <Badge variant={badge.variant}>{badge.label}</Badge>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-5">
+        <AdminPanel
+          title={<h2>Settings</h2>}
+          actions={
+            <Badge variant={badge.variant} className="bg-raised px-2 py-0.5">
+              {badge.label}
+            </Badge>
+          }
+          className={cn('border-b border-line', RULE)}
+        >
+          <div className={cn('border-grid space-y-1 border-b px-(--card-pad) py-3')}>
+            <p className="text-text-2 text-xs leading-4">
+              Stored in OpenAlgo's database and applied at once, on the web and on the live feed.
+              Nothing needs a restart or a change to .env.
+            </p>
             <Status data={data} />
+          </div>
 
-            <div className="flex items-start justify-between gap-4 border-t pt-4">
-              <div>
-                <Label htmlFor="device-sign-in-enabled" className="text-sm font-medium">
-                  Device sign-in
-                </Label>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  Off stops new sign-ins and makes the API and the live feed refuse device tokens.
-                  Devices already signed in are not signed out: they work again when you turn it
-                  back on.
-                </p>
-              </div>
-              <Switch
-                id="device-sign-in-enabled"
-                checked={pending.enabled}
-                onCheckedChange={(v) => set({ enabled: v })}
-              />
-            </div>
+          <SettingRow
+            id="device-sign-in-enabled"
+            label="Device sign-in"
+            description="Off stops new sign-ins and makes the API and the live feed refuse device tokens. Devices already signed in are not signed out: they work again when you turn it back on."
+            checked={pending.enabled}
+            onCheckedChange={(v) => set({ enabled: v })}
+          />
 
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <Label htmlFor="device-sign-in-trading" className="text-sm font-medium">
-                  Allow devices to trade
-                </Label>
-                <p className="text-xs text-muted-foreground mt-0.5">
-                  On: a device may be given Trading, which you tick for each device when you approve
-                  it. Off: devices can read market data and your account only, and none can place
-                  orders.
-                </p>
-              </div>
-              <Switch
-                id="device-sign-in-trading"
-                checked={pending.write_enabled}
-                onCheckedChange={(v) => set({ write_enabled: v })}
-              />
-            </div>
+          <SettingRow
+            id="device-sign-in-trading"
+            label="Allow devices to trade"
+            description="On: a device may be given Trading, which you tick for each device when you approve it. Off: devices can read market data and your account only, and none can place orders."
+            checked={pending.write_enabled}
+            onCheckedChange={(v) => set({ write_enabled: v })}
+          />
 
-            <Collapsible
-              open={advancedOpen}
-              onOpenChange={setAdvancedOpen}
-              className="border-t pt-4"
-            >
+          <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+            <div className="border-grid border-b px-(--card-pad) py-1.5">
               <CollapsibleTrigger asChild>
-                <Button variant="ghost" size="sm" className="px-0">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-text-2 -ml-2 data-[state=open]:bg-transparent max-md:h-11"
+                >
                   {advancedOpen ? (
-                    <ChevronDown className="h-4 w-4 mr-1" aria-hidden="true" />
+                    <ChevronDown aria-hidden="true" />
                   ) : (
-                    <ChevronRight className="h-4 w-4 mr-1" aria-hidden="true" />
+                    <ChevronRight aria-hidden="true" />
                   )}
                   Advanced
                 </Button>
               </CollapsibleTrigger>
-              <CollapsibleContent className="space-y-5 pt-3">
-                <p className="text-xs text-muted-foreground">
+            </div>
+            <CollapsibleContent className="border-grid border-b">
+              <FieldRow>
+                <p className="text-text-2 text-xs leading-4">
                   The approval page says whether a sign-in came from your own network from the
                   device's real address. Behind a reverse proxy, OpenAlgo learns it from that proxy,
                   so it must know which proxy to believe.
                 </p>
-                <div className="space-y-1.5">
-                  <Label htmlFor="device-trusted-proxies" className="text-sm font-medium">
-                    Trusted proxies
-                  </Label>
-                  <Input
-                    id="device-trusted-proxies"
-                    value={pending.trusted_proxies}
-                    onChange={(e) => set({ trusted_proxies: e.target.value })}
-                    placeholder={data.defaults.trusted_proxies}
-                    aria-invalid={refusal?.field === 'trusted_proxies' || undefined}
-                  />
-                  {fieldError('trusted_proxies')}
-                  <p className="text-xs text-muted-foreground">
-                    Who may tell OpenAlgo a device's real address. <code>local</code> (the default)
-                    is a reverse proxy on this machine, the official nginx setup.{' '}
-                    <code>{data.state.docker_trusted}</code> is for Docker behind the host's nginx.
-                    Further IP addresses or CIDR ranges may follow, separated by commas.{' '}
-                    <code>none</code> trusts nobody.
-                  </p>
-                  {data.state.docker_gateway_untrusted && (
-                    <Alert variant="warning">
-                      <AlertTriangle className="h-4 w-4" aria-hidden="true" />
-                      <AlertDescription>
-                        {`OpenAlgo runs in a container, and every connection arrives from its gateway ${data.state.docker_gateway_untrusted}, which is not trusted: every approval then counts as coming from a different network. If the host's nginx is in front of this container, trust it with ${data.state.docker_trusted}.`}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="mt-2"
-                          onClick={() => set({ trusted_proxies: data.state.docker_trusted })}
-                        >
-                          {`Use ${data.state.docker_trusted}`}
-                        </Button>
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="device-client-ip-header" className="text-sm font-medium">
-                    Client IP header
-                  </Label>
-                  <Input
-                    id="device-client-ip-header"
-                    value={pending.client_ip_header}
-                    onChange={(e) => set({ client_ip_header: e.target.value })}
-                    placeholder={data.defaults.client_ip_header}
-                    aria-invalid={refusal?.field === 'client_ip_header' || undefined}
-                  />
-                  {fieldError('client_ip_header')}
-                  <p className="text-xs text-muted-foreground">
-                    The one header that proxy sets with the device's address. The official nginx
-                    sets <code>X-Real-IP</code> (the default). A tunnel or proxy on this machine
-                    that appends to <code>X-Forwarded-For</code> instead (OpenAlgo's ngrok tunnel,
-                    cloudflared, Caddy): <code>X-Forwarded-For</code>. <code>CF-Connecting-IP</code>{' '}
-                    or <code>True-Client-IP</code> only when every request reaches your nginx
-                    through that CDN.
-                  </p>
-                </div>
-              </CollapsibleContent>
-            </Collapsible>
+              </FieldRow>
+              <FieldRow id="device-trusted-proxies" label="Trusted proxies">
+                <Input
+                  id="device-trusted-proxies"
+                  value={pending.trusted_proxies}
+                  onChange={(e) => set({ trusted_proxies: e.target.value })}
+                  placeholder={data.defaults.trusted_proxies}
+                  aria-invalid={refusal?.field === 'trusted_proxies' || undefined}
+                  className="h-11 font-mono md:h-8 lg:max-w-[300px]"
+                />
+                {fieldError('trusted_proxies')}
+                <p className="text-text-2 text-xs leading-4">
+                  Who may tell OpenAlgo a device's real address.{' '}
+                  <code className="font-mono">local</code> (the default) is a reverse proxy on this
+                  machine, the official nginx setup.{' '}
+                  <code className="font-mono">{data.state.docker_trusted}</code> is for Docker
+                  behind the host's nginx. Further IP addresses or CIDR ranges may follow, separated
+                  by commas. <code className="font-mono">none</code> trusts nobody.
+                </p>
+                {data.state.docker_gateway_untrusted && (
+                  <Alert variant="warning">
+                    <AlertTriangle aria-hidden="true" />
+                    <AlertDescription>
+                      {`OpenAlgo runs in a container, and every connection arrives from its gateway ${data.state.docker_gateway_untrusted}, which is not trusted: every approval then counts as coming from a different network. If the host's nginx is in front of this container, trust it with ${data.state.docker_trusted}.`}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-2 flex w-fit max-md:h-11"
+                        onClick={() => set({ trusted_proxies: data.state.docker_trusted })}
+                      >
+                        {`Use ${data.state.docker_trusted}`}
+                      </Button>
+                    </AlertDescription>
+                  </Alert>
+                )}
+              </FieldRow>
+              <FieldRow id="device-client-ip-header" label="Client IP header">
+                <Input
+                  id="device-client-ip-header"
+                  value={pending.client_ip_header}
+                  onChange={(e) => set({ client_ip_header: e.target.value })}
+                  placeholder={data.defaults.client_ip_header}
+                  aria-invalid={refusal?.field === 'client_ip_header' || undefined}
+                  className="h-11 font-mono md:h-8 lg:max-w-[300px]"
+                />
+                {fieldError('client_ip_header')}
+                <p className="text-text-2 text-xs leading-4">
+                  The one header that proxy sets with the device's address. The official nginx sets{' '}
+                  <code className="font-mono">X-Real-IP</code> (the default). A tunnel or proxy on
+                  this machine that appends to <code className="font-mono">X-Forwarded-For</code>{' '}
+                  instead (OpenAlgo's ngrok tunnel, cloudflared, Caddy):{' '}
+                  <code className="font-mono">X-Forwarded-For</code>.{' '}
+                  <code className="font-mono">CF-Connecting-IP</code> or{' '}
+                  <code className="font-mono">True-Client-IP</code> only when every request reaches
+                  your nginx through that CDN.
+                </p>
+              </FieldRow>
+            </CollapsibleContent>
+          </Collapsible>
 
-            {refusal &&
-              refusal.field !== 'trusted_proxies' &&
-              refusal.field !== 'client_ip_header' && (
+          {refusal &&
+            refusal.field !== 'trusted_proxies' &&
+            refusal.field !== 'client_ip_header' && (
+              <div className="border-grid border-b px-(--card-pad) py-3">
                 <Alert variant="destructive">
                   <AlertDescription>{refusal.message}</AlertDescription>
                 </Alert>
-              )}
+              </div>
+            )}
 
-            <div className="flex items-center justify-between pt-2 border-t">
-              <div className="text-xs text-muted-foreground">
-                {dirty ? 'Unsaved changes' : 'No pending changes'}
-              </div>
-              <div className="flex gap-2">
-                {dirty && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setPending(data.settings)
-                      setRefusal(null)
-                    }}
-                    disabled={saving}
-                  >
-                    Discard
-                  </Button>
-                )}
-                <Button size="sm" onClick={save} disabled={!dirty || saving}>
-                  {saving ? (
-                    <Loader2 className="h-4 w-4 mr-1 animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Save className="h-4 w-4 mr-1" aria-hidden="true" />
-                  )}
-                  Save changes
-                </Button>
-              </div>
+          <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-(--card-pad) py-2">
+            <div className="text-text-2 text-xs leading-4">
+              {dirty ? 'Unsaved changes' : 'No pending changes'}
             </div>
-          </CardContent>
-        </Card>
+            <div className="flex gap-2">
+              {dirty && (
+                <Button
+                  variant="ghost"
+                  className="h-11 md:h-8"
+                  onClick={() => {
+                    setPending(data.settings)
+                    setRefusal(null)
+                  }}
+                  disabled={saving}
+                >
+                  Discard
+                </Button>
+              )}
+              <Button className="h-11 md:h-8" onClick={save} disabled={!dirty || saving}>
+                {saving ? (
+                  <Loader2 className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                ) : (
+                  <Save aria-hidden="true" />
+                )}
+                Save changes
+              </Button>
+            </div>
+          </div>
+        </AdminPanel>
       )}
-    </div>
+    </AdminPage>
   )
 }

@@ -20,6 +20,7 @@ from services.agent.tools import (
     ToolContext,
     agno_available,
     build_toolkits,
+    snapshot_cards,
 )
 from services.agent.tools.mcp import CONNECTOR_CARD
 
@@ -256,6 +257,18 @@ class TestTheModelIsToldACardShowsItsFigures:
         assert rule in prompts.build_system_prompt(surface="chat")
         assert rule in prompts.build_system_prompt(surface="chart")
         assert rule in prompts.build_engine_system_prompt(read_tools=True)
+
+    def test_no_prompt_or_tool_answer_places_a_card_above_or_below_the_answer(self):
+        prompts_seen = [
+            prompts.build_system_prompt(surface="chat"),
+            prompts.build_system_prompt(surface="chart"),
+            prompts.build_engine_system_prompt(read_tools=True),
+        ]
+        told = [snapshot_cards.CARD_SHOWN, snapshot_cards.CHART_SHOWN]
+
+        assert all("shown with your answer" in line for line in told)
+        for text in prompts_seen + told:
+            assert "above your answer" not in text and "below your answer" not in text
 
     def test_a_prompt_without_the_data_tools_leaves_it_out(self):
         title = prompts.DATA_CARDS_SECTION.title

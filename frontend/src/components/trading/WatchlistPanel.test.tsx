@@ -414,15 +414,16 @@ describe('WatchlistPanel', () => {
     expect(screen.getByLabelText('Chart RELIANCE on NSE')).not.toHaveAttribute('aria-current')
   })
 
-  it('shows a dash rather than a zero for an instrument with no quote', async () => {
+  it('shows -- rather than a zero for an instrument with no quote', async () => {
     renderPanel()
     await screen.findByText('RELIANCE')
 
-    // Two rows, each with a dash for last and a dash for change.
-    expect(screen.getAllByText('-').length).toBeGreaterThanOrEqual(4)
+    // Two rows, each with -- for last and -- for change: the terminal's one
+    // mark for a missing value.
+    expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(4)
   })
 
-  it('shows a dash, not a green +0.00%, when there is no previous close', async () => {
+  it('shows --, not a green +0.00%, when there is no previous close', async () => {
     // No previous close is not the same as unchanged. Collapsing the two put a
     // confident green +0.00% on every pre-open or thinly quoted instrument.
     liveData = {
@@ -436,6 +437,7 @@ describe('WatchlistPanel', () => {
     // Nor an unsigned one: no close to measure from is not "no move" either.
     expect(screen.queryByText('0.00%')).not.toBeInTheDocument()
     expect(screen.queryByText('0.00')).not.toBeInTheDocument()
+    expect(screen.getAllByText('--').length).toBeGreaterThanOrEqual(2)
   })
 
   it('never marks a row when no pane instrument matches', async () => {

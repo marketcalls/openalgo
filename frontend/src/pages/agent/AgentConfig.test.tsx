@@ -94,6 +94,14 @@ describe('AgentConfig', () => {
     expect(screen.getByText('provider catalogue')).toBeInTheDocument()
   })
 
+  it('describes Engines without naming the engines one system happens to offer', () => {
+    open('/agent/config')
+
+    expect(within(sectionList()).getByRole('link', { name: /^Engines/ })).toHaveTextContent(
+      /^EnginesCoding agents and a backup$/
+    )
+  })
+
   it('opens a section from the list at its own address', async () => {
     open('/agent/config')
 

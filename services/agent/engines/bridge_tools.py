@@ -28,11 +28,12 @@ importable without it.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from services.agent.engines.approvals import Ask, RequestKind
+from services.agent.prompts import SKILL_SETTING_TOOL, TOOL_PREFIX_KEY
 from services.agent.switches import SETTING_TOOL
 from services.agent.tools import SURFACE_CHART
 from utils.logging import get_logger
@@ -79,9 +80,14 @@ CORE_TOOLS: frozenset[str] = frozenset(
         "memory_search",
         "skill_manage",
         "profile_update",
+        "run_backtest",
+        "indicator_help",
     }
 )
-OPENING_TOOLS: frozenset[str] = frozenset(
+#: The tools that draw a chart or view of figures, sent whole on every surface:
+#: a model that sees one by name only never learns which figures it draws.
+VIEW_TOOLS: frozenset[str] = frozenset({"show_data", "render_ui"})
+OPENING_TOOLS: frozenset[str] = VIEW_TOOLS | frozenset(
     {
         "get_option_chain",
         "get_option_greeks",
@@ -93,13 +99,15 @@ OPENING_TOOLS: frozenset[str] = frozenset(
         "get_skill_reference",
     }
 )
-#: Sent whole to an engine with a tool lookup, with the settings card the
-#: session section names. The rest go by name, and one lookup loads a schema
-#: when needed.
-ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | {SETTING_TOOL}
+#: The settings cards a prompt section tells the model to show: the session
+#: section's, and the SKILLS OFF section's for a skill that is off.
+SETTING_CARD_TOOLS: frozenset[str] = frozenset({SETTING_TOOL, SKILL_SETTING_TOOL})
+#: Sent whole to an engine with a tool lookup, with the settings cards. The rest
+#: go by name, and one lookup loads a schema when needed.
+ALWAYS_LOADED: frozenset[str] = CORE_TOOLS | OPENING_TOOLS | SETTING_CARD_TOOLS
 #: Sent whole beside the chart, where a question calls the chart tools first:
 #: the option and skill tools go by name there.
-LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | {SETTING_TOOL}
+LOADED_BESIDE_THE_CHART: frozenset[str] = CORE_TOOLS | VIEW_TOOLS | SETTING_CARD_TOOLS
 
 
 def always_loaded(surface: str) -> frozenset[str]:
@@ -413,13 +421,14 @@ def prepared_functions(
     functions: dict[str, Function] = {}
     gated: dict[str, RequestKind] = {}
     for toolkit in toolkits:
+        hooks = run_hooks(toolkit, kinds)
         for name, function in toolkit.get_functions().items():
             confirmation = kinds.get(name) is RequestKind.CONFIRMATION
             if name in functions or (name in kinds and not approvals):
                 continue
             if confirmation and not confirmations:
                 continue
-            prepared = prepare(function)
+            prepared = prepare(function, hooks)
             if name in kinds:
                 gated[name] = kinds[name]
             elif asks_a_person(prepared):
@@ -429,42 +438,70 @@ def prepared_functions(
     return functions, gated
 
 
-def prepare(function: Function) -> Function:
-    """A per-run copy of ``function``, prepared as agno prepares it for a model, with the argument guard."""
+def prepare(function: Function, hooks: Sequence[Callable[..., Any]] | None = None) -> Function:
+    """A per-run copy of ``function``, prepared as agno prepares it for a model.
+
+    Its hooks are ``hooks``, or the argument guard alone.
+    """
     from services.agent import tool_guard
 
     prepared = function._per_run_copy()
     prepared.process_entrypoint(strict=bool(prepared.strict))
-    prepared.tool_hooks = [tool_guard.argument_guard]
+    prepared.tool_hooks = list(hooks) if hooks is not None else [tool_guard.argument_guard]
     return prepared
 
 
-def guide_tool(toolkits: Iterable[Any], topics: Iterable[str] | None = None) -> ExtraTool | None:
+def run_hooks(toolkit: Any, gated: Iterable[str] = ()) -> list[Callable[..., Any]]:
+    """The hooks an engine turn's tools from ``toolkit`` run with.
+
+    The turn's result recorder goes first, when the turn keeps results, so it
+    keeps what the engine is shown; then the argument guard. A gated tool or
+    one that asks before it changes something is never kept.
+    """
+    from services.agent import data_results, tool_guard
+
+    results = data_results.results_of(getattr(toolkit, "context", None))
+    if results is None:
+        return [tool_guard.argument_guard]
+    changing = {*gated, *(getattr(toolkit, "requires_confirmation_tools", None) or ())}
+    return [data_results.recorder(results, changing), tool_guard.argument_guard]
+
+
+def guide_tool(
+    toolkits: Iterable[Any], topics: Iterable[str] | None = None, tool_prefix: str = ""
+) -> ExtraTool | None:
     """The guide to the drawing tools among ``toolkits``, or None when none is offered.
 
-    ``topics`` limits the guides offered; None offers every one.
+    ``topics`` limits the guides offered; None offers every one. ``tool_prefix``
+    is what the engine's tool list puts before each tool's name: the guide names
+    the tools it covers that way.
 
     Security invariant: every guide is a constant of ``services.agent.prompts``,
     written in this repository like the system prompt and never built from
     anything a person, a page or a tool sent, so it is returned as it is, not
     wrapped as data.
     """
-    from services.agent.prompts import UI_GUIDE_TOOL, UI_GUIDES
+    from services.agent.prompts import UI_GUIDE_TOOL, UI_GUIDE_TOOLKITS, UI_GUIDES, tools_in_full
 
     built = {getattr(toolkit, "name", "") for toolkit in toolkits}
     wanted = set(UI_GUIDES if topics is None else topics)
-    offered = [topic for topic in UI_GUIDES if topic in built and topic in wanted]
+    offered = [
+        topic for topic in UI_GUIDES if UI_GUIDE_TOOLKITS[topic] in built and topic in wanted
+    ]
     if not offered:
         return None
     about = {
-        "openui": "openui, the OpenUI Lang that render_ui takes and the reads a view can make",
+        "openui": "openui, the OpenUI Lang that render_ui takes for a root = Col( view and the "
+        "reads a view can make",
+        "dashboard": "dashboard, the charts, KPIs and tables render_ui takes for a "
+        "root = Dashboard( view",
         "live": "live, when to open a live card with stream_quotes or stream_combo",
     }
 
     def read(arguments: dict[str, Any]) -> ToolOutcome:
         topic = arguments.get("topic")
         if topic in offered:
-            return ToolOutcome(UI_GUIDES[topic])
+            return ToolOutcome(tools_in_full(UI_GUIDES[topic], tool_prefix))
         return ToolOutcome(
             f"There is no guide named {str(topic)[:40]!r} here. The guides are: "
             f"{', '.join(offered)}.",
@@ -528,6 +565,7 @@ def tools_of(
     *,
     approvals: bool = False,
     confirmations: bool = True,
+    tool_prefix: str = "",
 ) -> BridgeTools:
     """The bridge's tools for ``toolkits``: their functions, the guide to the drawing
     tools among them, and ``extra_tools``."""
@@ -535,7 +573,7 @@ def tools_of(
     functions, gated = prepared_functions(
         toolkits, approvals=approvals, confirmations=confirmations
     )
-    guide = guide_tool(toolkits)
+    guide = guide_tool(toolkits, tool_prefix=tool_prefix)
     extras = (guide, *extra_tools) if guide is not None else tuple(extra_tools)
     return BridgeTools(functions, extras, gated, toolkits)
 
@@ -567,4 +605,5 @@ def engine_tools(
         extra_tools,
         approvals=approvals,
         confirmations=context.turn_origin is None,
+        tool_prefix=context.extras.get(TOOL_PREFIX_KEY) or "",
     )

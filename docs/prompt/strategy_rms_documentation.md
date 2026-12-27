@@ -881,7 +881,7 @@ rows.
 
 ```python
 resolve_expiry_rank(underlying, exchange, instrument_type, rank, api_key=None) -> ExpiryResult
-resolve_underlying_ltp(underlying, exchange, api_key=None) -> UnderlyingQuote
+resolve_underlying_ltp(underlying, exchange, api_key=None, expiry=None) -> UnderlyingQuote
 resolve_leg(leg, underlying, underlying_exchange, strategy_type=None, *,
             api_key=None, underlying_ltp=None) -> ResolvedLeg
 derivatives_exchange(exchange) -> str
@@ -914,7 +914,8 @@ the contract has not been downloaded yet.
 
 Delegates every piece of market knowledge it can to
 `services/option_symbol_service.py`, including the rule that an MCX commodity
-option has no spot and takes its nearest futures contract as the underlying.
+option has no spot and takes the futures contract it is written on (the first
+one expiring on or after the option) as the underlying.
 
 Three things it refuses to guess:
 

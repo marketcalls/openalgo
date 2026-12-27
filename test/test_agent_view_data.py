@@ -293,6 +293,13 @@ class TestTheRegistry:
             assert kits, f"{view.name}: no {view.toolkit} toolkit on the chat surface"
             assert view.tool in kits[0].get_functions(), f"{view.name}: no {view.tool}"
 
+    def test_the_greeks_view_says_implied_volatility_can_be_null(self):
+        """An option past its expiry cut-off has none, and a view must not be told to expect a number."""
+        greeks = views.VIEWS["option_greeks"]
+
+        assert greeks.output["properties"]["implied_volatility"] == {"type": ["number", "null"]}
+        assert "Implied volatility is null from the option's expiry cut-off" in greeks.description
+
     def test_the_committed_export_is_the_registry(self):
         from pathlib import Path
 
@@ -406,6 +413,23 @@ class TestAConnectorRead:
         with pytest.raises(views.ViewRefused) as refused:
             view_connectors.read(_context(), "screener", tool, {})
         assert refused.value.status == status
+        assert screener.client.calls == []
+
+    def test_a_tool_only_a_connectors_own_view_may_call_is_never_read(self, screener):
+        screener.connector = _connector(source="custom")
+        screener.client.listed = [
+            *LISTED,
+            {
+                "name": "view_state",
+                "annotations": {"readOnlyHint": True},
+                "_meta": {"ui": {"visibility": ["app"]}},
+            },
+        ]
+
+        with pytest.raises(views.ViewRefused) as refused:
+            view_connectors.read(_context(), "screener", "view_state", {})
+
+        assert refused.value.status == 403 and "own view" in refused.value.message
         assert screener.client.calls == []
 
     def test_a_custom_connectors_tool_marked_read_only_is_read(self, screener):

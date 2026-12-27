@@ -31,7 +31,7 @@ already ship in this app.
 Domain                           ``kind``        Engine
 ===============================  ==============  ==========================
 Candles, OHLC, price+indicators  ``candles``     ``openalgo-charts`` 1.9.2,
-                                                 the engine ``/trading`` uses
+                                                 the engine ``/charts`` uses
 Option analytics                 ``plotly``      ``lib/Plot2D`` and
                                                  ``lib/Plot3D``, as used by
                                                  ``/strategybuilder`` and the
@@ -149,7 +149,7 @@ __all__ = [
 #: entry here and one more branch in the client.
 VIZ_KINDS: tuple[str, ...] = ("candles", "plotly")
 
-#: Price chart shapes the ``/trading`` terminal already draws, so the chat chart
+#: Price chart shapes the ``/charts`` terminal already draws, so the chat chart
 #: and the terminal chart are the same picture. Anything else is refused rather
 #: than sent for the client to ignore.
 CHART_TYPES: tuple[str, ...] = (
@@ -1014,11 +1014,12 @@ class VizToolkit(OpenAlgoToolkit):
     def plot_gamma_exposure(self, underlying: str, exchange: str, expiry_date: str) -> str:
         """Draw net gamma exposure by strike for one expiry.
 
-        GEX is gamma times open interest times lot size, called minus put, so a
-        positive bar is a strike where dealers are long gamma and tend to damp
-        movement, and a negative one is where they are short it and tend to
-        amplify. Reach for it when the operator asks about gamma, GEX, dealer
-        positioning, pinning, or where price is likely to be held or accelerated.
+        GEX is gamma times the open interest in the units the price is quoted
+        in, calls minus puts, so a positive bar is a strike where dealers are
+        long gamma and tend to damp movement, and a negative one is where they
+        are short it and tend to amplify. Reach for it when the operator asks
+        about gamma, GEX, dealer positioning, pinning, or where price is likely
+        to be held or accelerated.
 
         This one is slow: it prices the Greeks of every listed strike around
         ATM, so it costs a full chain fetch plus an inversion per leg. Ask for it
@@ -1172,6 +1173,9 @@ class VizToolkit(OpenAlgoToolkit):
         payload = response.get("data") if isinstance(response, Mapping) else None
         if not isinstance(payload, Mapping):
             payload = response if isinstance(response, Mapping) else {}
+        left_out = response.get("message") if isinstance(response, Mapping) else None
+        if left_out:
+            notices.append(str(left_out))
 
         strikes = payload.get("strikes")
         surface = payload.get("surface")

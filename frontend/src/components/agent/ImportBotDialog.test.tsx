@@ -1,44 +1,50 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Bot, BotFilePreview } from '@/api/agent'
+import type { TransferChoices, TransferUpload } from '@/api/agentTransfer'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { botReview, noCounts, transferResult, transferReview } from '@/test/transferFixtures'
 import { ImportBotDialog } from './ImportBotDialog'
-
-const PREVIEW: BotFilePreview = {
-  name: 'Scout',
-  description: 'Watches the open',
-  instructions: 'Check the gap first.',
-  color: 'teal',
-  face_color: null,
-  shape: 'star',
-  toolkits: ['market', 'options'],
-  skills: ['trade-plan'],
-  memory_lines: 3,
-}
 
 const state = vi.hoisted(() => ({
   refusal: null as string | null,
-  imported: [] as File[],
+  blocked: null as string | null,
+  checked: [] as TransferChoices[],
+  imported: [] as Array<[TransferUpload, TransferChoices]>,
 }))
 
-vi.mock('@/api/agent', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api/agent')>()),
-  checkBotFile: async () => {
+vi.mock('@/api/agentTransfer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/agentTransfer')>()),
+  checkImport: async (_upload: TransferUpload, choices: TransferChoices) => {
     if (state.refusal) throw new Error(state.refusal)
-    return PREVIEW
+    state.checked.push(choices)
+    const counts = noCounts()
+    counts.facts = { added: 3, skipped: 1 }
+    counts.skills = { added: 1, skipped: 0 }
+    return transferReview({
+      blocked: state.blocked,
+      bots: [
+        botReview({
+          counts,
+          switches: { may_trade: true, skills: ['swing-scan'] },
+          renamed: [{ what: 'learned skill', from: 'trade-plan', to: 'trade-plan-2' }],
+        }),
+      ],
+    })
   },
-  importBot: async (file: File) => {
-    state.imported.push(file)
-    return { id: 9, name: 'Scout' } as Bot
+  runImport: async (upload: TransferUpload, choices: TransferChoices) => {
+    state.imported.push([upload, choices])
+    return transferResult()
   },
 }))
 
 beforeEach(() => {
   state.refusal = null
+  state.blocked = null
+  state.checked = []
   state.imported = []
 })
 
-const FILE = new File(['{}'], 'scout.openalgo-bot.json', { type: 'application/json' })
+const FILE = new File(['PK'], 'night-watch.zip', { type: 'application/zip' })
 
 function renderDialog(onImported = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -51,21 +57,37 @@ function renderDialog(onImported = vi.fn()) {
 }
 
 describe('ImportBotDialog', () => {
-  it('shows what the file holds, then adds the bot', async () => {
+  it('shows what the file adds and what stays off, then imports it', async () => {
     const user = userEvent.setup()
     const onImported = renderDialog()
 
-    expect(await screen.findByText('Scout')).toBeInTheDocument()
-    expect(screen.getByText('market, options')).toBeInTheDocument()
-    expect(screen.getByText('trade-plan')).toBeInTheDocument()
-    expect(screen.getByText('3 lines')).toBeInTheDocument()
-    expect(screen.getByText('Check the gap first.')).toBeInTheDocument()
-    expect(screen.getByText(/It arrives with trading off/)).toBeInTheDocument()
+    expect(await screen.findByText('Night watch')).toBeInTheDocument()
+    expect(screen.getByText('3 facts added, 1 already here')).toBeInTheDocument()
+    expect(screen.getByText('1 learned skill added')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'The learned skill trade-plan is already taken here, so it comes in as trade-plan-2.'
+      )
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/In the file it may trade and 1 uploaded skill is on\. Here that stays off/)
+    ).toBeInTheDocument()
+    expect(screen.getByText('Flag gaps over 1 percent.')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Import' }))
 
-    await waitFor(() => expect(onImported).toHaveBeenCalledWith({ id: 9, name: 'Scout' }))
-    expect(state.imported).toEqual([FILE])
+    await waitFor(() => expect(onImported).toHaveBeenCalledWith(9))
+    expect(state.imported).toEqual([[{ kind: 'file', file: FILE }, {}]])
+  })
+
+  it('keeps the review on screen and Import off while a choice cannot be imported', async () => {
+    state.blocked = 'Two bots of the file go into the same bot. Choose another for one.'
+    renderDialog()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(state.blocked)
+    expect(screen.getByText('3 facts added, 1 already here')).toBeInTheDocument()
+    expect(screen.getByRole('combobox')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
   })
 
   it('says why a file is refused, and imports nothing', async () => {
@@ -74,5 +96,6 @@ describe('ImportBotDialog', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(state.refusal)
     expect(screen.getByRole('button', { name: 'Import' })).toBeDisabled()
+    expect(state.imported).toEqual([])
   })
 })

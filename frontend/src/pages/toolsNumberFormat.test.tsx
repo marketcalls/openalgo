@@ -280,6 +280,16 @@ describe('GEX Dashboard', () => {
       expect(plot.layout.yaxis?.tickformat).toBe(',')
     }
   })
+
+  it('labels the Net GEX axis with the formula the figures follow', async () => {
+    const { default: GEXDashboard } = await import('./GEXDashboard')
+    render(<GEXDashboard />)
+    await screen.findByText('Spot: 23,962.80')
+    const axis = plotTitled('Net GEX Walls').layout.yaxis?.title
+    expect(typeof axis === 'string' ? axis : axis?.text).toBe(
+      'Net GEX (gamma x open interest in units)'
+    )
+  })
 })
 
 describe('Max Pain', () => {
@@ -347,5 +357,57 @@ describe('Strike Profile', () => {
     render(<StrikeProfile />)
     expect(await screen.findByText('As of 07 Dec 2026, 10:15 IST')).toBeInTheDocument()
     expect(screen.getByText('25,752.80')).toBeInTheDocument()
+  })
+})
+
+describe('A put-call ratio with no call open interest', () => {
+  it('reads as a dash on the OI Tracker, beside a volume ratio that has a value', async () => {
+    mocks.oiTracker.getOIData.mockResolvedValue({ ...OI_REPLY, pcr_oi: null })
+    const { default: OITracker } = await import('./OITracker')
+    render(<OITracker />)
+    expect(await screen.findByText('PCR (OI): -')).toBeInTheDocument()
+    expect(screen.getByText('PCR (Vol): 1.10')).toBeInTheDocument()
+  })
+
+  it('reads as a dash on Max Pain, for open interest and for volume', async () => {
+    mocks.oiTracker.getMaxPain.mockResolvedValue({
+      ...MAX_PAIN_REPLY,
+      pcr_oi: null,
+      pcr_volume: null,
+    })
+    const { default: MaxPain } = await import('./MaxPain')
+    render(<MaxPain />)
+    expect(await screen.findByText('PCR (OI): -')).toBeInTheDocument()
+    expect(screen.getByText('PCR (Vol): -')).toBeInTheDocument()
+  })
+
+  it('reads as a dash on the GEX Dashboard', async () => {
+    mocks.gex.getGEXData.mockResolvedValue({ ...GEX_REPLY, pcr_oi: null })
+    const { default: GEXDashboard } = await import('./GEXDashboard')
+    render(<GEXDashboard />)
+    expect(await screen.findByText('PCR: -')).toBeInTheDocument()
+  })
+
+  it('leaves a ratio that has a value as it was', async () => {
+    const { default: OITracker } = await import('./OITracker')
+    render(<OITracker />)
+    expect(await screen.findByText('PCR (OI): 0.53')).toBeInTheDocument()
+    expect(screen.getByText('PCR (Vol): 1.10')).toBeInTheDocument()
+  })
+
+  it('reads as a dash on OI Range, which works the ratio out over the strikes shown', async () => {
+    mocks.oiTracker.getOIData.mockResolvedValue({
+      ...OI_REPLY,
+      chain: OI_CHAIN.map((row) => ({ ...row, ce_oi: 0 })),
+    })
+    const { default: OIRange } = await import('./OIRange')
+    render(<OIRange />)
+    expect(await screen.findByText('PCR (range): -')).toBeInTheDocument()
+  })
+
+  it('reads 0.53 on OI Range when the strikes shown carry call OI', async () => {
+    const { default: OIRange } = await import('./OIRange')
+    render(<OIRange />)
+    expect(await screen.findByText('PCR (range): 0.53')).toBeInTheDocument()
   })
 })

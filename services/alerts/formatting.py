@@ -54,6 +54,15 @@ DEFAULT_TITLE = "Order Update"
 
 #: The ``api_type`` of a needs-you ping, which is not an order.
 BOT_REPORT = "botreport"
+#: The ``api_type`` of a newer OpenAlgo release, which is not an order either.
+RELEASE_NOTICE = "releasenotice"
+#: The ``api_type`` of WhatsApp logging OpenAlgo's linked device out.
+WHATSAPP_LOGGED_OUT = "whatsapploggedout"
+#: Alerts that are not about an order: no mode banner, and their words escaped.
+#: OpenAlgo writes their ``request_data`` itself, so its ``skip`` can be trusted.
+NOTICE_TYPES = frozenset({BOT_REPORT, RELEASE_NOTICE, WHATSAPP_LOGGED_OUT})
+RELEASE_TITLE = "OpenAlgo Update Available"
+WHATSAPP_LOGGED_OUT_TITLE = "WhatsApp Logged Out"
 
 #: A needs-you ping's title for each kind of item.
 REPORT_TITLES: dict[str, str] = {
@@ -113,7 +122,7 @@ def build_message(
     response: dict[str, Any],
     now: datetime | None = None,
 ) -> AlertMessage:
-    """Describe one order event, or a bot report, as an alert.
+    """Describe one order event, a bot report or a newer release, as an alert.
 
     Never raises: an event that cannot be read becomes a short message naming
     the order type and status, so a malformed response costs the detail and
@@ -130,6 +139,10 @@ def build_message(
     """
     if api_type == BOT_REPORT:
         return report_message(request, now)
+    if api_type == RELEASE_NOTICE:
+        return release_message(request)
+    if api_type == WHATSAPP_LOGGED_OUT:
+        return logged_out_message(request, now)
     title = TITLES.get(api_type, DEFAULT_TITLE)
     try:
         return AlertMessage(
@@ -166,6 +179,41 @@ def report_message(report: dict[str, Any], now: datetime | None = None) -> Alert
     lines.append("Open the Inbox in OpenAlgo.")
     lines.append(time_line)
     return AlertMessage(title=REPORT_TITLES.get(kind, DEFAULT_REPORT_TITLE), lines=tuple(lines))
+
+
+def release_message(release: dict[str, Any]) -> AlertMessage:
+    """A newer OpenAlgo release as an alert: what is new, and how to update this install."""
+    lines = [
+        f"Version: {release.get('version') or 'unknown'} "
+        f"(this install runs {release.get('current_version') or 'an older version'})"
+    ]
+    highlights = [str(point) for point in release.get("highlights") or ()]
+    if highlights:
+        lines.append("What is new:\n" + "\n".join(f"- {point}" for point in highlights))
+    steps = [str(step) for step in release.get("steps") or ()]
+    if steps:
+        lines.append(
+            f"How to update ({release.get('install') or 'this install'}):\n" + "\n".join(steps)
+        )
+    if release.get("url"):
+        lines.append(f"Release notes: {release['url']}")
+    if release.get("guide"):
+        lines.append(f"Upgrade guide: {release['guide']}")
+    return AlertMessage(title=RELEASE_TITLE, lines=tuple(lines))
+
+
+def logged_out_message(notice: dict[str, Any], now: datetime | None = None) -> AlertMessage:
+    """WhatsApp logged OpenAlgo out, as an alert: what stopped, and where to pair again."""
+    page = notice.get("link")
+    return AlertMessage(
+        title=WHATSAPP_LOGGED_OUT_TITLE,
+        lines=(
+            "WhatsApp logged out the linked device OpenAlgo sends from, so WhatsApp alerts "
+            "and bot chats have stopped.",
+            f"Pair it again: {page}" if page else "Pair it again on the WhatsApp page in OpenAlgo.",
+            f"Time: {(now or datetime.now()).strftime('%H:%M:%S')}",
+        ),
+    )
 
 
 def _engine_report(report: dict[str, Any], time_line: str) -> AlertMessage:

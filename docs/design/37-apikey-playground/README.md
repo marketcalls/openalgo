@@ -99,6 +99,12 @@ def upsert_api_key(user_id: str, api_key: str) -> int:
     )
 ```
 
+### Signed-In Devices And Regeneration
+
+The encrypted copy has one more reader: the device sign-in gate (`utils/device_auth/api_gate.py`) decrypts it with `get_api_key_for_tradingview(username)` once per request from a signed-in phone or TV app and puts it into that request on the server, so every service runs exactly as for the API key while the device never sees the key. An account without an API key cannot approve a device, and its devices are refused with 403 until a key exists.
+
+Regenerating the key therefore does not sign devices out: the next device request uses the new key. The regenerate confirmation on the API Key page lists the devices that can trade and offers **Also sign out all devices**, which calls `POST /devices/api/sign-out-all`. See [62 Device Sign-in and Chart Sync](../62-device-sign-in-and-chart-sync/README.md).
+
 ### Three-Level Verification
 
 ```

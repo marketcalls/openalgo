@@ -634,7 +634,7 @@ class TestAnsweredAsItOpens:
                     request_id=request.request_id,
                 )
             )
-            said.append(chat_bridge.decide({"user_id": USER}, token, False, None))
+            said.append(chat_bridge.decide({"user_id": USER, "enabled": True}, token, False, None))
 
         self.answer_as_it_opens(monkeypatch, pressed)
 

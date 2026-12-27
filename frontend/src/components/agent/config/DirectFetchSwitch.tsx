@@ -47,7 +47,7 @@ export function DirectFetchSwitch({
         this machine's address, as it would for your browser.
       </p>
       {error ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-sm text-loss">
           {error}
         </p>
       ) : null}

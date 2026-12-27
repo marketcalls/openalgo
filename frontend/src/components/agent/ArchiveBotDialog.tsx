@@ -56,10 +56,7 @@ export function ArchiveBotDialog({ bot, onClose, onArchived }: ArchiveBotDialogP
           </AlertDialogDescription>
         </AlertDialogHeader>
         {archive.error ? (
-          <p
-            role="alert"
-            className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive"
-          >
+          <p role="alert" className="flex items-start gap-1.5 text-sm leading-relaxed text-loss">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
             <span>{agentErrorMessage(archive.error, 'Could not archive the bot')}</span>
           </p>

@@ -123,7 +123,7 @@ export function AutomationEditor({
 
   return (
     <Dialog open onOpenChange={(open) => (open ? null : onClose())}>
-      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden rounded-xl p-0 sm:max-w-xl">
+      <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
         <DialogHeader className="border-b px-6 py-4">
           <DialogTitle className="text-lg">{title}</DialogTitle>
           <DialogDescription>{introOf(draft.runKind, botName)}</DialogDescription>
@@ -238,7 +238,7 @@ function ResultsSection({ draft, set }: { draft: AutomationDraft; set: SetDraft 
         </output>
       ) : reading.error ? (
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <p role="alert" className="text-destructive">
+          <p role="alert" className="text-loss">
             {reading.error}
           </p>
           <Button type="button" size="sm" variant="outline" onClick={reading.retry}>
@@ -630,7 +630,7 @@ function SchedulePreviewNote({ draft }: { draft: AutomationDraft }) {
   const shown = useSchedulePreview(empty ? null : scheduleOf(draft))
   if (shown.state === 'refused') {
     return (
-      <p role="alert" className="text-sm text-destructive">
+      <p role="alert" className="text-sm text-loss">
         {shown.message}
       </p>
     )
@@ -641,7 +641,10 @@ function SchedulePreviewNote({ draft }: { draft: AutomationDraft }) {
   const over = draft.runKind === 'ai' && overLimit(preview.runs_per_day, once, draft.aiRunsPerDay)
   return (
     <div className="space-y-2">
-      <output aria-label="When it runs" className="block space-y-1 rounded-lg border bg-muted p-3">
+      <output
+        aria-label="When it runs"
+        className="block space-y-1 rounded-md border border-line bg-raised p-3"
+      >
         <span className="block text-sm font-medium">{preview.described}</span>
         <GroupHeading>Next runs</GroupHeading>
         {preview.next.length > 0 ? (

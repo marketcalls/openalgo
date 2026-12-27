@@ -1,9 +1,11 @@
 """A scripted OpenAI-compatible model, so the benchmark can check itself without a real one.
 
 Each case's ``script`` lists its steps: ``{"call": tool, "args": {...}}`` or
-``{"say": text}``, where ``{quote.SBIN.ltp}`` is filled from the answer key. The
-step is the number of tool results since the person's message, so the server
-holds no state between requests.
+``{"say": text}``, where ``{quote.SBIN.ltp}`` is filled from the answer key and
+``{result.1}`` from the label of the first result the turn kept
+(``result="r1-kqd"`` in its tool message). The step is the number of tool
+results since the person's message, so the server holds no state between
+requests.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from typing import Any
 MODEL = "scripted-trader"
 KEY = "benchmark-scripted-model-key"
 _FIELD = re.compile(r"\{([A-Za-z0-9_.]+)\}")
+_KEPT = re.compile(r'result="(r[1-9][0-9]*-[a-z]{3})"')
 
 
 def _text(content: Any) -> str:
@@ -44,10 +47,12 @@ def next_step(
     question = _text(messages[asked].get("content"))
     case = next((c for c in cases if c["text"] in question), None)
     script = case.get("script", []) if case else []
-    done = sum(1 for message in messages[asked + 1 :] if message.get("role") == "tool")
-    if done >= len(script):
+    answered = [message for message in messages[asked + 1 :] if message.get("role") == "tool"]
+    if len(answered) >= len(script):
         return {"say": "That is all I have."}
-    return _filled(dict(script[done]), facts)
+    kept = [label for message in answered for label in _KEPT.findall(_text(message.get("content")))]
+    known = {**facts, **{f"result.{n}": label for n, label in enumerate(kept, 1)}}
+    return _filled(dict(script[len(answered)]), known)
 
 
 def _filled(value: Any, facts: Mapping[str, Any]) -> Any:
@@ -55,6 +60,8 @@ def _filled(value: Any, facts: Mapping[str, Any]) -> Any:
         return _FIELD.sub(lambda m: str(facts[m.group(1)]), value)
     if isinstance(value, dict):
         return {key: _filled(item, facts) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_filled(item, facts) for item in value]
     return value
 
 

@@ -1,0 +1,12 @@
+{
+  "suites": [
+    {
+      "name": "agent-performance",
+      "area": "agent",
+      "tier": "hermetic",
+      "entry": "evals.agent_performance.suite:run",
+      "timeout_s": 600,
+      "why": "With a model that answers at once, every millisecond, byte, statement and megabyte of a turn is the server's own, and none of them may creep up unseen."
+    }
+  ]
+}

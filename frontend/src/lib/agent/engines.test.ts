@@ -7,7 +7,7 @@ import {
   grokSnapshot,
   modelRow,
 } from '@/test/engineFixtures'
-import { type EngineReadiness, turnRefusal } from './engines'
+import { type EngineReadiness, holdsTurns, turnRefusal } from './engines'
 
 const claudeRow = engineModelRow('claude_code', 'Claude Code', { id: 2 })
 
@@ -21,8 +21,7 @@ function readyClaude(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
 
 const OUTDATED =
   'Claude Code 2.0.1 is older than 2.1.0, the version OpenAlgo needs. Update Claude Code on the machine running OpenAlgo.'
-const DOCKER =
-  "Engines do not run inside OpenAlgo's Docker image. Install OpenAlgo directly on the machine to use them."
+const UNAVAILABLE = 'Claude Code is not available on this server.'
 const NOT_INSTALLED =
   'Claude Code is not installed on the machine running OpenAlgo. Install it, choose Check again in Agent settings, then try once more.'
 
@@ -40,7 +39,11 @@ describe('turnRefusal', () => {
       { checked_at: null },
       'OpenAlgo has not checked Claude Code yet. Choose Check again in Agent settings, then try once more.',
     ],
-    ['not available on this server', { available: false, unavailable_reason: DOCKER }, DOCKER],
+    [
+      'not available on this server',
+      { available: false, unavailable_reason: UNAVAILABLE },
+      UNAVAILABLE,
+    ],
     ['not installed', { installed: false, path: null, version: null }, NOT_INSTALLED],
     ['found, but it could not be asked', { version: null }, NOT_INSTALLED],
     ['outdated', { needs_update: true, version: '2.0.1', reason: OUTDATED }, OUTDATED],
@@ -52,7 +55,7 @@ describe('turnRefusal', () => {
     [
       'kept off after it used its own tools',
       { confinement: 'cannot_confine' },
-      'Claude Code used one of its own tools, so OpenAlgo keeps it switched off for chats.',
+      'Claude Code used one of its own tools, so it answers no chat until it passes the safety test.',
     ],
     [
       'on without a passed safety test',
@@ -75,9 +78,29 @@ describe('turnRefusal', () => {
       'Claude Code is signed out on the machine running OpenAlgo. Sign in to it as Agent settings shows, then choose Check again.',
     ],
     [
-      'switched off before its program is looked at',
-      { enabled: false, signed_in: false },
-      'Claude Code is switched off for chats. Turn it on in Agent settings.',
+      'on and in its first safety test',
+      { confinement: 'untested', testing: true },
+      "OpenAlgo is running Claude Code's safety check. Try again in a minute.",
+    ],
+    [
+      'off and about to have its first safety test',
+      { confinement: 'untested', enabled: false, test_waiting: true },
+      "OpenAlgo is running Claude Code's safety check. Try again in a minute.",
+    ],
+    [
+      'never tested, which is all it waits for',
+      { confinement: 'untested', enabled: false },
+      'Run the safety test for Claude Code in Agent settings, before chatting with it.',
+    ],
+    [
+      'switched off after it passed, before its program is looked at',
+      { enabled: false, switched_off: true, signed_in: false },
+      'Claude Code is off. Run Test in Agent settings to use it in chats again.',
+    ],
+    [
+      'switched off, with another program since',
+      { confinement: 'untested', changed_since_test: true, enabled: false, switched_off: true },
+      'Claude Code is off. Run Test in Agent settings to use it in chats again.',
     ],
   ]
 
@@ -120,7 +143,44 @@ describe('turnRefusal', () => {
     })
 
     expect(turnRefusal(stray, readiness([readyClaude()]))).toBe(
-      'Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list and add the engine again from Agent settings.'
+      "Retired: its default model does not name an engine OpenAlgo knows. Remove it from the model list, then pick the engine again in a chat's model menu."
     )
+  })
+})
+
+describe('holdsTurns', () => {
+  const report = {
+    routineId: 3,
+    routine: 'Desk',
+    runId: 9,
+    runChat: 68,
+    at: '2026-12-11T03:50:00',
+    question: null,
+  }
+  const stored = { id: 'stored-41', runId: null, report: null, origin: null }
+  const reported = { ...stored, report }
+  const printed = { ...stored, origin: 'code_run' as const }
+  const answer = { ...stored, id: 'stored-42' }
+
+  it("reads a chat of reports and a Code run's output as one with no turn", () => {
+    expect(holdsTurns([])).toBe(false)
+    expect(holdsTurns([reported, reported])).toBe(false)
+    expect(holdsTurns([printed, reported])).toBe(false)
+  })
+
+  it("reads an AI run's question as a turn before its answer is stored", () => {
+    expect(holdsTurns([{ ...stored, origin: 'routine' as const }])).toBe(true)
+  })
+
+  it('reads an answer, or a message the trader typed, as a turn', () => {
+    expect(holdsTurns([printed, answer])).toBe(true)
+    expect(holdsTurns([reported, answer])).toBe(true)
+    expect(holdsTurns([{ ...stored, origin: 'check_back' as const }])).toBe(true)
+  })
+
+  it('reads a question the server never stored as no turn, and one it started as a turn', () => {
+    const refused = { ...stored, id: 'user-3' }
+    expect(holdsTurns([reported, refused, { ...refused, id: 'assistant-4' }])).toBe(false)
+    expect(holdsTurns([reported, { ...refused, id: 'assistant-4', runId: 'run-1' }])).toBe(true)
   })
 })

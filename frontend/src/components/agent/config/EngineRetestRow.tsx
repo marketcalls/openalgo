@@ -1,20 +1,28 @@
 /**
- * The engine re-test switch. On, an engine that passed its safety test and then
- * updated is tested again by OpenAlgo itself, so it answers chats again
- * without the trader pressing Test. On by default.
+ * The switch for the safety tests OpenAlgo starts by itself: one after the
+ * trader sets an engine up, and one after an engine that passed updates. On by
+ * default.
  */
 
+import { useQueryClient } from '@tanstack/react-query'
+import { engineQueryKeys } from '@/api/agentEngines'
 import { SettingSwitchRow } from './SettingSwitchRow'
 
-const TITLE = 'Re-test engines automatically after they update'
+const TITLE = 'Test engines automatically'
 
 export function EngineRetestRow() {
+  const queryClient = useQueryClient()
   return (
-    <SettingSwitchRow setting="engine_retest" title={TITLE} noun="engine re-test setting">
-      An engine that passed its safety test answers no chat after its program updates until it
-      passes the test again. With this on, OpenAlgo runs that test by itself as soon as it sees the
-      update, on the engine's own sign-in, and leaves an Inbox line if the engine does not pass.
-      Off, the engine waits until you press Test.
+    <SettingSwitchRow
+      setting="engine_retest"
+      title={TITLE}
+      noun="automatic test setting"
+      onSaved={() => void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })}
+    >
+      An engine answers no chat until its program passes the safety test, and again after that
+      program updates. With this on, OpenAlgo runs the test by itself once after you set an engine
+      up, and once after each update, with one short request on the engine's own sign-in, and leaves
+      an Inbox line if the engine does not pass. Off, the engine waits until you press Test.
     </SettingSwitchRow>
   )
 }

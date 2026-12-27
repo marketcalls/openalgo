@@ -263,6 +263,25 @@ def test_an_older_release_row_is_resealed(secrets_db: Any) -> None:
     assert agent_db.reseal_secrets() == (0, 0)
 
 
+def test_a_key_the_trader_saves_while_an_older_one_is_resealed_stays(
+    secrets_db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secrets_db.add(agent_db.AgSecret(name="provider:openai", ciphertext=encrypt_token(KEY)))
+    secrets_db.commit()
+    seal = agent_db.seal_secret
+    newer = seal("provider:openai", OTHER)
+
+    def saved_meanwhile(name: str, plain: str) -> str:
+        with secrets_db.get_bind().begin() as connection:
+            connection.execute(agent_db.AgSecret.__table__.update().values(ciphertext=newer))
+        return seal(name, plain)
+
+    monkeypatch.setattr(agent_db, "seal_secret", saved_meanwhile)
+
+    assert agent_db.reseal_secrets() == (0, 0)
+    assert agent_db.get_secret("provider:openai") == OTHER
+
+
 def test_a_row_that_does_not_open_is_never_handed_out(secrets_db: Any) -> None:
     stored = "gAAAAABnot-a-value-this-install-can-open"
     secrets_db.add(agent_db.AgSecret(name="provider:openai", ciphertext=stored))

@@ -180,7 +180,7 @@ def test_the_full_migration_suite_runs_on_linux_with_eventlet_installed():
 
 def test_cross_platform_runtime_suite_covers_windows_mac_and_arm64():
     job = _jobs()["gthread-platforms"]
-    assert set(job["strategy"]["matrix"]["runner"]) == {
+    assert {cell["runner"] for cell in job["strategy"]["matrix"]["include"]} == {
         "windows-latest",
         "macos-latest",
         "ubuntu-24.04-arm",

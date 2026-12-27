@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import InitVar, dataclass, field, fields, replace
 from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, ClassVar
@@ -196,6 +196,10 @@ class ToolStart(Frame):
         id: The tool call id, matching the later :class:`ToolEnd`.
         name: The tool's registered name.
         args: The arguments the model supplied, already JSON-safe.
+        writes: The call changes something the trader owns
+            (:func:`services.agent.write_actions.writes`), so the chat shows
+            it if it fails, with tool steps hidden too. Worked out from
+            ``name`` and ``args`` when not given.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_start"
@@ -203,6 +207,13 @@ class ToolStart(Frame):
     id: str
     name: str
     args: dict[str, Any] = field(default_factory=dict)
+    writes: bool | None = None
+
+    def __post_init__(self) -> None:
+        if self.writes is None:
+            from services.agent.write_actions import writes
+
+            object.__setattr__(self, "writes", writes(self.name, self.args))
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +235,25 @@ class ToolEnd(Frame):
             nothing ran and the result is that schema
             (:func:`~services.agent.engines.bridge_tools.details_answer`). The
             chat shows it as a neutral step, not a failure; ``ok`` stays False.
+        misnamed: The engine's CLI refused the call, with exactly its own
+            answer for a tool it does not have (an OpenAlgo tool called without
+            its prefix, say), so nothing ran and the result says so. The chat
+            shows it as a neutral step, not a failure; ``ok`` stays False.
+        declined: The trader declined the call's approval, it expired
+            unanswered, or the turn moved on while it waited, so nothing ran.
+            The trader's choice, never a failure: the card already says so.
+        failed: The call did not do what it was asked: it raised, the engine
+            reported an error, or its toolkit marked the result failed, as
+            every refusal and broker rejection of an order is
+            (:func:`services.agent.write_actions.failed`). Worked out from
+            ``ok`` and the result when not given; False for a ``loaded``,
+            ``misnamed`` or ``declined`` call. The chat shows a failed call
+            that writes (:attr:`ToolStart.writes`) with tool steps hidden too.
+        reason: Why a failed call did not go through, in the words its result
+            gives (:func:`services.agent.write_actions.failure_reason`), or None.
+        raw: The result as the tool returned it, before ``result`` was masked
+            and cut to length; ``failed`` and ``reason`` are read from it, so a
+            long result keeps its mark. Not part of the frame.
     """
 
     FRAME_TYPE: ClassVar[str] = "tool_end"
@@ -234,6 +264,41 @@ class ToolEnd(Frame):
     result: Any = None
     duration: float | None = None
     loaded: bool = False
+    misnamed: bool = False
+    declined: bool = False
+    failed: bool | None = None
+    reason: str | None = None
+    raw: InitVar[Any] = None
+
+    def __post_init__(self, raw: Any) -> None:
+        if self.failed is not None:
+            return
+        from services.agent.write_actions import failed, failure_reason
+
+        said = self.result if raw is None else raw
+        nothing_ran = self.loaded or self.misnamed or self.declined
+        did_fail = not nothing_ran and failed(self.ok, said)
+        object.__setattr__(self, "failed", did_fail)
+        if did_fail and self.reason is None:
+            object.__setattr__(self, "reason", failure_reason(said))
+
+
+@dataclass(frozen=True, slots=True)
+class ToolOutput(Frame):
+    """Output a running tool wrote, sent while it runs: a command's stdout and stderr.
+
+    The pieces of one call, appended in order, are what it wrote so far; the
+    :class:`ToolEnd` that follows carries the result the model reads.
+
+    Attributes:
+        id: The tool call id, matching its :class:`ToolStart`.
+        text: The next piece, appended to the ones before it.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "tool_output"
+
+    id: str
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -292,7 +357,7 @@ class Viz(Frame):
     mid-turn:
 
     * `candles` renders through `openalgo-charts`, the same engine as
-      `/trading`, so an OHLC chart in chat is the chart the operator already
+      `/charts`, so an OHLC chart in chat is the chart the operator already
       knows, indicators included.
     * `plotly` renders through the shared `Plot2D` and `Plot3D` wrappers, the
       same ones `/strategybuilder` and the option analytics pages use. Its
@@ -357,8 +422,41 @@ class Media(Frame):
 
 
 @dataclass(frozen=True, slots=True)
+class McpApp(Frame):
+    """A connector tool's own view, shown in the chat in place of the call's step.
+
+    Sent right after the :class:`ToolEnd` of the connector call whose tool
+    names a view (MCP Apps), only on a turn whose chat can show one. The page
+    itself is not in the frame: it is kept for the chat and read from
+    ``/agent/api/apps/<conversation id>/<page>`` (``blueprints/agent_apps.py``).
+
+    Attributes:
+        tool_id: The call that showed it. Set by :func:`for_call`.
+        server: The connector's key.
+        server_title: The connector's name, as the trader reads it.
+        tool: The connector tool the call ran.
+        tool_title: That tool's display title, else its name.
+        page: The kept page's digest (``services/agent/mcp_app_store.py``).
+        call: The digest of the arguments the tool ran with and its answer
+            as an MCP ``CallToolResult``, cut to fit
+            (``services/agent/mcp/apps.py``) and kept beside the page; read from
+            ``/agent/api/apps/<conversation id>/calls/<call>``.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "mcp_app"
+
+    tool_id: str = ""
+    server: str = ""
+    server_title: str = ""
+    tool: str = ""
+    tool_title: str = ""
+    page: str = ""
+    call: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class ChartCommand(Frame):
-    """Commands for the `/trading` terminal to apply.
+    """Commands for the `/charts` terminal to apply.
 
     Attributes:
         commands: A list of chart commands, each a dict with an `op` key. The
@@ -383,6 +481,7 @@ class Confirm(Frame):
         run_id: The paused run, needed to resume it.
         session_id: The session the paused run belongs to.
         requirements: One entry per tool call awaiting a decision.
+        level: The chat's approval level in words when the run paused.
     """
 
     FRAME_TYPE: ClassVar[str] = "confirm"
@@ -390,6 +489,7 @@ class Confirm(Frame):
     run_id: str
     session_id: str
     requirements: list[dict[str, Any]] = field(default_factory=list)
+    level: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -404,14 +504,15 @@ class EngineRequest(Frame):
     Attributes:
         run_id: The engine turn.
         request_id: What the answer names.
-        kind: ``order``, ``connector`` or ``confirmation``.
+        kind: ``order``, ``connector``, ``confirmation`` or ``command``.
         tool: The bare tool name, such as ``place_order``,
             ``request_mcp_action`` or ``routine_code``.
         server: The connector key for ``connector``, None otherwise.
         args: The arguments as the card shows them: redacted for an order, for
             a connector exactly as they would be sent, and for a confirmation
             as an API turn's confirm card shows them (a routine's whole code,
-            or the routine as stored).
+            or the routine as stored), and for a command the command whole,
+            its folder, the bot, the model kind and whether it can be saved.
         summary: One plain sentence saying what approving does.
         missing: Arguments the call lacks; Approve stays disabled while any is named.
         expires_at: Epoch seconds after which the request is denied.
@@ -419,8 +520,10 @@ class EngineRequest(Frame):
             paper, whatever the platform's mode.
         answered_by: ``routine`` when the run is a routine's that trades on its
             own and the routine allowed the order before this frame was sent,
-            so it waits on nobody and its resolved frame follows; None while it
-            waits for the trader.
+            ``level`` when the chat's Full access level allowed a strategy,
+            OpenScript or flow save, so it waits on nobody and its resolved
+            frame follows; None while it waits for the trader.
+        level: The chat's approval level in words when the request was made.
     """
 
     FRAME_TYPE: ClassVar[str] = "engine_request"
@@ -436,6 +539,7 @@ class EngineRequest(Frame):
     expires_at: float
     paper: bool = False
     answered_by: str | None = None
+    level: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -446,8 +550,9 @@ class EngineRequestResolved(Frame):
         run_id: The engine turn.
         request_id: The request answered.
         decision: ``allow`` or ``deny``.
-        source: ``user``, ``routine``, ``timeout``, ``disconnect`` or
-            ``turn_end``. Every source but ``user`` and ``routine`` is a deny.
+        source: ``user``, ``routine``, ``level``, ``timeout``, ``disconnect`` or
+            ``turn_end``. Every source but ``user``, ``routine`` and ``level`` is
+            a deny.
     """
 
     FRAME_TYPE: ClassVar[str] = "engine_request_resolved"
@@ -471,6 +576,54 @@ class Notice(Frame):
 
     level: str
     message: str
+
+
+@dataclass(frozen=True, slots=True)
+class Status(Frame):
+    """What the bot is doing now, in the trader's words, for the line under the answer.
+
+    Live only: never stored, and a page that misses one shows the next.
+
+    Attributes:
+        phrase: Plain words, at most :data:`STATUS_PHRASE_MAX` characters, with
+            secrets masked. Empty when the bot says nothing more specific than
+            ``step``; the page then shows its own words for the step.
+        step: The kind of step, one of :data:`STATUS_STEPS`. Never carries a
+            symbol, a query or a file, so the sidebar may show it anywhere.
+    """
+
+    FRAME_TYPE: ClassVar[str] = "status"
+
+    phrase: str
+    step: str
+
+
+#: The longest :attr:`Status.phrase`.
+STATUS_PHRASE_MAX = 60
+
+#: Every :attr:`Status.step`.
+STATUS_STEPS: frozenset[str] = frozenset(
+    {
+        "thinking",
+        "writing",
+        "waiting",
+        "asking",
+        "prices",
+        "options",
+        "account",
+        "orders",
+        "charts",
+        "analysis",
+        "symbols",
+        "web",
+        "connector",
+        "memory",
+        "building",
+        "planning",
+        "reading",
+        "working",
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -658,15 +811,18 @@ FRAME_CLASSES: Mapping[str, type[Frame]] = MappingProxyType(
         Token.FRAME_TYPE: Token,
         ToolStart.FRAME_TYPE: ToolStart,
         ToolEnd.FRAME_TYPE: ToolEnd,
+        ToolOutput.FRAME_TYPE: ToolOutput,
         Reasoning.FRAME_TYPE: Reasoning,
         Ui.FRAME_TYPE: Ui,
         Viz.FRAME_TYPE: Viz,
         Media.FRAME_TYPE: Media,
+        McpApp.FRAME_TYPE: McpApp,
         ChartCommand.FRAME_TYPE: ChartCommand,
         Confirm.FRAME_TYPE: Confirm,
         EngineRequest.FRAME_TYPE: EngineRequest,
         EngineRequestResolved.FRAME_TYPE: EngineRequestResolved,
         Notice.FRAME_TYPE: Notice,
+        Status.FRAME_TYPE: Status,
         Usage.FRAME_TYPE: Usage,
         Compaction.FRAME_TYPE: Compaction,
         Steered.FRAME_TYPE: Steered,
@@ -681,16 +837,41 @@ FRAME_TYPES: tuple[str, ...] = tuple(FRAME_CLASSES)
 
 
 def for_call(frames: Iterable[Frame], call_id: str) -> list[Frame]:
-    """``frames``, each :class:`Media` frame that names no call addressed to ``call_id``.
+    """``frames``, each :class:`Media` or :class:`McpApp` frame that names no call addressed to ``call_id``.
 
     Args:
         frames: What a call left on the run's sink, taken right after its end.
         call_id: That call's id, as its :class:`ToolEnd` carries it.
     """
     return [
-        replace(frame, tool_id=call_id) if isinstance(frame, Media) and not frame.tool_id else frame
+        replace(frame, tool_id=call_id)
+        if isinstance(frame, (Media, McpApp)) and not frame.tool_id
+        else frame
         for frame in frames
     ]
+
+
+#: What separates the prose before a tool call from the prose after it.
+PARAGRAPH_BREAK = "\n\n"
+
+
+def prose_after_step(before: str, delta: str) -> str:
+    """The first prose after a tool call, as the answer stores it.
+
+    A model often ends a sentence, calls a tool, and starts the next one with no
+    space between them. Where neither side has one, a paragraph break goes in,
+    so the answer never reads "guesses.I've drawn". The client draws the same.
+
+    Args:
+        before: The answer so far.
+        delta: The first characters after the call.
+
+    Returns:
+        ``delta``, after a paragraph break when the two would run together.
+    """
+    if before and delta and not before[-1].isspace() and not delta[0].isspace():
+        return PARAGRAPH_BREAK + delta
+    return delta
 
 
 def sse(frame: Frame | Mapping[str, Any]) -> str:

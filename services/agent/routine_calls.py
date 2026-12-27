@@ -49,12 +49,16 @@ BOT_ORDERS_LOOKBACK = timedelta(days=30)
 #: Bot orders remembered from their placing, for an update that beats the audit row.
 BOT_ORDERS_REMEMBERED = 2000
 UNKNOWN_ADDRESS = "Unknown or replaced webhook address"
-PAUSED = "This routine is paused."
+PAUSED = routines.PAUSED
 BUSY = routines.BUSY
 LIMITED = f"Skipped: more than {RUNS_PER_HOUR} calls and events in an hour."
 UNCOUNTED = "Skipped: its runs today could not be counted against its daily limit."
 TURNED_OFF = "The routine was paused before this run started."
 BOT_ARCHIVED = "Its bot was archived before this run started."
+AUTOMATIONS_PAUSED = (
+    "Not started: its bot's automations, or Pause all, were switched off before it started."
+    " Turn them on in OpenAlgo, Agent, Automations."
+)
 
 _ORDER_ENDINGS = {
     "complete": ("order_filled", "filled"),
@@ -191,8 +195,8 @@ def handle_webhook(
     routine = agent_db.routine_by_webhook(triggers.digest(token))
     if routine is None:
         return {"status": "error", "message": UNKNOWN_ADDRESS}, 404
-    if not routine.enabled:
-        return {"status": "error", "message": PAUSED}, 409
+    if not routine.enabled or not routine.automations_on:
+        return {"status": "paused", "message": PAUSED}, 409
     payload, refusal = triggers.read_payload(raw, content_type)
     if payload is None:
         return {"status": "error", "message": refusal}, 400
@@ -477,16 +481,30 @@ def _run_of(waiting: agent_db.WaitingRun) -> routines.Run:
     )
 
 
+def _why_ended(waiting: agent_db.WaitingRun) -> str | None:
+    """Why a waiting run ends without starting: its routine paused, its bot archived, or its
+    bot's automations off; None when none of these holds it."""
+    if not waiting.enabled:
+        return TURNED_OFF
+    if not waiting.bot_live:
+        return BOT_ARCHIVED
+    if not waiting.automations_on:
+        return AUTOMATIONS_PAUSED
+    return None
+
+
 def _may_start(waiting: agent_db.WaitingRun, now: datetime) -> bool | None:
     """Whether a waiting run may start now; None when it ends now without starting: its
-    routine or bot is gone, it waited too long, or the day it would start on is full.
+    routine or bot is gone or switched off, it waited too long, or the day it would start
+    on is full.
 
     A run whose routine's previous run still answers, or whose day cannot be
     counted, may not start yet.
     """
-    if not waiting.enabled or not waiting.bot_live:
+    ended = _why_ended(waiting)
+    if ended is not None:
         if agent_db.take_waiting_run(waiting.id):
-            routines.fail_run(_run_of(waiting), TURNED_OFF if not waiting.enabled else BOT_ARCHIVED)
+            routines.fail_run(_run_of(waiting), ended)
         return None
     if now - waiting.scheduled_for > WAIT_LIMIT:
         _skip_run(waiting, run_queue.WAITED_TOO_LONG)
@@ -510,6 +528,8 @@ def _start(
     slot: run_queue.Slot,
     woken: object | None,
 ) -> bool:
+    if not agent_db.bot_automations_on(waiting.bot_id):
+        return False
     if not agent_db.take_waiting_run(waiting.id):
         return False
     return routines.start(_run_of(waiting), start_turn, now, slot, woken).started

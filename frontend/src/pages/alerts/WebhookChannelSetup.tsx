@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertCircle, ArrowLeft, Loader2, Save, Send, ShieldCheck, Trash2 } from 'lucide-react'
+import { ArrowLeft, CircleAlert, Save, Send, ShieldCheck, Trash2 } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { Link } from 'react-router'
 
@@ -11,6 +11,8 @@ import {
   alertsErrorMessage,
   type WebhookChannelName,
 } from '@/api/alerts'
+import { PAGE } from '@/components/alerts/parts'
+import { RULE, TOUCH } from '@/components/platforms/parts'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
   AlertDialog,
@@ -23,10 +25,12 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 /** What differs between the providers: what a URL looks like and where to get one. */
@@ -126,8 +130,8 @@ export default function WebhookChannelSetup({ channel: name }: { channel: Webhoo
 
   if (list.isLoading) {
     return (
-      <div className="flex items-center justify-center py-24 text-muted-foreground">
-        <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+      <div className="flex items-center justify-center gap-2 py-24 text-sm leading-5 text-text-2">
+        <Spinner />
         Loading
       </div>
     )
@@ -135,9 +139,9 @@ export default function WebhookChannelSetup({ channel: name }: { channel: Webhoo
 
   if (list.isError || !channel) {
     return (
-      <div className="container mx-auto max-w-3xl px-4 py-8">
+      <div>
         <Alert variant="destructive">
-          <AlertCircle className="h-4 w-4" />
+          <CircleAlert />
           <AlertDescription>
             {alertsErrorMessage(list.error, 'The alert settings could not be loaded.')}
           </AlertDescription>
@@ -149,108 +153,118 @@ export default function WebhookChannelSetup({ channel: name }: { channel: Webhoo
   const saved = channel.status.configured
 
   return (
-    <div className="container mx-auto max-w-3xl space-y-6 px-4 py-8">
-      <div>
+    <div data-page-flush className={PAGE}>
+      <div
+        className={cn(
+          'border-b border-line bg-surface p-3 text-sm leading-5 text-text-2 xl:p-4',
+          RULE
+        )}
+      >
         <Link
           to="/alerts"
-          className="inline-flex items-center text-sm text-muted-foreground hover:text-foreground"
+          className="-ml-1 inline-flex h-7 items-center gap-1.5 rounded-md px-1 text-text-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:h-11"
         >
-          <ArrowLeft className="mr-1 h-4 w-4" />
+          <ArrowLeft className="size-4" />
           All alert channels
         </Link>
-        <h1 className="mt-2 text-2xl font-bold">{channel.label} alerts</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <h1 className="sr-only">{channel.label} alerts</h1>
+        <p className="mt-1">
           OpenAlgo posts your order alerts to a {channel.label} channel through an incoming webhook.
           Choose which orders it hears about on the{' '}
-          <Link to="/alerts" className="underline">
+          <Link
+            to="/alerts"
+            className="text-foreground underline decoration-current/45 underline-offset-4 hover:decoration-current"
+          >
             Alerts page
           </Link>
           .
         </p>
       </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between gap-3">
-            <CardTitle className="text-lg">Status</CardTitle>
-            {channel.enabled ? (
-              <Badge className="bg-green-600 text-white">On</Badge>
-            ) : (
-              <Badge variant="secondary">Off</Badge>
+      <div className="grid flex-1 content-start lg:grid-cols-[360px_minmax(0,1fr)] lg:content-stretch xl:grid-cols-[400px_minmax(0,1fr)]">
+        <Card className={cn('border-0 border-b lg:border-r lg:border-b-0', RULE)}>
+          <CardHeader>
+            <CardTitle>Status</CardTitle>
+            <CardAction>
+              {channel.enabled ? (
+                <Badge variant="profit">On</Badge>
+              ) : (
+                <Badge variant="secondary">Off</Badge>
+              )}
+            </CardAction>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-sm leading-5 text-text-2">{channel.status.detail}</p>
+            {saved && (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  className={TOUCH}
+                  disabled={!channel.enabled || busy !== null}
+                  onClick={sendTest}
+                >
+                  {busy === 'test' ? <Spinner /> : <Send />}
+                  Send test
+                </Button>
+                <Button
+                  variant="danger-outline"
+                  className={TOUCH}
+                  disabled={busy !== null}
+                  onClick={() => setConfirmRemove(true)}
+                >
+                  <Trash2 />
+                  Remove webhook
+                </Button>
+              </div>
             )}
-          </div>
-          <CardDescription>{channel.status.detail}</CardDescription>
-        </CardHeader>
-        {saved && (
-          <CardContent className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!channel.enabled || busy !== null}
-              onClick={sendTest}
-            >
-              {busy === 'test' ? (
-                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="mr-1 h-4 w-4" />
-              )}
-              Send test
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={busy !== null}
-              onClick={() => setConfirmRemove(true)}
-            >
-              <Trash2 className="mr-1 h-4 w-4" />
-              Remove webhook
-            </Button>
           </CardContent>
-        )}
-      </Card>
+        </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">
-            {saved ? 'Replace the webhook' : 'Add a webhook'}
-          </CardTitle>
-          <CardDescription>How to get one:</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <ol className="list-decimal space-y-1 pl-5 text-sm">
-            {provider.steps.map((step) => (
-              <li key={step}>{step}</li>
-            ))}
-          </ol>
-          <form onSubmit={save} className="space-y-3">
-            <div className="space-y-2">
-              <Label htmlFor="webhook-url">Webhook URL</Label>
-              <Input
-                id="webhook-url"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={provider.placeholder}
-                value={url}
-                onChange={(event) => setUrl(event.target.value)}
-              />
+        <Card className="min-w-0 border-0">
+          <CardHeader>
+            <CardTitle>{saved ? 'Replace the webhook' : 'Add a webhook'}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="space-y-2 text-sm leading-5">
+              <p className="text-text-2">How to get one:</p>
+              <ol className="list-decimal space-y-2 pl-6 text-foreground marker:font-mono marker:text-xs marker:text-text-3">
+                {provider.steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
             </div>
-            <Button type="submit" disabled={!url.trim() || busy !== null}>
-              {busy === 'save' ? (
-                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-              ) : (
-                <Save className="mr-1 h-4 w-4" />
-              )}
-              Save webhook
-            </Button>
-          </form>
-          <p className="flex items-start gap-2 text-xs text-muted-foreground">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
-            Anyone holding this URL can post to your channel. OpenAlgo stores it encrypted, never
-            shows it again, and only sends it to {channel.label}.
-          </p>
-        </CardContent>
-      </Card>
+            <form onSubmit={save} className="space-y-3">
+              <div className="space-y-2">
+                <Label htmlFor="webhook-url">Webhook URL</Label>
+                <Input
+                  id="webhook-url"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={provider.placeholder}
+                  className="h-9 max-md:h-11"
+                  value={url}
+                  onChange={(event) => setUrl(event.target.value)}
+                />
+              </div>
+              <Button
+                type="submit"
+                size="lg"
+                className="max-md:h-11 max-md:w-full"
+                disabled={!url.trim() || busy !== null}
+              >
+                {busy === 'save' ? <Spinner /> : <Save />}
+                Save webhook
+              </Button>
+            </form>
+            <p className="flex items-start gap-2 text-xs leading-4 text-text-2">
+              <ShieldCheck className="size-4 shrink-0 text-text-3" />
+              Anyone holding this URL can post to your channel. OpenAlgo stores it encrypted, never
+              shows it again, and only sends it to {channel.label}.
+            </p>
+          </CardContent>
+        </Card>
+      </div>
 
       <AlertDialog open={confirmRemove} onOpenChange={setConfirmRemove}>
         <AlertDialogContent>
@@ -262,8 +276,13 @@ export default function WebhookChannelSetup({ channel: name }: { channel: Webhoo
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={remove}>Remove</AlertDialogAction>
+            <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
+              onClick={remove}
+            >
+              Remove
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

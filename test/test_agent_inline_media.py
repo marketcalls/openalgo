@@ -56,6 +56,7 @@ from services.agent.media_links import Offered
 from services.agent.media_store import MediaReach, MediaRefused, MediaTooLarge, Stored
 from services.agent.tools import mcp_media
 from services.agent.unattended import FollowedTurn, TurnStart
+from services.telegram_alert_service import telegram_alert_service
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -757,7 +758,7 @@ class _Messenger:
     def working(self) -> None:
         return None
 
-    def ask(self, text: str, token: str, can_approve: bool) -> None:
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
         self.log.append("ask")
 
     def show(self, media: media_store.Stored) -> bool:
@@ -800,6 +801,7 @@ class TestChatApps:
             return httpx.Response(200, json={"ok": True})
 
         monkeypatch.setattr(telegram_chat, "_bot_token", lambda: "123:abc")
+        monkeypatch.setattr(telegram_alert_service, "is_bot_active", lambda: True)
         client = httpx.Client(transport=httpx.MockTransport(answer))
         return telegram_chat.TelegramMessenger("42", client), posted
 

@@ -68,15 +68,14 @@ import {
   agentQueryKeys,
   type Bot,
   type BotListing,
+  BUILTIN_REF,
   type Conversation,
   type ConversationDetail,
-  compactConversation,
   createBot,
   getConversation,
   getSettings,
   getVoiceConfig,
   listBots,
-  type QueuedMessage,
   type ReasoningEffort,
   recordVoiceTranscript,
   setConversationModel,
@@ -86,16 +85,19 @@ import { ArchiveBotDialog } from '@/components/agent/ArchiveBotDialog'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
 import { CreateBotDialog } from '@/components/agent/bot-panel/CreateBotDialog'
+import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
-import { ContextReadingPill } from '@/components/agent/ContextReading'
+import { ContextRing } from '@/components/agent/ContextRing'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
 import { DeleteBotDialog } from '@/components/agent/DeleteBotDialog'
 import { ExportBotDialog } from '@/components/agent/ExportBotDialog'
 import { ImportBotDialog } from '@/components/agent/ImportBotDialog'
 import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
+import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { UsedInSession } from '@/components/agent/mcpApps/UsedInSession'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { SetupCard } from '@/components/agent/SetupCard'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
@@ -105,22 +107,25 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { freshName } from '@/lib/agent/botNames'
+import { botOf, builtinOf } from '@/lib/agent/builtinBot'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
-import { useComposerCommands } from '@/lib/agent/composerCommands'
-import { contextReading, showsContext } from '@/lib/agent/context'
-import { conversationPin } from '@/lib/agent/engines'
-import { hydrateCompaction, hydrateMessages } from '@/lib/agent/hydrate'
-import { BUILTIN_COLOR, freeColor } from '@/lib/agent/mascot/palette'
+import { conversationPin, holdsTurns } from '@/lib/agent/engines'
+import type { FollowUp } from '@/lib/agent/followUp'
+import { hydrateMessages } from '@/lib/agent/hydrate'
+import { freeColor } from '@/lib/agent/mascot/palette'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
 import { useReportChannels } from '@/lib/agent/routines'
 import { offersSetup } from '@/lib/agent/setup'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useChatQueue } from '@/lib/agent/useChatQueue'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
+import { useFollowUps, useNextTurns } from '@/lib/agent/useFollowUps'
 import { useLastPick } from '@/lib/agent/useModelChoice'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
 import { useThreadEngine } from '@/lib/agent/useThreadEngine'
 import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import { ViewHostContext } from '@/lib/agent/viewScope'
@@ -132,10 +137,11 @@ import { cn } from '@/lib/utils'
  * The reading column shared by the thread and the composer.
  *
  * They must be the same width or the box you type into stops lining up with
- * the answers it produces.
+ * the answers it produces. 880 rather than 768, so approval JSON, tables and
+ * cards have room on a wide screen while prose keeps a reading measure.
  */
 
-const COLUMN = 'mx-auto w-full max-w-3xl'
+const COLUMN = 'mx-auto w-full max-w-[55rem]'
 
 /**
  * The surfaces this page serves, and therefore lists.
@@ -184,6 +190,8 @@ export default function AgentChat() {
   const [chatModel, setChatModel] = useState<number | null>(null)
   /** True until a new chat's first turn; an opened chat never follows the last pick. */
   const [followsLastPick, setFollowsLastPick] = useState(true)
+  /** Whether the opened chat had a turn when it was read, counting messages older than those shown. */
+  const [hadTurns, setHadTurns] = useState(false)
   const [panel, setPanel] = useState<({ botId: number | null } & PanelView) | null>(null)
   const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
   const [creatingBot, setCreatingBot] = useState(false)
@@ -203,9 +211,11 @@ export default function AgentChat() {
     queryFn: listBots,
     staleTime: 30_000,
   })
-  const bot = botListing.data?.bots.find((item) => item.id === botId) ?? null
-  const botName = bot?.name ?? botListing.data?.builtin.name ?? 'OpenAlgo'
-  const botColor = bot ? bot.color : BUILTIN_COLOR
+  const builtin = builtinOf(botListing.data)
+  const bot = botOf(botListing.data, botId)
+  /** The bot drawn for the chat: the built-in bot while a deleted bot's chat is on screen. */
+  const drawn = bot ?? builtin
+  const botName = drawn.name
   const [lastPick, rememberPick] = useLastPick(
     botListing.data === undefined ? undefined : (bot?.model_id ?? null)
   )
@@ -238,6 +248,7 @@ export default function AgentChat() {
     reset,
     setConversation,
     appendCompaction,
+    removeCompaction,
   } = useAgentStream({
     surface: 'chat',
     // Null follows the chat's bot, which the server resolves; the last pick is
@@ -409,32 +420,26 @@ export default function AgentChat() {
 
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
 
-  const pin = conversationPin(threadEngine, conversationId !== null && messages.length > 0)
-  const viewHost = useMemo(() => ({ conversationId: conversationId ?? null }), [conversationId])
+  const pin = conversationPin(
+    threadEngine,
+    conversationId !== null && (hadTurns || holdsTurns(messages))
+  )
 
-  const reading = useMemo(() => contextReading(messages), [messages])
-  const [compacting, setCompacting] = useState(false)
-  const [compactError, setCompactError] = useState<string | null>(null)
-
-  /**
-   * Condense the earlier turns now. The composer and the sidebar wait for it,
-   * so the next question is read with the summary and the divider lands in the
-   * conversation it was asked for.
-   */
-  const handleCompact = useCallback(() => {
-    if (conversationId === null || running || compacting) return
-    setCompacting(true)
-    setCompactError(null)
-    void compactConversation(conversationId, chatModel)
-      .then((row) => {
-        if (conversationIdRef.current !== conversationId) return
-        appendCompaction(hydrateCompaction(row))
-      })
-      .catch((cause) => {
-        setCompactError(agentErrorMessage(cause, 'Could not summarize this chat'))
-      })
-      .finally(() => setCompacting(false))
-  }, [appendCompaction, chatModel, compacting, conversationId, running])
+  // The composer and the sidebar wait for a compaction or a fresh start, so the
+  // next question is read after it and its divider lands in the chat it was
+  // asked for.
+  const modelWindow = useModelWindow(modelId)
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId: chatModel,
+    modelWindow,
+    onDivider: appendCompaction,
+    onUndone: removeCompaction,
+  })
+  const compacting = context.compacting || context.startingFresh
+  const undoable = undoableFreshStart(messages, running)
 
   usePinNewestQuestion(threadRef, messages)
   const [foundMessage, setFoundMessage] = useState<number | null>(null)
@@ -454,19 +459,9 @@ export default function AgentChat() {
   const setupOffered = conversationId === null && messages.length === 0 && offersSetup(bot)
   const describing = setupOffered && describingFor === botId
 
-  const commands = useComposerCommands({
-    conversationId,
-    running,
-    reading,
-    onCompact: handleCompact,
-  })
-  const shownReading =
-    reading !== null && (showsContext(reading) || commands.contextAsked) ? reading : null
-
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
       lastWebSearch.current = turn.webSearch
-      setCompactError(null)
       setDescribingFor(null)
       void send(text, describing ? { ...turn, setup: true } : turn)
     },
@@ -475,7 +470,6 @@ export default function AgentChat() {
 
   const handleSetupPick = useCallback(
     (job: string) => {
-      setCompactError(null)
       void send(job, { setup: true, webSearch: lastWebSearch.current })
     },
     [send]
@@ -591,12 +585,13 @@ export default function AgentChat() {
       // Ahead of the commit, so the route effect sees this chat as already open.
       conversationIdRef.current = id
       setThreadEngine(conversation.engine_kind ?? null)
-      setCompactError(null)
       setModelError(null)
       setRouteError(null)
       setBotId(conversation.bot_id ?? null)
       setChatModel(conversation.model_id ?? null)
-      setFollowsLastPick(false)
+      const turned = conversation.has_turns === true || holdsTurns(loaded)
+      setHadTurns(turned)
+      setFollowsLastPick(!turned)
       setConversation(id, loaded)
       if (conversation.running) void followAnswer(id)
     },
@@ -613,53 +608,50 @@ export default function AgentChat() {
     [showConversation]
   )
   useAnsweredElsewhere({ conversationId, messages, running, reopen: reopenChat })
-  const waiting = useChatQueue({
-    conversationId,
-    running,
-    messages,
-    reopen: reopenChat,
-    send,
-    stop,
-    steers: threadEngine !== null,
-  })
-  const { queue: queueNext, remove: removeQueued } = waiting
   const checkBacks = useCheckBacks(conversationId)
   const watches = useWatches(conversationId)
   const reportChannels = useReportChannels()
   const tradingEnabled = settings.data?.data.trading_enabled ?? false
   const showUsage = settings.data?.data.show_usage ?? false
+  const showToolCalls = settings.data?.data.show_tool_calls ?? false
+  const colorBubble = settings.data?.data.color_user_bubbles ?? true
+  const stamped = useStampedIds(messages)
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen: reopenChat,
+    tradingEnabled,
+    effort,
+    followUpDefault: settings.data?.data.follow_up_default,
+  })
+  const { queue: waiting, onFollowUp } = followUps
 
-  const handleQueue = useCallback(
-    (text: string, turn: Omit<ComposerTurn, 'attachments'>) => {
+  const handleFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
       lastWebSearch.current = turn.webSearch
-      queueNext(text, {
-        ...(turn.webSearch ? {} : { web_search: false as const }),
-        trading_enabled: tradingEnabled,
-        reasoning_effort: effort === 'off' ? null : effort,
-      })
+      onFollowUp?.(text, turn, choice)
     },
-    [effort, queueNext, tradingEnabled]
+    [onFollowUp]
   )
 
   const answerable = !running || conversationId !== null
   const mascotState = running ? 'working' : 'idle'
   const headerBeat = useTurnBeat(running, botId == null ? 'builtin' : String(botId), error != null)
-  const handleAnswer = useCallback(
-    (text: string) => {
-      const turn = { webSearch: lastWebSearch.current }
-      if (running) handleQueue(text, turn)
-      else handleSend(text, { ...turn, attachments: [] })
-    },
-    [handleQueue, handleSend, running]
+  const sendAnswer = useCallback(
+    (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
+    [handleSend]
   )
-
-  const handleEditQueued = useCallback(
-    (item: QueuedMessage) => {
-      removeQueued(item)
-      prefillComposer(item.content)
-    },
-    [removeQueued]
+  const { answer: handleAnswer, fromView: sendFromView } = useNextTurns(
+    running,
+    conversationId ?? null,
+    sendAnswer
   )
+  const viewHost = useMemo(
+    () => ({ conversationId: conversationId ?? null, sendMessage: sendFromView }),
+    [conversationId, sendFromView]
+  )
+  const turnTools = useMemo(() => messages.map((message) => message.tools), [messages])
 
   const handleSelectConversation = useCallback(
     (id: number, loaded: AgentMessage[], conversation: Conversation, focus?: number) => {
@@ -675,11 +667,11 @@ export default function AgentChat() {
     (nextBot: number | null) => {
       conversationIdRef.current = null
       setThreadEngine(null)
-      setCompactError(null)
       setModelError(null)
       setBotId(nextBot)
       setChatModel(null)
       setFollowsLastPick(true)
+      setHadTurns(false)
       reset()
     },
     [reset, setThreadEngine]
@@ -814,10 +806,7 @@ export default function AgentChat() {
     [conversationId, moveModel, rememberPick]
   )
 
-  const panelBot =
-    panel?.botId == null
-      ? null
-      : (botListing.data?.bots.find((item) => item.id === panel.botId) ?? null)
+  const panelBot = panel === null ? null : botOf(botListing.data, panel.botId)
 
   const phone = useIsMobile()
   const modelPicker = (
@@ -835,10 +824,14 @@ export default function AgentChat() {
 
   return (
     <ViewHostContext.Provider value={viewHost}>
-      <div data-agent-ui className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div
+        data-agent-ui
+        className="group/agent relative flex min-h-0 min-w-0 flex-1 overflow-hidden max-md:has-[>aside[aria-label=Conversations]]:flex-col"
+      >
         {/* The sidebar owns its own width and its own right border; the column
             beside it is min-w-0 so a wide tool result shrinks the thread rather
-            than pushing the page sideways. */}
+            than pushing the page sideways. Below 768 an open list stacks above
+            the chat instead, so the chat keeps the full width. */}
         <ConversationSidebar
           activeId={conversationId}
           activeBotId={botId}
@@ -848,10 +841,8 @@ export default function AgentChat() {
           onNewChat={handleNewChat}
           onSelect={handleSelectConversation}
           onFocusMessage={setFoundMessage}
-          onEditBot={(edited) => {
-            if (edited) setPanel({ botId: edited.id, tab: 'details', pages: [] })
-            else setCreatingBot(true)
-          }}
+          onEditBot={(edited) => setPanel({ botId: edited.id, tab: 'details', pages: [] })}
+          onCreateBot={() => setCreatingBot(true)}
           onOpenMemory={setMemoryOf}
           onOpenJournal={(journalBot) =>
             setPanel({ botId: journalBot.id, tab: 'journal', pages: [] })
@@ -888,14 +879,20 @@ export default function AgentChat() {
         <ImportBotDialog
           file={importing}
           onClose={() => setImporting(null)}
-          onImported={(imported) => {
+          onImported={(botId) => {
             setImporting(null)
-            welcomeBot(imported)
+            void queryClient
+              .refetchQueries({ queryKey: agentQueryKeys.bots(), exact: true })
+              .then(() => {
+                if (botId === null) return
+                handleNewChat(botId)
+                setPanel({ botId, tab: 'details', pages: [] })
+              })
           }}
         />
         <DeleteBotDialog
           bot={deletingBot}
-          builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+          builtinName={builtin.name}
           onClose={() => setDeletingBot(null)}
           onDeleted={handleBotDeleted}
         />
@@ -906,19 +903,22 @@ export default function AgentChat() {
         />
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* Chrome spans the surface. Only the reading column is capped. */}
-          <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
-            <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight">
+          {/* A 44 band. On a phone the folded conversation icons sit over its
+              left end, so it leaves them room there; with the list open above
+              it, the icons are in the list and it needs no room. */}
+          <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3 [--tw-border-style:var(--rule-style)] max-md:pl-24 max-md:group-has-[>aside[aria-label=Conversations]]/agent:pl-3 xl:px-4">
+            <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight text-foreground">
               <button
                 type="button"
                 onClick={() => togglePanel(botId)}
                 aria-expanded={panelOpenFor(botId)}
-                className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-0.5 hover:bg-muted/60"
+                className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 transition-colors duration-120 hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
                 title={`About ${botName}`}
               >
                 <BotAvatar
-                  color={botColor}
-                  faceColor={bot?.face_color}
-                  shape={bot?.shape}
+                  color={drawn.color}
+                  faceColor={drawn.face_color}
+                  shape={drawn.shape}
                   size={28}
                   state={mascotState}
                   beat={headerBeat}
@@ -927,23 +927,12 @@ export default function AgentChat() {
               </button>
             </h1>
             <div className="ml-auto flex min-w-0 items-center gap-3">
-              {shownReading && (
-                <ContextReadingPill
-                  reading={shownReading}
-                  busy={running}
-                  pending={compacting}
-                  onCompact={handleCompact}
-                  className="hidden sm:flex"
-                />
-              )}
               {/* What the whole conversation has cost, hydrated turns included.
                   New chat lives in the sidebar, which is the one place a thread
                   is started, opened or deleted. */}
               {showUsage && totals.turns > 0 && (
                 <div className="hidden items-center gap-1.5 sm:flex">
-                  <span className="text-[11px] leading-none tracking-wide text-muted-foreground uppercase">
-                    Total
-                  </span>
+                  <span className="text-xs leading-none text-text-3">Total</span>
                   <ConversationUsageBadge totals={totals} engineTitle={threadEngineTitle} />
                 </div>
               )}
@@ -955,11 +944,12 @@ export default function AgentChat() {
                   the model picker because adding a model is what the config page
                   is most often opened to do. */}
               {phone ? null : modelPicker}
+              <UsedInSession turns={turnTools} />
               <Button
                 asChild
                 variant="ghost"
                 size="icon"
-                className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+                className="shrink-0 pointer-coarse:size-11"
               >
                 <Link to="/agent/config" aria-label="Agent settings">
                   <SlidersHorizontal className="h-4 w-4" aria-hidden />
@@ -982,14 +972,14 @@ export default function AgentChat() {
             {messages.length === 0 && spokenLines.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
                 <BotAvatar
-                  color={botColor}
-                  faceColor={bot?.face_color}
-                  shape={bot?.shape}
+                  color={drawn.color}
+                  faceColor={drawn.face_color}
+                  shape={drawn.shape}
                   size={64}
                 />
                 {setupOffered ? (
                   describing ? (
-                    <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                    <p className="max-w-sm text-sm leading-relaxed text-text-2">
                       Describe the job below, and {botName} sets itself up for it.
                     </p>
                   ) : (
@@ -1002,8 +992,8 @@ export default function AgentChat() {
                   )
                 ) : conversationId === null ? (
                   <>
-                    <p className="text-sm font-medium">Ask {botName}</p>
-                    <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                    <p className="text-sm font-semibold text-foreground">Ask {botName}</p>
+                    <p className="max-w-sm text-sm leading-relaxed text-text-2">
                       It reads your platform through the same service layer the rest of OpenAlgo
                       uses, and it can write an OpenAlgo strategy or a Flow workflow for you to
                       review.
@@ -1017,8 +1007,10 @@ export default function AgentChat() {
                      gets into this state when a run was interrupted before its
                      first message was stored. */
                   <>
-                    <p className="text-sm font-medium">This conversation is empty</p>
-                    <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                    <p className="text-sm font-semibold text-foreground">
+                      This conversation is empty
+                    </p>
+                    <p className="max-w-sm text-sm leading-relaxed text-text-2">
                       Nothing was stored against it, which happens when a run was interrupted before
                       it answered. Ask something below to carry on in this thread.
                     </p>
@@ -1026,7 +1018,7 @@ export default function AgentChat() {
                 )}
               </div>
             ) : (
-              <div className={cn(COLUMN, 'space-y-6 px-4 py-4')}>
+              <div className={cn(COLUMN, 'space-y-6 px-3 py-4 md:px-4')}>
                 {/* A quiet record of what was actually said out loud, placed
                     after the message that had just been said when it was heard.
                     Messages themselves render in the order `messages` holds them
@@ -1036,14 +1028,20 @@ export default function AgentChat() {
                 ))}
                 {messages.map((message, index) => (
                   <Fragment key={message.id}>
+                    {message.at !== null && stamped.has(message.id) && (
+                      <TimeStampLine at={message.at} />
+                    )}
                     <Message
                       message={message}
-                      mascotColor={botColor}
-                      mascotFace={bot?.face_color ?? null}
-                      mascotShape={bot?.shape ?? null}
+                      mascotColor={drawn.color}
+                      mascotFace={drawn.face_color}
+                      mascotShape={drawn.shape}
                       onConfirm={handleConfirm}
                       onEdit={message.role === 'user' ? handleEdit : undefined}
                       onRetry={message.id === retryableId ? handleRetry : undefined}
+                      onUndoFreshStart={
+                        message.id === undoable ? context.undoFreshStart : undefined
+                      }
                       onAnswer={
                         answerable && message.role === 'assistant' && index === messages.length - 1
                           ? handleAnswer
@@ -1051,6 +1049,8 @@ export default function AgentChat() {
                       }
                       busy={running}
                       showUsage={showUsage}
+                      showToolCalls={showToolCalls}
+                      colorBubble={colorBubble}
                     />
                     {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                       <SpokenLine key={line.id} line={line} agentName={voiceName} />
@@ -1064,24 +1064,15 @@ export default function AgentChat() {
             )}
           </div>
 
-          <div className="shrink-0 border-t border-border">
-            <div className={cn(COLUMN, 'space-y-2 px-4 py-3')}>
-              {(error || editError || compactError || modelError || routeError) && (
+          <div className="shrink-0">
+            <div className={cn(COLUMN, 'space-y-2 px-3 pt-2 pb-3 md:px-4')}>
+              {(error || editError || modelError || routeError) && (
                 <Alert variant="destructive" className="py-2">
                   <AlertCircle className="h-4 w-4" aria-hidden />
                   <AlertDescription className="text-xs">
-                    {error || editError || compactError || modelError || routeError}
+                    {error || editError || modelError || routeError}
                   </AlertDescription>
                 </Alert>
-              )}
-              {shownReading && (
-                <ContextReadingPill
-                  reading={shownReading}
-                  busy={running}
-                  pending={compacting}
-                  onCompact={handleCompact}
-                  className="w-fit sm:hidden"
-                />
               )}
               {showUsage && (
                 <ConversationUsageBadge
@@ -1109,20 +1100,23 @@ export default function AgentChat() {
               <QueuedMessages
                 items={waiting.items}
                 running={running}
-                steers={threadEngine !== null}
+                canSteer={followUps.steers}
+                waitsOnCard={followUps.waitsOnCard}
+                botName={botName}
                 error={waiting.error}
-                onRemove={removeQueued}
-                onEdit={handleEditQueued}
-                onSendNow={waiting.sendNow}
+                onRemove={waiting.remove}
+                onEdit={followUps.onEdit}
+                onSteer={waiting.steer}
+                onRestart={waiting.restart}
               />
               {describing ? (
-                <div className="flex items-center gap-2 self-start rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
+                <div className="flex items-center gap-2 self-start rounded-full bg-raised px-3 py-1 text-xs text-text-2">
                   <span>Your next message is the job {botName} sets itself up for</span>
                   <button
                     type="button"
                     onClick={() => setDescribingFor(null)}
                     aria-label="Back to the starting points"
-                    className="rounded-full p-0.5 hover:bg-foreground/[0.08] hover:text-foreground"
+                    className="rounded-full p-0.5 hover:bg-pressed hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:p-2"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden />
                   </button>
@@ -1131,9 +1125,14 @@ export default function AgentChat() {
               <Composer
                 onSend={handleSend}
                 onStop={handleStop}
-                onQueue={conversationId === null ? undefined : handleQueue}
-                steers={threadEngine !== null}
-                onCommand={commands.handleCommand}
+                onFollowUp={onFollowUp ? handleFollowUp : undefined}
+                steers={followUps.steers}
+                followUpDefault={followUps.followUpDefault}
+                botName={botName}
+                botColor={drawn.color}
+                onCommand={context.handleCommand}
+                contextControl={<ContextRing controls={context} />}
+                onShortcut={context.shortcut}
                 running={running}
                 disabled={compacting}
                 // The same row the picker is showing, so the attach control and
@@ -1142,6 +1141,7 @@ export default function AgentChat() {
                 controls={
                   <>
                     {phone ? modelPicker : null}
+                    <ChatCommandLevel conversationId={conversationId} />
                     {/* Renders nothing unless voice is configured and switched
                         on. A spoken turn runs on the same model the picker beside
                         it is showing, so the answer does not change character
@@ -1163,11 +1163,11 @@ export default function AgentChat() {
             </div>
           </div>
         </div>
-        {panel !== null && (panel.botId === null || panelBot !== null) ? (
+        {panel !== null && panelBot !== null ? (
           <BotSidePanel
-            key={panel.botId ?? 'builtin'}
+            key={panel.botId ?? BUILTIN_REF}
             bot={panelBot}
-            builtinName={botListing.data?.builtin.name ?? 'OpenAlgo'}
+            builtinName={builtin.name}
             toolkits={botListing.data?.toolkits ?? []}
             surface={AGENT_SURFACES}
             activeId={conversationId}
@@ -1198,8 +1198,8 @@ function SpokenLine({ line, agentName }: { line: VoiceTranscriptLine; agentName:
   return (
     <p
       className={cn(
-        'border-l-2 border-muted pl-3 text-xs leading-relaxed',
-        line.role === 'trader' ? 'text-foreground/80' : 'text-muted-foreground',
+        'border-l-2 border-line-strong pl-3 text-xs leading-relaxed',
+        line.role === 'trader' ? 'text-foreground' : 'text-text-2',
         !line.final && 'opacity-60'
       )}
     >

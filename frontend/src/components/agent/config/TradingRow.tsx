@@ -109,7 +109,7 @@ export function TradingRow() {
         after it.
       </p>
       {error ? (
-        <p role="alert" className="px-4 pb-4 text-sm text-destructive">
+        <p role="alert" className="px-4 pb-4 text-sm text-loss">
           {error}
         </p>
       ) : null}

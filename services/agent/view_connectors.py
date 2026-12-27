@@ -11,7 +11,9 @@ Security invariants
   ever needs an approval card, so a tool that would ask is refused, never asked.
 * **The same name rules as the agent.** ``spec.offers`` runs the plain-name,
   trading-action, allowlist, denylist and block checks ``call_mcp_tool`` runs,
-  and the tool must be in the server's current listing.
+  and the tool must be in the server's current listing and one the model may
+  call: a tool only the connector's own view calls (MCP Apps visibility) is
+  never read.
 * **Shown, never run.** The answer is data for the view; no media it names is
   fetched or kept.
 """
@@ -22,6 +24,7 @@ import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
+from services.agent.mcp import apps as mcp_apps
 from services.agent.mcp import client as mcp_client
 from services.agent.mcp import permissions as perms
 from services.agent.mcp import tool_names
@@ -116,6 +119,8 @@ def read(context: ToolContext, key: str, tool: str, args: dict[str, Any]) -> tup
     item = listed.get(tool)
     if item is None:
         raise ViewRefused(404, f"{connector.title} offers no tool named {tool}.", "off")
+    if not mcp_apps.model_visible(item):
+        raise ViewRefused(403, mcp_apps.APP_ONLY_REFUSAL.format(tool=tool, server=connector.title))
     if not reads_only(connector, item):
         raise ViewRefused(
             403, f"{tool} on {connector.title} is not marked read-only, so a view cannot read it."

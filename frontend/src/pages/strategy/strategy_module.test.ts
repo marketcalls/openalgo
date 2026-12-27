@@ -278,8 +278,8 @@ describe('P&L formatting', () => {
   // The two rules differ on purpose. A list is scanned, so a strategy that has
   // not traded should read as blank rather than as a real zero; a detail page
   // is read, so there a zero is a measurement.
-  it('renders zero as an em dash in the list and as 0.00 on the detail page', () => {
-    expect(formatListPnl(0)).toBe('—')
+  it('renders zero as the missing mark in the list and as 0.00 on the detail page', () => {
+    expect(formatListPnl(0)).toBe('--')
     expect(formatPnl(0)).toBe('0.00')
   })
 
@@ -290,11 +290,11 @@ describe('P&L formatting', () => {
     expect(formatPnl(-3)).toBe('-3.00')
   })
 
-  it('renders an absent figure as an em dash in both', () => {
-    expect(formatListPnl(null)).toBe('—')
-    expect(formatListPnl(undefined)).toBe('—')
-    expect(formatPnl(null)).toBe('—')
-    expect(formatPnl(Number.NaN)).toBe('—')
+  it('renders an absent figure as the missing mark in both', () => {
+    expect(formatListPnl(null)).toBe('--')
+    expect(formatListPnl(undefined)).toBe('--')
+    expect(formatPnl(null)).toBe('--')
+    expect(formatPnl(Number.NaN)).toBe('--')
   })
 })
 
@@ -316,9 +316,9 @@ describe('IST rendering', () => {
     expect(rendered.endsWith('IST')).toBe(true)
   })
 
-  it('renders a missing timestamp as an em dash', () => {
-    expect(formatIst(null)).toBe('—')
-    expect(formatIst(undefined)).toBe('—')
+  it('renders a missing timestamp as the missing mark', () => {
+    expect(formatIst(null)).toBe('--')
+    expect(formatIst(undefined)).toBe('--')
   })
 })
 

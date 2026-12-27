@@ -78,7 +78,7 @@ def _mask(field, value):
 def _entry(broker, env_values, env_name, live, saved):
     """One broker as Select Broker and Broker Configuration show it."""
     from utils.broker_keys import broker_exchanges, default_redirect_url
-    from utils.broker_setup_guide import guide
+    from utils.broker_setup_guide import docs_url, guide
 
     entry = guide(broker)
     if broker == env_name:
@@ -104,6 +104,7 @@ def _entry(broker, env_values, env_name, live, saved):
         "sign_in": entry["sign_in"],
         "exchanges": list(broker_exchanges(broker)),
         "banner": entry["banner"],
+        "docs_url": docs_url(broker),
         "fields": [
             {**f, "saved": _mask(f["key"], values.get(f["key"], ""))} for f in entry["fields"]
         ],

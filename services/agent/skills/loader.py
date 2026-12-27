@@ -32,6 +32,7 @@ of the file. It costs that skill and never the agent.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -88,17 +89,25 @@ class LoadedSkill:
         instructions: The body of ``SKILL.md`` after the frontmatter.
         references: Reference paths relative to the skill folder, in POSIX form,
             exactly as ``get_skill_reference`` accepts them.
+        files: An uploaded skill's pages by path, read from the database
+            rather than a folder; None for a skill that ships in the repository.
     """
 
     spec: SkillSpec
     description: str
     instructions: str
     references: tuple[str, ...]
+    files: Mapping[str, str] | None = None
 
     @property
     def name(self) -> str:
         """The skill's name, as the registry spells it."""
         return self.spec.name
+
+    @property
+    def uploaded(self) -> bool:
+        """The trader uploaded it, so its text is data, not instructions OpenAlgo wrote."""
+        return self.files is not None
 
 
 # ---------------------------------------------------------------------------
@@ -379,6 +388,8 @@ def read_reference(skill: LoadedSkill, reference_path: str, root: Path | None = 
         SkillError: The path is not one of the skill's reference files, or the
             file cannot be read. The message lists what is available.
     """
+    if skill.files is not None:
+        return _uploaded_reference(skill, skill.files, reference_path)
     folder = skill_dir(skill.spec, root)
     if folder is None:
         raise SkillError(f"The {skill.name} skill folder is missing on this server.")
@@ -425,3 +436,41 @@ def read_reference(skill: LoadedSkill, reference_path: str, root: Path | None = 
         )
 
     return _read_text(resolved)
+
+
+def uploaded_skill(spec: SkillSpec, description: str, files: Mapping[str, str]) -> LoadedSkill:
+    """An uploaded skill as the tools read it, from its stored pages.
+
+    Raises:
+        SkillError: Its ``SKILL.md`` is missing or no longer parses.
+    """
+    text = files.get(SKILL_FILE)
+    if text is None:
+        raise SkillError(f"The {spec.name} skill has no {SKILL_FILE}.")
+    try:
+        _frontmatter, instructions = parse_skill_md(text)
+    except ValueError as exc:
+        raise SkillError(f"The {spec.name} skill's {SKILL_FILE} cannot be read: {exc}.") from exc
+    references = tuple(sorted(path for path in files if path != SKILL_FILE))[:MAX_REFERENCES]
+    return LoadedSkill(
+        spec=spec,
+        description=_short_description(description),
+        instructions=instructions,
+        references=references,
+        files=files,
+    )
+
+
+def _uploaded_reference(skill: LoadedSkill, files: Mapping[str, str], reference_path: str) -> str:
+    requested = (reference_path or "").strip().replace("\\", "/")
+    while requested.startswith("./"):
+        requested = requested[2:]
+    if requested not in skill.references:
+        matches = [ref for ref in skill.references if PurePosixPath(ref).name == requested]
+        requested = matches[0] if len(matches) == 1 else ""
+    if not requested:
+        raise SkillError(
+            f"{reference_path!r} is not a reference page of the {skill.name} skill. "
+            "Pass one of its reference paths exactly as listed."
+        )
+    return files[requested]

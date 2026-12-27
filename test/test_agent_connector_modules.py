@@ -345,6 +345,15 @@ class TestAValidModule:
         with pytest.raises(AttributeError):
             module.slug = "other"  # type: ignore[misc]
 
+    def test_a_read_tool_may_name_the_shape_of_its_answer(self, tmp_path):
+        data = manifest()
+        data["servers"][0]["tools"][1]["shape"] = "ranking"
+        (server,) = validate_module(write_module(tmp_path, data)).servers
+
+        assert server.shape_of("get_corporate_actions") == "ranking"
+        assert server.shape_of("get_fundamentals") is None
+        assert server.shape_of("not_listed") is None
+
     def test_the_page_fields_are_optional_and_the_vendor_names_it_without_them(self, tmp_path):
         module = validate_module(write_module(tmp_path))
         assert module.display_name == "Example Data Ltd"
@@ -1028,6 +1037,16 @@ VECTORS: list[tuple[str, Any, str]] = [
         "a tool with an unknown field",
         lambda f, d: d["servers"][0]["tools"][0].update(icon="x.png"),
         "unknown fields: icon",
+    ),
+    (
+        "a shape that is not a view's",
+        lambda f, d: d["servers"][0]["tools"][0].update(shape="pie"),
+        "shape must be one of",
+    ),
+    (
+        "a shape on a write tool",
+        lambda f, d: d["servers"][0]["tools"][2].update(shape="table"),
+        "shape is for read tools only",
     ),
     # Examples
     (

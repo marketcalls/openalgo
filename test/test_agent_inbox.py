@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import types
 from collections.abc import Iterator
 from datetime import timedelta
@@ -18,8 +19,9 @@ from sqlalchemy import text
 
 from blueprints import agent as agent_routes
 from database import agent_db
+from database.agent_db import ChannelAccount
 from limiter import limiter
-from services.agent import check_backs, events, inbox, live_turns, routines
+from services.agent import channels, chat_bridge, check_backs, events, inbox, live_turns, routines
 from services.agent.engines import approvals
 from services.agent.switches import Switch
 from services.agent.unattended import ChannelResume, TurnStart
@@ -104,7 +106,7 @@ def turns(monkeypatch: pytest.MonkeyPatch, store: list[str], pings: list[Any]) -
     app = agent_app()
     with app.app_context():
         yield types.SimpleNamespace(
-            frames=frames, resumed=resumed, client=signed_in(app, USER), pings=pings
+            frames=frames, resumed=resumed, client=signed_in(app, USER), pings=pings, app=app
         )
     live_turns._reset_for_tests()
     stream_registry._reset_for_tests()
@@ -169,7 +171,7 @@ def call(turns: Any, method: str, path: str, body: Any = None) -> tuple[int, Any
 
 
 def conversation_on(surface: str) -> int:
-    """A conversation the trader asked on ``surface``: the Agent chat, or the Trading page's panel."""
+    """A conversation the trader asked on ``surface``: the Agent chat, or the Charts page's panel."""
     created, failure = agent_db.create_conversation(USER, title="t", surface=surface)
     assert created is not None, failure
     return int(created["id"])
@@ -639,6 +641,194 @@ class TestEngineRequests:
         assert pings == []
 
 
+#: How long a turn held at its card waits for the press; never reached when the press comes.
+PRESS_S = 30
+
+
+@pytest.fixture
+def held_at_the_card(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Hold each turn just after its ``confirm`` frame reaches its followers, until set.
+
+    That is the moment a chat app or the page shows the card: a press made then
+    comes before anything the turn does after its last frame.
+    """
+    pressed = threading.Event()
+    real = live_turns.LiveTurn.append
+
+    def append(turn: live_turns.LiveTurn, chunk: str) -> None:
+        real(turn, chunk)
+        if json.loads(chunk.removeprefix("data: ")).get("type") == "confirm":
+            pressed.wait(PRESS_S)
+
+    monkeypatch.setattr(live_turns.LiveTurn, "append", append)
+    return pressed
+
+
+def paired_link(kind: str) -> dict[str, Any]:
+    account = ChannelAccount(kind, "5550001", "5550001", "@trader")
+    assert channels.pair(account, channels.new_code(USER, kind).text).user_id == USER
+    link = agent_db.channel_link(kind, "5550001", "5550001")
+    assert link is not None and link.get("enabled") is True
+    return link
+
+
+class Pressing:
+    """A chat app whose trader presses Approve the moment a card arrives."""
+
+    def __init__(self, link: dict[str, Any], pressed: threading.Event) -> None:
+        self.link, self.pressed = link, pressed
+        self.answers: list[str] = []
+
+    def say(self, text: str) -> None:
+        pass
+
+    def working(self) -> None:
+        pass
+
+    def show(self, media: Any) -> bool:
+        return False
+
+    def ask(self, text: str, token: str, can_approve: bool, can_save: bool = False) -> None:
+        try:
+            self.answers.append(chat_bridge.decide(self.link, token, True, self))
+        finally:
+            self.pressed.set()
+
+
+class TestApprovedTheMomentItsCardShows:
+    @pytest.mark.parametrize("kind", ["telegram", "whatsapp"])
+    def test_a_chat_app_approve_pressed_as_the_card_arrives_resumes_the_run_once(
+        self,
+        turns: Any,
+        monkeypatch: pytest.MonkeyPatch,
+        held_at_the_card: threading.Event,
+        kind: str,
+    ) -> None:
+        turns.frames[1:1] = [frame(CONFIRM)]
+        chat = conversation()
+        monkeypatch.setattr(
+            chat_bridge,
+            "_connection",
+            chat_bridge._Connection(
+                turns.app, agent_routes.start_channel_turn, agent_routes.start_channel_resume
+            ),
+        )
+        app = Pressing(paired_link(kind), held_at_the_card)
+
+        followed = agent_routes.start_channel_turn(USER, chat, "Buy 1 SBIN", True)
+        chat_bridge.follow(followed, app, chat_bridge.Turn(USER, chat, True))
+
+        assert app.answers == [chat_bridge.APPROVED]
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (resumed,) = turns.resumed
+        assert (resumed["run_id"], resumed["decisions"]) == ("r1", {"call-1": True})
+        assert items() == []
+
+    @pytest.mark.parametrize("card", [CONFIRM, QUESTION])
+    def test_a_turn_waits_on_the_trader_from_the_moment_its_answer_is_stored(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, card: dict[str, Any]
+    ) -> None:
+        turns.frames[1:1] = [frame(card)]
+        chat = conversation()
+        awaited: list[bool] = []
+        real = live_turns.LiveTurn.mark_answered
+
+        def mark_answered(turn: live_turns.LiveTurn, **kwargs: Any) -> None:
+            real(turn, **kwargs)
+            if not awaited:
+                awaited.append(agent_routes._answer_awaited(chat, USER))
+
+        monkeypatch.setattr(live_turns.LiveTurn, "mark_answered", mark_answered)
+
+        turns.client.post(
+            f"{API}/chat/stream", json={"message": "Buy 1 SBIN", "conversation_id": chat}
+        ).get_data()
+
+        assert awaited == [True]
+
+    def test_a_card_held_back_still_goes_out_when_the_stream_fails_after_it(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = conversation()
+
+        def stream_run(*_args: Any, **_kwargs: Any) -> Iterator[str]:
+            yield frame(CONFIRM)
+            raise RuntimeError("the stream broke after its card")
+
+        monkeypatch.setattr(agent_routes.agent_stream, "stream_run", stream_run)
+
+        body = turns.client.post(
+            f"{API}/chat/stream", json={"message": "Buy 1 SBIN", "conversation_id": chat}
+        ).get_data(as_text=True)
+
+        assert '"type": "confirm"' in body
+        assert [item["run_id"] for item in items()] == ["r1"]
+
+    def test_the_page_approving_as_the_card_shows_resumes_the_run_once(
+        self, turns: Any, held_at_the_card: threading.Event
+    ) -> None:
+        turns.frames[1:1] = [frame(CONFIRM)]
+        chat = conversation()
+        pressing = signed_in(turns.app, USER)
+        answered: list[int] = []
+
+        asked = turns.client.post(
+            f"{API}/chat/stream",
+            json={"message": "Buy 1 SBIN", "conversation_id": chat},
+            buffered=False,
+        )
+        for chunk in asked.response:
+            if b'"type": "confirm"' in chunk and not answered:
+                approved = pressing.post(
+                    f"{API}/chat/confirm",
+                    json={
+                        "run_id": "r1",
+                        "session_id": "s1",
+                        "conversation_id": chat,
+                        "decisions": [{"id": "call-1", "approved": True, "tool": "place_order"}],
+                    },
+                )
+                approved.get_data()
+                answered.append(approved.status_code)
+                held_at_the_card.set()
+
+        assert answered == [200]
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (resumed,) = turns.resumed
+        assert (resumed["run_id"], resumed["decisions"]) == ("r1", {"call-1": True})
+        assert items() == []
+
+    def test_the_inbox_holds_the_approval_as_soon_as_its_card_shows(
+        self, turns: Any, held_at_the_card: threading.Event
+    ) -> None:
+        turns.frames[1:1] = [frame(CONFIRM)]
+        chat = conversation()
+        answering = signed_in(turns.app, USER)
+        answered: list[int] = []
+
+        asked = turns.client.post(
+            f"{API}/chat/stream",
+            json={"message": "Buy 1 SBIN", "conversation_id": chat},
+            buffered=False,
+        )
+        for chunk in asked.response:
+            if b'"type": "confirm"' in chunk and not answered:
+                listed = [item["id"] for item in items() if item["run_id"] == "r1"]
+                for item_id in listed:
+                    response = answering.post(
+                        f"{API}/inbox/{item_id}/answer", json={"decision": "approve"}
+                    )
+                    answered.append(response.status_code)
+                answered.append(len(listed))
+                held_at_the_card.set()
+
+        assert answered == [200, 1]
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        (resumed,) = turns.resumed
+        assert resumed["decisions"] == {"call-1": True}
+        assert items() == []
+
+
 class TestRoutes:
     def test_the_list_is_what_is_open_and_its_count(self, turns: Any) -> None:
         chat = conversation()
@@ -976,6 +1166,119 @@ class TestAPanelChat:
         assert status == 200, body
         assert wait_until(lambda: not live_turns.busy(chat, USER))
         assert [context.surface for context in contexts] == [surface]
+
+    @pytest.mark.parametrize(("asked", "later"), [("chart", "chat"), ("chat", "chart")])
+    def test_an_approval_resumes_on_its_own_turn_s_surface_after_a_later_question(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, asked: str, later: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, asked, "Buy SBIN")
+        item_id = inbox.approval_paused(
+            USER,
+            chat,
+            "chat",
+            "Buy SBIN",
+            {
+                "run_id": "paused",
+                "session_id": "session-1",
+                "requirements": [
+                    {"id": "req-1", "tool_call_id": "call-1", "tool_name": "place_order"}
+                ],
+            },
+        )
+        self.asked_on(chat, later, "And NIFTY?")
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"decision": "approve"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [asked]
+
+    def test_a_resumed_run_that_pauses_again_resumes_with_the_question_that_started_it(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        chat = conversation_on("chart")
+        asked = agent_routes._run_options_notice(
+            "high",
+            [],
+            False,
+            paper=True,
+            switches_off=frozenset({"connectors"}),
+            surface="chart",
+        )
+        agent_db.add_message(chat, "user", "Buy SBIN then INFY", notices=asked)
+        paused = {
+            "run_id": "run-1",
+            "session_id": "session-1",
+            "requirements": [{"id": "req-1", "tool_call_id": "call-1", "tool_name": "place_order"}],
+        }
+        inbox.turn_ended(USER, chat, None, "", inbox.TurnLeft(confirm=paused))
+        first = agent_db.inbox_item_of(USER, run_id="run-1")
+        assert first is not None
+        assert agent_db.settle_inbox_item(int(first["id"]), "trader", "approved")
+        later = agent_routes._run_options_notice("low", [], True, surface="chat")
+        agent_db.add_message(chat, "user", "And NIFTY?", notices=later)
+        again = {**paused, "requirements": [{"id": "req-2", "tool_call_id": "call-2"}]}
+        inbox.turn_ended(USER, chat, None, "", inbox.TurnLeft(confirm=again))
+        second = agent_db.inbox_item_of(USER, run_id="run-1")
+        assert second is not None and second["id"] != first["id"]
+        built: list[tuple[Any, Any]] = []
+
+        def build_agent(context: Any, *_args: Any, **kwargs: Any) -> object:
+            built.append((context, kwargs.get("reasoning_effort")))
+            return object()
+
+        monkeypatch.setattr(agent_routes.builder, "build_agent", build_agent)
+
+        status, body = call(turns, "post", f"/inbox/{second['id']}/answer", {"decision": "approve"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        [(context, effort)] = built
+        assert (context.surface, context.paper, context.web_search_enabled, effort) == (
+            "chart",
+            True,
+            False,
+            "high",
+        )
+        assert "connectors" in context.switches_off
+
+    def test_a_question_a_resumed_run_asks_keeps_the_question_that_started_the_run(
+        self, turns: Any
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, "chart", "Buy SBIN then INFY")
+        paused = {"run_id": "run-1", "session_id": "session-1", "requirements": [{"id": "r"}]}
+        inbox.turn_ended(USER, chat, None, "", inbox.TurnLeft(confirm=paused))
+        first = agent_db.inbox_item_of(USER, run_id="run-1")
+        assert first is not None
+        self.asked_on(chat, "chat", "And NIFTY?")
+        asked = {"id": "q-1", "questions": [{"question": "Which expiry?"}]}
+
+        inbox.turn_ended(USER, chat, None, "", inbox.TurnLeft(questions=[asked], run_id="run-1"))
+
+        question = agent_db.inbox_item_of(USER, request_id="q-1")
+        assert question is not None
+        assert question["card"]["question_id"] == first["card"]["question_id"]
+
+    @pytest.mark.parametrize(("asked", "later"), [("chart", "chat"), ("chat", "chart")])
+    def test_an_answer_runs_on_its_own_turn_s_surface_after_a_later_question(
+        self, turns: Any, monkeypatch: pytest.MonkeyPatch, asked: str, later: str
+    ) -> None:
+        chat = conversation_on("chart")
+        self.asked_on(chat, asked, "Sell a straddle")
+        item_id = inbox.question_asked(
+            USER, chat, "chat", "Straddle", {"id": "q-1", "questions": [{"question": "Expiry?"}]}
+        )
+        self.asked_on(chat, later, "And NIFTY?")
+        contexts = built_on(monkeypatch)
+
+        status, body = call(turns, "post", f"/inbox/{item_id}/answer", {"text": "A: Weekly"})
+
+        assert status == 200, body
+        assert wait_until(lambda: not live_turns.busy(chat, USER))
+        assert [context.surface for context in contexts] == [asked]
 
     @pytest.mark.parametrize("surface", ["chat", "chart"])
     def test_an_answer_runs_on_the_surface_its_question_was_asked_on(

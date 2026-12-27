@@ -11,7 +11,9 @@ from __future__ import annotations
 import ast
 import dataclasses
 import json
+import logging
 import os
+import re
 import socket
 import struct
 import sys
@@ -38,6 +40,10 @@ from services.agent.engines.approvals import RequestKind  # noqa: E402
 from services.agent.engines.bridge_tools import ExtraTool, ToolOutcome  # noqa: E402
 from services.agent.engines.claude import SPEC as CLAUDE_SPEC  # noqa: E402
 from services.agent.frames import Media, ToolEnd, Viz  # noqa: E402
+from services.agent.skills import registry as skill_registry  # noqa: E402
+
+#: Every skill turned on, as a bot the trader turned them on for runs.
+SKILLS_ON = frozenset(skill_registry.builtin_names())
 
 
 def _bridge_threads():
@@ -49,7 +55,6 @@ def switches(monkeypatch):
     """The database's trading and connector switches, set by the test, over one
     read of the connectors: the registry's cache can expire between two builds."""
     from services.agent import builder
-
     from services.agent.mcp import registry
 
     state = {"trading": False, "mcp": False}
@@ -253,6 +258,123 @@ def test_a_call_after_the_turn_closed_is_refused(bridge, quotes):
         client.close()
 
 
+class _HeldLink:
+    """A host link that takes requests and answers only when told to."""
+
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    def send(self, message: dict) -> None:
+        self.sent.append(message)
+
+
+class _Lines:
+    def __init__(self) -> None:
+        self.lines: list[dict] = []
+        self._lock = threading.Lock()
+
+    def write(self, data: bytes) -> None:
+        with self._lock:
+            self.lines.extend(json.loads(line) for line in data.splitlines() if line)
+
+    def flush(self) -> None:
+        pass
+
+    def of(self, method: str) -> list[dict]:
+        with self._lock:
+            return [line for line in self.lines if line.get("method") == method]
+
+
+def _line(message: dict) -> bytes:
+    return json.dumps({"jsonrpc": "2.0", **message}).encode()
+
+
+def test_a_waiting_call_that_asked_for_progress_gets_it_until_its_answer(monkeypatch):
+    monkeypatch.setattr(bridge_child, "PROGRESS_EVERY_S", 0.05)
+    link, out = _HeldLink(), _Lines()
+    server = bridge_child.Server(link, out)  # type: ignore[arg-type]
+    beats = threading.Thread(target=server.report_progress, daemon=True)
+    beats.start()
+
+    def beats_for(token: int) -> list[int]:
+        return [
+            line["params"]["progress"]
+            for line in out.of("notifications/progress")
+            if line["params"]["progressToken"] == token
+        ]
+
+    try:
+        for request_id, name, token in ((1, "place_order", 7), (3, "modify_order", 9)):
+            call = {"name": name, "arguments": {}, "_meta": {"progressToken": token}}
+            server.handle_line(_line({"id": request_id, "method": "tools/call", "params": call}))
+        plain = {"name": "get_quote", "arguments": {}}
+        server.handle_line(_line({"id": 2, "method": "tools/call", "params": plain}))
+        assert wait_until(lambda: len(beats_for(7)) >= 3, 10)
+
+        first = link.sent[0]
+        server._answer({"type": "result", "id": first["id"], "result": {"content": []}})
+        settled = len(beats_for(7))
+        after = len(beats_for(9))
+        assert wait_until(lambda: len(beats_for(9)) >= after + 3, 10)
+
+        assert len(beats_for(7)) == settled
+        assert {line["params"]["progressToken"] for line in out.of("notifications/progress")} == {
+            7,
+            9,
+        }
+        counts = beats_for(7)
+        assert counts == sorted(set(counts)) and counts[0] == 1
+        answered = [index for index, line in enumerate(out.lines) if line.get("id") == 1]
+        assert answered and all(
+            index < answered[0]
+            for index, line in enumerate(out.lines)
+            if line.get("method") == "notifications/progress"
+            and line["params"]["progressToken"] == 7
+        )
+    finally:
+        server.stop()
+        beats.join(5)
+    assert not beats.is_alive()
+
+
+def test_each_call_tells_the_host_whether_it_asked_for_progress():
+    link = _HeldLink()
+    server = bridge_child.Server(link, _Lines())  # type: ignore[arg-type]
+    asked = {"name": "place_order", "arguments": {}, "_meta": {"progressToken": "t"}}
+    server.handle_line(_line({"id": 1, "method": "tools/call", "params": asked}))
+    server.handle_line(
+        _line({"id": 2, "method": "tools/call", "params": {"name": "get_quote", "arguments": {}}})
+    )
+
+    assert [(sent["name"], sent["progress"]) for sent in link.sent] == [
+        ("place_order", True),
+        ("get_quote", False),
+    ]
+
+
+def test_a_call_the_engine_cancels_is_withdrawn_from_the_host_and_never_answered():
+    link, out = _HeldLink(), _Lines()
+    server = bridge_child.Server(link, out)  # type: ignore[arg-type]
+    call = {"name": "place_order", "arguments": {}, "_meta": {"progressToken": 7}}
+    server.handle_line(_line({"id": "a1", "method": "tools/call", "params": call}))
+    server.handle_line(_line({"id": "a2", "method": "tools/list"}))
+
+    for request_id in ("a1", "a2", "other", None, "a1"):
+        server.handle_line(
+            _line({"method": "notifications/cancelled", "params": {"requestId": request_id}})
+        )
+
+    forwarded, _listed, cancel = link.sent
+    assert cancel == {"type": "cancel", "id": forwarded["id"]}
+    server._answer({"type": "result", "id": forwarded["id"], "result": {"content": []}})
+    assert out.lines == []
+
+
+@pytest.mark.parametrize("token", [True, None, 1.5, {"a": 1}])
+def test_a_progress_token_that_is_not_a_string_or_whole_number_asks_for_none(token):
+    assert bridge_child._progress_token({"_meta": {"progressToken": token}}) is None
+
+
 def test_the_turns_page_record_is_noted_into_even_while_it_is_empty(bridge):
     pages = web_sources.WebPageLog()
     with bridge.open_session(_context(extras={web_sources.KEY: pages})) as session:
@@ -336,12 +458,27 @@ def test_the_tools_an_options_question_calls_first_are_sent_whole(bridge, switch
         "get_skill_reference",
     }
     looked_up = {"get_expiry_dates", "get_option_symbol", "get_depth", "stream_quotes"}
-    with bridge.open_session(_context(), defer_tools=True) as session:
+    with bridge.open_session(_context(skills=SKILLS_ON), defer_tools=True) as session:
         whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
         named = {tool["name"] for tool in session.listing if "_meta" in tool}
 
     assert opening <= whole
     assert looked_up <= named
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_with_no_skill_on_the_skill_card_is_sent_whole_and_no_skill_tool_at_all(
+    bridge, switches, surface
+):
+    switches["mcp"] = True
+    every_skill_off = tuple((name, name) for name in sorted(SKILLS_ON))
+    context = _context(surface=surface, skills_off=every_skill_off)
+    with bridge.open_session(context, defer_tools=True) as session:
+        whole = {tool["name"] for tool in session.listing if "_meta" not in tool}
+        listed = {tool["name"] for tool in session.listing}
+
+    assert "show_skill_setting" in whole
+    assert not {"get_skill_instructions", "get_skill_reference"} & listed
 
 
 def test_beside_the_chart_the_chart_tools_are_sent_whole_and_the_option_tools_by_name(
@@ -355,6 +492,19 @@ def test_beside_the_chart_the_chart_tools_are_sent_whole_and_the_option_tools_by
     assert {"read_chart", "analyse_chart", "find_patterns", "draw_levels", "draw_zone"} <= whole
     assert {"get_quote", "get_history", "show_setting"} <= whole
     assert {"get_option_chain", "plot_payoff", "draw_trendline", "clear_drawings"} <= named
+
+
+@pytest.mark.parametrize("surface", ["chat", "chart"])
+def test_every_tool_that_draws_figures_is_sent_whole_on_both_surfaces(bridge, switches, surface):
+    """A view tool sent by name is never opened, so the model never reads which figures it
+    draws: the chat 106 refusal of a web shareholding chart on Claude Code."""
+    switches["mcp"] = True
+    with bridge.open_session(_context(surface=surface), defer_tools=True) as session:
+        marks = {tool["name"]: tool.get("_meta") for tool in session.listing}
+
+    for name in ("show_data", "render_ui", prompts.UI_GUIDE_TOOL):
+        assert name in marks, name
+        assert marks[name] is None, f"{name} is sent by name on {surface}"
 
 
 def test_no_order_tool_is_listed_even_when_the_session_asked_for_trading(bridge, switches):
@@ -443,13 +593,13 @@ def test_an_engine_turn_is_taught_the_skills_it_can_read_and_a_bot_without_them_
 ):
     from services.agent.engines import chat as engine_chat
 
-    tools = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    tools = engine_chat.open_tools(_context(skills=SKILLS_ON), CLAUDE_SPEC)
     try:
         assert "get_skill_instructions" in tools.bridge.tool_names
         assert "skills" in {section.key for section in tools.sections}
     finally:
         tools.bridge.close()
-    without = engine_chat.open_tools(_context(toolkits=frozenset({"market"})), CLAUDE_SPEC)
+    without = engine_chat.open_tools(_context(), CLAUDE_SPEC)
     try:
         assert "get_skill_instructions" not in without.bridge.tool_names
         prompt = engine_chat.system_prompt(tools=without)
@@ -469,14 +619,14 @@ def test_an_engine_turn_the_trader_did_not_start_is_offered_no_save_and_told_so(
     def skills_of(tools):
         return next(section.body for section in tools.sections if section.key == "skills")
 
-    asked = engine_chat.open_tools(_context(), CLAUDE_SPEC)
+    asked = engine_chat.open_tools(_context(skills=SKILLS_ON), CLAUDE_SPEC)
     try:
         assert saves | listings <= set(asked.bridge.tool_names)
         assert nothing_saved not in skills_of(asked)
     finally:
         asked.bridge.close()
     for origin in ("routine", "watch", "check_back"):
-        woken = engine_chat.open_tools(_context(turn_origin=origin), CLAUDE_SPEC)
+        woken = engine_chat.open_tools(_context(turn_origin=origin, skills=SKILLS_ON), CLAUDE_SPEC)
         try:
             assert not saves & set(woken.bridge.tool_names)
             assert listings <= set(woken.bridge.tool_names)
@@ -502,7 +652,7 @@ def test_only_the_engine_toolkits_are_offered(bridge, switches):
     from services.agent import builder
 
     switches["trading"] = True
-    context = _context(trading_enabled=True, web_search_enabled=True)
+    context = _context(trading_enabled=True, web_search_enabled=True, skills=SKILLS_ON)
     key_of = {spec.resolve(): spec.key for spec in TOOLKITS}
     built = builder.run_toolkits(context)
     by_key = {key_of[type(kit)]: set(kit.get_functions()) for kit in built if type(kit) in key_of}
@@ -625,28 +775,50 @@ def test_the_guide_tool_answers_the_openui_reference_and_the_live_guidance(bridg
         try:
             client.initialize()
             openui = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+            dashboard = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "dashboard"})
             live = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "live"})
             unknown = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "sdk"})
         finally:
             client.close()
 
-    assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui", "live"]
+    assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui", "dashboard", "live"]
     assert "render_ui" in guide["description"] and "stream_quotes" in guide["description"]
     assert openui["isError"] is False
     assert openui["content"][0]["text"] == prompts.UI_GUIDES["openui"]
     assert prompts.OPENUI_LANG_SECTION.body in prompts.UI_GUIDES["openui"]
     assert "root = " in prompts.UI_GUIDES["openui"]
+    assert dashboard["isError"] is False
+    assert dashboard["content"][0]["text"] == prompts.UI_GUIDES["dashboard"]
+    assert "root = Dashboard(" in prompts.UI_GUIDES["dashboard"]
     assert live["isError"] is False
     assert live["content"][0]["text"] == prompts.UI_GUIDES["live"]
     assert prompts.LIVE_SECTION.body.strip() in prompts.UI_GUIDES["live"]
-    assert unknown["isError"] is True and "openui, live" in unknown["content"][0]["text"]
+    assert unknown["isError"] is True
+    assert "openui, dashboard, live" in unknown["content"][0]["text"]
 
 
-def test_a_bot_without_the_live_toolkit_is_offered_only_the_openui_guide(bridge):
+def test_the_guide_names_the_drawing_tools_as_an_engine_that_prefixes_them_calls_them(bridge):
+    """Claude Code read a bare render_ui in the guide, called it bare and was refused."""
+    with bridge.open_session(_context(), tool_prefix="mcp__{server}__") as session:
+        prefix = f"mcp__{session.name}__"
+        client = _client(session)
+        try:
+            client.initialize()
+            openui = client.call_tool(prompts.UI_GUIDE_TOOL, {"topic": "openui"})
+        finally:
+            client.close()
+
+    text = openui["content"][0]["text"]
+    assert f"{prefix}render_ui" in text
+    assert re.findall(r"(?<!\w)(?:render_ui|show_data|read_ui_guide)(?!\w)", text) == []
+    assert "root = " in text
+
+
+def test_a_bot_without_the_live_toolkit_is_offered_only_the_view_guides(bridge):
     bot_toolkits = frozenset({"market", "openui"})
     with bridge.open_session(_context(toolkits=bot_toolkits)) as session:
         (guide,) = [tool for tool in session.listing if tool["name"] == prompts.UI_GUIDE_TOOL]
-        assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui"]
+        assert guide["inputSchema"]["properties"]["topic"]["enum"] == ["openui", "dashboard"]
         assert "stream_quotes" not in guide["description"]
     with bridge.open_session(_context(toolkits=frozenset({"market"}))) as session:
         assert prompts.UI_GUIDE_TOOL not in session.tool_names
@@ -893,6 +1065,84 @@ def test_two_calls_of_one_tool_are_told_apart_by_their_arguments(bridge, monkeyp
         [nifty] = session.take_frames("plot_stub", {"symbol": "NIFTY"})
     assert isinstance(infy, Viz) and isinstance(nifty, Viz)
     assert (infy.spec, nifty.spec) == ({"s": "INFY"}, {"s": "NIFTY"})
+
+
+def _counting_toolkit():
+    """``plot_stub`` draws a chart that holds how many calls drew one before it."""
+    from services.agent.tools.base import OpenAlgoToolkit
+    from services.agent.viz_sink import emit, sink_of
+
+    drawn = []
+
+    class Counting(OpenAlgoToolkit):
+        def __init__(self, context):
+            self._sink = sink_of(context)
+            super().__init__(context, name="viz", tools=[self.plot_stub])
+
+        def plot_stub(self, symbol: str) -> str:
+            """Draw a stub chart.
+
+            Args:
+                symbol: The symbol.
+            """
+            drawn.append(symbol)
+            emit(self._sink, tool="plot_stub", kind="candles", spec={"s": symbol, "n": len(drawn)})
+            return "Drew it."
+
+    return Counting
+
+
+def _drawn(session, *symbols):
+    client = _client(session)
+    try:
+        client.initialize()
+        for symbol in symbols:
+            assert client.call_tool("plot_stub", {"symbol": symbol})["isError"] is False
+    finally:
+        client.close()
+
+
+def test_a_call_reported_with_a_key_its_tool_does_not_take_finds_its_frames(bridge, monkeypatch):
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", drawing_toolkit())
+    with bridge.open_session(_context()) as session:
+        _drawn(session, "NIFTY")
+        assert session.take_frames("plot_stub", {"symbol": "INFY", "toolSummary": "Plot"}) == []
+        [nifty] = session.take_frames("plot_stub", {"symbol": "NIFTY", "toolSummary": "Plot"})
+    assert isinstance(nifty, Viz) and nifty.spec == {"s": "NIFTY"}
+
+
+def test_two_calls_reported_apart_only_by_keys_their_tool_does_not_take_take_theirs_in_turn(
+    bridge, monkeypatch
+):
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", _counting_toolkit())
+    with bridge.open_session(_context()) as session:
+        _drawn(session, "NIFTY", "NIFTY")
+        [first] = session.take_frames("plot_stub", {"symbol": "NIFTY", "toolSummary": "Plot"})
+        [second] = session.take_frames("plot_stub", {"symbol": "NIFTY", "toolSummary": "Again"})
+        assert session.take_frames("plot_stub", {"symbol": "NIFTY"}) == []
+    assert (first.spec["n"], second.spec["n"]) == (1, 2)
+
+
+def test_a_card_no_reported_call_took_is_logged_by_its_tool_and_dropped_at_the_end(
+    bridge, monkeypatch, caplog
+):
+    spec = next(spec for spec in TOOLKITS if spec.key == "viz")
+    monkeypatch.setattr(spec, "cls", drawing_toolkit())
+    session = bridge.open_session(_context())
+    _drawn(session, "NIFTY", "SBIN", "INFY")
+    assert len(session.take_frames("plot_stub", {"symbol": "INFY"})) == 1
+
+    with caplog.at_level(logging.WARNING):
+        session.close()
+        session.close()
+
+    assert session.take_frames("plot_stub", {"symbol": "NIFTY"}) == []
+    lost = [record.getMessage() for record in caplog.records if "plot_stub" in record.getMessage()]
+    assert len(lost) == 1, lost
+    assert "2" in lost[0]
+    assert not [symbol for symbol in ("NIFTY", "SBIN", "INFY") if symbol in lost[0]]
 
 
 def _claude_turn(session):

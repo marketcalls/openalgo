@@ -23,7 +23,7 @@ from database.telegram_db import (
     get_bot_config,
     get_telegram_user_by_username,
 )
-from services.alerts.formatting import BOT_REPORT, AlertMessage, build_message
+from services.alerts.formatting import NOTICE_TYPES, AlertMessage, build_message
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -42,7 +42,7 @@ def _escape_markdown(text: str) -> str:
 
 
 def render_report(message: AlertMessage) -> str:
-    """A bot report in Telegram's Markdown, with the bot's own words escaped."""
+    """A bot report or a release notice in Telegram's Markdown, every line escaped."""
     lines = (_escape_markdown(line) for line in message.lines)
     return "\n".join([f"*{_escape_markdown(message.title)}*", *lines])
 
@@ -302,9 +302,10 @@ class TelegramAlertService:
 
         The persisted bot config (`is_active`) is the source of truth — it is set
         True on start_bot() and False on stop_bot(). Automatic alerts (order
-        events, Flow alerts) are sent through a separate HTTP path that does not
-        depend on the polling bot, so without this gate they would keep firing
-        while the bot is stopped (GitHub issue #1577). Explicit, human-initiated
+        events, Flow alerts) and the agent's replies in Telegram are sent
+        through a separate HTTP path that does not depend on the polling bot,
+        so without this gate they would keep firing while the bot is stopped
+        (GitHub issue #1577). Explicit, human-initiated
         sends (the /telegram admin test/broadcast buttons, the /notify API) do
         not use this gate.
         """
@@ -446,7 +447,7 @@ class TelegramAlertService:
             )
 
             # Format message
-            if order_type == BOT_REPORT:
+            if order_type in NOTICE_TYPES:
                 message = render_report(build_message(order_type, order_data, response))
             else:
                 template = self.alert_templates.get(order_type, "*Order Update*\n{details}")

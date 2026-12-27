@@ -215,16 +215,15 @@ chart again. openalgo-charts 2.7.5 colours the last-price tag by the last
 bar's own move, so the tag takes the tone too; otherwise a down day ending on
 an up bar shows a green tag on a red line.
 
-The colours are the chart theme's buy and sell pair (`CANDLE_PAIRS` in
+The colours are the candle pair (`CANDLE_PAIRS` in
 `frontend/src/lib/trading/chartTheme.ts`, which is `RETURN_COLORS`): the
 candles' own green and red, chosen per ground, dark in dark mode and in the
 analyzer, light otherwise. Every up and down price colour in a view reads
 that one pair through `returnColors(dark)`, so candles, lines, areas and
 sparklines agree in light, dark and analyzer mode. The `--buy` and `--sell`
-CSS variables in `index.css` were not used: they are blue (217 91% 60%) and
-orange (25 95% 53%), the order buttons' colours, and the analyzer does not
-redefine them, so they would draw the light values on the analyzer's dark
-ground.
+tokens are not used: they are the order sides' blue and orange, which the
+chart theme gives the engine's Buy and Sell, and an up day is an outcome,
+not a side.
 
 react-components 0.0.6 draws a mini chart at 100px at least, keeps only the
 latest points that fit (one per 20px), and scales from zero. A `Sparkline`
@@ -384,7 +383,17 @@ what the checks need (statements, calls, literals, member access), tested for
 parity on OpenUI's own spec fixtures (`spec/fixtures/1.0`, less its editing
 cases: a view is always a whole program). It refuses markup nested past 64
 levels or with more than 10,000 references to follow, rather than running out
-of stack. The browser runs the same checks through lang-core as a second line.
+of stack. Each component call is also checked against the library's
+parameters, which the generator writes from `library.toJSONSchema()` into
+`docs/prompt/openui-components.json`: more arguments than the component takes,
+a required one missing or `null`, or a literal outside the words a parameter
+takes (`Chart("doughnut", ...)`) is refused, naming the statement, with the
+signature and the allowed words. The browser runs the same checks through
+lang-core as a second line, and a part it still cannot draw is said on the
+view's Sources line until the program changes: "Part of this view could not be
+drawn. Ask again to redraw it." A warning, an argument past the last one and
+an optional argument the renderer drops leave the part drawn, so they add no
+such line.
 
 ## Actions
 
@@ -535,8 +544,10 @@ footer that says when; only the watchlist's trend lines read more, through
   `VizSink` that claims each chart under its lock, so Claude Code and Codex
   are capped the same way when their calls run on several workers. A
   chart past it is not drawn, and its tool answers "The chart for X is left
-  out: an answer shows at most 4 charts." Data tool cards and connector
-  sign-in cards are not counted.
+  out: an answer shows at most 4 charts." Data tool cards, connector
+  sign-in cards and `show_data` views are not counted; views have a cap of
+  their own (`viz_sink.MAX_TURN_VIEWS`, 4), so the five histories a comparison
+  reads leave room for the comparison.
 - **Chat apps** have no viz sink, so no card is drawn and the tool's answer
   carries the figures as before.
 - **Analyzer.** An account card read in Analyzer mode says so in its header.
@@ -579,6 +590,114 @@ reads the table once from the parsed tree:
 
 Links in a cell go through react-markdown's URL filter like any other link,
 so a `javascript:` address never becomes a live link.
+
+## Drawing a stored result: show_data
+
+A model that read figures asks for a view of them by name; it never types a
+figure into one. The tool (`services/agent/tools/show_data.py`) is offered to
+every bot on every surface and model kind (`bots.ALWAYS_OFFERED`).
+
+**Labels.** Every read's `<tool_result>` block is kept for the turn and its
+opening tag gains `result="r3-kqd"`: the read's place in the turn, then three
+letters drawn for the turn (`services/agent/data_results.py`). The hook that
+does it runs outermost, on the API path (`builder.tool_hooks`) and on the
+engine bridge (`bridge_tools.run_hooks`), so the label is on what each model
+kind is shown, connector and MCP reads included (`call_mcp_tool` is a bridge
+tool like any other). A failure, a tool that changes something and show_data's
+own answer get none. A turn keeps at most 100 results.
+
+**Choosing.** `show_data(shape, source, options, title)` reads the stored JSON
+as a table (`services/agent/data_table.py`) and the view is chosen in code
+(`services/agent/data_shapes.py`):
+
+| Shape | View |
+|---|---|
+| ranking | rank bars, or diverging bars when a figure is below zero |
+| change | diverging bars |
+| composition | donut, with a segmented bar beside it on the toggle |
+| composition_over_time | stacked bars |
+| range (before and after, low and high) | dumbbell |
+| meter (one value within its range) | meter |
+| series (one instrument's close in its own units; two to five indexed to 100) | lines |
+| compare (two to four rows of figures) | compare card |
+| headline | hero number |
+| anything else, or `auto` with no single fit | styled table |
+
+With `auto`, a connector read whose manifest names a `shape` for its tool
+(`connector.json`, see the connector guide) is drawn as that shape when its rows
+fit it; otherwise, and for every other read, a deterministic detector reads the
+columns (kinds, row count, a monotonic time column, shares that add up to 100)
+and picks the one shape they plainly fit. Figures a broker sends as text
+(`"342.50"`) are figures, except in id, token, code and symbol columns. A time
+is an epoch, an ISO date, a broker's order book clock (`17-Dec-2025 10:54:03`)
+or a month or quarter (`Mar 2026`); a time column whose figures are shares
+adding up to 100 at each time is parts over time. Rows that each name a
+different thing (a symbol, a company, an order id) are entries, never points on
+a line, so an order book, positions with their expiry and a results calendar
+stay tables whatever their times. A record nested in a row is read beside it;
+when two nested records share a name, as an option chain's CE and PE sides do,
+each is named by its side (CE LTP, PE LTP), and a chain's rows are named by
+their strike. A table reads 48 columns (an option chain with its Greeks is 41)
+and every column a view names; any more are named under the table, never
+dropped silently. A figure's format (percent, count,
+money) is read from the whole words of its key, so `pivot_point` is not open
+interest and `share_qty` is a count. A percent change is never a share of a
+whole. A connector read is read from
+the server's own answer, never the page around it, so prose is never drawn. A connector answer whose text is
+prose beside its `structuredContent` (the data its `outputSchema` declares)
+reaches the model as `{"summary": <text>, "data": <structuredContent>}`, so its
+rows are read and drawn like any other; a long answer's page, and a query over
+it, send their rows as `{"columns", "rows"}`, which is read as rows too. A result that does not fit the shape
+asked for is drawn as the table, with one line saying why. A dumbbell keeps
+every row on one axis from zero, so a before and after whose widest gap is
+under 3% of that axis (five stocks' day lows and highs at very different
+prices) is a table too: its two marks would read as one. `options` name columns (`value`, `values`), a `limit` and a
+`sort`, never a figure. The only figures computed are several instruments'
+lines indexed to 100 at their first shared date (the card says "Indexed to 100
+at" that date, and the Table side keeps the stored prices), the Other slice, a
+whole's total and a day's move in percent from a previous close and a price
+(shown on the Table side beside them), each from the stored values.
+
+A read that says it left rows out (`truncated`, a `rows_omitted`,
+`results_omitted` or `strikes_omitted` count, a connector page of several, a
+query that matched more rows than it returned) or holds more rows than the
+reader takes (500) is never ranked, totalled or traced: it is shown as a table
+whose line says what was left out. Views of several results lead their table
+with a Source column; results with different columns are a table each, named
+by their result. A chat app gets the view's table as text, grouped the Indian
+way, times as dates, with rows of every result. A routine run draws in a chat
+of its own, so its report, written into the bot's chat and sent to its
+channels, and a check-back's answer sent on carry each view's table in
+Markdown after the text (`data_text.tables_drawn`), escaped so a connector's
+label cannot become a link. A data tool's card goes the same way as its read's
+rows (a depth card as its last price and totals, then a Bids and an Asks
+table), its title naming when it was read and, in Analyzer mode, saying so. A
+`render_ui` view goes as the `Table` and `Chart` rows its program writes out,
+labelled as typed or with the sites it cites; a view that reads its figures
+with a Query adds nothing. A frame that cannot be read is left out and logged,
+so the turn still reports and sends what waits. A turn sent as text is told,
+in a prompt section of its own on every model kind
+(`prompts.SENT_AS_TEXT_SECTION`), to write those figures out in its answer;
+its opening, the heading of what is sent, stays its own.
+
+**Limits.**
+
+- A label from an earlier turn or another chat names other letters and is
+  refused with a sentence: only what this turn read is drawn. Two turns draw
+  the same three letters once in 6,859.
+- A view or page id is not a source: a saved view stores no data, it queries
+  in the browser.
+- Figures from web search, the engines' own web search included, are text, not
+  a stored result, so `show_data` refuses them and points to `render_ui`,
+  which draws them cited with `WebSources` (or labelled "Numbers typed by the
+  assistant"). A read whose answer is text is refused the same way. A table in
+  the answer may still be styled when its cells come from a stored result.
+
+**Evals.** The `views` suite (hermetic) and `views-live` (each model kind) ask
+42 view questions on the fixed market, NSE's connector, a custom server and a
+recorded web page, and score the view drawn, its figures against the answer
+key, the fallback's reason, the web view's citation and what is never drawn
+(`evals/trading/README.md`).
 
 ## Chat apps
 

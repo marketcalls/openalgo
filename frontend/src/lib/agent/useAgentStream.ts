@@ -56,7 +56,11 @@ import {
   withPendingEnded,
   withResolution,
 } from './engineRequests'
+import { failureOf } from './failedActions'
+import { putTurnStatus } from './liveStatus'
+import { readMcpApp } from './mcpApps/app'
 import { mergeMedia, readMedia } from './media'
+import { proseAfterStep } from './proseAfterStep'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
 import type { AgentReport } from './reports'
 import {
@@ -129,6 +133,8 @@ export interface AgentPendingConfirm {
   runId: string
   sessionId: string
   requirements: ConfirmRequirement[]
+  /** The chat's approval level in words when the run paused; null when not sent. */
+  level?: string | null
 }
 
 export interface AgentMessage {
@@ -181,10 +187,14 @@ export interface AgentMessage {
   report: AgentReport | null
   /** Who wrote a user message the trader did not type; null for the trader's own. */
   origin: MessageOrigin | null
+  /** A user message the running answer took in while it worked. */
+  sentMidTurn: boolean
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
   sessionId: string | null
+  /** When it was written, in epoch milliseconds; null when a stored row did not say. */
+  at: number | null
 }
 
 let messageSeq = 0
@@ -225,9 +235,11 @@ export function createAgentMessage(
     questions: [],
     report: null,
     origin: null,
+    sentMidTurn: false,
     streaming: false,
     runId: null,
     sessionId: null,
+    at: Date.now(),
     ...overrides,
   }
 }
@@ -276,6 +288,15 @@ function onCompactionFrame(
   }
   const divider = compactionMessage(frame.message_id, frame.by, frame.summary ?? '')
   setMessages((prev) => withCompaction(prev, divider))
+}
+
+/** The most a running call's streamed output keeps: its latest characters. */
+export const LIVE_OUTPUT_CHARS = 20_000
+
+/** A running call's output with the next piece added, keeping its latest characters. */
+export function liveOutput(sofar: unknown, piece: string): string {
+  const joined = (typeof sofar === 'string' ? sofar : '') + piece
+  return joined.length > LIVE_OUTPUT_CHARS ? joined.slice(-LIVE_OUTPUT_CHARS) : joined
 }
 
 function storedId(id: number | string | null | undefined): string | null {
@@ -330,8 +351,12 @@ function onSteeredFrame(
 ): void {
   const answered = answerSoFar(draft, frame)
   const stored = storedId(frame.message_id)
-  const question = createAgentMessage('user', frame.content, stored ? { id: stored } : {})
+  const question = createAgentMessage('user', frame.content, {
+    ...(stored ? { id: stored } : {}),
+    sentMidTurn: true,
+  })
   const split = answered ? [answered, question] : [question]
+  draft.at = Date.now()
   draft.content = ''
   draft.reasoning = ''
   draft.viz = []
@@ -367,7 +392,7 @@ export interface UseAgentStreamOptions {
    * at mount, so the agent sees the chart as it currently is.
    */
   getChartContext?: () => Record<string, unknown> | null
-  /** Applied by the `/trading` terminal. */
+  /** Applied by the `/charts` terminal. */
   onChartCommand?: (commands: AgentChartCommand[]) => void
   /** Every frame, before the hook folds it in, for a panel that needs the raw feed. */
   onFrame?: (frame: AgentFrame) => void
@@ -434,6 +459,8 @@ export interface UseAgentStreamResult {
   setConversation: (id: number | null, messages?: AgentMessage[]) => void
   /** Add a summary's divider at the end of the thread, once. */
   appendCompaction: (divider: AgentMessage) => void
+  /** Takes a divider out of the thread, as an undone fresh start. */
+  removeCompaction: (id: string) => void
 }
 
 // ---------------------------------------------------------------------------
@@ -555,10 +582,15 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         }
-        case 'token':
-          draft.content += frame.delta
+        case 'token': {
+          const step = draft.tools[draft.tools.length - 1]
+          draft.content +=
+            step?.at === draft.content.length
+              ? proseAfterStep(draft.content, frame.delta)
+              : frame.delta
           scheduleFlush()
           break
+        }
         case 'reasoning':
           draft.reasoning += frame.delta
           scheduleFlush()
@@ -602,9 +634,26 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'tool_start':
-          draft.tools = [...draft.tools, { id: frame.id, name: frame.name, args: frame.args ?? {} }]
+          draft.tools = [
+            ...draft.tools,
+            {
+              id: frame.id,
+              name: frame.name,
+              args: frame.args ?? {},
+              at: draft.content.length,
+              ...(frame.writes === true ? { writes: true } : {}),
+            },
+          ]
           scheduleFlush()
           break
+        case 'tool_output': {
+          const running = draft.tools.find((tool) => tool.id === frame.id)
+          if (running && running.ok === undefined) {
+            running.result = liveOutput(running.result, frame.text)
+            scheduleFlush()
+          }
+          break
+        }
         case 'tool_end': {
           // Matched by call id, never by name or position: one turn can run the
           // same tool more than once and the results come back interleaved.
@@ -614,6 +663,9 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             started.result = frame.result
             started.duration = frame.duration
             if (frame.loaded) started.loaded = true
+            if (frame.misnamed) started.misnamed = true
+            if (frame.declined) started.declined = true
+            Object.assign(started, failureOf(frame))
           } else {
             draft.tools = [
               ...draft.tools,
@@ -624,6 +676,9 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
                 result: frame.result,
                 duration: frame.duration,
                 ...(frame.loaded ? { loaded: true } : {}),
+                ...(frame.misnamed ? { misnamed: true } : {}),
+                ...(frame.declined ? { declined: true } : {}),
+                ...failureOf(frame),
               },
             ]
           }
@@ -640,6 +695,15 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           }
           break
         }
+        case 'mcp_app': {
+          const call = draft.tools.find((tool) => tool.id === frame.tool_id)
+          const app = readMcpApp(frame)
+          if (call && app && !call.app) {
+            call.app = app
+            scheduleFlush()
+          }
+          break
+        }
         case 'chart_command':
           optionsRef.current.onChartCommand?.(frame.commands ?? [])
           break
@@ -650,6 +714,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             runId: frame.run_id,
             sessionId: frame.session_id,
             requirements: frame.requirements ?? [],
+            level: frame.level ?? null,
           }
           draft.streaming = false
           scheduleFlush()
@@ -673,6 +738,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         case 'notice':
           draft.notices = [...draft.notices, { level: frame.level, message: frame.message }]
           scheduleFlush()
+          break
+        case 'status':
+          // Kept off the message list, so a frame re-renders only the line that shows it.
+          putTurnStatus(draft.id, { phrase: frame.phrase, step: frame.step })
           break
         case 'compaction':
           onCompactionFrame(frame, draft, setMessages)
@@ -780,6 +849,7 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
         setError(cause instanceof Error ? cause.message : 'The agent stream failed')
       } finally {
         draft.streaming = false
+        putTurnStatus(draft.id, null)
         draft.engineRequests = withPendingEnded(draft.engineRequests)
         // A run discarded for another conversation no longer owns the refs:
         // the run that conversation started may already be using them.
@@ -934,6 +1004,10 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     setMessages((prev) => (prev.some((item) => item.id === divider.id) ? prev : [...prev, divider]))
   }, [])
 
+  const removeCompaction = useCallback((id: string) => {
+    setMessages((prev) => prev.filter((item) => item.id !== id || item.role !== 'compaction'))
+  }, [])
+
   // Stop following on unmount. No cancel is posted: a chat answer goes on and
   // is stored for the next visit, and the server stops any other surface's
   // run once nobody follows it.
@@ -957,5 +1031,6 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
     reset,
     setConversation,
     appendCompaction,
+    removeCompaction,
   }
 }

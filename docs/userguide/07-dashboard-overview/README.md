@@ -2,7 +2,7 @@
 
 ## Open the Dashboard
 
-After connecting a broker, open `/dashboard` or choose **Dashboard** in the navigation bar. It shows funds from the current execution mode and the status of the symbol master download.
+After connecting a broker, open `/dashboard` or choose **Dashboard** in the side rail (or the top bar; on a phone, the bottom bar). It shows funds from the current execution mode and the status of the symbol master download.
 
 ## Account Cards
 
@@ -22,11 +22,11 @@ Funds load when the page opens and refresh after relevant order events and mode 
 
 The master-contract indicator shows **Checking**, **Downloading**, **Ready** (with a symbol count when available), or **Error**. OpenAlgo checks its status every five seconds until it is ready. Wait for readiness before searching for contracts or starting strategies that need symbol mappings.
 
-Use **Master Contract** from the profile menu to inspect the download. If it fails, check your broker connection and application logs.
+Use **Master Contract** in the side rail to inspect the download. If it fails, check your broker connection and application logs.
 
 ## Quick Access
 
-Dashboard cards link to OpenAlgo Symbols, Live Logs, Documentation, P&L Tracker, API Playground and Getting Started. The header provides the broker badge where space permits, the **Live/Analyze** badge and mode control, theme toggle and profile menu.
+Dashboard cards link to OpenAlgo Symbols, Live Logs, Documentation, P&L Tracker, API Playground and Getting Started. The header provides the broker badge where space permits, the **Live/Analyze** badge and mode control, theme toggle and profile menu. On a phone the mode control and theme toggle are at the top of **Menu**.
 
 The mode applies across this single-user instance. Turning Analyze off sends supported subsequent order requests to the live broker. Check running strategies and open positions before changing it; see [Analyzer Mode](../15-analyzer-mode/README.md).
 

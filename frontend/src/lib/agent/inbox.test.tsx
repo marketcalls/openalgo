@@ -85,6 +85,20 @@ describe('useInboxNotices', () => {
     expect(shown.notices).toEqual([expect.objectContaining({ tag: 'agent-inbox-3' })])
   })
 
+  it('says an alert channel stopped when WhatsApp logged OpenAlgo out', () => {
+    const { rerender } = renderHook(({ listed }) => useInboxNotices(listed, true), {
+      initialProps: { listed: view([]) },
+    })
+
+    rerender({
+      listed: view([item(4, { kind: 'channel', origin: 'channel', conversation_id: null })]),
+    })
+
+    expect(shown.notices).toEqual([
+      expect.objectContaining({ title: 'An alert channel stopped', tag: 'agent-inbox-4' }),
+    ])
+  })
+
   it('never notifies of a request the trader made in a chat they are in', () => {
     const { rerender } = renderHook(({ listed }) => useInboxNotices(listed, true), {
       initialProps: { listed: view([]) },
