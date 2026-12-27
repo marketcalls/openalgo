@@ -11,7 +11,7 @@ export interface ViewDashboardCase {
 
 const lead = (cards: string) => `root = Dashboard([lead])\nlead = Section("", [${cards}])`
 
-/** Charts drawn as rows with fixed columns, at a phone's width and in the /trading panel. */
+/** Charts drawn as rows with fixed columns, at a phone's width and in the /charts panel. */
 export const ROW_CHART_CASES: readonly ViewDashboardCase[] = [
   {
     name: 'dashboard-before-after',

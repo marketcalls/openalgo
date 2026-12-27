@@ -1,4 +1,4 @@
-"""Chart sync routes: the web saves its /trading setup for devices to read.
+"""Chart sync routes: the web saves its /charts setup for devices to read.
 
 ``PUT /chart-sync/api/state`` is the web's save and ``GET /chart-sync/api/summary``
 its own bookkeeping (the store's identity, revision and pruned contexts). Both

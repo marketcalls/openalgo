@@ -2,7 +2,7 @@
 OpenScript Blueprint.
 
 Stores and serves the trader's own OpenScript sources from
-``strategies/openscript`` to the /trading chart, which compiles each one in the
+``strategies/openscript`` to the /charts chart, which compiles each one in the
 browser and plots the result. Beside each source it stores the **compiled
 program** that browser produced.
 
@@ -40,7 +40,7 @@ no exception.
 
 **Why writes exist here and not in ``custom_indicators``.** A custom indicator
 is authored in a desktop editor and dropped in a folder. An OpenScript study is
-authored in /trading, so the page that writes it is the page that runs it.
+authored in /charts, so the page that writes it is the page that runs it.
 
 The folder sits under ``strategies/`` for the reason the indicators folder does:
 it is already the home for user authored content and is the path Docker keeps on

@@ -43,8 +43,9 @@ def _calendar_entries(year: int) -> tuple[frozenset[date], frozenset[date]]:
 
     The feed mixes three kinds of entry and they mean opposite things:
 
-    * ``TRADING_HOLIDAY`` closes equity trading. Most carry an open MCX
-      session, which this module ignores by design (not exchange-aware).
+    * ``TRADING_HOLIDAY`` closes the exchanges it names, and the day counts as
+      closed when NSE is one of them. Most carry an open MCX session, which
+      this module ignores by design (not exchange-aware).
     * ``SPECIAL_SESSION`` is the reverse - a session held on a day the market
       would otherwise be shut, such as Diwali Muhurat trading, which falls on a
       Sunday. Treating it as a closure would hide a real trading day and shift
@@ -76,9 +77,10 @@ def _calendar_entries(year: int) -> tuple[frozenset[date], frozenset[date]]:
                 except ValueError:
                     continue
                 kind = str(entry.get("holiday_type") or "").upper()
-                if kind == "SPECIAL_SESSION" or not (entry.get("closed_exchanges") or []):
+                closes = entry.get("closed_exchanges") or []
+                if kind == "SPECIAL_SESSION" or (not closes and kind != "TRADING_HOLIDAY"):
                     special.add(day)
-                elif kind == "TRADING_HOLIDAY":
+                elif kind == "TRADING_HOLIDAY" and "NSE" in closes:
                     closed.add(day)
                 # Other entry types leave trading open, so they are neither.
         else:

@@ -131,7 +131,7 @@ async function openWatchlist(page: Page, instruments: Instrument[]): Promise<Loc
 
   // A browser that has the watchlist open and has never changed it.
   await page.addInitScript(() => localStorage.setItem('oa-trading-panel', 'watchlist'))
-  await page.goto('/trading')
+  await page.goto('/charts')
 
   const panel = page.locator('#oa-panel-watchlist')
   await expect(panel).toBeVisible({ timeout: 60_000 })

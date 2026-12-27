@@ -228,25 +228,25 @@ which is exactly what a warmup gap should do.
 | `time` | wall-clock text (2.4.0) | `YYYY-MM-DD HH:MM` in the chart zone; `zonedStringToUtcSeconds` makes a bar time |
 
 Every input needs `key`, `type`, `label`, `default`. Valid sources: `open`,
-`high`, `low`, `close`, `hl2`, `hlc3`, `ohlc4`, `volume`. `/trading`'s dialog
+`high`, `low`, `close`, `hl2`, `hlc3`, `ohlc4`, `volume`. `/charts`'s dialog
 offers only the seven price sources in a `source` dropdown, though, so a
 `source` input defaulting to `volume` installs but shows no matching option,
 and once changed the user cannot pick volume again. For a study that may read
 volume, declare a `select` with explicit options (volume among them) and pass
 its value to `sourceValues`.
 
-**Those eight are all `/trading` takes** (six before 2.4.0). The library
+**Those eight are all `/charts` takes** (six before 2.4.0). The library
 added `symbol`, `session`, `multiline`, `price` and `timestamp` in 2.5.4, but
 the terminal's loader refuses a descriptor that declares one, and so does the
 validator (pitfall 25). There is no `enum` type. A renderer switches on
 `input.type` with no default case, so an unrecognised type is dropped in
 silence: the default still applies and the study computes correctly, while the
 control never appears and the user cannot change it. A session is a `text` input you parse
-yourself; a fixed set of choices is a `select`. `/trading`'s own dialog
+yourself; a fixed set of choices is a `select`. `/charts`'s own dialog
 whitelists input types, so `interval` and `time` reach it only once it lists
 them; on an older host they are dropped the same silent way.
 
-Any input may also carry `tooltip` (2.2.1), help text that `/trading`'s dialog
+Any input may also carry `tooltip` (2.2.1), help text that `/charts`'s dialog
 renders as a line under the input's row (the packaged widget shows it as a
 focusable `?` beside the label). A label has to stay short enough for a dense
 panel, so put the explanation here rather than in a parenthetical:
@@ -264,7 +264,7 @@ coerce: `Math.max(2, Math.floor(Number(settings.length) || 20))`.
 
 `group` buckets inputs in the dialog. `visibleWhen`, `activeWhen` and
 `inline` (2.5.6) are presentation hints the library's own form honours;
-`/trading`'s dialog ignores them, so every input shows on its own row.
+`/charts`'s dialog ignores them, so every input shows on its own row.
 
 ## Plots
 
