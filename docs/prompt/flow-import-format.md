@@ -1524,7 +1524,7 @@ a percentage calculation would divide by zero. Guard on `open_quantity` before
 reading a leg.
 
 **A leg ends with its position.** An intraday (MIS) leg is flat from the next
-trading day on, except on a crypto venue. Closing the whole position with
+trading day (03:00 IST) on, except on a crypto venue. Closing the whole position with
 **Close** on the Positions page, or the sandbox closing it with **Close All** or
 its own square-off, ends every strategy's leg in that contract at the price the
 closing order filled at. **Close All** in Live does not, because the broker

@@ -243,13 +243,14 @@ def test_an_upgrade_changes_no_figure_and_neither_does_settling(own_book, monkey
     for number in range(14):
         day += timedelta(days=draw.choice([0, 0, 1]))
         monkeypatch.setattr(book, "_session_date", day.isoformat)
+        monkeypatch.setattr(book, "get_exchange_date", day.isoformat)
         symbol = "SBIN" if number in (0, 6) else draw.choice(["SBIN", "INFY"])
         fill = (draw.choice(["BUY", "SELL"]), draw.randint(1, 5) * 10, draw.randint(90, 110))
         for strategy in ("One leg", "Upgraded"):
             trade(mode, f"{strategy}-{number}", *fill, strategy=strategy, symbol=symbol)
         if number == 5:
             forget_modes("Upgraded")
-            undecided = len(book.get_undecided_legs(strategy="Upgraded"))
+            _legs, undecided = book.get_counted_legs("live", strategy="Upgraded")
         if number > 5:
             own = (draw.choice(["BUY", "SELL"]), draw.randint(1, 5) * 10, draw.randint(90, 110))
             for strategy in ("Upgraded", "Other mode"):
@@ -313,7 +314,7 @@ def test_settling_covers_the_users_legs_and_those_without_an_owner(own_book):
     book.db_session.commit()
 
     assert settle_undecided("Breakout", "sandbox", USER) == 2
-    assert [leg["quantity"] for leg in book.get_undecided_legs()] == [5.0]
+    assert [leg["quantity"] for leg in book.get_counted_legs("live")[0]] == [5.0]
 
     assert settle_undecided("Breakout", "sandbox", None) == 1
 

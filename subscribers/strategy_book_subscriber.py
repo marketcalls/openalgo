@@ -9,17 +9,21 @@ modified:
   orderid -> strategy mapping is recorded here.
 * ``order.update`` reports fills. The mapping is looked up and the unseen
   portion of the fill is booked against that strategy's position.
-* ``position.closed``, and in the sandbox the order's own strategy name, say
-  that an order closes the whole position in a contract: Close on the Positions
-  page, Close All and the square-off in the sandbox. Once it has filled
-  completely, every leg in that contract ends. Close All in Live names no
-  order, so it ends none.
+* ``position.closed``, and in the sandbox a square-off order that left nothing
+  of the position, say that an order closes the whole position in a contract:
+  Close on the Positions page, Close All in the sandbox. Once it has filled
+  completely, it ends what every leg in that contract held when it was
+  recorded. Close All in Live names no order, so it ends none.
 
 Both live and analyze (sandbox) orders publish these events, and each says
 which it is, so the book keeps the two apart. Orders placed through ``/api/v1``
 are tracked exactly like Flow-placed ones as long as they carry a ``strategy``.
 """
 
+from sqlalchemy import select
+
+from database.sandbox_db import SandboxPositions
+from database.sandbox_db import engine as sandbox_engine
 from database.strategy_book_db import (
     LIVE,
     SANDBOX,
@@ -125,9 +129,24 @@ def on_position_closed(event) -> None:
 
 
 def on_sandbox_order_filled(event) -> None:
-    """Record a square-off order of the sandbox, which is named nowhere else."""
-    if event.strategy == _SQUARE_OFF:
+    """Record a square-off order of the sandbox, which is named nowhere else.
+
+    The name alone does not say so, because an API caller may send any name.
+    """
+    if event.strategy == _SQUARE_OFF and _sandbox_is_flat(event):
         _record_close(event, _SQUARE_OFF)
+
+
+def _sandbox_is_flat(event) -> bool:
+    """Whether the sandbox position a filled order was in holds nothing any more."""
+    left = select(SandboxPositions.quantity).filter_by(
+        user_id=_user_id(event),
+        symbol=event.symbol,
+        exchange=event.exchange,
+        product=event.product,
+    )
+    with sandbox_engine.connect() as conn:
+        return conn.execute(left).scalar() == 0
 
 
 def on_batch_completed(event) -> None:

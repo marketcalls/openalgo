@@ -34,13 +34,15 @@ Design notes:
   `average_price`. A position flipping through zero realizes the closed leg
   and reopens the remainder at the fill price.
 * **A leg ends with its position.** An intraday leg is flat from the next
-  session on (`_held`), except on a crypto venue, which carries MIS over. What
-  the broker's square-off realized is not known, so nothing is booked for it.
-  An order that closes a whole position (`record_closing_order`) ends every leg
-  in that contract at its own fill price, once it has filled completely.
-* **Delivery shares are holdings from the next session on**, and the position
-  book then lists only what that session trades (`_in_position`). A leg holds
-  both, because its strategy does, so a close ends only the part in the position.
+  exchange day on (`_held`), except on a crypto venue, which carries MIS over.
+  What the broker's square-off realized is not known, so nothing is booked for
+  it. An order that closes a whole position (`record_closing_order`) ends what
+  every leg in that contract held when it was recorded, at its own fill price,
+  once it has filled completely.
+* **Delivery shares are holdings from the next exchange day on**, and the
+  position book then lists only what that day trades (`_in_position`). A leg
+  holds both, because its strategy does, so a close ends only the part in the
+  position.
 * **Realized P&L accumulates**; `today_realized` resets on the first fill of
   a new trading date, which keeps it aligned with the ~3 AM IST session
   rollover without needing a scheduler.
@@ -58,6 +60,7 @@ from datetime import datetime, timedelta
 from typing import Any, Literal, TypedDict
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     Column,
     DateTime,
@@ -79,6 +82,7 @@ from database.engine_factory import create_db_engine
 from utils.constants import CRYPTO_EXCHANGES
 from utils.env_config import env_int
 from utils.logging import get_logger
+from utils.session import get_exchange_date, get_trading_session_date
 
 logger = get_logger(__name__)
 
@@ -132,8 +136,8 @@ class StrategyOrderTag(Base):
     # True for an order that closes the whole position in its contract. It has
     # no leg of its own: its fill ends the legs the strategies hold there.
     closes_position = Column(Boolean, nullable=False, default=False, server_default=false())
-    # The side of the fills booked so far. NULL until the first one.
-    action = Column(String(10), nullable=True)
+    # What that position held of each leg when the order was recorded, by leg id.
+    legs_at_close = Column(JSON, nullable=True)
     # Cumulative quantity already booked for this order, so a repeated or
     # partial-fill update only contributes its unseen delta.
     applied_quantity = Column(Float, nullable=False, default=0.0)
@@ -189,8 +193,11 @@ class StrategyPosition(Base):
     average_price = Column(Float, nullable=False, default=0.0)
     realized_pnl = Column(Float, nullable=False, default=0.0)
     today_realized_pnl = Column(Float, nullable=False, default=0.0)
+    #: The session of the last fill: today_realized_pnl is of that session.
     trade_date = Column(String(10), nullable=True)
-    #: Held before the first fill of trade_date. NULL when that is not known.
+    #: The exchange day of the last fill. NULL when an older version booked it.
+    traded_on = Column(String(10), nullable=True)
+    #: Held before the first fill of that day. NULL when that is not known.
     session_start_quantity = Column(Float, nullable=True)
     updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
 
@@ -215,8 +222,11 @@ class StrategyCarriedLeg(Base):
     average_price = Column(Float, nullable=False, default=0.0)
     realized_pnl = Column(Float, nullable=False, default=0.0)
     today_realized_pnl = Column(Float, nullable=False, default=0.0)
+    #: The session of the last fill: today_realized_pnl is of that session.
     trade_date = Column(String(10), nullable=True)
-    #: Held before the first fill of trade_date. NULL when that is not known.
+    #: The exchange day of the last fill. NULL when an older version booked it.
+    traded_on = Column(String(10), nullable=True)
+    #: Held before the first fill of that day. NULL when that is not known.
     session_start_quantity = Column(Float, nullable=True)
     updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
 
@@ -337,8 +347,8 @@ _ADDED_COLUMNS = (
     ),
     (
         "strategy_order_tags",
-        "action",
-        text("ALTER TABLE strategy_order_tags ADD COLUMN action VARCHAR(10)"),
+        "legs_at_close",
+        text("ALTER TABLE strategy_order_tags ADD COLUMN legs_at_close JSON"),
     ),
     (
         "strategy_pending_fills",
@@ -350,8 +360,18 @@ _ADDED_COLUMNS = (
     ),
     (
         "strategy_positions",
+        "traded_on",
+        text("ALTER TABLE strategy_positions ADD COLUMN traded_on VARCHAR(10)"),
+    ),
+    (
+        "strategy_positions",
         "session_start_quantity",
         text("ALTER TABLE strategy_positions ADD COLUMN session_start_quantity FLOAT"),
+    ),
+    (
+        "strategy_carried_legs",
+        "traded_on",
+        text("ALTER TABLE strategy_carried_legs ADD COLUMN traded_on VARCHAR(10)"),
     ),
     (
         "strategy_carried_legs",
@@ -361,29 +381,22 @@ _ADDED_COLUMNS = (
 )
 
 
-def add_missing_columns(bind: Engine, *, dry_run: bool = False) -> list[str]:
+def add_missing_columns(bind: Engine) -> None:
     """Add columns introduced after a table's first release. Idempotent.
 
     create_all() only creates missing *tables*, so an install that already has
     them would otherwise never gain a column and every query against the model
     would fail. A failure therefore propagates, so the book stays uninitialized
     and startup retries it.
-
-    Returns:
-        The columns added, or to be added in a dry run, as ``table.column``.
     """
     found = inspect(bind)
     tables = found.get_table_names()
-    added = []
     for table, column, statement in _ADDED_COLUMNS:
         if table not in tables or column in {c["name"] for c in found.get_columns(table)}:
             continue
-        if not dry_run:
-            with bind.begin() as conn:
-                conn.execute(statement)
-            logger.info(f"Strategy book DB: added {table}.{column}")
-        added.append(f"{table}.{column}")
-    return added
+        with bind.begin() as conn:
+            conn.execute(statement)
+        logger.info(f"Strategy book DB: added {table}.{column}")
 
 
 def _session_date() -> str:
@@ -394,36 +407,41 @@ def _session_date() -> str:
     even IST on a host outside India.
     """
     try:
-        from utils.session import get_trading_session_date
-
         return get_trading_session_date()
     except Exception:
         logger.exception("Could not resolve trading session date; falling back to local date")
         return datetime.now().date().isoformat()
 
 
-def _held(leg: Any, figures: Any, today: str) -> tuple[float, float]:
-    """What a leg holds in the session ``today``: signed quantity and average price.
+def _traded_today(figures: Any) -> bool:
+    """Whether the last fill of a leg was on the current exchange day."""
+    if figures.traded_on is None:
+        return figures.trade_date == _session_date()
+    return figures.traded_on == get_exchange_date()
+
+
+def _held(leg: Any, figures: Any) -> tuple[float, float]:
+    """What a leg holds now: signed quantity and average price.
 
     The broker and the sandbox both square an intraday position off on its own
     day, without an order from the strategy. A crypto venue carries it over.
     """
     intraday = leg.product == "MIS" and leg.exchange not in CRYPTO_EXCHANGES
-    if intraday and figures.trade_date != today:
+    if intraday and not _traded_today(figures):
         return 0.0, 0.0
     return float(figures.quantity or 0), float(figures.average_price or 0)
 
 
-def _in_position(leg: Any, figures: Any, today: str) -> float | None:
+def _in_position(leg: Any, figures: Any) -> float | None:
     """What the position book lists of a leg, signed, or None when that is not known.
 
-    Of delivery shares it lists what the session traded: the rest are holdings.
+    Of delivery shares it lists what the day traded: the rest are holdings.
     A crypto venue has no holdings, so what was bought stays in its position book.
     """
-    quantity, _average = _held(leg, figures, today)
+    quantity, _average = _held(leg, figures)
     if leg.product != "CNC" or leg.exchange in CRYPTO_EXCHANGES:
         return quantity
-    if figures.trade_date != today:
+    if not _traded_today(figures):
         return 0.0
     before = figures.session_start_quantity
     return None if before is None else quantity - before
@@ -441,8 +459,8 @@ def record_closing_order(
 ) -> bool:
     """Remember an order that closes the whole position in a contract. Ignores duplicates.
 
-    Once it has filled completely, every leg of that user in that contract and
-    mode ends. Refused when the user or any part of the contract is not known,
+    Once it has filled completely, it ends what every leg of that user in that
+    contract and mode holds now. Refused when the user or any part of the contract is not known,
     because the legs it ended could then be another position's.
     """
     if not (user_id and symbol and exchange and product):
@@ -507,18 +525,23 @@ def _record_order_tag_locked(
         )
         if existing:
             return True
-        db_session.add(
-            StrategyOrderTag(
-                orderid=str(orderid),
-                mode=mode,
-                user_id=user_id or "",
-                strategy=strategy,
-                symbol=symbol or "",
-                exchange=exchange or "",
-                product=product or "",
-                closes_position=closes_position,
-            )
+        tag: Any = StrategyOrderTag(
+            orderid=str(orderid),
+            mode=mode,
+            user_id=user_id or "",
+            strategy=strategy,
+            symbol=symbol or "",
+            exchange=exchange or "",
+            product=product or "",
+            closes_position=closes_position,
         )
+        if closes_position:
+            tag.legs_at_close = {
+                str(leg.id): part
+                for leg, figures in _legs_closed_by(tag, mode)
+                if (part := _in_position(leg, figures))
+            }
+        db_session.add(tag)
         db_session.commit()
     except Exception:
         db_session.rollback()
@@ -717,7 +740,6 @@ def _apply_fill_locked(
     incremental_notional = cumulative_notional - float(tag.applied_notional or 0)
     price = incremental_notional / delta if delta else float(average_price or 0)
     signed = delta if str(action).upper() == "BUY" else -delta
-    today = _session_date()
 
     try:
         contract = dict(contract_of(tag))
@@ -726,12 +748,11 @@ def _apply_fill_locked(
         if leg is None:
             leg = StrategyPosition(**contract, mode=mode)
             db_session.add(leg)
-        _book(leg, leg, signed, price, today)
+        _book(leg, leg, signed, price)
         if UNDECIDED in legs:
-            _book(legs[UNDECIDED], _carried(legs[UNDECIDED], mode), signed, price, today)
+            _book(legs[UNDECIDED], _carried(legs[UNDECIDED], mode), signed, price)
 
         tag.mode = mode
-        tag.action = "BUY" if signed > 0 else "SELL"
         tag.applied_quantity = filled_quantity
         tag.applied_notional = cumulative_notional
         db_session.commit()
@@ -779,16 +800,20 @@ def copy_figures(source: Any, target: Any) -> None:
         "realized_pnl",
         "today_realized_pnl",
         "trade_date",
+        "traded_on",
         "session_start_quantity",
     ):
         setattr(target, name, getattr(source, name))
 
 
-def _book(leg: Any, figures: Any, signed: float, price: float, today: str) -> None:
+def _book(leg: Any, figures: Any, signed: float, price: float) -> None:
     """Net ``signed`` more at ``price`` into a leg, whose figures may be a carried row's."""
-    quantity, average = _held(leg, figures, today)
-    if figures.trade_date != today:
+    quantity, average = _held(leg, figures)
+    if not _traded_today(figures):
         figures.session_start_quantity = quantity
+    figures.traded_on = get_exchange_date()
+    today = _session_date()
+    if figures.trade_date != today:
         figures.today_realized_pnl = 0.0
         figures.trade_date = today
     figures.quantity, figures.average_price, realized = _net(quantity, average, signed, price)
@@ -796,48 +821,41 @@ def _book(leg: Any, figures: Any, signed: float, price: float, today: str) -> No
     figures.today_realized_pnl = float(figures.today_realized_pnl or 0) + realized
 
 
-def _end_legs(close: Any, filled_quantity: float, price: float, mode: BookMode) -> None:
-    """End what the position held of every leg, once a close order filled completely.
-
-    Delivery shares that are holdings were not in the position and stay with
-    their strategy. Where it is not known how many are, the leg is left alone.
+def _legs_closed_by(close: Any, mode: BookMode) -> list[tuple[Any, Any]]:
+    """The legs in the contract of a close order, each with the row of its figures.
 
     An undecided leg ends in this mode only: the other mode's position, if it
     was that one, is still open.
+    """
+    contract = {name: getattr(close, name) for name in ("symbol", "exchange", "product")}
+    legs = _narrowed(
+        db_session.query(StrategyPosition).filter_by(**contract), owners_of(close.user_id), None
+    ).filter(StrategyPosition.mode.in_((mode, UNDECIDED)))
+    return [(leg, leg if leg.mode == mode else _carried(leg, mode)) for leg in legs]
 
-    A leg keeps what its strategy traded with orders placed after the close,
-    because that was not part of the position closed: a close can rest at the
-    broker, or be reported late, while the strategy goes on trading. What is
-    taken never exceeds what the leg holds now, or what it sold out of its
-    holdings and has not bought back.
+
+def _end_legs(close: Any, filled_quantity: float, price: float, mode: BookMode) -> None:
+    """End what the position held of every leg, once a close order filled completely.
+
+    That is what it held when the close was recorded. A close can rest at the
+    broker, or be reported late, and what was booked in the meantime was not
+    part of the position closed. Neither are delivery shares that are holdings.
+    Where it is not known how many are, the leg is left alone.
+
+    What is taken never exceeds what the leg holds now, or what it sold out of
+    its holdings and has not bought back: an exit that filled before the close
+    may be reported after it.
 
     The filled quantity is stored on the close in the same commit, so a close
     reported again finds it and cannot end the next position.
     """
-    today = _session_date()
-    owners = owners_of(close.user_id)
-    contract = {name: getattr(close, name) for name in ("symbol", "exchange", "product")}
+    held_then = close.legs_at_close or {}
     ended = set()
     try:
-        traded_since: dict[tuple[str, str], float] = {}
-        for order in (
-            db_session.query(StrategyOrderTag)
-            .filter_by(mode=mode, closes_position=False, **contract)
-            .filter(StrategyOrderTag.id > close.id, StrategyOrderTag.action.isnot(None))
-        ):
-            signed = float(order.applied_quantity or 0) * (1 if order.action == "BUY" else -1)
-            trader = (order.user_id, order.strategy)
-            traded_since[trader] = traded_since.get(trader, 0.0) + signed
-
-        for leg in _narrowed(
-            db_session.query(StrategyPosition).filter_by(**contract), owners, None
-        ).filter(StrategyPosition.mode.in_((mode, UNDECIDED))):
-            figures = leg if leg.mode == mode else _carried(leg, mode)
-            quantity, average = _held(leg, figures, today)
-            part = _in_position(leg, figures, today)
-            if part is None:
-                continue
-            closed = part - traded_since.get((leg.user_id, leg.strategy), 0.0)
+        for leg, figures in _legs_closed_by(close, mode):
+            closed = held_then.get(str(leg.id), 0.0)
+            quantity, average = _held(leg, figures)
+            part = _in_position(leg, figures) or 0.0
             most = max(quantity, part) if closed > 0 else min(quantity, part)
             if closed * most <= 0:
                 continue
@@ -847,7 +865,7 @@ def _end_legs(close: Any, filled_quantity: float, price: float, mode: BookMode) 
                 continue
             # Without a price the P&L is not known, so none is booked: a fill
             # at zero would read as the loss of the whole position.
-            _book(leg, figures, -min(closed, most, key=abs), price or average, today)
+            _book(leg, figures, -min(closed, most, key=abs), price or average)
             ended.add(leg.strategy)
 
         close.applied_quantity = filled_quantity
@@ -893,17 +911,6 @@ def get_strategy_legs(
             strategy - so an unknown book is raised, never rendered as zero.
     """
     return _read_legs(mode, _only_user(user_id), strategy)
-
-
-def get_undecided_legs(
-    user_id: str | None = None, strategy: str | None = None
-) -> list[StrategyLeg]:
-    """The legs that may hold Live trades, Sandbox trades or both, as they were left.
-
-    Raises:
-        StrategyBookUnavailable: as `get_strategy_legs`.
-    """
-    return _read_legs(UNDECIDED, _only_user(user_id), strategy)
 
 
 def get_counted_legs(
@@ -1002,7 +1009,7 @@ def _read_legs(
 
 
 def _as_leg(leg: Any, figures: Any, today: str) -> StrategyLeg:
-    quantity, average = _held(leg, figures, today)
+    quantity, average = _held(leg, figures)
     return {
         "strategy": leg.strategy,
         "symbol": leg.symbol,

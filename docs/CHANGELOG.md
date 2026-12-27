@@ -47,19 +47,26 @@ fix, live in [docs/releases](releases/).
   held. In Sandbox, **Close All** and the automatic square-off do the same.
 - **An intraday (MIS) position no longer carries into the next trading day.** The
   broker squares it off without telling OpenAlgo, so the strategy went on holding
-  it. Crypto positions do carry over, as they do at the exchange.
+  it. It ends at 03:00 IST, also if you set another `SESSION_EXPIRY_TIME`. Crypto
+  positions do carry over, as they do at the exchange.
 - Nothing ends until the closing order has filled completely. One that is
   rejected, cancelled or filled in part changes nothing, and neither does a
-  close of another contract, product or mode.
+  close of another contract, product or mode. What a strategy buys or sells while
+  the closing order waits stays with it.
 - **Closing a delivery (CNC) position ends only what was traded that day.** Shares
   bought earlier are in your holdings and are not sold by it, so they stay with
   the strategy and no profit is booked for them.
-- **What is not covered:** **Close All** in Live, because the broker does not say
-  which orders it placed, and a position closed in the broker's own app. An
-  intraday position then ends with the day; any other stays with the strategy.
-  With a broker that sends OpenAlgo no order updates, **Close** in Live is not
-  seen either. A position that counts in both modes ends only in the mode you
-  close it in.
+- **What is not covered:**
+  - **Close All** in Live, because the broker does not say which orders it
+    placed, and a position closed in the broker's own app. An intraday position
+    then ends with the day; any other stays with the strategy. With a broker that
+    sends OpenAlgo no order updates, **Close** in Live is not seen either.
+  - An intraday position you convert to CNC or NRML. OpenAlgo is not told, so the
+    strategy still shows it as intraday, and no longer has it the next day.
+  - A contract that expired. It keeps its last quantity, as before.
+  - An order that filled before you pressed **Close** and that the broker reports
+    after it. It stays with the strategy.
+  - A position that counts in both modes ends only in the mode you close it in.
 - **Upgrade from 2.0.4.4:** there is nothing to set and no record is removed. An
   intraday position left over from an earlier day shows no quantity from the
   first start. The profit or loss of the broker's own square-off is not known to
