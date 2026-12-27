@@ -84,9 +84,9 @@ import {
 } from '@/lib/positionStrategies'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { onModeChange } from '@/stores/themeStore'
+import { onModeChange, useThemeStore } from '@/stores/themeStore'
 import type { BookMode, Position } from '@/types/trading'
-import { showToast } from '@/utils/toast'
+import { showToast, toast } from '@/utils/toast'
 
 const STORAGE_KEY = 'openalgo_positions_prefs'
 
@@ -108,6 +108,13 @@ function serverMessage(error: unknown, fallback: string): string {
   const said = response?.data?.message
   if (typeof said !== 'string' || said.length > 400 || /<\/?[a-z!]/i.test(said)) return fallback
   return said.trim() || fallback
+}
+
+/** The mode the server is in, when it refused a close that was meant for the other one. */
+function modeOfRefusal(error: unknown): BookMode | null {
+  const { response } = error as { response?: { data?: { code?: unknown; mode?: unknown } } }
+  const { code, mode } = response?.data ?? {}
+  return code === 'mode_changed' && (mode === 'live' || mode === 'sandbox') ? mode : null
 }
 
 // The columns the table sorts by, offered by the phone list's Sort menu.
@@ -262,16 +269,14 @@ export default function Positions() {
 
   // The server closes in the mode it is in, so after a switch the positions of the other mode go
   // before the new ones are read, and an answer to an earlier request no longer counts.
-  useEffect(() => {
-    const unsubscribe = onModeChange(() => {
-      shownRef.current = askedRef.current + 1
-      setRead(NOT_READ)
-      setError(null)
-      setIsLoading(true)
-      fetchPositions()
-    })
-    return () => unsubscribe()
+  const startOver = useCallback(() => {
+    shownRef.current = askedRef.current + 1
+    setRead(NOT_READ)
+    setError(null)
+    setIsLoading(true)
+    fetchPositions()
   }, [fetchPositions])
+  useEffect(() => onModeChange(startOver), [startOver])
 
   const {
     splitOf,
@@ -343,12 +348,29 @@ export default function Positions() {
     filters.exchange.length > 0 ||
     grouping !== 'none'
 
-  const handleClosePosition = async (position: Position) => {
+  const closeFailed = (error: unknown, fallback: string) => {
+    const message = serverMessage(error, fallback)
+    const serverMode = modeOfRefusal(error)
+    if (!serverMode) {
+      showToast.error(message, 'positions')
+      return
+    }
+    // Not showToast: its messages can be switched off, and this one says that nothing was closed.
+    toast.warning(message)
+    const now = serverMode === 'live' ? 'live' : 'analyzer'
+    const { appMode, setAppMode } = useThemeStore.getState()
+    // A change of the header's mode starts the page over by itself.
+    if (appMode === now) startOver()
+    else setAppMode(now)
+  }
+
+  const handleClosePosition = async (position: Position, meantFor: BookMode) => {
     try {
       const response = await tradingApi.closePosition(
         position.symbol,
         position.exchange,
-        position.product
+        position.product,
+        meantFor
       )
       if (response.status === 'success') {
         showToast.success(response.message || `Position closed for ${position.symbol}`, 'positions')
@@ -357,16 +379,17 @@ export default function Positions() {
         showToast.error(response.message || 'Failed to close position', 'positions')
       }
     } catch (error) {
-      showToast.error(serverMessage(error, 'Failed to close position'), 'positions')
+      closeFailed(error, 'Failed to close position')
     }
   }
 
   // Close ends the whole contract at the broker, so it asks first unless one holder is known to
   // have all of it.
   const pressClose = ({ position, split, holder }: PositionRow, from: HTMLElement) => {
+    if (!mode) return
     if (hasOneHolder(split)) {
-      handleClosePosition(position)
-    } else if (mode) {
+      handleClosePosition(position, mode)
+    } else {
       askingFrom.current = from
       question.ask(askClose({ mode, position, split, holder }, book))
     }
@@ -390,9 +413,9 @@ export default function Positions() {
     }
   }
 
-  const handleCloseAllPositions = async () => {
+  const handleCloseAllPositions = async (meantFor: BookMode) => {
     try {
-      const response = await tradingApi.closeAllPositions()
+      const response = await tradingApi.closeAllPositions(meantFor)
       if (response.status === 'success') {
         // Toast handled by close_position_event socket
         fetchPositions(true)
@@ -400,7 +423,7 @@ export default function Positions() {
         showToast.error(response.message || 'Failed to close all positions', 'positions')
       }
     } catch (error) {
-      showToast.error(serverMessage(error, 'Failed to close all positions'), 'positions')
+      closeFailed(error, 'Failed to close all positions')
     }
   }
 
@@ -906,7 +929,9 @@ export default function Positions() {
         failed={strategies.state === 'failed'}
         isCrypto={isCrypto}
         onDismiss={question.dismiss}
-        onConfirm={() => question.confirm(({ position }) => handleClosePosition(position))}
+        onConfirm={() =>
+          question.confirm((asked) => handleClosePosition(asked.position, asked.mode))
+        }
         // It has no trigger of its own to go back to, so focus returns to the Close that opened it.
         onCloseAutoFocus={(event) => {
           event.preventDefault()

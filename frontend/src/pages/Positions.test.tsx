@@ -316,7 +316,8 @@ describe('Positions close button on the phone list', () => {
     expect(mocks.closePosition).toHaveBeenCalledWith(
       OPEN_POSITION.symbol,
       OPEN_POSITION.exchange,
-      OPEN_POSITION.product
+      OPEN_POSITION.product,
+      'live'
     )
   })
 })

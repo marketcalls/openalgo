@@ -15,7 +15,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { holderName } from '@/lib/positionStrategies'
 import { keyedRows } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
-import type { Position } from '@/types/trading'
+import type { BookMode, Position } from '@/types/trading'
 import { RULE } from './bookStyles'
 import type { FilterState, GroupingType } from './PositionSettingsDialog'
 import {
@@ -53,7 +53,8 @@ export function CloseAllPositionsButton({
   /** How many of them the filters hide, in whole or in part. */
   hidden: number
   isCrypto: boolean
-  onConfirm: () => void
+  /** Runs with the mode the question named. */
+  onConfirm: (mode: BookMode) => void
   className?: string
 }) {
   const { asked, open, ask, dismiss, confirm } = useCloseQuestion<CloseAll>(book, whyAllChanged)
@@ -110,7 +111,7 @@ export function CloseAllPositionsButton({
           <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
           <AlertDialogAction
             className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
-            onClick={() => confirm(onConfirm)}
+            onClick={() => confirm((question) => onConfirm(question.mode))}
           >
             Close All
           </AlertDialogAction>

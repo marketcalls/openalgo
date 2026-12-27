@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
   quotes: new Map<string, { ltp: number }>(),
   isCrypto: false,
   refresh: () => {},
-  switchMode: () => {},
 }))
 
 vi.mock('@/api/trading', () => ({ tradingApi: mocks }))
@@ -25,12 +24,6 @@ vi.mock('@/utils/toast', () => ({
 }))
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ apiKey: 'test-api-key', user: { broker: 'zerodha' } }),
-}))
-vi.mock('@/stores/themeStore', () => ({
-  onModeChange: (callback: () => void) => {
-    mocks.switchMode = callback
-    return () => {}
-  },
 }))
 vi.mock('@/hooks/useLivePrice', () => ({
   useLivePrice: (positions: Position[]) => ({
@@ -52,6 +45,7 @@ vi.mock('@/hooks/useSupportedExchanges', () => ({
   useSupportedExchanges: () => ({ isCrypto: mocks.isCrypto }),
 }))
 
+import { useThemeStore } from '@/stores/themeStore'
 import Positions from './Positions'
 
 const PREFERENCES = 'openalgo_positions_prefs'
@@ -122,6 +116,9 @@ const fire = (listener: () => void) =>
     listener()
   })
 
+const theme = () => useThemeStore.getState()
+const switchMode = () => theme().setAppMode(theme().appMode === 'live' ? 'analyzer' : 'live')
+
 const row = (symbol: string) => screen.getByText(symbol).closest('tr') as HTMLElement
 const rows = (symbol: string) =>
   screen.getAllByText(symbol).map((each) => each.closest('tr') as HTMLElement)
@@ -143,6 +140,7 @@ async function open(positions = [SBIN, INFY, TCS], strategies: unknown = answer(
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
+  useThemeStore.setState({ appMode: 'live' })
   mocks.isCrypto = false
   mocks.quotes = new Map()
   mocks.closePosition.mockResolvedValue({ status: 'success' })
@@ -264,7 +262,7 @@ describe('which answer counts', () => {
     mocks.getPositionStrategies.mockResolvedValue(
       answer({ mode: 'sandbox', legs: [leg('SBIN', 'Practice', 150)] })
     )
-    await fire(mocks.switchMode)
+    await fire(switchMode)
     await screen.findByText('Practice')
 
     await act(async () => live.resolve(answer()))
@@ -426,7 +424,7 @@ describe('Close on a shared position', () => {
     expect(mocks.closePosition).not.toHaveBeenCalled()
 
     await userEvent.click(within(question).getByRole('button', { name: 'Close whole position' }))
-    expect(mocks.closePosition.mock.calls).toEqual([['SBIN', 'NSE', 'MIS']])
+    expect(mocks.closePosition.mock.calls).toEqual([['SBIN', 'NSE', 'MIS', 'live']])
   })
 
   it('asks on the whole row too, and Cancel closes nothing and gives the focus back', async () => {
@@ -442,7 +440,7 @@ describe('Close on a shared position', () => {
     await open()
     await userEvent.click(screen.getByRole('button', { name: 'Close INFY position' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(mocks.closePosition.mock.calls).toEqual([['INFY', 'NSE', 'MIS']])
+    expect(mocks.closePosition.mock.calls).toEqual([['INFY', 'NSE', 'MIS', 'live']])
   })
 
   it('asks when who holds the position could not be read', async () => {
@@ -585,7 +583,7 @@ describe('Close All', () => {
     const question = await askAll()
     expect(question).toHaveTextContent('Close All Positions in Live?')
     await userEvent.click(within(question).getByRole('button', { name: 'Close All' }))
-    expect(mocks.closeAllPositions).toHaveBeenCalledTimes(1)
+    expect(mocks.closeAllPositions.mock.calls).toEqual([['live']])
   })
 
   it.each([
@@ -628,7 +626,7 @@ describe('after a switch of mode', () => {
   it('takes the old positions away at once, before the new ones are read', async () => {
     await open()
     mocks.getPositions.mockReturnValue(new Promise(() => {}))
-    await fire(mocks.switchMode)
+    await fire(switchMode)
     expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
     expect(screen.queryByText('No positions match your filters')).not.toBeInTheDocument()
     expect(closeAll()).toBeDisabled()
@@ -640,7 +638,7 @@ describe('after a switch of mode', () => {
   ])('offers nothing to close when the refresh is %s', async (_, reply) => {
     await open()
     mocks.getPositions.mockImplementation(reply)
-    await fire(mocks.switchMode)
+    await fire(switchMode)
     await waitFor(() => expect(headline()).toHaveTextContent('--'))
     expect(closeAll()).toBeDisabled()
     expect(screen.queryByRole('button', { name: /^Close SBIN/ })).not.toBeInTheDocument()
@@ -665,7 +663,7 @@ describe('after a switch of mode', () => {
     mocks.getPositions.mockReturnValueOnce(before.promise)
     await fire(mocks.refresh)
     mocks.getPositions.mockReturnValueOnce(after.promise)
-    await fire(mocks.switchMode)
+    await fire(switchMode)
 
     await act(async () => before.resolve(book([SBIN])))
     expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
@@ -680,9 +678,83 @@ describe('after a switch of mode', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Close SBIN/ }))
     await screen.findByRole('dialog')
     mocks.getPositions.mockReturnValue(new Promise(() => {}))
-    await fire(mocks.switchMode)
+    await fire(switchMode)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(mocks.toastWarning.mock.calls).toEqual([[expect.stringContaining('changed mode')]])
+  })
+})
+
+describe('a close the server refuses because it is in the other mode', () => {
+  const said = 'OpenAlgo is now in Live mode. Nothing was closed.'
+  const refusal = {
+    response: {
+      status: 409,
+      data: { status: 'error', code: 'mode_changed', mode: 'live', message: said },
+    },
+  }
+  const RELIANCE = position('RELIANCE', 9000)
+  const closeOne = () =>
+    userEvent.click(screen.getByRole('button', { name: 'Close INFY position' }))
+  const answerQuestion = async (opener: RegExp, confirm: string) => {
+    await userEvent.click(screen.getByRole('button', { name: opener }))
+    const question = await screen.findByRole('dialog')
+    await userEvent.click(within(question).getByRole('button', { name: confirm }))
+  }
+
+  /** The page and the header show Sandbox, and the server has gone to Live since. */
+  async function openInSandbox() {
+    useThemeStore.setState({ appMode: 'analyzer' })
+    mocks.getPositions.mockResolvedValue(book([SBIN, INFY], { mode: 'analyze' }))
+    mocks.getPositionStrategies.mockImplementation((mode) => Promise.resolve(answer({ mode })))
+    render(<Positions />)
+    await screen.findByText('EMA Cross + Manual')
+    mocks.closePosition.mockRejectedValue(refusal)
+    mocks.closeAllPositions.mockRejectedValue(refusal)
+  }
+
+  it.each([
+    ['Close without a question', closeOne],
+    ['Close with a question', () => answerQuestion(/^Close SBIN/, 'Close whole position')],
+    ['Close All', () => answerQuestion(/^Close All/, 'Close All')],
+  ])('after %s, says so and shows the mode the server is in', async (_, close) => {
+    await openInSandbox()
+    const live = deferred<object>()
+    mocks.getPositions.mockClear()
+    mocks.getPositions.mockReturnValue(live.promise)
+    await close()
+
+    const sent = [...mocks.closePosition.mock.calls, ...mocks.closeAllPositions.mock.calls]
+    expect(sent.map((call) => call.at(-1))).toEqual(['sandbox'])
+    await waitFor(() => expect(mocks.toastWarning.mock.calls).toEqual([[said]]))
+    expect(theme().appMode).toBe('live')
+    expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close All' })).toBeDisabled()
+
+    await act(async () => live.resolve(book([RELIANCE])))
+    expect(screen.getByText('RELIANCE')).toBeInTheDocument()
+    expect(mocks.getPositions).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the positions again when the header was in that mode already', async () => {
+    await openInSandbox()
+    useThemeStore.setState({ appMode: 'live' })
+    mocks.getPositions.mockClear()
+    mocks.getPositions.mockResolvedValue(book([RELIANCE]))
+    await closeOne()
+    expect(await screen.findByText('RELIANCE')).toBeInTheDocument()
+    expect(screen.queryByText('INFY')).not.toBeInTheDocument()
+    expect(mocks.getPositions).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the rows and the mode after any other refusal', async () => {
+    await openInSandbox()
+    mocks.closePosition.mockRejectedValue({
+      response: { status: 409, data: { status: 'error', message: 'Busy' } },
+    })
+    await closeOne()
+    expect(theme().appMode).toBe('analyzer')
+    expect(screen.getByText('INFY')).toBeInTheDocument()
+    expect(mocks.toastWarning).not.toHaveBeenCalled()
   })
 })
 

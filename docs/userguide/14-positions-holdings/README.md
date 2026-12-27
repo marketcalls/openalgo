@@ -16,7 +16,7 @@ Open **Positions** in the side rail (or the top bar; on a phone, the bottom bar)
 - **Close** on a nonzero row requests a market exit for that symbol, exchange and product. It always closes the whole position at the broker. When more than one strategy holds it, or a strategy and you, or when the page cannot tell who holds it, Close first asks and names the mode (Live or Sandbox), the whole quantity and each known holder. A squared-off row has no Close button.
 - **Close All** asks for confirmation and requests exits for the account's open positions, whatever the filters show. The question names the mode and each position, and says how many your filters hide. Review all exposure before confirming. Close All is off after a refresh that failed, because the page can no longer say what is open; press Refresh.
 
-If the mode or a quantity changes while Close or Close All is asking, the question goes away, nothing is closed and a message says why. Press the button again to see the position as it is now. A switch of mode made in another tab shows here at the next refresh, so press Refresh before you close anything after one.
+If the mode or a quantity changes while Close or Close All is asking, the question goes away, nothing is closed and a message says why. Press the button again to see the position as it is now. If another tab has switched the mode since the page last refreshed, Close and Close All close nothing, say so, and change the page to the mode OpenAlgo is in.
 
 ### Positions by strategy
 

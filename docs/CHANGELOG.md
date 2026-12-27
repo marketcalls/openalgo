@@ -31,8 +31,11 @@ fix, live in [docs/releases](releases/).
   you.** If the mode or the quantity changes while Close or Close All is asking,
   the question goes away, nothing is closed, and a message says why.
 - **When you switch mode, the old positions go at once**, and Close All waits for
-  the new ones. A switch made in another tab shows at the next refresh. Close All
-  is also off after a refresh that failed, until one succeeds.
+  the new ones. Close All is also off after a refresh that failed, until one
+  succeeds.
+- **Close and Close All on this page never act in the other mode.** If another tab
+  has switched since the page last refreshed, nothing is closed, a message says
+  so, and the page and the mode label change to the mode OpenAlgo is in.
 - **Close All counts and names every position it closes**, and says how many
   your filters hide. It counted only the rows shown, and closed them all.
 - **The CSV export has a Strategy column** after Product and holds the rows
