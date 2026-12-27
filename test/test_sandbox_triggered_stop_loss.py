@@ -6,12 +6,11 @@ import sqlite3
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
 import pytest
-import pytz
 from sandbox_ledger import Ledger, close_account, open_account
 from sqlalchemy import event
 from test_gthread_sandbox_support import quote, run_in_thread
@@ -330,6 +329,35 @@ def test_an_open_stop_does_not_fill_early_when_the_first_start_found_the_databas
         assert waited < 5, "every other order waited for this one"
 
 
+@pytest.mark.parametrize("database_busy_at_start", [False, True])
+def test_an_old_stop_waits_again_even_when_the_clock_is_behind_its_order_time(
+    ledger: Ledger, monkeypatch: pytest.MonkeyPatch, database_busy_at_start: bool
+) -> None:
+    """A computer without a battery clock starts OpenAlgo before it knows the time."""
+    import database
+
+    stop = _resting_past_trigger(ledger)
+    ledger.edit_order(stop, order_timestamp=datetime.now() + timedelta(days=30))
+    with _database_from_an_earlier_release():
+        if database_busy_at_start:
+            with (
+                _write_lock_held_elsewhere(),
+                monkeypatch.context() as patch,
+                _sqlite_waits_for_a_lock(100),
+            ):
+                patch.setattr(database, "LOCK_RETRY_BUDGET_S", 0.2)
+                _start_up()
+            assert ledger.order(stop)["status"] == "open"
+            time.sleep(1.1)
+        else:
+            _start_up()
+        ledger.tick(99, stop)
+        assert (ledger.order(stop)["status"], ledger.order(stop)["fills"]) == (
+            "trigger pending",
+            [],
+        )
+
+
 def test_a_stop_placed_before_the_upgrade_finished_keeps_its_trigger(
     ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -347,8 +375,6 @@ def test_a_stop_placed_before_the_upgrade_finished_keeps_its_trigger(
             _start_up()
         new = ledger.place("BUY", 50, 101, ltp=102, price_type="SL", trigger=100)
         assert ledger.order(new)["status"] == "open"
-        # The account's clock stands still, and this order comes after the start.
-        ledger.edit_order(new, order_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")))
 
         time.sleep(1.1)
         ledger.tick(99, old, new)

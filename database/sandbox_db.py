@@ -618,7 +618,7 @@ STOPS_REQUEUE_RETRY_SECONDS = 1.0
 
 _stops_requeued = False
 _next_stops_requeue = 0.0
-_started_at = datetime.now(pytz.timezone("Asia/Kolkata"))
+_newest_order_at_start: int | None = None
 
 
 def open_stops_requeued() -> bool:
@@ -652,10 +652,8 @@ def _requeue_open_stop_orders(wait: bool = True) -> None:
     """
     from sqlalchemy import insert, select, update
 
-    global _started_at, _stops_requeued
+    global _newest_order_at_start, _stops_requeued
 
-    if wait:
-        _started_at = datetime.now(pytz.timezone("Asia/Kolkata"))
     try:
         with engine.begin() as conn:
             if conn.execute(
@@ -663,7 +661,9 @@ def _requeue_open_stop_orders(wait: bool = True) -> None:
             ).first():
                 _stops_requeued = True
                 return
-            if not wait and conn.dialect.name == "sqlite":
+            if wait:
+                _newest_order_at_start = conn.scalar(select(func.max(SandboxOrders.id))) or 0
+            elif conn.dialect.name == "sqlite":
                 # The app's own cursors retry a locked statement for 15 s; a plain one waits
                 # only as long as busy_timeout says.
                 cursor = conn.connection.driver_connection.cursor(sqlite3.Cursor)
@@ -676,14 +676,13 @@ def _requeue_open_stop_orders(wait: bool = True) -> None:
                     description="Open SL orders from before this release wait for their trigger",
                 )
             )
+            old_stops = update(SandboxOrders).where(
+                SandboxOrders.price_type == "SL", SandboxOrders.order_status == "open"
+            )
+            if _newest_order_at_start is not None:
+                old_stops = old_stops.where(SandboxOrders.id <= _newest_order_at_start)
             requeued = conn.execute(
-                update(SandboxOrders)
-                .where(
-                    SandboxOrders.price_type == "SL",
-                    SandboxOrders.order_status == "open",
-                    SandboxOrders.order_timestamp < _started_at,
-                )
-                .values(
+                old_stops.values(
                     order_status="trigger pending",
                     update_timestamp=SandboxOrders.update_timestamp,
                 )
