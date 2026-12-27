@@ -492,7 +492,7 @@ export default function Positions() {
               />
               <TableHead className="w-20 xl:w-24">Exchange</TableHead>
               {!isCrypto && <TableHead className="w-16 xl:w-18">Product</TableHead>}
-              <TableHead className="w-28 xl:w-36">Strategy</TableHead>
+              <TableHead className="w-28 min-[90rem]:w-36">Strategy</TableHead>
               <SortableHeader
                 column={3}
                 label="Qty"
@@ -594,7 +594,7 @@ export default function Positions() {
                                 <StrategyTag
                                   row={row}
                                   failed={strategies.state === 'failed'}
-                                  className="max-w-28 xl:max-w-36"
+                                  className="max-w-28 min-[90rem]:max-w-36"
                                 />
                               </TableCell>
                               <TableCell

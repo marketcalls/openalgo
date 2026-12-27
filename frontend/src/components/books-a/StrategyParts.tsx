@@ -114,7 +114,8 @@ export function StrategyTag({
       ? `${names.length} holders`
       : names.join(' + ')
   const unconfirmed = holders.some((share) => share.holder === UNCONFIRMED)
-  const variant = text === holderName(UNCONFIRMED) ? 'warning' : 'secondary'
+  const variant =
+    holder === UNCONFIRMED || (holder === null && unconfirmed) ? 'warning' : 'secondary'
 
   if (holders.length === 1 && !unconfirmed) {
     return (

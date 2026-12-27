@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import { nonZero } from '@/components/agent/viz/spec'
 import {
   brokerRows,
   type ContractSplit,
@@ -90,10 +91,12 @@ const totalOf = (rows: PositionRow[]) =>
 function groupOf(key: string, rows: PositionRow[], grouping: GroupingType): PositionGroup {
   const totalPnl = totalOf(rows)
   const invested = knownTotal(
-    rows.map(({ quantity, averagePrice }) => {
+    rows.map(({ position, quantity, averagePrice }) => {
       const size = Math.abs(quantity || 0)
       if (size === 0) return 0
-      return averagePrice === null ? null : (averagePrice || 0) * size
+      return averagePrice === null
+        ? null
+        : (averagePrice || 0) * size * (nonZero(position.lot_size) ?? 1)
     })
   )
   let pnlPercent: number | null = null

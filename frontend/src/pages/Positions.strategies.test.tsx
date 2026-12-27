@@ -167,7 +167,8 @@ describe('the Strategy column', () => {
   it('says why a part is not confirmed', async () => {
     const unseen = leg('SBIN', 'RSI Dip', 0, { confirmed: false, average_price: null })
     await open([SBIN], answer({ legs: [unseen] }))
-    act(() => screen.getByRole('button', { name: 'Not confirmed' }).focus())
+    const tag = screen.getByRole('button', { name: 'Not confirmed' })
+    act(() => tag.focus())
     expect(await screen.findByRole('tooltip')).toHaveTextContent(
       'RSI Dip sent an order here and OpenAlgo has not seen whether it filled.'
     )
@@ -304,6 +305,20 @@ describe('grouping by strategy', () => {
     expect(cells(group('EMA Cross'))).toEqual(['EMA Cross2', '+₹1,700.00', '+2.10%', ''])
     expect(cells(group('Manual'))).toEqual(['Manual1', '--', '--', ''])
     expect(headline()).toHaveTextContent('₹3,200.00')
+  })
+
+  it('counts the contract multiplier in the percent of a group', async () => {
+    mocks.isCrypto = true
+    save({ grouping: 'strategy' })
+    const crypto = { exchange: 'CRYPTO', product: 'NRML' }
+    const bitcoin = { ...crypto, average_price: 100, ltp: 110, lot_size: 0.001 }
+    await open(
+      [position('BTCUSDFUT', 30, bitcoin)],
+      answer({ legs: [leg('BTCUSDFUT', 'EMA Cross', 20, { ...crypto, average_price: 100 })] })
+    )
+    const percents = screen.getAllByText('+10.00%').map((each) => each.closest('tr'))
+    expect(percents).toHaveLength(2)
+    expect(percents[0]?.querySelector('td[colspan]')).toHaveTextContent('EMA Cross')
   })
 
   it('leaves the counts and the total of the broker as they are without it', async () => {
