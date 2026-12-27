@@ -8,6 +8,7 @@ come back as not known.
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ import blueprints.orders as orders_views
 import database.strategy_book_db as book
 import services.position_strategies_service as service
 import utils.session as sessions
+from database.strategy_book_undecided import settle_undecided
 from limiter import limiter
 
 USER = "positions-user"
@@ -395,7 +397,7 @@ def test_a_position_of_an_unknown_mode_is_asked_about_and_not_claimed(client, mo
 
 
 def test_the_trader_settles_their_own_positions_only(client):
-    undecided()
+    undecided(product="NRML")
     undecided(user="someone-else")
 
     answer = client.post(
@@ -428,6 +430,175 @@ def test_an_answer_that_is_not_one_settles_nothing(client, body):
 
     assert client.post("/positions/strategies/undecided", json=body).status_code == 400
     assert len(book.get_undecided_legs(USER)) == 1
+
+
+# Delivery shares, which are holdings from the next session on.
+
+
+@contextmanager
+def an_earlier_day(monkeypatch):
+    with monkeypatch.context() as earlier:
+        earlier.setattr(book, "_session_date", lambda: "2026-12-01")
+        yield
+
+
+@pytest.mark.parametrize(
+    ("today", "expected"),
+    [
+        ([], {}),
+        ([("BUY", 10)], {("EMA Cross", True): (10.0, None)}),
+        ([("SELL", 10)], {("EMA Cross", True): (-10.0, None)}),
+        ([("SELL", 15)], {("EMA Cross", True): (-15.0, None)}),
+        ([("BUY", 10), ("SELL", 4)], {("EMA Cross", True): (6.0, None)}),
+        ([("BUY", 5), ("SELL", 5)], {("EMA Cross", True): (0.0, 0.0)}),
+    ],
+)
+def test_a_delivery_leg_counts_what_it_traded_today_and_not_its_holdings(
+    client, monkeypatch, today, expected
+):
+    with an_earlier_day(monkeypatch):
+        trade("0", "BUY", 10, 500.0)
+    for number, (action, quantity) in enumerate(today, start=1):
+        trade(str(number), action, quantity, 520.0)
+
+    assert held(client) == expected
+    (leg,) = book.get_strategy_legs(book.LIVE)
+    bought = sum(quantity if action == "BUY" else -quantity for action, quantity in today)
+    assert leg["quantity"] == 10 + bought
+
+
+def test_a_delivery_leg_that_was_flat_overnight_has_todays_price(client, monkeypatch):
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 10, 500.0)
+        trade("2", "SELL", 10, 505.0)
+    trade("3", "BUY", 5, 520.0)
+
+    assert held(client) == {("EMA Cross", True): (5.0, 520.0)}
+
+
+@pytest.mark.parametrize(
+    ("where", "expected"),
+    [
+        ({"symbol": "NIFTY26JANFUT", "exchange": "NFO", "product": "NRML"}, (20.0, 510.0)),
+        ({"product": "MIS"}, (10.0, 520.0)),
+        # Spot on a crypto venue stays in its position book: it has no holdings.
+        ({"symbol": "BTCINR", "exchange": "CRYPTO"}, (20.0, 510.0)),
+    ],
+)
+def test_any_other_leg_counts_whole(client, monkeypatch, where, expected):
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 10, 500.0, **where)
+    trade("2", "BUY", 10, 520.0, **where)
+
+    assert held(client) == {("EMA Cross", True): expected}
+
+
+@pytest.mark.parametrize(
+    ("today", "closed", "since", "left"),
+    [
+        ([("BUY", 10)], ("SELL", 10), [], 0.0),
+        ([("SELL", 10)], ("BUY", 10), [], 0.0),
+        ([], ("SELL", 5), [], 0.0),
+        ([("BUY", 10)], ("SELL", 10), [("BUY", 3)], 3.0),
+        ([], ("SELL", 5), [("SELL", 10)], -10.0),
+    ],
+)
+def test_a_closed_delivery_position_leaves_what_was_traded_since(
+    client, monkeypatch, today, closed, since, left
+):
+    with an_earlier_day(monkeypatch):
+        trade("0", "BUY", 10, 500.0)
+    for number, (action, quantity) in enumerate(today, start=1):
+        trade(str(number), action, quantity, 520.0)
+
+    side, size = closed
+    book.record_closing_order("8", USER, "UI Exit Position", **SBIN, mode=book.LIVE)
+    for action, quantity in since:
+        trade("9", action, quantity, 525.0)
+    book.apply_fill("8", size, 530.0, side, mode=book.LIVE, completes_order=True)
+
+    assert sum(leg["quantity"] for leg in read(client)["legs"]) == left
+
+
+def before_the_upgrade():
+    book.db_session.query(book.StrategyPosition).update({"session_start_quantity": None})
+    book.db_session.commit()
+    book.db_session.remove()
+
+
+def test_a_delivery_leg_last_traded_on_a_day_before_the_upgrade_starts_from_what_it_holds(
+    client, monkeypatch
+):
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 10, 500.0)
+    before_the_upgrade()
+    assert read(client)["legs"] == []
+
+    trade("2", "BUY", 4, 520.0)
+
+    assert held(client) == {("EMA Cross", True): (4.0, None)}
+
+
+def test_a_delivery_leg_traded_on_the_day_of_the_upgrade_is_not_known_until_the_next(
+    client, monkeypatch
+):
+    trade("1", "BUY", 10, 500.0)
+    trade("2", "BUY", 10, 500.0, product="MIS")
+    before_the_upgrade()
+    trade("3", "BUY", 4, 520.0)
+
+    assert [
+        (leg["product"], leg["confirmed"], leg["quantity"], leg["average_price"])
+        for leg in read(client)["legs"]
+    ] == [("MIS", True, 10.0, 500.0), ("CNC", False, 0.0, None)]
+
+    monkeypatch.setattr(book, "_session_date", lambda: "2099-01-01")
+    assert read(client)["legs"] == []
+    trade("4", "SELL", 14, 530.0)
+    assert held(client) == {("EMA Cross", True): (-14.0, None)}
+
+
+def test_a_delivery_leg_that_2044_booked_into_is_not_known(client, monkeypatch):
+    """After a downgrade: 2.0.4.4 moves the day on and knows no start and no mode."""
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 10, 500.0)
+    place("2", mode=book.UNDECIDED)
+    book.db_session.query(book.StrategyOrderTag).filter_by(orderid="2").update(
+        {"applied_quantity": 5.0}
+    )
+    book.db_session.query(book.StrategyPosition).update(
+        {"quantity": 15.0, "trade_date": book._session_date()}
+    )
+    book.db_session.commit()
+
+    book.init_strategy_book_db()
+    settle_undecided("EMA Cross", book.LIVE, USER)
+
+    assert held(client) == {("EMA Cross", False): (0.0, None)}
+
+
+def test_todays_order_book_adds_to_todays_part_of_a_delivery_leg(client, order_book, monkeypatch):
+    rows, _reads = order_book
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 10, 500.0)
+    place("2")
+    rows.append(row("2", "BUY", 5, average_price=520.0))
+
+    assert held(client) == {("EMA Cross", True): (5.0, 520.0)}
+
+
+@pytest.mark.parametrize("traded_today", [True, False])
+def test_a_settled_delivery_leg_counts_what_it_traded_today(client, traded_today):
+    undecided()
+    if traded_today:
+        trade("1", "SELL", 20, 520.0)
+        assert held(client) == {("EMA Cross", True): (-20.0, 520.0)}
+
+    settle_undecided("EMA Cross", book.LIVE, USER)
+
+    assert held(client) == ({("EMA Cross", True): (-20.0, None)} if traded_today else {})
+    (leg,) = book.get_strategy_legs(book.LIVE)
+    assert leg["quantity"] == (30.0 if traded_today else 50.0)
 
 
 # The names OpenAlgo's own screens give an order.

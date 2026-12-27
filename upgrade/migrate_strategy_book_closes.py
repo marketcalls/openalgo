@@ -9,6 +9,10 @@ remembers such an order and ends the legs in that contract when it has filled:
 - strategy_order_tags gets closes_position and action;
 - strategy_pending_fills gets completes_order.
 
+Delivery shares are holdings from the next session on. To tell them from what a
+strategy trades that day, strategy_positions and strategy_carried_legs get
+session_start_quantity.
+
 Every column has a default or takes NULL, no row changes, and an older version
 can still write to the tables. The app runs the same step when it starts; this
 script reaches the installs that upgrade before restarting.

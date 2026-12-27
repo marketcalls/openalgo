@@ -31,6 +31,7 @@ import subscribers.strategy_book_subscriber as subscriber
 import utils.event_bus as event_bus
 from database.strategy_book_undecided import settle_undecided
 from events import OrderPlacedEvent, OrderUpdateEvent, PositionClosedEvent
+from services.position_strategies_service import strategy_positions
 
 USER = "leg-ends-user"
 KEY = "leg-ends-api-key"
@@ -478,7 +479,6 @@ def sandbox(bus, monkeypatch):
     """The sandbox's own engine, holding 10 RELIANCE that a strategy bought at 2500."""
     import services.place_smart_order_service as smart_orders
     from sandbox.execution_engine import ExecutionEngine
-    from sandbox.order_manager import OrderManager
 
     prepare_databases()
     reset_user(USER)
@@ -490,12 +490,22 @@ def sandbox(bus, monkeypatch):
     monkeypatch.setattr(smart_orders, "get_auth_token_broker", lambda _key: ("token", "any"))
     monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: USER)
 
+    sandbox_order(bus, "BUY", 10)
+    assert held("sandbox") == {("EMA Cross", "RELIANCE", "CNC"): 10.0}
+    price["now"] = 2510.0
+    yield
+    release_sessions()
+
+
+def sandbox_order(bus, action, quantity):
+    from sandbox.order_manager import OrderManager
+
     ok, answer, _status = OrderManager(USER).place_order(
         {
             "symbol": "RELIANCE",
             "exchange": "NSE",
-            "action": "BUY",
-            "quantity": 10,
+            "action": action,
+            "quantity": quantity,
             "price_type": "MARKET",
             "product": "CNC",
             "strategy": "EMA Cross",
@@ -513,10 +523,6 @@ def sandbox(bus, monkeypatch):
             api_key=KEY,
         )
     )
-    assert held("sandbox") == {("EMA Cross", "RELIANCE", "CNC"): 10.0}
-    price["now"] = 2510.0
-    yield
-    release_sessions()
 
 
 def test_close_on_the_positions_page_ends_the_leg_in_the_sandbox(sandbox, monkeypatch):
@@ -536,6 +542,33 @@ def test_closing_every_sandbox_position_ends_the_leg(sandbox):
     assert ok and answer["closed_positions"] == 1
     assert held("sandbox") == {("EMA Cross", "RELIANCE", "CNC"): 0.0}
     assert the_leg("sandbox")["today_realized_pnl"] == 100.0
+
+
+@pytest.mark.parametrize(
+    ("today", "expected"), [([], []), ([("BUY", 7)], [7.0]), ([("SELL", 10)], [-10.0])]
+)
+def test_the_next_days_delivery_position_is_what_the_strategy_traded_that_day(
+    bus, sandbox, monkeypatch, today, expected
+):
+    from database.sandbox_db import SandboxPositions, db_session
+    from sandbox.holdings_manager import HoldingsManager
+    from sandbox.position_manager import PositionManager
+
+    db_session.query(SandboxPositions).filter_by(user_id=USER).update(
+        {"created_at": datetime.now() - timedelta(days=2)}
+    )
+    db_session.commit()
+    settled, message = HoldingsManager(USER).process_t1_settlement()
+    assert settled, message
+    on_the_next_day(monkeypatch)
+    for action, quantity in today:
+        sandbox_order(bus, action, quantity)
+
+    ok, answer, _status = PositionManager(USER).get_open_positions(update_mtm=False)
+
+    assert ok and [float(row["quantity"]) for row in answer["data"]] == expected
+    legs = strategy_positions(USER, "sandbox", None)["legs"]
+    assert [leg["quantity"] for leg in legs] == expected
 
 
 def test_an_api_order_that_borrows_the_name_of_a_close_ends_nothing(bus):
@@ -570,6 +603,8 @@ def test_a_book_from_before_gains_its_columns_and_keeps_its_rows(bus):
     added = {
         "strategy_order_tags": {"closes_position", "action"},
         "strategy_pending_fills": {"completes_order"},
+        "strategy_positions": {"session_start_quantity"},
+        "strategy_carried_legs": {"session_start_quantity"},
     }
     with book.engine.begin() as conn:
         for table, names in added.items():
