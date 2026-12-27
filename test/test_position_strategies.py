@@ -79,6 +79,18 @@ def order_book(monkeypatch):
     return rows_and_reads
 
 
+def at(monkeypatch, moment):
+    """Set the wall clock in India that the days are read from."""
+    now = datetime.fromisoformat(f"{moment}+05:30")
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(sessions, "datetime", Clock)
+
+
 def place(orderid, strategy="EMA Cross", *, mode=book.LIVE, user=USER, days_ago=0, **where):
     book.record_order_tag(orderid, user, strategy, **{**SBIN, **where}, mode=mode)
     if days_ago:
@@ -157,7 +169,7 @@ def test_a_strategy_that_closed_today_is_named_and_one_that_closed_before_is_not
     (leg,) = read(client)["legs"]
     assert (leg["quantity"], leg["today_realized_pnl"]) == (0.0, 100.0)
 
-    monkeypatch.setattr(book, "_session_date", lambda: "2099-01-01")
+    at(monkeypatch, "2099-01-01 10:00")
     assert read(client)["legs"] == []
 
 
@@ -209,6 +221,23 @@ def test_with_a_live_order_feed_an_unfilled_order_is_not_filled(client, order_bo
     place("1")
 
     assert (read(client)["legs"], reads) == ([], [])
+
+
+def test_an_order_of_today_is_settled_after_a_session_that_expires_in_the_afternoon(
+    client, order_book, monkeypatch
+):
+    rows, _reads = order_book
+    rows.append(row("1", "BUY", 100))
+    place("1", product="MIS")
+    morning = datetime.fromisoformat("2026-12-28 11:00+05:30").astimezone().replace(tzinfo=None)
+    book.db_session.query(book.StrategyOrderTag).update({"created_at": morning})
+    book.db_session.commit()
+
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", "15:30")
+    at(monkeypatch, "2026-12-28 15:31")
+    assert held(client) == {("EMA Cross", True): (100.0, None)}
+    at(monkeypatch, "2026-12-29 03:00")
+    assert held(client) == {}
 
 
 def test_the_sandbox_reports_its_own_fills(client, order_book):
@@ -407,7 +436,7 @@ def test_the_trader_settles_their_own_positions_only(client):
     assert (answer.status_code, answer.get_json()) == (200, {"status": "success", "settled": 1})
     assert held(client, "sandbox") == {("EMA Cross", True): (50.0, 400.0)}
     assert held(client) == {}
-    assert [leg["quantity"] for leg in book.get_undecided_legs("someone-else")] == [50.0]
+    assert [leg["quantity"] for leg in book.get_counted_legs("live", "someone-else")[0]] == [50.0]
 
 
 @pytest.mark.parametrize(
@@ -429,7 +458,7 @@ def test_an_answer_that_is_not_one_settles_nothing(client, body):
     undecided()
 
     assert client.post("/positions/strategies/undecided", json=body).status_code == 400
-    assert len(book.get_undecided_legs(USER)) == 1
+    assert book.get_counted_legs("live", USER)[1] == 1
 
 
 # Delivery shares, which are holdings from the next session on.
@@ -438,7 +467,7 @@ def test_an_answer_that_is_not_one_settles_nothing(client, body):
 @contextmanager
 def an_earlier_day(monkeypatch):
     with monkeypatch.context() as earlier:
-        earlier.setattr(book, "_session_date", lambda: "2026-12-01")
+        at(earlier, "2026-12-01 10:00")
         yield
 
 
@@ -533,7 +562,9 @@ def test_shares_bought_back_at_an_unknown_price_are_not_confirmed(client, monkey
 
 
 def before_the_upgrade():
-    book.db_session.query(book.StrategyPosition).update({"session_start_quantity": None})
+    book.db_session.query(book.StrategyPosition).update(
+        {"traded_on": None, "session_start_quantity": None}
+    )
     book.db_session.commit()
     book.db_session.remove()
 
@@ -568,10 +599,21 @@ def test_a_delivery_leg_traded_on_the_day_of_the_upgrade_is_not_known_until_the_
     book.apply_fill("5", 14, 525.0, "SELL", mode=book.LIVE, completes_order=True)
     assert held(client)["EMA Cross", False] == (0.0, None)
 
-    monkeypatch.setattr(book, "_session_date", lambda: "2099-01-01")
+    at(monkeypatch, "2099-01-01 10:00")
     assert read(client)["legs"] == []
     trade("4", "SELL", 14, 530.0)
     assert held(client) == {("EMA Cross", True): (-14.0, None)}
+
+
+def test_a_delivery_leg_that_is_not_known_is_shown_so_until_its_day_ends(client, monkeypatch):
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", "15:00")
+    at(monkeypatch, "2026-12-28 11:00")
+    trade("1", "BUY", 10, 500.0)
+    before_the_upgrade()
+    trade("2", "BUY", 4, 520.0)
+
+    at(monkeypatch, "2026-12-28 15:10")
+    assert held(client) == {("EMA Cross", False): (0.0, None)}
 
 
 def test_a_delivery_leg_that_2044_booked_into_is_not_known(client, monkeypatch):
