@@ -1502,7 +1502,19 @@ performance while another strategy holds the same contract.
 
 Exposes `{{name.realized}}`, `{{name.today_realized}}`, `{{name.unrealized}}`,
 `{{name.total}}`, `{{name.today_total}}`, `{{name.open_quantity}}`,
-`{{name.unpriced_legs}}` and a per-leg `{{name.legs[0].*}}` breakdown.
+`{{name.unpriced_legs}}`, `{{name.mode}}`, `{{name.undecided_legs}}` and a
+per-leg `{{name.legs[0].*}}` breakdown.
+
+**Live and Sandbox are counted apart.** The node reports the mode OpenAlgo is
+in when it runs, which is also where the workflow's orders go, and `mode` says
+which (`live` or `sandbox`). Switch the mode while a position is open and the
+node reports the other side: an exit on the open position does not fire until
+you switch back. Resetting the sandbox clears the strategy's Sandbox figures.
+
+`undecided_legs` counts legs recorded before the two were kept apart that could
+be either; they are in no figure. While one of them could be part of the
+position being valued, the node returns `status: "error"` and names the command
+that settles it.
 
 `legs` lists **open legs first**, so whenever `open_quantity` is non-zero,
 `{{name.legs[0]}}` is an open leg. The book keeps a strategy's flat legs
@@ -1996,7 +2008,7 @@ resolve. Shapes below were captured from live responses, not inferred.
 | `priorPeriodOhlc` | `{status, symbol, exchange, period, date, open, high, low, close, volume, pdh, pdl, pdc}` | `{{pd.pdh}}`, `{{pd.pdl}}`, `{{pd.close}}` |
 | `barOffset` | `{status, symbol, exchange, offsetBars, timestamp, open, high, low, close, volume}` | `{{b.close}}`, `{{b.high}}` |
 | `calendar` | `{status, date, is_trading_day, is_trading_holiday, is_weekend, weekday, weekday_num, day, month, quarter, year, week_of_year, day_of_year, is_new_day, is_new_week, is_new_month, is_new_quarter, is_new_year, is_last_day_of_week, is_last_day_of_month, is_last_day_of_quarter, is_last_day_of_year, prev_trading_day, next_trading_day, first_trading_day_of_week, first_trading_day_of_month, first_trading_day_of_quarter, last_trading_day_of_week, last_trading_day_of_month, last_trading_day_of_quarter}` | `{{cal.is_new_month}}`, `{{cal.is_trading_day}}`, `{{cal.prev_trading_day}}` |
-| `strategyPnl` | `{status, strategy, realized, today_realized, unrealized, total, today_total, open_quantity, unpriced_legs, legs: [{symbol, exchange, product, quantity, average_price, ltp, realized, today_realized, unrealized}]}` | `{{pnl.total}}`, `{{pnl.today_total}}`, `{{pnl.today_realized}}`, `{{pnl.open_quantity}}` |
+| `strategyPnl` | `{status, strategy, realized, today_realized, unrealized, total, today_total, open_quantity, unpriced_legs, mode, undecided_legs, legs: [{symbol, exchange, product, quantity, average_price, ltp, realized, today_realized, unrealized}]}` | `{{pnl.total}}`, `{{pnl.today_total}}`, `{{pnl.today_realized}}`, `{{pnl.open_quantity}}` |
 
 `strategyPnl` reports **only this strategy's** legs, not the account's. It
 defaults to the workflow's own name, which is the same tag its order nodes

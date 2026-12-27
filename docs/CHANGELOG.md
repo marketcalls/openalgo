@@ -8,6 +8,33 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### A strategy's Live and Sandbox P&L are kept apart
+
+- **A strategy used in both modes no longer shows one mixed figure.** OpenAlgo
+  counts each strategy's quantity, average price and profit from its own orders.
+  Orders sent in Sandbox and Live under one strategy name went into the same
+  count, so the **Strategy P&L** node in Flow, and an exit built on it, could act
+  in Live on Sandbox trades. An OpenScript strategy's profit had the same fault.
+  Each mode now has its own count, and the node reports the mode OpenAlgo is in.
+- **Resetting the sandbox clears each strategy's Sandbox figures too**, the
+  scheduled reset included. They stayed before, so a Sandbox exit could fire on
+  trades you had erased.
+- The node also answers `mode` and `undecided_legs`.
+- **Upgrade from 2.0.4.4:** there is nothing to set. The first start, or
+  `upgrade/migrate_all.py`, sorts what each strategy already holds into Live or
+  Sandbox from the order logs, the sandbox's orders and the order numbers. No
+  record is removed. A position with orders from both modes, or with no record
+  left, counts towards neither. While you still hold it the Strategy P&L node
+  gives an error instead of a figure, **so an exit built on it does not fire**.
+  Run `uv run migrate_strategy_book_modes.py --status` in the `upgrade` folder to
+  see whether you have any, then stop OpenAlgo and add
+  `--strategy "NAME" --mode live` (or `sandbox`) in place of `--status` to say
+  which mode it was.
+- **If you go back to 2.0.4.4:** a strategy that has traded a contract in both
+  modes since the upgrade gets no new fills counted there. A position first
+  opened there counts towards neither mode once you come forward again, until
+  you say which it was.
+
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
 - **The side rail folds from its top.** The icon beside the OpenAlgo name
