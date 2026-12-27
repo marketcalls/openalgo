@@ -1508,13 +1508,13 @@ per-leg `{{name.legs[0].*}}` breakdown.
 **Live and Sandbox are counted apart.** The node reports the mode OpenAlgo is
 in when it runs, which is also where the workflow's orders go, and `mode` says
 which (`live` or `sandbox`). Switch the mode while a position is open and the
-node reports the other side: an exit on the open position does not fire until
-you switch back. Resetting the sandbox clears the strategy's Sandbox figures.
+node reports the other side, until you switch back. Resetting the sandbox clears
+the strategy's Sandbox figures.
 
 `undecided_legs` counts legs recorded before the two were kept apart that could
-be either; they are in no figure. While one of them could be part of the
-position being valued, the node returns `status: "error"` and names the command
-that settles it.
+be either. They are included in the figures of both modes, as they were then, so
+an exit on such a position works as before. The run log says so and names the
+command that gives them to one mode.
 
 `legs` lists **open legs first**, so whenever `open_quantity` is non-zero,
 `{{name.legs[0]}}` is an open leg. The book keeps a strategy's flat legs

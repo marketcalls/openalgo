@@ -728,7 +728,7 @@ Use the deployment ID rather than a script name for a deployed run: one compiled
 | `flow_order_update_monitor_service.py` | `get_flow_order_update_monitor`, account-scoped order-event watches and `restore_order_update_watches` |
 | `indicator_service.py` | Cached history, bounded history windows, input resolution and `compute_indicator` for chart/Flow callers |
 | `strategy_builder_reference_service.py` | `resolve_strategy_builder_reference` and quote-exchange selection |
-| `strategy_pnl_service.py` | `strategy_figures` / `get_strategy_pnl`; one mode's realized/cost basis from the persisted strategy book, open marks from that mode's positions; `pnl_from_book` is the arithmetic |
+| `strategy_pnl_service.py` | `strategy_figures` / `get_strategy_pnl`; the realized/cost basis that counts in one mode, from the persisted strategy book, open marks from that mode's positions; `pnl_from_book` is the arithmetic |
 | `strike_profile_service.py` | `get_strike_profile` / `find_gamma_flip`; GEX and DEX by strike/expiry |
 | `broker_busy.py` | Read-service `429` normalization described above |
 
