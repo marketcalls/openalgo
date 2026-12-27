@@ -64,7 +64,9 @@ export const bottomNavItems: NavItem[] = [
   { href: '/charts', label: 'Charts', icon: CandlestickChart },
 ]
 
-// Profile dropdown menu items
+// The pages the top bar has no tab for. The Flow editor, Historify and the
+// Playground list them all in their own profile menus; `useAccountMenu` decides
+// which of them the shared menu shows.
 export const profileMenuItems: NavItem[] = [
   { href: '/profile', label: 'Profile', icon: User },
   { href: '/apikey', label: 'API Key', icon: Key },

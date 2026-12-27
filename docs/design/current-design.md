@@ -382,10 +382,10 @@ its rail with the `.oa-rail__btn` CSS component.
 - **Bottom bar** (below 768px): fixed, 64px high, four items (Dashboard,
   Orderbook, Tradebook, Positions), each 64 x 44px minimum with a 20px icon
   and a 10px label.
-- **Profile menu:** 16 entries (Profile, API Key, Action Center, Connected
-  devices, Master Contract, Alerts, Holdings, Flow Editor, Scalping, Python
-  Strategies, PnL Tracker, Historify, Search, Sandbox, Leverage, Admin) and a
-  Docs link, filtered by broker capability.
+- **Profile menu:** Profile, API Key, Connected devices and Logout beside the
+  side rail and on a phone. With the top bar style and in the charting terminal
+  also the pages the bar has no tab for, in two columns under the rail's
+  headings, filtered by broker capability.
 - **Page header:** an `<h1>` (see Typography), usually with a muted
   description below and action buttons to the right on wide screens.
 - **Cards** are the main grouping surface: KPI tiles on the Dashboard

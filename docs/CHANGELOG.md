@@ -18,6 +18,17 @@ fix, live in [docs/releases](releases/).
 - **Upgrade from 2.0.4.4:** there is nothing to set. Layouts, drawings, studies,
   alerts and watchlists stay as they are.
 
+### A shorter account menu beside the side rail
+
+- **The menu at the top right no longer repeats the side rail.** Beside the rail,
+  and on a phone, it holds Profile, API Key, Connected devices and Logout; the
+  rail and the phone menu list everything else.
+- **With the Top bar style and in the charting terminal it still lists every
+  page the bar has no tab for**, now under the rail's headings. No page is
+  harder to reach than before.
+- **Upgrade from 2.0.4.4:** there is nothing to set. If you opened a page such as
+  Holdings or Flow Editor from this menu, it is in the side rail.
+
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
 - **The side rail folds from its top.** The icon beside the OpenAlgo name

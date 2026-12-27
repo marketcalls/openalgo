@@ -25,7 +25,7 @@ export function TopBar({ menuOpen, onMenuOpenChange }: TopBarProps) {
       <div className="flex shrink-0 items-center gap-1 md:gap-3">
         <UpdateBadge />
         <div className="flex items-center md:gap-1">
-          <AccountControls />
+          <AccountControls menu="account" />
         </div>
       </div>
     </header>
