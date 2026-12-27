@@ -4,7 +4,7 @@ export interface Position {
   product: 'MIS' | 'NRML' | 'CNC'
   quantity: number
   average_price: number
-  ltp: number
+  ltp?: number
   pnl: number
   pnlpercent: number
   lot_size?: number // contract_value multiplier (e.g. 0.01 for ETHUSD.P)

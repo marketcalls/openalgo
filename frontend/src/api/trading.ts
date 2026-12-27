@@ -282,27 +282,30 @@ export const tradingApi = {
   },
 
   /**
-   * Close a specific position (uses session auth with CSRF)
+   * Close a specific position (uses session auth with CSRF). With `mode`, the
+   * server closes nothing and answers 409 `mode_changed` when it is in the other.
    */
   closePosition: async (
     symbol: string,
     exchange: string,
-    product: string
+    product: string,
+    mode?: BookMode
   ): Promise<ApiResponse<void>> => {
     // Uses the web route which handles session-based auth with CSRF
     const response = await webClient.post<ApiResponse<void>>('/close_position', {
       symbol,
       exchange,
       product,
+      mode,
     })
     return response.data
   },
 
   /**
-   * Close all positions (uses session auth with CSRF)
+   * Close all positions (uses session auth with CSRF). `mode` as in closePosition.
    */
-  closeAllPositions: async (): Promise<ApiResponse<void>> => {
-    const response = await webClient.post<ApiResponse<void>>('/close_all_positions', {})
+  closeAllPositions: async (mode?: BookMode): Promise<ApiResponse<void>> => {
+    const response = await webClient.post<ApiResponse<void>>('/close_all_positions', { mode })
     return response.data
   },
 

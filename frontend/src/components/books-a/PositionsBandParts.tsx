@@ -15,9 +15,16 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { holderName } from '@/lib/positionStrategies'
 import { keyedRows } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
-import type { Position } from '@/types/trading'
+import type { BookMode, Position } from '@/types/trading'
 import { RULE } from './bookStyles'
 import type { FilterState, GroupingType } from './PositionSettingsDialog'
+import {
+  type CloseAll,
+  MODE_NAMES,
+  type PositionBook,
+  useCloseQuestion,
+  whyAllChanged,
+} from './useCloseQuestion'
 
 const GROUPING_NAMES: Record<GroupingType, string> = {
   none: 'None',
@@ -33,60 +40,78 @@ const GROUPING_NAMES: Record<GroupingType, string> = {
  * the filters show, so the question names them all.
  */
 export function CloseAllPositionsButton({
+  book,
   positions,
   hidden,
   isCrypto,
   onConfirm,
   className,
 }: {
+  book: PositionBook
   /** Every open position (quantity not 0) at the broker; none disables the button. */
   positions: Position[]
   /** How many of them the filters hide, in whole or in part. */
   hidden: number
   isCrypto: boolean
-  onConfirm: () => void
+  /** Runs with the mode the question named. */
+  onConfirm: (mode: BookMode) => void
   className?: string
 }) {
+  const { asked, open, ask, dismiss, confirm } = useCloseQuestion<CloseAll>(book, whyAllChanged)
+  const { mode, failed } = book
+  const count = asked?.positions.length ?? 0
   return (
-    <AlertDialog>
+    <AlertDialog
+      open={open}
+      onOpenChange={(next) => (next && mode ? ask({ mode, positions, hidden }) : dismiss())}
+    >
       <AlertDialogTrigger asChild>
-        <Button variant="danger-outline" className={className} disabled={positions.length === 0}>
+        <Button
+          variant="danger-outline"
+          className={className}
+          disabled={positions.length === 0 || failed}
+        >
           <X />
           Close All
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Close All Positions?</AlertDialogTitle>
+          <AlertDialogTitle>
+            Close All Positions in {asked && MODE_NAMES[asked.mode]}?
+          </AlertDialogTitle>
           <AlertDialogDescription>
-            {positions.length === 1
+            {count === 1
               ? 'This will close your 1 open position at market price.'
-              : `This will close all ${positions.length} open positions at market price.`}{' '}
-            {hidden > 0 && `Your filters hide all or part of ${hidden} of them. `}
+              : `This will close all ${count} open positions at market price.`}{' '}
+            {asked && asked.hidden > 0
+              ? `Your filters hide all or part of ${asked.hidden} of them. `
+              : ''}
             This action cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto font-mono text-sm">
-          {keyedRows(positions, (each) => `${each.exchange}:${each.symbol}:${each.product}`).map(
-            ({ key, row }) => (
-              <li key={key} className="flex items-baseline justify-between gap-4">
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {row.symbol}{' '}
-                  <span className="text-text-2 text-xs">
-                    {row.exchange}
-                    {!isCrypto && ` ${row.product}`}
-                  </span>
+          {keyedRows(
+            asked?.positions ?? [],
+            (each) => `${each.exchange}:${each.symbol}:${each.product}`
+          ).map(({ key, row }) => (
+            <li key={key} className="flex items-baseline justify-between gap-4">
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {row.symbol}{' '}
+                <span className="text-text-2 text-xs">
+                  {row.exchange}
+                  {!isCrypto && ` ${row.product}`}
                 </span>
-                <span className="tabular-nums">{row.quantity}</span>
-              </li>
-            )
-          )}
+              </span>
+              <span className="tabular-nums">{row.quantity}</span>
+            </li>
+          ))}
         </ul>
         <AlertDialogFooter>
           <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
           <AlertDialogAction
             className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
-            onClick={onConfirm}
+            onClick={() => confirm((question) => onConfirm(question.mode))}
           >
             Close All
           </AlertDialogAction>
