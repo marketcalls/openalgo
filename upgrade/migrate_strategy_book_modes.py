@@ -15,6 +15,9 @@ Every row now carries its mode:
   decided is kept as "undecided" and counts in both modes, as it did before,
   until you say which one it was.
 
+The tables also gain the columns that say what a close ended and on which day a
+leg was last traded.
+
 No row is removed and no id or figure changes. The app runs the same step when
 it starts; this script reaches the installs that upgrade before restarting,
 and it lists the undecided legs.

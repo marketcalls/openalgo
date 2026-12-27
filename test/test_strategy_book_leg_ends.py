@@ -8,12 +8,9 @@ strategy's P&L sell what is no longer held.
 
 from __future__ import annotations
 
-import importlib
 import inspect
-import sys
 import threading
 from datetime import date, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -29,6 +26,7 @@ import database.strategy_book_db as book
 import services.sandbox_service as sandbox_service
 import subscribers.strategy_book_subscriber as subscriber
 import utils.event_bus as event_bus
+import utils.session as session_utils
 from database.strategy_book_undecided import settle_undecided
 from events import OrderPlacedEvent, OrderUpdateEvent, PositionClosedEvent
 from services.position_strategies_service import strategy_positions
@@ -119,8 +117,20 @@ def the_leg(mode="live"):
     return leg
 
 
+def at(monkeypatch, moment):
+    """Set the wall clock in India that the days are read from."""
+    now = datetime.fromisoformat(f"{moment}+05:30")
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(session_utils, "datetime", Clock)
+
+
 def on_the_next_day(monkeypatch):
-    monkeypatch.setattr(book, "_session_date", lambda: "2099-01-01")
+    at(monkeypatch, "2099-01-01 10:00")
 
 
 # The day ends.
@@ -157,6 +167,27 @@ def test_the_first_fill_of_a_day_starts_from_a_flat_intraday_leg(bus, monkeypatc
     assert (leg["quantity"], leg["average_price"], leg["realized_pnl"]) == (-30.0, 510.0, 0.0)
 
 
+GOLD: dict[str, Any] = {"symbol": "GOLDM05JAN27FUT", "exchange": "MCX"}
+
+
+def test_an_intraday_leg_ends_at_three_whatever_the_session_expiry_time(bus, monkeypatch):
+    """MCX is open when a session set to end at 15:30 does."""
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", "15:30")
+    at(monkeypatch, "2026-12-28 11:00")
+    trade(bus, "1", "BUY", 2, 500.0, **GOLD)
+
+    at(monkeypatch, "2026-12-28 15:31")
+    assert the_leg()["quantity"] == 2.0
+    trade(bus, "2", "SELL", 1, 510.0, **GOLD)
+
+    at(monkeypatch, "2026-12-29 02:59")
+    assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (1.0, 10.0)
+    at(monkeypatch, "2026-12-29 03:00")
+    assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (0.0, 10.0)
+    at(monkeypatch, "2026-12-29 15:30")
+    assert the_leg()["today_realized_pnl"] == 0.0
+
+
 def undecided_leg(quantity, *, days_ago=1, user=USER, **where):
     traded = date.fromisoformat(book._session_date()) - timedelta(days=days_ago)
     book.db_session.add(
@@ -182,12 +213,20 @@ def counted(mode):
 
 def test_an_undecided_intraday_leg_ends_with_its_day_in_both_modes(bus):
     undecided_leg(100.0)
-    assert [leg["quantity"] for leg in book.get_undecided_legs()] == [0.0]
+    assert (counted("live")[0], counted("sandbox")[0]) == (0.0, 0.0)
 
     trade(bus, "1", "SELL", 30, 510.0)
 
     assert counted("live") == (-30.0, 510.0, 70.0)
     assert counted("sandbox") == (0.0, 0.0, 70.0)
+
+
+def test_an_intraday_leg_opened_before_the_upgrade_lasts_the_day_out(bus):
+    undecided_leg(100.0, days_ago=0)
+
+    trade(bus, "1", "SELL", 30, 510.0)
+
+    assert (counted("live")[0], counted("sandbox")[0]) == (70.0, 100.0)
 
 
 @pytest.mark.parametrize(
@@ -200,6 +239,18 @@ def test_settling_an_intraday_leg_of_an_earlier_day_does_not_bring_it_back(bus, 
     settle_undecided("EMA Cross", mode, USER)
 
     assert counted(mode) == left
+
+
+def test_a_settled_leg_keeps_the_day_it_was_last_traded_on(bus, monkeypatch):
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", "15:30")
+    at(monkeypatch, "2026-12-28 11:00")
+    undecided_leg(100.0, days_ago=3, **GOLD)
+    trade(bus, "1", "BUY", 2, 500.0, **GOLD)
+
+    settle_undecided("EMA Cross", "live", USER)
+
+    at(monkeypatch, "2026-12-28 15:31")
+    assert the_leg()["quantity"] == 2.0
 
 
 # The whole position is closed.
@@ -295,6 +346,40 @@ def test_a_close_that_fills_before_its_event_ends_the_legs(bus):
     assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (0.0, 1000.0)
 
 
+@pytest.mark.parametrize("next_day", [False, True])
+def test_a_close_leaves_a_fill_booked_after_it_was_recorded_whole(bus, monkeypatch, next_day):
+    """An order that rested through the close may fill before the close does."""
+    trade(bus, "1", "BUY", 40, 500.0, **CARRIED)
+    bus.publish(
+        OrderPlacedEvent(mode="live", strategy="Breakout", orderid="2", api_key=KEY, **CARRIED)
+    )
+    bus.publish(closing("3", **CARRIED))
+    if next_day:
+        on_the_next_day(monkeypatch)
+
+    bus.publish(fill("2", "BUY", 100, 495.0, **CARRIED))
+    bus.publish(fill("3", "SELL", 40, 500.0, **CARRIED))
+
+    legs = {leg["strategy"]: leg for leg in book.get_strategy_legs("live")}
+    assert {name: (leg["quantity"], leg["realized_pnl"]) for name, leg in legs.items()} == {
+        "EMA Cross": (0.0, 0.0),
+        "Breakout": (100.0, 0.0),
+    }
+
+
+def test_a_close_that_fills_before_its_event_ends_what_the_legs_hold_at_the_event(bus):
+    """The fill names no contract to the book, so nothing is noted when it arrives."""
+    trade(bus, "1", "BUY", 40, 500.0)
+    bus.publish(fill("2", "SELL", 40, 510.0))
+    trade(bus, "3", "BUY", 10, 505.0, strategy="Breakout")
+
+    bus.publish(closing("2"))
+    trade(bus, "4", "BUY", 25, 505.0, strategy="Breakout")
+    bus.publish(fill("2", "SELL", 40, 510.0))
+
+    assert held() == {("EMA Cross", "SBIN", "MIS"): 0.0, ("Breakout", "SBIN", "MIS"): 25.0}
+
+
 @pytest.mark.parametrize("event_first", [True, False])
 def test_a_close_filled_in_part_ends_nothing_until_it_completes(bus, event_first):
     trade(bus, "1", "BUY", 100, 500.0)
@@ -315,6 +400,16 @@ def test_a_close_that_is_refused_or_cancelled_ends_nothing(bus, status):
     bus.publish(closing("2"))
     bus.publish(fill("2", "SELL", 60, 508.0, of=100, status="partially filled"))
     bus.publish(fill("2", "SELL", 60, 508.0, of=100, status=status))
+
+    assert the_leg()["quantity"] == 100.0
+
+
+def test_a_close_that_completes_short_of_its_quantity_ends_nothing(bus):
+    """Some brokers call an order complete once what is left of it was cancelled."""
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(closing("2"))
+
+    bus.publish(fill("2", "SELL", 60, 510.0, of=100))
 
     assert the_leg()["quantity"] == 100.0
 
@@ -396,6 +491,18 @@ def test_a_close_leaves_a_leg_its_strategy_ended_or_turned_around_itself(bus, so
     assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (left, 500.0)
 
 
+@pytest.mark.parametrize(("side", "exit_side"), [("BUY", "SELL"), ("SELL", "BUY")])
+def test_a_close_never_turns_a_leg_around(bus, side, exit_side):
+    """An exit that filled before the close may be reported after it was recorded."""
+    trade(bus, "1", side, 100, 500.0)
+    bus.publish(closing("3"))
+    trade(bus, "2", exit_side, 40, 500.0)
+
+    bus.publish(fill("3", exit_side, 60, 500.0))
+
+    assert the_leg()["quantity"] == 0.0
+
+
 def test_a_close_with_no_price_ends_the_leg_and_books_no_profit(bus):
     """Tradejini reports a completed market order without its price."""
     trade(bus, "1", "BUY", 100, 500.0)
@@ -462,6 +569,39 @@ def test_a_close_ends_todays_part_of_a_delivery_leg_and_keeps_its_holdings(
 
     leg = the_leg()
     assert (leg["quantity"], leg["average_price"], leg["realized_pnl"]) == left
+
+
+@pytest.mark.parametrize(
+    ("expiry", "filled_at"), [("03:00", "2026-12-29 09:15"), ("15:00", "2026-12-28 15:10")]
+)
+def test_a_close_that_waits_ends_the_shares_that_were_in_the_position(
+    bus, monkeypatch, expiry, filled_at
+):
+    """Overnight they become holdings, which the waiting order then sells."""
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", expiry)
+    at(monkeypatch, "2026-12-25 11:00")
+    trade(bus, "1", "BUY", 5, 500.0, **DELIVERY)
+    at(monkeypatch, "2026-12-28 11:00")
+    trade(bus, "2", "BUY", 10, 500.0, **DELIVERY)
+    bus.publish(closing("3", **DELIVERY))
+
+    at(monkeypatch, filled_at)
+    bus.publish(fill("3", "SELL", 10, 510.0, **DELIVERY))
+
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (5.0, 100.0)
+
+
+def test_todays_shares_are_in_the_position_after_a_session_expires_at_noon(bus, monkeypatch):
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", "12:00")
+    at(monkeypatch, "2026-12-28 11:00")
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    at(monkeypatch, "2026-12-28 12:01")
+    trade(bus, "2", "BUY", 5, 500.0, **DELIVERY)
+
+    bus.publish(closing("3", **DELIVERY))
+    bus.publish(fill("3", "SELL", 15, 510.0, **DELIVERY))
+
+    assert the_leg()["quantity"] == 0.0
 
 
 def test_a_close_ends_what_was_bought_by_hand_and_not_a_strategys_holdings(bus, monkeypatch):
@@ -733,6 +873,12 @@ def test_closing_the_next_days_sandbox_position_keeps_the_holdings(bus, sandbox,
     }
 
 
+def test_a_sandbox_order_that_borrows_the_name_of_the_square_off_ends_nothing(bus, sandbox):
+    sandbox_order(bus, "SELL", 1, strategy="AUTO_SQUARE_OFF")
+
+    assert held("sandbox", strategy="EMA Cross") == {("EMA Cross", "RELIANCE", "CNC"): 10.0}
+
+
 def test_an_api_order_that_borrows_the_name_of_a_close_ends_nothing(bus):
     trade(bus, "1", "BUY", 100, 500.0, mode="analyze")
     order = {"quantity": "10", "position_size": "0", "product": "MIS"}
@@ -763,10 +909,10 @@ def columns_of(table):
 def test_a_book_from_before_gains_its_columns_and_keeps_its_rows(bus):
     trade(bus, "1", "BUY", 100, 500.0)
     added = {
-        "strategy_order_tags": {"closes_position", "action"},
+        "strategy_order_tags": {"closes_position", "legs_at_close"},
         "strategy_pending_fills": {"completes_order"},
-        "strategy_positions": {"session_start_quantity"},
-        "strategy_carried_legs": {"session_start_quantity"},
+        "strategy_positions": {"traded_on", "session_start_quantity"},
+        "strategy_carried_legs": {"traded_on", "session_start_quantity"},
     }
     with book.engine.begin() as conn:
         for table, names in added.items():
@@ -782,44 +928,28 @@ def test_a_book_from_before_gains_its_columns_and_keeps_its_rows(bus):
     assert the_leg()["quantity"] == 0.0
 
 
-def test_the_upgrade_script_adds_the_columns_once(bus, monkeypatch, capsys):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "upgrade"))
-    script = importlib.import_module("migrate_strategy_book_closes")
-    url = str(book.engine.url)
-    monkeypatch.setattr(script, "install_databases", lambda: (url, url))
-    with book.engine.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE strategy_order_tags DROP COLUMN closes_position")
-
-    def run(*args):
-        monkeypatch.setattr(sys, "argv", ["migrate_strategy_book_closes.py", *args])
-        assert script.main() == 0
-        return capsys.readouterr().out
-
-    assert "strategy_order_tags.closes_position" in run("--status")
-    assert "closes_position" not in columns_of("strategy_order_tags")
-    assert "[OK] Added strategy_order_tags.closes_position" in run()
-    assert "Up to date" in run("--status")
-    assert "[SKIP]" in run()
-
-
-def test_a_close_ends_nothing_of_a_delivery_leg_that_2044_booked_into(bus, monkeypatch):
+def booked_by_2044(orderid, *, quantity, **where):
     """After a downgrade: 2.0.4.4 moves the day on, and keeps neither the start nor the mode."""
-    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
-    on_the_next_day(monkeypatch)
     book.db_session.add(
         book.StrategyOrderTag(
-            orderid="2",
+            orderid=orderid,
             user_id=USER,
             strategy="EMA Cross",
             mode=book.UNDECIDED,
             applied_quantity=5.0,
-            **DELIVERY,
+            **{**SBIN, **where},
         )
     )
     book.db_session.query(book.StrategyPosition).update(
-        {"quantity": 15.0, "trade_date": book._session_date()}
+        {"quantity": quantity, "trade_date": book._session_date()}
     )
     book.db_session.commit()
+
+
+def test_a_close_ends_nothing_of_a_delivery_leg_that_2044_booked_into(bus, monkeypatch):
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    on_the_next_day(monkeypatch)
+    booked_by_2044("2", quantity=15.0, **DELIVERY)
 
     book.init_strategy_book_db()
     settle_undecided("EMA Cross", "live", USER)
@@ -827,6 +957,17 @@ def test_a_close_ends_nothing_of_a_delivery_leg_that_2044_booked_into(bus, monke
     bus.publish(fill("3", "SELL", 5, 530.0, **DELIVERY))
 
     assert the_leg()["quantity"] == 15.0
+
+
+def test_an_intraday_leg_that_2044_booked_into_today_is_open(bus, monkeypatch):
+    at(monkeypatch, "2026-12-24 11:00")
+    trade(bus, "1", "BUY", 10, 500.0)
+    on_the_next_day(monkeypatch)
+    booked_by_2044("2", quantity=5.0)
+
+    book.init_strategy_book_db()
+
+    assert counted("live")[0] == 5.0
 
 
 def test_the_older_version_can_still_write_to_the_book(bus):
