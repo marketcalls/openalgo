@@ -114,6 +114,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/market/timings \
 - Date must be between **2020-01-01 and 2050-12-31**
 - Times are returned as **epoch milliseconds**, counted from midnight IST whatever time zone the server runs in
 - Returns **empty array** for weekends and full holidays
+- On a holiday that leaves NSE open, only the exchanges it closes are missing; the others are listed, with their usual hours unless the holiday gives them a shorter session
 - For **special sessions** (e.g., Muhurat trading), returns only the special session timings
 - MCX has extended trading hours into the night
 - NFO and BFO close at 15:45 from 7 December 2026 (15:40 before). An index future or option stops at 15:30 on its own expiry day; this endpoint states the exchange close, not that contract cutoff
