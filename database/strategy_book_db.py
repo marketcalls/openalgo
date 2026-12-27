@@ -309,32 +309,42 @@ def _prune_old_tags() -> None:
         db_session.remove()
 
 
-#: Columns introduced after a table's first release. Each has a default in the
-#: database or takes NULL, so an older version, which does not name them, can
-#: still write its rows.
+#: Columns introduced after a table's first release, as (table, column, statement).
+#: Each has a default in the database or takes NULL, so an older version, which
+#: does not name them, can still write its rows.
 _ADDED_COLUMNS = (
-    ("strategy_order_tags", "applied_notional", "FLOAT NOT NULL DEFAULT 0.0"),
-    ("strategy_order_tags", "closes_position", "BOOLEAN NOT NULL DEFAULT false"),
-    ("strategy_order_tags", "action", "VARCHAR(10)"),
-    ("strategy_pending_fills", "completes_order", "BOOLEAN NOT NULL DEFAULT false"),
+    (
+        "strategy_order_tags",
+        "applied_notional",
+        text(
+            "ALTER TABLE strategy_order_tags ADD COLUMN applied_notional FLOAT NOT NULL DEFAULT 0.0"
+        ),
+    ),
+    (
+        "strategy_order_tags",
+        "closes_position",
+        text(
+            "ALTER TABLE strategy_order_tags "
+            "ADD COLUMN closes_position BOOLEAN NOT NULL DEFAULT false"
+        ),
+    ),
+    (
+        "strategy_order_tags",
+        "action",
+        text("ALTER TABLE strategy_order_tags ADD COLUMN action VARCHAR(10)"),
+    ),
+    (
+        "strategy_pending_fills",
+        "completes_order",
+        text(
+            "ALTER TABLE strategy_pending_fills "
+            "ADD COLUMN completes_order BOOLEAN NOT NULL DEFAULT false"
+        ),
+    ),
 )
 
 
-def missing_columns(bind: Engine) -> list[tuple[str, str, str]]:
-    """The added columns a book does not have yet: table, column and definition."""
-    found = inspect(bind)
-    present = {
-        table: {column["name"] for column in found.get_columns(table)}
-        for table in {table for table, _, _ in _ADDED_COLUMNS}.intersection(found.get_table_names())
-    }
-    return [
-        (table, column, definition)
-        for table, column, definition in _ADDED_COLUMNS
-        if table in present and column not in present[table]
-    ]
-
-
-def add_missing_columns(bind: Engine) -> list[str]:
+def add_missing_columns(bind: Engine, *, dry_run: bool = False) -> list[str]:
     """Add columns introduced after a table's first release. Idempotent.
 
     create_all() only creates missing *tables*, so an install that already has
@@ -343,13 +353,18 @@ def add_missing_columns(bind: Engine) -> list[str]:
     and startup retries it.
 
     Returns:
-        The columns added, as ``table.column``.
+        The columns added, or to be added in a dry run, as ``table.column``.
     """
+    found = inspect(bind)
+    tables = found.get_table_names()
     added = []
-    for table, column, definition in missing_columns(bind):
-        with bind.begin() as conn:
-            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}"))
-        logger.info(f"Strategy book DB: added {table}.{column}")
+    for table, column, statement in _ADDED_COLUMNS:
+        if table not in tables or column in {c["name"] for c in found.get_columns(table)}:
+            continue
+        if not dry_run:
+            with bind.begin() as conn:
+                conn.execute(statement)
+            logger.info(f"Strategy book DB: added {table}.{column}")
         added.append(f"{table}.{column}")
     return added
 
