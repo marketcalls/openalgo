@@ -896,12 +896,25 @@ def new_part(
     return new, (filled_quantity * average_price - before) / new
 
 
-def _taken_from_one(held: dict[str, float | None], sold: float) -> dict[str, float | None]:
-    """What a part of a close order took of a leg: known only if one leg was in the position."""
-    if len(held) != 1:
+def _taken_from_one(
+    held: dict[str, float | None], legs: list[tuple[Any, Any]], sold: float
+) -> dict[str, float | None]:
+    """What a part of a close order took: known only if one strategy had the position.
+
+    One that has it under two products gives up the first leg first. An undecided
+    leg beside another may not have been in this position.
+    """
+    owners = [leg.strategy for leg, _ in legs if str(leg.id) in held and leg.mode != UNDECIDED]
+    one_owner = len(owners) == len(held) and len(set(owners)) == 1 and None not in held.values()
+    if len(held) != 1 and not one_owner:
         return {}
-    ((leg_id, part),) = held.items()
-    return {leg_id: min(part, sold, key=abs)} if part and part * sold > 0 else {}
+    taken: dict[str, float | None] = {}
+    for leg_id, part in held.items():
+        if part and part * sold > 0:
+            ended = min(part, sold, key=abs)
+            taken[leg_id] = ended
+            sold -= ended
+    return taken
 
 
 def _end_legs(
@@ -914,7 +927,7 @@ def _end_legs(
     part of the position closed. Neither are delivery shares that are holdings.
     Where it is not known how many are, the leg is left alone.
 
-    A part of the order that filled is booked as it is reported if one leg was in
+    A part of the order that filled is booked as it is reported if one strategy had
     the position. With several, whose it was is not known, so nothing is booked
     before the whole has filled.
 
@@ -934,12 +947,14 @@ def _end_legs(
         filled_quantity,
         price,
     )
-    taken = held if completes else _taken_from_one(held, -filled if action == "BUY" else filled)
-    if not completes and not taken:
-        return
     try:
+        legs = _legs_closed_by(close, mode)
+        sold = -filled if action == "BUY" else filled
+        taken = held if completes else _taken_from_one(held, legs, sold)
+        if not completes and not taken:
+            return
         ending = []
-        for leg, figures in _legs_closed_by(close, mode):
+        for leg, figures in legs:
             closed = taken.get(str(leg.id)) or 0.0
             quantity, average = _held(leg, figures)
             part = _in_position(leg, figures) or 0.0
@@ -962,9 +977,9 @@ def _end_legs(
             _book(leg, figures, -ended, fill_price or average, known)
 
         close.legs_at_close = {
-            leg_id: part - (taken[leg_id] or 0.0)
+            leg_id: part - (taken.get(leg_id) or 0.0)
             for leg_id, part in held.items()
-            if part and part != taken[leg_id]
+            if part and part != taken.get(leg_id)
         }
         close.applied_quantity = filled_quantity
         close.applied_notional = filled_quantity * price
