@@ -2115,14 +2115,20 @@ class NodeExecutor:
             return result
 
         self.log(
-            f"Strategy P&L [{strategy}]: realized={result.get('realized')} "
-            f"unrealized={result.get('unrealized')} total={result.get('total')} "
-            f"openQty={result.get('open_quantity')}"
+            f"Strategy P&L [{strategy}, {result['mode'].title()}]: "
+            f"realized={result.get('realized')} unrealized={result.get('unrealized')} "
+            f"total={result.get('total')} openQty={result.get('open_quantity')}"
         )
         if result.get("unpriced_legs"):
             self.log(
                 f"{result['unpriced_legs']} open leg(s) had no live price and were "
                 "excluded from unrealized P&L",
+                "warning",
+            )
+        if result.get("undecided_legs"):
+            self.log(
+                f"{result['undecided_legs']} earlier leg(s) are left out: they were recorded "
+                "before Live and Sandbox trades were kept apart",
                 "warning",
             )
         self.store_output(node_data, result)

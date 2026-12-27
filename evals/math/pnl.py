@@ -60,8 +60,14 @@ def _each_sequence(check: Check, total_of: Callable[[Mapping[str, Any]], float |
         )
 
 
-def _book_total(sequence: Mapping[str, Any]) -> float:
-    """Each fill as one order reported in two cumulative updates, the first part a rupee cheaper."""
+def _book_totals(sequence: Mapping[str, Any]) -> dict[str, float]:
+    """The book's total per mode, for one strategy trading the sequence in both at once.
+
+    Each fill is one order reported in two cumulative updates, the first part a
+    rupee cheaper. The Sandbox side takes the other side of every fill under the
+    same order id, so its total is the same figure with the sign turned, and a
+    fill booked in the wrong mode shows in both.
+    """
     import database.strategy_book_db as book
     from services.strategy_pnl_service import pnl_from_book
 
@@ -69,13 +75,19 @@ def _book_total(sequence: Mapping[str, Any]) -> float:
     strategy = f"eval-{sequence['id']}"
     for index, (side, quantity, price) in enumerate(sequence["fills"]):
         orderid = f"{strategy}-{index}"
-        book.record_order_tag(orderid, "eval", strategy, SYMBOL, EXCHANGE, PRODUCT)
         first = int(quantity) // 2
-        book.apply_fill(orderid, first, float(price) - 1.0, side)
-        book.apply_fill(orderid, quantity, float(price), side)
-    legs = book.get_strategy_legs("eval", strategy)
+        other = "SELL" if side == "BUY" else "BUY"
+        for mode, action in ((book.LIVE, side), (book.SANDBOX, other)):
+            book.record_order_tag(orderid, "eval", strategy, SYMBOL, EXCHANGE, PRODUCT, mode=mode)
+            book.apply_fill(orderid, first, float(price) - 1.0, action, mode=mode)
+            book.apply_fill(orderid, quantity, float(price), action, mode=mode)
     marks = [{"symbol": SYMBOL, "exchange": EXCHANGE, "product": PRODUCT, "ltp": sequence["mark"]}]
-    return float(pnl_from_book(legs, marks, strategy)["total"])
+    return {
+        mode: float(
+            pnl_from_book(book.get_strategy_legs(mode, "eval", strategy), marks, strategy)["total"]
+        )
+        for mode in (book.LIVE, book.SANDBOX)
+    }
 
 
 def _sandbox_total(sequence: Mapping[str, Any]) -> float:
@@ -214,7 +226,11 @@ def _tracker_total(sequence: Mapping[str, Any]) -> float | None:
 
 
 def check_strategy_book(check: Check) -> None:
-    _each_sequence(check, _book_total)
+    for sequence in _sequences():
+        expected = sequence["expected"]["total"]
+        totals = _book_totals(sequence)
+        check.near(f"total_{sequence['id']}", totals["live"], expected, "rupees")
+        check.near(f"total_sandbox-{sequence['id']}", totals["sandbox"], -expected, "rupees")
 
 
 def check_sandbox(check: Check) -> None:
@@ -469,7 +485,7 @@ def specs() -> list[Spec]:
     return [
         Spec(
             "pnl-strategy-book",
-            "The strategy book's total for each fill sequence, fills reported in parts, is the cash-flow total.",
+            "The strategy book's Live total for each fill sequence, fills reported in parts, is the cash-flow total, with the opposite trades in Sandbox under the same strategy and order ids.",
             PNL,
             check_strategy_book,
             PNL_ISSUES,

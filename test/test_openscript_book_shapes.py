@@ -195,8 +195,9 @@ def test_a_deployment_s_own_profit_comes_from_the_platform_s_own_book(monkeypatc
     monkeypatch.setattr(books, "_fetch", fetch)
     monkeypatch.setattr(books, "tag_for", lambda one: TAG)
 
-    def legs(user_id=None, strategy=None):
+    def legs(mode, user_id=None, strategy=None):
         assert strategy == TAG, "the per strategy book was asked about the wrong strategy"
+        assert mode == "sandbox", "the per strategy book was asked about the wrong mode"
         return [
             {
                 "strategy": TAG,
@@ -213,6 +214,7 @@ def test_a_deployment_s_own_profit_comes_from_the_platform_s_own_book(monkeypatc
     import database.strategy_book_db as book_db
 
     monkeypatch.setattr(book_db, "get_strategy_legs", legs)
+    monkeypatch.setattr(book_db, "get_undecided_legs", lambda **_: [])
 
     out = books.positions(TAG, "key", "sandbox")
 
@@ -238,7 +240,7 @@ def test_a_per_strategy_book_that_cannot_be_read_takes_no_total_with_it(monkeypa
 
     import database.strategy_book_db as book_db
 
-    def boom(user_id=None, strategy=None):
+    def boom(mode, user_id=None, strategy=None):
         raise RuntimeError("the strategy book is not there")
 
     monkeypatch.setattr(book_db, "get_strategy_legs", boom)

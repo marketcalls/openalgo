@@ -10,12 +10,12 @@ never modified:
 * ``order.update`` reports fills. The mapping is looked up and the unseen
   portion of the fill is booked against that strategy's position.
 
-Both live and analyze (sandbox) orders publish these events, so the book
-covers either mode, and orders placed through ``/api/v1`` are tracked exactly
-like Flow-placed ones as long as they carry a ``strategy``.
+Both live and analyze (sandbox) orders publish these events, and each says
+which it is, so the book keeps the two apart. Orders placed through ``/api/v1``
+are tracked exactly like Flow-placed ones as long as they carry a ``strategy``.
 """
 
-from database.strategy_book_db import apply_fill, record_order_tag
+from database.strategy_book_db import LIVE, SANDBOX, BookMode, apply_fill, record_order_tag
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -23,6 +23,16 @@ logger = get_logger(__name__)
 # Statuses that can carry filled quantity worth booking. "open" and
 # "trigger pending" are skipped - nothing has traded yet.
 _FILLABLE = {"complete", "filled", "partially filled", "partial"}
+
+_BOOK_MODES: dict[str, BookMode] = {"live": LIVE, "analyze": SANDBOX}
+
+
+def _book_mode(event_mode: object) -> BookMode:
+    """The book an event belongs to. An unknown mode is refused, never taken for Live."""
+    mode = _BOOK_MODES.get(str(event_mode))
+    if mode is None:
+        raise ValueError(f"An order event with mode {event_mode!r} cannot be booked")
+    return mode
 
 
 def _user_id(event) -> str:
@@ -61,6 +71,7 @@ def on_order_placed(event) -> None:
         symbol=getattr(event, "symbol", "") or "",
         exchange=getattr(event, "exchange", "") or "",
         product=getattr(event, "product", "") or "",
+        mode=_book_mode(event.mode),
     )
 
 
@@ -88,6 +99,11 @@ def on_batch_completed(event) -> None:
         if not isinstance(leg, dict):
             continue
 
+        # A multi-leg order states the mode each leg was sent in. The event's
+        # own is read after the last leg, so it is wrong for the earlier ones
+        # when the platform is switched between Live and Sandbox meanwhile.
+        mode = _book_mode(leg.get("mode") or event.mode)
+
         # A leg placed with splitsize reports its children under split_results
         # and carries no orderid of its own, so the children were never tagged
         # and their fills went unattributed. They inherit the leg's identity.
@@ -106,6 +122,7 @@ def on_batch_completed(event) -> None:
                     symbol=leg.get("symbol") or default_symbol,
                     exchange=leg.get("exchange") or default_exchange,
                     product=leg.get("product") or default_product,
+                    mode=mode,
                 )
             continue
 
@@ -131,6 +148,7 @@ def on_batch_completed(event) -> None:
             symbol=symbol,
             exchange=exchange,
             product=product,
+            mode=mode,
         )
 
 
@@ -153,6 +171,7 @@ def on_order_update(event) -> None:
         filled_quantity=filled,
         average_price=price,
         action=getattr(event, "action", "") or "",
+        mode=_book_mode(event.mode),
     )
     if result:
         logger.info(

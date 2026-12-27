@@ -328,7 +328,6 @@ test/test_smartorder_logic.py                        # unreviewed
 test/test_smtp_certificate_verification.py           # unreviewed
 test/test_smtp_error_messages.py                     # unreviewed
 test/test_socketio_connect_auth.py                   # unreviewed
-test/test_strategy_book_owner_and_migration.py       # unreviewed
 test/test_strategy_book_prune_lock.py                # unreviewed
 test/test_strategy_builder_chart_reference.py        # unreviewed
 test/test_strategy_builder_chart_window.py           # unreviewed
