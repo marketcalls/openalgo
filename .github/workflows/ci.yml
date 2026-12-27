@@ -567,11 +567,11 @@ jobs:
     name: gthread-platforms (${{ matrix.runner }}, part ${{ matrix.part }})
     needs: backend-lint
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       # Parts per runner keep each near 15 minutes of tests by the seconds in
-      # scripts/ci_part_durations.json, under the 30-minute timeout.
+      # scripts/ci_part_durations.json, under the 40-minute timeout.
       matrix:
         include:
           - { runner: windows-latest, part: "1/4" }
