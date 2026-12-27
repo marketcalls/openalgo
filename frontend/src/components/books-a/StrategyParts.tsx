@@ -182,8 +182,11 @@ export function UndecidedNotice({
   const strategies = [...new Map(legs.map((leg) => [leg.strategy, leg.name]))]
   const settle = async (strategy: string, name: string, mode: BookMode) => {
     setSaving(true)
-    await onSettle(strategy, name, mode)
-    setSaving(false)
+    try {
+      await onSettle(strategy, name, mode)
+    } finally {
+      setSaving(false)
+    }
   }
   return (
     <div className={cn(BAND, 'py-3')}>
