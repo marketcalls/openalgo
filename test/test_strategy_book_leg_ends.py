@@ -175,7 +175,7 @@ def test_settling_an_intraday_leg_of_an_earlier_day_does_not_bring_it_back(bus):
     undecided_leg(100.0)
     assert [leg["quantity"] for leg in book.get_undecided_legs()] == [0.0]
 
-    book.settle_undecided("EMA Cross", "live")
+    book.settle_undecided("EMA Cross", "live", USER)
 
     assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, 70.0)
 
@@ -184,7 +184,7 @@ def test_settling_adds_nothing_of_an_earlier_intraday_day_to_what_is_held_now(bu
     undecided_leg(100.0)
     trade(bus, "1", "SELL", 30, 510.0)
 
-    book.settle_undecided("EMA Cross", "live")
+    book.settle_undecided("EMA Cross", "live", USER)
 
     leg = the_leg()
     assert (leg["quantity"], leg["average_price"], leg["realized_pnl"]) == (-30.0, 510.0, 70.0)

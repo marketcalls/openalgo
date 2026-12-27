@@ -136,7 +136,7 @@ def migrate(engine: Engine, sandbox_url: str) -> int:
 def settle(strategy: str, mode: str) -> int:
     from database.strategy_book_db import LIVE, SANDBOX, settle_undecided
 
-    settled = settle_undecided(strategy, LIVE if mode == "live" else SANDBOX)
+    settled = settle_undecided(strategy, LIVE if mode == "live" else SANDBOX, user_id=None)
     if not settled:
         print(f'  [FAIL] No undecided legs under the name "{strategy}"')
         return 1

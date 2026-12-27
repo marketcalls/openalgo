@@ -1,0 +1,279 @@
+"""Which strategy holds what, for the Positions page.
+
+The broker reports one net position per contract and names no strategy. The
+strategy book knows what each strategy bought and sold through OpenAlgo, and this
+module turns it into an answer a page can put beside the broker's positions.
+
+It reads only. Where the broker sends no order updates the book sees no fills, so
+this session's orders are settled against the order book for the answer alone:
+the book itself is fed by order events and nothing else, or a fill could be
+counted twice.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, NamedTuple, TypedDict
+
+from database.agent_db import list_user_routines
+from database.auth_db import get_auth_token
+from database.strategy_book_db import (
+    LIVE,
+    BookMode,
+    StrategyLeg,
+    UnfilledOrder,
+    get_open_book,
+    net_fill,
+)
+from services.agent.routine_keys import is_routine_strategy, strategy_of
+from services.openscript_deployment import is_deployment_id, stem
+from services.openscript_run_config import all_run_configs
+from services.order_update_service import get_order_update_status
+from services.orderbook_service import get_orderbook
+from utils.logging import get_logger
+
+logger = get_logger(__name__)
+
+#: What OpenAlgo's own screens call an order the trader places by hand. Any other
+#: name is a strategy's. A screen that places orders under a new name adds it here.
+MANUAL_STRATEGIES = frozenset(
+    {
+        "calendar_arbitrage",
+        "chart-trading",
+        "GTT Modify",
+        "Holdings",
+        "OptionChain",
+        "Scalping",
+        "UI Exit Position",
+    }
+)
+
+#: Order book statuses of an order that holds nothing beyond what it has filled.
+_KNOWN_STATUSES = frozenset({"open", "trigger pending", "rejected", "cancelled"})
+_SIDES = {"BUY": 1, "SELL": -1}
+
+
+class PositionLeg(TypedDict):
+    """One strategy's part of one contract's position.
+
+    ``average_price`` None says that OpenAlgo does not know what was paid, so no
+    P&L can be worked out from it. ``confirmed`` False is an order whose fill was
+    not seen: it may hold something or nothing.
+    """
+
+    symbol: str
+    exchange: str
+    product: str
+    strategy: str
+    name: str
+    manual: bool
+    quantity: float
+    average_price: float | None
+    today_realized_pnl: float
+    confirmed: bool
+
+
+class UndecidedLeg(TypedDict):
+    """A leg from before Live and Sandbox were counted apart."""
+
+    strategy: str
+    name: str
+    symbol: str
+    exchange: str
+    product: str
+    quantity: float
+
+
+class StrategyPositions(TypedDict):
+    """What the strategies hold in one mode."""
+
+    legs: list[PositionLeg]
+    undecided: list[UndecidedLeg]
+
+
+class _Holder(NamedTuple):
+    strategy: str
+    symbol: str
+    exchange: str
+    product: str
+
+
+@dataclass
+class _Share:
+    quantity: float = 0.0
+    average: float | None = 0.0
+    realized: float = 0.0
+
+    def trade(self, signed: float, price: float | None) -> None:
+        """Net ``signed`` more in. One unknown price leaves the whole share's P&L unknown."""
+        self.quantity, average, realized = net_fill(
+            self.quantity, self.average or 0.0, signed, price or 0.0
+        )
+        if price is None or self.average is None:
+            self.average = None
+            return
+        self.average = average
+        self.realized += realized
+
+
+class _Fill(NamedTuple):
+    signed: float
+    price: float | None
+    complete: bool
+
+
+def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> StrategyPositions:
+    """What each of a user's strategies holds in one mode, by contract.
+
+    Args:
+        user_id: The trader, from their session.
+        mode: The book to read.
+        broker: The broker they are logged in to, whose order book settles the
+            orders it sends no updates for.
+
+    Raises:
+        StrategyBookUnavailable: The book cannot be read. An empty answer would
+            say that the trader placed every position by hand.
+    """
+    book = get_open_book(user_id, mode)
+    shares = {_holder(leg): _share(leg) for leg in book["legs"]}
+    unconfirmed: list[_Holder] = []
+    if mode == LIVE and book["unfilled_orders"] and user_id not in get_order_update_status():
+        unconfirmed = _settle(shares, book["unfilled_orders"], user_id, broker)
+
+    # An order without a product, which the sandbox's Close left in books before
+    # it was recognised as a close, belongs to no position.
+    undecided = [leg for leg in book["undecided_legs"] if leg["product"]]
+    names = _names(
+        user_id,
+        {holder.strategy for holder in [*shares, *unconfirmed]}
+        | {leg["strategy"] for leg in undecided},
+    )
+    return {
+        "legs": [
+            _leg(holder, names, share) for holder, share in shares.items() if holder.product
+        ]
+        + [_leg(holder, names, None) for holder in unconfirmed],
+        "undecided": [
+            {
+                "strategy": leg["strategy"],
+                "name": names[leg["strategy"]],
+                "symbol": leg["symbol"],
+                "exchange": leg["exchange"],
+                "product": leg["product"],
+                "quantity": leg["quantity"],
+            }
+            for leg in undecided
+        ],
+    }
+
+
+def _holder(row: StrategyLeg | UnfilledOrder) -> _Holder:
+    return _Holder(row["strategy"], row["symbol"], row["exchange"], row["product"])
+
+
+def _share(leg: StrategyLeg) -> _Share:
+    unknown = leg["quantity"] != 0 and not leg["average_price"]
+    return _Share(
+        leg["quantity"], None if unknown else leg["average_price"], leg["today_realized_pnl"]
+    )
+
+
+def _leg(holder: _Holder, names: dict[str, str], share: _Share | None) -> PositionLeg:
+    return {
+        "symbol": holder.symbol,
+        "exchange": holder.exchange,
+        "product": holder.product,
+        "strategy": holder.strategy,
+        "name": names[holder.strategy],
+        "manual": holder.strategy in MANUAL_STRATEGIES,
+        "quantity": share.quantity if share else 0.0,
+        "average_price": share.average if share else None,
+        "today_realized_pnl": share.realized if share else 0.0,
+        "confirmed": share is not None,
+    }
+
+
+def _settle(
+    shares: dict[_Holder, _Share], orders: list[UnfilledOrder], user_id: str, broker: str | None
+) -> list[_Holder]:
+    """Net into ``shares`` what the order book says of orders the book saw no fill for.
+
+    Returns:
+        The strategies' orders it says nothing about. One placed by hand is left
+        out: a position nobody claims is the trader's own already.
+    """
+    todays = any(order["placed_today"] for order in orders)
+    rows = _order_book(user_id, broker) if todays else {}
+    unconfirmed: dict[_Holder, None] = {}
+    for order in orders:
+        holder = _holder(order)
+        fill = _fill_of(rows.get(order["orderid"])) if order["placed_today"] else None
+        if order["closes_position"]:
+            if fill is not None and fill.complete:
+                _close(shares, holder, fill.price)
+        elif fill is None:
+            if holder.strategy not in MANUAL_STRATEGIES:
+                unconfirmed[holder] = None
+        elif fill.signed:
+            shares.setdefault(holder, _Share()).trade(fill.signed, fill.price)
+    return list(unconfirmed)
+
+
+def _close(shares: dict[_Holder, _Share], close: _Holder, price: float | None) -> None:
+    """End every share of the contract that an order closed."""
+    for holder, share in shares.items():
+        if holder[1:] == close[1:] and share.quantity:
+            share.trade(-share.quantity, price)
+
+
+def _order_book(user_id: str, broker: str | None) -> dict[str, dict[str, Any]]:
+    """The live order book by order id; empty when it cannot be read."""
+    auth_token = get_auth_token(user_id)
+    if not auth_token or not broker:
+        return {}
+    ok, answer, _status = get_orderbook(auth_token=auth_token, broker=broker)
+    if not ok:
+        logger.warning(f"Strategy positions: no order book to settle by: {answer.get('message')}")
+        return {}
+    rows = (answer.get("data") or {}).get("orders") or []
+    return {str(row.get("orderid")): row for row in rows if isinstance(row, dict)}
+
+
+def _fill_of(row: dict[str, Any] | None) -> _Fill | None:
+    """What an order in the order book has filled; None when the book does not say."""
+    if row is None:
+        return None
+    status = str(row.get("order_status") or "").strip().lower()
+    complete = status == "complete"
+    filled = _number(row.get("filled_quantity")) or (
+        _number(row.get("quantity")) if complete else 0.0
+    )
+    if filled:
+        side = _SIDES.get(str(row.get("action") or "").strip().upper())
+        price = _number(row.get("average_price")) or None
+        return _Fill(side * filled, price, complete) if side else None
+    return _Fill(0.0, None, complete=False) if status in _KNOWN_STATUSES else None
+
+
+def _number(value: Any) -> float:
+    try:
+        return abs(float(value or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _names(user_id: str, strategies: Iterable[str]) -> dict[str, str]:
+    """What a person calls each strategy: its own name, or what its id stands for."""
+    names = {strategy: strategy for strategy in strategies}
+    if any(is_deployment_id(strategy) for strategy in names):
+        for deployment, saved in all_run_configs().items():
+            if deployment in names and saved["script"]:
+                interval = f" ({saved['interval']})" if saved["interval"] else ""
+                names[deployment] = f"{stem(saved['script'])}{interval}"
+    if any(is_routine_strategy(strategy) for strategy in names):
+        for routine in list_user_routines(user_id) or []:
+            if strategy_of(routine["id"]) in names:
+                names[strategy_of(routine["id"])] = routine["name"]
+    return names

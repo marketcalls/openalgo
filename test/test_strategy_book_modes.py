@@ -273,7 +273,7 @@ def test_an_undecided_leg_that_realized_today_refuses_the_figure(own_book):
 def test_settling_an_undecided_leg_gives_it_to_the_mode_named(own_book):
     row = undecided()
 
-    assert book.settle_undecided("Breakout", "live") == 1
+    assert book.settle_undecided("Breakout", "live", USER) == 1
 
     answer = breakout("live", {**row, "quantity": 50})
     assert (answer["realized"], answer["unrealized"]) == (2000.0, 500.0)
@@ -284,7 +284,7 @@ def test_settling_nets_a_leg_with_what_was_traded_since(own_book):
     undecided(product="MIS", exchange="NSE", days_ago=0)
     trade("live", "261227000000001", "SELL", 50, 110.0)
 
-    assert book.settle_undecided("Breakout", "live") == 1
+    assert book.settle_undecided("Breakout", "live", USER) == 1
 
     (leg,) = book.get_strategy_legs("live")
     assert (leg["quantity"], leg["average_price"]) == (0.0, 0.0)
@@ -326,7 +326,10 @@ def test_the_open_book_holds_one_users_open_legs_and_unfilled_orders_in_one_mode
 
     held = book.get_open_book(USER, "live")
 
-    assert [(leg["strategy"], leg["quantity"]) for leg in held["legs"]] == [("Breakout", 10.0)]
+    assert [(leg["strategy"], leg["quantity"]) for leg in held["legs"]] == [
+        ("Breakout", 10.0),
+        ("Closed", 0.0),
+    ]
     assert [order["orderid"] for order in held["unfilled_orders"]] == ["5"]
     assert [leg["quantity"] for leg in held["undecided_legs"]] == [50.0]
 

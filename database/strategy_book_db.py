@@ -71,6 +71,7 @@ from database.engine_factory import create_db_engine
 from utils.constants import CRYPTO_EXCHANGES
 from utils.env_config import env_int
 from utils.logging import get_logger
+from utils.session import get_trading_session_date
 
 logger = get_logger(__name__)
 
@@ -209,6 +210,8 @@ class UnfilledOrder(TypedDict):
     exchange: str
     product: str
     placed_at: str
+    placed_today: bool
+    closes_position: bool
 
 
 class OpenBook(TypedDict):
@@ -331,24 +334,29 @@ def _session_date() -> str:
     even IST on a host outside India.
     """
     try:
-        from utils.session import get_trading_session_date
-
         return get_trading_session_date()
     except Exception:
         logger.exception("Could not resolve trading session date; falling back to local date")
         return datetime.now().date().isoformat()
 
 
-def _held(leg: Any, today: str) -> tuple[float, float]:
-    """What a leg holds in the session ``today``: signed quantity and average price.
+def _session_of(created_at: datetime) -> str:
+    """The session a stored time falls in. The book stores the server's local time."""
+    return get_trading_session_date(created_at.astimezone())
+
+
+def _carries_over(row: Any) -> bool:
+    """Whether a position in a leg's or an order's contract outlives its trading day.
 
     The broker and the sandbox both square an intraday position off on its own
     day, without an order from the strategy. A crypto venue carries it over.
     """
-    ended = (
-        leg.product == "MIS" and leg.exchange not in CRYPTO_EXCHANGES and leg.trade_date != today
-    )
-    if ended:
+    return row.product != "MIS" or row.exchange in CRYPTO_EXCHANGES
+
+
+def _held(leg: Any, today: str) -> tuple[float, float]:
+    """What a leg holds in the session ``today``: signed quantity and average price."""
+    if leg.trade_date != today and not _carries_over(leg):
         return 0.0, 0.0
     return float(leg.quantity or 0), float(leg.average_price or 0)
 
@@ -698,7 +706,7 @@ def _trade(leg: Any, signed: float, price: float, today: str) -> None:
     if leg.trade_date != today:
         leg.today_realized_pnl = 0.0
         leg.trade_date = today
-    leg.quantity, leg.average_price, realized = _net(quantity, average, signed, price)
+    leg.quantity, leg.average_price, realized = net_fill(quantity, average, signed, price)
     leg.realized_pnl = float(leg.realized_pnl or 0) + realized
     leg.today_realized_pnl = float(leg.today_realized_pnl or 0) + realized
 
@@ -757,7 +765,7 @@ def _end_legs(close: Any, filled_quantity: float, price: float, mode: BookMode) 
         )
 
 
-def _net(
+def net_fill(
     quantity: float, average: float, signed: float, price: float
 ) -> tuple[float, float, float]:
     """A position after ``signed`` more at ``price``: quantity, average, realized P&L."""
@@ -845,21 +853,28 @@ def _read_legs(mode: str, user_id: str | None, strategy: str | None) -> list[Str
 def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     """What one user's strategies hold in one mode, and what is still unexplained.
 
-    ``unfilled_orders`` are the orders placed with a strategy that the book saw
+    ``legs`` are the ones that hold something, and the flat ones that traded in
+    this session. ``unfilled_orders`` are the orders placed with a strategy that the book saw
     no fill for, within the tag retention. The book knows only that no fill
     arrived: the order may be open, rejected or cancelled, or it may have filled
     without the broker reporting it, so a caller settles each against the
     orderbook. A part-filled order is not listed, because a tag does not carry
-    the quantity ordered.
+    the quantity ordered, nor is an intraday order of an earlier session, whose
+    position ended with its day whether it filled or not.
 
     Raises:
         StrategyBookUnavailable: as `get_strategy_legs`.
     """
-    legs = [leg for leg in get_strategy_legs(mode, user_id) if leg["quantity"] != 0]
+    legs = [
+        leg
+        for leg in get_strategy_legs(mode, user_id)
+        if leg["quantity"] != 0 or leg["traded_today"]
+    ]
+    today = _session_date()
     try:
         tags = (
             db_session.query(StrategyOrderTag)
-            .filter_by(user_id=user_id, mode=mode, applied_quantity=0.0, closes_position=False)
+            .filter_by(user_id=user_id, mode=mode, applied_quantity=0.0)
             .order_by(StrategyOrderTag.id)
             .all()
         )
@@ -871,8 +886,11 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
                 "exchange": tag.exchange,
                 "product": tag.product,
                 "placed_at": tag.created_at.isoformat(),
+                "placed_today": placed_today,
+                "closes_position": tag.closes_position,
             }
-            for tag in tags
+            for tag, placed_today in ((tag, _session_of(tag.created_at) == today) for tag in tags)
+            if placed_today or _carries_over(tag)
         ]
     except Exception as exc:
         db_session.rollback()
@@ -882,8 +900,10 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     return {"legs": legs, "unfilled_orders": unfilled, "undecided_legs": undecided}
 
 
-def settle_undecided(strategy: str, mode: BookMode) -> int:
+def settle_undecided(strategy: str, mode: BookMode, user_id: str | None) -> int:
     """Give a strategy's undecided legs to the mode the trader says they belong to.
+
+    ``user_id`` None settles them for every user, which only the upgrade script does.
 
     A leg the strategy has traded again since is netted with it, the undecided
     part first, because it is the older one.
@@ -895,11 +915,10 @@ def settle_undecided(strategy: str, mode: BookMode) -> int:
     with _fill_lock:
         db_session.expire_all()
         try:
-            undecided = (
-                db_session.query(StrategyPosition)
-                .filter_by(strategy=strategy, mode=UNDECIDED)
-                .all()
-            )
+            query = db_session.query(StrategyPosition).filter_by(strategy=strategy, mode=UNDECIDED)
+            if user_id is not None:
+                query = query.filter_by(user_id=user_id)
+            undecided = query.all()
             for leg in undecided:
                 newer = (
                     db_session.query(StrategyPosition)
@@ -932,7 +951,7 @@ def _merge_older(leg: Any, older: Any, today: str) -> None:
     quantity, average = _held(older, today)
     newer_quantity, newer_average = _held(leg, today)
     if newer_quantity:
-        quantity, average, realized = _net(quantity, average, newer_quantity, newer_average)
+        quantity, average, realized = net_fill(quantity, average, newer_quantity, newer_average)
     today_realized = sum(
         amount
         for amount, day in (
