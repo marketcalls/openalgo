@@ -10,7 +10,7 @@ import copy
 import math
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
@@ -151,6 +151,13 @@ def emit_analyzer_error(request_data: dict[str, Any], error_message: str) -> dic
     return error_response
 
 
+def _confirmed_order(success: bool, response: dict[str, Any]) -> bool:
+    # Some broker refusals arrive as HTTP 200 with no order ID.
+    return success and response.get("status") == "success" and bool(
+        str(response.get("orderid") or "").strip()
+    )
+
+
 def place_single_split_order_for_leg(
     order_data: dict[str, Any],
     api_key: str,
@@ -187,7 +194,7 @@ def place_single_split_order_for_leg(
             prefetched_quote=prefetched_quote,
         )
 
-        if success:
+        if _confirmed_order(success, order_response):
             return {
                 "order_num": order_num,
                 "quantity": int(order_data["quantity"]),
@@ -471,7 +478,12 @@ def resolve_and_place_leg(
 
             # Determine overall status
             successful_orders = sum(1 for r in split_results if r.get("status") == "success")
-            overall_status = "success" if successful_orders > 0 else "error"
+            if successful_orders == total_split_orders and total_split_orders > 0:
+                overall_status = "success"
+            elif successful_orders:
+                overall_status = "partial"
+            else:
+                overall_status = "error"
 
             return {
                 "leg": leg_index + 1,
@@ -522,7 +534,7 @@ def resolve_and_place_leg(
             prefetched_quote=prefetched,
         )
 
-        if success:
+        if _confirmed_order(success, order_response):
             result = {
                 "leg": leg_index + 1,
                 "symbol": resolved_symbol,
@@ -675,8 +687,24 @@ def process_multiorder_with_auth(
         if result:
             results.append(result)
 
-    # Then process SELL legs
+    # A partially accepted split does not provide the requested hedge.
+    buys_complete = len(results) == len(buy_legs) and all(
+        result.get("status") == "success" for result in results
+    )
     for i, (orig_idx, leg) in enumerate(sell_legs):
+        if not buys_complete:
+            results.append(
+                {
+                    "leg": orig_idx + 1,
+                    "action": "SELL",
+                    "offset": leg.get("offset"),
+                    "strike": leg.get("strike"),
+                    "option_type": leg.get("option_type", "").upper(),
+                    "status": "skipped",
+                    "message": "SELL skipped because a BUY leg failed or was only partially accepted.",
+                }
+            )
+            continue
         if order_delay and (i > 0 or buy_legs):
             time.sleep(order_delay)
         result = resolve_and_place_leg(
@@ -691,7 +719,7 @@ def process_multiorder_with_auth(
 
     # Count successful and failed legs
     successful_legs = sum(1 for r in results if r.get("status") == "success")
-    failed_legs = len(results) - successful_legs
+    failed_legs = total_legs - successful_legs
 
     # Build response
     mode = "analyze" if get_analyze_mode() else "live"
@@ -702,8 +730,19 @@ def process_multiorder_with_auth(
         "results": results,
     }
 
-    # Add mode if in analyze mode
-    if get_analyze_mode():
+    status_code = 200
+    if failed_legs:
+        # A split can have accepted orders even when no whole leg succeeded.
+        partial = successful_legs > 0 or any(r.get("status") == "partial" for r in results)
+        status_code = 207 if partial else 422
+        response_data["status"] = "partial" if partial else "error"
+        response_data["message"] = (
+            "Some orders were accepted. Check leg results and the order book before retrying."
+            if partial
+            else "Order placement failed. Check leg results and the order book before retrying."
+        )
+
+    if mode == "analyze":
         response_data["mode"] = "analyze"
 
     # Prepare request data for logging (without apikey)
@@ -721,13 +760,13 @@ def process_multiorder_with_auth(
         results=results,
         successful_legs=successful_legs,
         failed_legs=failed_legs,
-        total=len(results),
+        total=total_legs,
         request_data=request_log,
         response_data=response_data,
         api_key=api_key or "",
     ))
 
-    return True, response_data, 200
+    return failed_legs == 0, response_data, status_code
 
 
 def place_options_multiorder(

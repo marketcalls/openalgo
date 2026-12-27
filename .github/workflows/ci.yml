@@ -359,6 +359,7 @@ jobs:
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
+            test/test_options_multiorder_hedges.py \
             -v --timeout=60
       - name: Run the Nubra broker tests in their own process
         if: matrix.part == '1/2'
