@@ -13,6 +13,7 @@ import {
   whyNotConfirmed,
 } from '@/lib/positionStrategies'
 import { CloseQuestionContent } from './CloseQuestionContent'
+import { QuestionNews } from './QuestionNews'
 import { HolderList } from './StrategyParts'
 import { type CloseOne, MODE_NAMES, type PositionBook, whyUnsure } from './useCloseQuestion'
 
@@ -51,7 +52,7 @@ export function ClosePositionDialog({
 }) {
   if (!asked) return null
   const { position, mode } = asked
-  const quantity = contractQuantities(book.positions, mode).get(contractKey(position, mode))
+  const quantity = contractQuantities(book.positions, mode).get(contractKey(position, mode)) ?? 0
   const contract = isCrypto ? position.exchange : `${position.exchange}, ${position.product}`
   const unsure = whyUnsure(book)
   return (
@@ -90,6 +91,7 @@ export function ClosePositionDialog({
             A strategy may hold a part of it.
           </p>
         )}
+        <QuestionNews quantities={new Map([[position.symbol, quantity]])} unsure={unsure} />
       </CloseQuestionContent>
     </AlertDialog>
   )

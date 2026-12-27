@@ -39,7 +39,7 @@ fix, live in [docs/releases](releases/).
   market.** While Close or Close All is asking, quantities, holders and the list
   follow each refresh, and the button that closes stays where it is. The question
   goes away only when the mode changes or the position is already closed, and a
-  message says so.
+  message says so. A screen reader hears the changes, every five seconds at most.
 - **A refresh that failed does not hold up an exit.** The question stays, says
   since when the positions could not be refreshed, and closes whatever is open.
 - **When you switch mode, the old positions go at once.** Close All works in the

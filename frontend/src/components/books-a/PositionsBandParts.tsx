@@ -15,6 +15,7 @@ import type { BookMode, Position } from '@/types/trading'
 import { RULE } from './bookStyles'
 import { CloseQuestionContent } from './CloseQuestionContent'
 import type { FilterState, GroupingType } from './PositionSettingsDialog'
+import { QuestionNews } from './QuestionNews'
 import {
   type Asked,
   MODE_NAMES,
@@ -42,6 +43,7 @@ export function CloseAllPositionsButton({
   hidden,
   isCrypto,
   onConfirm,
+  onFocusLost,
   className,
 }: {
   book: PositionBook
@@ -52,12 +54,18 @@ export function CloseAllPositionsButton({
   isCrypto: boolean
   /** Runs with the mode the question named. */
   onConfirm: (mode: BookMode) => void
+  /** The question has gone and the button is off, so it cannot take the focus back. */
+  onFocusLost: () => void
   className?: string
 }) {
   const { open, ask, dismiss, confirm } = useCloseQuestion<Asked>(book)
   const mode = MODE_NAMES[book.mode]
   const unsure = whyUnsure(book)
   const count = positions.length
+  const off = count === 0 && !unsure
+  const rows = keyedRows(positions, ({ symbol, exchange, product }) =>
+    [symbol, exchange, ...(isCrypto ? [] : [product])].join(' ')
+  )
 
   let closes = `This will close all ${count} open positions at market price.`
   if (count === 1) closes = 'This will close your 1 open position at market price.'
@@ -67,7 +75,7 @@ export function CloseAllPositionsButton({
   return (
     <AlertDialog open={open} onOpenChange={(next) => (next ? ask({ mode: book.mode }) : dismiss())}>
       <AlertDialogTrigger asChild>
-        <Button variant="danger-outline" className={className} disabled={count === 0 && !unsure}>
+        <Button variant="danger-outline" className={className} disabled={off}>
           <X />
           Close All
         </Button>
@@ -76,6 +84,7 @@ export function CloseAllPositionsButton({
         open={open}
         action="Close All"
         onConfirm={() => confirm((asked) => onConfirm(asked.mode))}
+        onCloseAutoFocus={off ? onFocusLost : undefined}
       >
         <AlertDialogHeader>
           <AlertDialogTitle>Close All Positions in {mode}?</AlertDialogTitle>
@@ -86,21 +95,23 @@ export function CloseAllPositionsButton({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <ul className="flex max-h-[min(12rem,25svh)] flex-col gap-1 overflow-y-auto font-mono text-sm">
-          {keyedRows(positions, (each) => `${each.exchange}:${each.symbol}:${each.product}`).map(
-            ({ key, row }) => (
-              <li key={key} className="flex items-baseline justify-between gap-4">
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  {row.symbol}{' '}
-                  <span className="text-text-2 text-xs">
-                    {row.exchange}
-                    {!isCrypto && ` ${row.product}`}
-                  </span>
+          {rows.map(({ key, row }) => (
+            <li key={key} className="flex items-baseline justify-between gap-4">
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {row.symbol}{' '}
+                <span className="text-text-2 text-xs">
+                  {row.exchange}
+                  {!isCrypto && ` ${row.product}`}
                 </span>
-                <span className="tabular-nums">{row.quantity}</span>
-              </li>
-            )
-          )}
+              </span>
+              <span className="tabular-nums">{row.quantity}</span>
+            </li>
+          ))}
         </ul>
+        <QuestionNews
+          quantities={new Map(rows.map(({ key, row }) => [key, row.quantity]))}
+          unsure={unsure}
+        />
       </CloseQuestionContent>
     </AlertDialog>
   )

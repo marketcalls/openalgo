@@ -546,6 +546,7 @@ describe('Close on a shared position', () => {
 
     expect(question).toHaveTextContent('full quantity of 154')
     expect(listed(question)).toEqual(['EMA Cross 100', 'Manual 54'])
+    expect(within(question).getByRole('status')).toHaveTextContent('SBIN is now 151.')
     expect(confirm).toHaveFocus()
     await mouse.pointer({ keys: '[/MouseLeft]', target: confirm })
     expect(mocks.closePosition.mock.calls).toEqual([['SBIN', 'NSE', 'MIS', 'live']])
@@ -595,6 +596,53 @@ describe('Close on a shared position', () => {
     expect(new Set(names).size).toBe(names.length)
     expect(names).toContain('Close SBIN position (NSE, MIS), EMA Cross share')
     expect(names).toContain('Close INFY position')
+  })
+})
+
+describe('when a question before Close goes away', () => {
+  const askOne = async () => {
+    await userEvent.click(screen.getByRole('button', { name: 'Close SBIN position' }))
+    return screen.findByRole('dialog')
+  }
+  const cancel = (question: HTMLElement) =>
+    userEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+  const heading = () => screen.getByRole('heading', { level: 1, name: 'Positions' })
+
+  it('the focus goes to the heading when the position is closed', async () => {
+    await open([SBIN, INFY])
+    await askOne()
+    mocks.getPositions.mockResolvedValue(book([INFY]))
+    await fire(mocks.refresh)
+    await waitFor(() => expect(heading()).toHaveFocus())
+  })
+
+  it('the focus goes to the heading when the mode has changed', async () => {
+    await open([SBIN, INFY])
+    await askOne()
+    mocks.getPositions.mockReturnValue(new Promise(() => {}))
+    await fire(switchMode)
+    await waitFor(() => expect(heading()).toHaveFocus())
+  })
+
+  it('the focus goes to the heading after Cancel when the refresh has failed', async () => {
+    await open([SBIN])
+    const question = await askOne()
+    mocks.getPositions.mockResolvedValue({ status: 'error', message: 'Broker down' })
+    await fire(mocks.refresh)
+    await cancel(question)
+    await waitFor(() => expect(heading()).toHaveFocus())
+  })
+
+  it('the focus goes back to Close All, or to the heading when nothing is open now', async () => {
+    await open([SBIN])
+    await cancel(await askAll())
+    await waitFor(() => expect(closeAll()).toHaveFocus())
+
+    const question = await askAll()
+    mocks.getPositions.mockResolvedValue(book([]))
+    await fire(mocks.refresh)
+    await cancel(question)
+    await waitFor(() => expect(heading()).toHaveFocus())
   })
 })
 
@@ -689,6 +737,9 @@ describe('Close All', () => {
       /could not be refreshed since \d\d:\d\d:\d\d.*Close All closes whatever is open in Live/
     )
     expect(question).not.toHaveTextContent('open positions')
+    await waitFor(() =>
+      expect(within(question).getByRole('status')).toHaveTextContent('could not be refreshed')
+    )
     await userEvent.click(within(question).getByRole('button', { name: 'Close All' }))
     expect(mocks.closeAllPositions.mock.calls).toEqual([['live']])
     expect(mocks.toastWarning).not.toHaveBeenCalled()
