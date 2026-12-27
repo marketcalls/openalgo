@@ -633,6 +633,41 @@ describe('when a question before Close goes away', () => {
     await waitFor(() => expect(heading()).toHaveFocus())
   })
 
+  describe.each([
+    ['Close All', askAll, 'Close All', closeAll],
+    [
+      'Close',
+      askOne,
+      'Close whole position',
+      () => screen.getByRole('button', { name: 'Close SBIN position' }),
+    ],
+  ])('and %s was confirmed', (_, ask, confirm, opener) => {
+    const confirmed = async () => {
+      await open([SBIN])
+      const question = await ask()
+      mocks.getPositions.mockReturnValue(new Promise(() => {}))
+      await userEvent.click(within(question).getByRole('button', { name: confirm }))
+      await waitFor(() => expect(opener()).toHaveFocus())
+      mocks.getPositions.mockResolvedValue(book([]))
+    }
+
+    it('the focus goes to the heading once the button goes with the position', async () => {
+      await confirmed()
+      await fire(mocks.refresh)
+      expect(closeAll()).toBeDisabled()
+      expect(heading()).toHaveFocus()
+    })
+
+    it('the focus stays where the person has moved it meanwhile', async () => {
+      await confirmed()
+      const elsewhere = screen.getByRole('button', { name: 'Export' })
+      act(() => elsewhere.focus())
+      await fire(mocks.refresh)
+      expect(closeAll()).toBeDisabled()
+      expect(elsewhere).toHaveFocus()
+    })
+  })
+
   it('the focus goes back to Close All, or to the heading when nothing is open now', async () => {
     await open([SBIN])
     await cancel(await askAll())
