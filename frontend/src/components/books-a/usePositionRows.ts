@@ -133,7 +133,7 @@ function isOnSide(quantity: Position['quantity'], direction: string[]): boolean 
   return direction[0] === 'LONG' ? quantity > 0 : quantity < 0
 }
 
-const isOpen = (quantity: Position['quantity']) => (Number(quantity) || 0) !== 0
+export const isOpen = (quantity: Position['quantity']) => (Number(quantity) || 0) !== 0
 
 /** A share that others cancel out is open, with nothing at the broker to close. */
 export const canClose = ({ quantity, position }: PositionRow) =>

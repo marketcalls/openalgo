@@ -1,29 +1,26 @@
 import { X } from 'lucide-react'
 import {
   AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
-  AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import { holderName } from '@/lib/positionStrategies'
 import { keyedRows } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
 import type { BookMode, Position } from '@/types/trading'
 import { RULE } from './bookStyles'
+import { CloseQuestionContent } from './CloseQuestionContent'
 import type { FilterState, GroupingType } from './PositionSettingsDialog'
 import {
-  type CloseAll,
+  type Asked,
   MODE_NAMES,
   type PositionBook,
   useCloseQuestion,
-  whyAllChanged,
+  whyUnsure,
 } from './useCloseQuestion'
 
 const GROUPING_NAMES: Record<GroupingType, string> = {
@@ -48,7 +45,7 @@ export function CloseAllPositionsButton({
   className,
 }: {
   book: PositionBook
-  /** Every open position (quantity not 0) at the broker; none disables the button. */
+  /** Every open position (quantity not 0) at the broker. */
   positions: Position[]
   /** How many of them the filters hide, in whole or in part. */
   hidden: number
@@ -57,66 +54,54 @@ export function CloseAllPositionsButton({
   onConfirm: (mode: BookMode) => void
   className?: string
 }) {
-  const { asked, open, ask, dismiss, confirm } = useCloseQuestion<CloseAll>(book, whyAllChanged)
-  const { mode, failed } = book
-  const count = asked?.positions.length ?? 0
+  const { open, ask, dismiss, confirm } = useCloseQuestion<Asked>(book)
+  const mode = MODE_NAMES[book.mode]
+  const unsure = whyUnsure(book)
+  const count = positions.length
+
+  let closes = `This will close all ${count} open positions at market price.`
+  if (count === 1) closes = 'This will close your 1 open position at market price.'
+  if (count === 0) closes = `No position is open in ${mode} now.`
+  if (unsure) closes = `${unsure} Close All closes whatever is open in ${mode}, at market price.`
+
   return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(next) => (next && mode ? ask({ mode, positions, hidden }) : dismiss())}
-    >
+    <AlertDialog open={open} onOpenChange={(next) => (next ? ask({ mode: book.mode }) : dismiss())}>
       <AlertDialogTrigger asChild>
-        <Button
-          variant="danger-outline"
-          className={className}
-          disabled={positions.length === 0 || failed}
-        >
+        <Button variant="danger-outline" className={className} disabled={count === 0 && !unsure}>
           <X />
           Close All
         </Button>
       </AlertDialogTrigger>
-      <AlertDialogContent>
+      <CloseQuestionContent
+        open={open}
+        action="Close All"
+        onConfirm={() => confirm((asked) => onConfirm(asked.mode))}
+      >
         <AlertDialogHeader>
-          <AlertDialogTitle>
-            Close All Positions in {asked && MODE_NAMES[asked.mode]}?
-          </AlertDialogTitle>
+          <AlertDialogTitle>Close All Positions in {mode}?</AlertDialogTitle>
           <AlertDialogDescription>
-            {count === 1
-              ? 'This will close your 1 open position at market price.'
-              : `This will close all ${count} open positions at market price.`}{' '}
-            {asked && asked.hidden > 0
-              ? `Your filters hide all or part of ${asked.hidden} of them. `
-              : ''}
+            {closes}{' '}
+            {!unsure && hidden > 0 && `Your filters hide all or part of ${hidden} of them. `}
             This action cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto font-mono text-sm">
-          {keyedRows(
-            asked?.positions ?? [],
-            (each) => `${each.exchange}:${each.symbol}:${each.product}`
-          ).map(({ key, row }) => (
-            <li key={key} className="flex items-baseline justify-between gap-4">
-              <span className="min-w-0 [overflow-wrap:anywhere]">
-                {row.symbol}{' '}
-                <span className="text-text-2 text-xs">
-                  {row.exchange}
-                  {!isCrypto && ` ${row.product}`}
+        <ul className="flex max-h-[min(12rem,25svh)] flex-col gap-1 overflow-y-auto font-mono text-sm">
+          {keyedRows(positions, (each) => `${each.exchange}:${each.symbol}:${each.product}`).map(
+            ({ key, row }) => (
+              <li key={key} className="flex items-baseline justify-between gap-4">
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {row.symbol}{' '}
+                  <span className="text-text-2 text-xs">
+                    {row.exchange}
+                    {!isCrypto && ` ${row.product}`}
+                  </span>
                 </span>
-              </span>
-              <span className="tabular-nums">{row.quantity}</span>
-            </li>
-          ))}
+                <span className="tabular-nums">{row.quantity}</span>
+              </li>
+            )
+          )}
         </ul>
-        <AlertDialogFooter>
-          <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
-            onClick={() => confirm((question) => onConfirm(question.mode))}
-          >
-            Close All
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
+      </CloseQuestionContent>
     </AlertDialog>
   )
 }

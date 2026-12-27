@@ -24,15 +24,18 @@ fix, live in [docs/releases](releases/).
 - **Not confirmed** marks a part OpenAlgo cannot place: an order it has not seen
   fill, or a trade from before Live and Sandbox were kept apart. For the second,
   a notice above the table asks once whether it was Live or Sandbox.
-- **Close asks first when a position has more than one holder**, or when the
-  page cannot tell who holds it, because the broker closes the whole position. A
-  position with one known holder closes at once, as before.
-- **The question names the mode, Live or Sandbox, and does not change under
-  you.** If the mode or the quantity changes while Close or Close All is asking,
-  the question goes away, nothing is closed, and a message says why.
-- **When you switch mode, the old positions go at once**, and Close All waits for
-  the new ones. Close All is also off after a refresh that failed, until one
-  succeeds.
+- **Close asks first when a position has more than one holder**, because the
+  broker closes the whole position. Every other position closes at once, as
+  before, also when OpenAlgo cannot tell who holds it.
+- **The question names the mode, Live or Sandbox, and keeps up with the
+  market.** While Close or Close All is asking, quantities, holders and the list
+  follow each refresh, and the button that closes stays where it is. The question
+  goes away only when the mode changes or the position is already closed, and a
+  message says so.
+- **A refresh that failed does not hold up an exit.** The question stays, says
+  since when the positions could not be refreshed, and closes whatever is open.
+- **When you switch mode, the old positions go at once.** Close All works in the
+  new mode before its positions are read.
 - **Close and Close All on this page never act in the other mode.** If another tab
   has switched since the page last refreshed, nothing is closed, a message says
   so, and the page and the mode label change to the mode OpenAlgo is in.

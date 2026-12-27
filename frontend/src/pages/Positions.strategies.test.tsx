@@ -137,6 +137,25 @@ async function open(positions = [SBIN, INFY, TCS], strategies: unknown = answer(
   await waitFor(() => expect(screen.queryByText('Reading the strategy')).not.toBeInTheDocument())
 }
 
+const closeAll = () => screen.getByRole('button', { name: 'Close All' })
+const askAll = async () => {
+  await userEvent.click(closeAll())
+  return screen.findByRole('dialog')
+}
+const listed = (question: HTMLElement) =>
+  within(question)
+    .queryAllByRole('listitem')
+    .map((item) => item.textContent)
+
+/** Refreshes every 200 ms with SBIN at one of these quantities, as while an order fills. */
+async function fill(quantities: number[], ...others: Position[]) {
+  for (const quantity of quantities) {
+    await act(() => new Promise((done) => setTimeout(done, 200)))
+    mocks.getPositions.mockResolvedValue(book([{ ...SBIN, quantity }, ...others]))
+    await fire(mocks.refresh)
+  }
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
@@ -443,41 +462,49 @@ describe('Close on a shared position', () => {
     expect(mocks.closePosition.mock.calls).toEqual([['INFY', 'NSE', 'MIS', 'live']])
   })
 
-  it('asks when who holds the position could not be read', async () => {
-    await open([SBIN], { status: 'error' })
-    await userEvent.click(closeSbin())
-    expect(await screen.findByRole('dialog')).toHaveTextContent('could not read who holds it')
-    expect(mocks.closePosition).not.toHaveBeenCalled()
-  })
-
-  it('asks when nobody is known to hold the position', async () => {
-    const unseen = leg('SBIN', 'RSI Dip', 0, { confirmed: false, average_price: null })
-    await open([SBIN], answer({ legs: [unseen] }))
-    await userEvent.click(closeSbin())
-    const question = await screen.findByRole('dialog')
-    expect(question).toHaveTextContent('full quantity of 150 (NSE, MIS)')
-    expect(question).toHaveTextContent('Not confirmed 150')
-    expect(question).toHaveTextContent('RSI Dip sent an order here')
-    expect(question).not.toHaveTextContent('not only')
-    expect(mocks.closePosition).not.toHaveBeenCalled()
-  })
-
-  it('names the holders as soon as they are read, when it was asked before', async () => {
-    const names = deferred<PositionStrategies>()
+  it.each([
+    ['could not be read', () => Promise.resolve({ status: 'error' })],
+    ['is not read yet', () => new Promise(() => {})],
+    [
+      'is not confirmed',
+      () => Promise.resolve(answer({ legs: [leg('SBIN', 'RSI Dip', 0, { confirmed: false })] })),
+    ],
+  ])('closes at once when who holds the position %s', async (_, reply) => {
     mocks.getPositions.mockResolvedValue(book([SBIN]))
-    mocks.getPositionStrategies.mockReturnValue(names.promise)
+    mocks.getPositionStrategies.mockImplementation(reply)
     render(<Positions />)
     await screen.findByText('SBIN')
     await userEvent.click(closeSbin())
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mocks.closePosition.mock.calls).toEqual([['SBIN', 'NSE', 'MIS', 'live']])
+  })
+
+  it('says why a part of it is not confirmed', async () => {
+    const unseen = leg('SBIN', 'RSI Dip', 0, { confirmed: false, average_price: null })
+    await open([SBIN], answer({ legs: [leg('SBIN', 'EMA Cross', 100), unseen] }))
+    await userEvent.click(closeSbin())
     const question = await screen.findByRole('dialog')
+    expect(listed(question)).toEqual(['EMA Cross 100', 'Not confirmed 50'])
+    expect(question).toHaveTextContent('RSI Dip sent an order here')
+  })
+
+  it('still asks when the quantity has just changed, and names the holders once read', async () => {
+    await open([SBIN])
+    const names = deferred<PositionStrategies>()
+    mocks.getPositions.mockResolvedValue(book([{ ...SBIN, quantity: 170 }]))
+    mocks.getPositionStrategies.mockReturnValue(names.promise)
+    await fire(mocks.refresh)
+    await userEvent.click(closeSbin())
+    const question = await screen.findByRole('dialog')
+    expect(question).toHaveTextContent('full quantity of 170')
     expect(question).toHaveTextContent('OpenAlgo is reading who holds it')
     await act(async () => names.resolve(answer()))
-    expect(question).toHaveTextContent('EMA Cross 100')
+    expect(listed(question)).toEqual(['EMA Cross 100', 'Manual 70'])
   })
 
   it.each([
-    ['a changed quantity', book([{ ...SBIN, quantity: 170 }]), 'SBIN changed from 150 to 170'],
     ['a position that is gone', book([INFY]), 'SBIN is already closed'],
+    ['a position that is flat', book([{ ...SBIN, quantity: 0 }]), 'SBIN is already closed'],
     [
       'the other mode',
       book([{ ...SBIN, quantity: 9000 }], { mode: 'analyze' }),
@@ -488,7 +515,6 @@ describe('Close on a shared position', () => {
       book([SBIN], { mode: 'analyze' }),
       'changed to Sandbox',
     ],
-    ['a refresh that failed', { status: 'error', message: 'x' }, 'could not be refreshed'],
   ])('is withdrawn, with the reason, by %s', async (_, next, reason) => {
     await open([SBIN])
     await userEvent.click(closeSbin())
@@ -507,23 +533,46 @@ describe('Close on a shared position', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
-  it('stays, as it was asked, while other things on the page move', async () => {
-    await open([SBIN, INFY])
+  it('can be answered while the quantity changes every 200 ms, and follows it', async () => {
+    await open([SBIN])
     await userEvent.click(closeSbin())
     const question = await screen.findByRole('dialog')
-    mocks.getPositions.mockResolvedValue(
-      book([
-        { ...SBIN, ltp: 900 },
-        { ...INFY, quantity: -40 },
-      ])
-    )
-    mocks.getPositionStrategies.mockResolvedValue(
-      answer({ legs: [leg('SBIN', 'EMA Cross', 60), leg('SBIN', 'RSI Dip', 90)] })
-    )
-    await fire(mocks.refresh)
-    expect(question).toBeInTheDocument()
-    expect(question).toHaveTextContent('EMA Cross 100')
+    const confirm = within(question).getByRole('button', { name: 'Close whole position' })
+    act(() => confirm.focus())
+    await fill([151, 152, 153])
+    const mouse = userEvent.setup()
+    await mouse.pointer({ keys: '[MouseLeft>]', target: confirm })
+    await fill([154])
+
+    expect(question).toHaveTextContent('full quantity of 154')
+    expect(listed(question)).toEqual(['EMA Cross 100', 'Manual 54'])
+    expect(confirm).toHaveFocus()
+    await mouse.pointer({ keys: '[/MouseLeft]', target: confirm })
+    expect(mocks.closePosition.mock.calls).toEqual([['SBIN', 'NSE', 'MIS', 'live']])
     expect(mocks.toastWarning).not.toHaveBeenCalled()
+  })
+
+  it('stays after a refresh that failed, says so, and still closes', async () => {
+    await open([SBIN])
+    await userEvent.click(closeSbin())
+    const question = await screen.findByRole('dialog')
+    mocks.getPositions.mockResolvedValue({ status: 'error', message: 'Broker down' })
+    await fire(mocks.refresh)
+    expect(question).toHaveTextContent(
+      /could not be refreshed since \d\d:\d\d:\d\d.*closes whatever is open of it in Live/
+    )
+    await userEvent.click(within(question).getByRole('button', { name: 'Close whole position' }))
+    expect(mocks.closePosition.mock.calls).toEqual([['SBIN', 'NSE', 'MIS', 'live']])
+    expect(mocks.toastWarning).not.toHaveBeenCalled()
+  })
+
+  it('is not taken for closed when two lines of the broker cancel out', async () => {
+    const legs = [leg('SBIN', 'EMA Cross', 100), leg('SBIN', 'RSI Dip', -100)]
+    await open([position('SBIN', 60), position('SBIN', -60)], answer({ legs }))
+    await userEvent.click(closeSbin())
+    const question = await screen.findByRole('dialog')
+    await userEvent.click(within(question).getByRole('button', { name: 'Close whole position' }))
+    expect(mocks.closePosition).toHaveBeenCalledTimes(1)
   })
 
   it('names Sandbox when the positions are of the Sandbox', async () => {
@@ -573,11 +622,6 @@ describe('Close All', () => {
     expect(screen.getByRole('button', { name: 'Close All' })).toBeEnabled()
   })
 
-  const askAll = async () => {
-    await userEvent.click(screen.getByRole('button', { name: 'Close All' }))
-    return screen.findByRole('dialog')
-  }
-
   it('names the mode, and closes once', async () => {
     await open()
     const question = await askAll()
@@ -586,30 +630,80 @@ describe('Close All', () => {
     expect(mocks.closeAllPositions.mock.calls).toEqual([['live']])
   })
 
-  it.each([
-    ['a changed quantity', book([{ ...SBIN, quantity: 170 }, INFY]), 'positions changed'],
-    ['a new position', book([SBIN, INFY, position('RELIANCE', 5)]), 'positions changed'],
-    ['a position that is gone', book([SBIN]), 'positions changed'],
-    ['the other mode', book([SBIN, INFY], { mode: 'analyze' }), 'changed to Sandbox'],
-    ['a refresh that failed', { status: 'error', message: 'x' }, 'could not be refreshed'],
-  ])('is withdrawn, with the reason, by %s', async (_, next, reason) => {
+  it('is withdrawn, with the reason, by the other mode', async () => {
     await open([SBIN, INFY])
     await askAll()
-    mocks.getPositions.mockResolvedValue(next)
+    mocks.getPositions.mockResolvedValue(book([SBIN, INFY], { mode: 'analyze' }))
     await fire(mocks.refresh)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(mocks.toastWarning).toHaveBeenCalledTimes(1)
-    expect(mocks.toastWarning).toHaveBeenCalledWith(expect.stringContaining(reason))
+    expect(mocks.toastWarning.mock.calls).toEqual([[expect.stringContaining('changed to Sandbox')]])
     expect(mocks.closeAllPositions).not.toHaveBeenCalled()
   })
 
-  it('stays while only prices move', async () => {
+  it('can be answered while a quantity changes every 200 ms, and follows it', async () => {
     await open([SBIN, INFY])
     const question = await askAll()
-    mocks.getPositions.mockResolvedValue(book([{ ...SBIN, ltp: 900 }, INFY]))
-    await fire(mocks.refresh)
-    expect(question).toBeInTheDocument()
+    const confirm = within(question).getByRole('button', { name: 'Close All' })
+    act(() => confirm.focus())
+    await fill([151, 152, 153], INFY)
+    const mouse = userEvent.setup()
+    await mouse.pointer({ keys: '[MouseLeft>]', target: confirm })
+    await fill([154], INFY, position('RELIANCE', 5))
+
+    expect(question).toHaveTextContent('all 3 open positions')
+    expect(listed(question)).toEqual(['SBIN NSE MIS154', 'INFY NSE MIS-10', 'RELIANCE NSE MIS5'])
+    expect(confirm).toHaveFocus()
+    await mouse.pointer({ keys: '[/MouseLeft]', target: confirm })
+    expect(mocks.closeAllPositions.mock.calls).toEqual([['live']])
     expect(mocks.toastWarning).not.toHaveBeenCalled()
+  })
+
+  it('keeps its buttons in place while it grows', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(200)
+    await open([SBIN])
+    const question = await askAll()
+    height.mockReturnValue(400)
+    await fill([151], INFY)
+    expect(listed(question)).toHaveLength(2)
+    expect(question.style.top).toBe('calc(50% + 100px)')
+    height.mockRestore()
+  })
+
+  it('says that nothing is open when the last position goes, and can still be pressed', async () => {
+    await open([SBIN])
+    const question = await askAll()
+    mocks.getPositions.mockResolvedValue(book([]))
+    await fire(mocks.refresh)
+    expect(question).toHaveTextContent('No position is open in Live now.')
+    expect(listed(question)).toEqual([])
+    await userEvent.click(within(question).getByRole('button', { name: 'Close All' }))
+    expect(mocks.closeAllPositions.mock.calls).toEqual([['live']])
+  })
+
+  it('stays after a refresh that failed, says so, and still closes', async () => {
+    await open([SBIN, INFY])
+    const question = await askAll()
+    mocks.getPositions.mockResolvedValue({ status: 'error', message: 'Broker down' })
+    await fire(mocks.refresh)
+    expect(question).toHaveTextContent(
+      /could not be refreshed since \d\d:\d\d:\d\d.*Close All closes whatever is open in Live/
+    )
+    expect(question).not.toHaveTextContent('open positions')
+    await userEvent.click(within(question).getByRole('button', { name: 'Close All' }))
+    expect(mocks.closeAllPositions.mock.calls).toEqual([['live']])
+    expect(mocks.toastWarning).not.toHaveBeenCalled()
+  })
+
+  it('is offered after a refresh that failed, and off only when nothing is known to be open', async () => {
+    await open([SBIN])
+    mocks.getPositions.mockResolvedValue({ status: 'error', message: 'Broker down' })
+    await fire(mocks.refresh)
+    await screen.findByText('Broker down')
+    expect(closeAll()).toBeEnabled()
+
+    mocks.getPositions.mockResolvedValue(book([TCS]))
+    await fire(mocks.refresh)
+    expect(closeAll()).toBeDisabled()
   })
 
   it('says nothing about filters when they hide nothing', async () => {
@@ -621,39 +715,52 @@ describe('Close All', () => {
 })
 
 describe('after a switch of mode', () => {
-  const closeAll = () => screen.getByRole('button', { name: 'Close All' })
-
-  it('takes the old positions away at once, before the new ones are read', async () => {
+  it('takes the old positions away at once, and Close All goes to the new mode', async () => {
     await open()
     mocks.getPositions.mockReturnValue(new Promise(() => {}))
     await fire(switchMode)
     expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
     expect(screen.queryByText('No positions match your filters')).not.toBeInTheDocument()
-    expect(closeAll()).toBeDisabled()
+
+    const question = await askAll()
+    expect(question).toHaveTextContent(
+      'Close All Positions in Sandbox?The positions in Sandbox are not read yet.'
+    )
+    expect(listed(question)).toEqual([])
+    await userEvent.click(within(question).getByRole('button', { name: 'Close All' }))
+    expect(mocks.closeAllPositions.mock.calls).toEqual([['sandbox']])
   })
 
   it.each([
     ['refused', () => Promise.reject(new Error('x'))],
     ['answered with an error', () => Promise.resolve({ status: 'error', message: 'Broker down' })],
-  ])('offers nothing to close when the refresh is %s', async (_, reply) => {
+  ])('shows no old position when the refresh is %s, and Close All says so', async (_, reply) => {
     await open()
     mocks.getPositions.mockImplementation(reply)
     await fire(switchMode)
     await waitFor(() => expect(headline()).toHaveTextContent('--'))
-    expect(closeAll()).toBeDisabled()
     expect(screen.queryByRole('button', { name: /^Close SBIN/ })).not.toBeInTheDocument()
+
+    const question = await askAll()
+    expect(question).toHaveTextContent(
+      /could not be refreshed since .* whatever is open in Sandbox/
+    )
+    expect(listed(question)).toEqual([])
+    await userEvent.click(within(question).getByRole('button', { name: 'Close All' }))
+    expect(mocks.closeAllPositions.mock.calls).toEqual([['sandbox']])
   })
 
-  it('offers nothing to close after any refresh that failed, as another tab may have switched', async () => {
-    await open()
-    mocks.getPositions.mockResolvedValue({ status: 'error', message: 'Broker down' })
+  it('shows the positions of a slow refresh when a later one has failed', async () => {
+    await open([SBIN])
+    const slow = deferred<object>()
+    mocks.getPositions.mockReturnValueOnce(slow.promise)
+    await fire(mocks.refresh)
+    mocks.getPositions.mockResolvedValueOnce({ status: 'error', message: 'Broker down' })
     await fire(mocks.refresh)
     await screen.findByText('Broker down')
-    expect(closeAll()).toBeDisabled()
-
-    mocks.getPositions.mockResolvedValue(book([SBIN]))
-    await fire(mocks.refresh)
-    expect(closeAll()).toBeEnabled()
+    await act(async () => slow.resolve(book([SBIN, INFY])))
+    expect(screen.getByText('INFY')).toBeInTheDocument()
+    expect(screen.queryByText('Broker down')).not.toBeInTheDocument()
   })
 
   it('drops a refresh asked before the switch, and waits for the one after it', async () => {
@@ -680,7 +787,7 @@ describe('after a switch of mode', () => {
     mocks.getPositions.mockReturnValue(new Promise(() => {}))
     await fire(switchMode)
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(mocks.toastWarning.mock.calls).toEqual([[expect.stringContaining('changed mode')]])
+    expect(mocks.toastWarning.mock.calls).toEqual([[expect.stringContaining('changed to Sandbox')]])
   })
 })
 
@@ -728,7 +835,7 @@ describe('a close the server refuses because it is in the other mode', () => {
     await waitFor(() => expect(mocks.toastWarning.mock.calls).toEqual([[said]]))
     expect(theme().appMode).toBe('live')
     expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Close All' })).toBeDisabled()
+    expect(closeAll()).toBeEnabled()
 
     await act(async () => live.resolve(book([RELIANCE])))
     expect(screen.getByText('RELIANCE')).toBeInTheDocument()
