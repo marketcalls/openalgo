@@ -165,7 +165,14 @@ export default function Positions() {
   const question = useCloseQuestion<CloseOne>(book, whyClosed)
   const askingFrom = useRef<HTMLElement | null>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
-  const focusTitle = () => titleRef.current?.focus()
+  const focusTitle = useCallback(() => titleRef.current?.focus({ preventScroll: true }), [])
+  /** For the Close of a row, which goes with its position. */
+  const passFocusOn = useCallback(
+    (button: HTMLElement | null) => () => {
+      if (document.activeElement === button) focusTitle()
+    },
+    [focusTitle]
+  )
 
   // Centralized real-time price hook with WebSocket + MultiQuotes fallback
   // Automatically pauses when tab is hidden
@@ -665,6 +672,7 @@ export default function Positions() {
                               <TableCell className={cn('text-right', PIN_END, PIN_BODY)}>
                                 {canClose(row) && (
                                   <Button
+                                    ref={passFocusOn}
                                     variant="danger-outline"
                                     size="icon"
                                     // A 36 target on tablet, where a finger
@@ -811,6 +819,7 @@ export default function Positions() {
                       actions={
                         canClose(row) ? (
                           <Button
+                            ref={passFocusOn}
                             variant="danger-outline"
                             size="icon-touch"
                             onClick={(event) => pressClose(row, event.currentTarget)}

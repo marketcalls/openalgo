@@ -1,4 +1,5 @@
 import { X } from 'lucide-react'
+import { useLayoutEffect, useRef } from 'react'
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -54,7 +55,7 @@ export function CloseAllPositionsButton({
   isCrypto: boolean
   /** Runs with the mode the question named. */
   onConfirm: (mode: BookMode) => void
-  /** The question has gone and the button is off, so it cannot take the focus back. */
+  /** The button is off, so it cannot keep the focus or take it back. */
   onFocusLost: () => void
   className?: string
 }) {
@@ -63,6 +64,11 @@ export function CloseAllPositionsButton({
   const unsure = whyUnsure(book)
   const count = positions.length
   const off = count === 0 && !unsure
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    // Later than this the browser has moved the focus to the body, as if the person had left it.
+    if (off && document.activeElement === buttonRef.current) onFocusLost()
+  }, [off, onFocusLost])
   const rows = keyedRows(positions, ({ symbol, exchange, product }) =>
     [symbol, exchange, ...(isCrypto ? [] : [product])].join(' ')
   )
@@ -75,7 +81,7 @@ export function CloseAllPositionsButton({
   return (
     <AlertDialog open={open} onOpenChange={(next) => (next ? ask({ mode: book.mode }) : dismiss())}>
       <AlertDialogTrigger asChild>
-        <Button variant="danger-outline" className={className} disabled={off}>
+        <Button ref={buttonRef} variant="danger-outline" className={className} disabled={off}>
           <X />
           Close All
         </Button>
