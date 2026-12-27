@@ -18,8 +18,8 @@ from the event bus. This module reads it:
   for intraday exits)
 
 Every figure is of one mode, Live or Sandbox. A leg from before the book kept
-the two apart, whose mode is not known, is in neither; while it could still be
-part of the position being valued, the figure is refused (`strategy_figures`).
+the two apart, whose mode is not known, counts in both, as it did then, until
+the trader says which one it was (`database/strategy_book_undecided.py`).
 
 Accounting convention: weighted-average cost, where a position flipping
 through zero realizes the closed leg and reopens the remainder at the fill
@@ -157,70 +157,27 @@ def pnl_from_book(
     return grouped
 
 
-def _contract(row: Any) -> tuple[Any, Any, Any]:
-    return (row.get("symbol"), row.get("exchange"), row.get("product"))
-
-
-def _in_doubt(
-    undecided: list[StrategyLeg], legs: list[StrategyLeg], positions: list[dict[str, Any]]
-) -> StrategyLeg | None:
-    """An undecided leg that could be part of the figure asked for, if there is one.
-
-    A flat one is history, unless it realized something today. An open one
-    counts while the account holds the contract in this mode, or the strategy
-    has traded it since. An intraday leg from an earlier session is not open:
-    the broker and the sandbox both square MIS off the same day. A crypto venue
-    does not, so there it is treated like any other product.
-    """
-    held = {_contract(row) for row in positions if abs(_f(row.get("quantity"))) > 1e-9}
-    held |= {_contract(leg) for leg in legs if abs(leg["quantity"]) > 1e-9}
-    for leg in undecided:
-        if leg["today_realized_pnl"]:
-            return leg
-        expired = (
-            leg["product"] == "MIS" and leg["exchange"] != "CRYPTO" and not leg["traded_today"]
-        )
-        if leg["quantity"] and not expired and _contract(leg) in held:
-            return leg
-    return None
-
-
 def strategy_figures(
     mode: BookMode,
     positions: list[dict[str, Any]],
     strategy: str | None = None,
     user_id: str | None = None,
 ) -> dict[str, Any]:
-    """`pnl_from_book` over one mode's legs, priced from that mode's positions.
+    """`pnl_from_book` over the legs that count in one mode, priced from its positions.
 
-    ``undecided_legs`` in the answer to one strategy counts the legs left out
-    because it is not known whether they were Live or Sandbox.
+    ``undecided_legs`` in the answer to one strategy is how many of them may
+    hold trades of the other mode, because they are from before the two were
+    kept apart.
 
     Raises:
-        StrategyBookUnavailable: the book cannot be read, or an undecided leg
-            could be part of the figure, which is then not known.
+        StrategyBookUnavailable: the book cannot be read.
     """
-    from database.strategy_book_db import (
-        StrategyBookUnavailable,
-        get_strategy_legs,
-        get_undecided_legs,
-    )
+    from database.strategy_book_db import get_counted_legs
 
-    legs = get_strategy_legs(mode, user_id=user_id, strategy=strategy)
-    undecided = get_undecided_legs(user_id=user_id, strategy=strategy)
-    doubtful = _in_doubt(undecided, legs, positions)
-    if doubtful is not None:
-        name = doubtful["strategy"]
-        raise StrategyBookUnavailable(
-            f"{name} traded {doubtful['symbol']} before OpenAlgo kept Live and Sandbox trades "
-            "apart, and it cannot tell which of them the position came from. Say which it is, "
-            "with OpenAlgo stopped, by running this in the upgrade folder: "
-            f'uv run migrate_strategy_book_modes.py --strategy "{name}" --mode live '
-            "(or --mode sandbox)"
-        )
+    legs, undecided = get_counted_legs(mode, user_id=user_id, strategy=strategy)
     figures = pnl_from_book(legs, positions, strategy=strategy)
     if strategy:
-        figures["undecided_legs"] = len(undecided)
+        figures["undecided_legs"] = undecided
     return figures
 
 
@@ -262,7 +219,7 @@ def get_strategy_pnl(
         # An unreadable book is unknown, not empty. Reporting zero here would
         # look identical to a flat, healthy strategy to an exit trigger.
         logger.error(f"Strategy P&L unavailable: {exc}")
-        return {"status": "error", "message": f"Strategy P&L unavailable: {exc}"}
+        return {"status": "error", "message": f"Strategy book unavailable: {exc}"}
     if strategy:
         return {"status": "success", "mode": mode, **result}
     return {"status": "success", "mode": mode, "strategies": result, "count": len(result)}

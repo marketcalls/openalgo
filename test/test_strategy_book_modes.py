@@ -8,6 +8,7 @@ trigger acts on them with real money.
 from __future__ import annotations
 
 import inspect
+import random
 from datetime import date, timedelta
 from typing import Any, cast
 
@@ -21,7 +22,9 @@ from test_gthread_sandbox_support import prepare_databases, reset_user
 import blueprints.sandbox as sandbox_views
 import database.auth_db as auth_db
 import database.strategy_book_db as book
+import database.strategy_book_undecided as undecided_legs
 import subscribers.strategy_book_subscriber as subscriber
+from database.strategy_book_undecided import settle_undecided
 from events import MultiOrderCompletedEvent, OrderPlacedEvent, OrderUpdateEvent
 from services import openscript_books
 from services.flow_executor_service import NodeExecutor, WorkflowContext
@@ -50,11 +53,12 @@ def own_book(tmp_path, monkeypatch):
     engine.dispose()
 
 
-def trade(mode, orderid, action, quantity, price, strategy="Breakout"):
+def trade(mode, orderid, action, quantity, price, strategy="Breakout", **leg):
     """One filled order, as the two events the platform publishes for it."""
+    contract = {**LEG, **leg}
     subscriber.on_order_placed(
         OrderPlacedEvent(
-            mode=mode, strategy=strategy, action=action, orderid=orderid, api_key=KEY, **LEG
+            mode=mode, strategy=strategy, action=action, orderid=orderid, api_key=KEY, **contract
         )
     )
     subscriber.on_order_update(
@@ -66,7 +70,7 @@ def trade(mode, orderid, action, quantity, price, strategy="Breakout"):
             order_status="complete",
             filled_quantity=quantity,
             average_price=price,
-            **LEG,
+            **contract,
         )
     )
 
@@ -83,8 +87,8 @@ class Account:
         return self.answer
 
 
-def position(quantity, ltp):
-    return {**LEG, "quantity": quantity, "ltp": ltp}
+def position(quantity, ltp, **leg):
+    return {**LEG, **leg, "quantity": quantity, "ltp": ltp}
 
 
 def test_a_sandbox_fill_never_reaches_a_live_reader(own_book):
@@ -197,99 +201,140 @@ def test_each_leg_of_a_multi_leg_order_is_booked_in_the_mode_it_was_sent_in(own_
 
 # A leg from before the modes were kept apart, that could be either.
 
+BOOK_MODE: dict[str, book.BookMode] = {"live": "live", "analyze": "sandbox"}
+OTHER = {"live": "analyze", "analyze": "live"}
 
-def undecided(product="NRML", exchange="NFO", quantity=50.0, days_ago=3, today_realized=0.0):
-    traded = date.fromisoformat(book._session_date()) - timedelta(days=days_ago)
-    book.db_session.add(
-        book.StrategyPosition(
-            user_id=USER,
-            strategy="Breakout",
-            symbol="SBIN",
-            exchange=exchange,
-            product=product,
-            mode=book.UNDECIDED,
-            quantity=quantity,
-            average_price=100.0,
-            realized_pnl=2000.0,
-            today_realized_pnl=today_realized,
-            trade_date=traded.isoformat(),
-        )
-    )
+
+def forget_modes(strategy="Breakout"):
+    """What the upgrade leaves of a strategy whose trades it cannot tell apart."""
+    for table in (book.StrategyPosition, book.StrategyOrderTag):
+        book.db_session.query(table).filter_by(strategy=strategy).update({"mode": book.UNDECIDED})
     book.db_session.commit()
     book.db_session.remove()
-    return {"symbol": "SBIN", "exchange": exchange, "product": product, "ltp": 110.0}
 
 
-def breakout(mode, *rows):
-    return get_strategy_pnl(Account(mode, *rows), strategy="Breakout")
+def held_before(quantity=50, price=100.0, **leg):
+    """An open position from before the upgrade, under an order id either mode could have."""
+    trade("live", "26122000000001", "BUY", quantity, price, **leg)
+    forget_modes()
+
+
+def figures(mode, *rows, strategy="Breakout"):
+    answer = get_strategy_pnl(Account(mode, *rows), strategy=strategy)
+    assert answer["status"] == "success"
+    return {key: value for key, value in answer.items() if key != "strategy"}
 
 
 @pytest.mark.parametrize("mode", ["live", "analyze"])
-def test_no_figure_is_given_while_an_undecided_leg_may_be_the_open_position(own_book, mode):
-    row = undecided()
+@pytest.mark.parametrize("seed", range(5))
+def test_an_upgrade_changes_no_figure_and_neither_does_settling(own_book, monkeypatch, mode, seed):
+    """The reference is one leg fed every fill in order, which is all the book kept before."""
+    draw = random.Random(seed)  # noqa: S311  (test data)
+    marks = [position(1, 101.0), position(1, 99.5, symbol="INFY")]
+    day = date(2026, 12, 20)
 
-    answer = breakout(mode, {**row, "quantity": 50})
+    def same_figures(undecided):
+        reference = figures(mode, *marks, strategy="One leg")
+        assert figures(mode, *marks, strategy="Upgraded") == {
+            **reference,
+            "undecided_legs": undecided,
+        }
 
-    assert answer["status"] == "error"
-    assert "total" not in answer
-    assert "Breakout traded SBIN before" in answer["message"]
+    for number in range(14):
+        day += timedelta(days=draw.choice([0, 0, 1]))
+        monkeypatch.setattr(book, "_session_date", day.isoformat)
+        symbol = "SBIN" if number in (0, 6) else draw.choice(["SBIN", "INFY"])
+        fill = (draw.choice(["BUY", "SELL"]), draw.randint(1, 5) * 10, draw.randint(90, 110))
+        for strategy in ("One leg", "Upgraded"):
+            trade(mode, f"{strategy}-{number}", *fill, strategy=strategy, symbol=symbol)
+        if number == 5:
+            forget_modes("Upgraded")
+            undecided = len(book.get_undecided_legs(strategy="Upgraded"))
+        if number > 5:
+            own = (draw.choice(["BUY", "SELL"]), draw.randint(1, 5) * 10, draw.randint(90, 110))
+            for strategy in ("Upgraded", "Other mode"):
+                trade(OTHER[mode], f"{strategy}-o{number}", *own, strategy=strategy, symbol=symbol)
+            same_figures(undecided)
 
+    assert settle_undecided("Upgraded", BOOK_MODE[mode], USER) == undecided
 
-def test_an_undecided_leg_the_account_does_not_hold_is_left_out_and_counted(own_book):
-    row = undecided()
-
-    answer = breakout("live", {**row, "quantity": 0})
-
-    assert answer["status"] == "success"
-    assert (answer["total"], answer["open_quantity"], answer["undecided_legs"]) == (0.0, 0.0, 1)
-
-
-def test_an_undecided_leg_traded_again_since_still_refuses_once_the_account_is_flat(own_book):
-    """Closing it books a sale with nothing to close, which reads as a short position."""
-    row = undecided(product="MIS", exchange="NSE", days_ago=0)
-    trade("live", "261227000000001", "SELL", 50, 110.0)
-
-    assert breakout("live", {**row, "quantity": 0})["status"] == "error"
-
-
-@pytest.mark.parametrize(
-    ("exchange", "days_ago", "status"),
-    [("NSE", 1, "success"), ("NSE", 0, "error"), ("CRYPTO", 1, "error")],
-)
-def test_an_intraday_leg_is_only_open_on_its_own_day_except_on_a_crypto_venue(
-    own_book, exchange, days_ago, status
-):
-    row = undecided(product="MIS", exchange=exchange, days_ago=days_ago)
-
-    assert breakout("live", {**row, "quantity": 50})["status"] == status
-
-
-def test_an_undecided_leg_that_realized_today_refuses_the_figure(own_book):
-    undecided(quantity=0.0, days_ago=0, today_realized=-900.0)
-
-    assert breakout("live")["status"] == "error"
+    same_figures(0)
+    other = OTHER[mode]
+    assert figures(other, *marks, strategy="Upgraded") == figures(
+        other, *marks, strategy="Other mode"
+    )
 
 
-def test_settling_an_undecided_leg_gives_it_to_the_mode_named(own_book):
-    row = undecided()
+@pytest.mark.parametrize("mode", ["live", "analyze"])
+def test_a_carried_position_the_account_no_longer_lists_is_still_open(own_book, mode):
+    """Delivery shares move to the holdings, and an entry that waits for 0 must not buy again."""
+    held_before(product="CNC")
 
-    assert book.settle_undecided("Breakout", "live", USER) == 1
+    answer = figures(mode)
 
-    answer = breakout("live", {**row, "quantity": 50})
-    assert (answer["realized"], answer["unrealized"]) == (2000.0, 500.0)
-    assert book.get_strategy_legs("sandbox") == []
+    assert (answer["open_quantity"], answer["unpriced_legs"]) == (50.0, 1)
+    assert answer["undecided_legs"] == 1
 
 
-def test_settling_nets_a_leg_with_what_was_traded_since(own_book):
-    undecided(product="MIS", exchange="NSE", days_ago=0)
-    trade("live", "261227000000001", "SELL", 50, 110.0)
+def test_an_exit_and_a_new_entry_leave_the_price_of_the_new_entry(own_book):
+    held_before()
+    trade("live", "1", "SELL", 50, 110.0)
+    assert figures("live")["open_quantity"] == 0.0
 
-    assert book.settle_undecided("Breakout", "live", USER) == 1
+    trade("live", "2", "BUY", 50, 120.0)
 
-    (leg,) = book.get_strategy_legs("live")
-    assert (leg["quantity"], leg["average_price"]) == (0.0, 0.0)
-    assert (leg["realized_pnl"], leg["today_realized_pnl"]) == (2500.0, 500.0)
-    assert book.get_undecided_legs() == []
+    answer = figures("live", position(50, 121.0))
+    assert answer["legs"][0]["average_price"] == 120.0
+    assert (answer["realized"], answer["unrealized"]) == (500.0, 50.0)
+    assert figures("analyze", position(50, 121.0))["legs"][0]["average_price"] == 100.0
+
+
+def test_a_flow_run_says_that_undecided_legs_are_included_and_how_to_settle_them(own_book):
+    held_before()
+    logs: list[dict[str, Any]] = []
+
+    account = cast(Any, Account("live", position(50, 110.0)))
+    NodeExecutor(account, WorkflowContext(), logs, "Breakout").execute_strategy_pnl({})
+
+    (warning,) = [entry["message"] for entry in logs if entry["level"] == "warning"]
+    assert "are included" in warning
+    assert '--strategy "Breakout" --mode live' in warning
+
+
+def test_settling_covers_the_users_legs_and_those_without_an_owner(own_book):
+    held_before()
+    today = book._session_date()
+    for owner in ("", "someone else"):
+        book.db_session.add(
+            book.StrategyPosition(
+                user_id=owner, strategy="Breakout", quantity=5.0, trade_date=today, **LEG
+            )
+        )
+    book.db_session.commit()
+
+    assert settle_undecided("Breakout", "sandbox", USER) == 2
+    assert [leg["quantity"] for leg in book.get_undecided_legs()] == [5.0]
+
+    assert settle_undecided("Breakout", "sandbox", None) == 1
+
+
+def test_settling_gives_the_orders_already_booked_the_mode_too(own_book):
+    """An order of the same id the mode already knows keeps its own tag."""
+    held_before()
+    trade("live", "26122000000001", "BUY", 50, 100.0)
+    book.record_order_tag("9", USER, "Breakout", "SBIN", "NSE", "MIS", mode="live")
+    book.db_session.query(book.StrategyOrderTag).filter_by(orderid="9").update(
+        {"mode": book.UNDECIDED}
+    )
+    book.db_session.commit()
+
+    assert settle_undecided("Breakout", "live", USER) == 1
+
+    tags: list[Any] = book.db_session.query(book.StrategyOrderTag).all()
+    assert {(tag.orderid, tag.mode) for tag in tags} == {
+        ("26122000000001", "live"),
+        ("9", "undecided"),
+    }
 
 
 def test_a_fill_decides_the_mode_of_an_undecided_order(own_book):
@@ -307,6 +352,138 @@ def test_a_fill_decides_the_mode_of_an_undecided_order(own_book):
     assert tag is not None and tag.mode == "live"
 
 
+# Starting up.
+
+
+def written_by_2_0_4_4(orderid, quantity):
+    """A fill it books: into the contract's one leg, with no mode on the order's tag."""
+    book.db_session.add(
+        book.StrategyOrderTag(
+            orderid=orderid, user_id=USER, strategy="Breakout", applied_quantity=quantity, **LEG
+        )
+    )
+    (leg,) = book.db_session.query(book.StrategyPosition).filter_by(strategy="Breakout")
+    leg.quantity += quantity
+    book.db_session.commit()
+    book.db_session.remove()
+
+
+def test_a_leg_the_previous_version_traded_in_is_undecided_after_coming_back(own_book):
+    trade("live", "1", "BUY", 10, 600.0)
+    written_by_2_0_4_4("26122700000001", 5)
+
+    for _start in range(2):
+        book.init_strategy_book_db()
+
+        assert book.get_strategy_legs("live") == []
+        assert figures("live")["open_quantity"] == figures("analyze")["open_quantity"] == 15.0
+
+    settle_undecided("Breakout", "live", USER)
+    book.init_strategy_book_db()
+
+    assert [leg["quantity"] for leg in book.get_strategy_legs("live")] == [15.0]
+
+
+def test_a_start_keeps_what_was_traded_in_one_mode_since_the_upgrade(own_book):
+    held_before()
+    trade("live", "1", "SELL", 20, 110.0)
+
+    book.init_strategy_book_db()
+
+    assert [leg["quantity"] for leg in book.get_strategy_legs("live")] == [-20.0]
+    assert figures("live")["open_quantity"] == 30.0
+
+
+def test_a_start_names_the_strategies_with_undecided_legs_once(own_book, monkeypatch):
+    warned: list[str] = []
+    monkeypatch.setattr(undecided_legs.logger, "warning", warned.append)
+    book.init_strategy_book_db()
+    assert warned == []
+
+    held_before()
+    trade("live", "1", "BUY", 1, 1.0, strategy="Decided")
+    book.init_strategy_book_db()
+
+    (message,) = warned
+    assert "Breakout" in message and "Decided" not in message
+    assert "migrate_strategy_book_modes.py" in message
+
+
+# Orders sent in parts.
+
+
+@pytest.fixture
+def switched_between_parts(monkeypatch):
+    """The first part goes to the broker, then the platform is switched to Sandbox."""
+    import restx_api  # noqa: F401  (the order services only import after it)
+    from services import options_multiorder_service, place_options_order_service
+
+    parts = iter(
+        [
+            (True, {"status": "success", "orderid": "261227000000001"}, 200),
+            (True, {"status": "success", "orderid": "26122700000001", "mode": "analyze"}, 200),
+        ]
+    )
+    contract = {"symbol": "NIFTY30DEC2624000CE", "exchange": "NFO", "underlying_ltp": 24000.0}
+    published: list[Any] = []
+    for service in (place_options_order_service, options_multiorder_service):
+        monkeypatch.setattr(service, "place_order", lambda **_: next(parts))
+        monkeypatch.setattr(service, "get_analyze_mode", lambda: True)
+        monkeypatch.setattr(service, "get_order_rate_limit", lambda: 0)
+        monkeypatch.setattr(service, "get_option_symbol", lambda **_: (True, contract, 200))
+        monkeypatch.setattr(service.bus, "publish", published.append)
+    return published
+
+
+def assert_each_part_is_booked_where_it_was_sent():
+    assert book.get_order_tag("261227000000001", "live") is not None
+    assert book.get_order_tag("261227000000001", "sandbox") is None
+    assert book.get_order_tag("26122700000001", "sandbox") is not None
+    assert book.get_order_tag("26122700000001", "live") is None
+
+
+def test_an_options_order_in_parts_is_booked_where_each_part_was_sent(
+    own_book, switched_between_parts
+):
+    from services.place_options_order_service import place_options_order
+
+    order = {
+        "strategy": "Breakout",
+        "underlying": "NIFTY",
+        "exchange": "NSE_INDEX",
+        "expiry_date": "30DEC26",
+        "offset": "ATM",
+        "option_type": "CE",
+        "action": "BUY",
+        "quantity": 150,
+        "splitsize": 75,
+        "product": "NRML",
+        "apikey": KEY,
+    }
+    ok, _answer, _status = place_options_order(order, auth_token="token", broker="broker")
+    assert ok
+
+    (event,) = switched_between_parts
+    subscriber.on_batch_completed(event)
+
+    assert_each_part_is_booked_where_it_was_sent()
+
+
+def test_a_multi_leg_order_in_parts_is_booked_where_each_part_was_sent(
+    own_book, switched_between_parts
+):
+    from services.options_multiorder_service import resolve_and_place_leg
+
+    leg = {"offset": "ATM", "option_type": "CE", "action": "BUY", "quantity": 150, "splitsize": 75}
+    result = resolve_and_place_leg(leg, {"underlying": "NIFTY"}, KEY, 0, 1)
+
+    subscriber.on_batch_completed(
+        MultiOrderCompletedEvent(mode="analyze", strategy="Breakout", api_key=KEY, results=[result])
+    )
+
+    assert_each_part_is_booked_where_it_was_sent()
+
+
 # What a page showing both modes reads.
 
 
@@ -322,7 +499,8 @@ def test_the_open_book_holds_one_users_open_legs_and_unfilled_orders_in_one_mode
     )
     for orderid, user, mode in resting:
         book.record_order_tag(orderid, user, "Breakout", "SBIN", "NSE", "MIS", mode=mode)
-    undecided()
+    trade("live", "8", "BUY", 50, 100.0, strategy="Before")
+    forget_modes("Before")
 
     held = book.get_open_book(USER, "live")
 
@@ -348,14 +526,26 @@ def test_resetting_the_sandbox_clears_its_part_of_the_book_only(own_book):
     trade("analyze", "26122700000001", "BUY", 100, 500.0)
     trade("analyze", "26122700000002", "SELL", 100, 450.0)
     trade("live", "261227000000001", "BUY", 10, 600.0)
-    assert breakout("analyze")["today_total"] == -5000.0
+    assert figures("analyze")["today_total"] == -5000.0
 
     assert book.clear_sandbox_book(USER, orders_deleted=True) == 1
 
-    assert breakout("analyze")["today_total"] == 0.0
-    assert breakout("live", position(10, 610.0))["total"] == 100.0
+    assert figures("analyze")["today_total"] == 0.0
+    assert figures("live", position(10, 610.0))["total"] == 100.0
     assert book.get_order_tag("26122700000001", "sandbox") is None
     assert book.get_order_tag("261227000000001", "live") is not None
+
+
+def test_a_reset_ends_an_undecided_leg_in_the_sandbox_and_keeps_it_in_live(own_book):
+    held_before()
+    trade("analyze", "26122700000001", "SELL", 20, 110.0)
+
+    book.clear_sandbox_book(USER, orders_deleted=True)
+
+    assert (figures("analyze")["open_quantity"], figures("analyze")["realized"]) == (0.0, 0.0)
+    assert figures("live")["open_quantity"] == 50.0
+    trade("analyze", "26122700000002", "BUY", 7, 120.0)
+    assert figures("analyze")["legs"][0]["average_price"] == 120.0
 
 
 def test_a_reset_that_keeps_the_orders_still_books_the_one_left_resting(own_book):

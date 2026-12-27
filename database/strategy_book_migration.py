@@ -13,8 +13,9 @@ trace of it points the same way:
 
 A leg is Live or Sandbox when its order tags and every logged order of that
 strategy in that contract agree. Otherwise it is undecided: kept with its
-figures, and part of neither mode, because a Live figure mixed with Sandbox
-trades is one an exit trigger would act on with real money.
+figures, which go on counting in both modes until the trader says which one it
+was. An upgrade must not change what a strategy reads about a position it holds:
+its exit would stop firing, or its entry would buy a second time.
 
 Known limit: sandbox trades older than the tag retention are missed when both
 the sandbox was reset and the analyzer log was cleared since.
@@ -32,6 +33,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import Index, MetaData, Table, bindparam, func, insert, inspect, select, update
+from sqlalchemy.exc import SQLAlchemyError
 
 from database.strategy_book_db import (
     LIVE,
@@ -79,12 +81,20 @@ class Evidence:
 
     orders: defaultdict[str, set[str]] = field(default_factory=_set_by_key)
     contracts: defaultdict[tuple[str, str], set[str]] = field(default_factory=_set_by_key)
+    #: False when the sandbox's orders could not be read. A leg without a trace
+    #: of Sandbox may then still have one, so none is called Live.
+    sandbox_read: bool = True
 
     def mode_of_order(self, orderid: str) -> str:
         known = set(self.orders.get(orderid, ()))
         if not may_be_sandbox_id(orderid):
             known.add(LIVE)
         return _only(known)
+
+    def mode_of_leg(self, strategy: str, symbol: str, booked: set[str]) -> str:
+        """``booked`` are the modes of the orders known to have filled into it."""
+        mode = _only(self.contracts.get((strategy, symbol), set()) | booked)
+        return UNDECIDED if mode == LIVE and not self.sandbox_read else mode
 
 
 @dataclass(frozen=True)
@@ -148,10 +158,7 @@ def separate_modes(engine: Engine, sandbox_engine: Engine | None) -> Outcome | N
         outcome = _decide(conn, evidence)
         _widen_order_key(conn)
         _widen_leg_key(conn)
-    logger.info(
-        f"Strategy book: Live and Sandbox are kept apart. Legs {dict(outcome.legs)}, "
-        f"order tags {dict(outcome.orders)}"
-    )
+    logger.info("Strategy book: Live and Sandbox are kept apart from now on")
     return outcome
 
 
@@ -180,7 +187,14 @@ def _gather(engine: Engine, sandbox_engine: Engine | None) -> Evidence:
         ):
             return evidence
     if sandbox_engine is not None:
-        _add_sandbox_orders(sandbox_engine, evidence)
+        try:
+            _add_sandbox_orders(sandbox_engine, evidence)
+        except SQLAlchemyError as exc:
+            evidence.sandbox_read = False
+            logger.warning(
+                f"Strategy book: the sandbox database could not be read ({type(exc).__name__}), "
+                "so no position a strategy already holds is taken to be Live only"
+            )
     _add_logged_orders(engine, evidence)
     return evidence
 
@@ -259,9 +273,7 @@ def _decide(conn: Connection, evidence: Evidence) -> Outcome:
 
     legs = conn.execute(select(POSITIONS).where(POSITIONS.c.mode == UNDECIDED)).mappings().all()
     leg_modes = {
-        leg["id"]: _only(
-            evidence.contracts.get((leg["strategy"], leg["symbol"]), set()) | booked[_leg_key(leg)]
-        )
+        leg["id"]: evidence.mode_of_leg(leg["strategy"], leg["symbol"], booked[_leg_key(leg)])
         for leg in legs
     }
 

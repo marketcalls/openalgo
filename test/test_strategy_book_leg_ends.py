@@ -12,7 +12,7 @@ import importlib
 import inspect
 import sys
 import threading
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,7 @@ import database.strategy_book_db as book
 import services.sandbox_service as sandbox_service
 import subscribers.strategy_book_subscriber as subscriber
 import utils.event_bus as event_bus
+from database.strategy_book_undecided import settle_undecided
 from events import OrderPlacedEvent, OrderUpdateEvent, PositionClosedEvent
 
 USER = "leg-ends-user"
@@ -154,16 +155,17 @@ def test_the_first_fill_of_a_day_starts_from_a_flat_intraday_leg(bus, monkeypatc
     assert (leg["quantity"], leg["average_price"], leg["realized_pnl"]) == (-30.0, 510.0, 0.0)
 
 
-def undecided_leg(quantity, trade_date="2026-12-01", **where):
+def undecided_leg(quantity, *, days_ago=1, user=USER, **where):
+    traded = date.fromisoformat(book._session_date()) - timedelta(days=days_ago)
     book.db_session.add(
         book.StrategyPosition(
-            user_id=USER,
+            user_id=user,
             strategy="EMA Cross",
             mode=book.UNDECIDED,
             quantity=quantity,
             average_price=400.0,
             realized_pnl=70.0,
-            trade_date=trade_date,
+            trade_date=traded.isoformat(),
             **{**SBIN, **where},
         )
     )
@@ -171,23 +173,31 @@ def undecided_leg(quantity, trade_date="2026-12-01", **where):
     book.db_session.remove()
 
 
-def test_settling_an_intraday_leg_of_an_earlier_day_does_not_bring_it_back(bus):
+def counted(mode):
+    ((leg,), _undecided) = book.get_counted_legs(mode, USER)
+    return leg["quantity"], leg["average_price"], leg["realized_pnl"]
+
+
+def test_an_undecided_intraday_leg_ends_with_its_day_in_both_modes(bus):
     undecided_leg(100.0)
     assert [leg["quantity"] for leg in book.get_undecided_legs()] == [0.0]
 
-    book.settle_undecided("EMA Cross", "live", USER)
+    trade(bus, "1", "SELL", 30, 510.0)
 
-    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, 70.0)
+    assert counted("live") == (-30.0, 510.0, 70.0)
+    assert counted("sandbox") == (0.0, 0.0, 70.0)
 
 
-def test_settling_adds_nothing_of_an_earlier_intraday_day_to_what_is_held_now(bus):
+@pytest.mark.parametrize(
+    ("mode", "left"), [("live", (-30.0, 510.0, 70.0)), ("sandbox", (0.0, 0.0, 70.0))]
+)
+def test_settling_an_intraday_leg_of_an_earlier_day_does_not_bring_it_back(bus, mode, left):
     undecided_leg(100.0)
     trade(bus, "1", "SELL", 30, 510.0)
 
-    book.settle_undecided("EMA Cross", "live", USER)
+    settle_undecided("EMA Cross", mode, USER)
 
-    leg = the_leg()
-    assert (leg["quantity"], leg["average_price"], leg["realized_pnl"]) == (-30.0, 510.0, 70.0)
+    assert counted(mode) == left
 
 
 # The whole position is closed.
@@ -233,6 +243,45 @@ def test_a_close_leaves_other_contracts_products_users_and_the_other_mode_alone(
         ("Someone else's", "SBIN", "MIS"): 100.0,
     }
     assert held("sandbox") == {("EMA Cross", "SBIN", "MIS"): 100.0}
+
+
+@pytest.mark.parametrize(
+    ("settled", "left"), [("live", (0.0, 0.0, 11070.0)), ("sandbox", (100.0, 400.0, 70.0))]
+)
+def test_a_close_ends_an_undecided_leg_in_its_own_mode_only(bus, settled, left):
+    undecided_leg(100.0, **CARRIED)
+
+    bus.publish(closing("1", **CARRIED))
+    bus.publish(fill("1", "SELL", 100, 510.0, **CARRIED))
+
+    assert counted("live") == (0.0, 0.0, 11070.0)
+    assert counted("sandbox") == (100.0, 400.0, 70.0)
+    settle_undecided("EMA Cross", settled, USER)
+    assert counted(settled) == left
+
+
+def test_a_close_ends_an_undecided_leg_and_what_was_traded_since(bus):
+    undecided_leg(100.0, **CARRIED)
+    trade(bus, "1", "BUY", 100, 500.0, **CARRIED)
+
+    bus.publish(closing("2", **CARRIED))
+    bus.publish(fill("2", "SELL", 200, 510.0, **CARRIED))
+    settle_undecided("EMA Cross", "sandbox", USER)
+
+    # Live keeps the trades known to be its own, Sandbox the older position.
+    assert counted("live") == (0.0, 0.0, 1000.0)
+    assert counted("sandbox") == (100.0, 400.0, 70.0)
+
+
+def test_a_close_ends_a_leg_the_book_recorded_no_owner_for(bus):
+    """The book named no owner for API orders before it read one from the key."""
+    undecided_leg(100.0, user="", **CARRIED)
+    settle_undecided("EMA Cross", "live", None)
+
+    bus.publish(closing("1", **CARRIED))
+    bus.publish(fill("1", "SELL", 100, 510.0, **CARRIED))
+
+    assert the_leg()["quantity"] == 0.0
 
 
 def test_a_close_that_fills_before_its_event_ends_the_legs(bus):

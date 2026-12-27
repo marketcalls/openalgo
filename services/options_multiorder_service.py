@@ -193,6 +193,7 @@ def place_single_split_order_for_leg(
                 "quantity": int(order_data["quantity"]),
                 "status": "success",
                 "orderid": order_response.get("orderid"),
+                "mode": order_response.get("mode", "live"),
             }
         else:
             return {
