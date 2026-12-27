@@ -158,6 +158,7 @@ jobs:
             test/sandbox/test_charges.py \
             test/test_migrate_sandbox_charges.py \
             test/test_migrate_strategy_book_modes.py \
+            test/test_strategy_book_leg_ends.py \
             test/test_strategy_book_modes.py \
             test/test_strategy_book_owner_and_migration.py \
             test/test_sandbox_charges_api.py \

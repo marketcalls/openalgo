@@ -1,21 +1,33 @@
 """
 Event-bus subscriber that maintains the per-strategy position book.
 
-Two topics carry everything needed, so the order execution path itself is
-never modified:
+Events carry everything needed, so the order execution path itself is never
+modified:
 
 * ``order.placed`` is the only moment the strategy tag is known - it is
   supplied by the caller and never round-trips through the broker. The
   orderid -> strategy mapping is recorded here.
 * ``order.update`` reports fills. The mapping is looked up and the unseen
   portion of the fill is booked against that strategy's position.
+* ``position.closed``, and in the sandbox the order's own strategy name, say
+  that an order closes the whole position in a contract: Close on the Positions
+  page, Close All and the square-off in the sandbox. Once it has filled
+  completely, every leg in that contract ends. Close All in Live names no
+  order, so it ends none.
 
 Both live and analyze (sandbox) orders publish these events, and each says
 which it is, so the book keeps the two apart. Orders placed through ``/api/v1``
 are tracked exactly like Flow-placed ones as long as they carry a ``strategy``.
 """
 
-from database.strategy_book_db import LIVE, SANDBOX, BookMode, apply_fill, record_order_tag
+from database.strategy_book_db import (
+    LIVE,
+    SANDBOX,
+    BookMode,
+    apply_fill,
+    record_closing_order,
+    record_order_tag,
+)
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -23,6 +35,12 @@ logger = get_logger(__name__)
 # Statuses that can carry filled quantity worth booking. "open" and
 # "trigger pending" are skipped - nothing has traded yet.
 _FILLABLE = {"complete", "filled", "partially filled", "partial"}
+_COMPLETE = {"complete", "filled"}
+
+# What Close on the Positions page (blueprints/orders.py) and the sandbox's
+# square-off (sandbox/position_manager.py) call themselves on their orders.
+_CLOSE_BUTTON = "UI Exit Position"
+_SQUARE_OFF = "AUTO_SQUARE_OFF"
 
 _BOOK_MODES: dict[str, BookMode] = {"live": LIVE, "analyze": SANDBOX}
 
@@ -58,11 +76,24 @@ def _request_field(event, key: str) -> str:
     return str(data.get(key) or "") if isinstance(data, dict) else ""
 
 
+def _is_close_button(event, strategy: str) -> bool:
+    """Whether a smart order is the Close button's: no quantity, and a target of none.
+
+    The name alone does not say so, because an API caller may send any name.
+    """
+    return strategy == _CLOSE_BUTTON and all(
+        _request_field(event, field) == "0" for field in ("quantity", "position_size")
+    )
+
+
 def on_order_placed(event) -> None:
-    """Record which strategy an order belongs to."""
+    """Record which strategy an order belongs to, or that it closes a position."""
     strategy = (getattr(event, "strategy", "") or "").strip()
     orderid = getattr(event, "orderid", "") or ""
     if not orderid or not strategy:
+        return
+    if _is_close_button(event, strategy):
+        _record_close(event, strategy)
         return
     record_order_tag(
         orderid=orderid,
@@ -73,6 +104,30 @@ def on_order_placed(event) -> None:
         product=getattr(event, "product", "") or "",
         mode=_book_mode(event.mode),
     )
+
+
+def _record_close(event, placed_by: str) -> None:
+    record_closing_order(
+        orderid=str(event.orderid),
+        user_id=_user_id(event),
+        placed_by=placed_by,
+        symbol=event.symbol,
+        exchange=event.exchange,
+        product=event.product or _request_field(event, "product_type"),
+        mode=_book_mode(event.mode),
+    )
+
+
+def on_position_closed(event) -> None:
+    """Record the order that closes a position. A close that names no order is passed over."""
+    if event.orderid:
+        _record_close(event, _CLOSE_BUTTON)
+
+
+def on_sandbox_order_filled(event) -> None:
+    """Record a square-off order of the sandbox, which is named nowhere else."""
+    if event.strategy == _SQUARE_OFF:
+        _record_close(event, _SQUARE_OFF)
 
 
 def on_batch_completed(event) -> None:
@@ -158,12 +213,12 @@ def on_order_update(event) -> None:
     if status not in _FILLABLE:
         return
 
-    filled = getattr(event, "filled_quantity", 0) or 0
-    if not filled:
-        # Some adapters report a completed order without restating quantity.
-        filled = getattr(event, "quantity", 0) or 0
+    ordered = getattr(event, "quantity", 0) or 0
+    # Some adapters report a completed order without restating quantity.
+    filled = getattr(event, "filled_quantity", 0) or ordered
     if not filled:
         return
+    completes = status in _COMPLETE and filled >= ordered and not getattr(event, "fill_only", False)
 
     price = getattr(event, "average_price", 0) or getattr(event, "price", 0) or 0
     result = apply_fill(
@@ -172,6 +227,7 @@ def on_order_update(event) -> None:
         average_price=price,
         action=getattr(event, "action", "") or "",
         mode=_book_mode(event.mode),
+        completes_order=completes,
     )
     if result:
         logger.info(
@@ -182,9 +238,9 @@ def on_order_update(event) -> None:
 
 
 def register(bus) -> None:
-    """Attach both handlers. Called once during app startup.
+    """Attach the handlers. Called once during app startup.
 
-    All three run on the bus's critical lane. The strategy book feeds exit
+    All of them run on the bus's critical lane. The strategy book feeds exit
     triggers, so a tag or a fill it never saw is a wrong position, and the
     default lane sheds callbacks under a burst alongside best-effort work such
     as Telegram and WhatsApp sends. The critical lane has its own workers and
@@ -192,6 +248,13 @@ def register(bus) -> None:
     """
     bus.subscribe("order.placed", on_order_placed, name="StrategyBookTagger", critical=True)
     bus.subscribe("order.update", on_order_update, name="StrategyBookFills", critical=True)
+    bus.subscribe("position.closed", on_position_closed, name="StrategyBookCloses", critical=True)
+    bus.subscribe(
+        "sandbox.order_filled",
+        on_sandbox_order_filled,
+        name="StrategyBookSquareOffs",
+        critical=True,
+    )
     # Batch nodes suppress per-leg order.placed, so their legs are tagged from
     # the single completion event each publishes.
     for topic in (

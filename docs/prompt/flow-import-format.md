@@ -1523,6 +1523,14 @@ that ordering a positional read would eventually land on a stale closed leg and
 a percentage calculation would divide by zero. Guard on `open_quantity` before
 reading a leg.
 
+**A leg ends with its position.** An intraday (MIS) leg is flat from the next
+trading day on, except on a crypto venue. Closing the whole position with
+**Close** on the Positions page, or the sandbox closing it with **Close All** or
+its own square-off, ends every strategy's leg in that contract at the price the
+closing order filled at. **Close All** in Live does not, because the broker
+names no order for it: an MIS leg then ends with the day, any other stays open
+here until the strategy sells it.
+
 The book is fed from orders placed **through OpenAlgo carrying a strategy
 tag**; a position opened by hand in the broker terminal is invisible to it.
 `unpriced_legs` counts open legs with no live price, which are excluded from

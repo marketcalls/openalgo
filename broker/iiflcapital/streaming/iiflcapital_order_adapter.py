@@ -687,6 +687,7 @@ class IiflCapitalOrderUpdateAdapter:
             # execution price/time/exchangeTradeId) the order-update stream
             # doesn't carry.
             "order_status": "complete",
+            "fill_only": True,
             "filled_quantity": filled_qty,
             "pending_quantity": 0,
             "average_price": traded_price,

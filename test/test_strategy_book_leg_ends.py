@@ -1,0 +1,566 @@
+"""A strategy's leg ends when its position ends without an order from the strategy.
+
+The trader presses Close, the sandbox squares the position off, or the broker
+does at the end of the day. A leg left open after that gives the next position
+in the contract the wrong strategy name, and lets an exit built on the
+strategy's P&L sell what is no longer held.
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import sys
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+from flask import Flask, session
+from sqlalchemy import create_engine, text
+from sqlalchemy.orm import scoped_session, sessionmaker
+from sqlalchemy.pool import NullPool
+from test_gthread_sandbox_support import prepare_databases, quote, release_sessions, reset_user
+
+import blueprints.orders as orders_views
+import database.auth_db as auth_db
+import database.strategy_book_db as book
+import services.sandbox_service as sandbox_service
+import subscribers.strategy_book_subscriber as subscriber
+import utils.event_bus as event_bus
+from events import OrderPlacedEvent, OrderUpdateEvent, PositionClosedEvent
+
+USER = "leg-ends-user"
+KEY = "leg-ends-api-key"
+OTHER_KEY = "someone-elses-api-key"
+SBIN: dict[str, Any] = {"symbol": "SBIN", "exchange": "NSE", "product": "MIS"}
+CARRIED: dict[str, Any] = {**SBIN, "product": "CNC"}
+
+
+class DirectBus:
+    """The strategy book's subscriptions, each called as its event is published."""
+
+    def __init__(self) -> None:
+        self.callbacks: dict[str, list[Any]] = {}
+
+    def subscribe(self, topic, callback, name="", critical=False):
+        assert critical, f"{name} may be shed under load"
+        self.callbacks.setdefault(topic, []).append(callback)
+
+    def publish(self, event):
+        for callback in self.callbacks.get(event.topic, []):
+            callback(event)
+
+
+@pytest.fixture
+def bus(tmp_path, monkeypatch):
+    engine = create_engine(
+        f"sqlite:///{(tmp_path / 'book.db').as_posix()}",
+        poolclass=NullPool,
+        connect_args={"check_same_thread": False},
+    )
+    book_session = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
+    monkeypatch.setattr(book, "engine", engine)
+    monkeypatch.setattr(book, "db_session", book_session)
+    monkeypatch.setattr(book, "_initialized", False)
+    monkeypatch.setattr(auth_db, "verify_api_key", {KEY: USER, OTHER_KEY: "someone-else"}.get)
+    book.init_strategy_book_db()
+    direct = DirectBus()
+    subscriber.register(direct)
+    yield direct
+    book_session.remove()
+    engine.dispose()
+
+
+def fill(orderid, action, filled, price, *, of=None, status="complete", mode="live", **extra):
+    return OrderUpdateEvent(
+        mode=mode,
+        orderid=orderid,
+        action=action,
+        quantity=of or filled,
+        filled_quantity=filled,
+        order_status=status,
+        average_price=price,
+        **{**SBIN, **extra},
+    )
+
+
+def trade(bus, orderid, action, quantity, price, strategy="EMA Cross", **where):
+    mode, key = where.pop("mode", "live"), where.pop("key", KEY)
+    contract = {**SBIN, **where}
+    bus.publish(
+        OrderPlacedEvent(
+            mode=mode, strategy=strategy, action=action, orderid=orderid, api_key=key, **contract
+        )
+    )
+    bus.publish(fill(orderid, action, quantity, price, mode=mode, **contract))
+
+
+def closing(orderid, **where):
+    """What the Live Close button on the Positions page publishes."""
+    return PositionClosedEvent(
+        mode="live", api_type="closeposition", orderid=orderid, api_key=KEY, **{**SBIN, **where}
+    )
+
+
+def held(mode="live", **narrowed):
+    return {
+        (leg["strategy"], leg["symbol"], leg["product"]): leg["quantity"]
+        for leg in book.get_strategy_legs(mode, **narrowed)
+    }
+
+
+def the_leg(mode="live"):
+    (leg,) = book.get_strategy_legs(mode)
+    return leg
+
+
+def on_the_next_day(monkeypatch):
+    monkeypatch.setattr(book, "_session_date", lambda: "2099-01-01")
+
+
+# The day ends.
+
+
+@pytest.mark.parametrize(
+    ("where", "left"),
+    [
+        (SBIN, (0.0, 0.0)),
+        (CARRIED, (100.0, 500.0)),
+        ({"symbol": "NIFTY30DEC26FUT", "exchange": "NFO", "product": "NRML"}, (100.0, 500.0)),
+        ({"symbol": "BTCUSDFUT", "exchange": "CRYPTO", "product": "MIS"}, (100.0, 500.0)),
+    ],
+)
+def test_an_intraday_leg_ends_with_its_day_except_on_a_crypto_venue(bus, monkeypatch, where, left):
+    trade(bus, "1", "BUY", 120, 500.0, **where)
+    trade(bus, "2", "SELL", 20, 510.0, **where)
+    assert the_leg()["quantity"] == 100.0
+
+    on_the_next_day(monkeypatch)
+
+    leg = the_leg()
+    assert (leg["quantity"], leg["average_price"]) == left
+    assert (leg["realized_pnl"], leg["today_realized_pnl"]) == (200.0, 0.0)
+
+
+def test_the_first_fill_of_a_day_starts_from_a_flat_intraday_leg(bus, monkeypatch):
+    trade(bus, "1", "BUY", 100, 500.0)
+
+    on_the_next_day(monkeypatch)
+    trade(bus, "2", "SELL", 30, 510.0)
+
+    leg = the_leg()
+    assert (leg["quantity"], leg["average_price"], leg["realized_pnl"]) == (-30.0, 510.0, 0.0)
+
+
+def undecided_leg(quantity, trade_date="2026-12-01", **where):
+    book.db_session.add(
+        book.StrategyPosition(
+            user_id=USER,
+            strategy="EMA Cross",
+            mode=book.UNDECIDED,
+            quantity=quantity,
+            average_price=400.0,
+            realized_pnl=70.0,
+            trade_date=trade_date,
+            **{**SBIN, **where},
+        )
+    )
+    book.db_session.commit()
+    book.db_session.remove()
+
+
+def test_settling_an_intraday_leg_of_an_earlier_day_does_not_bring_it_back(bus):
+    undecided_leg(100.0)
+    assert [leg["quantity"] for leg in book.get_undecided_legs()] == [0.0]
+
+    book.settle_undecided("EMA Cross", "live")
+
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, 70.0)
+
+
+def test_settling_adds_nothing_of_an_earlier_intraday_day_to_what_is_held_now(bus):
+    undecided_leg(100.0)
+    trade(bus, "1", "SELL", 30, 510.0)
+
+    book.settle_undecided("EMA Cross", "live")
+
+    leg = the_leg()
+    assert (leg["quantity"], leg["average_price"], leg["realized_pnl"]) == (-30.0, 510.0, 70.0)
+
+
+# The whole position is closed.
+
+
+def test_closing_a_position_ends_every_leg_in_it_at_the_fill_price(bus):
+    trade(bus, "1", "BUY", 100, 500.0, **CARRIED)
+    trade(bus, "2", "SELL", 40, 505.0, strategy="Breakout", **CARRIED)
+    trade(bus, "3", "BUY", 10, 502.0, strategy="chart-trading", **CARRIED)
+
+    bus.publish(closing("4", **CARRIED))
+    bus.publish(fill("4", "SELL", 70, 510.0, **CARRIED))
+
+    legs = {leg["strategy"]: leg for leg in book.get_strategy_legs("live")}
+    assert {name: (leg["quantity"], leg["average_price"]) for name, leg in legs.items()} == {
+        "EMA Cross": (0.0, 0.0),
+        "Breakout": (0.0, 0.0),
+        "chart-trading": (0.0, 0.0),
+    }
+    assert {name: leg["today_realized_pnl"] for name, leg in legs.items()} == {
+        "EMA Cross": 1000.0,
+        "Breakout": -200.0,
+        "chart-trading": 80.0,
+    }
+
+
+def test_a_close_leaves_other_contracts_products_users_and_the_other_mode_alone(bus):
+    trade(bus, "1", "BUY", 100, 500.0)
+    trade(bus, "2", "BUY", 100, 500.0, **CARRIED)
+    trade(bus, "3", "BUY", 100, 500.0, symbol="INFY")
+    trade(bus, "4", "BUY", 100, 500.0, exchange="BSE", strategy="On BSE")
+    trade(bus, "5", "BUY", 100, 500.0, key=OTHER_KEY, strategy="Someone else's")
+    trade(bus, "6", "BUY", 100, 500.0, mode="analyze")
+
+    bus.publish(closing("7"))
+    bus.publish(fill("7", "SELL", 100, 510.0))
+
+    assert held() == {
+        ("EMA Cross", "SBIN", "MIS"): 0.0,
+        ("EMA Cross", "SBIN", "CNC"): 100.0,
+        ("EMA Cross", "INFY", "MIS"): 100.0,
+        ("On BSE", "SBIN", "MIS"): 100.0,
+        ("Someone else's", "SBIN", "MIS"): 100.0,
+    }
+    assert held("sandbox") == {("EMA Cross", "SBIN", "MIS"): 100.0}
+
+
+def test_a_close_that_fills_before_its_event_ends_the_legs(bus):
+    trade(bus, "1", "BUY", 100, 500.0)
+
+    bus.publish(fill("2", "SELL", 100, 510.0))
+    bus.publish(closing("2"))
+
+    assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (0.0, 1000.0)
+
+
+@pytest.mark.parametrize("event_first", [True, False])
+def test_a_close_filled_in_part_ends_nothing_until_it_completes(bus, event_first):
+    trade(bus, "1", "BUY", 100, 500.0)
+    part = fill("2", "SELL", 60, 508.0, of=100, status="partially filled")
+
+    for event in (closing("2"), part) if event_first else (part, closing("2")):
+        bus.publish(event)
+    assert the_leg()["quantity"] == 100.0
+
+    bus.publish(fill("2", "SELL", 100, 510.0))
+    assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (0.0, 1000.0)
+
+
+@pytest.mark.parametrize("status", ["rejected", "cancelled"])
+def test_a_close_that_is_refused_or_cancelled_ends_nothing(bus, status):
+    trade(bus, "1", "BUY", 100, 500.0)
+
+    bus.publish(closing("2"))
+    bus.publish(fill("2", "SELL", 60, 508.0, of=100, status="partially filled"))
+    bus.publish(fill("2", "SELL", 60, 508.0, of=100, status=status))
+
+    assert the_leg()["quantity"] == 100.0
+
+
+def test_a_broker_message_about_one_fill_does_not_complete_a_close(bus):
+    """IIFL Capital reports each fill as a complete order of that fill's size."""
+    from broker.iiflcapital.streaming.iiflcapital_order_adapter import IiflCapitalOrderUpdateAdapter
+
+    adapter = object.__new__(IiflCapitalOrderUpdateAdapter)
+    message = {
+        "brokerOrderId": "2",
+        "exchange": "",
+        "transactionType": "SELL",
+        "filledQuantity": 60,
+        "tradedPrice": 508.0,
+    }
+    (normalize,) = (
+        method
+        for name, method in inspect.getmembers(adapter, inspect.ismethod)
+        if name.startswith("_normalize_trade")
+    )
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(closing("2"))
+
+    bus.publish(OrderUpdateEvent(mode="live", **normalize(message)))
+
+    assert the_leg()["quantity"] == 100.0
+
+
+def test_a_close_reported_again_does_not_end_the_next_position(bus):
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(closing("2"))
+    bus.publish(fill("2", "SELL", 100, 510.0))
+    trade(bus, "3", "BUY", 25, 520.0)
+
+    bus.publish(fill("2", "SELL", 100, 510.0))
+    bus.publish(closing("2"))
+
+    assert (the_leg()["quantity"], the_leg()["average_price"]) == (25.0, 520.0)
+
+
+def test_a_close_keeps_what_a_strategy_bought_after_it_was_sent(bus):
+    """A close can rest at the broker while a strategy goes on trading."""
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(closing("2"))
+    trade(bus, "3", "BUY", 50, 500.0)
+    trade(bus, "4", "BUY", 20, 505.0, strategy="Breakout")
+
+    bus.publish(fill("2", "SELL", 100, 510.0))
+
+    assert held() == {("EMA Cross", "SBIN", "MIS"): 50.0, ("Breakout", "SBIN", "MIS"): 20.0}
+    (ema,) = book.get_strategy_legs("live", strategy="EMA Cross")
+    assert (ema["average_price"], ema["today_realized_pnl"]) == (500.0, 1000.0)
+
+
+def test_a_close_never_turns_a_leg_around(bus):
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(closing("2"))
+    trade(bus, "3", "SELL", 100, 505.0)
+
+    bus.publish(fill("2", "SELL", 100, 510.0))
+
+    assert (the_leg()["quantity"], the_leg()["today_realized_pnl"]) == (0.0, 500.0)
+
+
+def test_a_close_with_no_price_ends_the_leg_and_books_no_profit(bus):
+    """Tradejini reports a completed market order without its price."""
+    trade(bus, "1", "BUY", 100, 500.0)
+    bus.publish(closing("2"))
+
+    bus.publish(fill("2", "SELL", 100, 0.0))
+
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, 0.0)
+
+
+def test_closing_every_live_position_ends_nothing_because_no_order_is_named(bus):
+    trade(bus, "1", "BUY", 100, 500.0)
+
+    bus.publish(closing("", symbol="", exchange="", product=""))
+    bus.publish(fill("2", "SELL", 100, 510.0))
+
+    assert the_leg()["quantity"] == 100.0
+
+
+def test_a_close_and_its_fill_arriving_together_end_the_leg(bus, monkeypatch):
+    """The close is recorded between the look for it and the wait of its fill."""
+    trade(bus, "1", "BUY", 100, 500.0)
+    buffer_fill = book._buffer_fill
+    recorder = threading.Thread(target=bus.publish, args=(closing("2"),))
+
+    def record_the_close_first(*args, **kwargs):
+        recorder.start()
+        # Runs out only when the two are serialized, which is the point.
+        recorder.join(0.5)
+        buffer_fill(*args, **kwargs)
+
+    monkeypatch.setattr(book, "_buffer_fill", record_the_close_first)
+    bus.publish(fill("2", "SELL", 100, 510.0))
+    recorder.join(30)
+
+    assert not recorder.is_alive()
+    assert the_leg()["quantity"] == 0.0
+
+
+# The screens and the sandbox, through their own code.
+
+
+class Broker:
+    """A broker module that accepts the close and gives it an id."""
+
+    @staticmethod
+    def place_smartorder_api(order, _token):
+        assert (order["quantity"], order["position_size"]) == ("0", "0")
+        return None, {"message": "placed"}, "2"
+
+
+def press_close(monkeypatch, *, sandbox=False, product="CNC"):
+    monkeypatch.setattr(orders_views, "get_auth_token", lambda _user: "token")
+    monkeypatch.setattr(orders_views, "get_analyze_mode", lambda: sandbox)
+    monkeypatch.setattr(orders_views, "get_api_key_for_tradingview", lambda _user: KEY)
+    monkeypatch.setattr(
+        orders_views,
+        "dynamic_import",
+        lambda *_: {"place_smartorder_api": Broker.place_smartorder_api},
+    )
+    app = Flask(__name__)
+    app.secret_key = "test-only"
+    contract = {"symbol": "RELIANCE", "exchange": "NSE", "product": product}
+    with app.test_request_context(json=contract, method="POST"):
+        session["user"], session["broker"] = USER, "any"
+        return app.make_response(inspect.unwrap(orders_views.close_position)())
+
+
+def test_close_on_the_positions_page_ends_the_leg_in_live(bus, monkeypatch):
+    monkeypatch.setattr(event_bus, "bus", bus)
+    reliance = {"symbol": "RELIANCE", "exchange": "NSE", "product": "CNC"}
+    trade(bus, "1", "BUY", 100, 500.0, **reliance)
+
+    assert press_close(monkeypatch).status_code == 200
+    bus.publish(fill("2", "SELL", 100, 510.0, **reliance))
+
+    assert held() == {("EMA Cross", "RELIANCE", "CNC"): 0.0}
+
+
+@pytest.fixture
+def sandbox(bus, monkeypatch):
+    """The sandbox's own engine, holding 10 RELIANCE that a strategy bought at 2500."""
+    import services.place_smart_order_service as smart_orders
+    from sandbox.execution_engine import ExecutionEngine
+    from sandbox.order_manager import OrderManager
+
+    prepare_databases()
+    reset_user(USER)
+    price = {"now": 2500.0}
+    monkeypatch.setattr(ExecutionEngine, "_fetch_quote", lambda *_: quote(price["now"]))
+    monkeypatch.setattr(event_bus, "bus", bus)
+    monkeypatch.setattr(smart_orders, "bus", bus)
+    monkeypatch.setattr(smart_orders, "get_analyze_mode", lambda: True)
+    monkeypatch.setattr(smart_orders, "get_auth_token_broker", lambda _key: ("token", "any"))
+    monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: USER)
+
+    ok, answer, _status = OrderManager(USER).place_order(
+        {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "action": "BUY",
+            "quantity": 10,
+            "price_type": "MARKET",
+            "product": "CNC",
+            "strategy": "EMA Cross",
+        }
+    )
+    assert ok, answer
+    bus.publish(
+        OrderPlacedEvent(
+            mode="analyze",
+            strategy="EMA Cross",
+            symbol="RELIANCE",
+            exchange="NSE",
+            product="CNC",
+            orderid=answer["orderid"],
+            api_key=KEY,
+        )
+    )
+    assert held("sandbox") == {("EMA Cross", "RELIANCE", "CNC"): 10.0}
+    price["now"] = 2510.0
+    yield
+    release_sessions()
+
+
+def test_close_on_the_positions_page_ends_the_leg_in_the_sandbox(sandbox, monkeypatch):
+    from services import order_router_service
+
+    monkeypatch.setattr(order_router_service, "hold_for_approval", lambda *_: None)
+
+    assert press_close(monkeypatch, sandbox=True).status_code == 200
+
+    assert held("sandbox") == {("EMA Cross", "RELIANCE", "CNC"): 0.0}
+    assert the_leg("sandbox")["today_realized_pnl"] == 100.0
+
+
+def test_closing_every_sandbox_position_ends_the_leg(sandbox):
+    ok, answer, _status = sandbox_service.sandbox_close_position({}, KEY, {})
+
+    assert ok and answer["closed_positions"] == 1
+    assert held("sandbox") == {("EMA Cross", "RELIANCE", "CNC"): 0.0}
+    assert the_leg("sandbox")["today_realized_pnl"] == 100.0
+
+
+def test_an_api_order_that_borrows_the_name_of_a_close_ends_nothing(bus):
+    trade(bus, "1", "BUY", 100, 500.0, mode="analyze")
+    order = {"quantity": "10", "position_size": "0", "product": "MIS"}
+
+    bus.publish(
+        OrderPlacedEvent(
+            mode="analyze",
+            strategy="UI Exit Position",
+            orderid="2",
+            request_data=order,
+            api_key=KEY,
+            **SBIN,
+        )
+    )
+    bus.publish(fill("2", "SELL", 10, 510.0, mode="analyze"))
+
+    assert held("sandbox")["EMA Cross", "SBIN", "MIS"] == 100.0
+
+
+# A book from before, and going back to 2.0.4.4.
+
+
+def columns_of(table):
+    with book.engine.connect() as conn:
+        return {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+
+
+def test_a_book_from_before_gains_its_columns_and_keeps_its_rows(bus):
+    trade(bus, "1", "BUY", 100, 500.0)
+    added = {
+        "strategy_order_tags": {"closes_position", "action"},
+        "strategy_pending_fills": {"completes_order"},
+    }
+    with book.engine.begin() as conn:
+        for table, names in added.items():
+            for name in names & columns_of(table):
+                conn.exec_driver_sql(f"ALTER TABLE {table} DROP COLUMN {name}")
+
+    book.init_strategy_book_db()
+    book.init_strategy_book_db()
+
+    assert all(names <= columns_of(table) for table, names in added.items())
+    bus.publish(closing("2"))
+    bus.publish(fill("2", "SELL", 100, 510.0))
+    assert the_leg()["quantity"] == 0.0
+
+
+def test_the_upgrade_script_adds_the_columns_once(bus, monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "upgrade"))
+    script = importlib.import_module("migrate_strategy_book_closes")
+    url = str(book.engine.url)
+    monkeypatch.setattr(script, "install_databases", lambda: (url, url))
+    with book.engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE strategy_order_tags DROP COLUMN closes_position")
+
+    def run(*args):
+        monkeypatch.setattr(sys, "argv", ["migrate_strategy_book_closes.py", *args])
+        assert script.main() == 0
+        return capsys.readouterr().out
+
+    assert "strategy_order_tags.closes_position" in run("--status")
+    assert "closes_position" not in columns_of("strategy_order_tags")
+    assert "[OK] Added strategy_order_tags.closes_position" in run()
+    assert "Up to date" in run("--status")
+    assert "[SKIP]" in run()
+
+
+def test_the_older_version_can_still_write_to_the_book(bus):
+    """2.0.4.4 names none of the new columns, so each has a default in the database."""
+    with book.engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO strategy_order_tags (orderid, user_id, strategy, symbol, exchange, "
+                "product, applied_quantity, applied_notional, created_at) "
+                "VALUES ('9', :user, 'EMA Cross', 'SBIN', 'NSE', 'MIS', 0, 0, :now)"
+            ),
+            {"user": USER, "now": datetime.now()},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO strategy_pending_fills "
+                "(orderid, filled_quantity, average_price, action, created_at) "
+                "VALUES ('8', 10, 500, 'BUY', :now)"
+            ),
+            {"now": datetime.now()},
+        )
+
+    tag = book.db_session.query(book.StrategyOrderTag).filter_by(orderid="9").one()
+    waiting = book.db_session.query(book.StrategyPendingFill).filter_by(orderid="8").one()
+    assert not tag.closes_position
+    assert not waiting.completes_order
