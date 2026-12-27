@@ -1,6 +1,8 @@
 """The 2027 holidays, on every exchange and through every reader of the calendar."""
 
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -183,10 +185,56 @@ def test_a_second_start_changes_nothing(calendar):
 
 def test_a_holiday_the_admin_deletes_stays_deleted(calendar):
     _delete(calendar, "2027-03-22")
+    calendar.ensure_market_calendar_tables_exists()
+    assert set(_stored_2027(calendar)) == set(DAYS) - {"2027-03-22"}
+
+    for day in _stored_2027(calendar):
+        _delete(calendar, day)
+    calendar.ensure_market_calendar_tables_exists()
+    assert _stored_2027(calendar) == {}
+
+
+def test_one_entry_typed_as_shipped_does_not_stop_the_others(empty):
+    empty.seed_holidays_2026()
+    _enter(empty, "2027-04-01", "Annual Bank Closing", ["CDS", "BCD"])
+
+    empty.ensure_market_calendar_tables_exists()
+
+    assert set(_stored_2027(empty)) == set(DAYS)
+    assert empty.Holiday.query.filter_by(year=2027).count() == len(DAYS)
+
+
+def test_a_calendar_seeded_again_gets_2027_again(calendar):
+    calendar.HolidayExchange.query.delete()
+    calendar.Holiday.query.delete()
+    calendar.db_session.commit()
 
     calendar.ensure_market_calendar_tables_exists()
 
-    assert "2027-03-22" not in _stored_2027(calendar)
+    assert set(_stored_2027(calendar)) == set(DAYS)
+
+
+def test_two_starts_at_the_same_moment_add_it_once(empty):
+    empty.seed_holidays_2026()
+    together = threading.Barrier(2)
+
+    def start() -> object:
+        try:
+            together.wait(timeout=20)
+            return empty.add_2027_calendar()
+        finally:
+            empty.db_session.remove()
+
+    with ThreadPoolExecutor(2) as pool:
+        answers = [work.result() for work in [pool.submit(start) for _ in range(2)]]
+
+    assert None not in answers
+    assert empty.Holiday.query.filter_by(year=2027).count() == len(DAYS)
+
+
+def test_new_year_s_day_is_an_ordinary_day_for_nse(calendar):
+    assert date(2027, 1, 1) not in trading_calendar.special_sessions(2027)
+    assert date(2027, 1, 1) not in trading_calendar.trading_holidays(2027)
 
 
 def test_what_the_admin_entered_for_2027_is_kept(empty):

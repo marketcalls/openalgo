@@ -15,7 +15,17 @@ from datetime import date, datetime, time
 from typing import Any, Dict, List, Optional, Tuple
 
 import pytz
-from sqlalchemy import BigInteger, Boolean, Column, Date, Index, Integer, String, create_engine
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    Index,
+    Integer,
+    String,
+    create_engine,
+    inspect,
+)
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -127,6 +137,18 @@ class HolidayExchange(Base):
     __table_args__ = (Index("idx_holiday_exchange", "holiday_id", "exchange_code"),)
 
 
+class AddedYear(Base):
+    """A year whose shipped holidays were added to this calendar.
+
+    It outlives the holidays themselves, so one an admin deletes is not added
+    again, and its key lets only one of two starts at the same moment add them.
+    """
+
+    __tablename__ = "market_calendar_added_years"
+
+    year = Column(Integer, primary_key=True, autoincrement=False)
+
+
 class MarketTiming(Base):
     """
     Stores custom market timings for each exchange.
@@ -155,6 +177,8 @@ def init_db():
             logger.debug("Market Calendar DB: Seeding holiday data")
             seed_holidays_2025()
             seed_holidays_2026()
+            AddedYear.query.delete()
+            db_session.commit()
             logger.debug("Market Calendar DB: Holiday data seeded successfully")
     except Exception as e:
         db_session.rollback()
@@ -1330,24 +1354,12 @@ def correct_2026_calendar() -> list[tuple[str, str, str]] | None:
         return None
 
 
-def _shipped_entry(entry: dict) -> tuple:
-    """A shipped holiday in the shape _stored_entry gives a stored one."""
-    opened = ((o["exchange"], o["start_time"], o["end_time"]) for o in entry["open"])
-    return (
-        entry["description"],
-        entry["holiday_type"],
-        tuple(sorted(entry["closed"])),
-        tuple(sorted(opened)),
-    )
-
-
 def plan_2027_calendar() -> list[tuple[str, str, str]] | None:
     """What adding the 2027 holidays to a stored calendar would do.
 
     The calendar is seeded only into an empty table, so an existing install has
-    no 2027. A date that already has a holiday keeps the admin's own. Once one
-    shipped 2027 entry is stored nothing more is added, so a holiday an admin
-    deletes stays deleted.
+    no 2027. They are added once (see AddedYear), and a date that already has a
+    holiday keeps the admin's own.
 
     Returns:
         None when no calendar is stored, which the seed handles. Otherwise one
@@ -1355,16 +1367,15 @@ def plan_2027_calendar() -> list[tuple[str, str, str]] | None:
     """
     if not Holiday.query.first():
         return None
-    stored: dict[str, list[tuple]] = {}
-    for holiday in Holiday.query.filter(Holiday.year == 2027):
-        stored.setdefault(holiday.holiday_date.isoformat(), []).append(_stored_entry(holiday))
-    shipped = shipped_holidays_2027()
-    if any(_shipped_entry(entry) in stored.get(entry["date"], []) for entry in shipped):
+    if inspect(engine).has_table(AddedYear.__tablename__) and AddedYear.query.get(2027):
         return []
+    taken = {
+        holiday.holiday_date.isoformat() for holiday in Holiday.query.filter(Holiday.year == 2027)
+    }
     return [
         ("add", entry["date"], entry["description"])
-        for entry in shipped
-        if entry["date"] not in stored
+        for entry in shipped_holidays_2027()
+        if entry["date"] not in taken
     ]
 
 
@@ -1380,6 +1391,9 @@ def add_2027_calendar() -> list[tuple[str, str, str]] | None:
         if not steps:
             return steps
         adding = {day for _action, day, _description in steps}
+        AddedYear.__table__.create(engine, checkfirst=True)
+        db_session.add(AddedYear(year=2027))
+        db_session.flush()
         for entry in shipped_holidays_2027():
             if entry["date"] in adding:
                 _add_holiday(entry, 2027)
@@ -1389,6 +1403,8 @@ def add_2027_calendar() -> list[tuple[str, str, str]] | None:
         return steps
     except Exception as e:
         db_session.rollback()
+        if plan_2027_calendar() == []:
+            return []  # another start added them meanwhile
         logger.exception(f"Market Calendar DB: could not add the 2027 holidays: {e}")
         return None
 

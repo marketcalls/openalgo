@@ -78,7 +78,7 @@ def _calendar_entries(year: int) -> tuple[frozenset[date], frozenset[date]]:
                     continue
                 kind = str(entry.get("holiday_type") or "").upper()
                 closes = entry.get("closed_exchanges") or []
-                if kind == "SPECIAL_SESSION" or not closes:
+                if kind == "SPECIAL_SESSION" or (not closes and kind != "TRADING_HOLIDAY"):
                     special.add(day)
                 elif kind == "TRADING_HOLIDAY" and "NSE" in closes:
                     closed.add(day)

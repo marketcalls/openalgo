@@ -27,9 +27,9 @@ not touched, so a holiday an admin added stays and one an admin deleted stays
 deleted. The app makes the same correction at startup
 (database.market_calendar_db.correct_2026_calendar).
 
-The 2027 holidays are added to a calendar that has none of them yet, on dates
-that are free (database.market_calendar_db.add_2027_calendar). A holiday an
-admin entered for 2027 stays, and one an admin deletes later stays deleted.
+The 2027 holidays are added once, on dates that are free
+(database.market_calendar_db.add_2027_calendar). A holiday an admin entered for
+2027 stays, and one an admin deletes later stays deleted.
 
 Idempotent, and safe to re-run.
 
