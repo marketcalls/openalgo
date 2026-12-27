@@ -131,9 +131,9 @@ describe('AppChrome side rail', () => {
       expect(links, item.label).toHaveLength(1)
       expect(links[0]).toHaveAttribute('href', item.href)
     }
-    // The entries plus the logo, which leads to the dashboard.
+    // The entries and Docs. Folded, the logo is the button that opens the rail.
     expect(within(rail()).getAllByRole('link')).toHaveLength(
-      navItems.length + profileMenuItems.length + 2
+      navItems.length + profileMenuItems.length + 1
     )
   })
 
@@ -179,6 +179,40 @@ describe('AppChrome side rail', () => {
     await user.click(screen.getByRole('button', { name: 'Expand navigation' }))
     expect(rail()).toHaveAttribute('data-state', 'expanded')
     expect(screen.getByRole('button', { name: 'Collapse navigation' })).toBeInTheDocument()
+  })
+
+  it('shows the logo as a link to the dashboard while the rail is open', () => {
+    useThemeStore.setState({ railExpanded: true })
+    renderChrome('/positions')
+
+    expect(within(rail()).getByRole('link', { name: 'OpenAlgo' })).toHaveAttribute(
+      'href',
+      '/dashboard'
+    )
+  })
+
+  it('stays on the page when the folded logo is double clicked', async () => {
+    renderChrome('/positions')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand navigation' }))
+    // The logo's link is now where the pointer is.
+    fireEvent.click(within(rail()).getByRole('link', { name: 'OpenAlgo' }))
+    expect(screen.getByRole('banner')).toHaveTextContent('Positions')
+
+    await new Promise((resolve) => setTimeout(resolve, 510))
+    fireEvent.click(within(rail()).getByRole('link', { name: 'OpenAlgo' }))
+    expect(screen.getByRole('banner')).toHaveTextContent('Dashboard')
+  })
+
+  it('keeps the keyboard on the toggle, so a second press undoes the first', async () => {
+    const user = userEvent.setup()
+    renderChrome('/dashboard')
+
+    screen.getByRole('button', { name: 'Expand navigation' }).focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: 'Collapse navigation' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(rail()).toHaveAttribute('data-state', 'collapsed')
   })
 
   it('keeps the fold the trader chose when the frame is drawn again', async () => {
