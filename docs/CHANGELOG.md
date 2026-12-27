@@ -8,6 +8,12 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Options multi-order keeps hedges in front of short legs
+
+- **A failed BUY hedge no longer lets the matching SELL legs go out.** Iron condors, credit spreads and other structures that buy protection first now skip the SELL legs when any BUY leg fails, including a split BUY that only partly filled. The skipped SELL legs are listed in `results` with the reason.
+- **A multi-order that did not complete every leg is no longer reported as success.** The reply is `"partial"` or `"error"` with a non-200 code, so a strategy, webhook or Flow workflow does not treat an incomplete structure as live. HTTP 200 and `"status": "success"` still mean every leg completed.
+- **Upgrade:** a caller that treated every HTTP 200 from `/optionsmultiorder` as a filled structure must now read `status` and `results`. BUY-only and SELL-only requests still try the remaining legs after one leg fails.
+
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
 - **The side rail folds from its top.** The icon beside the OpenAlgo name

@@ -814,6 +814,7 @@ def place_options_multi_order(
     """
     Place a multi-leg options order (spreads, iron condor, straddles, etc.).
     BUY legs are executed first for margin efficiency, then SELL legs.
+    If a protective BUY hedge fails, SELL legs are not sent.
 
     Args:
         strategy: Strategy name (defaults to 'python mcp'). Give each multi-leg trade

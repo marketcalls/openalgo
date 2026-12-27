@@ -253,8 +253,10 @@ class TelegramAlertService:
 
             elif order_type == "optionsmultiorder":
                 details.append(f"Underlying: `{order_data.get('underlying', 'N/A')}`")
-                if response.get("status") == "success":
-                    results = response.get("results", [])
+                results = response.get("results", [])
+                if response.get("status") != "success":
+                    details.append(f"Error: {response.get('message', 'Failed')}")
+                if results:
                     success_count = len([r for r in results if r.get("status") == "success"])
                     failed_count = len([r for r in results if r.get("status") != "success"])
                     details.extend(
@@ -272,8 +274,6 @@ class TelegramAlertService:
                         details.append(f"{status_emoji} `{symbol}` {action} → {oid}")
                     if response.get("underlying_ltp"):
                         details.append(f"Underlying LTP: {response.get('underlying_ltp')}")
-                else:
-                    details.append(f"Error: {response.get('message', 'Failed')}")
 
             details.append(f"Time: {timestamp}")
 

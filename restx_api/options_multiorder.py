@@ -5,7 +5,9 @@ POST /api/v1/optionsmultiorder
 
 Places multiple option legs with common underlying, resolving symbols based on offset.
 BUY legs are executed first, then SELL legs for margin efficiency.
+When both sides are present, a failed BUY hedge skips the SELL legs.
 Each leg supports optional splitsize parameter to split large orders.
+The reply is success only when every leg completed.
 
 Request Body:
 {
@@ -100,6 +102,8 @@ Response (Success - With Split Leg):
 }
 
 Note: BUY legs execute first for margin efficiency, then SELL legs.
+A failed BUY hedge skips SELL legs when both sides are present.
+Success is returned only when every leg completed.
 """
 
 import os

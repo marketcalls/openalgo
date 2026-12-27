@@ -281,6 +281,7 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
                 return False, {"status": "error", "message": f"Unknown order type: {api_type}"}, 400
 
             # Update pending order with broker response
+            batch_results = isinstance(response_data.get("results"), list)
             if not success:
                 if status_code == 429 and refusals.refused:
                     offered_back = _refused_single_order(pending_order_id, api_type)
@@ -290,10 +291,15 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
                             "back in the pending list"
                         )
                         return offered_back
-                update_broker_status(pending_order_id, None, "rejected")
-                logger.warning(f"Order rejected by broker: pending_order_id={pending_order_id}")
+                # A multi-leg reply can be unsuccessful and still have child
+                # orders that reached the broker. Track those below instead of
+                # marking the approval rejected with no order ids.
+                if not batch_results:
+                    update_broker_status(pending_order_id, None, "rejected")
+                    logger.warning(f"Order rejected by broker: pending_order_id={pending_order_id}")
+                    return success, response_data, status_code
 
-            elif api_type == "placegttorder":
+            if api_type == "placegttorder":
                 trigger_id = response_data.get("trigger_id")
                 if not trigger_id:
                     update_broker_status(pending_order_id, None, "rejected")
@@ -311,7 +317,7 @@ def execute_approved_order(pending_order_id: int) -> tuple[bool, dict[str, Any],
                     f"GTT executed: pending_order_id={pending_order_id}, trigger_id={trigger_id}"
                 )
 
-            elif isinstance(response_data.get("results"), list):
+            elif batch_results:
                 leaf_results = _flatten_execution_results(response_data["results"])
                 order_ids = [
                     str(result["orderid"])

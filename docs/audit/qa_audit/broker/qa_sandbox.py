@@ -3380,7 +3380,7 @@ def sec_orders(run: Runner) -> None:
         need(len(oks) >= 2, f"only {len(oks)} valid legs placed; a failing leg aborted the rest")
 
     run.check("MO-06", leg_isolation, endpoint="optionsmultiorder",
-              expected="a failing leg does not abort the others")
+              expected="on a BUY-only request a failing leg does not abort the others")
 
     def leg_bounds():
         r = multi([L("ATM", "CE", "BUY")])

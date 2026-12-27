@@ -566,7 +566,7 @@ where nothing is actually sent to the exchange at size.
 | MO-03 | Diagonal / calendar spread, per-leg `expiry_date` | Each leg resolves to its own expiry |
 | MO-04 | **BUY legs execute before SELL legs** | Verified via orderbook timestamps — this is the margin-efficiency contract |
 | MO-05 | **Freeze quantity per leg**, same rules as FZ-01..FZ-04, legs placed at `OTM40` | A leg above freeze qty behaves identically to the single-option case. Structure cases (MO-01..MO-03) keep their natural offsets, since those are shape assertions at 1 lot; only the at-size freeze-qty legs move out to `OTM40` |
-| MO-06 | Leg failure isolation | A failing leg does not abort the remaining legs |
+| MO-06 | Leg failure isolation | On a BUY-only or SELL-only request, a failing leg does not abort the remaining legs. When both sides are present, a failed BUY hedge skips the SELL legs |
 | MO-07 | Leg count bounds | 1 leg accepted; >20 legs -> clean 400 |
 | MO-08 | `underlying_ltp` consistency | One LTP used for all legs' ATM calculation |
 

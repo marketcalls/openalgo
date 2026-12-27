@@ -4,6 +4,10 @@ Options Multi-Order Service
 Places multiple option legs with common underlying, resolving symbols based on offset.
 BUY legs are executed first, then SELL legs for margin efficiency.
 Supports split orders per leg if splitsize is specified.
+
+When a request has both BUY and SELL legs, a failed BUY hedge stops the SELL
+legs from being sent, so the structure is not left as a naked short. The
+overall response is success only when every leg completed.
 """
 
 import copy
@@ -469,11 +473,15 @@ def resolve_and_place_leg(
                 )
                 split_results.append(result)
 
-            # Determine overall status
+            # A split hedge is complete only when every child order was placed.
+            # Counting a partial split as success would let the matching SELL
+            # legs go out against an undersized BUY.
             successful_orders = sum(1 for r in split_results if r.get("status") == "success")
-            overall_status = "success" if successful_orders > 0 else "error"
+            overall_status = (
+                "success" if split_results and successful_orders == len(split_results) else "error"
+            )
 
-            return {
+            result = {
                 "leg": leg_index + 1,
                 "symbol": resolved_symbol,
                 "exchange": resolved_exchange,
@@ -491,6 +499,12 @@ def resolve_and_place_leg(
                 "split_results": split_results,
                 "mode": "analyze" if get_analyze_mode() else "live",
             }
+            if overall_status != "success":
+                result["message"] = (
+                    f"Only {successful_orders} of {len(split_results)} split orders "
+                    "were placed for this leg."
+                )
+            return result
 
         # Step 2 (non-split): Construct regular order data - include underlying_ltp for execution reference
         order_data = {
@@ -581,6 +595,62 @@ def resolve_and_place_leg(
         }
 
 
+HEDGE_SKIP_MESSAGE = (
+    "Skipped because a protective BUY hedge leg failed. "
+    "SELL legs were not sent, so this structure is not left unhedged. "
+    "Check the failed BUY legs, then place the structure again."
+)
+
+
+def leg_fully_succeeded(result: dict[str, Any]) -> bool:
+    """Whether a leg placed every order it asked for.
+
+    A split leg is complete only when every child order succeeded. A parent
+    marked success after a partial split would otherwise hide an undersized
+    hedge.
+    """
+    if result.get("status") != "success":
+        return False
+    split_results = result.get("split_results")
+    if isinstance(split_results, list):
+        return bool(split_results) and all(
+            child.get("status") == "success" for child in split_results
+        )
+    return True
+
+
+def skipped_sell_leg(leg_index: int, leg_data: dict[str, Any], reason: str) -> dict[str, Any]:
+    """Record a SELL leg that was not sent because a BUY hedge failed."""
+    return {
+        "leg": leg_index + 1,
+        "offset": leg_data.get("offset"),
+        "strike": leg_data.get("strike"),
+        "option_type": str(leg_data.get("option_type", "")).upper(),
+        "action": "SELL",
+        "status": "error",
+        "message": reason,
+    }
+
+
+def multiorder_outcome(successful_legs: int, failed_legs: int) -> tuple[bool, str, int, str | None]:
+    """Map leg counts to the service success flag, body status, HTTP code and message."""
+    if failed_legs == 0:
+        return True, "success", 200, None
+    if successful_legs == 0:
+        return (
+            False,
+            "error",
+            502,
+            "No legs were placed. Check each leg's message, fix the cause, then try again.",
+        )
+    return (
+        False,
+        "partial",
+        207,
+        "One or more legs did not complete. Check results before treating this structure as complete.",
+    )
+
+
 def process_multiorder_with_auth(
     multiorder_data: dict[str, Any],
     auth_token: str,
@@ -591,6 +661,10 @@ def process_multiorder_with_auth(
     """
     Process options multi-order with provided authentication.
     BUY legs execute first, then SELL legs.
+
+    When both sides are present and any BUY hedge fails, SELL legs are skipped
+    rather than sent as naked shorts. The call succeeds only when every leg
+    completed.
     """
     # Prepare common data
     common_data = {
@@ -675,32 +749,47 @@ def process_multiorder_with_auth(
         if result:
             results.append(result)
 
-    # Then process SELL legs
-    for i, (orig_idx, leg) in enumerate(sell_legs):
-        if order_delay and (i > 0 or buy_legs):
-            time.sleep(order_delay)
-        result = resolve_and_place_leg(
-            leg, common_data, api_key, orig_idx, total_legs, auth_token, broker, underlying_ltp,
-            leg_quote_cache=leg_quote_cache,
+    buy_hedge_failed = bool(buy_legs) and bool(sell_legs) and (
+        len(results) < len(buy_legs) or any(not leg_fully_succeeded(result) for result in results)
+    )
+
+    # Then process SELL legs, unless a protective BUY hedge already failed.
+    if buy_hedge_failed:
+        logger.warning(
+            "Skipping SELL legs because a protective BUY hedge leg failed; "
+            "the structure would otherwise be left unhedged"
         )
-        if result:
-            results.append(result)
+        for orig_idx, leg in sell_legs:
+            results.append(skipped_sell_leg(orig_idx, leg, HEDGE_SKIP_MESSAGE))
+    else:
+        for i, (orig_idx, leg) in enumerate(sell_legs):
+            if order_delay and (i > 0 or buy_legs):
+                time.sleep(order_delay)
+            result = resolve_and_place_leg(
+                leg, common_data, api_key, orig_idx, total_legs, auth_token, broker, underlying_ltp,
+                leg_quote_cache=leg_quote_cache,
+            )
+            if result:
+                results.append(result)
 
     # Sort results by leg number
     results.sort(key=lambda x: x.get("leg", 0))
 
     # Count successful and failed legs
-    successful_legs = sum(1 for r in results if r.get("status") == "success")
+    successful_legs = sum(1 for r in results if leg_fully_succeeded(r))
     failed_legs = len(results) - successful_legs
+    ok, status, status_code, message = multiorder_outcome(successful_legs, failed_legs)
 
     # Build response
     mode = "analyze" if get_analyze_mode() else "live"
     response_data = {
-        "status": "success",
+        "status": status,
         "underlying": common_data.get("underlying"),
         "underlying_ltp": underlying_ltp,
         "results": results,
     }
+    if message:
+        response_data["message"] = message
 
     # Add mode if in analyze mode
     if get_analyze_mode():
@@ -727,7 +816,7 @@ def process_multiorder_with_auth(
         api_key=api_key or "",
     ))
 
-    return True, response_data, 200
+    return ok, response_data, status_code
 
 
 def place_options_multiorder(
@@ -739,6 +828,7 @@ def place_options_multiorder(
     """
     Place multiple option legs with common underlying.
     BUY legs are executed first for margin efficiency.
+    A failed BUY hedge skips SELL legs when both sides are present.
 
     Args:
         multiorder_data: Multi-order data containing underlying, exchange, legs, etc.

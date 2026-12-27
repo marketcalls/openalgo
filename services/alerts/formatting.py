@@ -397,10 +397,11 @@ def _close_position_lines(request: dict[str, Any], response: dict[str, Any]) -> 
 def _options_lines(request: dict[str, Any], response: dict[str, Any]) -> list[str]:
     """The underlying, each leg's outcome, and the underlying's price."""
     lines = [f"Underlying: {request.get('underlying', 'N/A')}"]
+    results = response.get("results", [])
     if response.get("status") != "success":
         lines.append(f"Error: {response.get('message', 'Failed')}")
-        return lines
-    results = response.get("results", [])
+        if not results:
+            return lines
     if results:
         lines.extend(_tally("Total Legs", results))
         for result in results[:OPTIONS_LISTED]:

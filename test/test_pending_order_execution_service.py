@@ -162,6 +162,47 @@ def test_options_multiorder_rejects_when_no_child_order_was_submitted(monkeypatc
     assert updates == [(42, None, "rejected")]
 
 
+def test_options_multiorder_tracks_child_orders_when_the_batch_is_partial(monkeypatch):
+    updates = _configure_execution(
+        monkeypatch,
+        "optionsmultiorder",
+        {
+            "underlying": "NIFTY",
+            "exchange": "NSE_INDEX",
+            "legs": [{"action": "BUY"}, {"action": "SELL"}],
+        },
+        "zerodha",
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "services.options_multiorder_service",
+        SimpleNamespace(
+            place_options_multiorder=lambda **kwargs: (
+                False,
+                {
+                    "status": "partial",
+                    "message": "One or more legs did not complete.",
+                    "results": [
+                        {"status": "success", "orderid": "ORDER-1"},
+                        {
+                            "status": "error",
+                            "message": "Skipped because a protective BUY hedge leg failed.",
+                        },
+                    ],
+                },
+                207,
+            )
+        ),
+    )
+
+    success, response, status_code = execution_service.execute_approved_order(42)
+
+    assert success is False
+    assert status_code == 207
+    assert response["broker_order_ids"] == ["ORDER-1"]
+    assert updates == [(42, "ORDER-1", "partial")]
+
+
 @pytest.mark.parametrize("broker", ["dhan", "zerodha"])
 def test_place_gtt_dispatch_tracks_trigger_for_pilot_brokers(monkeypatch, broker):
     order_data = {

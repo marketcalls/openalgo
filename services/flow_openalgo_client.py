@@ -476,6 +476,7 @@ class FlowOpenAlgoClient:
         """
         Place multiple option legs with common underlying.
         BUY legs are executed first for margin efficiency.
+        A failed BUY hedge skips SELL legs when both sides are present.
 
         Args:
             underlying: Underlying symbol (e.g., NIFTY, BANKNIFTY)

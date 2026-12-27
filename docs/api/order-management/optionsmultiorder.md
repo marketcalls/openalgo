@@ -175,7 +175,8 @@ curl -X POST http://127.0.0.1:5000/api/v1/optionsmultiorder \
 
 | Field | Type | Description |
 |-------|------|-------------|
-| status | string | "success" or "error" |
+| status | string | `"success"` when every leg completed, `"partial"` when some legs completed, `"error"` when none did |
+| message | string | Present when `status` is not `"success"`: what failed and what to check |
 | underlying | string | Underlying symbol |
 | underlying_ltp | number | Last traded price of underlying |
 | results | array | Array of leg results |
@@ -209,7 +210,10 @@ curl -X POST http://127.0.0.1:5000/api/v1/optionsmultiorder \
 
 - **BUY legs are always executed first** for margin efficiency
 - Each leg can have its own **expiry_date** for calendar/diagonal spreads
-- If a leg fails, subsequent legs are still attempted
+- When the request has both BUY and SELL legs, a failed BUY hedge skips every SELL leg. Those SELL legs appear in `results` with `status: "error"` and a message that they were skipped, so the structure is not left as a naked short.
+- BUY-only and SELL-only requests still attempt the remaining legs if one leg fails.
+- A split leg succeeds only when every child order was placed.
+- HTTP 200 with `"status": "success"` means every leg completed. Any failed or skipped leg returns a non-success status (`"partial"` or `"error"`) and a non-200 code.
 - The **underlying_ltp** is used for all legs to ensure consistent ATM calculation
 - The request schema accepts 1 to 20 legs; broker limits can be stricter.
 
