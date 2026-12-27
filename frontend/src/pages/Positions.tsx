@@ -164,6 +164,8 @@ export default function Positions() {
   const book: PositionBook = { ...lastRead, failed: error !== null }
   const question = useCloseQuestion<CloseOne>(book, whyClosed)
   const askingFrom = useRef<HTMLElement | null>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const focusTitle = () => titleRef.current?.focus()
 
   // Centralized real-time price hook with WebSocket + MultiQuotes fallback
   // Automatically pauses when tab is hidden
@@ -838,6 +840,7 @@ export default function Positions() {
     <div data-page-flush className="flex min-w-0 flex-col">
       <BookBand
         title="Positions"
+        titleRef={titleRef}
         description="Monitor and manage your active trading positions"
         tag={<FeedTag isLive={isLive} isPaused={isPaused} />}
         actions={
@@ -876,6 +879,7 @@ export default function Positions() {
               hidden={hiddenPositions}
               isCrypto={isCrypto}
               onConfirm={handleCloseAllPositions}
+              onFocusLost={focusTitle}
               className={cn(BAND_BUTTON, 'max-md:ml-2 max-md:px-4')}
             />
           </>
@@ -941,6 +945,8 @@ export default function Positions() {
         onCloseAutoFocus={(event) => {
           event.preventDefault()
           askingFrom.current?.focus()
+          // Its row may be gone by now.
+          if (document.activeElement !== askingFrom.current) focusTitle()
         }}
       />
     </div>
