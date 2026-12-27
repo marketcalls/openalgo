@@ -371,10 +371,10 @@ def legs_of(browser):
     ("booked", "left", "expected"),
     [
         (True, {"CNC": 100}, {"EMA Cross": (True, 0.0, 600.0), "Breakout": (False, 0.0, 0.0)}),
-        (True, {}, {"EMA Cross": (True, 0.0, 600.0), "Breakout": (True, 0.0, 0.0)}),
+        (True, {}, {"EMA Cross": (True, 0.0, 600.0), "Breakout": (True, 0.0, None)}),
         (True, None, {"EMA Cross": (True, 0.0, 600.0), "Breakout": (False, 0.0, 0.0)}),
         (False, {"CNC": 100}, {"EMA Cross": (False, 0.0, 0.0), "Breakout": (False, 0.0, 0.0)}),
-        (False, {}, {"EMA Cross": (True, 0.0, 0.0), "Breakout": (True, 0.0, 0.0)}),
+        (False, {}, {"EMA Cross": (True, 0.0, None), "Breakout": (True, 0.0, None)}),
     ],
 )
 def test_an_order_that_may_have_filled_after_a_close_is_not_confirmed(
@@ -530,10 +530,51 @@ def test_a_part_of_a_close_was_not_a_strategys_elsewhere_or_after_it(client, ord
     }
 
 
-def test_a_close_does_not_end_again_what_an_earlier_one_ended(client, order_book, positions):
+def test_a_close_prices_strategies_on_both_sides_by_what_is_left_between_them(
+    client, order_book, positions
+):
+    rows, _reads = order_book
+    trade("1", "BUY", 50, 500.0)
+    place("2", "Breakout")
+    press_close("3")
+    rows += [
+        row("2", "SELL", 20, average_price=505.0),
+        row("3", "SELL", 30, average_price=510.0),
+    ]
+
+    assert (positions, legs_of(client)) == (
+        {},
+        {"EMA Cross": (True, 0.0, 500.0), "Breakout": (True, 0.0, -100.0)},
+    )
+
+
+def test_a_close_ends_what_was_left_by_one_that_filled_in_part_and_an_exit(
+    client, order_book, positions
+):
+    rows, _reads = order_book
+    place("1")
+    press_close("2")
+    place("3")
+    press_close("4")
+    rows += [
+        row("1", "BUY", 100, average_price=500.0),
+        row("2", "SELL", 100, "cancelled", filled_quantity=40, average_price=510.0),
+        row("3", "SELL", 100, average_price=505.0),
+        row("4", "BUY", 40, average_price=495.0),
+    ]
+
+    assert (positions, figures_of(client)) == ({}, (0.0, 0.0, 1100.0))
+
+
+@pytest.mark.parametrize("booked", [True, False])
+def test_a_close_does_not_end_again_what_an_earlier_one_ended(
+    client, order_book, positions, booked
+):
     rows, _reads = order_book
     positions["CNC"] = 25
     place("1")
+    if booked:
+        book.apply_fill("1", 40, 500.0, "BUY", mode=book.LIVE)
     press_close("2")
     press_close("3")
     trade("4", "BUY", 25, 500.0)
@@ -609,6 +650,124 @@ def test_a_crypto_close_ends_an_order_sent_with_another_product(
     rows.append(row("3", "SELL", 0.35, average_price=510.0))
 
     assert by_product(client) == expected
+
+
+@pytest.mark.parametrize(
+    "bought", [(0.1, 0.2), (0.7, 0.1), (0.1, 0.1, 0.1), (1.1, 2.2), (0.29, 0.57, 0.14)]
+)
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_close_after_several_fractional_orders_gives_the_profit(
+    client, order_book, positions, monkeypatch, bought, side
+):
+    """0.1 and 0.2 add up to a little more than 0.3."""
+    rows, _reads = order_book
+    opens, ends = ("BUY", "SELL") if side > 0 else ("SELL", "BUY")
+    for number, quantity in enumerate(bought, start=1):
+        place(str(number), **BITCOIN, product="NRML")
+        rows.append(row(str(number), opens, quantity, average_price=500.0))
+    close_bitcoin("8")
+    whole = round(sum(bought), 8)
+    rows.append(row("8", ends, whole, average_price=510.0))
+
+    assert figures_of(client) == (0.0, 0.0, pytest.approx(10 * whole * side))
+
+    bitcoin_listed(monkeypatch, 0.05)
+    place("9", **BITCOIN, product="NRML")
+    rows.append(row("9", "BUY", 0.05, average_price=520.0))
+    assert figures_of(client) == (0.05, 520.0, pytest.approx(10 * whole * side))
+
+
+@pytest.mark.parametrize("booked", [True, False])
+def test_a_second_close_of_a_fractional_position_gives_the_profit(
+    client, order_book, positions, booked
+):
+    rows, _reads = order_book
+    for number, quantity in enumerate((0.1, 0.2), start=1):
+        if booked:
+            trade(str(number), "BUY", quantity, 500.0, **BITCOIN, product="NRML")
+        else:
+            place(str(number), **BITCOIN, product="NRML")
+            rows.append(row(str(number), "BUY", quantity, average_price=500.0))
+    close_bitcoin("8")
+    close_bitcoin("9")
+    rows += [
+        row("8", "SELL", 0.3, "cancelled", filled_quantity=0.1, average_price=510.0),
+        row("9", "SELL", 0.2, average_price=400.0),
+    ]
+
+    assert figures_of(client) == (0.0, 0.0, pytest.approx(-19.0))
+
+
+@pytest.mark.parametrize("booked", [True, False])
+def test_a_strategy_that_left_a_fractional_position_is_no_holder_of_it(
+    client, order_book, positions, monkeypatch, booked
+):
+    """It bought 0.1 and 0.2 and sold 0.3."""
+    rows, _reads = order_book
+    bitcoin_listed(monkeypatch, 0.1)
+    if booked:
+        trade("0", "BUY", 0.1, 500.0, **BITCOIN, product="NRML")
+    trades = [("BUY", 0.1), ("BUY", 0.2), ("SELL", 0.3)] + [("SELL", 0.1)] * booked
+    for number, (action, quantity) in enumerate(trades, start=1):
+        place(str(number), **BITCOIN, product="NRML")
+        rows.append(row(str(number), action, quantity, average_price=500.0))
+    place("7", "Breakout", **BITCOIN, product="NRML")
+    close_bitcoin("8")
+    rows += [
+        row("7", "BUY", 0.2, average_price=500.0),
+        row("8", "SELL", 0.2, "cancelled", filled_quantity=0.1, average_price=510.0),
+    ]
+
+    assert by_product(client) == {
+        ("EMA Cross", "NRML"): (True, 0.0),
+        ("Breakout", "NRML"): (True, 0.1),
+    }
+
+
+def test_a_close_opens_no_speck_on_the_other_side(client, order_book, positions):
+    rows, _reads = order_book
+    trade("1", "BUY", 0.1, 500.0, **BITCOIN, product="NRML")
+    for number, (action, quantity) in enumerate([("BUY", 0.1), ("BUY", 0.2), ("SELL", 0.3)], 2):
+        place(str(number), **BITCOIN, product="NRML")
+        rows.append(row(str(number), action, quantity, average_price=500.0))
+    close_bitcoin("8")
+    rows.append(row("8", "SELL", 0.1, average_price=510.0))
+
+    assert figures_of(client) == (0.0, 0.0, pytest.approx(1.0))
+
+
+def test_a_part_of_a_close_leaves_the_next_product_whole(client, order_book):
+    rows, _reads = order_book
+    for number, (quantity, product) in enumerate([(0.7, "NRML"), (0.1, "MIS"), (0.05, "CNC")]):
+        trade(str(number), "BUY", quantity, 500.0, **BITCOIN, product=product)
+    close_bitcoin("8")
+    rows.append(row("8", "SELL", 0.85, "cancelled", filled_quantity=0.8, average_price=510.0))
+
+    assert [leg["quantity"] for leg in read(client)["legs"]] == [0.0, 0.0, 0.05]
+
+
+def test_a_missed_purchase_without_a_price_keeps_the_profit_made_before(client, order_book):
+    rows, _reads = order_book
+    trade("1", "BUY", 10, 500.0)
+    trade("2", "SELL", 10, 510.0)
+    place("3")
+    rows.append(row("3", "BUY", 5))
+
+    assert figures_of(client) == (5.0, None, 100.0)
+
+
+def test_a_close_leaves_no_speck_of_a_fractional_position(client, order_book, positions):
+    rows, _reads = order_book
+    trade("1", "BUY", 0.1, 500.0, **BITCOIN, product="NRML")
+    trade("2", "BUY", 0.2, 500.0, **BITCOIN, product="NRML")
+    trade("3", "BUY", 0.05, 500.0, **BITCOIN, product="MIS")
+    close_bitcoin("8")
+    rows.append(row("8", "SELL", 0.35, "cancelled", filled_quantity=0.3, average_price=510.0))
+
+    assert {leg["product"]: leg["quantity"] for leg in read(client)["legs"]} == {
+        "NRML": 0.0,
+        "MIS": 0.05,
+    }
 
 
 def test_a_crypto_close_answers_for_an_earlier_order_of_another_product(client, order_book):
@@ -691,7 +850,7 @@ def test_one_unknown_price_leaves_the_price_and_profit_unknown(client, order_boo
     rows += [row("1", "BUY", 100, average_price=500.0), row("2", "SELL", 40)]
 
     (leg,) = read(client)["legs"]
-    assert (leg["quantity"], leg["average_price"], leg["today_realized_pnl"]) == (60.0, None, 0.0)
+    assert (leg["quantity"], leg["average_price"], leg["today_realized_pnl"]) == (60.0, None, None)
 
 
 # A feed that missed one fill and reported later ones. When it filled is not known.
@@ -764,6 +923,21 @@ def test_a_later_order_does_not_make_up_for_one_whose_time_is_not_known(client, 
     ]
 
     assert figures_of(client) == (110.0, None, None)
+
+
+@pytest.mark.parametrize(("sold", "left"), [(10, 0.0), (4, 6.0), (15, -5.0)])
+def test_a_missed_sale_of_shares_that_cost_an_unknown_price_gives_no_profit(
+    client, order_book, monkeypatch, sold, left
+):
+    """The strategy's average is of the shares it held before as well."""
+    rows, _reads = order_book
+    with an_earlier_day(monkeypatch):
+        trade("0", "BUY", 20, 500.0)
+    trade("1", "BUY", 10, 530.0)
+    place("2")
+    rows.append(row("2", "SELL", sold, average_price=530.0))
+
+    assert figures_of(client) == (left, None, None)
 
 
 def test_an_order_after_a_missed_one_left_nothing_held_starts_afresh(client, order_book):

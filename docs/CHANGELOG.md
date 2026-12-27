@@ -30,7 +30,10 @@ fix, live in [docs/releases](releases/).
   its order book first.
 - When OpenAlgo missed one order and saw later ones, the quantity is right, but
   the average price and today's profit show `--` unless they are the same
-  whichever came first.
+  whichever came first. Without order updates, orders count in the order
+  you placed them. If one waited and filled after a later one, the total profit is
+  right, but the price of a strategy's part, and how much of its profit is already
+  realized, may not be.
 - **Delivery (CNC) shares count on the day they are traded.** From the next
   trading day they are in your holdings, so the position and a strategy's share
   show only that day's trades. If the strategy already held shares, the price of
