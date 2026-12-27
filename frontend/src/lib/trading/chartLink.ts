@@ -1,8 +1,8 @@
 /**
- * Links into the /trading terminal for one instrument.
+ * Links into the /charts terminal for one instrument.
  *
  * The order book, trade book and positions pages show symbols a trader wants
- * to look at on a chart. They link to `/trading?symbol=...&exchange=...`, and
+ * to look at on a chart. They link to `/charts?symbol=...&exchange=...`, and
  * the terminal loads that instrument into its focused pane once the page is
  * up, then drops the parameters so a refresh does not undo a later change.
  */
@@ -14,7 +14,7 @@ const EXCHANGE = 'exchange'
 /** The path that opens `symbol` on `exchange` in the chart terminal. */
 export function chartHref(symbol: string, exchange: string): string {
   const params = new URLSearchParams({ [SYMBOL]: symbol, [EXCHANGE]: exchange })
-  return `/trading?${params.toString()}`
+  return `/charts?${params.toString()}`
 }
 
 /**

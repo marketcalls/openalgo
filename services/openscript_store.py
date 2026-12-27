@@ -1,6 +1,6 @@
 """Where a trader's OpenScript sources live, and the one sequence that writes them.
 
-Two callers write a script: the /trading editor through ``blueprints/openscript.py``
+Two callers write a script: the /charts editor through ``blueprints/openscript.py``
 and the agent through ``services/agent/tools/openscript_gen.py``. Both go through
 :func:`write_script`, so there is exactly one implementation of the replace
 sequence, one name rule, one size limit and one per-file lock. Two copies of a
@@ -113,12 +113,12 @@ class ScriptConflict(Exception):
     """A save refused because of what is already stored under that name.
 
     Raised only when the caller asked :func:`write_script` not to replace, so
-    the /trading save route, which always replaces, never sees it.
+    the /charts save route, which always replaces, never sees it.
 
     Attributes:
         filename: The script's name.
         compiled: True when a compiled program sits beside the name, which
-            means the /trading editor saved it and a deployment may run it.
+            means the /charts editor saved it and a deployment may run it.
     """
 
     def __init__(self, filename: str, compiled: bool) -> None:
@@ -233,7 +233,7 @@ def write_script(
     copy. The program gets no backup: it is derived from the source.
 
     The two ``replace`` flags are checked under the same per-file lock as the
-    write, so a save from /trading cannot slip a program in between the check
+    write, so a save from /charts cannot slip a program in between the check
     and the replace.
 
     Args:

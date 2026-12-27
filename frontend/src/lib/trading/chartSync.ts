@@ -1,5 +1,5 @@
 /**
- * The chart setup the server keeps for devices, built from what /trading
+ * The chart setup the server keeps for devices, built from what /charts
  * already holds. Pure: no network, no timers, nothing that can block or
  * change a chart (docs/prd/chart-sync.md, "Web write path").
  *

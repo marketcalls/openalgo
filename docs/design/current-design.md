@@ -53,7 +53,7 @@ with the design eval suite.
   in local storage under `openalgo-theme`. See also
   [49 Themes](49-themes/README.md).
 - Toasts are `sonner`; icons are `lucide-react`; charts are `openalgo-charts`
-  (the `/trading` terminal), Plotly (the `/tools` analytics) and
+  (the `/charts` terminal), Plotly (the `/tools` analytics) and
   `@xyflow/react` (Flow).
 
 ## Tokens
@@ -347,7 +347,7 @@ variant.
 
 Outside the shared Button, the source has **373 clickable elements built by
 hand**: raw `<button>` elements and `onClick` handlers on `div`, `span`, `li`,
-`tr`, `td` and `img`. 213 of them are in the `/trading` terminal, which styles
+`tr`, `td` and `img`. 213 of them are in the `/charts` terminal, which styles
 its rail with the `.oa-rail__btn` CSS component.
 
 ## Layouts and navigation
@@ -364,9 +364,9 @@ its rail with the `.oa-rail__btn` CSS component.
   and the [`MobileBottomNav`](../../frontend/src/components/layout/MobileBottomNav.tsx)
   below 768px. 90 routes use it.
 - **`FullWidthLayout`** ([`FullWidthLayout.tsx`](../../frontend/src/components/layout/FullWidthLayout.tsx)):
-  a fixed-height viewport with no chrome, for `/trading`, `/agent`, Agent
+  a fixed-height viewport with no chrome, for `/charts`, `/agent`, Agent
   settings, `/playground`, Historify and the Flow editor. `/agent` and Agent
-  settings render the Navbar themselves (`fluid` mode); `/trading` renders
+  settings render the Navbar themselves (`fluid` mode); `/charts` renders
   its own toolbar band with the same
   [`AccountControls`](../../frontend/src/components/layout/AccountControls.tsx).
 - **Public pages** (Home, Login, Setup, FAQ, Download, broker selection and

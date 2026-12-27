@@ -1,11 +1,11 @@
 ---
 name: chart-indicator
-description: Build a custom indicator for the OpenAlgo /trading charting terminal (openalgo-charts). Use when asked to create, port, or debug a chart indicator, overlay, oscillator, band, or on-chart signal, including porting a study written for another charting platform. Writes a plain-JS descriptor into strategies/indicators/, but only after it validates against the real library. This is the chart path, not the Python openalgo.ta path used from strategies and scanners.
+description: Build a custom indicator for the OpenAlgo /charts charting terminal (openalgo-charts). Use when asked to create, port, or debug a chart indicator, overlay, oscillator, band, or on-chart signal, including porting a study written for another charting platform. Writes a plain-JS descriptor into strategies/indicators/, but only after it validates against the real library. This is the chart path, not the Python openalgo.ta path used from strategies and scanners.
 argument-hint: "[indicator name or a study to port]"
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep
 ---
 
-# Custom chart indicators for `/trading`
+# Custom chart indicators for `/charts`
 
 Build an indicator for the charting terminal. It becomes a picker entry with a
 generated settings dialog, a legend row and saved-layout persistence, with no
@@ -78,7 +78,7 @@ changed, newest first:
   gains a Reset view row; and the widget's centred dialogs move by their
   title bar. The last is the one a trader meets: on the Historify and
   strategy charts, an indicator's settings form can be slid off the plot
-  it edits. `/trading` draws its own forms, which stay where they open.
+  it edits. `/charts` draws its own forms, which stay where they open.
 
 - **2.7.4: one more built-in, so one more reserved id.** Pivot Points
   Standard (`pivot-points`, exported as `PIVOT_POINTS`) takes the registry
@@ -149,7 +149,7 @@ changed, newest first:
   holidays instead of failing with "Insufficient confirmed history", and OHLC
   bars widen with the zoom. No descriptor field or export changed.
 
-- **2.6.7: independent confirmed study history.** `/trading` and Historify
+- **2.6.7: independent confirmed study history.** `/charts` and Historify
   attach `createTimeframeProvider`, so built-in higher-timeframe studies fetch
   their own warmup, including daily EMA 200 on a five-minute chart.
   `withTimeframe(descriptor, { historyBars })` declares how many confirmed
@@ -165,7 +165,7 @@ changed, newest first:
 - **2.6.6: nothing for a descriptor to change.** Legend actions now sit
   before changing readings, so crosshair movement and live ticks keep the
   same click targets. The packaged widget opens the selected study's settings;
-  `/trading` keeps its existing host dialog. The registry stays at 112 and
+  `/charts` keeps its existing host dialog. The registry stays at 112 and
   the generated index at 433 names.
 
 - **2.6.5: nothing for a descriptor to change.** The packaged widget puts
@@ -183,7 +183,7 @@ changed, newest first:
   names, and all thirteen examples pass the validator on 2.6.4 unchanged.
 
 - **2.6.3: nothing for a descriptor to change.** A finish release: drawing
-  tool and chrome glyphs at one finer line (`/trading` regenerates its rail
+  tool and chrome glyphs at one finer line (`/charts` regenerates its rail
   metadata from the installed build), a smoother wheel zoom, a log scale that
   pads in log space, and widget drag and zoom defaults. Indicators are not
   affected; the registry and the index are unchanged.
@@ -201,7 +201,7 @@ changed, newest first:
   gain sizing methods. A study computed on the elements of a Renko chart
   (`IndicatorCalcContext.transformed` set) can now see bricks sized as a
   percent of price or from the ATR, and built from each bar's high and low
-  rather than its close, when the trader chooses those in `/trading`'s Renko
+  rather than its close, when the trader chooses those in `/charts`'s Renko
   settings. The bricks are still elements with `open`, `high`, `low` and
   `close`, so nothing a descriptor reads changes shape.
 
@@ -225,7 +225,7 @@ changed, newest first:
   each bar a pass appended, each seeing the bars and values through the bar it
   judges. On a reload, a study whose first pass throws `IndicatorInputError`
   comes back in its error status, while any other throw still stops the
-  restore. `/trading` has the chart apply Heikin Ashi, Renko, range bars, line
+  restore. `/charts` has the chart apply Heikin Ashi, Renko, range bars, line
   break, point and figure and Kagi itself, so on those chart types a study's
   `calc` receives the elements drawn with `ctx.transformed` set, unless the
   trader sets its Compute on row to Underlying bars, when it receives the time
@@ -243,7 +243,7 @@ changed, newest first:
   `gradientBy` and `colorBy` on a fill; `frequency` on an alert (all 2.5.4).
   New helpers `crossesAbove`, `crossesBelow`, `crosses`, `rising` and
   `falling` read a missing value as no signal, which is pitfall 4 done for
-  you. What the library has and `/trading` does not take is in pitfall 25: the
+  you. What the library has and `/charts` does not take is in pitfall 25: the
   input types `symbol`, `session`, `multiline`, `price` and `timestamp`
   (2.5.4), `visibleWhen`, `activeWhen` and `inline` on inputs, and
   `background` returned as a list of targeted columns (2.5.6). 2.5.8 gave
@@ -362,10 +362,10 @@ changed, newest first:
   `tooltip` and `id` on `draws()` labels and boxes. Inputs `interval` and
   `time`. `table` options `fontSize: 'auto'`. And
   `ctx.requestBars` on the attach context for another instrument's bars,
-  which `/trading` serves from the terminal's own cached feed: the same broker
+  which `/charts` serves from the terminal's own cached feed: the same broker
   session and the same bar cache the chart uses, so a benchmark costs no
   second transport and no credential reaches a chart setting. Always pass
-  `exchange`: the provider `/trading` registers (`createTimeframeProvider`)
+  `exchange`: the provider `/charts` registers (`createTimeframeProvider`)
   sends an omitted exchange as an empty one, not the chart's, so read the
   chart's own from `ctx.dataContext?.()?.exchange` in `attach` when the
   benchmark is on the same venue. It rejects on a host that registers no
@@ -373,7 +373,7 @@ changed, newest first:
   a value.
 - **2.3.0: charts can be arithmetic over several instruments.**
   `openalgo-charts/transform` gains `parseExpression` and `evaluateExpression`,
-  so `/trading` can chart `NIFTY/RELIANCE`, `2*CE25000 - CE25200` or any
+  so `/charts` can chart `NIFTY/RELIANCE`, `2*CE25000 - CE25200` or any
   expression over any number of legs. These belong to the **transform tier**,
   not to the API object a custom indicator module receives, so nothing about
   writing an indicator changes. Worth knowing for one reason: a study added to
@@ -382,7 +382,7 @@ changed, newest first:
   asked for close-only. Volume studies read zero there, which is honest rather
   than broken.
 - **2.2.1: inputs can carry help text, and a plot can label its own axis.**
-  Every `IndicatorInput` variant now takes an optional `tooltip`. On `/trading`
+  Every `IndicatorInput` variant now takes an optional `tooltip`. On `/charts`
   it appears as a line of help text under the input's row (the packaged
   widget's dialog shows it as a small focusable `?` beside the label). Put the
   explanation there rather than in a parenthetical that stretches the row.
@@ -412,7 +412,7 @@ changed, newest first:
   extrema.** `animAutoscale` follows `animZoom` by default, while a manual scale
   and a descriptor's fixed `range()` remain authoritative. Normalized wheel and
   trackpad gestures and the packaged widget's responsive controls are host
-  features; they do not change a descriptor. OpenAlgo `/trading` constructs a
+  features; they do not change a descriptor. OpenAlgo `/charts` constructs a
   bare `Chart`, so it receives the engine gestures but keeps its own toolbar,
   rails and panels rather than receiving `WidgetOptions.mobile` controls.
 - **2.1.7: hidden indicators remain hidden through layout restoration and style
@@ -510,7 +510,7 @@ changed, newest first:
      sizes its own type. Read it for the difference between a plot, which
      cannot leave the bars, and a drawing, which never was on them
 5. **Draft to scratch. Validate. Iterate until it passes.**
-6. **Install**, then tell the user to reopen the indicator picker on `/trading`.
+6. **Install**, then tell the user to reopen the indicator picker on `/charts`.
    No page reload is needed: the catalogue re-reads the folder every time the
    picker opens, and an edited file is re-imported because the URL carries the
    file's modification time. A reload is only needed for a chart that was
@@ -569,7 +569,7 @@ repaints, so use it only to reproduce a source that did. Pass
 is not a chart study and cannot be expressed: `calc` is flushed every frame,
 and forty requests belong to a scanner page. A single benchmark (a ratio, a
 beta, a spread) can be, from 2.4.0, through `ctx.requestBars` on the attach
-context or a Tier-2 descriptor's `series` and `calc`. `/trading` registers the
+context or a Tier-2 descriptor's `series` and `calc`. `/charts` registers the
 provider, so this works here today; fetch in `attach`, stash in `store`, call
 `requestRecompute()`, and read it in `calc`. On a host that registers none the
 request rejects, which the study should publish as unsupported.

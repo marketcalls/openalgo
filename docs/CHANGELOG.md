@@ -8,6 +8,16 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### The charting page is now Charts, at `/charts`
+
+- **Charts replaces Trading** as the page's name in the side rail, the top bar,
+  the phone bar and the tag on an agent chat opened beside the chart. Its
+  address is `/charts`.
+- **Old links keep working.** `/trading` in a bookmark, a chat or an alert opens
+  `/charts` with the symbol, or the agent chat, the link names.
+- **Upgrade from 2.0.4.4:** there is nothing to set. Layouts, drawings, studies,
+  alerts and watchlists stay as they are.
+
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
 - **The side rail folds from its top.** The icon beside the OpenAlgo name
@@ -53,7 +63,7 @@ your own data or on figures from a web page it opened.
   price, inflation, a volume in tonnes or a company's P&L statement may come
   from the web, labelled.
 - Before-and-after, interval and distribution charts stay readable on a phone
-  and in the /trading panel: each row's name and value stand above its plot.
+  and in the /charts panel: each row's name and value stand above its plot.
 - A report sent to Telegram, WhatsApp, Slack or Discord carries the figures the
   assistant wrote into a dashboard as its cards show them: the same totals,
   units, order and rows, with a count of the rows a card hides. It says first
@@ -217,7 +227,7 @@ one-time code. Neither needs a public address.
 Each bot has one approval level, Ask for approval, Approve for me or Full
 access, that decides when any of its tools asks you: OpenAlgo's own tools,
 connector tools and commands. A chat can choose its own level from its
-composer, also while the bot is working, and the /trading Assistant panel
+composer, also while the bot is working, and the /charts Assistant panel
 shows the built-in bot's. The command levels are now this one setting.
 
 - **Full access** runs strategy, OpenScript and flow saves and commands
@@ -253,7 +263,7 @@ shows the built-in bot's. The command levels are now this one setting.
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
   only with candles from about January 2024. A request that covered both sides
-  of that date failed whole, so AmiBroker and /trading showed no chart. Older
+  of that date failed whole, so AmiBroker and /charts showed no chart. Older
   candles now show an open interest of zero.
 - **Long daily history takes fewer Fyers requests**, because each one now asks
   for the 366 days Fyers allows. The Standard plan still allows 50 market data

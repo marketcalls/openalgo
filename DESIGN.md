@@ -444,7 +444,7 @@ ones named at the end of this section: no page sits in a centred container.
   `canvas` with a top hairline; its Menu item opens the grouped navigation in
   a sheet. The body keeps space above the bar.
 - The agent and the Historify charts fill the height between the bars and
-  scroll inside themselves. The chart terminal at `/trading` draws no frame:
+  scroll inside themselves. The chart terminal at `/charts` draws no frame:
   one toolbar band carries Dashboard and the same account controls. The Flow
   editor's canvas, the Historify page and the Playground draw no frame either,
   each with a band of its own.

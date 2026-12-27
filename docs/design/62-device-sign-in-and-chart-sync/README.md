@@ -5,7 +5,7 @@
 OpenAlgo 2.0.3.7 adds two connected features for the OpenAlgo mobile and TV apps:
 
 - **Device sign-in.** An app signs in with a short code (an OAuth 2.0 device authorization grant, RFC 8628) instead of the API key. The trader approves it on the web at `/device` and ticks what it may do. The app then calls `/api/v1` and the WebSocket proxy with a 15-minute Bearer access token, renewed with a rotating refresh token. The device never sees the API key.
-- **Chart sync.** The web's `/trading` saves its chart setup to the server, and a device given the Charts permission reads it each time its app opens. It is one way: the web writes, devices only read.
+- **Chart sync.** The web's `/charts` saves its chart setup to the server, and a device given the Charts permission reads it each time its app opens. It is one way: the web writes, devices only read.
 
 The API key keeps working exactly as before for every other client. Device sign-in is an extra way in, not a replacement, and it is independent of Remote MCP (`MCP_HTTP_ENABLED`).
 
@@ -204,11 +204,11 @@ Chart sync adds two (`database/chart_sync_db.py`): `chart_sync_state` (one row p
 
 ### Web write path
 
-`frontend/src/hooks/useChartSync.ts` reads what `/trading` already keeps in `localStorage` and IndexedDB; the chart's own store is unchanged.
+`frontend/src/hooks/useChartSync.ts` reads what `/charts` already keeps in `localStorage` and IndexedDB; the chart's own store is unchanged.
 
 - A save is sent 2 s after the last change, one at a time, as `PUT /chart-sync/api/state` with the session and CSRF token. Each request is at most 768 KiB and 1,000 drawings entries; the server refuses a body over 1 MiB with a JSON 413 before parsing. Big saves go in parts chained on the revision.
 - Studies, chart settings, layout and drawings count as changes; a pan, zoom, history load, alert or click does not.
-- **First run.** The first time `/trading` opens after the upgrade, every grid entry and the context on screen go up as `first_run`, so nothing a browser already holds is lost.
+- **First run.** The first time `/charts` opens after the upgrade, every grid entry and the context on screen go up as `first_run`, so nothing a browser already holds is lost.
 - A trader whose server reports no device reading charts (`devices_reading` false in `/chart-sync/api/summary`) sees nothing new: no toast, no wait. With a device reading charts, a few toasts say when something could not be shared (too many studies or drawings, a setting holding a saved credential, repeated save failures).
 - Never synced: the web view (range, bar spacing), alerts, one-click and other trading preferences, the list of named workspaces.
 

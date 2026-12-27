@@ -12,7 +12,7 @@ Quantity is units, with positive net quantity long, negative short and zero flat
 
 Open **Positions** in the side rail (or the top bar; on a phone, the bottom bar) or `/positions`. Read symbol, exchange, product, net quantity, average price, LTP and P&L. Use the page's filters, sorting, Refresh and export controls to inspect the book. Price updates depend on feed availability; use broker books when reconciling a discrepancy.
 
-- **Chart** opens the instrument in `/trading`.
+- **Chart** opens the instrument in `/charts`.
 - **Close** on a nonzero row requests a market exit for that symbol, exchange and product. A squared-off row has no Close button.
 - **Close All** asks for confirmation and requests exits for the account's open positions. Review all exposure before confirming.
 

@@ -98,7 +98,7 @@ export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps) {
               item.collapseBelow && COLLAPSE[item.collapseBelow],
               active ? TAB_CURRENT : TAB_IDLE
             )
-            // Flask-served pages (e.g. /trading) need a full page load,
+            // Flask-served pages (e.g. /charts) need a full page load,
             // not client-side routing.
             return item.external ? (
               <a

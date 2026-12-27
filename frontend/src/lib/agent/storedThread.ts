@@ -1,6 +1,6 @@
 /**
  * A thread on screen kept in step with what the server stored, wherever the
- * trader answered: the Agent chat, the Trading page's panel, the Inbox or a
+ * trader answered: the Agent chat, the Charts page's panel, the Inbox or a
  * chat app.
  *
  * A request answered somewhere else (an approval in the Inbox, a question in
@@ -16,15 +16,15 @@ import { useEffect, useEffectEvent, useRef } from 'react'
 import { agentQueryKeys, type ConversationDetail, getConversation, getInbox } from '@/api/agent'
 import type { AgentMessage } from './useAgentStream'
 
-/** The address that opens a conversation of the Trading page's panel. */
+/** The address that opens a conversation of the Charts page's panel. */
 export const PANEL_CHAT_PARAM = 'agent_chat'
 
-/** Where a stored conversation is answered: the Trading page for its panel's, the Agent chat otherwise. */
+/** Where a stored conversation is answered: the Charts page for its panel's, the Agent chat otherwise. */
 export function conversationPlace(id: number, surface: string | null | undefined): string {
-  return surface === 'chart' ? `/trading?${PANEL_CHAT_PARAM}=${id}` : `/agent/c/${id}`
+  return surface === 'chart' ? `/charts?${PANEL_CHAT_PARAM}=${id}` : `/agent/c/${id}`
 }
 
-/** The panel conversation an address asks the Trading page to open, or null. */
+/** The panel conversation an address asks the Charts page to open, or null. */
 export function readPanelChat(params: URLSearchParams): number | null {
   const id = Number(params.get(PANEL_CHAT_PARAM))
   return Number.isInteger(id) && id > 0 ? id : null

@@ -943,7 +943,7 @@ sends the old account's body; no request carries an API key or an
 
 **Commit:** `feat(trading): save the chart setup for devices a moment after a change`
 
-### C4: Wiring on the trading page
+### C4: Wiring on the Charts page
 
 **Status:** to build.
 
@@ -973,7 +973,7 @@ pass.
 
 **Commit:** `feat(trading): send chart setup changes from every place they happen`
 
-### C5: Integration on the trading page
+### C5: Integration on the Charts page
 
 **Status:** to build.
 
@@ -1118,7 +1118,7 @@ the same change), and the affected diagrams in `openalgo-docs` (CLAUDE.md,
   test/test_device_auth_catalogue.py test/test_device_oauth_endpoints.py -v`;
   every existing MCP test file unchanged; the full suite; the gthread suite on
   Linux or WSL with `-rfs`.
-- `cd frontend && npx vitest run` on the changed files and the trading page;
+- `cd frontend && npx vitest run` on the changed files and the Charts page;
   `npx biome check`; `npm run build` (do not stage `dist/`).
 - `fd-audit` on the change (database, files).
 - Scratch instance on the ports above, behind an nginx with the default

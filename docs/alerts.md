@@ -130,7 +130,7 @@ All four are listed in the API Playground (`/playground`) for stock brokers.
 The crypto broker collection does not list the messaging endpoints yet, but
 they work the same way from any broker.
 
-## Chart alerts on /trading
+## Chart alerts on /charts
 
 A price or indicator alert on the chart can also be sent to Telegram,
 WhatsApp, Slack or Discord, chosen per alert under **When it fires**. These

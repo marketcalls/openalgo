@@ -865,7 +865,7 @@ jobs:
       - run: npm ci
       - run: npm run doctor -- --blocking warning --verbose
 
-  # The chart-indicator skill documents the openalgo-charts build that /trading
+  # The chart-indicator skill documents the openalgo-charts build that /charts
   # actually pins, so a version bump that leaves the skill behind fails here.
   # Both checks existed and nothing ran them: the export index sat on 1.8.1 while
   # the app shipped 2.1.5, so 26 exports were missing from the reference and the
@@ -891,7 +891,7 @@ jobs:
       - name: toolbar and rail glyphs match the pinned package
         run: node frontend/scripts/generate-chrome-icons.mjs --check
 
-  # The openscript skill documents the openalgo-script compiler that /trading
+  # The openscript skill documents the openalgo-script compiler that /charts
   # actually pins, and the same reasoning applies: a version bump that leaves the
   # skill behind leaves an author reading a page about a compiler that is no
   # longer installed.

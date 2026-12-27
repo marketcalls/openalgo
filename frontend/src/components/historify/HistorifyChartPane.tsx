@@ -108,7 +108,7 @@ export interface HistorifyChartPaneProps {
    * They belong to the page rather than to a pane, so the page passes them in
    * and passes them to one pane only. The alternative is the full-width strip
    * this page used to carry, which spent a row of height on a handful of
-   * controls. `/trading` folds its layout picker in the same way and for the
+   * controls. `/charts` folds its layout picker in the same way and for the
    * same reason.
    */
   pageControls?: ReactNode
@@ -465,7 +465,7 @@ export function HistorifyChartPane({
 
         {/* Indicators sits with the timeframe and chart type rather than with
             the pane's own controls, because it belongs to what is being drawn
-            rather than to the pane, which is where /trading puts it too. */}
+            rather than to the pane, which is where /charts puts it too. */}
         <Button
           variant="outline"
           size="sm"
@@ -652,7 +652,7 @@ export function HistorifyChartPane({
 
       <ChartReplayBar replay={replay} />
 
-      {/* The same browser /trading uses, rather than the engine's own list:
+      {/* The same browser /charts uses, rather than the engine's own list:
           the catalogue is long enough that categories, starred entries and
           recents are the difference between finding a study and scrolling for
           it. Favourites and recents are keyed globally inside the dialog, so
