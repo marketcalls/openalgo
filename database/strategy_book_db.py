@@ -16,10 +16,12 @@ Design notes:
   figure mixed from both, and an exit trigger would act on it with real money.
   An order is known by its id and its mode together, because a sandbox id has
   the form Noren brokers use (YYMMDD and an eight-digit sequence).
-* **A row from before the modes were kept apart may be undecided.** It is kept
-  under ``UNDECIDED``, belongs to neither mode's figures, and waits for the
-  trader (`settle_undecided`). `database/strategy_book_migration.py` has the
-  rule that decides the others.
+* **A leg from before the modes were kept apart may be undecided.** It may hold
+  Live trades, Sandbox trades or both. Until the trader says which
+  (`strategy_book_undecided`) it counts in both modes, so that an upgrade by itself
+  changes no figure. The leg stays as it was; ``StrategyCarriedLeg`` holds what
+  it has come to in each mode with that mode's fills since.
+  `database/strategy_book_migration.py` has the rule that decides the others.
 * **Fed entirely from the event bus.** `order.placed` supplies the
   orderid -> strategy mapping (the only place the tag is known) and
   `order.update` supplies fills. Nothing in the order execution path is
@@ -42,6 +44,8 @@ read time in `services/strategy_pnl_service.py`.
 
 import os
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Literal, TypedDict
 
@@ -53,6 +57,7 @@ from sqlalchemy import (
     Integer,
     String,
     UniqueConstraint,
+    and_,
 )
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
@@ -168,6 +173,30 @@ class StrategyPosition(Base):
     updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
 
 
+class StrategyCarriedLeg(Base):
+    """What an undecided leg has come to in one mode, with that mode's fills since.
+
+    It cannot be worked out from the undecided leg and the mode's own when they
+    are read: the average price and the realized P&L depend on the order of the
+    fills. An exit at 110 and a new entry at 120 leave an average of 120, while
+    the two finished legs put together would say the price of the first entry.
+    """
+
+    __tablename__ = "strategy_carried_legs"
+    __table_args__ = (UniqueConstraint("leg_id", "mode", name="uq_strategy_carried_leg"),)
+
+    id = Column(Integer, primary_key=True)
+    #: The undecided row of strategy_positions.
+    leg_id = Column(Integer, nullable=False)
+    mode = Column(String(10), nullable=False)
+    quantity = Column(Float, nullable=False, default=0.0)
+    average_price = Column(Float, nullable=False, default=0.0)
+    realized_pnl = Column(Float, nullable=False, default=0.0)
+    today_realized_pnl = Column(Float, nullable=False, default=0.0)
+    trade_date = Column(String(10), nullable=True)
+    updated_at = Column(DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+
+
 class StrategyLeg(TypedDict):
     """One strategy's position in one contract, as the book holds it."""
 
@@ -179,7 +208,6 @@ class StrategyLeg(TypedDict):
     average_price: float
     realized_pnl: float
     today_realized_pnl: float
-    traded_today: bool
     updated_at: str | None
 
 
@@ -205,12 +233,15 @@ class OpenBook(TypedDict):
 def init_strategy_book_db() -> None:
     """Create tables if absent, then apply the migrations. Idempotent."""
     global _initialized
+    from database import strategy_book_undecided
     from database.sandbox_db import engine as sandbox_engine
     from database.strategy_book_migration import separate_modes
 
     Base.metadata.create_all(bind=engine)
     _migrate_add_columns()
     separate_modes(engine, sandbox_engine)
+    strategy_book_undecided.take_back_mixed_legs()
+    strategy_book_undecided.name_undecided_strategies()
     _prune_old_tags()
     _initialized = True
     logger.debug("Strategy book DB initialized")
@@ -543,39 +574,15 @@ def _apply_fill_locked(
     today = _session_date()
 
     try:
-        leg = (
-            db_session.query(StrategyPosition)
-            .filter_by(
-                user_id=tag.user_id,
-                strategy=tag.strategy,
-                symbol=tag.symbol,
-                exchange=tag.exchange,
-                product=tag.product,
-                mode=mode,
-            )
-            .one_or_none()
-        )
+        contract = dict(contract_of(tag))
+        legs = {leg.mode: leg for leg in db_session.query(StrategyPosition).filter_by(**contract)}
+        leg = legs.get(mode)
         if leg is None:
-            leg = StrategyPosition(
-                user_id=tag.user_id,
-                strategy=tag.strategy,
-                symbol=tag.symbol,
-                exchange=tag.exchange,
-                product=tag.product,
-                mode=mode,
-                trade_date=today,
-            )
+            leg = StrategyPosition(**contract, mode=mode, trade_date=today)
             db_session.add(leg)
-
-        if leg.trade_date != today:
-            leg.today_realized_pnl = 0.0
-            leg.trade_date = today
-
-        leg.quantity, leg.average_price, realized = _net(
-            float(leg.quantity or 0), float(leg.average_price or 0), signed, price
-        )
-        leg.realized_pnl = float(leg.realized_pnl or 0) + realized
-        leg.today_realized_pnl = float(leg.today_realized_pnl or 0) + realized
+        _book(leg, signed, price, today)
+        if UNDECIDED in legs:
+            _book(_carried(legs[UNDECIDED], mode), signed, price, today)
 
         tag.mode = mode
         tag.applied_quantity = filled_quantity
@@ -598,6 +605,49 @@ def _apply_fill_locked(
         return None
 
 
+def contract_of(row: Any) -> tuple[tuple[str, str], ...]:
+    """What tells one strategy's contracts apart, as filter arguments."""
+    return tuple(
+        (name, getattr(row, name))
+        for name in ("user_id", "strategy", "symbol", "exchange", "product")
+    )
+
+
+def _carried(undecided: Any, mode: BookMode) -> Any:
+    """The row that follows an undecided leg in ``mode``, started from it if there is none."""
+    carried = (
+        db_session.query(StrategyCarriedLeg).filter_by(leg_id=undecided.id, mode=mode).one_or_none()
+    )
+    if carried is None:
+        carried = StrategyCarriedLeg(leg_id=undecided.id, mode=mode)
+        copy_figures(undecided, carried)
+        db_session.add(carried)
+    return carried
+
+
+def copy_figures(source: Any, target: Any) -> None:
+    for name in (
+        "quantity",
+        "average_price",
+        "realized_pnl",
+        "today_realized_pnl",
+        "trade_date",
+    ):
+        setattr(target, name, getattr(source, name))
+
+
+def _book(leg: Any, signed: float, price: float, today: str) -> None:
+    """Net ``signed`` more at ``price`` into a leg."""
+    if leg.trade_date != today:
+        leg.today_realized_pnl = 0.0
+        leg.trade_date = today
+    leg.quantity, leg.average_price, realized = _net(
+        float(leg.quantity or 0), float(leg.average_price or 0), signed, price
+    )
+    leg.realized_pnl = float(leg.realized_pnl or 0) + realized
+    leg.today_realized_pnl = float(leg.today_realized_pnl or 0) + realized
+
+
 def _net(
     quantity: float, average: float, signed: float, price: float
 ) -> tuple[float, float, float]:
@@ -617,7 +667,9 @@ def _net(
 def get_strategy_legs(
     mode: BookMode, user_id: str | None = None, strategy: str | None = None
 ) -> list[StrategyLeg]:
-    """Every leg of one mode, optionally narrowed to one user and/or strategy.
+    """Every leg whose trades are known to be of one mode, optionally narrowed.
+
+    An undecided leg is not among them; `get_counted_legs` has those too.
 
     Raises:
         StrategyBookUnavailable: the book is not initialized or cannot be read.
@@ -625,66 +677,142 @@ def get_strategy_legs(
             which an exit trigger cannot distinguish from a flat, healthy
             strategy - so an unknown book is raised, never rendered as zero.
     """
-    return _read_legs(mode, user_id, strategy)
+    return _read_legs(mode, _only_user(user_id), strategy)
 
 
 def get_undecided_legs(
     user_id: str | None = None, strategy: str | None = None
 ) -> list[StrategyLeg]:
-    """The legs that may hold Live trades, Sandbox trades or both.
+    """The legs that may hold Live trades, Sandbox trades or both, as they were left.
 
     Raises:
         StrategyBookUnavailable: as `get_strategy_legs`.
     """
-    return _read_legs(UNDECIDED, user_id, strategy)
+    return _read_legs(UNDECIDED, _only_user(user_id), strategy)
 
 
-def _require_book() -> None:
+def get_counted_legs(
+    mode: BookMode, user_id: str | None = None, strategy: str | None = None
+) -> tuple[list[StrategyLeg], int]:
+    """The legs one mode's figures are made of, and how many of them are undecided.
+
+    Raises:
+        StrategyBookUnavailable: as `get_strategy_legs`.
+    """
+    with _reading():
+        counted = counted_rows(mode, _only_user(user_id), strategy)
+        today = _session_date()
+        legs = [_as_leg(leg, figures, today) for leg, figures in counted]
+        return legs, sum(leg.mode == UNDECIDED for leg, _ in counted)
+
+
+def counted_rows(
+    mode: BookMode, owners: tuple[str, ...] | None, strategy: str | None
+) -> list[tuple[Any, Any]]:
+    """Each leg that counts in ``mode``, with the row holding its figures there.
+
+    An undecided leg stands for its whole contract: the row that follows it
+    holds the mode's own fills too.
+    """
+    rows = (
+        _narrowed(
+            db_session.query(StrategyPosition, StrategyCarriedLeg).outerjoin(
+                StrategyCarriedLeg,
+                and_(
+                    StrategyCarriedLeg.leg_id == StrategyPosition.id,
+                    StrategyCarriedLeg.mode == mode,
+                    StrategyPosition.mode == UNDECIDED,
+                ),
+            ),
+            owners,
+            strategy,
+        )
+        .filter(StrategyPosition.mode.in_((mode, UNDECIDED)))
+        .order_by(StrategyPosition.id)
+        .all()
+    )
+    undecided = {contract_of(leg) for leg, _ in rows if leg.mode == UNDECIDED}
+    return [
+        (leg, carried or leg)
+        for leg, carried in rows
+        if leg.mode == UNDECIDED or contract_of(leg) not in undecided
+    ]
+
+
+def _only_user(user_id: str | None) -> tuple[str, ...] | None:
+    return (user_id,) if user_id else None
+
+
+def owners_of(user_id: str) -> tuple[str, ...]:
+    """The owners whose rows are this user's.
+
+    A row with no owner is included: the book recorded none for orders placed
+    over the API before it read the owner from the key.
+    """
+    return (user_id, "")
+
+
+def _narrowed(query: Any, owners: tuple[str, ...] | None, strategy: str | None) -> Any:
+    if owners is not None:
+        query = query.filter(StrategyPosition.user_id.in_(owners))
+    if strategy:
+        query = query.filter(StrategyPosition.strategy == strategy)
+    return query
+
+
+@contextmanager
+def _reading() -> Iterator[None]:
+    """Turn a book that cannot be read into StrategyBookUnavailable."""
     if not _initialized:
         raise StrategyBookUnavailable(
             "Strategy book is not initialized; per-strategy P&L is unavailable"
         )
-
-
-def _read_legs(mode: str, user_id: str | None, strategy: str | None) -> list[StrategyLeg]:
-    _require_book()
-    # Same boundary the write path stamps, so a leg booked at 02:00 IST is not
-    # read back as belonging to a different day.
-    today = _session_date()
     try:
-        query = db_session.query(StrategyPosition).filter_by(mode=mode)
-        if user_id:
-            query = query.filter_by(user_id=user_id)
-        if strategy:
-            query = query.filter_by(strategy=strategy)
-        return [
-            {
-                "strategy": r.strategy,
-                "symbol": r.symbol,
-                "exchange": r.exchange,
-                "product": r.product,
-                "quantity": float(r.quantity or 0),
-                "average_price": float(r.average_price or 0),
-                "realized_pnl": float(r.realized_pnl or 0),
-                # Stale once the trading date rolls over. The stored value is
-                # only reset by the next fill, so a strategy read early in a
-                # new session would otherwise report yesterday's figure.
-                "today_realized_pnl": (
-                    float(r.today_realized_pnl or 0) if r.trade_date == today else 0.0
-                ),
-                "traded_today": r.trade_date == today,
-                "updated_at": r.updated_at.isoformat() if r.updated_at else None,
-            }
-            for r in query.all()
-        ]
+        yield
     except Exception as exc:
         db_session.rollback()
-        logger.exception("Could not read strategy legs")
+        logger.exception("Could not read the strategy book")
         raise StrategyBookUnavailable("Could not read the strategy book") from exc
+
+
+def _read_legs(
+    mode: str, owners: tuple[str, ...] | None, strategy: str | None
+) -> list[StrategyLeg]:
+    with _reading():
+        rows = _narrowed(
+            db_session.query(StrategyPosition).filter_by(mode=mode), owners, strategy
+        ).order_by(StrategyPosition.id)
+        today = _session_date()
+        return [_as_leg(row, row, today) for row in rows]
+
+
+def _as_leg(leg: Any, figures: Any, today: str) -> StrategyLeg:
+    return {
+        "strategy": leg.strategy,
+        "symbol": leg.symbol,
+        "exchange": leg.exchange,
+        "product": leg.product,
+        "quantity": float(figures.quantity or 0),
+        "average_price": float(figures.average_price or 0),
+        "realized_pnl": float(figures.realized_pnl or 0),
+        # Stale once the trading date rolls over. The stored value is only reset
+        # by the next fill, so a strategy read early in a new session would
+        # otherwise report yesterday's figure. `today` is the boundary the write
+        # path stamps, so a leg booked at 02:00 IST is not read back as another
+        # day's.
+        "today_realized_pnl": (
+            float(figures.today_realized_pnl or 0) if figures.trade_date == today else 0.0
+        ),
+        "updated_at": figures.updated_at.isoformat() if figures.updated_at else None,
+    }
 
 
 def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     """What one user's strategies hold in one mode, and what is still unexplained.
+
+    ``legs`` are the trades known to be of this mode. ``undecided_legs`` are
+    listed apart, as they were left, for the trader to be asked about
+    (`settle_undecided` takes the answer); the P&L figures of both modes include them.
 
     ``unfilled_orders`` are the orders placed with a strategy that the book saw
     no fill for, within the tag retention. The book knows only that no fill
@@ -696,14 +824,8 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     Raises:
         StrategyBookUnavailable: as `get_strategy_legs`.
     """
-    legs = [leg for leg in get_strategy_legs(mode, user_id) if leg["quantity"] != 0]
-    try:
-        tags = (
-            db_session.query(StrategyOrderTag)
-            .filter_by(user_id=user_id, mode=mode, applied_quantity=0.0)
-            .order_by(StrategyOrderTag.id)
-            .all()
-        )
+    owners = owners_of(user_id)
+    with _reading():
         unfilled: list[UnfilledOrder] = [
             {
                 "orderid": tag.orderid,
@@ -713,80 +835,23 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
                 "product": tag.product,
                 "placed_at": tag.created_at.isoformat(),
             }
-            for tag in tags
+            for tag in db_session.query(StrategyOrderTag)
+            .filter_by(mode=mode, applied_quantity=0.0)
+            .filter(StrategyOrderTag.user_id.in_(owners))
+            .order_by(StrategyOrderTag.id)
         ]
-    except Exception as exc:
-        db_session.rollback()
-        logger.exception("Could not read the unfilled strategy orders")
-        raise StrategyBookUnavailable("Could not read the strategy book") from exc
-    undecided = [leg for leg in get_undecided_legs(user_id) if leg["quantity"] != 0]
-    return {"legs": legs, "unfilled_orders": unfilled, "undecided_legs": undecided}
+    return {
+        "legs": [leg for leg in _read_legs(mode, owners, None) if leg["quantity"] != 0],
+        "unfilled_orders": unfilled,
+        "undecided_legs": [
+            leg for leg in _read_legs(UNDECIDED, owners, None) if leg["quantity"] != 0
+        ],
+    }
 
 
-def settle_undecided(strategy: str, mode: BookMode) -> int:
-    """Give a strategy's undecided legs to the mode the trader says they belong to.
-
-    A leg the strategy has traded again since is netted with it, the undecided
-    part first, because it is the older one.
-
-    Returns:
-        How many legs were settled.
-    """
-    today = _session_date()
-    with _fill_lock:
-        db_session.expire_all()
-        try:
-            undecided = (
-                db_session.query(StrategyPosition)
-                .filter_by(strategy=strategy, mode=UNDECIDED)
-                .all()
-            )
-            for leg in undecided:
-                newer = (
-                    db_session.query(StrategyPosition)
-                    .filter_by(
-                        user_id=leg.user_id,
-                        strategy=leg.strategy,
-                        symbol=leg.symbol,
-                        exchange=leg.exchange,
-                        product=leg.product,
-                        mode=mode,
-                    )
-                    .one_or_none()
-                )
-                if newer is None:
-                    leg.mode = mode
-                    continue
-                _merge_older(newer, leg, today)
-                db_session.delete(leg)
-            db_session.commit()
-            return len(undecided)
-        except Exception:
-            db_session.rollback()
-            raise
-        finally:
-            db_session.remove()
-
-
-def _merge_older(leg: Any, older: Any, today: str) -> None:
-    realized = 0.0
-    quantity, average = float(older.quantity or 0), float(older.average_price or 0)
-    if leg.quantity:
-        quantity, average, realized = _net(
-            quantity, average, float(leg.quantity), float(leg.average_price or 0)
-        )
-    today_realized = sum(
-        amount
-        for amount, day in (
-            (float(older.today_realized_pnl or 0), older.trade_date),
-            (float(leg.today_realized_pnl or 0) + realized, leg.trade_date),
-        )
-        if day == today
-    )
-    leg.quantity, leg.average_price = quantity, average
-    leg.realized_pnl = float(leg.realized_pnl or 0) + float(older.realized_pnl or 0) + realized
-    leg.today_realized_pnl = today_realized
-    leg.trade_date = max(leg.trade_date or "", older.trade_date or "") or None
+_FLAT = StrategyCarriedLeg(
+    quantity=0.0, average_price=0.0, realized_pnl=0.0, today_realized_pnl=0.0
+)
 
 
 def clear_sandbox_book(user_id: str, *, orders_deleted: bool) -> int:
@@ -796,13 +861,13 @@ def clear_sandbox_book(user_id: str, *, orders_deleted: bool) -> int:
     it did, their tags go with them; if not, an order still resting there keeps
     its tag and its fill is booked to its strategy.
 
-    A row with no owner is cleared as well: the book recorded none for orders
-    placed over the API before it read the owner from the key.
+    An undecided leg is kept, because it may be Live, and no longer counts in
+    Sandbox.
 
     Returns:
         How many legs were removed.
     """
-    owners = (user_id, "")
+    owners = owners_of(user_id)
     with _fill_lock:
         db_session.expire_all()
         try:
@@ -811,6 +876,10 @@ def clear_sandbox_book(user_id: str, *, orders_deleted: bool) -> int:
                 .filter(StrategyPosition.mode == SANDBOX, StrategyPosition.user_id.in_(owners))
                 .delete(synchronize_session=False)
             )
+            for leg in db_session.query(StrategyPosition).filter(
+                StrategyPosition.mode == UNDECIDED, StrategyPosition.user_id.in_(owners)
+            ):
+                copy_figures(_FLAT, _carried(leg, SANDBOX))
             if orders_deleted:
                 db_session.query(StrategyOrderTag).filter(
                     StrategyOrderTag.mode == SANDBOX, StrategyOrderTag.user_id.in_(owners)
@@ -848,11 +917,11 @@ def reset_strategy(user_id: str, strategy: str) -> int:
     ignored, which is the intended clean-slate semantic.
     """
     try:
-        n = (
-            db_session.query(StrategyPosition)
-            .filter_by(user_id=user_id, strategy=strategy)
-            .delete()
-        )
+        legs = db_session.query(StrategyPosition).filter_by(user_id=user_id, strategy=strategy)
+        db_session.query(StrategyCarriedLeg).filter(
+            StrategyCarriedLeg.leg_id.in_(legs.with_entities(StrategyPosition.id))
+        ).delete(synchronize_session=False)
+        n = legs.delete()
         db_session.query(StrategyOrderTag).filter_by(user_id=user_id, strategy=strategy).delete(
             synchronize_session=False
         )

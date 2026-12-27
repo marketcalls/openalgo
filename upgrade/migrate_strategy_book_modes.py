@@ -12,7 +12,8 @@ Every row now carries its mode:
 - an order is unique per id and mode, and a leg per contract and mode;
 - the rows already there get the mode every record of them points to
   (database/strategy_book_migration.py has the rule). One that cannot be
-  decided is kept as "undecided" and counts towards neither mode.
+  decided is kept as "undecided" and counts in both modes, as it did before,
+  until you say which one it was.
 
 No row is removed and no id or figure changes. The app runs the same step when
 it starts; this script reaches the installs that upgrade before restarting,
@@ -94,7 +95,7 @@ def report_undecided(engine: Engine) -> None:
     rows = undecided_rows(engine)
     if not rows:
         return
-    print(f"  {len(rows)} leg(s) could be Live or Sandbox, so they count towards neither:")
+    print(f"  {len(rows)} leg(s) could be Live or Sandbox and count in both, as before:")
     for strategy, symbol, quantity in rows:
         print(f"    {strategy}: {symbol}, {f'open {quantity:g}' if quantity else 'closed'}")
     print("  To say which one a strategy's legs belong to, stop OpenAlgo and run:")
@@ -115,8 +116,10 @@ def show_status(engine: Engine) -> int:
 
 def migrate(engine: Engine, sandbox_url: str) -> int:
     from database.engine_factory import create_db_engine
+    from database.strategy_book_db import Base
     from database.strategy_book_migration import separate_modes
 
+    Base.metadata.create_all(engine)
     sandbox = None if is_missing_file(sandbox_url) else create_db_engine(sandbox_url)
     try:
         outcome = separate_modes(engine, sandbox)
@@ -134,9 +137,10 @@ def migrate(engine: Engine, sandbox_url: str) -> int:
 
 
 def settle(strategy: str, mode: str) -> int:
-    from database.strategy_book_db import LIVE, SANDBOX, settle_undecided
+    from database.strategy_book_db import LIVE, SANDBOX
+    from database.strategy_book_undecided import settle_undecided
 
-    settled = settle_undecided(strategy, LIVE if mode == "live" else SANDBOX)
+    settled = settle_undecided(strategy, LIVE if mode == "live" else SANDBOX, user_id=None)
     if not settled:
         print(f'  [FAIL] No undecided legs under the name "{strategy}"')
         return 1
