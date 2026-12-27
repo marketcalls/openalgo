@@ -358,6 +358,81 @@ def test_a_live_crypto_close_filled_in_part_ends_that_part_of_the_only_leg(bus):
     assert the_leg()["realized_pnl"] == pytest.approx(3.0)
 
 
+@pytest.mark.parametrize(
+    ("sold", "left"), [(0.1, (0.1, 0.1)), (0.25, (0.0, 0.05)), (0.3, (0.0, 0.0))]
+)
+def test_one_strategy_under_two_products_is_one_holder_of_a_close_filled_in_part(bus, sold, left):
+    trade(bus, "1", "BUY", 0.2, 500.0, **PERPETUAL)
+    trade(bus, "2", "BUY", 0.1, 500.0, **PERPETUAL, product="NRML")
+    where = {**PERPETUAL, "product": "NRML"}
+
+    bus.publish(closing("3", **where))
+    bus.publish(part_of("3", "SELL", sold, 510.0, of=0.4, **where))
+    bus.publish(part_of("3", "SELL", sold, 510.0, of=0.4, status="cancelled", **where))
+    assert list(held().values()) == pytest.approx(list(left))
+
+    bus.publish(closing("4", **where))
+    bus.publish(fill("4", "SELL", 0.3 - sold, 400.0, **where))
+    assert list(held().values()) == [0.0, 0.0]
+    booked = sum(leg["realized_pnl"] for leg in book.get_strategy_legs("live"))
+    assert booked == pytest.approx(sold * 10 - (0.3 - sold) * 100)
+
+
+def test_a_close_filled_in_part_is_booked_once_and_its_rest_later(bus):
+    trade(bus, "1", "BUY", 0.2, 500.0, **PERPETUAL)
+    trade(bus, "2", "BUY", 0.1, 500.0, **PERPETUAL, product="NRML")
+    where = {**PERPETUAL, "product": "NRML"}
+
+    bus.publish(closing("3", **where))
+    for _again in range(2):
+        bus.publish(part_of("3", "SELL", 0.15, 510.0, of=0.3, **where))
+    assert list(held().values()) == pytest.approx([0.05, 0.1])
+
+    bus.publish(fill("3", "SELL", 0.3, 505.0, **where))
+    assert list(held().values()) == [0.0, 0.0]
+    booked = sum(leg["realized_pnl"] for leg in book.get_strategy_legs("live"))
+    assert booked == pytest.approx(1.5)
+
+
+def test_a_leg_reset_since_was_another_holder_of_a_close_filled_in_part(bus):
+    trade(bus, "1", "BUY", 0.2, 500.0, **PERPETUAL)
+    trade(bus, "2", "BUY", 0.1, 500.0, **PERPETUAL, product="NRML")
+    trade(bus, "3", "BUY", 0.3, 500.0, strategy="Breakout", **PERPETUAL)
+    where = {**PERPETUAL, "product": "NRML"}
+    bus.publish(closing("4", **where))
+
+    assert book.reset_strategy(USER, "Breakout") == 1
+    bus.publish(part_of("4", "SELL", 0.15, 510.0, of=0.6, **where))
+
+    assert list(held().values()) == [0.2, 0.1]
+
+
+def test_an_undecided_leg_beside_the_modes_own_is_no_one_holder(bus):
+    """It may be the other mode's, and then was not in the position that was closed."""
+    undecided_leg(0.2, days_ago=0, **PERPETUAL)
+    trade(bus, "1", "BUY", 0.1, 500.0, **PERPETUAL, product="NRML")
+    where = {**PERPETUAL, "product": "NRML"}
+
+    bus.publish(closing("2", **where))
+    bus.publish(part_of("2", "SELL", 0.25, 510.0, of=0.3, **where))
+
+    assert held()["EMA Cross", "BTCUSDFUT", "NRML"] == 0.1
+
+
+def test_a_part_is_not_booked_when_one_of_a_strategys_legs_is_not_known(bus):
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    book.db_session.query(book.StrategyPosition).update(
+        {"traded_on": None, "session_start_quantity": None}
+    )
+    book.db_session.commit()
+    trade(bus, "2", "BUY", 5, 500.0, key="unknown", **DELIVERY)
+
+    bus.publish(closing("3", **DELIVERY))
+    bus.publish(part_of("3", "SELL", 4, 510.0, of=15, **DELIVERY))
+
+    assert sorted(leg["quantity"] for leg in book.get_strategy_legs("live")) == [5.0, 10.0]
+
+
 def test_a_live_crypto_close_leaves_what_an_older_sandbox_close_left_behind(bus):
     """2.0.4.4 booked the sandbox's Close as a trade without a product, so in no position."""
     undecided_leg(-3.0, **PERPETUAL, product="")
