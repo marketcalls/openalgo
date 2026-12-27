@@ -116,10 +116,11 @@ def show_status(engine: Engine) -> int:
 
 def migrate(engine: Engine, sandbox_url: str) -> int:
     from database.engine_factory import create_db_engine
-    from database.strategy_book_db import Base
+    from database.strategy_book_db import Base, add_missing_columns
     from database.strategy_book_migration import separate_modes
 
     Base.metadata.create_all(engine)
+    add_missing_columns(engine)
     sandbox = None if is_missing_file(sandbox_url) else create_db_engine(sandbox_url)
     try:
         outcome = separate_modes(engine, sandbox)

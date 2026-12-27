@@ -51,6 +51,9 @@ fix, live in [docs/releases](releases/).
 - Nothing ends until the closing order has filled completely. One that is
   rejected, cancelled or filled in part changes nothing, and neither does a
   close of another contract, product or mode.
+- **Closing a delivery (CNC) position ends only what was traded that day.** Shares
+  bought earlier are in your holdings and are not sold by it, so they stay with
+  the strategy and no profit is booked for them.
 - **What is not covered:** **Close All** in Live, because the broker does not say
   which orders it placed, and a position closed in the broker's own app. An
   intraday position then ends with the day; any other stays with the strategy.
@@ -62,7 +65,8 @@ fix, live in [docs/releases](releases/).
   first start. The profit or loss of the broker's own square-off is not known to
   OpenAlgo, so a strategy's total does not include it. A delivery or carry
   forward position you closed by hand before the upgrade still shows, because
-  its closing order was not recorded.
+  its closing order was not recorded. Delivery shares a strategy traded earlier
+  on the day you upgrade are not ended by a close until the next trading day.
 - **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
   only a strategy's own orders again.
 
