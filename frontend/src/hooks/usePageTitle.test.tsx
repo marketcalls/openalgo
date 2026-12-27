@@ -126,7 +126,7 @@ describe('usePageTitle', () => {
     ['/action-center', 'Action Center | OpenAlgo'],
     ['/devices', 'OpenAlgo'],
     ['/playground', 'Playground | OpenAlgo'],
-    ['/trading', 'OpenAlgo'],
+    ['/charts', 'OpenAlgo'],
     ['/agent', 'OpenAlgo'],
     ['/agent/c/42', 'OpenAlgo'],
     ['/agent/inbox', 'OpenAlgo'],

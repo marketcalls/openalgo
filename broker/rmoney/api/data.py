@@ -118,7 +118,7 @@ def _bar_starts(stamps, interval_seconds, exchange):
     latest tick. Rounding both down to the clock gave 2m, 10m and 30m bars off
     the open's grid (NSE opens 09:15, so 30m bars start 09:15 and 09:45, not
     09:30) and put the finished bar and the forming one on one label, a
-    duplicate timestamp /trading cannot draw. A finished bar is placed by its
+    duplicate timestamp /charts cannot draw. A finished bar is placed by its
     start, the forming one by its stamp, both on the grid. A day the calendar
     does not cover falls back to the clock.
 
@@ -149,7 +149,7 @@ def _bar_starts(stamps, interval_seconds, exchange):
 def _fit_to_session(df, exchange):
     """Fold bars at or after the session close into the day's last session bar.
 
-    /trading builds 2m, 45m, 3h and 4h from the broker's own bars by session
+    /charts builds 2m, 45m, 3h and 4h from the broker's own bars by session
     and refuses the whole history over one bar outside it ("Unknown source
     candle boundaries"). RMoney sends bars after the close: NSE and BSE cash
     1m bars at 15:38 and 15:39, and index bars from 15:30. Their trades are
@@ -755,7 +755,7 @@ class BrokerData:
             # RMoney answers a long window in one request (30 years of daily bars
             # in 0.1s; a year of 1m bars in 1s), so the old 7-day slices only
             # multiplied calls: 30 years of D took ~1,500 requests and 85s, and
-            # the /trading Y chart gave up. Daily goes in one request; intraday
+            # the /charts Y chart gave up. Daily goes in one request; intraday
             # in 90-day slices, well inside what was tried.
             slice_days = 90
 
@@ -981,7 +981,7 @@ class BrokerData:
             # wick that excludes the open or close. RMoney sends the previous
             # day's close as the close of some index daily bars (NIFTY 2025-08-18:
             # close 24631.30 against a 1m last close of 24884.05), and one such
-            # bar makes /trading refuse the whole series.
+            # bar makes /charts refuse the whole series.
             prices = final_df[["open", "high", "low", "close"]]
             invalid = (
                 (prices <= 0).any(axis=1)

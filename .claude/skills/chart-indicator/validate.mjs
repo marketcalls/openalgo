@@ -128,7 +128,7 @@ const err = once(errors)
 const warn = once(warnings)
 const note = once(notes)
 
-// The input types /trading renders: eight of the library's IndicatorInput union.
+// The input types /charts renders: eight of the library's IndicatorInput union.
 //
 // This set once also listed 'session', 'timeframe', 'symbol' and 'price',
 // described as added in 1.8.1. They were never added, and whitelisting them
@@ -537,7 +537,7 @@ function validateDescriptor(d, { builtinIds, chartTypes, core }) {
     }
     if (input.type === 'source' && input.default === 'volume' && input.options === undefined) {
       warn(
-        `${id}: source input '${input.key}' defaults to 'volume', which /trading's dialog does ` +
+        `${id}: source input '${input.key}' defaults to 'volume', which /charts's dialog does ` +
           `not offer (it lists the seven price sources), so the dropdown shows no match and ` +
           `volume cannot be picked again. Use a select with explicit options instead.`
       )
@@ -1008,7 +1008,7 @@ function report(install, candidate, registered = []) {
     const dest = join(INSTALL_DIR, name)
     copyFileSync(candidate, dest)
     console.log(`Installed to strategies/indicators/${name}`)
-    console.log('Reopen the indicator picker on /trading to pick it up.')
+    console.log('Reopen the indicator picker on /charts to pick it up.')
   } else {
     console.log('Re-run with --install to copy it into strategies/indicators/.')
   }

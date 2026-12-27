@@ -295,14 +295,14 @@ REPORT_KEPT = (
     "never removed. Reload the chat, then try again from a message after the report."
 )
 BUILTIN_BOT_PARAM = bots.BUILTIN_REF
-#: The agent panel on /trading is the built-in bot, and asks only in its chats.
+#: The agent panel on /charts is the built-in bot, and asks only in its chats.
 TRADING_PANEL_BOT = (
-    "The agent panel on the trading page is the OpenAlgo bot. Open this chat on the Agent "
+    "The agent panel on the Charts page is the OpenAlgo bot. Open this chat on the Agent "
     "page to ask its own bot."
 )
 NOT_A_PANEL_CHAT = (
     "This chat was opened on the Agent page. Continue it there; the agent panel on the "
-    "trading page continues only the chats opened beside the chart."
+    "Charts page continues only the chats opened beside the chart."
 )
 REQUEST_NOT_FOUND = "Request not found"
 

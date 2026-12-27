@@ -160,7 +160,7 @@ openstatz==0.4.1
 # a native install shows the OpenScript editor but cannot run a strategy.
 openscript==0.9.0
 
-# The /agent module and the /trading agent side tab. They are imported only when
+# The /agent module and the /charts agent side tab. They are imported only when
 # someone uses the agent, so a missing package does not stop the app starting;
 # it fails the first chat instead.
 litellm==1.112.2

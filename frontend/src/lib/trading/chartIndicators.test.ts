@@ -2,7 +2,7 @@
  * The committed chart indicator catalogue, and the tier boundary it exists for.
  *
  * `docs/prompt/indicators/chart-indicators.md` is what tells the agent which
- * indicators the `/trading` chart can DRAW. It is committed rather than
+ * indicators the `/charts` chart can DRAW. It is committed rather than
  * generated on demand, because a production server has no Node.js and a plain
  * `git pull` has to be enough to upgrade the UI. That is also how it goes
  * stale: bump `openalgo-charts`, gain an indicator, and nothing anywhere

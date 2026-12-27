@@ -85,8 +85,8 @@ describe('SettingOffCard', () => {
     path: '/agent/c/12',
   }
 
-  it("opens a chat's own level on the Agent page from the /trading panel", () => {
-    renderAt('/trading', CHAT_LEVEL)
+  it("opens a chat's own level on the Agent page from the /charts panel", () => {
+    renderAt('/charts', CHAT_LEVEL)
     expect(screen.getByTestId('setting-off-card')).toHaveTextContent(
       'Running commands in a container below Full access is off. Turn on Full access in this chat.'
     )
