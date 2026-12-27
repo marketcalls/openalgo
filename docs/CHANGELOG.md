@@ -53,6 +53,9 @@ fix, live in [docs/releases](releases/).
   before that changes nothing, and neither does a close of another contract,
   product or mode. What a strategy buys or sells while the closing order waits
   stays with it.
+- **On a crypto broker** a position has no product, so in Live **Close** ends what a
+  strategy bought with MIS as well as with NRML. In Sandbox each product keeps its
+  own position.
 - **A closing order that fills in part** is booked as it fills if one strategy
   held the position. If several did, OpenAlgo cannot tell whose quantity went, so
   each keeps its own until the position is closed completely. Profit is then

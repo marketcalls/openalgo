@@ -320,6 +320,70 @@ def test_a_close_leaves_other_contracts_products_users_and_the_other_mode_alone(
     assert held("sandbox") == {("EMA Cross", "SBIN", "MIS"): 100.0}
 
 
+PERPETUAL: dict[str, Any] = {"symbol": "BTCUSDFUT", "exchange": "CRYPTO"}
+
+
+@pytest.mark.parametrize(
+    ("symbol", "listed", "bought"),
+    [("BTCUSDFUT", "NRML", "MIS"), ("BTCUSDFUT", "NRML", "CNC"), ("BTCINR", "CNC", "NRML")],
+)
+def test_a_live_crypto_close_ends_the_legs_of_every_product(bus, symbol, listed, bought):
+    """A crypto venue lists a contract under one product, whatever its orders were sent with."""
+    where = {"symbol": symbol, "exchange": "CRYPTO"}
+    trade(bus, "1", "BUY", 0.1, 500.0, **where, product=bought)
+    trade(bus, "2", "BUY", 0.2, 500.0, **where, product=bought)
+    trade(bus, "3", "BUY", 0.05, 500.0, strategy="Breakout", **where, product=listed)
+
+    bus.publish(closing("4", **where, product=listed))
+    bus.publish(fill("4", "SELL", 0.35, 510.0, **where, product=listed))
+
+    legs = {(leg["strategy"], leg["product"]): leg for leg in book.get_strategy_legs("live")}
+    assert {key: leg["quantity"] for key, leg in legs.items()} == {
+        ("EMA Cross", bought): 0.0,
+        ("Breakout", listed): 0.0,
+    }
+    assert legs["EMA Cross", bought]["realized_pnl"] == pytest.approx(3.0)
+    assert legs["Breakout", listed]["realized_pnl"] == pytest.approx(0.5)
+
+
+def test_a_live_crypto_close_filled_in_part_ends_that_part_of_the_only_leg(bus):
+    trade(bus, "1", "BUY", 0.3, 500.0, **PERPETUAL)
+
+    bus.publish(closing("2", **PERPETUAL, product="NRML"))
+    bus.publish(part_of("2", "SELL", 0.1, 510.0, of=0.3, **PERPETUAL, product="NRML"))
+    assert the_leg()["quantity"] == pytest.approx(0.2)
+
+    bus.publish(fill("2", "SELL", 0.3, 510.0, **PERPETUAL, product="NRML"))
+    assert (the_leg()["quantity"], the_leg()["product"]) == (0.0, "MIS")
+    assert the_leg()["realized_pnl"] == pytest.approx(3.0)
+
+
+def test_a_live_crypto_close_leaves_what_an_older_sandbox_close_left_behind(bus):
+    """2.0.4.4 booked the sandbox's Close as a trade without a product, so in no position."""
+    undecided_leg(-3.0, **PERPETUAL, product="")
+    trade(bus, "1", "BUY", 0.3, 500.0, **PERPETUAL)
+
+    bus.publish(closing("2", **PERPETUAL, product="NRML"))
+    bus.publish(part_of("2", "SELL", 0.1, 510.0, of=0.3, **PERPETUAL, product="NRML"))
+
+    assert the_leg()["quantity"] == pytest.approx(0.2)
+
+
+def test_a_sandbox_crypto_close_leaves_the_other_product_alone(bus):
+    """The sandbox keeps a position for each product, on a crypto venue too."""
+    trade(bus, "1", "BUY", 3, 500.0, mode="analyze", **PERPETUAL, product="MIS")
+    trade(bus, "2", "BUY", 2, 500.0, mode="analyze", **PERPETUAL, product="NRML")
+    sold = {**PERPETUAL, "product": "MIS"}
+
+    assert book.record_closing_order("3", USER, "UI Exit Position", **sold, mode=book.SANDBOX)
+    bus.publish(fill("3", "SELL", 3, 510.0, mode="analyze", **sold))
+
+    assert held("sandbox") == {
+        ("EMA Cross", "BTCUSDFUT", "MIS"): 0.0,
+        ("EMA Cross", "BTCUSDFUT", "NRML"): 2.0,
+    }
+
+
 @pytest.mark.parametrize(
     ("settled", "left"), [("live", (0.0, 0.0, 11070.0)), ("sandbox", (100.0, 400.0, 70.0))]
 )

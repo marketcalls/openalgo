@@ -833,16 +833,34 @@ def _book(leg: Any, figures: Any, signed: float, price: float, known: float = 1.
     figures.today_realized_pnl = float(figures.today_realized_pnl or 0) + realized * known
 
 
+def position_contract(
+    symbol: str, exchange: str, product: str, mode: BookMode
+) -> tuple[str, str, str]:
+    """What tells one position from another in the position book of a mode.
+
+    A crypto venue has no products. Its brokers take any with an order and list the
+    contract under one, so there the product is left empty. The sandbox keeps a
+    position for each product on every exchange.
+    """
+    one_product = mode == LIVE and exchange in CRYPTO_EXCHANGES
+    return symbol, exchange, "" if one_product else product
+
+
 def _legs_closed_by(close: Any, mode: BookMode) -> list[tuple[Any, Any]]:
     """The legs in the contract of a close order, each with the row of its figures.
 
     An undecided leg ends in this mode only: the other mode's position, if it
     was that one, is still open.
     """
-    contract = {name: getattr(close, name) for name in ("symbol", "exchange", "product")}
+    symbol, exchange, product = position_contract(close.symbol, close.exchange, close.product, mode)
     legs = _narrowed(
-        db_session.query(StrategyPosition).filter_by(**contract), owners_of(close.user_id), None
+        db_session.query(StrategyPosition).filter_by(symbol=symbol, exchange=exchange),
+        owners_of(close.user_id),
+        None,
     ).filter(StrategyPosition.mode.in_((mode, UNDECIDED)))
+    # A leg without a product is an older sandbox Close booked as a trade, in no position.
+    listed = StrategyPosition.product == product if product else StrategyPosition.product != ""
+    legs = legs.filter(listed)
     return [(leg, leg if leg.mode == mode else _carried(leg, mode)) for leg in legs]
 
 
