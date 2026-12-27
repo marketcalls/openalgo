@@ -59,8 +59,8 @@ class PositionLeg(TypedDict):
 
     ``average_price`` None says that OpenAlgo does not know what was paid, so no
     P&L can be worked out from it. ``confirmed`` False is an order whose fill was
-    not seen, or delivery shares traded on the day of the upgrade that OpenAlgo
-    cannot tell from the holdings: it may hold something or nothing.
+    not seen, or delivery shares that OpenAlgo cannot tell from the holdings: it
+    may hold something or nothing.
     """
 
     symbol: str

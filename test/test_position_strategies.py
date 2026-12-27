@@ -500,6 +500,7 @@ def test_any_other_leg_counts_whole(client, monkeypatch, where, expected):
         ([("SELL", 10)], ("BUY", 10), [], 0.0),
         ([], ("SELL", 5), [], 0.0),
         ([("BUY", 10)], ("SELL", 10), [("BUY", 3)], 3.0),
+        ([("BUY", 10)], ("SELL", 10), [("SELL", 4)], -4.0),
         ([], ("SELL", 5), [("SELL", 10)], -10.0),
     ],
 )
@@ -518,6 +519,17 @@ def test_a_closed_delivery_position_leaves_what_was_traded_since(
     book.apply_fill("8", size, 530.0, side, mode=book.LIVE, completes_order=True)
 
     assert sum(leg["quantity"] for leg in read(client)["legs"]) == left
+
+
+def test_shares_bought_back_at_an_unknown_price_are_not_confirmed(client, monkeypatch):
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 10, 500.0)
+    trade("2", "SELL", 10, 520.0)
+
+    book.record_closing_order("3", USER, "UI Exit Position", **SBIN, mode=book.LIVE)
+    book.apply_fill("3", 10, 0.0, "BUY", mode=book.LIVE, completes_order=True)
+
+    assert held(client) == {("EMA Cross", False): (0.0, None)}
 
 
 def before_the_upgrade():
@@ -551,6 +563,10 @@ def test_a_delivery_leg_traded_on_the_day_of_the_upgrade_is_not_known_until_the_
         (leg["product"], leg["confirmed"], leg["quantity"], leg["average_price"])
         for leg in read(client)["legs"]
     ] == [("MIS", True, 10.0, 500.0), ("CNC", False, 0.0, None)]
+
+    book.record_closing_order("5", USER, "UI Exit Position", **SBIN, mode=book.LIVE)
+    book.apply_fill("5", 14, 525.0, "SELL", mode=book.LIVE, completes_order=True)
+    assert held(client)["EMA Cross", False] == (0.0, None)
 
     monkeypatch.setattr(book, "_session_date", lambda: "2099-01-01")
     assert read(client)["legs"] == []
