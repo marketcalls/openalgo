@@ -221,21 +221,29 @@ export function AccountControls({
             </span>
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-56">
+        <DropdownMenuContent align="end" className={cn('w-56', menu === 'pages' && 'sm:w-96')}>
           {account.map((item) => (
             <MenuPage key={item.href} item={item} />
           ))}
-          {menu === 'pages' &&
-            groups.map((group) => (
-              <DropdownMenuGroup key={group.label} aria-label={group.label}>
-                <DropdownMenuLabel aria-hidden="true" className="pt-2 pb-1">
-                  {group.label}
-                </DropdownMenuLabel>
-                {group.items.map((item) => (
-                  <MenuPage key={item.href} item={item} />
-                ))}
-              </DropdownMenuGroup>
-            ))}
+          {menu === 'pages' && (
+            // Two columns, so Logout stays in view on a laptop's window.
+            <div className="sm:columns-2 sm:gap-1">
+              {groups.map((group) => (
+                <DropdownMenuGroup
+                  key={group.label}
+                  aria-label={group.label}
+                  className="break-inside-avoid"
+                >
+                  <DropdownMenuLabel aria-hidden="true" className="pt-2 pb-1">
+                    {group.label}
+                  </DropdownMenuLabel>
+                  {group.items.map((item) => (
+                    <MenuPage key={item.href} item={item} />
+                  ))}
+                </DropdownMenuGroup>
+              ))}
+            </div>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem variant="destructive" onClick={() => setShowLogoutDialog(true)}>
             <LogOut className="size-4" />
