@@ -28,6 +28,7 @@ from database.strategy_book_db import (
     get_open_book,
     net_fill,
     new_part,
+    position_contract,
 )
 from services.agent.routine_keys import is_routine_strategy, strategy_of
 from services.openscript_deployment import is_deployment_id, stem
@@ -134,7 +135,7 @@ class _Fill(NamedTuple):
     complete: bool
 
 
-#: Symbol, exchange and product: a holder without its strategy.
+#: Symbol, exchange and product, as the live position book tells positions apart.
 _Contract = tuple[str, str, str]
 #: An order, and what the order book says it filled, or None when it says nothing.
 _Settled = tuple[UnfilledOrder, _Fill | None]
@@ -198,6 +199,10 @@ def _holder(row: StrategyLeg | UnfilledOrder) -> _Holder:
     return _Holder(row["strategy"], row["symbol"], row["exchange"], row["product"])
 
 
+def _contract(holder: _Holder) -> _Contract:
+    return position_contract(holder.symbol, holder.exchange, holder.product, LIVE)
+
+
 def _leg(holder: _Holder, names: dict[str, str], share: _Share | None) -> PositionLeg:
     return {
         "symbol": holder.symbol,
@@ -239,7 +244,8 @@ def _settle(
         _replay(all_closed, fills, {})
         left: dict[_Contract, float] = {}
         for holder, share in all_closed.items():
-            left[holder[1:]] = left.get(holder[1:], 0.0) + share.quantity
+            contract = _contract(holder)
+            left[contract] = left.get(contract, 0.0) + share.quantity
         positions = _position_book(user_id, broker)
         doubtful = {
             contract: close
@@ -259,7 +265,7 @@ def _beside_a_close(fills: list[_Settled]) -> dict[_Contract, int]:
     placed: set[_Contract] = set()
     found: dict[_Contract, int] = {}
     for place, (order, fill) in enumerate(fills):
-        contract = _holder(order)[1:]
+        contract = _contract(_holder(order))
         if order["closes_position"]:
             if fill and fill.signed and contract in placed:
                 found[contract] = place
@@ -282,12 +288,12 @@ def _replay(
     traded: dict[_Holder, float] = {}
     for place, (order, fill) in enumerate(fills):
         holder = _holder(order)
-        contract = holder[1:]
+        contract = _contract(holder)
         if order["closes_position"]:
             if fill and fill.signed:
                 _close(shares, order, fill, traded)
             if fill and fill.complete and contract not in doubtful:
-                unconfirmed = {key: None for key in unconfirmed if key[1:] != contract}
+                unconfirmed = {key: None for key in unconfirmed if _contract(key) != contract}
         elif fill is None or (fill.signed and place < doubtful.get(contract, -1)):
             if holder.strategy not in MANUAL_STRATEGIES:
                 unconfirmed[holder] = None
@@ -305,18 +311,22 @@ def _close(
     A price is taken only for as much as the Close filled. A part of one is taken
     only from a strategy that had the position alone, as the book does.
     """
-    contract = _holder(order)[1:]
+    contract = _contract(_holder(order))
     filled, price = new_part(
         order["booked_quantity"], order["booked_notional"], abs(fill.signed), fill.price or 0.0
     )
-    held = {*order["to_end"], *(key.strategy for key in traded if key[1:] == contract)}
+    held = {
+        *order["to_end"],
+        *((key.strategy, key.product) for key in traded if _contract(key) == contract),
+    }
     if not fill.complete and len(held) != 1:
         return
     ending = []
     for holder, share in shares.items():
-        if holder[1:] != contract:
+        if _contract(holder) != contract:
             continue
-        known = _within(order["to_end"].get(holder.strategy, 0.0), share.quantity)
+        recorded = order["to_end"].get((holder.strategy, holder.product), 0.0)
+        known = _within(recorded, share.quantity)
         rest = _within(traded.get(holder, 0.0), share.quantity - known)
         if fill.complete:
             traded.pop(holder, None)
@@ -348,7 +358,7 @@ def _position_book(user_id: str, broker: str | None) -> dict[_Contract, float] |
     positions: dict[_Contract, float] = {}
     try:
         for row in answer.get("data") or []:
-            contract = (row["symbol"], row["exchange"], row["product"])
+            contract = position_contract(row["symbol"], row["exchange"], row["product"], LIVE)
             positions[contract] = positions.get(contract, 0.0) + float(row["quantity"] or 0)
     except (KeyError, TypeError, ValueError):
         logger.warning("Strategy positions: a position the broker listed cannot be read")

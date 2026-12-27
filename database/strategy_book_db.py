@@ -261,8 +261,8 @@ class UnfilledOrder(TypedDict):
     closes_position: bool
     booked_quantity: float
     booked_notional: float
-    #: What a close still has to end of each strategy: 0 where that is not known.
-    to_end: dict[str, float]
+    #: What a close still has to end, by strategy and product: 0 where that is not known.
+    to_end: dict[tuple[str, str], float]
 
 
 class OpenBook(TypedDict):
@@ -1140,12 +1140,14 @@ def _position_part(leg: Any, today: str) -> StrategyLeg | None:
     return {**whole, "quantity": part, "average_price": average}
 
 
-def _by_strategy(held: dict[str, float | None], strategies: dict[str, str]) -> dict[str, float]:
-    """What a close has to end, by strategy. One has a second leg where one names no owner."""
-    totals: dict[str, float] = {}
+def _by_holder(
+    held: dict[str, float | None], holders: dict[str, tuple[str, str]]
+) -> dict[tuple[str, str], float]:
+    """What a close has to end, by holder. One has a second leg where one names no owner."""
+    totals: dict[tuple[str, str], float] = {}
     for leg_id, part in held.items():
-        if strategy := strategies.get(leg_id):
-            totals[strategy] = totals.get(strategy, 0.0) + (part or 0.0)
+        if holder := holders.get(leg_id):
+            totals[holder] = totals.get(holder, 0.0) + (part or 0.0)
     return totals
 
 
@@ -1194,7 +1196,7 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
             .order_by(StrategyOrderTag.id)
             .all()
         )
-        strategies = {str(row.id): row.strategy for row in rows if row.mode == mode}
+        holders = {str(row.id): (row.strategy, row.product) for row in rows if row.mode == mode}
         unfilled: list[UnfilledOrder] = [
             {
                 "orderid": tag.orderid,
@@ -1207,7 +1209,7 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
                 "closes_position": tag.closes_position,
                 "booked_quantity": float(tag.applied_quantity or 0),
                 "booked_notional": float(tag.applied_notional or 0),
-                "to_end": _by_strategy(tag.legs_at_close or {}, strategies),
+                "to_end": _by_holder(tag.legs_at_close or {}, holders),
             }
             for tag, placed_today in (
                 (tag, _exchange_day_of(tag.created_at) == get_exchange_date()) for tag in tags

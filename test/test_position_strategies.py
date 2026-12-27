@@ -558,6 +558,119 @@ def test_an_order_the_feed_had_not_reported_when_the_close_filled_came_after_it(
     assert legs_of(client)["Breakout"] == (True, 100.0, 0.0)
 
 
+# A crypto broker takes an order with any product and lists the contract under one.
+
+BITCOIN: dict[str, Any] = {"symbol": "BTCUSDFUT", "exchange": "CRYPTO"}
+
+
+def close_bitcoin(orderid):
+    where = {**BITCOIN, "product": "NRML"}
+    book.record_closing_order(orderid, USER, "UI Exit Position", **where, mode=book.LIVE)
+
+
+def bitcoin_listed(monkeypatch, quantity):
+    listed = [{**BITCOIN, "product": "NRML", "quantity": quantity}] if quantity else []
+    monkeypatch.setattr(service, "get_positionbook", lambda **_: (True, {"data": listed}, 200))
+
+
+def by_product(browser, mode="live"):
+    return {
+        (leg["strategy"], leg["product"]): (leg["confirmed"], round(leg["quantity"], 8))
+        for leg in read(browser, mode)["legs"]
+    }
+
+
+@pytest.mark.parametrize(
+    ("left", "expected"),
+    [
+        (0, {("EMA Cross", "MIS"): (True, 0.0), ("Breakout", "NRML"): (True, 0.0)}),
+        (0.05, {("EMA Cross", "MIS"): (False, 0.0), ("Breakout", "NRML"): (False, 0.0)}),
+    ],
+)
+def test_a_crypto_close_ends_an_order_sent_with_another_product(
+    client, order_book, monkeypatch, left, expected
+):
+    rows, _reads = order_book
+    bitcoin_listed(monkeypatch, left)
+    place("1", **BITCOIN, product="MIS")
+    place("2", "Breakout", **BITCOIN, product="NRML")
+    rows += [
+        row("1", "BUY", 0.3, average_price=500.0),
+        row("2", "BUY", 0.05, average_price=500.0),
+    ]
+    assert by_product(client) == {
+        ("EMA Cross", "MIS"): (True, 0.3),
+        ("Breakout", "NRML"): (True, 0.05),
+    }
+
+    close_bitcoin("3")
+    rows.append(row("3", "SELL", 0.35, average_price=510.0))
+
+    assert by_product(client) == expected
+
+
+def test_a_crypto_close_answers_for_an_earlier_order_of_another_product(client, order_book):
+    rows, _reads = order_book
+    place("1", days_ago=2, **BITCOIN, product="MIS")
+    assert by_product(client) == {("EMA Cross", "MIS"): (False, 0.0)}
+
+    close_bitcoin("2")
+    rows.append(row("2", "SELL", 0.3, average_price=510.0))
+
+    assert by_product(client) == {}
+
+
+def test_a_crypto_close_ends_of_each_product_what_was_held_when_it_was_pressed(client, order_book):
+    rows, _reads = order_book
+    trade("1", "BUY", 0.3, 500.0, **BITCOIN, product="MIS")
+    trade("2", "BUY", 0.2, 500.0, **BITCOIN, product="NRML")
+    close_bitcoin("3")
+    trade("4", "BUY", 0.05, 500.0, **BITCOIN, product="MIS")
+    rows.append(row("3", "SELL", 0.5, average_price=510.0))
+
+    assert by_product(client) == {
+        ("EMA Cross", "MIS"): (True, 0.05),
+        ("EMA Cross", "NRML"): (True, 0.0),
+    }
+
+
+def test_a_part_of_a_crypto_close_is_not_split_between_two_products(client, order_book):
+    """As in the book, which cannot tell what went of which leg."""
+    rows, _reads = order_book
+    trade("1", "BUY", 0.3, 500.0, **BITCOIN, product="MIS")
+    trade("2", "BUY", 0.2, 500.0, **BITCOIN, product="NRML")
+    close_bitcoin("3")
+    rows.append(row("3", "SELL", 0.5, "cancelled", filled_quantity=0.1, average_price=510.0))
+
+    assert by_product(client) == {
+        ("EMA Cross", "MIS"): (True, 0.3),
+        ("EMA Cross", "NRML"): (True, 0.2),
+    }
+
+
+@pytest.mark.parametrize("mode", ["live", "sandbox"])
+def test_a_crypto_leg_is_answered_with_the_product_it_was_bought_with(client, mode):
+    trade("1", "BUY", 0.3, 500.0, mode=mode, **BITCOIN, product="MIS")
+    trade("2", "BUY", 0.2, 500.0, mode=mode, **BITCOIN, product="NRML")
+
+    assert by_product(client, mode) == {
+        ("EMA Cross", "MIS"): (True, 0.3),
+        ("EMA Cross", "NRML"): (True, 0.2),
+    }
+
+
+def test_a_close_on_an_indian_exchange_leaves_an_order_of_another_product(client, order_book):
+    rows, _reads = order_book
+    place("1", product="MIS")
+    press_close("2")
+    rows += [
+        row("1", "BUY", 100, average_price=500.0),
+        row("2", "SELL", 40, average_price=510.0),
+    ]
+
+    assert by_product(client) == {("EMA Cross", "MIS"): (True, 100.0)}
+
+
 def test_a_close_also_answers_for_the_earlier_orders_nobody_could_confirm(client, order_book):
     rows, _reads = order_book
     place("1", days_ago=2)
