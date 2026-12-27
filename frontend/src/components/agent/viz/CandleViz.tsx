@@ -1,7 +1,7 @@
 /**
  * A price chart inside one agent answer.
  *
- * The engine is `openalgo-charts` 1.9.2, the one the `/trading` terminal draws
+ * The engine is `openalgo-charts` 1.9.2, the one the `/charts` terminal draws
  * with, and it is driven the way the terminal drives it: `createChart` on a
  * host div, one price series taken from the shared `CHART_TYPES` map, a volume
  * histogram on a hidden overlay scale, and the app's own theme tokens through
@@ -432,7 +432,7 @@ export function CandleViz({
       // Only Heikin Ashi is reachable from the backend's list and it ignores
       // the box size, but the movement-driven types share one signature, so
       // one is computed rather than the map being read a second way. The chart
-      // applies it to the bars it is fed, as `/trading` does.
+      // applies it to the bars it is fed, as `/charts` does.
       const transform = definition.transform?.(boxSize(chartSpec.bars))
 
       const style =
@@ -450,7 +450,7 @@ export function CandleViz({
       }
       // What the chart draws: the transform's elements, or the bars as given.
       // Under a transform the volume is the raw bars' summed onto the element
-      // they formed, as on `/trading`: a brick carries no volume of its own
+      // they formed, as on `/charts`: a brick carries no volume of its own
       // and a Kagi line keeps its thickness there.
       const elements = created.primaryBars()
       const bars = transform
@@ -460,7 +460,7 @@ export function CandleViz({
         : elements
 
       // Volume rides an overlay scale inside the price pane, as it does on
-      // `/trading`: it autoscales on its own and draws no second axis, so the
+      // `/charts`: it autoscales on its own and draws no second axis, so the
       // card keeps one price ladder. Bars with no traded volume draw none.
       addVolume(created, bars, theme.volumeColor(mode, appMode))
 

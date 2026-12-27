@@ -8,7 +8,7 @@ there is nothing here an external platform needs.
 
 **Nothing here evaluates an alert, and nothing here delivers one.** A chart
 alert is the chart's: it is defined on the chart, stored with the chart's own
-state, and it only fires while /trading is open. That is a deliberate limit and
+state, and it only fires while /charts is open. That is a deliberate limit and
 it is the reason this file is small.
 
 Delivery stays in the page, and that is the whole reason this does not send

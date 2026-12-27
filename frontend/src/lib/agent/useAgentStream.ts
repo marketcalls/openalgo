@@ -392,7 +392,7 @@ export interface UseAgentStreamOptions {
    * at mount, so the agent sees the chart as it currently is.
    */
   getChartContext?: () => Record<string, unknown> | null
-  /** Applied by the `/trading` terminal. */
+  /** Applied by the `/charts` terminal. */
   onChartCommand?: (commands: AgentChartCommand[]) => void
   /** Every frame, before the hook folds it in, for a panel that needs the raw feed. */
   onFrame?: (frame: AgentFrame) => void

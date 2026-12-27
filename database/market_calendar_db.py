@@ -15,7 +15,18 @@ from datetime import date, datetime, time
 from typing import Any, Dict, List, Optional, Tuple
 
 import pytz
-from sqlalchemy import BigInteger, Boolean, Column, Date, Index, Integer, String, create_engine
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Column,
+    Date,
+    Index,
+    Integer,
+    String,
+    create_engine,
+    inspect,
+)
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 from sqlalchemy.pool import NullPool
@@ -127,6 +138,18 @@ class HolidayExchange(Base):
     __table_args__ = (Index("idx_holiday_exchange", "holiday_id", "exchange_code"),)
 
 
+class AddedYear(Base):
+    """A year whose shipped holidays were added to this calendar.
+
+    It outlives the holidays themselves, so one an admin deletes is not added
+    again, and its key lets only one of two starts at the same moment add them.
+    """
+
+    __tablename__ = "market_calendar_added_years"
+
+    year = Column(Integer, primary_key=True, autoincrement=False)
+
+
 class MarketTiming(Base):
     """
     Stores custom market timings for each exchange.
@@ -155,6 +178,8 @@ def init_db():
             logger.debug("Market Calendar DB: Seeding holiday data")
             seed_holidays_2025()
             seed_holidays_2026()
+            AddedYear.query.delete()
+            db_session.commit()
             logger.debug("Market Calendar DB: Holiday data seeded successfully")
     except Exception as e:
         db_session.rollback()
@@ -535,6 +560,59 @@ def shipped_holidays_2026() -> list[dict]:
     return holidays_2026
 
 
+def shipped_holidays_2027() -> list[dict]:
+    """The 2027 holidays that fall on a weekday.
+
+    Source: NSE circulars NSE/CMTR/78111, NSE/FAOP/78112 and NSE/CD/78114 of
+    22 December 2026, and the commodity sessions as listed at
+    https://www.marketcalls.in/stock-market-holidays. Nothing trades on a
+    weekend without a special session, so holidays on one need no entry.
+
+    Diwali Laxmi Pujan is closed for every exchange: the exchanges announce the
+    Muhurat session's timings shortly before it.
+    """
+    shares = ["NSE", "BSE", "NFO", "BFO"]
+    currency = ["CDS", "BCD"]
+    commodity = ["MCX", "NCO"]
+    everything = shares + currency + commodity
+    morning = (time(9, 0), time(17, 0))
+    evening = (time(17, 0), time(23, 55))
+
+    def entry(day: date, description: str, closed: list[str], session: tuple = ()) -> dict:
+        start_end = [
+            int(IST.localize(datetime.combine(day, at)).timestamp() * 1000) for at in session
+        ]
+        return {
+            "date": day.isoformat(),
+            "description": description,
+            "holiday_type": "TRADING_HOLIDAY",
+            "closed": closed,
+            "open": [
+                {"exchange": exchange, "start_time": start_end[0], "end_time": start_end[1]}
+                for exchange in (commodity if session else ())
+            ],
+        }
+
+    most = shares + currency
+    return [
+        entry(date(2027, 1, 1), "New Year Day", [], morning),
+        entry(date(2027, 1, 26), "Republic Day", everything),
+        entry(date(2027, 2, 19), "Chhatrapati Shivaji Maharaj Jayanti", currency),
+        entry(date(2027, 3, 10), "Id-Ul-Fitr (Ramadan Eid)", most, evening),
+        entry(date(2027, 3, 22), "Holi", most, evening),
+        entry(date(2027, 3, 26), "Good Friday", everything),
+        entry(date(2027, 4, 1), "Annual Bank Closing", currency),
+        entry(date(2027, 4, 7), "Gudi Padwa", currency),
+        entry(date(2027, 4, 14), "Dr. Baba Saheb Ambedkar Jayanti", most, evening),
+        entry(date(2027, 4, 15), "Shri Ram Navami", most, evening),
+        entry(date(2027, 4, 19), "Shri Mahavir Jayanti", most, evening),
+        entry(date(2027, 5, 17), "Bakri Id", most, evening),
+        entry(date(2027, 5, 20), "Buddha Pournima", currency),
+        entry(date(2027, 6, 16), "Muharram", most, evening),
+        entry(date(2027, 10, 29), "Diwali Laxmi Pujan (Muhurat timings to come)", everything),
+    ]
+
+
 def _add_holiday(holiday_info: dict, year: int) -> None:
     """Add one calendar entry and its exchanges to the session, uncommitted."""
     holiday_date = datetime.strptime(holiday_info["date"], "%Y-%m-%d").date()
@@ -646,6 +724,24 @@ def get_holidays_by_year(year: int) -> list[dict[str, Any]]:
         return []
 
 
+def _usual_sessions(
+    exchanges: list[str], offsets: dict[str, dict[str, int]], midnight_ms: int
+) -> list[dict[str, Any]]:
+    """The regular hours of ``exchanges`` on the day that starts at ``midnight_ms``."""
+    sessions = []
+    for exchange in exchanges:
+        timings = offsets.get(exchange, DEFAULT_MARKET_TIMINGS.get(exchange))
+        if timings:
+            sessions.append(
+                {
+                    "exchange": exchange,
+                    "start_time": midnight_ms + timings["start_offset"],
+                    "end_time": midnight_ms + timings["end_offset"],
+                }
+            )
+    return sessions
+
+
 def _get_timing_offsets() -> dict[str, dict[str, int]]:
     """
     Get timing offsets from database or fallback to defaults.
@@ -726,27 +822,17 @@ def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
 
             # For SETTLEMENT_HOLIDAY, trading is open with normal hours
             if holiday.holiday_type == "SETTLEMENT_HOLIDAY":
-                result = []
-                for exchange in SUPPORTED_EXCHANGES:
-                    timings = timing_offsets.get(exchange, DEFAULT_MARKET_TIMINGS.get(exchange, {}))
-                    if timings:
-                        result.append(
-                            {
-                                "exchange": exchange,
-                                "start_time": midnight_epoch + timings["start_offset"],
-                                "end_time": midnight_epoch + timings["end_offset"],
-                            }
-                        )
+                result = _usual_sessions(SUPPORTED_EXCHANGES, timing_offsets, midnight_epoch)
                 _timings_cache.fill(cache_key, result, generation)
                 return result
 
-            # For regular TRADING_HOLIDAY, if all exchanges are closed, return empty
-            if closed_exchanges == set(SUPPORTED_EXCHANGES) and not open_with_timings:
-                _timings_cache.fill(cache_key, [], generation)
-                return []
-
-            # Build result with open exchanges only (closed exchanges not included)
+            # Only what the row opens trades on a day NSE is closed. When NSE
+            # stays open, so does every exchange the row does not name.
             result = list(open_with_timings.values())
+            if "NSE" not in closed_exchanges and query_date.weekday() < 5:
+                named = closed_exchanges | set(open_with_timings)
+                unnamed = [exchange for exchange in SUPPORTED_EXCHANGES if exchange not in named]
+                result += _usual_sessions(unnamed, timing_offsets, midnight_epoch)
             _timings_cache.fill(cache_key, result, generation)
             return result
 
@@ -754,33 +840,12 @@ def get_market_timings_for_date(query_date: date) -> list[dict[str, Any]]:
         # Weekend check is done AFTER holiday check so special sessions
         # on weekends (e.g., Sunday Muhurat) are honored above.
         if query_date.weekday() >= 5:
-            crypto_only = []
-            for exch in CRYPTO_EXCHANGES:
-                timings = timing_offsets.get(exch, DEFAULT_MARKET_TIMINGS.get(exch, {}))
-                if timings:
-                    crypto_only.append(
-                        {
-                            "exchange": exch,
-                            "start_time": midnight_epoch + timings["start_offset"],
-                            "end_time": midnight_epoch + timings["end_offset"],
-                        }
-                    )
+            crypto_only = _usual_sessions(list(CRYPTO_EXCHANGES), timing_offsets, midnight_epoch)
             _timings_cache.fill(cache_key, crypto_only, generation)
             return crypto_only
 
         # Normal trading day - return timings for all exchanges from DB
-        result = []
-        for exchange in SUPPORTED_EXCHANGES:
-            timings = timing_offsets.get(exchange, DEFAULT_MARKET_TIMINGS.get(exchange, {}))
-            if timings:
-                result.append(
-                    {
-                        "exchange": exchange,
-                        "start_time": midnight_epoch + timings["start_offset"],
-                        "end_time": midnight_epoch + timings["end_offset"],
-                    }
-                )
-
+        result = _usual_sessions(SUPPORTED_EXCHANGES, timing_offsets, midnight_epoch)
         _timings_cache.fill(cache_key, result, generation)
         return result
 
@@ -1012,7 +1077,8 @@ def is_market_holiday(query_date: date, exchange: str = None) -> bool:
 
     Args:
         query_date: The date to check
-        exchange: Optional exchange code to check specific exchange
+        exchange: The exchange to check. Without one the answer is NSE's, so a
+            day on which only currency or commodities close is not a holiday.
 
     Returns:
         True if it's a holiday (or weekend), False otherwise
@@ -1037,18 +1103,14 @@ def is_market_holiday(query_date: date, exchange: str = None) -> bool:
         if not holiday:
             return False
 
-        if exchange:
-            # Check if specific exchange is closed
-            exchange_info = HolidayExchange.query.filter(
-                HolidayExchange.holiday_id == holiday.id,
-                HolidayExchange.exchange_code == exchange.upper(),
-            ).first()
+        exchange_info = HolidayExchange.query.filter(
+            HolidayExchange.holiday_id == holiday.id,
+            HolidayExchange.exchange_code == (exchange or "NSE").upper(),
+        ).first()
 
-            if exchange_info:
-                return not exchange_info.is_open
-            return False  # Exchange not in holiday list means it's open
-
-        return True  # It's a holiday
+        if exchange_info:
+            return not exchange_info.is_open
+        return False  # Exchange not in holiday list means it's open
     except Exception as e:
         # Handle case where tables don't exist yet (fresh installation)
         # Fall back to simple weekend check
@@ -1293,11 +1355,73 @@ def correct_2026_calendar() -> list[tuple[str, str, str]] | None:
         return None
 
 
+def _was_added(year: int) -> bool:
+    return inspect(engine).has_table(AddedYear.__tablename__) and bool(AddedYear.query.get(year))
+
+
+def plan_2027_calendar() -> list[tuple[str, str, str]] | None:
+    """What adding the 2027 holidays to a stored calendar would do.
+
+    The calendar is seeded only into an empty table, so an existing install has
+    no 2027. They are added once (see AddedYear), and a date that already has a
+    holiday keeps the admin's own.
+
+    Returns:
+        None when no calendar is stored, which the seed handles. Otherwise one
+        ("add", date, description) per holiday to add.
+    """
+    if not Holiday.query.first():
+        return None
+    if _was_added(2027):
+        return []
+    taken = {
+        holiday.holiday_date.isoformat() for holiday in Holiday.query.filter(Holiday.year == 2027)
+    }
+    return [
+        ("add", entry["date"], entry["description"])
+        for entry in shipped_holidays_2027()
+        if entry["date"] not in taken
+    ]
+
+
+def add_2027_calendar() -> list[tuple[str, str, str]] | None:
+    """Add the 2027 holidays to a stored calendar, as plan_2027_calendar describes.
+
+    Returns:
+        The plan it applied, or None when no calendar is stored or the change
+        could not be made.
+    """
+    try:
+        steps = plan_2027_calendar()
+        if steps is None or _was_added(2027):
+            return steps
+        adding = {day for _action, day, _description in steps}
+        AddedYear.__table__.create(engine, checkfirst=True)
+        db_session.add(AddedYear(year=2027))
+        try:
+            db_session.flush()
+        except IntegrityError:
+            db_session.rollback()
+            return []  # another start added them meanwhile
+        for entry in shipped_holidays_2027():
+            if entry["date"] in adding:
+                _add_holiday(entry, 2027)
+        db_session.commit()
+        clear_market_calendar_cache()
+        logger.info(f"Market Calendar DB: added {len(steps)} holiday(s) for 2027")
+        return steps
+    except Exception as e:
+        db_session.rollback()
+        logger.exception(f"Market Calendar DB: could not add the 2027 holidays: {e}")
+        return None
+
+
 def ensure_market_calendar_tables_exists():
     """Wrapper function for parallel initialization"""
     init_db()
     # An install still on the first 2026 calendar gets the corrected one
     correct_2026_calendar()
+    add_2027_calendar()
     # Seed market timings if not present
     seed_market_timings()
     migrate_fo_close_dec_2026()

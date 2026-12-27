@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { isActiveRoute, navItems } from '@/config/navigation'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
-import { LG_UP_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
+import { LG_UP_QUERY, PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { AccountControls } from './AccountControls'
 import { BrandMark } from './BrandMark'
@@ -50,14 +50,15 @@ export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps) {
     lg: useMediaQuery(BREAKPOINT_QUERY.lg),
     xl: useMediaQuery(BREAKPOINT_QUERY.xl),
   }
+  // A phone has no tabs; its menu button lists every page.
+  const phone = useMediaQuery(PHONE_QUERY)
   const overflowItems = navItems.filter((item) => item.collapseBelow && !shown[item.collapseBelow])
   const moreActive = overflowItems.some((item) => isActive(item.href))
 
   return (
     <nav
       aria-label="Main"
-      // Pinned under the Analyzer draft tape, whose height AppChrome sets as --tape-h.
-      className="sticky top-(--tape-h) z-40 w-full border-b border-line bg-canvas [--tw-border-style:var(--rule-style)]"
+      className="sticky top-0 z-40 w-full border-b border-line bg-canvas [--tw-border-style:var(--rule-style)]"
     >
       <div
         data-testid="navbar-row"
@@ -99,7 +100,7 @@ export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps) {
               item.collapseBelow && COLLAPSE[item.collapseBelow],
               active ? TAB_CURRENT : TAB_IDLE
             )
-            // Flask-served pages (e.g. /trading) need a full page load,
+            // Flask-served pages (e.g. /charts) need a full page load,
             // not client-side routing.
             return item.external ? (
               <a
@@ -163,7 +164,7 @@ export function Navbar({ menuOpen, onMenuOpenChange }: NavbarProps) {
         <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-3">
           <UpdateBadge />
           <div className="flex items-center md:gap-1">
-            <AccountControls />
+            <AccountControls menu={phone ? 'account' : 'pages'} />
           </div>
         </div>
       </div>

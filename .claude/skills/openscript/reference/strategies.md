@@ -34,9 +34,9 @@ one that trades is the one somebody has to be able to audit at speed.
 If the answer is "it should draw, and also trade", it is a strategy. Every
 strategy can plot.
 
-## What `/trading` draws of a study
+## What `/charts` draws of a study
 
-From openalgo-script 0.8.0 (the pin is 0.9.0), `/trading` draws two things
+From openalgo-script 0.8.0 (the pin is 0.9.0), `/charts` draws two things
 0.5.0 did not, because the platform tells the chart adapter which chart version
 it draws on:
 
@@ -161,7 +161,7 @@ if session.isLastBar                   // the INSTRUMENT's own session
 when trading stopped early, and it does not wait for a new bar to appear, which
 would arrive after the close. It is a value, not a call.
 
-It works on `/trading` and in a backtest, and the server runner refuses it in
+It works on `/charts` and in a backtest, and the server runner refuses it in
 this version: the runner states `session.isFirstBar` only. For a strategy that
 is deployed, square off on the script's own clock, which the runner serves,
 with a window that ends before the session does:
@@ -205,7 +205,7 @@ from the compiler, so it is right for the version actually installed.
 
 A strategy deployed on an instrument runs in the platform's own runner, not on
 the chart, and that runner refuses some programs that compile and backtest on
-`/trading`. It refuses them when the strategy is started, before any order, with
+`/charts`. It refuses them when the strategy is started, before any order, with
 a line in the run log:
 
 - **`exit` and `order.bracket`.** The runner cannot send a stop and a target as
@@ -237,7 +237,7 @@ A compile is not a backtest and a backtest is not a live run.
 
 1. `validate.mjs` says the compiler accepted it. That is all it says. Nothing
    here has run a single bar.
-2. Backtest it in `/trading`. Read the trade list, not the equity curve: the
+2. Backtest it in `/charts`. Read the trade list, not the equity curve: the
    curve hides a strategy that took three trades. A `"lookahead"` read
    (`OS8005`) gives the backtest a higher timeframe bar's final value from its
    first bar, so a strategy that trades on one is tested on numbers it could

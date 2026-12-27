@@ -703,9 +703,9 @@ describe('order event hooks on the shared connection', () => {
     }
 
     renderAt(
-      '/trading',
+      '/charts',
       <Route element={<Layout />}>
-        <Route path="/trading" element={<Panels />} />
+        <Route path="/charts" element={<Panels />} />
       </Route>
     )
     await screen.findByText('panels')

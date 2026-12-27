@@ -2,7 +2,7 @@
 
 ## Enable Semi-Auto Order Mode
 
-Open **API Key** (`/apikey`) from the profile menu and switch **Order Mode** to **Semi-Auto**. Open **Action Center** from the same menu, or visit `/action-center`. Its **Toggle Order Mode** button returns to API Key settings.
+Open **API Key** (`/apikey`) from the profile menu and switch **Order Mode** to **Semi-Auto**. Open **Action Center** from the side rail, or visit `/action-center`. Its **Toggle Order Mode** button returns to API Key settings.
 
 Auto/Semi-Auto and Live/Analyze are separate settings. Supported placements in Semi-Auto are queued for approval. Analyzer execution branches can run directly in the sandbox before live-order approval routing; use [Analyzer Mode](../15-analyzer-mode/README.md) to rehearse and verify the response's mode.
 
