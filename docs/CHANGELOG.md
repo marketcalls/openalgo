@@ -51,6 +51,9 @@ fix, live in [docs/releases](releases/).
 - Nothing ends until the closing order has filled completely. One that is
   rejected, cancelled or filled in part changes nothing, and neither does a
   close of another contract, product or mode.
+- **Closing a delivery (CNC) position ends only what was traded that day.** Shares
+  bought earlier are in your holdings and are not sold by it, so they stay with
+  the strategy and no profit is booked for them.
 - **What is not covered:** **Close All** in Live, because the broker does not say
   which orders it placed, and a position closed in the broker's own app. An
   intraday position then ends with the day; any other stays with the strategy.
@@ -62,7 +65,8 @@ fix, live in [docs/releases](releases/).
   first start. The profit or loss of the broker's own square-off is not known to
   OpenAlgo, so a strategy's total does not include it. A delivery or carry
   forward position you closed by hand before the upgrade still shows, because
-  its closing order was not recorded.
+  its closing order was not recorded. Delivery shares a strategy traded earlier
+  on the day you upgrade are not ended by a close until the next trading day.
 - **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
   only a strategy's own orders again.
 
@@ -76,11 +80,17 @@ fix, live in [docs/releases](releases/).
 - **What is not known is said, not guessed.** With a broker that sends OpenAlgo no
   order updates, today's orders are checked against its order book. An order
   of an earlier day that cannot be checked is listed as not confirmed.
+- **Delivery (CNC) shares count on the day they are traded.** From the next
+  trading day they are in your holdings, and the position shows only that day's
+  trades, so a strategy's part does too. When it already held shares, the price
+  of its part is not given, because its average includes the older ones. The
+  strategy's own quantity and P&L still cover all its shares.
 - A position from before Live and Sandbox were counted apart can be given to one
   of them without stopping OpenAlgo.
 - **Upgrade from 2.0.4.4:** there is nothing to set, and nothing about how orders
   are placed changes. Positions opened before the upgrade carry the names their
-  orders were sent with.
+  orders were sent with. Delivery shares a strategy traded earlier on the day
+  you upgrade are listed as not confirmed until the next trading day.
 
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 

@@ -128,6 +128,7 @@ class Install:
             )
 
     def separate(self):
+        book.add_missing_columns(self.engine)
         return migration.separate_modes(self.engine, self.sandbox)
 
     def rows(self, table):
@@ -246,6 +247,7 @@ def test_an_order_that_never_filled_does_not_put_its_leg_in_doubt(install):
 def test_ids_and_figures_are_kept(install):
     install.leg("Live only", quantity=-7.5, average=431.25, realized=1234.5)
     install.tag("Live only", BROKER_ID)
+    book.add_missing_columns(install.engine)
     before = {table: install.rows(table) for table in ("strategy_positions", "strategy_order_tags")}
 
     install.separate()
@@ -270,6 +272,7 @@ def test_a_second_run_changes_nothing(install):
 def test_an_interrupted_run_leaves_the_old_book_and_the_next_one_finishes(install, monkeypatch):
     install.leg("Live only")
     install.tag("Live only", BROKER_ID)
+    book.add_missing_columns(install.engine)
     rows, schema = install.rows("strategy_positions"), install.schema()
 
     def killed(_conn):
@@ -290,7 +293,6 @@ def test_the_upgraded_tables_are_the_ones_a_new_install_gets(install, tmp_path):
     install.leg("Live only")
     book.Base.metadata.create_all(install.engine)
     install.separate()
-    book.add_missing_columns(install.engine)
     new = create_engine(f"sqlite:///{(tmp_path / 'new.db').as_posix()}", poolclass=NullPool)
     book.Base.metadata.create_all(new)
 

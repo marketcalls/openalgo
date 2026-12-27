@@ -59,7 +59,8 @@ class PositionLeg(TypedDict):
 
     ``average_price`` None says that OpenAlgo does not know what was paid, so no
     P&L can be worked out from it. ``confirmed`` False is an order whose fill was
-    not seen: it may hold something or nothing.
+    not seen, or delivery shares that OpenAlgo cannot tell from the holdings: it
+    may hold something or nothing.
     """
 
     symbol: str
@@ -132,6 +133,9 @@ class _Fill(NamedTuple):
 def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> StrategyPositions:
     """What each of a user's strategies holds in one mode, by contract.
 
+    It adds up to the position book, so delivery shares count in the session
+    that traded them. From the next one on they are holdings.
+
     Args:
         user_id: The trader, from their session.
         mode: The book to read.
@@ -146,9 +150,9 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     shares: dict[_Holder, _Share] = {}
     for leg in book["legs"]:
         shares.setdefault(_holder(leg), _Share()).add(leg)
-    unconfirmed: list[_Holder] = []
+    unconfirmed = [_holder(leg) for leg in book["unknown_legs"]]
     if mode == LIVE and book["unfilled_orders"] and user_id not in get_order_update_status():
-        unconfirmed = _settle(shares, book["unfilled_orders"], user_id, broker)
+        unconfirmed += _settle(shares, book["unfilled_orders"], user_id, broker)
 
     # An order without a product, which the sandbox's Close left in books before
     # it was recognised as a close, belongs to no position.
@@ -160,7 +164,7 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     )
     return {
         "legs": [_leg(holder, names, share) for holder, share in shares.items() if holder.product]
-        + [_leg(holder, names, None) for holder in unconfirmed],
+        + [_leg(holder, names, None) for holder in dict.fromkeys(unconfirmed)],
         "undecided": [
             {
                 "strategy": leg["strategy"],

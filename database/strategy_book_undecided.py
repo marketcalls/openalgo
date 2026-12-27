@@ -37,6 +37,7 @@ def take_back_mixed_legs() -> None:
             legs: list[Any] = held.all()
             if len(legs) == 1:
                 legs[0].mode = book.UNDECIDED
+                legs[0].session_start_quantity = None
         book.db_session.commit()
     finally:
         book.db_session.remove()

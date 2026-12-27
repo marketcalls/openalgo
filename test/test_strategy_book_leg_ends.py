@@ -31,12 +31,14 @@ import subscribers.strategy_book_subscriber as subscriber
 import utils.event_bus as event_bus
 from database.strategy_book_undecided import settle_undecided
 from events import OrderPlacedEvent, OrderUpdateEvent, PositionClosedEvent
+from services.position_strategies_service import strategy_positions
 
 USER = "leg-ends-user"
 KEY = "leg-ends-api-key"
 OTHER_KEY = "someone-elses-api-key"
 SBIN: dict[str, Any] = {"symbol": "SBIN", "exchange": "NSE", "product": "MIS"}
-CARRIED: dict[str, Any] = {**SBIN, "product": "CNC"}
+CARRIED: dict[str, Any] = {"symbol": "NIFTY30DEC26FUT", "exchange": "NFO", "product": "NRML"}
+DELIVERY: dict[str, Any] = {**SBIN, "product": "CNC"}
 
 
 class DirectBus:
@@ -128,8 +130,8 @@ def on_the_next_day(monkeypatch):
     ("where", "left"),
     [
         (SBIN, (0.0, 0.0)),
+        (DELIVERY, (100.0, 500.0)),
         (CARRIED, (100.0, 500.0)),
-        ({"symbol": "NIFTY30DEC26FUT", "exchange": "NFO", "product": "NRML"}, (100.0, 500.0)),
         ({"symbol": "BTCUSDFUT", "exchange": "CRYPTO", "product": "MIS"}, (100.0, 500.0)),
     ],
 )
@@ -226,7 +228,7 @@ def test_closing_a_position_ends_every_leg_in_it_at_the_fill_price(bus):
 
 def test_a_close_leaves_other_contracts_products_users_and_the_other_mode_alone(bus):
     trade(bus, "1", "BUY", 100, 500.0)
-    trade(bus, "2", "BUY", 100, 500.0, **CARRIED)
+    trade(bus, "2", "BUY", 100, 500.0, **DELIVERY)
     trade(bus, "3", "BUY", 100, 500.0, symbol="INFY")
     trade(bus, "4", "BUY", 100, 500.0, exchange="BSE", strategy="On BSE")
     trade(bus, "5", "BUY", 100, 500.0, key=OTHER_KEY, strategy="Someone else's")
@@ -433,6 +435,145 @@ def test_a_close_and_its_fill_arriving_together_end_the_leg(bus, monkeypatch):
     assert the_leg()["quantity"] == 0.0
 
 
+# Delivery shares, which are holdings from the next session on.
+
+
+@pytest.mark.parametrize(
+    ("today", "closed", "left"),
+    [
+        ([], ("SELL", 5), (10.0, 500.0, 0.0)),
+        ([("BUY", 10)], ("SELL", 10), (10.0, 510.0, 200.0)),
+        ([("SELL", 4)], ("BUY", 4), (10.0, 512.0, 80.0)),
+        ([("SELL", 10)], ("BUY", 10), (10.0, 530.0, 200.0)),
+        ([("SELL", 15)], ("BUY", 15), (10.0, 530.0, 150.0)),
+    ],
+)
+def test_a_close_ends_todays_part_of_a_delivery_leg_and_keeps_its_holdings(
+    bus, monkeypatch, today, closed, left
+):
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    on_the_next_day(monkeypatch)
+    for number, (action, quantity) in enumerate(today, start=2):
+        trade(bus, str(number), action, quantity, 520.0, **DELIVERY)
+
+    side, size = closed
+    bus.publish(closing("8", **DELIVERY))
+    bus.publish(fill("8", side, size, 530.0, **DELIVERY))
+
+    leg = the_leg()
+    assert (leg["quantity"], leg["average_price"], leg["realized_pnl"]) == left
+
+
+def test_a_close_ends_what_was_bought_by_hand_and_not_a_strategys_holdings(bus, monkeypatch):
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    on_the_next_day(monkeypatch)
+    trade(bus, "2", "BUY", 5, 520.0, strategy="chart-trading", **DELIVERY)
+
+    bus.publish(closing("3", **DELIVERY))
+    bus.publish(fill("3", "SELL", 5, 530.0, **DELIVERY))
+
+    legs = {leg["strategy"]: leg for leg in book.get_strategy_legs("live")}
+    assert {name: (leg["quantity"], leg["realized_pnl"]) for name, leg in legs.items()} == {
+        "EMA Cross": (10.0, 0.0),
+        "chart-trading": (0.0, 50.0),
+    }
+
+
+@pytest.mark.parametrize(
+    ("today", "closed", "since", "left"),
+    [
+        ([("BUY", 10)], ("SELL", 10), ("BUY", 3), 13.0),
+        ([("BUY", 10)], ("SELL", 10), ("SELL", 4), 6.0),
+        ([("BUY", 10)], ("SELL", 10), ("SELL", 10), 0.0),
+        ([("SELL", 10)], ("BUY", 10), ("BUY", 10), 10.0),
+        ([], ("SELL", 5), ("SELL", 10), 0.0),
+    ],
+)
+def test_a_close_never_leaves_a_delivery_leg_more_than_its_strategy_holds(
+    bus, monkeypatch, today, closed, since, left
+):
+    """The strategy trades between the close and its fill, out of its holdings if it must."""
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    on_the_next_day(monkeypatch)
+    for number, (action, quantity) in enumerate(today, start=2):
+        trade(bus, str(number), action, quantity, 520.0, **DELIVERY)
+
+    bus.publish(closing("8", **DELIVERY))
+    action, quantity = since
+    trade(bus, "9", action, quantity, 525.0, **DELIVERY)
+    side, size = closed
+    bus.publish(fill("8", side, size, 530.0, **DELIVERY))
+
+    assert the_leg()["quantity"] == left
+
+
+def test_shares_bought_back_at_an_unknown_price_are_not_booked_as_free(bus, monkeypatch):
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    on_the_next_day(monkeypatch)
+    trade(bus, "2", "SELL", 10, 520.0, **DELIVERY)
+
+    bus.publish(closing("3", **DELIVERY))
+    bus.publish(fill("3", "BUY", 10, 0.0, **DELIVERY))
+
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, 200.0)
+
+
+@pytest.mark.parametrize(
+    "where", [CARRIED, {"symbol": "BTCINR", "exchange": "CRYPTO", "product": "CNC"}]
+)
+def test_a_close_ends_a_carried_leg_and_crypto_spot_whole(bus, monkeypatch, where):
+    trade(bus, "1", "BUY", 10, 500.0, **where)
+    on_the_next_day(monkeypatch)
+
+    bus.publish(closing("2", **where))
+    bus.publish(fill("2", "SELL", 10, 530.0, **where))
+
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (0.0, 300.0)
+
+
+def test_a_close_ends_nothing_of_a_delivery_leg_traded_on_the_day_of_the_upgrade(bus):
+    """The older version did not keep how many of the shares were holdings."""
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    book.db_session.query(book.StrategyPosition).update({"session_start_quantity": None})
+    book.db_session.commit()
+    book.db_session.remove()
+    trade(bus, "2", "BUY", 5, 520.0, **DELIVERY)
+
+    bus.publish(closing("3", **DELIVERY))
+    bus.publish(fill("3", "SELL", 15, 530.0, **DELIVERY))
+
+    assert (the_leg()["quantity"], the_leg()["realized_pnl"]) == (15.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("today", "closed", "left"),
+    [
+        ([], ("SELL", 5), (100.0, 400.0, 70.0)),
+        ([("BUY", 100)], ("SELL", 100), (100.0, 450.0, 6070.0)),
+        ([("SELL", 100)], ("BUY", 100), (100.0, 510.0, 10070.0)),
+    ],
+)
+def test_a_close_keeps_the_holdings_of_an_undecided_delivery_leg(bus, today, closed, left):
+    undecided_leg(100.0, **DELIVERY)
+    for number, (action, quantity) in enumerate(today, start=1):
+        trade(bus, str(number), action, quantity, 500.0, **DELIVERY)
+
+    side, size = closed
+    bus.publish(closing("8", **DELIVERY))
+    bus.publish(fill("8", side, size, 510.0, **DELIVERY))
+
+    assert counted("live") == left
+    assert counted("sandbox") == (100.0, 400.0, 70.0)
+    settle_undecided("EMA Cross", "live", USER)
+    assert counted("live") == left
+
+    # The settled leg still knows which of its shares are holdings.
+    trade(bus, "9", "BUY", 7, 510.0, **DELIVERY)
+    bus.publish(closing("10", **DELIVERY))
+    bus.publish(fill("10", "SELL", 7, 510.0, **DELIVERY))
+    assert the_leg()["quantity"] == 100.0
+
+
 # The screens and the sandbox, through their own code.
 
 
@@ -478,7 +619,6 @@ def sandbox(bus, monkeypatch):
     """The sandbox's own engine, holding 10 RELIANCE that a strategy bought at 2500."""
     import services.place_smart_order_service as smart_orders
     from sandbox.execution_engine import ExecutionEngine
-    from sandbox.order_manager import OrderManager
 
     prepare_databases()
     reset_user(USER)
@@ -490,22 +630,32 @@ def sandbox(bus, monkeypatch):
     monkeypatch.setattr(smart_orders, "get_auth_token_broker", lambda _key: ("token", "any"))
     monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: USER)
 
+    sandbox_order(bus, "BUY", 10)
+    assert held("sandbox") == {("EMA Cross", "RELIANCE", "CNC"): 10.0}
+    price["now"] = 2510.0
+    yield
+    release_sessions()
+
+
+def sandbox_order(bus, action, quantity, strategy="EMA Cross"):
+    from sandbox.order_manager import OrderManager
+
     ok, answer, _status = OrderManager(USER).place_order(
         {
             "symbol": "RELIANCE",
             "exchange": "NSE",
-            "action": "BUY",
-            "quantity": 10,
+            "action": action,
+            "quantity": quantity,
             "price_type": "MARKET",
             "product": "CNC",
-            "strategy": "EMA Cross",
+            "strategy": strategy,
         }
     )
     assert ok, answer
     bus.publish(
         OrderPlacedEvent(
             mode="analyze",
-            strategy="EMA Cross",
+            strategy=strategy,
             symbol="RELIANCE",
             exchange="NSE",
             product="CNC",
@@ -513,10 +663,19 @@ def sandbox(bus, monkeypatch):
             api_key=KEY,
         )
     )
-    assert held("sandbox") == {("EMA Cross", "RELIANCE", "CNC"): 10.0}
-    price["now"] = 2510.0
-    yield
-    release_sessions()
+
+
+def on_the_day_the_shares_are_holdings(monkeypatch):
+    from database.sandbox_db import SandboxPositions, db_session
+    from sandbox.holdings_manager import HoldingsManager
+
+    db_session.query(SandboxPositions).filter_by(user_id=USER).update(
+        {"created_at": datetime.now() - timedelta(days=2)}
+    )
+    db_session.commit()
+    settled, message = HoldingsManager(USER).process_t1_settlement()
+    assert settled, message
+    on_the_next_day(monkeypatch)
 
 
 def test_close_on_the_positions_page_ends_the_leg_in_the_sandbox(sandbox, monkeypatch):
@@ -536,6 +695,42 @@ def test_closing_every_sandbox_position_ends_the_leg(sandbox):
     assert ok and answer["closed_positions"] == 1
     assert held("sandbox") == {("EMA Cross", "RELIANCE", "CNC"): 0.0}
     assert the_leg("sandbox")["today_realized_pnl"] == 100.0
+
+
+@pytest.mark.parametrize(
+    ("today", "expected"), [([], []), ([("BUY", 7)], [7.0]), ([("SELL", 10)], [-10.0])]
+)
+def test_the_next_days_delivery_position_is_what_the_strategy_traded_that_day(
+    bus, sandbox, monkeypatch, today, expected
+):
+    from sandbox.position_manager import PositionManager
+
+    on_the_day_the_shares_are_holdings(monkeypatch)
+    for action, quantity in today:
+        sandbox_order(bus, action, quantity)
+
+    ok, answer, _status = PositionManager(USER).get_open_positions(update_mtm=False)
+
+    assert ok and [float(row["quantity"]) for row in answer["data"]] == expected
+    legs = strategy_positions(USER, "sandbox", None)["legs"]
+    assert [leg["quantity"] for leg in legs] == expected
+
+
+def test_closing_the_next_days_sandbox_position_keeps_the_holdings(bus, sandbox, monkeypatch):
+    from database.sandbox_db import SandboxHoldings
+
+    on_the_day_the_shares_are_holdings(monkeypatch)
+    sandbox_order(bus, "BUY", 7, strategy="chart-trading")
+
+    ok, answer, _status = sandbox_service.sandbox_close_position({}, KEY, {})
+
+    assert ok and answer["closed_positions"] == 1
+    (holding,) = SandboxHoldings.query.filter_by(user_id=USER)
+    assert float(holding.quantity) == 10.0
+    assert held("sandbox") == {
+        ("EMA Cross", "RELIANCE", "CNC"): 10.0,
+        ("chart-trading", "RELIANCE", "CNC"): 0.0,
+    }
 
 
 def test_an_api_order_that_borrows_the_name_of_a_close_ends_nothing(bus):
@@ -570,6 +765,8 @@ def test_a_book_from_before_gains_its_columns_and_keeps_its_rows(bus):
     added = {
         "strategy_order_tags": {"closes_position", "action"},
         "strategy_pending_fills": {"completes_order"},
+        "strategy_positions": {"session_start_quantity"},
+        "strategy_carried_legs": {"session_start_quantity"},
     }
     with book.engine.begin() as conn:
         for table, names in added.items():
@@ -603,6 +800,33 @@ def test_the_upgrade_script_adds_the_columns_once(bus, monkeypatch, capsys):
     assert "[OK] Added strategy_order_tags.closes_position" in run()
     assert "Up to date" in run("--status")
     assert "[SKIP]" in run()
+
+
+def test_a_close_ends_nothing_of_a_delivery_leg_that_2044_booked_into(bus, monkeypatch):
+    """After a downgrade: 2.0.4.4 moves the day on, and keeps neither the start nor the mode."""
+    trade(bus, "1", "BUY", 10, 500.0, **DELIVERY)
+    on_the_next_day(monkeypatch)
+    book.db_session.add(
+        book.StrategyOrderTag(
+            orderid="2",
+            user_id=USER,
+            strategy="EMA Cross",
+            mode=book.UNDECIDED,
+            applied_quantity=5.0,
+            **DELIVERY,
+        )
+    )
+    book.db_session.query(book.StrategyPosition).update(
+        {"quantity": 15.0, "trade_date": book._session_date()}
+    )
+    book.db_session.commit()
+
+    book.init_strategy_book_db()
+    settle_undecided("EMA Cross", "live", USER)
+    bus.publish(closing("3", **DELIVERY))
+    bus.publish(fill("3", "SELL", 5, 530.0, **DELIVERY))
+
+    assert the_leg()["quantity"] == 15.0
 
 
 def test_the_older_version_can_still_write_to_the_book(bus):
