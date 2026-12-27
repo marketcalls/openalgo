@@ -272,3 +272,251 @@ class TestModeSegregation:
         self.mon._states[key] = _long(current_sl=95.0, mode="analyze")
         self.mon._on_tick(_tick("NIFTY25JUN2623600CE", "NFO", 94.0))
         assert len(fired) == 1
+
+
+# ----------------------------------------------------- live exit position read
+def _exit_state(**over):
+    state = {
+        "symbol": "NIFTY25JUN2623600CE",
+        "exchange": "NFO",
+        "product": "NRML",
+        "mode": "live",
+        "side": "BUY",
+        "entry_price": 100.0,
+        "current_sl": 90.0,
+        "initial_sl": 90.0,
+        "target": 0.0,
+        "trailing_enabled": False,
+        "trailing_step": 0.0,
+        "highest_price": 100.0,
+        "lowest_price": 100.0,
+    }
+    state.update(over)
+    return state
+
+
+def _book(quantity, symbol="NIFTY25JUN2623600CE", exchange="NFO", product="NRML"):
+    return {
+        "status": "success",
+        "data": [
+            {
+                "symbol": symbol,
+                "exchange": exchange,
+                "product": product,
+                "quantity": quantity,
+            }
+        ],
+    }
+
+
+class TestLiveExitPositionRead:
+    """A failed position-book read must not look like a verified flat book."""
+
+    def setup_method(self):
+        self.mon = ScalpingRiskMonitor()
+        self.mon._states = {}
+        self.mon._exit_inflight = set()
+        self.mon._last_exit_attempt = {}
+        self.mon._last_persist = {}
+        self.mon._last_emit = {}
+        self.deleted = []
+        self.exits = []
+
+    def _arm(self, monkeypatch, state=None):
+        import database.scalping_db as scalping_db
+
+        state = state or _exit_state()
+        key = mod._slkey(state["symbol"], state["exchange"], state["product"])
+        self.mon._states[key] = state
+        monkeypatch.setattr(self.mon, "_mode", lambda: "live")
+        monkeypatch.setattr(self.mon, "_resolve_auth", lambda: ("test-api-key", None, None))
+        monkeypatch.setattr(self.mon, "_unsubscribe", lambda _symbols: None)
+        monkeypatch.setattr(self.mon, "_emit_update", lambda *_args, **_kwargs: None)
+        monkeypatch.setattr(
+            scalping_db, "delete_sl_state", lambda *args, **kwargs: self.deleted.append(args)
+        )
+        return key, state
+
+    def _patch_book(self, monkeypatch, responder):
+        import services.positionbook_service as positionbook_service
+
+        monkeypatch.setattr(positionbook_service, "get_positionbook", responder)
+
+    def _patch_exit(self, monkeypatch):
+        import blueprints.scalping as scalping_bp
+
+        def reducing_exit(symbol, exchange, product, action, quantity, *_auth):
+            self.exits.append(
+                {
+                    "symbol": symbol,
+                    "exchange": exchange,
+                    "product": product,
+                    "action": action,
+                    "quantity": quantity,
+                }
+            )
+            return True, {"status": "success"}, 200
+
+        monkeypatch.setattr(scalping_bp, "_reducing_exit", reducing_exit)
+
+    def test_positionbook_exception_keeps_stop_and_retries(self, monkeypatch):
+        key, state = self._arm(monkeypatch)
+        self._patch_exit(monkeypatch)
+
+        def boom(**_kwargs):
+            raise TimeoutError("broker timed out")
+
+        self._patch_book(monkeypatch, boom)
+        self.mon._exit_worker(key, dict(state), "sl", 89.0)
+
+        assert key in self.mon._states
+        assert self.deleted == []
+        assert self.exits == []
+
+        self._patch_book(monkeypatch, lambda **_kwargs: (True, _book(75), 200))
+        self.mon._exit_worker(key, dict(state), "sl", 89.0)
+
+        assert self.exits == [
+            {
+                "symbol": "NIFTY25JUN2623600CE",
+                "exchange": "NFO",
+                "product": "NRML",
+                "action": "SELL",
+                "quantity": 75,
+            }
+        ]
+        assert key not in self.mon._states
+        assert self.deleted == [("NIFTY25JUN2623600CE", "NFO", "NRML")]
+
+    def test_positionbook_error_response_keeps_stop_and_retries(self, monkeypatch):
+        key, state = self._arm(monkeypatch)
+        self._patch_exit(monkeypatch)
+        self._patch_book(
+            monkeypatch,
+            lambda **_kwargs: (False, {"status": "error", "message": "rate limited"}, 429),
+        )
+        self.mon._exit_worker(key, dict(state), "sl", 89.0)
+
+        assert key in self.mon._states
+        assert self.deleted == []
+        assert self.exits == []
+
+        self._patch_book(monkeypatch, lambda **_kwargs: (True, _book(75), 200))
+        self.mon._exit_worker(key, dict(state), "target", 121.0)
+
+        assert len(self.exits) == 1
+        assert self.exits[0]["quantity"] == 75
+        assert key not in self.mon._states
+
+    def test_verified_flat_position_clears_stop_without_exit(self, monkeypatch):
+        key, state = self._arm(monkeypatch)
+        self._patch_exit(monkeypatch)
+        self._patch_book(
+            monkeypatch, lambda **_kwargs: (True, {"status": "success", "data": []}, 200)
+        )
+        self.mon._exit_worker(key, dict(state), "sl", 89.0)
+
+        assert self.exits == []
+        assert key not in self.mon._states
+        assert self.deleted == [("NIFTY25JUN2623600CE", "NFO", "NRML")]
+
+    def test_verified_zero_quantity_clears_stop_without_exit(self, monkeypatch):
+        key, state = self._arm(monkeypatch)
+        self._patch_exit(monkeypatch)
+        self._patch_book(monkeypatch, lambda **_kwargs: (True, _book(0), 200))
+        self.mon._exit_worker(key, dict(state), "sl", 89.0)
+
+        assert self.exits == []
+        assert key not in self.mon._states
+        assert self.deleted == [("NIFTY25JUN2623600CE", "NFO", "NRML")]
+
+    def test_fractional_crypto_quantity_is_not_truncated_to_zero(self, monkeypatch):
+        state = _exit_state(symbol="BTCUSD.P", exchange="CRYPTO", product="NRML")
+        key, state = self._arm(monkeypatch, state)
+        self._patch_exit(monkeypatch)
+        self._patch_book(
+            monkeypatch,
+            lambda **_kwargs: (True, _book(0.5, symbol="BTCUSD.P", exchange="CRYPTO"), 200),
+        )
+        self.mon._exit_worker(key, dict(state), "sl", 89.0)
+
+        assert self.exits == [
+            {
+                "symbol": "BTCUSD.P",
+                "exchange": "CRYPTO",
+                "product": "NRML",
+                "action": "SELL",
+                "quantity": 0.5,
+            }
+        ]
+        assert isinstance(self.exits[0]["quantity"], float)
+        assert key not in self.mon._states
+
+    def test_live_net_qty_distinguishes_failure_from_flat_and_keeps_fraction(self, monkeypatch):
+        def boom(**_kwargs):
+            raise ConnectionError("502")
+
+        self._patch_book(monkeypatch, boom)
+        assert (
+            self.mon._live_net_qty("BTCUSD.P", "CRYPTO", "NRML", "k", None, None) is None
+        )
+
+        self._patch_book(
+            monkeypatch,
+            lambda **_kwargs: (False, {"status": "error", "message": "unavailable"}, 503),
+        )
+        assert (
+            self.mon._live_net_qty("BTCUSD.P", "CRYPTO", "NRML", "k", None, None) is None
+        )
+
+        self._patch_book(
+            monkeypatch, lambda **_kwargs: (True, {"status": "success", "data": []}, 200)
+        )
+        assert self.mon._live_net_qty("BTCUSD.P", "CRYPTO", "NRML", "k", None, None) == 0
+
+        self._patch_book(
+            monkeypatch,
+            lambda **_kwargs: (True, _book("0.5", symbol="BTCUSD.P", exchange="CRYPTO"), 200),
+        )
+        assert self.mon._live_net_qty("BTCUSD.P", "CRYPTO", "NRML", "k", None, None) == 0.5
+
+    def test_exit_order_qty_keeps_whole_numbers_as_int_and_fractions_as_float(self):
+        assert mod._exit_order_qty(75) == 75
+        assert isinstance(mod._exit_order_qty(75.0), int)
+        assert mod._exit_order_qty(-10) == 10
+        assert mod._exit_order_qty(0.5) == 0.5
+        assert isinstance(mod._exit_order_qty(0.5), float)
+        assert mod._exit_order_qty(-0.5) == 0.5
+
+    def test_order_schema_keeps_integer_equity_and_fractional_crypto_quantities(self):
+        from restx_api.schemas import OrderSchema
+
+        schema = OrderSchema()
+        equity = schema.load(
+            {
+                "apikey": "k",
+                "strategy": "Scalping",
+                "exchange": "NSE",
+                "symbol": "SBIN",
+                "action": "SELL",
+                "quantity": 10,
+                "pricetype": "MARKET",
+                "product": "MIS",
+            }
+        )
+        crypto = schema.load(
+            {
+                "apikey": "k",
+                "strategy": "Scalping",
+                "exchange": "CRYPTO",
+                "symbol": "BTCUSD.P",
+                "action": "SELL",
+                "quantity": 0.5,
+                "pricetype": "MARKET",
+                "product": "NRML",
+            }
+        )
+        assert equity["quantity"] == 10
+        assert isinstance(equity["quantity"], int)
+        assert crypto["quantity"] == 0.5
+        assert isinstance(crypto["quantity"], float)

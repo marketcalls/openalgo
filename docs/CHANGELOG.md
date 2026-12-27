@@ -8,6 +8,19 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Scalping stops stay on when the position book cannot be read
+
+- **A stop or target that fires during a fast move still protects the position**
+  when the broker's position book is briefly unavailable (too many requests, a
+  server error, or a timeout). The monitor used to treat that failed read as a
+  flat position, clear the stop, and leave the live position with nothing
+  watching it. It now keeps the stop and tries the exit again on a later tick.
+- **A verified flat position still clears the stop**, so a leg that is already
+  closed does not keep firing exits.
+- **A fractional crypto size such as 0.5 is exited as 0.5**, not truncated to 0
+  and treated as flat. Whole equity and F&O quantities stay whole numbers.
+- **Upgrade from 2.0.4.4:** there is nothing to set.
+
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
 - **The side rail folds from its top.** The icon beside the OpenAlgo name

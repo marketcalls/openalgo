@@ -13,9 +13,10 @@ the engine server-side and is fully event-driven — there is NO polling:
   * Trailing updates and auto-clears are pushed to the browser via a SocketIO
     'scalping_sl_update' event, so the UI is event-driven too (no interval polling).
 
-On breach the monitor fires a freeze-safe, whole-lot risk-reducing exit
+On breach the monitor fires a freeze-safe risk-reducing exit
 (blueprints.scalping._reducing_exit) sized to the CURRENT live position, then
-clears the SL only on a confirmed exit.
+clears the SL only on a confirmed exit. A position-book read that fails is not
+treated as a flat position: the stop stays and a later tick retries.
 
 FD / thread hygiene:
   * One shared WebSocket connection via the websocket_client singleton (subscribe
@@ -63,6 +64,21 @@ def _slkey(symbol: str, exchange: str, product: str) -> str:
 
 def _symkey(symbol: str, exchange: str) -> str:
     return f"{exchange}:{symbol}"
+
+
+def _exit_order_qty(net_qty: float) -> int | float:
+    """Absolute size for a reducing exit.
+
+    Equity and F&O quantities are whole numbers, and brokers for those
+    exchanges reject a float. Crypto sizes can be fractional (0.5 BTC), so a
+    non-integer stays a float. ``int()`` would truncate 0.5 to 0 and skip the
+    exit as if the book were already flat.
+    """
+    qty = abs(float(net_qty))
+    whole = int(qty)
+    if qty == whole:
+        return whole
+    return qty
 
 
 def _client_usable(ws) -> bool:
@@ -531,13 +547,21 @@ class ScalpingRiskMonitor:
             exit_api_key, auth_token, broker = auth
             net_qty = self._live_net_qty(symbol, exchange, product, exit_api_key, auth_token, broker)
             mode = state.get("mode")
+            # None means the book could not be read (rate limit, 5xx, timeout).
+            # That is not a verified flat position: keep the stop and retry.
+            if net_qty is None:
+                logger.error(
+                    "Scalping auto-exit for %s: position book unavailable — still OPEN, will retry",
+                    symbol,
+                )
+                return
             if net_qty == 0:
                 self._clear_state(key, symbol, exchange, product, mode)
                 logger.info("Scalping SL for %s already flat — cleared", symbol)
                 return
 
             action = "SELL" if net_qty > 0 else "BUY"
-            qty = abs(net_qty)
+            qty = _exit_order_qty(net_qty)
             from blueprints.scalping import _reducing_exit
 
             ok, resp, _code = _reducing_exit(
@@ -546,7 +570,7 @@ class ScalpingRiskMonitor:
             if ok:
                 self._clear_state(key, symbol, exchange, product, mode)
                 logger.info(
-                    "Scalping auto-exit (%s) %s %s %d @~%.2f",
+                    "Scalping auto-exit (%s) %s %s %s @~%.2f",
                     reason or "sl",
                     action,
                     symbol,
@@ -637,7 +661,17 @@ class ScalpingRiskMonitor:
             logger.debug("scalping_sl_update emit failed: %s", e)
 
     # ------------------------------------------------------------------ helpers
-    def _live_net_qty(self, symbol, exchange, product, api_key, auth_token, broker) -> int:
+    def _live_net_qty(
+        self, symbol, exchange, product, api_key, auth_token, broker
+    ) -> float | None:
+        """Net quantity for this leg, or None when the book could not be read.
+
+        A successful empty book, or a matching row whose quantity is 0, is a
+        verified flat position and returns 0. A fetch error, a non-success
+        response, a missing book, or an unreadable quantity returns None so
+        the caller keeps the stop instead of treating the failure as flat.
+        Fractional crypto sizes are preserved; they are not truncated to int.
+        """
         from services.positionbook_service import get_positionbook
 
         try:
@@ -645,23 +679,34 @@ class ScalpingRiskMonitor:
                 api_key=api_key, auth_token=auth_token, broker=broker
             )
         except Exception as e:
-            logger.debug("Positionbook fetch error: %s", e)
-            return 0
+            logger.exception("Positionbook fetch error: %s", e)
+            return None
         if not ok or not isinstance(resp, dict):
-            return 0
+            return None
+        data = resp.get("data")
+        if not isinstance(data, list):
+            return None
         ex = (exchange or "").upper()
         pr = (product or "").upper()
-        for p in resp.get("data") or []:
+        for p in data:
+            if not isinstance(p, dict):
+                continue
             if (
                 p.get("symbol") == symbol
                 and (p.get("exchange") or "").upper() == ex
                 and (p.get("product") or "").upper() == pr
             ):
+                raw = p.get("quantity")
+                if raw is None or raw == "":
+                    return None
                 try:
-                    return int(float(p.get("quantity") or 0))
+                    qty = float(raw)
                 except (TypeError, ValueError):
-                    return 0
-        return 0
+                    return None
+                if qty != qty:  # NaN
+                    return None
+                return qty
+        return 0.0
 
     def _mode(self) -> str | None:
         """Current trading mode ('analyze'/'live') for segregating SLs.

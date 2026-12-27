@@ -55,13 +55,14 @@ The browser configures and displays this state, but it is not the risk engine.
 
 The singleton monitor starts with application environment setup and owns an internal WebSocket client. It synchronizes active rows, subscribes/unsubscribes symbols, evaluates each tick, persists trailed-stop advances with rate limiting, and submits whole-lot, freeze-safe reducing exits on stop or target breach.
 
-This design keeps protection active when the browser navigates away or closes. The monitor rechecks live position state before execution as a backstop. `stop()` disconnects and is registered for process exit cleanup.
+This design keeps protection active when the browser navigates away or closes. The monitor rechecks live position state before execution as a backstop. A failed position-book read is not treated as a flat position: the stop stays and the exit is retried. A verified zero quantity still clears the stop. Fractional crypto sizes are kept rather than truncated to zero. `stop()` disconnects and is registered for process exit cleanup.
 
 ## Failure Boundaries
 
 - Saving/deleting stop state notifies the monitor but a notification hiccup does not fail the persistence request.
 - Feed unavailability is logged and retried through synchronization rather than corrupting stop state.
-- Invalid/string broker numerics are normalized before position calculations.
+- A position-book fetch error or non-success response keeps the stop in place so a later tick can retry the exit. Only a successful read that shows quantity 0 clears the stop as already flat.
+- Invalid/string broker numerics are normalized before position calculations. Fractional crypto quantities are preserved.
 - Broker history gaps do not stop live chart tick formation.
 - The monitor only reduces exposure; it is not a general strategy entry engine.
 

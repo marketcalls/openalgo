@@ -109,6 +109,8 @@ underlying — NFO→NIFTY, BFO→SENSEX, MCX→CRUDEOIL, CDS→USDINR.
   one engine, no double-exit.
 - **Freeze-safe exits** sized to the *current* live position via
   `blueprints.scalping._reducing_exit`; SL cleared only on a confirmed exit.
+  A failed position-book read is not treated as flat: the stop stays and the
+  exit is retried. Fractional crypto quantities are preserved.
 - **Reconnect-safe** (re-subscribes on auth), **FD-safe** (one shared WS connection, per-
   iteration scoped-session cleanup, `atexit` teardown).
 
