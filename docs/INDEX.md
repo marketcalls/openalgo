@@ -30,6 +30,7 @@ need → drill into the specific file. Don't load everything at once.
 | MCP connector integration guide for vendors | [mcp-connector-guide.md](mcp-connector-guide.md) |
 | Connecting hosted AI clients through Remote MCP | [userguide/remote-mcp.md](userguide/remote-mcp.md) |
 | Signing in the OpenAlgo mobile and TV apps with a code (turned on in Admin, Device sign-in), and Connected devices | [userguide/device-sign-in.md](userguide/device-sign-in.md) |
+| Setting up an AI engine for the Agent (Claude Code, Codex, OpenCode, Antigravity) with one button | [userguide/ai-engines.md](userguide/ai-engines.md) |
 | Saving broker keys and connecting a broker | [userguide/06-broker-connection/README.md](userguide/06-broker-connection/README.md) |
 
 ## Install, deploy & operate

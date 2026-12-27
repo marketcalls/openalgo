@@ -929,6 +929,8 @@ class _Generation:
     cli_paths: tuple[tuple[str, str], ...]
     checked_at: float
     checked_mono: float
+    #: When its first program was asked: what changed after this may not show in it.
+    began_at: float
 
 
 _state_lock = real_threading.Lock()
@@ -1025,9 +1027,10 @@ def _probe_all(cli_paths: Mapping[str, str], rescan: bool, forced: bool) -> tupl
 
 def _refresh(key: tuple[tuple[str, str], ...], rescan: bool, forced: bool) -> None:
     global _generation, _in_flight, _follow_up
+    began_at = time.time()
     try:
         states = _probe_all(dict(key), rescan, forced)
-        generation = _Generation(states, key, time.time(), time.monotonic())
+        generation = _Generation(states, key, time.time(), time.monotonic(), began_at)
         with _state_lock:
             _generation = generation
             follow_versions({state.kind: state.version for state in states})
@@ -1111,12 +1114,25 @@ def request_refresh(
 def wait_for_refresh(timeout: float) -> bool:
     """Wait for a refresh already running, and any queued after it, to publish; start none.
 
-    Polls through ``real_threading.wait_for``, so a greenlet may wait.
+    Waits through ``real_threading.wait_for``, so a greenlet may wait.
 
     Returns:
         True once no refresh runs, False when ``timeout`` passed first.
     """
     return bool(real_threading.wait_for(_idle, timeout))
+
+
+def refreshing() -> bool:
+    """Whether a refresh runs now or is queued behind one."""
+    with _state_lock:
+        return _in_flight
+
+
+def checked_since(at: float) -> bool:
+    """Whether the last refresh that ended had begun at ``at`` (``time.time()``) or later,
+    so what it found holds what the trader did before then."""
+    with _state_lock:
+        return _generation is not None and _generation.began_at >= at
 
 
 def invalidate() -> None:

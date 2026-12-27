@@ -26,6 +26,8 @@ export interface SettingSwitchRowProps {
   noun: string
   /** What the switch reads while the reply does not carry the setting. */
   fallback?: boolean
+  /** The setting was changed: read again what the server answers from it. */
+  onSaved?: () => void
   children: ReactNode
 }
 
@@ -34,6 +36,7 @@ export function SettingSwitchRow({
   title,
   noun,
   fallback = false,
+  onSaved,
   children,
 }: SettingSwitchRowProps) {
   const queryClient = useQueryClient()
@@ -54,6 +57,7 @@ export function SettingSwitchRow({
           : previous
       )
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.settings() })
+      onSaved?.()
     },
     onError: (cause) => setError(agentErrorMessage(cause, `Could not change the ${noun}`)),
   })

@@ -268,7 +268,6 @@ test/test_order_update_adapters.py                   # unreviewed
 test/test_orphaned_apikey.py                         # unreviewed
 test/test_parity_forward.py                          # unreviewed
 test/test_password_reset_grants.py                   # unreviewed
-test/test_paytm_cancel_order_errors.py               # unreviewed
 test/test_paytm_stop_loss_orders.py                  # unreviewed
 test/test_pending_order_execution_service.py         # unreviewed
 test/test_pocketful_account.py                       # unreviewed
@@ -283,7 +282,6 @@ test/test_pocketful_streaming.py                     # unreviewed
 test/test_portfolio_api.py                           # unreviewed
 test/test_portfolio_engine.py                        # unreviewed
 test/test_portfolio_service.py                       # unreviewed
-test/test_position_read_failure.py                   # unreviewed
 test/test_postback_sender_check.py                   # unreviewed
 test/test_put_call_ratio.py                          # unreviewed
 test/test_python_editor.py                           # manual

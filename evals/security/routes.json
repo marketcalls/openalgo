@@ -196,7 +196,7 @@
     "agent_bp.set_bot_skill_switches /agent/api/bots/<bot_ref>/skills-on": {"methods": ["PUT"], "auth": "session", "csrf": "protected", "limits": {"PUT": ["240 per 1 minute"]}},
     "agent_bp.set_conversation_model /agent/api/conversations/<int:conversation_id>/model": {"methods": ["PUT"], "auth": "session", "csrf": "protected", "limits": {"PUT": ["240 per 1 minute"]}},
     "agent_bp.set_default_model /agent/api/models/<int:model_id>/default": {"methods": ["POST"], "auth": "session", "csrf": "protected", "limits": {"POST": ["240 per 1 minute"]}},
-    "agent_bp.set_up_engine /agent/api/engines/<kind>/set-up": {"methods": ["POST"], "auth": "session", "csrf": "protected", "limits": {"POST": ["240 per 1 minute"]}},
+    "agent_bp.set_up_engine /agent/api/engines/<kind>/set-up": {"methods": ["POST"], "auth": "session", "csrf": "protected", "limits": {"POST": ["12 per 1 minute"]}},
     "agent_bp.sign_out_engine /agent/api/engines/<kind>/sign-out": {"methods": ["POST"], "auth": "session", "csrf": "protected", "limits": {"POST": ["12 per 1 minute"]}},
     "agent_bp.start_engine_sign_in /agent/api/engines/<kind>/sign-in": {"methods": ["POST"], "auth": "session", "csrf": "protected", "limits": {"POST": ["12 per 1 minute"]}},
     "agent_bp.start_fresh /agent/api/conversations/<int:conversation_id>/fresh-start": {"methods": ["POST"], "auth": "session", "csrf": "protected", "limits": {"POST": ["240 per 1 minute"]}},
