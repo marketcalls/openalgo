@@ -1,0 +1,219 @@
+import { useState } from 'react'
+import { Notice } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import {
+  type ContractSplit,
+  holderName,
+  namedHolders,
+  type PositionRow,
+  type Share,
+  UNCONFIRMED,
+} from '@/lib/positionStrategies'
+import { cn } from '@/lib/utils'
+import type { BookMode, UndecidedLeg } from '@/types/trading'
+import { MISSING, RULE, signTone } from './bookStyles'
+
+/*
+ * What the Positions page shows of the strategies behind a position. The page
+ * and `lib/positionStrategies` decide who holds what; these only draw it.
+ */
+
+const BAND = cn('bg-surface border-b border-line px-3 xl:px-4', RULE)
+
+/** A money or percent figure in its tone, or the missing sign while a part of it is not known. */
+export function Figure({
+  value,
+  format,
+  plain = false,
+}: {
+  value: number | null
+  format: (value: number) => string
+  /** A price, which has no profit or loss tone. */
+  plain?: boolean
+}) {
+  if (value === null) {
+    return (
+      <span className="text-text-3" title="Not known: no recorded order explains all of it">
+        {MISSING}
+      </span>
+    )
+  }
+  return <span className={plain ? undefined : signTone(value)}>{format(value)}</span>
+}
+
+/** Every holder of a position with its quantity. */
+export function HolderList({ shares, className }: { shares: Share[]; className?: string }) {
+  return (
+    <ul className={className}>
+      {shares.map(({ holder, quantity }) => (
+        <li key={holder} className="flex items-baseline justify-between gap-4">
+          <span className="min-w-0 [overflow-wrap:anywhere]">{holderName(holder)} </span>
+          <span className="font-mono tabular-nums">{quantity}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function whyNotConfirmed({ unconfirmedBy, undecidedBy }: ContractSplit): string {
+  const reasons = []
+  if (unconfirmedBy.length > 0) {
+    reasons.push(
+      `${unconfirmedBy.join(', ')} sent an order here and OpenAlgo has not seen whether it filled. This part may come from it or from an order placed by hand.`
+    )
+  }
+  if (undecidedBy.length > 0) {
+    reasons.push(
+      `This part may be what ${undecidedBy.join(', ')} held before OpenAlgo kept Live and Sandbox apart. Answer the notice above the positions to settle it.`
+    )
+  }
+  return reasons.join(' ')
+}
+
+/**
+ * Whose position a row is. Several holders, and a part that is not confirmed,
+ * open their explanation by hover, keyboard focus or a tap.
+ *
+ * The click handler only opens it, never toggles: on a touch screen the tap
+ * focuses the tag first, which already opens the tooltip, so a toggle would
+ * shut it again on the same tap. preventDefault stops the tooltip's own close
+ * on click.
+ */
+export function StrategyTag({
+  row: { split, holder },
+  failed,
+  className,
+}: {
+  row: PositionRow
+  /** The strategies could not be read, rather than not yet. */
+  failed: boolean
+  className?: string
+}) {
+  const [open, setOpen] = useState(false)
+  if (!split) {
+    return failed ? (
+      <span className="text-text-3" title="The strategies could not be read">
+        {MISSING}
+      </span>
+    ) : (
+      <>
+        <Skeleton aria-hidden="true" className="h-4 w-20" />
+        <span className="sr-only">Reading the strategy</span>
+      </>
+    )
+  }
+
+  const holders = namedHolders(split)
+  const names = holders.map((share) => holderName(share.holder))
+  const text = holder
+    ? holderName(holder)
+    : names.length > 2
+      ? `${names.length} holders`
+      : names.join(' + ')
+  const unconfirmed = holders.some((share) => share.holder === UNCONFIRMED)
+  const variant = text === holderName(UNCONFIRMED) ? 'warning' : 'secondary'
+
+  if (holders.length === 1 && !unconfirmed) {
+    return (
+      <Badge variant={variant} className={className} title={text}>
+        <span className="truncate">{text}</span>
+      </Badge>
+    )
+  }
+  return (
+    <Tooltip open={open} onOpenChange={setOpen}>
+      <Badge
+        asChild
+        variant={variant}
+        // The tag stays 20 high, and a finger reaches 12 above and below it.
+        className={cn(
+          'relative overflow-visible after:absolute after:inset-x-0 after:-inset-y-3 md:after:hidden',
+          className
+        )}
+      >
+        <TooltipTrigger
+          onClick={(event) => {
+            event.preventDefault()
+            setOpen(true)
+          }}
+        >
+          <span className="truncate underline decoration-dotted underline-offset-2">{text}</span>
+        </TooltipTrigger>
+      </Badge>
+      <TooltipContent className="flex flex-col gap-1.5 text-left">
+        {split.shares.length > 1 && <HolderList shares={split.shares} />}
+        {split.shares.length === 0 && names.length > 1 && (
+          <p>Closed. Traded by {names.join(', ')}.</p>
+        )}
+        {unconfirmed && <p>{whyNotConfirmed(split)}</p>}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** Says that the positions below stand without their strategies, and why a filter does nothing. */
+export function StrategiesUnread({ failed, filtered }: { failed: boolean; filtered: boolean }) {
+  if (!failed && !filtered) return null
+  return (
+    <p role="status" className={cn(BAND, 'text-text-2 py-2 text-sm leading-5')}>
+      {failed
+        ? 'The strategies behind these positions could not be read. Press Refresh to try again.'
+        : 'Reading the strategies behind these positions.'}
+      {filtered && ' Until then every position is shown, not only the strategies you chose.'}
+    </p>
+  )
+}
+
+/** Asks once per strategy whether what it held before belongs to Live or to Sandbox. */
+export function UndecidedNotice({
+  legs,
+  onSettle,
+}: {
+  legs: UndecidedLeg[]
+  onSettle: (strategy: string, name: string, mode: BookMode) => Promise<void>
+}) {
+  const [saving, setSaving] = useState(false)
+  if (legs.length === 0) return null
+
+  const strategies = [...new Map(legs.map((leg) => [leg.strategy, leg.name]))]
+  const settle = async (strategy: string, name: string, mode: BookMode) => {
+    setSaving(true)
+    await onSettle(strategy, name, mode)
+    setSaving(false)
+  }
+  return (
+    <div className={cn(BAND, 'py-3')}>
+      <Notice tone="warning" className="flex flex-col gap-3 md:gap-2">
+        {strategies.map(([strategy, name]) => {
+          const symbols = legs.filter((leg) => leg.strategy === strategy).map((leg) => leg.symbol)
+          return (
+            <div key={strategy} className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <p className="min-w-0 [overflow-wrap:anywhere]">
+                {name} held {[...new Set(symbols)].join(', ')} before OpenAlgo kept Live and Sandbox
+                apart. Which was it?
+              </p>
+              <div className="flex gap-2">
+                {(['live', 'sandbox'] as const).map((mode) => (
+                  <Button
+                    key={mode}
+                    variant="outline"
+                    size="sm"
+                    className="max-md:h-11 max-md:px-4 max-md:text-sm"
+                    disabled={saving}
+                    onClick={() => settle(strategy, name, mode)}
+                    aria-label={`${mode === 'live' ? 'Live' : 'Sandbox'}, for ${name}`}
+                  >
+                    {mode === 'live' ? 'Live' : 'Sandbox'}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )
+        })}
+      </Notice>
+    </div>
+  )
+}
