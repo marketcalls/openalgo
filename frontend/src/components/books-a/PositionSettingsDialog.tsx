@@ -31,7 +31,7 @@ const GROUPING_OPTIONS: Array<{ value: GroupingType; label: string }> = [
   { value: 'strategy', label: 'Strategy' },
 ]
 
-const EXCHANGES = ['NSE', 'BSE', 'NFO', 'BFO', 'MCX', 'CDS']
+const EXCHANGES = ['NSE', 'BSE', 'NFO', 'BFO', 'MCX', 'NCO', 'CDS', 'BCD']
 
 /**
  * One filter toggle. Declared at module scope, not inside the page: a
