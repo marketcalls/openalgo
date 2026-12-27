@@ -406,6 +406,81 @@ def test_a_start_names_the_strategies_with_undecided_legs_once(own_book, monkeyp
     assert "migrate_strategy_book_modes.py" in message
 
 
+# Orders sent in parts.
+
+
+@pytest.fixture
+def switched_between_parts(monkeypatch):
+    """The first part goes to the broker, then the platform is switched to Sandbox."""
+    import restx_api  # noqa: F401  (the order services only import after it)
+    from services import options_multiorder_service, place_options_order_service
+
+    parts = iter(
+        [
+            (True, {"status": "success", "orderid": "261227000000001"}, 200),
+            (True, {"status": "success", "orderid": "26122700000001", "mode": "analyze"}, 200),
+        ]
+    )
+    contract = {"symbol": "NIFTY30DEC2624000CE", "exchange": "NFO", "underlying_ltp": 24000.0}
+    published: list[Any] = []
+    for service in (place_options_order_service, options_multiorder_service):
+        monkeypatch.setattr(service, "place_order", lambda **_: next(parts))
+        monkeypatch.setattr(service, "get_analyze_mode", lambda: True)
+        monkeypatch.setattr(service, "get_order_rate_limit", lambda: 0)
+        monkeypatch.setattr(service, "get_option_symbol", lambda **_: (True, contract, 200))
+        monkeypatch.setattr(service.bus, "publish", published.append)
+    return published
+
+
+def assert_each_part_is_booked_where_it_was_sent():
+    assert book.get_order_tag("261227000000001", "live") is not None
+    assert book.get_order_tag("261227000000001", "sandbox") is None
+    assert book.get_order_tag("26122700000001", "sandbox") is not None
+    assert book.get_order_tag("26122700000001", "live") is None
+
+
+def test_an_options_order_in_parts_is_booked_where_each_part_was_sent(
+    own_book, switched_between_parts
+):
+    from services.place_options_order_service import place_options_order
+
+    order = {
+        "strategy": "Breakout",
+        "underlying": "NIFTY",
+        "exchange": "NSE_INDEX",
+        "expiry_date": "30DEC26",
+        "offset": "ATM",
+        "option_type": "CE",
+        "action": "BUY",
+        "quantity": 150,
+        "splitsize": 75,
+        "product": "NRML",
+        "apikey": KEY,
+    }
+    ok, _answer, _status = place_options_order(order, auth_token="token", broker="broker")
+    assert ok
+
+    (event,) = switched_between_parts
+    subscriber.on_batch_completed(event)
+
+    assert_each_part_is_booked_where_it_was_sent()
+
+
+def test_a_multi_leg_order_in_parts_is_booked_where_each_part_was_sent(
+    own_book, switched_between_parts
+):
+    from services.options_multiorder_service import resolve_and_place_leg
+
+    leg = {"offset": "ATM", "option_type": "CE", "action": "BUY", "quantity": 150, "splitsize": 75}
+    result = resolve_and_place_leg(leg, {"underlying": "NIFTY"}, KEY, 0, 1)
+
+    subscriber.on_batch_completed(
+        MultiOrderCompletedEvent(mode="analyze", strategy="Breakout", api_key=KEY, results=[result])
+    )
+
+    assert_each_part_is_booked_where_it_was_sent()
+
+
 # What a page showing both modes reads.
 
 

@@ -99,10 +99,11 @@ def on_batch_completed(event) -> None:
         if not isinstance(leg, dict):
             continue
 
-        # A multi-leg order states the mode each leg was sent in. The event's
-        # own is read after the last leg, so it is wrong for the earlier ones
-        # when the platform is switched between Live and Sandbox meanwhile.
-        mode = _book_mode(leg.get("mode") or event.mode)
+        # An order states the mode it was sent in. The event's own, and that of
+        # a leg sent in parts, are read after the last one, so they are wrong for
+        # the earlier ones when the platform is switched between Live and
+        # Sandbox meanwhile.
+        leg_mode = leg.get("mode") or event.mode
 
         # A leg placed with splitsize reports its children under split_results
         # and carries no orderid of its own, so the children were never tagged
@@ -122,7 +123,7 @@ def on_batch_completed(event) -> None:
                     symbol=leg.get("symbol") or default_symbol,
                     exchange=leg.get("exchange") or default_exchange,
                     product=leg.get("product") or default_product,
-                    mode=mode,
+                    mode=_book_mode(child.get("mode") or leg_mode),
                 )
             continue
 
@@ -148,7 +149,7 @@ def on_batch_completed(event) -> None:
             symbol=symbol,
             exchange=exchange,
             product=product,
-            mode=mode,
+            mode=_book_mode(leg_mode),
         )
 
 
