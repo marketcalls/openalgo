@@ -2,9 +2,11 @@
 
 ## Navigation
 
-On desktop and tablet, a side rail lists every page in groups: Home, Books, Terminals, Tools, Automate, Data and System. It shows names from 1280 px wide and icons only below that; **Collapse** at its foot folds or opens it, and it stays as you left it on every page and after a reload. The bar above the page shows where you are, the broker, the Live or Analyze mode, the mode and theme switches and the profile menu. A thin strip at the bottom shows the broker, how many devices are signed in and the version.
+On desktop and tablet, a side rail lists every page in groups: Home, Books, Terminals, Tools, Automate, Data and System. It shows names from 1280 px wide and icons only below that. The icon at its top, beside the OpenAlgo name, folds it to icons; folded, click the logo to open it again. It stays as you left it on every page and after a reload. The bar above the page shows where you are, the broker, the Live or Analyze mode, the mode and theme switches and the profile menu. A thin strip at the bottom shows the broker, how many devices are signed in and the version.
 
 Prefer tabs across the top? Choose **Top bar** under **Profile, Theme, Navigation**. **Tradebook**, **Trading** and **Agent** then move into **More** on smaller desktops, as do **Platforms**, **Strategies**, **Logs** and **Tools** when space is limited. The choice is kept in this browser and stays available in Analyze mode.
+
+Scroll bars stay out of the way: one shows while you scroll and hides again after a moment. On a page or a table, moving the mouse to its place at the edge shows it too, so you can drag it.
 
 On phones, the bottom bar opens Dashboard, Orderbook, Positions and Trading. **Menu** opens every other page, with the Live and Analyze switch and the theme switch at the top.
 

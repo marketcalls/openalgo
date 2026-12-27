@@ -1,6 +1,7 @@
 import * as ScrollAreaPrimitive from '@radix-ui/react-scroll-area'
 import type * as React from 'react'
 
+import { SCROLLBAR_HIDE_MS } from '@/lib/scrollbars'
 import { cn } from '@/lib/utils'
 
 function ScrollArea({
@@ -11,6 +12,8 @@ function ScrollArea({
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
+      type="scroll"
+      scrollHideDelay={SCROLLBAR_HIDE_MS}
       className={cn('relative', className)}
       {...props}
     >

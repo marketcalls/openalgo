@@ -423,7 +423,9 @@ ones named at the end of this section: no page sits in a centred container.
   hairline; 240px wide with labels under group micro labels from 1280px, and
   56px with icons and tooltips below it, until the trader folds or opens it,
   after which it stays as they left it. A 48px band at the top holds the
-  logo, and a 40px band at the foot the fold toggle. Rows are 36px on
+  logo with the fold toggle at its right. Folded, the logo is the toggle: it
+  turns into the open icon under the pointer or the keyboard's focus, and a
+  touch screen shows the icon instead of the logo. Rows are 36px on
   tablets, where the rail is tapped, and 28px from 1280px. The current item
   has the `pressed` ground, the text colour and a 2px `brand` rule at its left
   edge.
@@ -473,6 +475,11 @@ ones named at the end of this section: no page sits in a centred container.
   column share their left edge, to the pixel.
 - **[layout.scroll]** The page never scrolls sideways at any width. A wide
   table scrolls inside its own container, with the symbol column sticky.
+- **[layout.scrollbar]** A scrollbar is drawn only while it is in use: while
+  its container scrolls and, for a native bar, while the mouse is on it. It
+  keeps its place at rest, or lies over the content (`ScrollArea`), so nothing
+  moves when it shows. A container that scrolls sideways needs another cue
+  that there is more, such as a fade at its edge.
 - **[layout.overflow]** No text is clipped or overflows its box. Text that
   may not fit (a long symbol such as `BANKNIFTY30DEC2554000CE`, a strategy
   name) truncates with an ellipsis and carries the full text in a `title`, or
