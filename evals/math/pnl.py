@@ -91,19 +91,26 @@ def _book_totals(sequence: Mapping[str, Any]) -> dict[str, float]:
 
 
 def _closed_book(sequence: Mapping[str, Any]) -> tuple[float, float]:
-    """What the book has realized, and still holds, once one order closed the position at the mark."""
+    """What the book has realized, and still holds, once one order closed the position at the mark.
+
+    It is reported in two cumulative updates, the first part a rupee cheaper.
+    """
     import database.strategy_book_db as book
 
     book.init_strategy_book_db()
     strategy, user = f"eval-{sequence['id']}", f"eval-closed-{sequence['id']}"
     contract = (SYMBOL, EXCHANGE, PRODUCT)
+    held = 0
     for index, (side, quantity, price) in enumerate(sequence["fills"]):
+        held += quantity if side == "BUY" else -quantity
         orderid = f"{user}-{index}"
         book.record_order_tag(orderid, user, strategy, *contract, mode=book.LIVE)
         book.apply_fill(orderid, quantity, float(price), side, mode=book.LIVE)
     close, mark = f"{user}-close", float(sequence["mark"])
     book.record_closing_order(close, user, "UI Exit Position", *contract, mode=book.LIVE)
-    book.apply_fill(close, 1, mark, "SELL", mode=book.LIVE, completes_order=True)
+    exit_side, size = "SELL" if held > 0 else "BUY", abs(held)
+    book.apply_fill(close, size // 2, mark - 1.0, exit_side, mode=book.LIVE)
+    book.apply_fill(close, size, mark, exit_side, mode=book.LIVE, completes_order=True)
     (leg,) = book.get_strategy_legs(book.LIVE, user, strategy)
     return leg["realized_pnl"], leg["quantity"]
 
