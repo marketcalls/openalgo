@@ -11,6 +11,49 @@ export interface Position {
   today_realized_pnl?: number // Sandbox: today's realized P&L from closed partial trades
 }
 
+/** The book a position or a strategy's leg belongs to. */
+export type BookMode = 'live' | 'sandbox'
+
+/** What one strategy, or one kind of order placed by hand, holds in one contract. */
+export interface StrategyLeg {
+  symbol: string
+  exchange: string
+  product: string
+  /** The tag its orders carry. */
+  strategy: string
+  /** The name a person reads, for a tag that is an id. */
+  name: string
+  /** Placed by hand on one of OpenAlgo's own screens. */
+  manual: boolean
+  /** Signed: positive long, negative short. 0 for a leg closed today. */
+  quantity: number
+  /** Null when no fill price is known. */
+  average_price: number | null
+  /** Price difference times quantity, without the contract multiplier (`Position.lot_size`). */
+  today_realized_pnl: number
+  /** False for an order whose fill OpenAlgo has not seen. */
+  confirmed: boolean
+}
+
+/** A leg from before Live and Sandbox were kept apart, which may belong to either. */
+export interface UndecidedLeg {
+  strategy: string
+  name: string
+  symbol: string
+  exchange: string
+  product: string
+  quantity: number
+}
+
+/** The answer of `GET /positions/strategies`. */
+export interface PositionStrategies {
+  status: 'success' | 'error'
+  message?: string
+  mode: BookMode
+  legs: StrategyLeg[]
+  undecided: UndecidedLeg[]
+}
+
 export interface Order {
   symbol: string
   exchange: string
