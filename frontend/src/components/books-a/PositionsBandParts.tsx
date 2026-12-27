@@ -12,29 +12,45 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { holderName } from '@/lib/positionStrategies'
+import { keyedRows } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
+import type { Position } from '@/types/trading'
 import { RULE } from './bookStyles'
 import type { FilterState, GroupingType } from './PositionSettingsDialog'
+
+const GROUPING_NAMES: Record<GroupingType, string> = {
+  none: 'None',
+  underlying: 'Underlying',
+  underlying_expiry: 'Underlying & Expiry',
+  strategy: 'Strategy',
+}
 
 /**
  * Close All and its confirmation. The page button is danger-outline and the
  * confirm's final button the one solid danger; the page's own
- * handler runs only from the confirm.
+ * handler runs only from the confirm. It closes every open position whatever
+ * the filters show, so the question names them all.
  */
 export function CloseAllPositionsButton({
-  openCount,
+  positions,
+  hidden,
+  isCrypto,
   onConfirm,
   className,
 }: {
-  /** Open positions (quantity not 0): the count the sentence names, and 0 disables the button. */
-  openCount: number
+  /** Every open position (quantity not 0) at the broker; none disables the button. */
+  positions: Position[]
+  /** How many of them the filters hide, in whole or in part. */
+  hidden: number
+  isCrypto: boolean
   onConfirm: () => void
   className?: string
 }) {
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <Button variant="danger-outline" className={className} disabled={openCount === 0}>
+        <Button variant="danger-outline" className={className} disabled={positions.length === 0}>
           <X />
           Close All
         </Button>
@@ -43,10 +59,29 @@ export function CloseAllPositionsButton({
         <AlertDialogHeader>
           <AlertDialogTitle>Close All Positions?</AlertDialogTitle>
           <AlertDialogDescription>
-            This will close all {openCount} open positions at market price. This action cannot be
-            undone.
+            {positions.length === 1
+              ? 'This will close your 1 open position at market price.'
+              : `This will close all ${positions.length} open positions at market price.`}{' '}
+            {hidden > 0 && `Your filters hide all or part of ${hidden} of them. `}
+            This action cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto font-mono text-sm">
+          {keyedRows(positions, (each) => `${each.exchange}:${each.symbol}:${each.product}`).map(
+            ({ key, row }) => (
+              <li key={key} className="flex items-baseline justify-between gap-4">
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {row.symbol}{' '}
+                  <span className="text-text-2 text-xs">
+                    {row.exchange}
+                    {!isCrypto && ` ${row.product}`}
+                  </span>
+                </span>
+                <span className="tabular-nums">{row.quantity}</span>
+              </li>
+            )
+          )}
+        </ul>
         <AlertDialogFooter>
           <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
           <AlertDialogAction
@@ -81,11 +116,12 @@ export function ActiveFiltersBar({
       )}
     >
       <span className="text-text-2 text-xs leading-4 max-md:text-sm">Active Filters:</span>
-      {grouping !== 'none' && (
-        <Badge variant="accent">
-          Grouped: {grouping === 'underlying' ? 'Underlying' : 'Underlying & Expiry'}
+      {grouping !== 'none' && <Badge variant="accent">Grouped: {GROUPING_NAMES[grouping]}</Badge>}
+      {filters.strategy.map((holder) => (
+        <Badge key={holder} variant="accent" className="max-w-48" title={holderName(holder)}>
+          <span className="truncate">{holderName(holder)}</span>
         </Badge>
-      )}
+      ))}
       {!isCrypto &&
         filters.product.map((v) => (
           <Badge key={v} variant="accent" className="font-mono">

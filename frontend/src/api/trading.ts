@@ -1,5 +1,6 @@
 import type {
   ApiResponse,
+  BookMode,
   GttOrder,
   Holding,
   MarginData,
@@ -8,6 +9,7 @@ import type {
   PlaceOrderRequest,
   PortfolioStats,
   Position,
+  PositionStrategies,
   Trade,
 } from '@/types/trading'
 import { apiClient, webClient } from './client'
@@ -146,11 +148,37 @@ export const tradingApi = {
   },
 
   /**
-   * Get positions
+   * Get positions. `mode` is `analyze` for the Sandbox book and absent for the broker's.
    */
-  getPositions: async (apiKey: string): Promise<ApiResponse<Position[]>> => {
-    const response = await apiClient.post<ApiResponse<Position[]>>('/positionbook', {
-      apikey: apiKey,
+  getPositions: async (
+    apiKey: string
+  ): Promise<ApiResponse<Position[]> & { mode?: 'live' | 'analyze' }> => {
+    const response = await apiClient.post<ApiResponse<Position[]> & { mode?: 'live' | 'analyze' }>(
+      '/positionbook',
+      {
+        apikey: apiKey,
+      }
+    )
+    return response.data
+  },
+
+  /**
+   * Get what each strategy holds in one mode (uses session auth)
+   */
+  getPositionStrategies: async (mode: BookMode): Promise<PositionStrategies> => {
+    const response = await webClient.get<PositionStrategies>('/positions/strategies', {
+      params: { mode },
+    })
+    return response.data
+  },
+
+  /**
+   * Say which mode a strategy's undecided legs belong to (uses session auth with CSRF)
+   */
+  settleUndecidedStrategy: async (strategy: string, mode: BookMode): Promise<ApiResponse<void>> => {
+    const response = await webClient.post<ApiResponse<void>>('/positions/strategies/undecided', {
+      strategy,
+      mode,
     })
     return response.data
   },

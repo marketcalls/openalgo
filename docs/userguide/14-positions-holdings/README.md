@@ -10,11 +10,35 @@ Quantity is units, with positive net quantity long, negative short and zero flat
 
 ## Positions Page
 
-Open **Positions** in the side rail (or the top bar; on a phone, the bottom bar) or `/positions`. Read symbol, exchange, product, net quantity, average price, LTP and P&L. Use the page's filters, sorting, Refresh and export controls to inspect the book. Price updates depend on feed availability; use broker books when reconciling a discrepancy.
+Open **Positions** in the side rail (or the top bar; on a phone, the bottom bar) or `/positions`. Read symbol, exchange, product, strategy, net quantity, average price, LTP and P&L. Use the page's filters, sorting, Refresh and export controls to inspect the book. Price updates depend on feed availability; use broker books when reconciling a discrepancy.
 
 - **Chart** opens the instrument in `/trading`.
-- **Close** on a nonzero row requests a market exit for that symbol, exchange and product. A squared-off row has no Close button.
-- **Close All** asks for confirmation and requests exits for the account's open positions. Review all exposure before confirming.
+- **Close** on a nonzero row requests a market exit for that symbol, exchange and product. It always closes the whole position at the broker. When more than one strategy holds it, or a strategy and you, or when the page cannot tell who holds it, Close first asks and names the whole quantity and each known holder. A squared-off row has no Close button.
+- **Close All** asks for confirmation and requests exits for the account's open positions, whatever the filters show. The question names each of them and says how many your filters hide. Review all exposure before confirming.
+
+### Positions by strategy
+
+The broker keeps one position per contract. OpenAlgo splits it between your strategies from the orders each one sent. The **Strategy** column shows:
+
+| Tag | Meaning |
+|---|---|
+| A strategy's name | That strategy holds the whole position |
+| Manual | You placed it by hand, in OpenAlgo or in the broker's own app |
+| EMA Cross + Manual | Two holders share it |
+| 3 holders | More than two share it |
+| Not confirmed | OpenAlgo cannot say whose this part is: a strategy's order has not been seen to fill, or the trade is from before Live and Sandbox were kept apart |
+| `--` | The strategies could not be read. The positions themselves are correct; press Refresh to try again |
+
+Point at a tag with a dotted line, move to it with the keyboard or tap it to see each share or the reason. Shares can point in opposite directions: 100 bought by one strategy and 150 sold by another is a position of -50. If you sell part of a strategy's quantity in the broker's own app, Manual shows a negative quantity.
+
+In **Settings**, choose **Strategy** under Grouping to see the shares under each strategy, or pick names under Strategy to see only theirs. Each row is then one share.
+
+- A share's average price and P&L come from its own orders. When they do not explain the whole share, the figure is `--`, and so is any total that needs it. This is usual for Manual when you traded in the broker's own app.
+- Without a strategy filter, Total P&L is the broker's. With one, it is the total of the rows shown.
+- The shares are OpenAlgo's own count. The broker's average can differ, so the P&L of the shares need not add up to the broker's P&L for the position.
+- Export writes the rows shown, with a Strategy column.
+
+A notice such as "EMA Cross held SBIN before OpenAlgo kept Live and Sandbox apart. Which was it?" is about a trade OpenAlgo could not sort by itself. Choose **Live** or **Sandbox** once and it goes away.
 
 An accepted exit is not proof of a fill. Check the resulting orders, trades and remaining position, including any partial or rejected exit. Read the returned message if Semi-Auto or another service restriction refuses the operation.
 
@@ -37,7 +61,7 @@ An unavailable average price does not establish a zero cost basis. Historical an
 | Move toward a target position | [Smart Orders](../12-smart-orders/README.md) |
 | Close all open positions | [ClosePosition](../../api/order-management/closeposition.md) |
 
-The `strategy` field labels order provenance; it does not isolate independent positions at the broker. Coordinate scripts that trade the same symbol, exchange and product.
+The `strategy` field labels order provenance, and the Strategy column is built from it; it does not isolate independent positions at the broker. Coordinate scripts that trade the same symbol, exchange and product.
 
 ## Mode and Process Changes
 

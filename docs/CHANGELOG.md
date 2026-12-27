@@ -8,6 +8,29 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### The Positions page shows which strategy holds what
+
+- **A Strategy column names who holds each position**: a strategy, **Manual**
+  for what you placed by hand, or both. With more than two it says how many.
+  Point at the tag, move to it with the keyboard or tap it to see each share.
+- **Group or filter by strategy** in **Settings**. Each row is then one
+  strategy's share, with its own quantity, average price and P&L. A figure that
+  OpenAlgo's own orders do not explain shows `--`, not a guess. Without a
+  strategy filter, Total P&L stays the broker's.
+- **Not confirmed** marks a part OpenAlgo cannot place: an order it has not seen
+  fill, or a trade from before Live and Sandbox were kept apart. For the second,
+  a notice above the table asks once whether it was Live or Sandbox.
+- **Close asks first when a position has more than one holder**, or when the
+  page cannot tell who holds it, because the broker closes the whole position. A
+  position with one known holder closes at once, as before.
+- **Close All counts and names every position it closes**, and says how many
+  your filters hide. It counted only the rows shown, and closed them all.
+- **The CSV export has a Strategy column** after Product and holds the rows
+  shown. A script that reads the file by column number needs the new order.
+- **Upgrade from 2.0.4.4:** there is nothing to set. Your saved grouping and
+  filters stay. If the strategies cannot be read, the positions show as before
+  with one line saying so.
+
 ### A strategy's Live and Sandbox P&L are kept apart
 
 - **A strategy used in both modes no longer shows one mixed figure.** OpenAlgo
