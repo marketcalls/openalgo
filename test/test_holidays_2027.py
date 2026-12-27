@@ -8,6 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -269,19 +270,25 @@ def test_a_calendar_the_admin_emptied_is_left_for_the_seed(empty):
     assert empty.Holiday.query.count() == 0
 
 
-def test_a_failed_addition_stores_nothing_and_does_not_stop_the_start(empty, monkeypatch):
+@pytest.mark.parametrize(
+    "error", [OSError("disk full"), IntegrityError("refused", None, Exception())]
+)
+def test_a_failed_addition_stores_nothing_and_does_not_stop_the_start(empty, monkeypatch, error):
     empty.seed_holidays_2026()
     real, added = empty._add_holiday, []
+    logged: list[str] = []
+    monkeypatch.setattr(empty.logger, "exception", logged.append)
 
     def fails_on_the_fifth(entry, year):
         added.append(entry["date"])
         if len(added) == 5:
-            raise OSError("disk full")
+            raise error
         real(entry, year)
 
     monkeypatch.setattr(empty, "_add_holiday", fails_on_the_fifth)
     empty.ensure_market_calendar_tables_exists()
     assert _stored_2027(empty) == {}
+    assert len(logged) == 1
 
     monkeypatch.setattr(empty, "_add_holiday", real)
     empty.ensure_market_calendar_tables_exists()

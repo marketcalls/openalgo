@@ -1398,7 +1398,11 @@ def add_2027_calendar() -> list[tuple[str, str, str]] | None:
         adding = {day for _action, day, _description in steps}
         AddedYear.__table__.create(engine, checkfirst=True)
         db_session.add(AddedYear(year=2027))
-        db_session.flush()
+        try:
+            db_session.flush()
+        except IntegrityError:
+            db_session.rollback()
+            return []  # another start added them meanwhile
         for entry in shipped_holidays_2027():
             if entry["date"] in adding:
                 _add_holiday(entry, 2027)
@@ -1406,9 +1410,6 @@ def add_2027_calendar() -> list[tuple[str, str, str]] | None:
         clear_market_calendar_cache()
         logger.info(f"Market Calendar DB: added {len(steps)} holiday(s) for 2027")
         return steps
-    except IntegrityError:
-        db_session.rollback()
-        return []  # another start added them meanwhile
     except Exception as e:
         db_session.rollback()
         logger.exception(f"Market Calendar DB: could not add the 2027 holidays: {e}")

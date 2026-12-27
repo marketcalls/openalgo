@@ -8,28 +8,6 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### The 2027 market holidays
-
-- **The calendar has the 2027 holidays**, on every exchange: the ten weekdays
-  NSE and BSE close (Republic Day, Id-Ul-Fitr, Holi, Good Friday, Ambedkar
-  Jayanti, Ram Navami, Mahavir Jayanti, Bakri Id, Muharram, Diwali Laxmi Pujan),
-  the four on which only currency closes (19 February, 1 April, 7 April,
-  20 May), and MCX's sessions. MCX opens at 17:00 on most of them, is closed on
-  26 January and 26 March, and closes at 17:00 on 1 January. Python strategies,
-  Flow, routines, the charts and the API read them. Holidays on a Saturday or
-  Sunday are not listed, as nothing trades then.
-- **Diwali, 29 October 2027, is marked closed for now.** The exchanges announce
-  the Muhurat timings shortly before it, and a later update will add them.
-- **A day on which only some exchanges close no longer closes all of them.** If
-  a holiday names only currency, the market timings listed no exchange as open,
-  and Flow's trading-day check and the sandbox's daily P&L took the day as a
-  holiday. When a holiday leaves NSE open, every exchange it does not name now
-  keeps its usual hours, and "is it a holiday" asked without an exchange answers
-  for NSE. A day NSE is closed answers as before.
-- **Upgrade from 2.0.4.4:** there is nothing to set. The first start, or
-  `upgrade/migrate_all.py`, adds the 2027 holidays once. A holiday you entered
-  for 2027 yourself stays as it is, and one you delete later stays deleted.
-
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
 - **The side rail folds from its top.** The icon beside the OpenAlgo name
@@ -281,6 +259,28 @@ shows the built-in bot's. The command levels are now this one setting.
   for the 366 days Fyers allows. The Standard plan still allows 50 market data
   requests a minute, so loading many symbols at once can still wait, and
   AmiBroker may give up before the wait ends.
+
+### The 2027 market holidays
+
+- **The calendar has the 2027 holidays**, on every exchange: the ten weekdays
+  NSE and BSE close (Republic Day, Id-Ul-Fitr, Holi, Good Friday, Ambedkar
+  Jayanti, Ram Navami, Mahavir Jayanti, Bakri Id, Muharram, Diwali Laxmi Pujan),
+  the four on which only currency closes (19 February, 1 April, 7 April,
+  20 May), and MCX's sessions. MCX opens at 17:00 on most of them, is closed on
+  26 January and 26 March, and closes at 17:00 on 1 January. Python strategies,
+  Flow, routines, the charts and the API read them. Holidays on a Saturday or
+  Sunday are not listed, as nothing trades then.
+- **Diwali, 29 October 2027, is marked closed for now.** The exchanges announce
+  the Muhurat timings shortly before it, and a later update will add them.
+- **A day on which only some exchanges close no longer closes all of them.** If
+  a holiday names only currency, the market timings listed no exchange as open,
+  and Flow's trading-day check and the sandbox's daily P&L took the day as a
+  holiday. When a holiday leaves NSE open, every exchange it does not name now
+  keeps its usual hours, and "is it a holiday" asked without an exchange answers
+  for NSE. A day NSE is closed answers as before.
+- **Upgrade from 2.0.4.4:** there is nothing to set. The first start, or
+  `upgrade/migrate_all.py`, adds the 2027 holidays once. A holiday you entered
+  for 2027 yourself stays as it is, and one you delete later stays deleted.
 
 ### Nubra prices after the market closes
 
