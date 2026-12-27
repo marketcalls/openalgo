@@ -68,6 +68,22 @@ test('a mouse at the edge finds a hidden scrollbar and keeps it', async ({ page 
   await expect(bar).toHaveCSS('opacity', '1')
 })
 
+test.describe('on a touch screen', () => {
+  test.use({ hasTouch: true, isMobile: true })
+
+  test('a hidden scrollbar lets a finger through to the list', async ({ page }) => {
+    await openDashboard(page)
+    const rail = page.getByRole('navigation', { name: 'Main' })
+    const bar = rail.locator('[data-slot=scroll-area-scrollbar]')
+    await expect(bar).toHaveCSS('opacity', '0')
+    const covered = await bar.evaluate((element) => {
+      const { left, top } = element.getBoundingClientRect()
+      return element.contains(document.elementFromPoint(left + 4, top + 40))
+    })
+    expect(covered).toBe(false)
+  })
+})
+
 test('the rail folds and opens from its head', async ({ page }) => {
   await openDashboard(page)
   const rail = page.getByRole('navigation', { name: 'Main' })

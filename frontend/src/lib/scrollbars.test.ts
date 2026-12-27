@@ -13,12 +13,8 @@ function layOut(element: HTMLElement, sizes: Record<string, number>) {
 }
 
 function movePointer(x: number, pointerType = 'mouse') {
-  const event = new MouseEvent('pointermove', { bubbles: true })
-  Object.defineProperties(event, {
-    pointerType: { value: pointerType },
-    offsetX: { value: x },
-    offsetY: { value: 50 },
-  })
+  const event = new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 50 })
+  Object.defineProperty(event, 'pointerType', { value: pointerType })
   list.dispatchEvent(event)
 }
 
@@ -31,6 +27,7 @@ beforeEach(() => {
   list.append(row)
   document.body.append(list)
   layOut(list, { clientWidth: 190, clientHeight: 100, scrollWidth: 190, scrollHeight: 900 })
+  list.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100)
   stop = showScrollbarsInUse()
 })
 
@@ -88,6 +85,13 @@ describe('showScrollbarsInUse', () => {
     movePointer(195)
     vi.advanceTimersByTime(MOUSE_CHECK_MS)
     expect(shown(list)).toBe(true)
+  })
+
+  it('shows nothing when the list has scrolled away from under the mouse', () => {
+    movePointer(195)
+    list.getBoundingClientRect = () => new DOMRect(0, -400, 200, 100)
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
+    expect(shown(list)).toBe(false)
   })
 
   it('hides the bar when the mouse leaves the window from it', () => {

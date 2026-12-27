@@ -11,7 +11,8 @@ function ScrollArea({
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
-      // Mounted whenever the content overflows, so the mouse can find it; ScrollBar draws it in use.
+      // Mounted whenever the content overflows, so the mouse can find it. ScrollBar draws it in
+      // use, and lets a finger through to the content, which it would otherwise not scroll.
       type="auto"
       className={cn('relative', className)}
       {...props}
@@ -38,7 +39,7 @@ function ScrollBar({
       data-slot="scroll-area-scrollbar"
       orientation={orientation}
       className={cn(
-        'flex touch-none opacity-0 transition-opacity duration-120 ease-out select-none peer-data-scrolling:opacity-100 hover:opacity-100 active:opacity-100',
+        'flex touch-none opacity-0 transition-opacity duration-120 ease-out select-none peer-data-scrolling:opacity-100 hover:opacity-100 active:opacity-100 pointer-coarse:pointer-events-none',
         orientation === 'vertical' && 'h-full w-2',
         orientation === 'horizontal' && 'h-2 flex-col',
         className

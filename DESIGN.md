@@ -225,8 +225,7 @@ in it too: a petrol blueprint ground with a cyan accent (`#6CE6F1`, with
 info mark never reads as the current thing. It also changes line style: the
 hairlines between panels, bands and rails are dashed (`--rule-style`), the
 chart grid is dotted, and the mode plate is a dashed accent outline on
-`brand-soft` where Live's is solid ink. It adds the draft tape, a 4px
-diagonal hatch in `brand` along the top edge of every page. Row separators
+`brand-soft` where Live's is solid ink. Row separators
 and the edges of controls stay solid. The light and dark toggle is disabled
 while it is on. It defines every token above, is held to every contrast rule
 above, and no Live accent reaches it. It is repainted through tokens alone:
@@ -295,7 +294,7 @@ offset, no blur), the selected row's inset rule (no blur), or the layer of
 | 10 | sticky table headers and sticky first columns |
 | 20 | floating controls inside a page (chart toolbars, resize handles) |
 | 30 | the status strip |
-| 40 | the top bar, the classic navbar and the Analyzer draft tape |
+| 40 | the top bar and the classic navbar |
 | 50 | the phone bottom bar, the scrim behind a dialog or sheet, dialogs, sheets, popovers, menus, selects, tooltips |
 
 Toasts sit above everything through the toast library's own layer.
@@ -415,9 +414,6 @@ the side inset of a 28px button and of the text in an input or a 32px select.
 Signed-in pages sit in one frame, drawn edge to edge, except the full-screen
 ones named at the end of this section: no page sits in a centred container.
 
-- **Draft tape**, in Analyzer only: 4px across the top, above the rail and
-  the bar, and pinned there while the page scrolls; the rail and the top bar
-  stick under it.
 - **Side rail**, the default navigation from 768px (Profile, Theme,
   Navigation offers the classic top bar instead): `canvas` ground and a right
   hairline; 240px wide with labels under group micro labels from 1280px, and
@@ -451,8 +447,7 @@ ones named at the end of this section: no page sits in a centred container.
   scroll inside themselves. The chart terminal at `/trading` draws no frame:
   one toolbar band carries Dashboard and the same account controls. The Flow
   editor's canvas, the Historify page and the Playground draw no frame either,
-  each with a band of its own. Each page without the frame draws the draft
-  tape itself.
+  each with a band of its own.
 
 ### Grid and breakpoints
 
@@ -670,10 +665,9 @@ The words follow `CLAUDE.md`; the design adds tone.
   runs each page in all three.
 - Live light and Live dark change token values only, so screenshots of one
   view in the two differ in colour alone. Analyzer also dashes the hairlines
-  between panels, bands and rails, dots the chart grid and draws the draft
-  tape, so that it is never mistaken for Live. Layout, spacing, type and
-  component structure are identical in all three, but for the tape's 4px at
-  the top edge.
+  between panels, bands and rails and dots the chart grid, so that it is
+  never mistaken for Live. Layout, spacing, type and component structure are
+  identical in all three.
 - Colour differences between looks live in the tokens, so components need no
   `dark:` colour variants: `text-profit`, not `text-green-600
   dark:text-green-400`. The line style lives in a token too (`--rule-style`),

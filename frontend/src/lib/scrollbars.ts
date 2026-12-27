@@ -7,11 +7,20 @@ export const MOUSE_CHECK_MS = 100
 /** `index.css` draws the scrollbar of an element that carries this attribute and hides the rest. */
 const IN_USE = 'data-scrolling'
 
-function isOnScrollbar({ offsetX, offsetY }: MouseEvent, element: Element): boolean {
-  const { clientWidth, clientHeight, scrollWidth, scrollHeight } = element
+function boxOf(element: Element) {
+  // The page's own bar is at the edge of the window, wherever the page has scrolled to.
+  return element === document.documentElement
+    ? { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+    : element.getBoundingClientRect()
+}
+
+function isOnScrollbar({ clientX, clientY }: MouseEvent, element: Element): boolean {
+  const { left, top, right, bottom } = boxOf(element)
+  if (clientX < left || clientX >= right || clientY < top || clientY >= bottom) return false
+  const { clientLeft, clientTop, clientWidth, clientHeight, scrollWidth, scrollHeight } = element
   return (
-    (offsetX >= clientWidth && scrollHeight > clientHeight) ||
-    (offsetY >= clientHeight && scrollWidth > clientWidth)
+    (clientX >= left + clientLeft + clientWidth && scrollHeight > clientHeight) ||
+    (clientY >= top + clientTop + clientHeight && scrollWidth > clientWidth)
   )
 }
 
@@ -55,7 +64,7 @@ export function showScrollbarsInUse(): () => void {
     const onBar = lastMove && target instanceof Element && isOnScrollbar(lastMove, target)
     setUnderMouse(onBar ? target : null)
   }
-  const onPointerMove = (event: PointerEvent) => {
+  const onPointer = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse') return
     lastMove = event
     nextCheck ??= setTimeout(checkMouse, MOUSE_CHECK_MS)
@@ -74,11 +83,14 @@ export function showScrollbarsInUse(): () => void {
   // A scroll does not bubble, but it can be captured on its way down.
   const passively = { capture: true, passive: true }
   document.addEventListener('scroll', onScroll, passively)
-  document.addEventListener('pointermove', onPointerMove, passively)
+  document.addEventListener('pointermove', onPointer, passively)
+  // Inside a frame the mouse reports nothing here but that it went over the frame.
+  document.addEventListener('pointerover', onPointer, passively)
   page.addEventListener('pointerleave', onPointerLeave)
   return () => {
     document.removeEventListener('scroll', onScroll, passively)
-    document.removeEventListener('pointermove', onPointerMove, passively)
+    document.removeEventListener('pointermove', onPointer, passively)
+    document.removeEventListener('pointerover', onPointer, passively)
     page.removeEventListener('pointerleave', onPointerLeave)
     onPointerLeave()
     for (const [element, timer] of [...hiding]) {
