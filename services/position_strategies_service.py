@@ -63,9 +63,10 @@ class PositionLeg(TypedDict):
     """One strategy's part of one contract's position.
 
     ``average_price`` None says that OpenAlgo does not know what was paid, so no
-    P&L can be worked out from it. ``confirmed`` False is an order whose fill was
-    not seen, or delivery shares that OpenAlgo cannot tell from the holdings: it
-    may hold something or nothing.
+    P&L can be worked out from it. ``today_realized_pnl`` is None too when it is not
+    known which fill came first. ``confirmed`` False is an order whose fill was not
+    seen, or delivery shares that OpenAlgo cannot tell from the holdings: it may hold
+    something or nothing.
     """
 
     symbol: str
@@ -76,7 +77,7 @@ class PositionLeg(TypedDict):
     manual: bool
     quantity: float
     average_price: float | None
-    today_realized_pnl: float
+    today_realized_pnl: float | None
     confirmed: bool
 
 
@@ -110,12 +111,16 @@ class _Share:
     quantity: float = 0.0
     average: float | None = 0.0
     realized: float = 0.0
+    #: When the book took in the last fill of it that it saw.
+    booked_at: str = ""
+    in_order: bool = True
 
     def add(self, leg: StrategyLeg) -> None:
         """Take in one of the book's legs. A contract has a second where one names no owner."""
         if leg["quantity"]:
             self.trade(leg["quantity"], leg["average_price"] or None)
         self.realized += leg["today_realized_pnl"]
+        self.booked_at = max(self.booked_at, leg["updated_at"] or "")
 
     def trade(self, signed: float, price: float | None) -> None:
         """Net ``signed`` more in. One unknown price leaves the whole share's P&L unknown."""
@@ -127,6 +132,27 @@ class _Share:
             return
         self.average = average
         self.realized += realized
+
+    def recover(self, signed: float, price: float | None, placed_at: str, only_added: bool) -> None:
+        """Net in a fill the book never saw, of an order placed at ``placed_at``.
+
+        It may have come before the ones booked since. That changes the average price
+        and what was realized, unless each of them only added to the position.
+        """
+        adds = only_added and self.quantity * signed >= 0 and not self.realized
+        if placed_at > self.booked_at:
+            self.in_order = self.known
+        elif not adds:
+            self.in_order = False
+        self.trade(signed, price)
+
+    @property
+    def known(self) -> bool:
+        """Whether the figures are right. With nothing held, they are the same in any order.
+
+        A flat share without an average may be the day's part of shares still held.
+        """
+        return self.in_order or (not self.quantity and self.average is not None)
 
 
 class _Fill(NamedTuple):
@@ -212,8 +238,8 @@ def _leg(holder: _Holder, names: dict[str, str], share: _Share | None) -> Positi
         "name": names[holder.strategy],
         "manual": holder.strategy in MANUAL_STRATEGIES,
         "quantity": share.quantity if share else 0.0,
-        "average_price": share.average if share else None,
-        "today_realized_pnl": share.realized if share else 0.0,
+        "average_price": share.average if share and share.known else None,
+        "today_realized_pnl": (share.realized if share.known else None) if share else 0.0,
         "confirmed": share is not None,
     }
 
@@ -238,10 +264,11 @@ def _settle(
         (order, _fill_of(rows.get(order["orderid"])) if order["placed_today"] else None)
         for order in orders
     ]
+    one_way = _traded_one_way(rows.values())
     doubtful = _beside_a_close(fills)
     if doubtful:
         all_closed = deepcopy(shares)
-        _replay(all_closed, fills, {})
+        _replay(all_closed, fills, {}, one_way)
         left: dict[_Contract, float] = {}
         for holder, share in all_closed.items():
             contract = _contract(holder)
@@ -253,7 +280,20 @@ def _settle(
             if positions is None
             or abs(positions.get(contract, 0.0) - left.get(contract, 0.0)) > 1e-9
         }
-    return _replay(shares, fills, doubtful)
+    return _replay(shares, fills, doubtful, one_way)
+
+
+def _traded_one_way(rows: Iterable[dict[str, Any]]) -> set[_Contract]:
+    """The contracts that every order of the day only bought, or only sold."""
+    sides: dict[_Contract, set[float]] = {}
+    for row in rows:
+        symbol, exchange = row.get("symbol", ""), row.get("exchange", "")
+        contract = position_contract(symbol, exchange, row.get("product", ""), LIVE)
+        fill = _fill_of(row)
+        if fill is None or fill.signed:
+            side = math.copysign(1.0, fill.signed) if fill else 0.0
+            sides.setdefault(contract, set()).add(side)
+    return {contract for contract, found in sides.items() if len(found) == 1}
 
 
 def _beside_a_close(fills: list[_Settled]) -> dict[_Contract, int]:
@@ -275,7 +315,10 @@ def _beside_a_close(fills: list[_Settled]) -> dict[_Contract, int]:
 
 
 def _replay(
-    shares: dict[_Holder, _Share], fills: list[_Settled], doubtful: dict[_Contract, int]
+    shares: dict[_Holder, _Share],
+    fills: list[_Settled],
+    doubtful: dict[_Contract, int],
+    one_way: set[_Contract],
 ) -> list[_Holder]:
     """Net the fills into ``shares`` in the order they were placed.
 
@@ -298,7 +341,8 @@ def _replay(
             if holder.strategy not in MANUAL_STRATEGIES:
                 unconfirmed[holder] = None
         elif fill.signed:
-            shares.setdefault(holder, _Share()).trade(fill.signed, fill.price)
+            share = shares.setdefault(holder, _Share())
+            share.recover(fill.signed, fill.price, order["placed_at"], contract in one_way)
             traded[holder] = traded.get(holder, 0.0) + fill.signed
     return list(unconfirmed)
 
@@ -315,12 +359,11 @@ def _close(
     filled, price = new_part(
         order["booked_quantity"], order["booked_notional"], abs(fill.signed), fill.price or 0.0
     )
-    held = {
-        *order["to_end"],
-        *((key.strategy, key.product) for key in traded if _contract(key) == contract),
-    }
+    held = {strategy for strategy, _product in order["to_end"]}
+    held |= {key.strategy for key in traded if _contract(key) == contract}
     if not fill.complete and len(held) != 1:
         return
+    unspent = filled
     ending = []
     for holder, share in shares.items():
         if _contract(holder) != contract:
@@ -331,14 +374,16 @@ def _close(
         if fill.complete:
             traded.pop(holder, None)
         else:
-            known, rest = _within(-math.copysign(filled, fill.signed), known + rest), 0.0
+            known, rest = _within(-math.copysign(unspent, fill.signed), known + rest), 0.0
+            unspent -= abs(known)
         ending.append((share, known, rest))
     booked = abs(sum(known for _share, known, _rest in ending))
     everything = abs(sum(known + rest for _share, known, rest in ending))
     for share, known, rest in ending:
         for ended, total in ((known, booked), (rest, everything)):
             if ended:
-                share.trade(-ended, price if price and total <= filled else None)
+                covered = price if price and total <= filled else None
+                share.recover(-ended, covered, order["placed_at"], only_added=False)
 
 
 def _within(wanted: float, held: float) -> float:

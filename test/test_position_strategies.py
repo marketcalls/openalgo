@@ -420,10 +420,12 @@ def test_a_close_the_order_book_reports_ends_only_what_was_held_when_it_was_pres
     rows, _reads = order_book
     trade("1", "BUY", 40, 500.0)
     press_close("2")
-    trade("3", "BUY", 25, 500.0)
+    trade("3", "BUY", 25, 600.0)
     rows.append(row("2", "SELL", 40, average_price=510.0))
 
-    assert legs_of(client) == {"EMA Cross": (True, 25.0, 400.0)}
+    (leg,) = read(client)["legs"]
+    assert (leg["confirmed"], leg["quantity"]) == (True, 25.0)
+    assert (leg["average_price"], leg["today_realized_pnl"]) == (None, None)
 
 
 def test_a_close_the_book_saw_only_in_part_is_finished_by_the_order_book(client, order_book):
@@ -541,7 +543,7 @@ def test_a_close_does_not_end_again_what_an_earlier_one_ended(client, order_book
         row("3", "SELL", 30, average_price=500.0),
     ]
 
-    assert legs_of(client) == {"EMA Cross": (True, 25.0, 0.0)}
+    assert legs_of(client) == {"EMA Cross": (True, 25.0, None)}
 
 
 def test_an_order_the_feed_had_not_reported_when_the_close_filled_came_after_it(client, order_book):
@@ -634,17 +636,17 @@ def test_a_crypto_close_ends_of_each_product_what_was_held_when_it_was_pressed(c
     }
 
 
-def test_a_part_of_a_crypto_close_is_not_split_between_two_products(client, order_book):
-    """As in the book, which cannot tell what went of which leg."""
+def test_a_part_of_a_crypto_close_is_taken_from_a_strategys_products_in_turn(client, order_book):
+    """As in the book: one strategy is one holder."""
     rows, _reads = order_book
     trade("1", "BUY", 0.3, 500.0, **BITCOIN, product="MIS")
     trade("2", "BUY", 0.2, 500.0, **BITCOIN, product="NRML")
     close_bitcoin("3")
-    rows.append(row("3", "SELL", 0.5, "cancelled", filled_quantity=0.1, average_price=510.0))
+    rows.append(row("3", "SELL", 0.5, "cancelled", filled_quantity=0.4, average_price=510.0))
 
     assert by_product(client) == {
-        ("EMA Cross", "MIS"): (True, 0.3),
-        ("EMA Cross", "NRML"): (True, 0.2),
+        ("EMA Cross", "MIS"): (True, 0.0),
+        ("EMA Cross", "NRML"): (True, 0.1),
     }
 
 
@@ -690,6 +692,146 @@ def test_one_unknown_price_leaves_the_price_and_profit_unknown(client, order_boo
 
     (leg,) = read(client)["legs"]
     assert (leg["quantity"], leg["average_price"], leg["today_realized_pnl"]) == (60.0, None, 0.0)
+
+
+# A feed that missed one fill and reported later ones. When it filled is not known.
+
+
+def figures_of(browser):
+    (leg,) = read(browser)["legs"]
+    assert leg["confirmed"]
+    return leg["quantity"], leg["average_price"], leg["today_realized_pnl"]
+
+
+@pytest.mark.parametrize("bought_again_at", [120.0, 110.0])
+def test_a_fill_missed_before_booked_ones_gives_a_quantity_and_no_figures(
+    client, order_book, bought_again_at
+):
+    rows, _reads = order_book
+    place("1")
+    trade("2", "SELL", 100, 110.0)
+    trade("3", "BUY", 100, bought_again_at)
+    rows += [
+        row("1", "BUY", 100, average_price=100.0, **SBIN),
+        row("2", "SELL", 100, average_price=110.0, **SBIN),
+        row("3", "BUY", 100, average_price=bought_again_at, **SBIN),
+    ]
+
+    assert figures_of(client) == (100.0, None, None)
+
+
+def test_a_missed_fill_that_leaves_nothing_held_gives_the_profit(client, order_book):
+    """It is the same in whichever order they filled."""
+    rows, _reads = order_book
+    place("1")
+    trade("2", "SELL", 100, 110.0)
+    rows += [
+        row("1", "BUY", 100, average_price=100.0, **SBIN),
+        row("2", "SELL", 100, average_price=110.0, **SBIN),
+    ]
+
+    assert figures_of(client) == (0.0, 0.0, 1000.0)
+
+
+def test_a_missed_fill_beside_a_sale_of_older_shares_gives_no_profit(
+    client, order_book, monkeypatch
+):
+    """The strategy still holds shares, so what the sale made depends on which came first."""
+    rows, _reads = order_book
+    with an_earlier_day(monkeypatch):
+        trade("0", "BUY", 10, 500.0)
+    place("1")
+    trade("2", "SELL", 10, 530.0)
+    rows += [
+        row("1", "BUY", 10, average_price=520.0, **SBIN),
+        row("2", "SELL", 10, average_price=530.0, **SBIN),
+    ]
+
+    assert figures_of(client) == (0.0, None, None)
+
+
+def test_a_later_order_does_not_make_up_for_one_whose_time_is_not_known(client, order_book):
+    rows, _reads = order_book
+    place("1")
+    trade("2", "SELL", 100, 110.0)
+    trade("3", "BUY", 100, 120.0)
+    place("4")
+    rows += [
+        row("1", "BUY", 100, average_price=100.0, **SBIN),
+        row("2", "SELL", 100, average_price=110.0, **SBIN),
+        row("3", "BUY", 100, average_price=120.0, **SBIN),
+        row("4", "BUY", 10, average_price=130.0, **SBIN),
+    ]
+
+    assert figures_of(client) == (110.0, None, None)
+
+
+def test_an_order_after_a_missed_one_left_nothing_held_starts_afresh(client, order_book):
+    rows, _reads = order_book
+    place("1")
+    trade("2", "SELL", 100, 110.0)
+    place("3")
+    rows += [
+        row("1", "BUY", 100, average_price=100.0, **SBIN),
+        row("2", "SELL", 100, average_price=110.0, **SBIN),
+        row("3", "BUY", 50, average_price=120.0, **SBIN),
+    ]
+
+    assert figures_of(client) == (50.0, 120.0, 1000.0)
+
+
+def test_a_missed_order_placed_after_the_last_booked_fill_keeps_the_figures(client, order_book):
+    rows, _reads = order_book
+    trade("1", "BUY", 100, 100.0)
+    trade("2", "SELL", 50, 110.0)
+    place("3")
+    rows.append(row("3", "BUY", 50, average_price=120.0))
+
+    assert figures_of(client) == (100.0, 110.0, 500.0)
+
+
+@pytest.mark.parametrize(
+    ("others", "expected"),
+    [
+        ([], (200.0, 110.0, 0.0)),
+        ([row("8", "SELL", 5, "open", **SBIN)], (200.0, 110.0, 0.0)),
+        ([row("8", "SELL", 5, **{**SBIN, "product": "MIS"})], (200.0, 110.0, 0.0)),
+        ([row("8", "SELL", 5, **SBIN)], (200.0, None, None)),
+        ([row("8", "SELL", 5, "unheard of", **SBIN)], (200.0, None, None)),
+    ],
+)
+def test_a_missed_fill_keeps_the_figures_when_the_day_only_added(
+    client, order_book, others, expected
+):
+    rows, _reads = order_book
+    place("1")
+    trade("2", "BUY", 100, 120.0)
+    rows += [
+        row("1", "BUY", 100, average_price=100.0, **SBIN),
+        row("2", "BUY", 100, average_price=120.0, **SBIN),
+        *others,
+    ]
+
+    assert figures_of(client) == expected
+
+
+@pytest.mark.parametrize(("short", "left"), [(50, 60.0), (150, -40.0), (105, 5.0)])
+def test_a_missed_fill_beside_ones_that_bought_a_short_back_gives_no_figures(
+    client, order_book, monkeypatch, short, left
+):
+    """Which of them closed it, and at what profit, depends on which came first."""
+    where = {"symbol": "NIFTY26JANFUT", "exchange": "NFO", "product": "NRML"}
+    rows, _reads = order_book
+    with an_earlier_day(monkeypatch):
+        trade("0", "SELL", short, 500.0, **where)
+    place("1", **where)
+    trade("2", "BUY", 100, 500.0 if short == 105 else 510.0, **where)
+    rows += [
+        row("1", "BUY", 10, average_price=520.0, **where),
+        row("2", "BUY", 100, average_price=510.0, **where),
+    ]
+
+    assert figures_of(client) == (left, None, None)
 
 
 def test_an_order_book_that_cannot_be_read_confirms_nothing(client, order_book, monkeypatch):

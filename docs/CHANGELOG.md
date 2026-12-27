@@ -28,6 +28,9 @@ fix, live in [docs/releases](releases/).
   a notice above the table asks once whether it was Live or Sandbox. With a
   broker that sends OpenAlgo no order updates, today's orders are checked against
   its order book first.
+- When OpenAlgo missed one order and saw later ones, the quantity is right, but
+  the average price and today's profit show `--` unless they are the same
+  whichever came first.
 - **Delivery (CNC) shares count on the day they are traded.** From the next
   trading day they are in your holdings, so the position and a strategy's share
   show only that day's trades. If the strategy already held shares, the price of

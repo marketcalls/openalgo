@@ -29,8 +29,11 @@ export interface StrategyLeg {
   quantity: number
   /** Null when no fill price is known. */
   average_price: number | null
-  /** Price difference times quantity, without the contract multiplier (`Position.lot_size`). */
-  today_realized_pnl: number
+  /**
+   * Price difference times quantity, without the contract multiplier (`Position.lot_size`).
+   * Null when the order of the fills is not known.
+   */
+  today_realized_pnl: number | null
   /** False for an order whose fill OpenAlgo has not seen. */
   confirmed: boolean
 }
