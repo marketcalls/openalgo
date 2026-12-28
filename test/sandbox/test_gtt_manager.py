@@ -809,6 +809,7 @@ class TestEventPublishing:
             call.args[0] for call in publish.call_args_list if call.args[0].topic == "gtt.triggered"
         ]
         assert (event.strategy, event.product, event.triggered_order_id) == (placed_by, "CNC", "G1")
+        assert event.request_data["user_id"] == GTT_TEST_USER
 
 
 class TestCancelFireRace:

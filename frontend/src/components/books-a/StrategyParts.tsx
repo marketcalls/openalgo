@@ -7,8 +7,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import {
   holderName,
   namedHolders,
+  type Part,
   type PositionRow,
-  type Share,
   UNCONFIRMED,
   whyNotConfirmed,
 } from '@/lib/positionStrategies'
@@ -37,25 +37,28 @@ export function Unknown({ why }: { why: string }) {
 /** A money or percent figure in its tone, or the missing sign while a part of it is not known. */
 export function Figure({
   value,
+  why,
   format,
   plain = false,
 }: {
   value: number | null
+  /** The reason when it is not known. */
+  why: string
   format: (value: number) => string
   /** A price, which has no profit or loss tone. */
   plain?: boolean
 }) {
   if (value === null) {
-    return <Unknown why="Not known: no recorded order explains all of it" />
+    return <Unknown why={why} />
   }
   return <span className={plain ? undefined : signTone(value)}>{format(value)}</span>
 }
 
 /** Every holder of a position with its quantity. */
-export function HolderList({ shares, className }: { shares: Share[]; className?: string }) {
+export function HolderList({ holders, className }: { holders: Part[]; className?: string }) {
   return (
     <ul className={className}>
-      {shares.map(({ holder, quantity }) => (
+      {holders.map(({ holder, quantity }) => (
         <li key={holder} className="flex items-baseline justify-between gap-4">
           <span className="min-w-0 [overflow-wrap:anywhere]">{holderName(holder)} </span>
           <span className="font-mono tabular-nums">{quantity}</span>
@@ -75,7 +78,7 @@ export function HolderList({ shares, className }: { shares: Share[]; className?:
  * on click.
  */
 export function StrategyTag({
-  row: { split, holder },
+  row: { split, holder, choices },
   failed,
   className,
 }: {
@@ -105,9 +108,10 @@ export function StrategyTag({
       : names.join(' + ')
   const unconfirmed = holders.some((share) => share.holder === UNCONFIRMED)
   const variant =
-    holder === UNCONFIRMED || (holder === null && unconfirmed) ? 'warning' : 'secondary'
+    choices.includes(UNCONFIRMED) || (holder === null && unconfirmed) ? 'warning' : 'secondary'
+  const isTogether = split.shares.some((share) => share.pages)
 
-  if (holders.length === 1 && !unconfirmed) {
+  if (holders.length === 1 && !unconfirmed && !isTogether) {
     return (
       <Badge variant={variant} className={className} title={text}>
         <span className="truncate">{text}</span>
@@ -135,7 +139,9 @@ export function StrategyTag({
         </TooltipTrigger>
       </Badge>
       <TooltipContent className="flex flex-col gap-1.5 text-left">
-        {split.shares.length > 1 && <HolderList shares={split.shares} />}
+        {split.shares.length > 0 && (holders.length > 1 || isTogether) && (
+          <HolderList holders={holders} />
+        )}
         {split.shares.length === 0 && names.length > 1 && (
           <p>Closed. Traded by {names.join(', ')}.</p>
         )}

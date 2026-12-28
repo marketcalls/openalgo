@@ -248,6 +248,7 @@ class StrategyLeg(TypedDict):
     average_price: float
     realized_pnl: float
     today_realized_pnl: float
+    traded_today: bool
     updated_at: str | None
 
 
@@ -1149,6 +1150,7 @@ def _as_leg(leg: Any, figures: Any, today: str) -> StrategyLeg:
         "today_realized_pnl": (
             float(figures.today_realized_pnl or 0) if figures.trade_date == today else 0.0
         ),
+        "traded_today": _traded_today(figures),
         "updated_at": figures.updated_at.isoformat() if figures.updated_at else None,
     }
 

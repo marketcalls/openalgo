@@ -243,6 +243,23 @@ def test_the_order_a_sandbox_gtt_placed_belongs_to_who_placed_the_gtt(own_book, 
     assert (leg["strategy"], leg["product"], leg["quantity"]) == (strategy, "MIS", -10.0)
 
 
+def test_a_gtt_order_belongs_to_the_user_the_event_names_and_not_to_the_keys_owner(own_book):
+    subscriber.on_gtt_triggered(
+        GTTTriggeredEvent(
+            mode="analyze",
+            strategy="Breakout",
+            triggered_order_id="G1",
+            api_key=KEY,
+            request_data={"user_id": "another-user"},
+            **LEG,
+        )
+    )
+
+    tag = book.get_order_tag("G1", "sandbox")
+    assert tag is not None
+    assert tag.user_id == "another-user"
+
+
 def test_a_gtt_that_placed_no_order_books_nothing(own_book):
     subscriber.on_gtt_triggered(GTTTriggeredEvent(mode="analyze", strategy="Breakout", **LEG))
 

@@ -205,9 +205,15 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     shares: dict[_Holder, _Share] = {}
     for leg in book["legs"]:
         shares.setdefault(_holder(leg), _Share()).add(leg)
+    carried = {holder: deepcopy(share) for holder, share in shares.items()}
+    for leg in book["legs"]:
+        if leg["traded_today"]:
+            carried.pop(_holder(leg), None)
     unconfirmed = [_holder(leg) for leg in book["unknown_legs"]]
     if mode == LIVE and book["unfilled_orders"] and not _feed_is_up(user_id):
         unconfirmed += _settle(shares, book["unfilled_orders"], user_id, broker)
+    for holder in _closed_earlier(shares, carried, mode):
+        del shares[holder]
 
     # An order without a product, which the sandbox's Close left in books before
     # it was recognised as a close, belongs to no position.
@@ -232,6 +238,33 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
             for leg in undecided
         ],
     }
+
+
+def _closed_earlier(
+    shares: dict[_Holder, _Share], carried: dict[_Holder, _Share], mode: BookMode
+) -> list[_Holder]:
+    """The pages whose parts of a contract cancelled out before today.
+
+    What was bought from one page and sold from another stays with both in the book.
+    The position is closed and what it made is not in today's position book.
+
+    Args:
+        shares: What each holder has now.
+        carried: What those had that the book saw no trade of today.
+        mode: The mode they are in, which tells its contracts apart.
+    """
+    pages: dict[_Contract, list[_Holder]] = {}
+    for holder in shares:
+        if holder.strategy in PAGE_NAMES:
+            contract = position_contract(holder.symbol, holder.exchange, holder.product, mode)
+            pages.setdefault(contract, []).append(holder)
+    return [
+        holder
+        for own in pages.values()
+        if all(shares[each] == carried.get(each) for each in own)
+        and not without_speck(sum(shares[each].quantity for each in own))
+        for holder in own
+    ]
 
 
 def _feed_is_up(user_id: str) -> bool:

@@ -9,6 +9,7 @@ import {
   contractKey,
   contractQuantities,
   holderName,
+  namedHolders,
   UNCONFIRMED,
   whyNotConfirmed,
 } from '@/lib/positionStrategies'
@@ -78,7 +79,7 @@ export function ClosePositionDialog({
           <div className="flex flex-col gap-1 text-sm">
             <p className="text-text-2">Held by</p>
             <HolderList
-              shares={split.shares}
+              holders={namedHolders(split)}
               className="flex max-h-[min(12rem,25svh)] flex-col gap-1 overflow-y-auto"
             />
             {split.shares.some((share) => share.holder === UNCONFIRMED) && (

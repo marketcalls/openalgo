@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PHONE_QUERY } from '@/lib/breakpoints'
-import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { act, cleanup, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import type { Position, PositionStrategies, StrategyLeg } from '@/types/trading'
 
 const mocks = vi.hoisted(() => ({
@@ -978,7 +978,7 @@ describe('strategies that cancel each other out', () => {
     save({ filters: { strategy: ['strategy:EMA Cross'] } })
     await open([FLAT], answer({ legs }))
     expect(cells(row('SBIN')).slice(3, 6)).toEqual(['EMA Cross', '100', '₹810.00'])
-    expect(cells(row('SBIN'))[7]).toBe(UNKNOWN)
+    expect(cells(row('SBIN'))[7]).toBe('--The last price is not known')
   })
 
   it('are named on the row of the broker, whose figures stay', async () => {
@@ -1093,6 +1093,85 @@ describe('orders placed from the pages of OpenAlgo', () => {
     await userEvent.click(chips.getByRole('button', { name: 'Charts' }))
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(rows('SBIN').map((each) => cells(each).slice(3, 5))).toEqual([['Charts', '30']])
+  })
+
+  it('keep the figures of the broker in every view when they cancelled out on an earlier day', async () => {
+    const held = position('SBIN', 100, { average_price: 250, ltp: 255, pnl: 500, pnlpercent: 2 })
+    const legs = [
+      page('SBIN', 'Option Chain', 200, { average_price: 225 }),
+      page('SBIN', 'Scalping', -100, { average_price: 300 }),
+    ]
+    const shown = ['Option Chain', '100', '₹250.00', '₹255.00', '₹500.00', '+2.00%']
+    for (const prefs of [
+      {},
+      { grouping: 'strategy' },
+      { filters: { strategy: ['page:Option Chain', 'page:Scalping'] } },
+    ]) {
+      save(prefs)
+      await open([held], answer({ legs }))
+      expect(rows('SBIN').map((each) => cells(each).slice(3, 9))).toEqual([shown])
+      expect(headline()).toHaveTextContent('₹500.00')
+      cleanup()
+    }
+  })
+
+  it('are one row with the known P&L when the whole position was closed today', async () => {
+    const legs = [
+      page('TCS', 'Charts', 100, { average_price: 800 }),
+      page('TCS', 'Scalping', -100, { average_price: 807 }),
+    ]
+    for (const prefs of [
+      {},
+      { grouping: 'strategy' },
+      { filters: { strategy: ['page:Scalping'] } },
+    ]) {
+      save(prefs)
+      await open([TCS], answer({ legs }))
+      expect(rows('TCS').map((each) => cells(each)[3])).toEqual(['Charts + Scalping'])
+      expect(cells(row('TCS'))[7]).toBe('₹700.00')
+      expect(screen.queryByText(/no recorded order explains/)).not.toBeInTheDocument()
+      cleanup()
+    }
+  })
+
+  it('show one net quantity, never a part one page bought beside a part another sold', async () => {
+    const legs = [
+      leg('SBIN', 'EMA Cross', 40),
+      page('SBIN', 'Charts', 100),
+      page('SBIN', 'GTT', 50),
+      page('SBIN', 'Scalping', -40),
+    ]
+    save({ grouping: 'strategy' })
+    await open([SBIN], answer({ legs }))
+    const group = 'Charts + GTT'
+    expect(rows('SBIN').map((each) => cells(each).slice(3, 5))).toEqual([
+      ['EMA Cross', '40'],
+      [group, '110'],
+    ])
+    expect(cells(rows('SBIN')[1])[5]).toBe(
+      '--Its orders both bought and sold, so it has no single average price'
+    )
+    expect(screen.getAllByText(group).some((each) => each.closest('td[colspan]'))).toBe(true)
+
+    act(() => within(rows('SBIN')[1]).getByRole('button', { name: group }).focus())
+    const list = await screen.findByRole('tooltip')
+    expect(
+      within(list)
+        .getAllByRole('listitem')
+        .map((item) => item.textContent)
+    ).toEqual(['EMA Cross 40', `${group} 110`])
+  })
+
+  it('give their one net quantity in the tooltip when they hold all of it', async () => {
+    const legs = [
+      page('SBIN', 'Charts', 100),
+      page('SBIN', 'GTT', 90),
+      page('SBIN', 'Scalping', -40),
+    ]
+    await open([SBIN], answer({ legs }))
+    act(() => within(row('SBIN')).getByRole('button', { name: 'Charts + GTT' }).focus())
+    const list = await screen.findByRole('tooltip')
+    expect(within(list).getByRole('listitem')).toHaveTextContent('Charts + GTT 150')
   })
 
   it('are closed at once when no strategy has a part, however many pages they came from', async () => {

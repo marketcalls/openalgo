@@ -221,6 +221,49 @@ def test_an_order_from_one_of_openalgos_pages_is_named_after_the_page(client, ta
     assert (leg["strategy"], leg["name"], leg["manual"]) == (tag, page, True)
 
 
+def test_pages_that_closed_each_other_out_hold_nothing_from_the_next_day_on(client, monkeypatch):
+    carried = {"product": "NRML"}
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 100, 200.0, "OptionChain", **carried)
+        trade("2", "SELL", 100, 300.0, "Scalping", **carried)
+        trade("3", "BUY", 50, 200.0, "chart-trading", symbol="TCS", **carried)
+        assert len(read(client)["legs"]) == 3
+    trade("4", "BUY", 10, 250.0, **carried)
+
+    assert held(client) == {
+        ("EMA Cross", True): (10.0, 250.0),
+        ("chart-trading", True): (50.0, 200.0),
+    }
+
+    trade("5", "BUY", 100, 250.0, "OptionChain", **carried)
+    assert held(client)["OptionChain", True] == (200.0, 225.0)
+    assert held(client)["Scalping", True] == (-100.0, 300.0)
+
+
+def test_pages_that_closed_each_other_out_today_are_still_named(client):
+    trade("1", "BUY", 100, 200.0, "OptionChain", product="NRML")
+    trade("2", "SELL", 100, 300.0, "Scalping", product="NRML")
+
+    assert set(held(client)) == {("OptionChain", True), ("Scalping", True)}
+
+
+def test_a_page_order_settled_by_the_order_book_counts_as_traded_today(
+    client, order_book, monkeypatch
+):
+    rows, _reads = order_book
+    carried = {"product": "NRML"}
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 100, 200.0, "OptionChain", **carried)
+        trade("2", "SELL", 50, 300.0, "Scalping", **carried)
+    place("3", "Scalping", **carried)
+    rows.append(row("3", "SELL", 50, average_price=310.0))
+
+    assert held(client) == {
+        ("OptionChain", True): (100.0, 200.0),
+        ("Scalping", True): (-100.0, 305.0),
+    }
+
+
 @pytest.mark.parametrize(
     "tag", ["Charts", "charts ", "Option Chain", "scalping", "OpenAlgo", "Manual", "not confirmed"]
 )

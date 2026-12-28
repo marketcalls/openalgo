@@ -1150,6 +1150,7 @@ def _publish_triggered(gtt: SandboxGTT, orderid, order: dict) -> None:
         from utils.event_bus import bus
 
         request_data = {
+            "user_id": gtt.user_id,
             "api_type": "gtttriggered",
             "trigger_id": gtt.gtt_id,
             "symbol": gtt.symbol,

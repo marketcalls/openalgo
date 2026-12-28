@@ -288,6 +288,9 @@ shows the built-in bot's. The command levels are now this one setting.
   says how many positions it hides because they are not confirmed.
 - **Strategies that cancel each other out keep their shares.** One long 100 and
   one short 100 are 0 at the broker, and each still shows its own 100.
+- **Your own pages count as one holder.** What you bought from Charts and sold from
+  Scalping is closed, and the rest of it stays under the page that holds it. A
+  position no strategy has a part in keeps the broker's figures in every view.
 - A strategy that is itself called Manual, or like one of the pages, says so:
   `"Charts" (strategy)`.
 - **A Sandbox GTT belongs to who placed it.** The order it sends when it triggers

@@ -4,6 +4,7 @@ import { nonZero } from '@/components/agent/viz/spec'
 import {
   brokerRows,
   type ContractSplit,
+  choicesOf,
   compareHolders,
   contractKey,
   holderName,
@@ -184,8 +185,8 @@ export function usePositionRows({
     const whole = brokerRows(positions, splitOf)
     const all = byHolder || grouping === 'strategy' ? shareRows(positions, splitOf) : whole
 
-    const isChosen = ({ holder }: PositionRow) =>
-      !byHolder || holder === null || filters.strategy.includes(holder)
+    const isChosen = ({ holder, choices }: PositionRow) =>
+      !byHolder || holder === null || choices.some((each) => filters.strategy.includes(each))
     const passesOthers = ({ position, quantity }: PositionRow) => {
       if (filters.product.length > 0 && !filters.product.includes(position.product)) return false
       if (filters.exchange.length > 0 && !filters.exchange.includes(position.exchange)) return false
@@ -200,7 +201,9 @@ export function usePositionRows({
     // A position not split yet may hold more than the chosen strategies do.
     const unsplit = byHolder && rows.some((row) => row.holder === null)
 
-    const chips = [...splits.values()].flatMap((split) => [...split.shares, ...split.left])
+    const choices = [...splits.values()].flatMap((split) =>
+      [...split.shares, ...split.left].flatMap(choicesOf)
+    )
     return {
       splitOf,
       rows,
@@ -220,18 +223,13 @@ export function usePositionRows({
       /** How many positions the Strategy filter alone hides because nobody is confirmed to hold them. */
       hiddenUnconfirmed: new Set(
         all
-          .filter((row) => row.holder === UNCONFIRMED && !isChosen(row) && passesOthers(row))
+          .filter((row) => row.choices.includes(UNCONFIRMED) && !isChosen(row) && passesOthers(row))
           .map((row) => row.split)
       ).size,
       /** The Strategy filter's choices. A chosen one stays, so it can be switched off. */
-      holders: [
-        ...new Set([
-          ...chips.map((share) => share.holder),
-          ...filters.strategy,
-          MANUAL,
-          UNCONFIRMED,
-        ]),
-      ].sort(compareHolders),
+      holders: [...new Set([...choices, ...filters.strategy, MANUAL, UNCONFIRMED])].sort(
+        compareHolders
+      ),
     }
   }, [positions, quotes, read, byHolder, grouping, filters])
 

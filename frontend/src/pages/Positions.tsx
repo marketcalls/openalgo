@@ -79,6 +79,8 @@ import {
   keyedPositions,
   namedHolders,
   type PositionRow,
+  whyNoFigure,
+  whyNoTotal,
 } from '@/lib/positionStrategies'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -583,8 +585,20 @@ export default function Positions() {
                           collapsed={isCollapsed}
                           onToggle={() => toggleGroup(group.key)}
                           leadSpan={leadSpan}
-                          amount={<Figure value={group.totalPnl} format={signed} />}
-                          percent={<Figure value={group.pnlPercent} format={percent} />}
+                          amount={
+                            <Figure
+                              value={group.totalPnl}
+                              why={whyNoTotal(group.rows)}
+                              format={signed}
+                            />
+                          }
+                          percent={
+                            <Figure
+                              value={group.pnlPercent}
+                              why={whyNoTotal(group.rows)}
+                              format={percent}
+                            />
+                          }
                         />
                       )}
 
@@ -650,7 +664,12 @@ export default function Positions() {
                                 {row.quantity}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                <Figure value={row.averagePrice} format={formatCurrency} plain />
+                                <Figure
+                                  value={row.averagePrice}
+                                  why={whyNoFigure(row)}
+                                  format={formatCurrency}
+                                  plain
+                                />
                               </TableCell>
                               <TableCell className="text-right font-mono">
                                 {position.ltp !== undefined ? (
@@ -660,10 +679,18 @@ export default function Positions() {
                                 )}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                <Figure value={row.pnl} format={formatCurrency} />
+                                <Figure
+                                  value={row.pnl}
+                                  why={whyNoFigure(row)}
+                                  format={formatCurrency}
+                                />
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                <Figure value={row.pnlPercent} format={percent} />
+                                <Figure
+                                  value={row.pnlPercent}
+                                  why={whyNoFigure(row)}
+                                  format={percent}
+                                />
                               </TableCell>
                               <TableCell className={cn('text-right', PIN_END, PIN_BODY)}>
                                 {canClose(row) && (
@@ -696,7 +723,7 @@ export default function Positions() {
                   Total P&L:
                 </TableCell>
                 <TableCell className="text-right font-mono">
-                  <Figure value={stats.totalPnl} format={signed} />
+                  <Figure value={stats.totalPnl} why={whyNoTotal(filteredRows)} format={signed} />
                 </TableCell>
                 <TableCell />
                 {/* Pinned with the Action column, so the total passes beneath it. */}
@@ -743,8 +770,16 @@ export default function Positions() {
                   count={group.rows.length}
                   collapsed={isCollapsed}
                   onToggle={() => toggleGroup(group.key)}
-                  amount={<Figure value={group.totalPnl} format={signed} />}
-                  percent={<Figure value={group.pnlPercent} format={percent} />}
+                  amount={
+                    <Figure value={group.totalPnl} why={whyNoTotal(group.rows)} format={signed} />
+                  }
+                  percent={
+                    <Figure
+                      value={group.pnlPercent}
+                      why={whyNoTotal(group.rows)}
+                      format={percent}
+                    />
+                  }
                 />
               )}
               {!isCollapsed &&
@@ -777,7 +812,9 @@ export default function Positions() {
                           className="max-w-full"
                         />
                       }
-                      amount={<Figure value={row.pnl} format={formatCurrency} />}
+                      amount={
+                        <Figure value={row.pnl} why={whyNoFigure(row)} format={formatCurrency} />
+                      }
                       amountLabel="P&L"
                       figures={
                         <>
@@ -795,7 +832,12 @@ export default function Positions() {
                           <RowFigure
                             label="Avg Price"
                             value={
-                              <Figure value={row.averagePrice} format={formatCurrency} plain />
+                              <Figure
+                                value={row.averagePrice}
+                                why={whyNoFigure(row)}
+                                format={formatCurrency}
+                                plain
+                              />
                             }
                           />
                           <RowFigure
@@ -810,7 +852,9 @@ export default function Positions() {
                           />
                         </>
                       }
-                      percent={<Figure value={row.pnlPercent} format={percent} />}
+                      percent={
+                        <Figure value={row.pnlPercent} why={whyNoFigure(row)} format={percent} />
+                      }
                       percentLabel="P&L %"
                       actions={
                         canClose(row) ? (
@@ -834,7 +878,7 @@ export default function Positions() {
         <BookPhoneFooter>
           <span className="text-text-2">Total P&L:</span>
           <span className="font-mono">
-            <Figure value={stats.totalPnl} format={signed} />
+            <Figure value={stats.totalPnl} why={whyNoTotal(filteredRows)} format={signed} />
           </span>
         </BookPhoneFooter>
       </>
