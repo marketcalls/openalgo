@@ -1551,10 +1551,10 @@ CHART_AWAY_SECTION = PromptSection(
     title="THE CHART",
     order=71,
     body="""
-This chat was opened beside the chart on the trading page. Here on the Agent
+This chat was opened beside the chart on the Charts page. Here on the Agent
 page there is no chart, and the chart tools are not offered. When a question
 needs the chart, say so in one line and suggest asking it in the agent panel on
-/trading.
+/charts.
 """,
 )
 

@@ -179,7 +179,7 @@ Index `ix_ag_routine_run_report (report, finished_at)` serves the held queue.
   that is set up may be chosen.
 - `options.report_to`: `main` (the default), `results`, or a chat id. A new
   chat id is refused when it is saved unless it is one of the routine's bot's
-  own Agent chats: a Trading page chat, another bot's chat, a run's chat or one
+  own Agent chats: a Charts page chat, another bot's chat, a run's chat or one
   that is gone each say why and what to choose instead
   (`routines.check_report_chat`).
 - Deleting a routine is one statement that also checks the routine is still
@@ -300,7 +300,7 @@ message) runs on its conversation's own surface, read from the stored row, and
 goes on with nobody following it (`live_turns.go_on_unfollowed`): a chart
 panel's turn would otherwise stop the moment the Inbox closes its response.
 
-### The Trading page's panel
+### The Charts page's panel
 
 The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
 `chart`) is one more place a turn is asked, not a second model:
@@ -310,7 +310,7 @@ The panel beside the chart (`components/trading/AgentPanel.tsx`, surface
   the same gate as a chat's.
 - Each listed item carries the `surface` its conversation is answered on
   (`agent_db.answered_on`). The Inbox links a `chart` item to
-  `/trading?agent_chat=<id>`, which the Trading page hands the panel as its
+  `/charts?agent_chat=<id>`, which the Charts page hands the panel as its
   `openConversation`; every other item opens in the Agent chat.
 - An item answered in the Inbox clears in the panel, and one answered in the
   panel clears in the Inbox: the panel and the Agent chat both watch the
@@ -551,7 +551,7 @@ still pings through Needs you. New ones choose as above.
   report tells the page; a routine changed after its delete card passed is
   kept; a deleted routine settles its runs' approvals; a question keeps its
   turn's trading switch and a switch that is not true or false is refused;
-  `report_to` refuses a Trading page chat and another bot's chat; a chat app
+  `report_to` refuses a Charts page chat and another bot's chat; a chat app
   shows the refusal and keeps its buttons on a passing one; a report's
   question is answered from a chat app in the report's chat, and a channel it
   missed is pinged; a call that changes something beside `ask_trader` is
@@ -573,7 +573,7 @@ still pings through Needs you. New ones choose as above.
   the same answer path and report rules hold for every model kind.
 - Frontend: the Inbox answers in place and opens the next item; a report shows
   its caption and See run; the routine card shows report and delivery states;
-  a chart item links to the Trading page, whose panel opens the conversation
+  a chart item links to the Charts page, whose panel opens the conversation
   and reads it again when its item is answered in the Inbox. Each item of the
   review round has a test that failed first: a double-click answers once, the
   Try again placement, one card for a call, a written report refreshes the

@@ -37,8 +37,8 @@ describe('the card for a skill that is off', () => {
     )
   })
 
-  it("goes to the agent page from the Trading page's panel, for the built-in bot", () => {
-    renderAt('/trading', {
+  it("goes to the agent page from the Charts page's panel, for the built-in bot", () => {
+    renderAt('/charts', {
       ...SKILL_OFF,
       bot: 'OpenAlgo',
       where: "OpenAlgo's Skills settings",

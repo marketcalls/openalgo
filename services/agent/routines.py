@@ -233,7 +233,7 @@ def check_report_chat(
     """Refuse a new ``report_to`` chat that results would never reach.
 
     Results are written only into the routine's bot's own Agent chats, so a
-    chat of the Trading page, another bot's, a run's or one that is gone is
+    chat of the Charts page, another bot's, a run's or one that is gone is
     refused when it is chosen. A chat chosen before stays, so another field
     can still be changed.
 
@@ -249,7 +249,7 @@ def check_report_chat(
         raise RoutineRefusal(f"No chat #{chosen} of yours to report into. {instead}")
     if agent_db.answered_surface(row) != "chat":
         raise RoutineRefusal(
-            f"Chat #{chosen} is on the Trading page, where routine results are never "
+            f"Chat #{chosen} is on the Charts page, where routine results are never "
             f"written. {instead}"
         )
     if row.bot_id != bot_id:

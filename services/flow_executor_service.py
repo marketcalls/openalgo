@@ -227,7 +227,7 @@ _locks_mutex = threading.Lock()
 # it: the websocket client is a process-wide singleton whose subscription set
 # outlives every run, so a workflow reading `{{webhook.symbol}}` accumulated one
 # per distinct symbol until the adapter ceiling (1000 x 3) was reached, after
-# which new subscriptions from /trading, the sandbox engine and the API began
+# which new subscriptions from /charts, the sandbox engine and the API began
 # failing. Deactivating or deleting the workflow now gives them back.
 _workflow_subscriptions: dict[int, set[tuple[str, str, str]]] = {}
 _workflow_subscriptions_lock = threading.Lock()

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The trader sets up charts on OpenAlgo web `/trading`: studies and their
+The trader sets up charts on OpenAlgo web `/charts`: studies and their
 settings, the chart type and its settings, drawings, their own JavaScript
 indicators and their OpenScript studies. The mobile app (and later the TV app)
 shows the same setup, the way a charting app's phone version shows the layout
@@ -48,7 +48,7 @@ brief lists what this revision changes in it.
 From the owner's decisions of 28 November 2026 (part of app 0.2.0 and OpenAlgo
 2.0.3.7, release target Thursday 3 December 2026):
 
-1. **What syncs:** the web `/trading` chart state (studies and their settings,
+1. **What syncs:** the web `/charts` chart state (studies and their settings,
    chart layout and settings, drawings), plus the trader's custom JavaScript
    indicators (`strategies/indicators`) and OpenScript studies and strategies
    (`strategies/openscript`).
@@ -69,7 +69,7 @@ From the owner's decisions of 28 November 2026 (part of app 0.2.0 and OpenAlgo
    with regression tests ([Remote MCP stays as it is](#remote-mcp-stays-as-it-is)).
 
 Binding rules from the controller: web users without any device see no
-behaviour change in `/trading` except that their state is also saved to the
+behaviour change in `/charts` except that their state is also saved to the
 server (the first run uploads the existing `localStorage` state; nothing is
 lost); secrets never reach the synced document; alerts never sync.
 
@@ -81,7 +81,7 @@ lost); secrets never reach the synced document; alerts never sync.
   Opening, panning, zooming or clicking a chart on the web never changes what
   the phone receives; only a change to the setup does.
 - Traders lose nothing: what each browser already holds is uploaded the first
-  time `/trading` opens after the upgrade, in requests small enough for every
+  time `/charts` opens after the upgrade, in requests small enough for every
   official install, and no upload removes drawings a browser does not know
   about.
 - The trader's custom indicators and OpenScript studies run on the phone,
@@ -90,12 +90,12 @@ lost); secrets never reach the synced document; alerts never sync.
 - Indicator code on the phone can reach less than it can on the web, and never
   the API key or the device's tokens. A module whose bytes hold the API key is
   never served to a device.
-- Nothing changes for web `/trading` behaviour (no new toast, menu entry or
+- Nothing changes for web `/charts` behaviour (no new toast, menu entry or
   wait for a trader who has no device reading charts), for API-key clients, for
   `/api/v1/chart`, for `/openscript/*` and `/custom-indicators/*`, for Remote
   MCP, or for installs that never sign in a device.
 - A save costs the server time in proportion to the change, not to everything
-  stored, and costs `/trading` the entries that changed, not everything the
+  stored, and costs `/charts` the entries that changed, not everything the
   browser holds.
 - One entry the server cannot take never stops the rest from syncing, and an
   app older than the web never loses its chart over a newer document.
@@ -134,7 +134,7 @@ lost); secrets never reach the synced document; alerts never sync.
 ## How it works
 
 ```
-Browser /trading                   OpenAlgo (Flask)                         Phone
+Browser /charts                   OpenAlgo (Flask)                         Phone
  trader changes a study    ---->|
  (localStorage as today)        |
  2 s later: build what changed, |
@@ -164,7 +164,7 @@ The research behind the format. Line numbers are at `c17a4c263`.
 
 ### Per pane, in `localStorage`
 
-Each chart of the `/trading` grid is a `TradingTerminal` with its own
+Each chart of the `/charts` grid is a `TradingTerminal` with its own
 namespace, `oa-trading-p<N>` (`frontend/src/components/trading/ChartPane.tsx:621`,
 `frontend/src/lib/trading/terminal.ts:1541`). Every read and write goes through
 `lsGet`/`lsSet` (`terminal.ts:1601-1634`), which use the terminal's pluggable
@@ -518,7 +518,7 @@ Field rules:
   `preferences` means nothing has been saved yet.
 - **`saved_at`, `drawings_changed`** are server time, UTC. `drawings_changed`
   is when the server last saw that entry's content change.
-- **`workspace`** is what `/trading` shows: its grid, link settings and every
+- **`workspace`** is what `/charts` shows: its grid, link settings and every
   pane, through `parseWorkspacePayload`, with each pane's `chart` passed through
   `stripView` on the web and `viewport` and `barSpacing` removed again by the
   server. Each pane's `chart.drawings` and `chart.alerts` are removed: drawings
@@ -547,7 +547,7 @@ Field rules:
 
 ### From the web, to the phone
 
-| Web (`/trading`) | Document | Phone widget (`oac-widget:chart:…`) |
+| Web (`/charts`) | Document | Phone widget (`oac-widget:chart:…`) |
 |---|---|---|
 | Layout preset and weights (`Trading.tsx:258, 806`, `gridSizes.ts:30`) | `workspace.layout` | Not used (one chart); a TV grid uses it |
 | Link settings (`Trading.tsx:886`) | `workspace.sync` | Not used |
@@ -924,8 +924,8 @@ Web-to-web sync is an open point for the owner.
 ### What a save contains
 
 `frontend/src/lib/trading/chartSync.ts` (pure, no network) builds the body from
-what `/trading` already holds. Nothing it does can block or change the chart,
-and it touches only what changed ([Cost on /trading](#cost-on-trading)).
+what `/charts` already holds. Nothing it does can block or change the chart,
+and it touches only what changed ([Cost on /charts](#cost-on-charts)).
 
 1. **`workspace`** and **`workspace_context`**, built **per pane**, so one
    unavailable pane never blocks the rest:
@@ -1026,7 +1026,7 @@ A pan, a zoom, a click, a focus change, an alert that fires and a history load
 therefore never send anything by themselves. A study pane's height dragged
 inside one chart is saved with that chart's next configuration change.
 
-### Cost on /trading
+### Cost on /charts
 
 A trader with no device must not get a slower chart, so the save path is
 bounded by what changed:
@@ -1103,7 +1103,7 @@ devicesReading }`.
 
 ### First-run upload
 
-The first time `/trading` opens in a browser after the upgrade (no
+The first time `/charts` opens in a browser after the upgrade (no
 `oa-chart-sync:<account>:ack`), and whenever the server's copy was replaced, the
 hook builds the body as soon as the page has mounted its panes (every pane
 falls back as above, so nothing waits for history), reading every `grid` entry
@@ -1146,7 +1146,7 @@ no new menu entry.
 ### Failures
 
 - **While `devices_reading` is false, nothing about chart sync is shown in
-  `/trading`.** Failures are kept in the page's own diagnostics
+  `/charts`.** Failures are kept in the page's own diagnostics
   (`console.debug`), never toasted. Every promise is caught: nothing reaches the
   page's unhandled-rejection reporter (`utils/errorReporter.ts:207-209`), which
   posts to the server.
@@ -1419,7 +1419,7 @@ forwards the chart page's request with the token.
 ## Watchlists for devices
 
 **OpenAlgo 2.0.3.9.** OpenAlgo TV shows the trader's OpenAlgo web
-watchlists (the `/trading` watchlist panel's lists, `database/watchlist_db.py`),
+watchlists (the `/charts` watchlist panel's lists, `database/watchlist_db.py`),
 read only, next to the chart setup it already reads. Until this release
 `/watchlist/api/*` took the web session only. One route is added for devices;
 nothing else under `/watchlist/api/` changes.
@@ -1652,9 +1652,9 @@ do not mark the page.
   commit: the read of the head and of the named rows, the decision and one
   upsert statement for at most 1,000 rows. Other writers (which wait in 100 ms
   steps, `database/__init__.py`) are never held up by the size of the store.
-- **Cost on `/trading`:** a change reads, parses and fingerprints only what it
+- **Cost on `/charts`:** a change reads, parses and fingerprints only what it
   marked dirty; the full scan runs only in a first run, in idle chunks
-  ([Cost on /trading](#cost-on-trading)).
+  ([Cost on /charts](#cost-on-charts)).
 - **Caches:** the module hash cache, the credential check cache and the gzip
   reply cache are `LockedTTLCache`s with `get_or_load`; no bare `cachetools`
   cache. Credentials themselves are never cached.
@@ -1675,13 +1675,13 @@ do not mark the page.
   `chart_sync_drawings` with their indexes and adds the columns of this
   revision to tables an earlier build created; idempotent (`sqlite_master`,
   `PRAGMA table_info`), `--status`, nothing to backfill (browsers upload on
-  their next `/trading` open), registered in `MIGRATIONS` at the end of the
+  their next `/charts` open), registered in `MIGRATIONS` at the end of the
   list (after device-auth's entry once both are merged). **It is not in
   `REQUIRED_MIGRATIONS`:** a failure there aborts a Docker start
   (`start.sh:496-500`) and `update.sh` (`:682-695`), and a feature that traders
   without a device never use must not stop the platform from starting. Without
   its tables the service answers a quiet 503 `unavailable`, logged once.
-- Web `/trading`: behaviour unchanged for a trader without a device; one PUT a
+- Web `/charts`: behaviour unchanged for a trader without a device; one PUT a
   few seconds after a configuration change (more than one only for a large
   first run), and one GET of the summary per page load once a first run has
   been acknowledged.
@@ -1749,7 +1749,7 @@ as one, a workspace off screen during it sent when it next opens, a change
 waiting or pending for it kept), pruned contexts forgotten, evicted
 entries not resent, a 400 not retried, a CSRF resend, capped retries, no
 unhandled rejection, no toast while `devices_reading` is false, bookkeeping in
-IndexedDB with `localStorage` at quota) and the `/trading` wiring (Save As then
+IndexedDB with `localStorage` at quota) and the `/charts` wiring (Save As then
 reload, removing the active workspace).
 
 ## Ownership
@@ -1833,7 +1833,7 @@ overruled.
 3. **Chart sync pauses when a saved credential cannot be read.** A pepper or
    salt mismatch, or a database error, stops saves and device reads (503)
    rather than storing or serving a document that could not be checked; the
-   web retries quietly and nothing is shown on `/trading` while no device reads
+   web retries quietly and nothing is shown on `/charts` while no device reads
    charts. The trader is told only in the log until a device is signed in.
 4. **What counts as a credential and as a private name.** The server removes
    every setting named like a token, secret, password, passphrase, API key,
@@ -1841,7 +1841,7 @@ overruled.
    `otp`, `jwt` or `bearer`, and every value holding one of the server's
    credentials. An indicator input with such a name runs on the phone with its
    default.
-5. **"Send this browser's charts to your devices"** in `/trading`'s layout
+5. **"Send this browser's charts to your devices"** in `/charts`'s layout
    menu, shown only once a device can read charts. The alternative is a button
    on the Connected devices page.
 6. **Which web chart the phone uses.** The design takes the first chart of the
@@ -1887,8 +1887,8 @@ the suggested fix the note says why.
 | 16 | The API-key check fails open (operations) | Same defect as 2, same change | See 2 |
 | 17 | One entry the server refuses blocks syncing for good (upgrade safety) | Same defect as 8, plus `test/fixtures/chart_sync/versions.json`, pinned to the server's constants by a Python test and to the installed library by a Vitest test, and added to the openalgo-charts bump checklist | See 8; [Versioning](#versioning-and-compatibility); plan A1, C2, V1 |
 | 18 | A stale browser's kept drawings overwrite newer ones on its next unrelated change | Accepted (same root as 5): kept entries become settled with this browser's fingerprint. After a detected replacement the first run carries `acked_at` per entry, and an entry replaces a stored one only when the stored copy is older than this browser's acknowledgement, which can only happen after a restore | [Merge rules](#merge-rules); [When it saves](#when-it-saves); plan A4, C3 |
-| 19 | Every save re-hashes all stored drawings on the main thread | Accepted. A per-key `(text, fingerprint)` cache compared with `===`; FNV-1a 64 over two 32-bit halves with `Math.imul`, with test vectors; each entry sized once and each body serialised once; a test that one change in 3 MiB parses and hashes one entry, under a ceiling | [Cost on /trading](#cost-on-trading); plan C2 |
-| 20 | Every save rebuilds the whole body on the `/trading` main thread | Accepted (same as 19): dirty parts only, from the signal's key; captures without drawings; the full scan only in a first run, in idle chunks | [Cost on /trading](#cost-on-trading); plan C1, C2 |
+| 19 | Every save re-hashes all stored drawings on the main thread | Accepted. A per-key `(text, fingerprint)` cache compared with `===`; FNV-1a 64 over two 32-bit halves with `Math.imul`, with test vectors; each entry sized once and each body serialised once; a test that one change in 3 MiB parses and hashes one entry, under a ceiling | [Cost on /charts](#cost-on-charts); plan C2 |
+| 20 | Every save rebuilds the whole body on the `/charts` main thread | Accepted (same as 19): dirty parts only, from the signal's key; captures without drawings; the full scan only in a first run, in idle chunks | [Cost on /charts](#cost-on-charts); plan C1, C2 |
 | 21 | One refused entry stops a browser's saves forever, silently, and floods the logs | Accepted (same as 8): per-part skips, a 400 final for its body, 5xx retries capped, every promise caught. Verified that `app.py:587-613` is a generic `errorhandler(400)` and that Flask consults the blueprint's handler for a status first, so the blueprint answers a `CSRFError` with `reason: "csrf"`, which the web resends once with a fresh token | [Errors in the API's shape](#errors-in-the-apis-shape); [Failures](#failures); plan A7, C3 |
 | 22 | Startup and upgrade now depend on a feature traders without a device never use | Accepted, verified at `start.sh:496-500` and `update.sh:682-695`. The migration is not in `REQUIRED_MIGRATIONS`; startup creates the tables; the service answers a quiet 503 `unavailable`, logged once, while they are missing | [Migration](#migration-and-backwards-compatibility); [The write](#the-write); plan A3, A4 |
 | 23 | The API-key check fails open (secrets) | Same defect as 2, same change; both cases (a database error and a decrypt failure) are tested for the save, the state reply and the module download | See 2 |
@@ -1914,7 +1914,7 @@ where the evidence differed from the finding, the note says so.
 | 11 | Stored drawings only grow and every limit refuses the whole save | Accepted (same as 17). Limits count non-empty entries only; `null` deletes; empty entries pruned after 30 days and unused contexts after 90; oversize entries skipped and reported; over budget the oldest are evicted; first runs split | [Limits](#limits); [Merge rules](#merge-rules) |
 | 12 | `first_run` onto another browser's setup marks unsent entries as sent | Accepted. The reply lists `taken`, `kept` and `skipped`; `:sent` records only `taken`; kept entries go up with that browser's next `replace` (superseded by the second review's findings 5 and 18: kept entries are settled and go up only when the trader changes them in that browser) | [Merge rules](#merge-rules); [Several browsers](#several-browsers) |
 | 13 | Wiring misses changes outside `onWorkspaceChange` | Accepted. `noteWorkspaceChanged()` at every direct `autosave.changed()` site and `chartTimeframePreferences().subscribe(sync.changed)` | [When it saves](#when-it-saves); plan C4 |
-| 14 | Failure toasts change `/trading` for traders with no device | Accepted (same as 22 and 25). Nothing about chart sync is shown while `devices_reading` is false, which it is until D3 wires it; plan C5 no longer claims no UI was added, it pins that none is shown | [Failures](#failures) |
+| 14 | Failure toasts change `/charts` for traders with no device | Accepted (same as 22 and 25). Nothing about chart sync is shown while `devices_reading` is false, which it is until D3 wires it; plan C5 no longer claims no UI was added, it pins that none is shown | [Failures](#failures) |
 | 15 | The widget's write journal can undo the reset | Accepted. The page clears `oac-widget-journal:chart` before building the widget whenever `chart.init` carries a newer storage epoch than the page last saw | Mobile "Resetting the chart's storage", M6, M10 |
 | 16 | The first-run upload cannot pass nginx on Ubuntu domain installs | Accepted; see 5. `update.sh` is not edited, so the design does not depend on nginx changes | [The default install's request limit](#the-default-installs-request-limit) |
 | 17 | The store only grows and fills with no fix from the web | Accepted; see 11. Plus a `mirror` save ("Send this browser's charts to your devices") that deletes, for the panes on screen, entries this browser lacks; the instrument count is checked on the stored rows, not only the body | [Making the server match one browser](#making-the-server-match-one-browser) |

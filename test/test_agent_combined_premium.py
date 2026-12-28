@@ -197,7 +197,7 @@ class TestWhatDrawsIt:
 
     def test_it_goes_out_as_the_platform_chart_not_a_generic_plot(self):
         frame = self.deliver()
-        # The engine /trading and plot_price_chart already draw with. Drawing a
+        # The engine /charts and plot_price_chart already draw with. Drawing a
         # premium anywhere else is what made it the one chart with no studies.
         assert frame.kind == "candles"
 

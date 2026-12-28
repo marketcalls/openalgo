@@ -2,7 +2,7 @@
 
 ## Open the Editor
 
-Open **Flow Editor** from the profile menu, or visit `/flow`. Create a workflow from the list, then open its canvas at `/flow/editor/<id>`. Nodes can be dragged from the palette or added with its buttons, configured in the properties panel and connected by their handles.
+Open **Flow Editor** from the side rail, or visit `/flow`. Create a workflow from the list, then open its canvas at `/flow/editor/<id>`. Nodes can be dragged from the palette or added with its buttons, configured in the properties panel and connected by their handles.
 
 The [Flow import reference](../../prompt/flow-import-format.md) is the canonical contract for node fields, variables and branching. Use its worked examples when importing a workflow or asking an AI assistant to generate one; do not invent node types.
 

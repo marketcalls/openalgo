@@ -34,7 +34,6 @@ import { authApi } from '@/api/auth'
 import { fetchCSRFToken } from '@/api/client'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
 import { MODE_PLATE } from '@/components/layout/AccountControls'
-import { DraftTape } from '@/components/layout/DraftTape'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import {
   AlertDialog,
@@ -1910,8 +1909,6 @@ export default function Historify() {
   // Render
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-surface">
-      {/* The page draws no app frame, so it draws the Analyzer tape itself. */}
-      <DraftTape />
       {/* Header: the page's own title and account controls, then its band */}
       <header
         className={cn(

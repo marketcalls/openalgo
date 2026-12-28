@@ -360,7 +360,7 @@ existing indicator is untouched.
 `symbol` and `interval` can be `undefined`: the engine is handed bars, not an
 instrument, and only a host that supplies them will have them. Guard before use.
 
-`transformed` (2.6.0) is the same kind of field. `/trading` has the chart apply
+`transformed` (2.6.0) is the same kind of field. `/charts` has the chart apply
 Heikin Ashi, Renko, range bars and line break itself, so on such a chart a
 study computing on the chart's bars (Compute on: Chart bars, the default) is
 told `transformed: true`: its bars are the elements drawn, and a Renko brick is
@@ -478,12 +478,12 @@ built-in's result unchanged.
 
 ---
 
-## 25. The library takes fields `/trading` does not
+## 25. The library takes fields `/charts` does not
 
 The library's own documentation describes more than the terminal renders, so a
 field copied from it can install and do nothing, or not install at all.
 
-| Since | Field | On `/trading` |
+| Since | Field | On `/charts` |
 | --- | --- | --- |
 | 2.5.4 | input types `symbol`, `session`, `multiline`, `price`, `timestamp` | the loader refuses the file |
 | 2.5.4 | `allowStudyOutputs` on a `source` input | the dialog offers price sources only |

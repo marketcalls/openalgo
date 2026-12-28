@@ -57,7 +57,6 @@ import {
   type LogEntry,
   NodePalette,
 } from '@/components/flow/panels'
-import { DraftTape } from '@/components/layout/DraftTape'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -652,7 +651,6 @@ function FlowEditorContent() {
 
   return (
     <div className="bg-surface text-foreground flex h-screen flex-col">
-      <DraftTape />
       {/* One 40 band from 1280: brand and Dashboard, the workflow, its actions, then the
           account. Narrower, the account shares the first row with the brand and the
           workflow and its actions take a second. The account is rendered once per layout,

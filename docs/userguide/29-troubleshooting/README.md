@@ -146,7 +146,7 @@ uv run app.py --port 5001
 2. Check if contract is expired
 3. Update master contract:
    ```
-   Open Master Contract from the profile menu (`/master-contract`)
+   Open Master Contract from the side rail (`/master-contract`)
    ```
 4. Use Search to find correct symbol
 

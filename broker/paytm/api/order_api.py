@@ -19,15 +19,59 @@ from broker.paytm.mapping.transform_data import (
 )
 from database.auth_db import get_auth_token
 from database.token_db import get_br_symbol, get_oa_symbol, get_token
-from utils.httpx_client import get_httpx_client
+from utils.httpx_client import get_httpx_client, request_may_have_been_sent
 from utils.logging import get_logger
-from utils.position_read import read_position_book, refuse_smart_order_on_read_failure
+from utils.position_read import (
+    PositionReadError,
+    read_position_book,
+    refuse_smart_order_on_read_failure,
+)
 from utils.smart_order_guard import PositionBookCache, SymbolLocks
 
 logger = get_logger(__name__)
 
+_UNCONFIRMED_WRITE_MESSAGE = (
+    "Paytm did not confirm this request, so the order may have been placed, changed or "
+    "cancelled already. Check the order book before sending it again."
+)
+_NOT_SENT_MESSAGE = "Paytm could not be reached, so nothing was sent. Try again."
+_TOO_MANY_MESSAGE = (
+    "Paytm refused this request because too many were sent. Wait a few seconds and try again."
+)
+#: Three tries to connect should not send a market order much more than half a minute late.
+_WRITE_TIMEOUT = httpx.Timeout(30.0, connect=5.0, pool=5.0)
+
+
+def _write_answer(response: httpx.Response) -> dict:
+    """What Paytm answered to an order write. Only its own words are a refusal.
+
+    A web page, an empty answer, a 408 and a 5xx leave open whether the order
+    reached Paytm.
+    """
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    data = data if isinstance(data, dict) else {}
+    status = response.status_code
+    if response.is_success and data:
+        return data
+    if status == 429 or (data and 400 <= status < 500 and status != 408):
+        said = data.get("message") or (response.text if data else _TOO_MANY_MESSAGE)
+        logger.error(f"API Error: Status {status} - {said}")
+        return {"status": "error", "message": said}
+    logger.error(f"Paytm write not confirmed, not sent again: HTTP {status} {response.text}")
+    return {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE}
+
 
 def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, retry_delay=2):
+    """Call Paytm. A read is tried up to ``max_retries`` times.
+
+    A write is tried again only while no connection to Paytm was made. After a
+    timeout, a dropped connection or a 5xx the order may be at the broker, and a
+    second request could place it twice.
+    """
+    is_write = method != "GET"
     base_url = "https://developer.paytmmoney.com"
     headers = {
         "x-jwt-token": auth,
@@ -43,8 +87,13 @@ def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, re
                 response = client.get(f"{base_url}{endpoint}", headers=headers, timeout=30.0)
             else:
                 response = client.post(
-                    f"{base_url}{endpoint}", headers=headers, content=payload, timeout=30.0
+                    f"{base_url}{endpoint}",
+                    headers=headers,
+                    content=payload,
+                    timeout=_WRITE_TIMEOUT,
                 )
+            if is_write:
+                return _write_answer(response)
 
             # Try to parse response JSON even if status code is error
             try:
@@ -69,15 +118,20 @@ def get_api_response(endpoint, auth, method="GET", payload="", max_retries=3, re
             return response_json
 
         except (httpx.RequestError, httpx.HTTPError) as e:
+            if is_write and request_may_have_been_sent(e):
+                logger.error(f"Paytm write not confirmed, not sent again: {e}")
+                return {"status": "error", "message": _UNCONFIRMED_WRITE_MESSAGE, "error": str(e)}
             logger.error(f"Request error (attempt {attempt + 1}/{max_retries}): {e}")
             if attempt < max_retries - 1:
                 time.sleep(retry_delay)
                 continue
-            return {"status": "error", "message": "Request failed after retries", "error": str(e)}
+            message = _NOT_SENT_MESSAGE if is_write else "Request failed after retries"
+            return {"status": "error", "message": message, "error": str(e)}
 
         except Exception as e:
             logger.exception(f"Unexpected error: {e}")
-            return {"status": "error", "message": "Unexpected error", "error": str(e)}
+            message = _UNCONFIRMED_WRITE_MESSAGE if is_write else "Unexpected error"
+            return {"status": "error", "message": message, "error": str(e)}
 
 
 def get_order_book(auth):
@@ -455,19 +509,14 @@ def place_smartorder_api(data, auth):
 def close_all_positions(current_api_key, auth):
     AUTH_TOKEN = auth
     # Fetch the current open positions
-    positions_response = get_positions(AUTH_TOKEN)
+    try:
+        positions_response = read_position_book(
+            "paytm", lambda: get_positions(AUTH_TOKEN), _position_book_ok
+        )
+    except PositionReadError as exc:
+        return {"status": "error", "message": str(exc)}, 500
 
     logger.debug(f"Positions retrieved response: {positions_response}")
-
-    # First check if the API request was successful
-    if positions_response.get("status") == "error":
-        logger.error(
-            f"Failed to fetch positions: {positions_response.get('message', 'Unknown error')}"
-        )
-        return {
-            "status": "error",
-            "message": positions_response.get("message", "Failed to fetch positions"),
-        }, 500
 
     # Check if the positions data is null or empty
     if not positions_response.get("data"):
@@ -475,6 +524,7 @@ def close_all_positions(current_api_key, auth):
 
     successful_closes = 0
     failed_closes = 0
+    advice = ""
 
     if positions_response["status"] == "success":
         total_positions = len(positions_response["data"])
@@ -567,6 +617,8 @@ def close_all_positions(current_api_key, auth):
                     f"Failed to close position for {pos_security_id} ({pos_display_name}): {response.get('message', 'Unknown error')}"
                 )
                 failed_closes += 1
+                if response.get("message") == _UNCONFIRMED_WRITE_MESSAGE:
+                    advice = f". {_UNCONFIRMED_WRITE_MESSAGE}"
 
     # Report on success/failures
     if successful_closes > 0 and failed_closes == 0:
@@ -577,10 +629,16 @@ def close_all_positions(current_api_key, auth):
     elif successful_closes > 0 and failed_closes > 0:
         return {
             "status": "partial",
-            "message": f"Closed {successful_closes} positions, failed to close {failed_closes} positions",
-        }, 200
+            "message": (
+                f"Closed {successful_closes} positions, "
+                f"failed to close {failed_closes} positions{advice}"
+            ),
+        }, 207
     elif successful_closes == 0 and failed_closes > 0:
-        return {"status": "error", "message": f"Failed to close all {failed_closes} positions"}, 500
+        return {
+            "status": "error",
+            "message": f"Failed to close all {failed_closes} positions{advice}",
+        }, 500
     else:
         return {"status": "success", "message": "No positions to close"}, 200
 
@@ -620,7 +678,7 @@ def cancel_order(orderid, auth):
                     endpoint="/orders/v1/cancel/regular", auth=auth, method="POST", payload=payload
                 )
 
-                if response.get("status"):
+                if response.get("status") == "success":
                     # Return a success response
                     return {"status": "success", "orderid": response["data"][0]["order_no"]}, 200
                 else:

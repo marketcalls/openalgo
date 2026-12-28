@@ -398,6 +398,8 @@ describe('terminal header', () => {
     const menu = await screen.findByRole('menu')
     expect(within(menu).getByRole('menuitem', { name: 'Profile' })).toBeVisible()
     expect(within(menu).getByRole('menuitem', { name: 'Logout' })).toBeVisible()
+    // No rail or tabs here: the menu itself leads to the other pages.
+    expect(within(menu).getByRole('menuitem', { name: 'Docs' })).toBeVisible()
   })
 })
 
@@ -440,7 +442,7 @@ describe('opening a chart from a link', () => {
     fake.ready = new Promise<void>((resolve) => {
       settle = resolve
     })
-    window.history.replaceState(null, '', '/trading?symbol=NIFTY28MAR2420800CE&exchange=NFO')
+    window.history.replaceState(null, '', '/charts?symbol=NIFTY28MAR2420800CE&exchange=NFO')
     render(<Trading />)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Replay p0' })).toBeVisible())
     await waitFor(() => expect(window.location.search).toBe(''))
@@ -456,7 +458,7 @@ describe('opening a chart from a link', () => {
   })
 
   it('drops a symbol without its exchange instead of guessing one', async () => {
-    window.history.replaceState(null, '', '/trading?symbol=SBIN')
+    window.history.replaceState(null, '', '/charts?symbol=SBIN')
     render(<Trading />)
     await waitFor(() => expect(screen.getByRole('button', { name: 'Replay p0' })).toBeVisible())
     await waitFor(() => expect(window.location.search).toBe(''))
