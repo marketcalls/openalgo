@@ -57,32 +57,28 @@ def test_modify_names_the_type_so_a_market_leg_can_go_back_to_limit(monkeypatch)
     assert body["orderInfo"]["leg1"]["type"] == 1
 
 
-def test_market_is_sent_natively_outside_bfo(monkeypatch):
-    monkeypatch.setattr(
-        gtt_api, "_fetch_last_price", lambda *a: (_ for _ in ()).throw(AssertionError("no LTP"))
-    )
+def test_market_is_sent_natively_outside_bfo():
     data = {"pricetype": "MARKET", "exchange": "NSE", "symbol": "SBIN", "action": "BUY"}
 
-    gtt_api._apply_mpp_if_market(data, "token")
+    gtt_api._apply_mpp_if_market(data)
 
     assert data["pricetype"] == "MARKET"
 
 
 def test_bfo_market_is_still_a_protected_limit(monkeypatch):
     monkeypatch.setattr(gtt_api, "get_symbol_info", lambda s, e: None)
-    monkeypatch.setattr(gtt_api, "_fetch_last_price", lambda *a: 100.0)
-    monkeypatch.setattr(gtt_api, "calculate_protected_price", lambda **kw: 102.0)
     data: dict[str, object] = {
         "pricetype": "MARKET",
         "exchange": "BFO",
-        "symbol": "SENSEX25DEC85000CE",
+        "symbol": "SENSEX25DEC2685000CE",
+        "trigger_price": 110,
         "action": "BUY",
         "trigger_type": "SINGLE",
     }
 
-    gtt_api._apply_mpp_if_market(data, "token")
+    gtt_api._apply_mpp_if_market(data)
 
-    assert data["pricetype"] == "LIMIT" and data["price"] == 102.0
+    assert data["pricetype"] == "LIMIT" and data["price"] == 112.2
 
 
 def test_the_book_reads_each_legs_order_type(monkeypatch):
