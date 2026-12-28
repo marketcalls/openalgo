@@ -12,6 +12,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/broker/config': 'Broker Configuration',
   '/dashboard': 'Dashboard',
   '/positions': 'Positions',
+  '/strategy-book': 'Strategy Book',
   '/orderbook': 'Order Book',
   '/tradebook': 'Trade Book',
   '/holdings': 'Holdings',

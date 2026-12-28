@@ -6,6 +6,7 @@ from database.apilog_db import async_log_order
 from database.apilog_db import executor as log_executor
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
+from services.strategy_deployment_service import resolve_order_analyze_mode
 from extensions import emit_from_any_thread
 from services.tradebook_service import get_tradebook
 from utils.logging import get_logger
@@ -80,8 +81,14 @@ def get_order_status_with_auth(
         request_data.pop("apikey", None)
 
     # Log the mode and order details
-    is_analyze_mode = get_analyze_mode()
     orderid = status_data.get("orderid")
+    is_analyze_mode, mode_error = resolve_order_analyze_mode(
+        orderid,
+        strategy=status_data.get("strategy") or original_data.get("strategy"),
+        api_key=original_data.get("apikey"),
+    )
+    if mode_error is not None:
+        return False, {"status": "error", "message": mode_error}, 503
     logger.info(
         f"[OrderStatus] Processing order status request - Mode: {'ANALYZE' if is_analyze_mode else 'LIVE'}, OrderID: {orderid}, Broker: {broker}"
     )

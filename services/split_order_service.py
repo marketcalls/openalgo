@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
+from services.strategy_deployment_service import resolve_strategy_analyze_mode
 from events import AnalyzerErrorEvent, OrderFailedEvent, SplitCompletedEvent
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
@@ -181,13 +182,20 @@ def split_order_with_auth(
     if "apikey" in split_request_data:
         split_request_data.pop("apikey", None)
 
+    use_analyze, mode_error = resolve_strategy_analyze_mode(
+        split_data.get("strategy") or original_data.get("strategy"),
+        api_key=original_data.get("apikey"),
+    )
+    if mode_error is not None:
+        return False, {"status": "error", "message": mode_error}, 503
+
     # Validate quantities
     try:
         split_size = int(split_data["splitsize"])
         total_quantity = int(split_data["quantity"])
         if split_size <= 0:
             error_message = "Split size must be greater than 0"
-            if get_analyze_mode():
+            if use_analyze:
                 return False, emit_analyzer_error(original_data, error_message), 400
             error_response = {"status": "error", "message": error_message}
             bus.publish(OrderFailedEvent(
@@ -208,7 +216,7 @@ def split_order_with_auth(
         total_orders = num_full_orders + (1 if remaining_qty > 0 else 0)
         if total_orders > MAX_ORDERS:
             error_message = f"Total number of orders would exceed maximum limit of {MAX_ORDERS}"
-            if get_analyze_mode():
+            if use_analyze:
                 return False, emit_analyzer_error(original_data, error_message), 400
             error_response = {"status": "error", "message": error_message}
             bus.publish(OrderFailedEvent(
@@ -223,7 +231,7 @@ def split_order_with_auth(
 
     except ValueError:
         error_message = "Invalid quantity or split size"
-        if get_analyze_mode():
+        if use_analyze:
             return False, emit_analyzer_error(original_data, error_message), 400
         error_response = {"status": "error", "message": error_message}
         bus.publish(OrderFailedEvent(
@@ -236,8 +244,8 @@ def split_order_with_auth(
         ))
         return False, error_response, 400
 
-    # If in analyze mode, route to sandbox for sandbox trading
-    if get_analyze_mode():
+    # If in analyze mode (global or per-strategy), route to sandbox for sandbox trading
+    if use_analyze:
         from services.sandbox_service import sandbox_place_order
 
         api_key = original_data.get("apikey")

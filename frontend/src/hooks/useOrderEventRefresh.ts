@@ -7,6 +7,7 @@ import { useSocketContext } from '@/components/socket/SocketProvider'
  */
 export type OrderEventType =
   | 'order_event'
+  | 'order_update'
   | 'analyzer_update'
   | 'close_position_event'
   | 'cancel_order_event'

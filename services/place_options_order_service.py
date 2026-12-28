@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
+from services.strategy_deployment_service import resolve_strategy_analyze_mode
 from events import AnalyzerErrorEvent, OptionsOrderCompletedEvent
 from services.option_symbol_service import get_option_symbol
 from services.place_order_service import place_order
@@ -306,9 +307,12 @@ def place_options_order(
                 "results": results,
             }
 
-            # Add mode if in analyze mode
-            mode = "analyze" if get_analyze_mode() else "live"
-            if get_analyze_mode():
+            # Add mode if in analyze mode (global or per-strategy)
+            use_analyze, _ = resolve_strategy_analyze_mode(
+                options_data.get("strategy"), api_key=api_key
+            )
+            mode = "analyze" if use_analyze else "live"
+            if use_analyze:
                 response_data["mode"] = "analyze"
 
             # Prepare request data for logging (without apikey)

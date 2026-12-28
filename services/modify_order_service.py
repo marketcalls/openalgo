@@ -4,6 +4,7 @@ from typing import Any, Dict, Optional, Tuple
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
+from services.strategy_deployment_service import resolve_order_analyze_mode
 from events import AnalyzerErrorEvent, OrderModifiedEvent, OrderModifyFailedEvent
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
@@ -63,7 +64,12 @@ def import_broker_module(broker_name: str) -> Any | None:
 
 
 def modify_order_with_auth(
-    order_data: dict[str, Any], auth_token: str, broker: str, original_data: dict[str, Any]
+    order_data: dict[str, Any],
+    auth_token: str,
+    broker: str,
+    original_data: dict[str, Any],
+    force_live: bool = False,
+    force_analyze: bool = False,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Modify an order using provided auth token.
@@ -84,8 +90,18 @@ def modify_order_with_auth(
     if "apikey" in order_request_data:
         order_request_data.pop("apikey", None)
 
-    # If in analyze mode, route to sandbox for sandbox trading
-    if get_analyze_mode():
+    use_analyze, mode_error = resolve_order_analyze_mode(
+        order_data.get("orderid"),
+        strategy=order_data.get("strategy") or original_data.get("strategy"),
+        api_key=original_data.get("apikey"),
+        force_live=force_live,
+        force_analyze=force_analyze,
+    )
+    if mode_error is not None:
+        return False, {"status": "error", "message": mode_error}, 503
+
+    # If in analyze mode (or order belongs to sandbox), route to sandbox
+    if use_analyze:
         from services.sandbox_service import sandbox_modify_order
 
         # Get API key from original data

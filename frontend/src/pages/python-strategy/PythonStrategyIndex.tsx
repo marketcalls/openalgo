@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  BookMarked,
   Clock,
   Download,
   FileCode,
@@ -10,13 +11,29 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ShieldAlert,
   Square,
   Trash2,
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { pythonStrategyApi } from '@/api/python-strategy'
+import {
+  type ExecutionMode,
+  type StrategyDeploymentMode,
+  strategyBookApi,
+} from '@/api/strategyBook'
 import { Alert, AlertDescription } from '@/components/ui/alert'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -35,6 +52,13 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { EmptyState } from '@/components/ui/empty-state'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
@@ -54,9 +78,9 @@ import { BAND_BUTTON, INSET, MICRO, RULE } from './parts/styles'
  * actions at its end. The error band always spans the full width.
  */
 const ROW_GRID = cn(
-  "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'name_pill'_'msg_msg'_'sched_sched'_'times_times'_'error_error'_'actions_actions']",
-  "lg:grid-cols-[minmax(0,1fr)_15rem_11rem_7.5rem] lg:gap-x-4 lg:[grid-template-areas:'name_status_sched_times'_'error_error_error_error'_'actions_actions_actions_actions']",
-  "xl:grid-cols-[minmax(0,1fr)_15rem_12rem_8.5rem_16.5rem] xl:gap-x-3 xl:[grid-template-areas:'name_status_sched_times_actions'_'error_error_error_error_error']"
+  "grid-cols-[minmax(0,1fr)_auto] [grid-template-areas:'name_pill'_'msg_msg'_'sched_sched'_'times_times'_'exec_exec'_'error_error'_'actions_actions']",
+  "lg:grid-cols-[minmax(0,1fr)_15rem_11rem_7.5rem] lg:gap-x-4 lg:[grid-template-areas:'name_status_sched_times'_'exec_exec_exec_exec'_'error_error_error_error'_'actions_actions_actions_actions']",
+  "xl:grid-cols-[minmax(0,1fr)_15rem_12rem_8.5rem_16.5rem] xl:gap-x-3 xl:[grid-template-areas:'name_status_sched_times_actions'_'exec_exec_exec_exec_exec'_'error_error_error_error_error']"
 )
 
 /*
@@ -94,16 +118,29 @@ export default function PythonStrategyIndex() {
   const [strategyToDelete, setStrategyToDelete] = useState<PythonStrategy | null>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
   const oneLineRows = useMediaQuery(ONE_LINE_ROWS)
+  const [deploymentModes, setDeploymentModes] = useState<Record<string, StrategyDeploymentMode>>({})
+  const [globalExecMode, setGlobalExecMode] = useState<ExecutionMode>('sandbox')
+  const [savingModeFor, setSavingModeFor] = useState<string | null>(null)
+  const [liveConfirmStrategy, setLiveConfirmStrategy] = useState<string | null>(null)
 
   const fetchData = async (silent = false) => {
     try {
       if (!silent) setLoading(true)
-      const [strategiesData, statusData] = await Promise.all([
+      const [strategiesData, statusData, bookData] = await Promise.all([
         pythonStrategyApi.getStrategies(),
         pythonStrategyApi.getMasterContractStatus(),
+        strategyBookApi.getData('all').catch(() => null),
       ])
       setStrategies(strategiesData)
       setMasterStatus(statusData)
+      if (bookData && bookData.status === 'success') {
+        setGlobalExecMode(bookData.global_mode)
+        const modeMap: Record<string, StrategyDeploymentMode> = {}
+        for (const item of bookData.strategies) {
+          modeMap[item.strategy] = item.deployment_mode
+        }
+        setDeploymentModes(modeMap)
+      }
     } catch (_error) {
       if (!silent) showToast.error('Failed to load strategies', 'pythonStrategy')
     } finally {
@@ -144,6 +181,34 @@ export default function PythonStrategyIndex() {
       eventSource.close()
     }
   }, [])
+
+  const applyExecutionMode = async (strategyName: string, mode: StrategyDeploymentMode) => {
+    setSavingModeFor(strategyName)
+    try {
+      const res = await strategyBookApi.setDeployment(strategyName, mode)
+      if (res.status === 'success') {
+        setDeploymentModes((prev) => ({ ...prev, [strategyName]: mode }))
+        showToast.success(
+          res.message || `Updated ${strategyName} to ${mode} mode`,
+          'pythonStrategy'
+        )
+      } else {
+        showToast.error(res.message || 'Could not update execution mode', 'pythonStrategy')
+      }
+    } catch {
+      showToast.error('Could not save execution mode', 'pythonStrategy')
+    } finally {
+      setSavingModeFor(null)
+    }
+  }
+
+  const handleExecutionModeSelect = (strategyName: string, mode: StrategyDeploymentMode) => {
+    if (mode === 'live') {
+      setLiveConfirmStrategy(strategyName)
+      return
+    }
+    void applyExecutionMode(strategyName, mode)
+  }
 
   const handleStart = async (strategy: PythonStrategy) => {
     try {
@@ -671,6 +736,61 @@ export default function PythonStrategyIndex() {
                     </DropdownMenu>
                   </div>
 
+                  {/* Per-strategy Live / Sandbox Execution Selector */}
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded border border-grid bg-muted/25 px-2.5 py-1.5 [grid-area:exec] sm:w-fit">
+                    <span className="text-text-2 text-xs font-medium">Execution</span>
+                    <div className="flex items-center gap-1.5">
+                      <Select
+                        value={deploymentModes[strategy.name] ?? 'default'}
+                        disabled={savingModeFor === strategy.name}
+                        onValueChange={(val) =>
+                          handleExecutionModeSelect(strategy.name, val as StrategyDeploymentMode)
+                        }
+                      >
+                        <SelectTrigger
+                          className={cn(
+                            'h-7 w-[170px] text-xs font-medium xl:h-6',
+                            (deploymentModes[strategy.name] ?? 'default') === 'live' ||
+                              ((deploymentModes[strategy.name] ?? 'default') === 'default' &&
+                                globalExecMode === 'live')
+                              ? 'border-emerald-500/50 text-emerald-700 dark:text-emerald-300'
+                              : 'border-violet-500/50 text-violet-700 dark:text-violet-300'
+                          )}
+                          aria-label={`Execution mode for ${strategy.name}`}
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="sandbox">SANDBOX</SelectItem>
+                          <SelectItem value="live">LIVE</SelectItem>
+                          <SelectItem value="default">
+                            DEFAULT ({globalExecMode.toUpperCase()})
+                          </SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            className={ROW_ICON_BUTTON}
+                            asChild
+                          >
+                            <Link
+                              to="/strategy-book"
+                              aria-label={`Open ${strategy.name} in Strategy Book`}
+                            >
+                              <BookMarked className="h-3.5 w-3.5" />
+                            </Link>
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          View positions, orders &amp; P&amp;L in Strategy Book
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
+                  </div>
+
                   {/* Error Message, under the row's one line from 1280 */}
                   {oneLineRows ? errorBand : null}
                 </li>
@@ -704,6 +824,42 @@ export default function PythonStrategyIndex() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Confirm Live Deployment Dialog */}
+      <AlertDialog
+        open={liveConfirmStrategy !== null}
+        onOpenChange={(open) => {
+          if (!open) setLiveConfirmStrategy(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              <ShieldAlert className="h-5 w-5 text-destructive" aria-hidden="true" />
+              Deploy {liveConfirmStrategy} to Live?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              Future orders from &quot;{liveConfirmStrategy}&quot; will be sent directly to your
+              Live broker with real money, even if the global OpenAlgo switch is set to Sandbox.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => {
+                if (liveConfirmStrategy) {
+                  const target = liveConfirmStrategy
+                  setLiveConfirmStrategy(null)
+                  void applyExecutionMode(target, 'live')
+                }
+              }}
+            >
+              Deploy to Live
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

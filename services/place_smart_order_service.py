@@ -4,6 +4,7 @@ from typing import Any
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
+from services.strategy_deployment_service import resolve_strategy_analyze_mode
 from events import (
     AnalyzerErrorEvent,
     OrderFailedEvent,
@@ -134,10 +135,17 @@ def place_smart_order_with_auth(
 
     api_key = original_data.get("apikey", "")
 
+    use_analyze, mode_error = resolve_strategy_analyze_mode(
+        order_data.get("strategy"),
+        api_key=api_key,
+    )
+    if mode_error is not None:
+        return False, {"status": "error", "message": mode_error}, 503
+
     # Validate order data
     is_valid, error_message = validate_smart_order(order_data)
     if not is_valid:
-        if get_analyze_mode():
+        if use_analyze:
             return False, emit_analyzer_error(original_data, error_message), 400
         error_response = {"status": "error", "message": error_message}
         bus.publish(OrderFailedEvent(
@@ -147,8 +155,8 @@ def place_smart_order_with_auth(
         ))
         return False, error_response, 400
 
-    # If in analyze mode, route to sandbox for sandbox trading
-    if get_analyze_mode():
+    # If in analyze mode (global or per-strategy), route to sandbox for sandbox trading
+    if use_analyze:
         from services.sandbox_service import sandbox_place_smart_order
 
         if not api_key:

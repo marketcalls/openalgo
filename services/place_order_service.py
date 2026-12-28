@@ -6,6 +6,7 @@ from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, OrderFailedEvent, OrderPlacedEvent
 from restx_api.schemas import OrderSchema
+from services.strategy_deployment_service import resolve_strategy_analyze_mode
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
     REQUIRED_ORDER_FIELDS,
@@ -126,6 +127,7 @@ def place_order_with_auth(
     emit_event: bool = True,
     prefetched_quote: dict[str, Any] | None = None,
     force_live: bool = False,
+    force_analyze: bool = False,
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Place an order using provided auth token.
@@ -164,7 +166,16 @@ def place_order_with_auth(
     # (see orderbook_service). This is the same idea made explicit, because a
     # write path should not infer intent from whether a logging argument
     # happens to be None.
-    if get_analyze_mode() and not force_live:
+    use_analyze, mode_error = resolve_strategy_analyze_mode(
+        order_data.get("strategy"),
+        api_key=api_key,
+        force_live=force_live,
+        force_analyze=force_analyze,
+    )
+    if mode_error is not None:
+        return False, {"status": "error", "message": mode_error}, 503
+
+    if use_analyze:
         from services.sandbox_service import sandbox_place_order
 
         if not api_key:

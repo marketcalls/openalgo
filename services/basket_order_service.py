@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
+from services.strategy_deployment_service import resolve_strategy_analyze_mode
 from events import AnalyzerErrorEvent, BasketCompletedEvent, OrderFailedEvent
 from utils.broker_backpressure import BrokerBusyError
 from utils.constants import (
@@ -207,8 +208,15 @@ def process_basket_order_with_auth(
 
     api_key = basket_data.get("apikey")
 
-    # If in analyze mode, route each order to sandbox
-    if get_analyze_mode():
+    use_analyze, mode_error = resolve_strategy_analyze_mode(
+        basket_data.get("strategy") or original_data.get("strategy"),
+        api_key=api_key,
+    )
+    if mode_error is not None:
+        return False, {"status": "error", "message": mode_error}, 503
+
+    # If in analyze mode (global or per-strategy), route each order to sandbox
+    if use_analyze:
         from services.sandbox_service import sandbox_place_order
 
         analyze_results = []

@@ -240,6 +240,11 @@ def react_positions():
     return serve_react_app()
 
 
+@react_bp.route("/strategy-book", strict_slashes=False)
+def react_strategy_book():
+    return serve_react_app()
+
+
 @react_bp.route("/orderbook")
 def react_orderbook():
     return serve_react_app()

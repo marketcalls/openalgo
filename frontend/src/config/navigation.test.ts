@@ -12,13 +12,14 @@ import {
 describe('Navigation Config', () => {
   describe('navItems', () => {
     it('contains the expected main navigation items', () => {
-      expect(navItems).toHaveLength(10)
+      expect(navItems).toHaveLength(11)
 
       const labels = navItems.map((item) => item.label)
       expect(labels).toContain('Dashboard')
       expect(labels).toContain('Tools')
       expect(labels).toContain('Orderbook')
       expect(labels).toContain('Positions')
+      expect(labels).toContain('Strategy Book')
       expect(labels).toContain('Platforms')
       expect(labels).toContain('Charts')
       expect(labels).toContain('Strategies')
@@ -26,6 +27,7 @@ describe('Navigation Config', () => {
       // Strategies sits directly after Platforms. Asserting the position, not
       // just its presence, is the point: it is where the user expects to find
       // it, and a later insertion that pushed it elsewhere should fail here.
+      expect(labels.indexOf('Strategy Book')).toBe(labels.indexOf('Positions') + 1)
       expect(labels.indexOf('Strategies')).toBe(labels.indexOf('Platforms') + 1)
       expect(labels.indexOf('Agent')).toBe(labels.indexOf('Charts') + 1)
     })

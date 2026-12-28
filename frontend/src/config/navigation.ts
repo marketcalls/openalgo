@@ -2,6 +2,7 @@ import {
   BarChart3,
   Bell,
   BellRing,
+  BookMarked,
   BookOpen,
   Bot,
   Boxes,
@@ -47,6 +48,7 @@ export const navItems: NavItem[] = [
   { href: '/orderbook', label: 'Orderbook', icon: ClipboardList },
   { href: '/tradebook', label: 'Tradebook', icon: FileText, collapseBelow: 'lg' },
   { href: '/positions', label: 'Positions', icon: TrendingUp },
+  { href: '/strategy-book', label: 'Strategy Book', icon: BookMarked },
   { href: '/charts', label: 'Charts', icon: CandlestickChart, collapseBelow: 'lg' },
   { href: '/agent', label: 'Agent', icon: Bot, collapseBelow: 'lg' },
   { href: '/platforms', label: 'Platforms', icon: Layers, collapseBelow: 'xl' },
@@ -128,6 +130,7 @@ export const navGroups: NavGroup[] = [
     label: 'Books',
     items: [
       entry('/positions'),
+      entry('/strategy-book'),
       entry('/orderbook'),
       entry('/tradebook'),
       entry('/holdings'),
