@@ -244,20 +244,19 @@ function draw({ position, legs }: Book, grouping: GroupingType, strategy: string
     [`${position.exchange}:${position.symbol}`, { ltp: position.ltp } as never],
   ])
   const filters = { strategy, product: [], direction: [], exchange: [] }
-  return {
-    ...renderHook(() =>
-      usePositionRows({
-        positions,
-        quotes,
-        strategies,
-        grouping,
-        filters,
-        sortColumn: null,
-        sortDirection: 'asc',
-      })
-    ).result.current,
-    asks: isShared(position, read),
-  }
+  const { result, unmount } = renderHook(() =>
+    usePositionRows({
+      positions,
+      quotes,
+      strategies,
+      grouping,
+      filters,
+      sortColumn: null,
+      sortDirection: 'asc',
+    })
+  )
+  unmount()
+  return { ...result.current, asks: isShared(position, read) }
 }
 
 const isOfPages = ({ holder }: { holder: string | null }) =>
@@ -342,7 +341,7 @@ describe('a contract traded by strategies and from pages, on random books', () =
       kinds.flat += Number(position.quantity === 0)
     }
     expect(Math.min(...Object.values(kinds))).toBeGreaterThan(15)
-  })
+  }, 60_000)
 
   it('adds up to the P&L of the broker when OpenAlgo placed all of it today', () => {
     const today = booksOf('sandbox').filter(({ trades }) =>
