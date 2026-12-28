@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 /**
  * One charting engine: openalgo-charts.
  *
- * Every chart in the app draws with the engine /trading uses, so one theme
+ * Every chart in the app draws with the engine /charts uses, so one theme
  * bridge (`buildChartTheme`) gives every chart the same light, dark and
  * analyzer looks, and one engine upgrade reaches every chart at once.
  * lightweight-charts was the second library that broke that: the scalper,

@@ -126,7 +126,7 @@ openalgo-charts and Plotly. Diagram: `docs/architecture-diagram.png`.
 | Flow | `/flow` | No-code node graph (xyflow): market data -> indicators -> conditions -> orders; webhook triggers; JSON import and export (section 14). Node count: 61 on docs.openalgo.in, 53 on openalgo.in |
 | Strategy Module and RMS | `/strategy` | Multi-leg options strategies with risk rules from `services/risk/`; kinds `batch` (all legs together) and `signal` (one leg per alert); created only in the browser wizard; driven over `/api/v1/strategy/*` or a webhook token |
 | Options and Portfolio tools | `/tools` | 20 tools (registry `frontend/src/lib/tools.ts`): Option Chain, Greeks, OI Tracker, Max Pain, Vol Surface, GEX, IV Smile, Straddle, Arbitrage, Strategy Builder, Portfolio and SIP Backtesters, Portfolio Analyzer, Sector Rotation and more |
-| Charting Terminal | `/trading` | Built on `openalgo-charts`; line-based chart trading, order dock; up to 7 saved layouts, grids up to 4x2; Scripts, Backtest and Strategies panels for OpenScript; custom JS indicators load at runtime |
+| Charting Terminal | `/charts` | Built on `openalgo-charts`; line-based chart trading, order dock; up to 7 saved layouts, grids up to 4x2; Scripts, Backtest and Strategies panels for OpenScript; custom JS indicators load at runtime |
 | Scalping Terminal | `/scalping` | Keyboard-driven index options scalping; NRML/MIS only, never CNC; server-side stop, target, trail |
 | AI Agent | `/agent` | Chat over market data, charts, payoffs and `ta` indicators; every order waits for explicit approval; LiteLLM providers, ChatGPT subscription OAuth, Ollama, or one of the operator's own coding-agent CLIs as an engine; MCP connectors (`docs/design/57-agent-engines/`) |
 | Sandbox (API Analyzer) | `/analyzer`, `/sandbox`, `/sandbox/mypnl`, `/logs/sandbox` | 1 Crore sandbox capital, real prices, MARKET/LIMIT/SL/SL-M, margin with leverage, auto square-off, separate `sandbox.db` |
@@ -364,7 +364,7 @@ Gotchas:
 ## 12. OpenScript essentials
 
 - OpenAlgo's own scripting language: write a study or strategy once, plot it
-  on `/trading`, backtest in the browser (up to 100,000 bars), deploy to
+  on `/charts`, backtest in the browser (up to 100,000 bars), deploy to
   Sandbox then Live from the Strategies panel. Compiles to a versioned data
   program (no `eval`). Libraries: `npm install openalgo-script`,
   `pip install openscript` (runner). Stored under `strategies/openscript/` as
@@ -486,14 +486,14 @@ Use the `openscript` skill to write, validate and install scripts.
 
 | Skill | Use when |
 | --- | --- |
-| `chart-indicator` | Writing or porting a JavaScript indicator for `/trading`; validates with `validate.mjs` then `--install` |
+| `chart-indicator` | Writing or porting a JavaScript indicator for `/charts`; validates with `validate.mjs` then `--install` |
 | `openscript` | Writing or debugging an `.oscript` study or strategy; compiles and installs both files |
 | `flow-builder` | Building or editing `/flow` workflow JSON; validates against the real importer |
 | `broker-integration` | Adding or modifying a broker plugin (auth, orders, symbols, streaming) |
 | `fd-audit` | After changes touching DB, WebSockets, threads, subprocesses, files or sockets |
 | `python-strategy` | Writing, porting, backtesting or rehearsing a Python strategy for `/python` |
 | `react-audit` | After any change under `frontend/src` (React Doctor) |
-| `trading-chart-check` | Checking the `/trading` chart terminal for the logged-in broker across its exchanges and intervals |
+| `trading-chart-check` | Checking the `/charts` chart terminal for the logged-in broker across its exchanges and intervals |
 | `security-audit` | Monthly or pre-release read-only audit (xlsx report) |
 | `verify` | Before claiming a fix or control works: execute, do not reason |
 | `version-bump` | Platform release (`utils/version.py` + `pyproject.toml`) vs SDK pin (dependency lists); never confuse the two |

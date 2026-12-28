@@ -169,7 +169,7 @@ COMMAND_BOT_FIELDS = ("commands_on", "command_level", "command_folder", "approva
 COMMAND_APPROVERS = ("trader", "saved", "level", "denied")
 COMMAND_OUTCOMES = ("ran", "failed", "denied", "stopped", "timed_out", "refused")
 
-#: ``ag_conversation.opened_on`` of a chat opened in the agent panel on /trading.
+#: ``ag_conversation.opened_on`` of a chat opened in the agent panel on /charts.
 #: Such a chat is stored as the built-in bot's ``chat``: the panel is that bot.
 OPENED_ON_TRADING = "trading"
 OPENED_ON = (OPENED_ON_TRADING,)

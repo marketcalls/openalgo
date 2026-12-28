@@ -138,6 +138,7 @@ jobs:
             test/test_fo_close_dec_2026.py \
             test/test_contract_session.py \
             test/test_migrate_market_holidays.py \
+            test/test_holidays_2027.py \
             test/test_broker_keys.py \
             test/test_docker_nginx_oauth_discovery.py \
             test/test_mcp_oauth_duplicate_clients.py \
@@ -147,12 +148,21 @@ jobs:
             test/test_install_docker_engines.py \
             test/test_broker_callback_logging.py \
             test/test_dhan_depth200.py \
+            test/test_dhan_history_candles.py \
             test/test_dhan_sandbox_reconnect.py \
             test/test_coindcx_plugin.py \
+            test/test_order_writes_once.py \
+            test/test_position_read_failure.py \
+            test/test_paytm_cancel_order_errors.py \
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
             test/test_migrate_sandbox_charges.py \
+            test/test_migrate_strategy_book_modes.py \
+            test/test_position_strategies.py \
+            test/test_strategy_book_leg_ends.py \
+            test/test_strategy_book_modes.py \
+            test/test_strategy_book_owner_and_migration.py \
             test/test_sandbox_charges_api.py \
             test/test_charges_api.py \
             test/test_agent_engines_discovery.py \
@@ -168,6 +178,7 @@ jobs:
             test/test_agent_engines_confinement.py \
             test/test_agent_engine_retest.py \
             test/test_agent_engine_first_test.py \
+            test/test_agent_engine_set_up.py \
             test/test_agent_engine_on_once_passed.py \
             test/test_agent_engine_keys.py \
             test/test_agent_engines_approvals.py \
@@ -350,10 +361,19 @@ jobs:
             test/test_agent_backtest_models.py \
             test/test_agent_backtest_routes.py \
             test/test_agent_backtest_wiring.py \
+            test/test_scalping_stops_watched.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_python_strategy_books.py \
             test/test_order_mode_fails_closed.py \
+            test/test_order_outcome.py \
+            test/test_broker_http2_answers.py \
+            test/test_scalping_stop_exit.py \
+            test/test_scalping_stop_changes.py \
+            test/test_scalping_stop_alerts.py \
+            test/test_scalping_stop_close.py \
+            test/test_scalping_stop_press.py \
+            test/test_scalping_stop_runs.py \
             -v --timeout=60
       - name: Run the Nubra broker tests in their own process
         if: matrix.part == '1/2'
@@ -486,6 +506,7 @@ jobs:
             test/test_agent_stream_eventlet.py \
             test/test_agent_engines_eventlet.py \
             test/test_agent_run_queue_eventlet.py \
+            test/test_scalping_stops_watched_eventlet.py \
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
@@ -563,11 +584,11 @@ jobs:
     name: gthread-platforms (${{ matrix.runner }}, part ${{ matrix.part }})
     needs: backend-lint
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       # Parts per runner keep each near 15 minutes of tests by the seconds in
-      # scripts/ci_part_durations.json, under the 30-minute timeout.
+      # scripts/ci_part_durations.json, under the 40-minute timeout.
       matrix:
         include:
           - { runner: windows-latest, part: "1/4" }
@@ -634,6 +655,7 @@ jobs:
           test/test_agent_engines_confinement.py
           test/test_agent_engine_retest.py
           test/test_agent_engine_first_test.py
+          test/test_agent_engine_set_up.py
           test/test_agent_engine_on_once_passed.py
           test/test_agent_engine_keys.py
           test/test_agent_engines_approvals.py
@@ -860,7 +882,7 @@ jobs:
       - run: npm ci
       - run: npm run doctor -- --blocking warning --verbose
 
-  # The chart-indicator skill documents the openalgo-charts build that /trading
+  # The chart-indicator skill documents the openalgo-charts build that /charts
   # actually pins, so a version bump that leaves the skill behind fails here.
   # Both checks existed and nothing ran them: the export index sat on 1.8.1 while
   # the app shipped 2.1.5, so 26 exports were missing from the reference and the
@@ -886,7 +908,7 @@ jobs:
       - name: toolbar and rail glyphs match the pinned package
         run: node frontend/scripts/generate-chrome-icons.mjs --check
 
-  # The openscript skill documents the openalgo-script compiler that /trading
+  # The openscript skill documents the openalgo-script compiler that /charts
   # actually pins, and the same reasoning applies: a version bump that leaves the
   # skill behind leaves an author reading a page about a compiler that is no
   # longer installed.

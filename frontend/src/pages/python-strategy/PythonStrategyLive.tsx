@@ -174,8 +174,13 @@ function LiveBook({ strategyId }: { strategyId: string }) {
           <Note tone="warning">
             {goneLegs.map((leg) => leg.symbol).join(', ')}: this position is not in the account
             OpenAlgo is showing now, so its profit or loss is not counted here. It was closed by
-            hand, or it was opened in the other of Live and Sandbox and is still open there. Check
-            the position book in both.
+            hand, or it is a delivery holding from an earlier day. Check Positions and Holdings.
+          </Note>
+        ) : null}
+        {book?.undecided_legs ? (
+          <Note tone="warning">
+            This strategy has a record from before OpenAlgo kept Live and Sandbox trades apart. It
+            is counted in both until you say on the Positions page which one it was.
           </Note>
         ) : null}
         {legs
@@ -194,7 +199,7 @@ function LiveBook({ strategyId }: { strategyId: string }) {
             title="P&L today"
             meta={[
               unpriced ? `Without a price, so not counted: ${unpriced}` : '',
-              'Live and Sandbox together',
+              book.mode === 'sandbox' ? 'Sandbox' : 'Live',
               readAt ? `Read ${readAt.toLocaleTimeString('en-IN', { hour12: false })}` : '',
             ]
               .filter(Boolean)
@@ -270,7 +275,7 @@ function Exits({ leg, kind }: { leg: StrategyBookLeg; kind: 'stop' | 'limit' }) 
   const exits = leg.working_exits.filter((exit) => exit.kind === kind)
   if (exits.length === 0) {
     const missing = kind === 'stop' && leg.quantity && !leg.closed_at_broker
-    return <span className="text-text-3">{missing ? 'None at broker' : '--'}</span>
+    return <span className="text-text-3">{missing ? 'None from this strategy' : '--'}</span>
   }
   return exits.map((exit) => (
     <span key={exit.orderid} className="block">

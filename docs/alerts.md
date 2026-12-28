@@ -1,7 +1,8 @@
 # Alerts
 
 OpenAlgo can tell you what your orders and your agent bots did on Telegram,
-WhatsApp, Slack and Discord. The **Alerts** page (`/alerts`, in the profile menu) shows every
+WhatsApp, Slack and Discord. The **Alerts** page (`/alerts`, under Automate in the side rail,
+or in the profile menu with the Top bar style) shows every
 channel in one place:
 
 - a card per channel with how it stands, an on/off switch, a test button and a
@@ -25,6 +26,23 @@ An order that fails on its own is never sent as an alert, on any channel: a
 script retrying a bad order would otherwise fill every chat with rejections.
 A basket, split or options alert does list any of its orders that were
 rejected, since that is part of what the batch did.
+
+The one exception is a stop set on `/scalping` that fired and did not close its
+position. Nobody chose that order at that moment, so OpenAlgo says so on every
+channel that is switched on and hears of anything but OpenAlgo updates: after 10
+seconds when the broker has not answered yet, and then how it ended, whatever you
+do meanwhile; at once when it gave no clear answer, again after 5 and 15 minutes
+while the position still shows as open, and after a restart; and after about a
+minute and a half when the broker keeps refusing the order. A second message
+follows when the position is closed after all. When something is left open
+without a stop after the exit, or after your own Close has taken the stop with it,
+you are told how much, also when the position could not be read. After a restart
+such a message waits up to two minutes for WhatsApp to connect. It is not an event
+group, so there is nothing to tick.
+
+In a basket, split or options alert, an order without a clear answer from the
+broker is listed as that, not as rejected: it may have been placed. A split alert
+with such an order is titled "Split Order Needs You".
 
 A GTT alert names the symbol, the trigger prices and the trigger id, and when
 a GTT fires, the order it placed. (Telegram's GTT alerts still show only the
@@ -130,7 +148,7 @@ All four are listed in the API Playground (`/playground`) for stock brokers.
 The crypto broker collection does not list the messaging endpoints yet, but
 they work the same way from any broker.
 
-## Chart alerts on /trading
+## Chart alerts on /charts
 
 A price or indicator alert on the chart can also be sent to Telegram,
 WhatsApp, Slack or Discord, chosen per alert under **When it fires**. These

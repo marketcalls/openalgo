@@ -1,4 +1,4 @@
-# Claude in Chrome shortcut: /trading check
+# Claude in Chrome shortcut: /charts check
 
 The same check, saved as a shortcut inside the Claude in Chrome extension so
 it can run from the browser's side panel without Claude Code. The extension
@@ -9,18 +9,18 @@ data checks are `scripts/probe.py` and the TR-* and HF-* rows (sections 5.1 and 
 
 To install: open the Claude in Chrome side panel, create a shortcut (for
 example `/trading-check`), and paste the prompt below. Start it from a tab that
-already shows /trading on the OpenAlgo server to check: the prompt uses that
+already shows /charts on the OpenAlgo server to check: the prompt uses that
 tab's origin, so another host or port works unchanged.
 
 ```text
-Validate the OpenAlgo /trading chart terminal across every exchange the logged-in broker supports. Read-only: never place, modify or cancel an order, and leave One-Click off.
+Validate the OpenAlgo /charts chart terminal across every exchange the logged-in broker supports. Read-only: never place, modify or cancel an order, and leave One-Click off.
 
 Setup
-- Use the origin of the current tab (for example http://127.0.0.1:5000) as <ORIGIN> everywhere below. If the tab is not on /trading, open <ORIGIN>/trading. If it redirects to /login, stop and ask me to sign in.
+- Use the origin of the current tab (for example http://127.0.0.1:5000) as <ORIGIN> everywhere below. If the tab is not on /charts, open <ORIGIN>/charts. If it redirects to /login, stop and ask me to sign in.
 - Before changing anything, record what the chart shows now: the symbol and exchange in the toolbar, and the value of localStorage key oa-trading-p0-interval (it may be absent). You put these back at the end.
 - Read the broker badge in the top-right toolbar.
 - Find the exchanges the broker supports: open the symbol search and note the segment chips it shows (Index, Cash, F&O, Currency, Commodity, Crypto). The chips name segments, not exchanges, so take each segment's exchanges from the samples below (Cash: NSE, BSE; F&O: NFO, BFO; Currency: CDS, BCD; Commodity: MCX, NCDEX, NCO; Index: the _INDEX exchanges), or ask me for the supported_exchanges list in broker/<name>/plugin.json. Every exchange needs at least one sample; an exchange you cannot find a tradeable symbol for is reported as untested, never as passing.
-- Load each symbol directly: <ORIGIN>/trading?symbol=<SYMBOL>&exchange=<EXCHANGE>
+- Load each symbol directly: <ORIGIN>/charts?symbol=<SYMBOL>&exchange=<EXCHANGE>
 
 Samples (replace expiries with the nearest live ones)
 - NSE: RELIANCE, SBIN
@@ -41,7 +41,7 @@ For each symbol
 5. On D, look for a candle that runs down to 0, which flattens the whole price scale.
 6. Check the browser console for errors.
 
-Finally, put the chart back: load <ORIGIN>/trading?symbol=<recorded symbol>&exchange=<recorded exchange>, and set oa-trading-p0-interval back to the recorded value, or remove the key if it was absent. Reload and confirm the chart shows what it showed before.
+Finally, put the chart back: load <ORIGIN>/charts?symbol=<recorded symbol>&exchange=<recorded exchange>, and set oa-trading-p0-interval back to the recorded value, or remove the key if it was absent. Reload and confirm the chart shows what it showed before.
 
 Known to be fine (do not report)
 - Volume on the bar still forming stays at 0 until the chart's periodic history refresh. The live stream carries no volume.

@@ -69,6 +69,10 @@ export interface StrategyBookLeg {
 }
 
 export interface StrategyBook extends StrategyFigures {
+  /** The mode every figure, order and trade here is of. */
+  mode: 'live' | 'sandbox'
+  /** Legs from before Live and Sandbox were kept apart, which count in both. */
+  undecided_legs: number
   legs: StrategyBookLeg[]
   orders: Order[]
   trades: Trade[]

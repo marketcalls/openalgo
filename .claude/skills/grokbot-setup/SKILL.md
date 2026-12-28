@@ -36,8 +36,8 @@ reference, doc or skill the table below names for the task.
 | Write, backtest or host a Python strategy on `/python` | Skill `python-strategy` |
 | Stream live ticks or order updates | Knowledge section 8; `docs/prompt/websockets-format.md` |
 | Compute indicators in Python (`openalgo.ta`) | Knowledge section 11; `/workspace/reference/openalgo-indicators.md`; `docs/prompt/indicators/` |
-| Write a study or strategy for the `/trading` chart in OpenScript | Skill `openscript`; https://openalgo.in/script/llms.txt |
-| Write a JavaScript chart indicator for `/trading` | Skill `chart-indicator`; `docs/custom-indicators.md` |
+| Write a study or strategy for the `/charts` chart in OpenScript | Skill `openscript`; https://openalgo.in/script/llms.txt |
+| Write a JavaScript chart indicator for `/charts` | Skill `chart-indicator`; `docs/custom-indicators.md` |
 | Build a no-code workflow, webhook-to-order flow | Skill `flow-builder`; `docs/prompt/flow-import-format.md` |
 | Multi-leg options strategy with risk rules | `docs/prompt/strategy_rms_documentation.md`, `docs/api/strategy-services/` |
 | TradingView, ChartInk, Amibroker, MCP, Telegram, WhatsApp | Knowledge section 15; `docs/userguide/` (16-23), `docs/mcp-tool-reference.md` |
@@ -252,7 +252,7 @@ the TTY-wrapped app. Steps and routine prompt:
   will be rejected. For Live trading, run OpenAlgo on a VPS with a static IP
   registered in the broker's developer console, and let Grok Bot drive that
   instance over its API.
-- **What works on the box:** login, quotes, history, WebSocket data, `/trading`
+- **What works on the box:** login, quotes, history, WebSocket data, `/charts`
   charts, indicators, scanners, backtests, Flow and Python strategies in Sandbox
   mode (1 Crore sandbox capital).
 - **Brokers that whitelist all API calls, not only orders,** may fail even to log

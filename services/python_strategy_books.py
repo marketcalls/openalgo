@@ -9,9 +9,10 @@ Nothing here places, changes or cancels an order. The books are read the way the
 Positions, Orderbook and Tradebook pages read them, so in Sandbox a position read
 also marks its positions and settles expired ones, as opening those pages does.
 
-The account's books follow the platform's Live or Sandbox switch because a
-script's orders do. The strategy book does not: it keeps one record per strategy
-for both, so the figures of a strategy moved between them cover both.
+Everything is of one mode, Live or Sandbox: the one the account's books answered
+from, which follows the platform's switch as a script's orders do. A leg from
+before the strategy book kept the two apart counts in both, as it does in the
+book's other figures, until the trader says on the Positions page which it was.
 """
 
 from __future__ import annotations
@@ -24,9 +25,12 @@ from typing import Any
 import pytz
 
 from database.strategy_book_db import (
+    LIVE,
+    SANDBOX,
+    BookMode,
     StrategyBookUnavailable,
+    get_counted_legs,
     get_order_strategies,
-    get_strategy_legs,
 )
 from database.token_db import get_symbol_info
 from services.strategy_pnl_service import pnl_from_book
@@ -50,18 +54,19 @@ class BooksUnavailable(RuntimeError):
 
 def summary(names: set[str], api_key: str, user_id: str) -> dict[str, Row]:
     """Today's profit and the open legs of every named strategy."""
-    legs = _strategy_legs(user_id)
-    (positions,) = _account(api_key, _positions)
-    return {name: _figures(name, legs, positions) for name in names}
+    legs = _legs_of_each_mode(user_id)
+    mode, (positions,) = _account(api_key, _positions)
+    return {name: _figures(name, legs[mode], positions) for name in names}
 
 
 def detail(name: str, api_key: str, user_id: str) -> Row:
     """One strategy's profit, legs, orders and trades."""
-    all_legs = _strategy_legs(user_id)
-    positions, orders, trades = _account(api_key, _positions, _orders, _trades)
+    all_legs = _legs_of_each_mode(user_id)
+    mode, (positions, orders, trades) = _account(api_key, _positions, _orders, _trades)
+    _own_legs, undecided = _strategy_legs(mode, user_id, name)
     try:
         placed_by = get_order_strategies(
-            [_text(row.get("orderid")) for row in [*orders, *trades]], user_id
+            [_text(row.get("orderid")) for row in [*orders, *trades]], user_id, mode
         )
     except StrategyBookUnavailable as exc:
         raise _book_unreadable() from exc
@@ -70,13 +75,19 @@ def detail(name: str, api_key: str, user_id: str) -> Row:
     own_trades = [row for row in trades if placed_by.get(_text(row.get("orderid"))) == name]
     traded_today = {_contract(row) for row in own_trades}
 
-    figures = _figures(name, all_legs, positions)
+    figures = _figures(name, all_legs[mode], positions)
     figures["legs"] = [
         {**leg, "working_exits": _working_exits(leg, own_orders)}
         for leg in figures["legs"]
         if leg["quantity"] or leg["today_realized"] or _contract(leg) in traded_today
     ]
-    return {**figures, "orders": own_orders, "trades": own_trades}
+    return {
+        **figures,
+        "mode": mode,
+        "undecided_legs": undecided,
+        "orders": own_orders,
+        "trades": own_trades,
+    }
 
 
 def _figures(name: str, all_legs: list[Row], positions: list[Row]) -> Row:
@@ -185,9 +196,23 @@ def _working_exits(leg: Row, orders: list[Row]) -> list[Row]:
     ]
 
 
-def _strategy_legs(user_id: str) -> list[Row]:
+def _legs_of_each_mode(user_id: str) -> dict[BookMode, list[Row]]:
+    """Every strategy's legs by mode, read before the account's books.
+
+    Which mode is wanted is known only once the account has answered. A leg opened
+    in between is then missing for one read; read afterwards, it would be there
+    without its position and be reported as closed outside the strategy.
+    """
+    return {mode: _strategy_legs(mode, user_id)[0] for mode in (LIVE, SANDBOX)}
+
+
+def _strategy_legs(
+    mode: BookMode, user_id: str, strategy: str | None = None
+) -> tuple[list[Row], int]:
+    """The legs that count in this mode, and how many may be the other mode's."""
     try:
-        return get_strategy_legs(user_id=user_id)
+        legs, undecided = get_counted_legs(mode, user_id=user_id, strategy=strategy)
+        return [dict(leg) for leg in legs], undecided
     except StrategyBookUnavailable as exc:
         raise _book_unreadable() from exc
 
@@ -199,14 +224,17 @@ def _book_unreadable() -> BooksUnavailable:
     )
 
 
-def _account(api_key: str, *reads: Callable[[str], tuple[list[Row], bool]]) -> list[list[Row]]:
-    """Several account books, refused unless all came from Live or all from Sandbox."""
+def _account(
+    api_key: str, *reads: Callable[[str], tuple[list[Row], bool]]
+) -> tuple[BookMode, list[list[Row]]]:
+    """Several account books and their mode, refused unless all came from the same one."""
     books = [read(api_key) for read in reads]
     if len({sandbox for _rows, sandbox in books}) > 1:
         raise BooksUnavailable(
             "Live and Sandbox were switched while this was being read. It will be read again."
         )
-    return [rows for rows, _sandbox in books]
+    mode: BookMode = SANDBOX if books[0][1] else LIVE
+    return mode, [rows for rows, _sandbox in books]
 
 
 def _positions(api_key: str) -> tuple[list[Row], bool]:

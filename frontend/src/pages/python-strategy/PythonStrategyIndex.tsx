@@ -755,9 +755,9 @@ function TodayPnl({ figures }: { figures: StrategyFigures | undefined }) {
   return (
     <span
       className="text-text-2 text-xs leading-4"
-      title="Today's Live and Sandbox trades of this strategy, counted together"
+      title="Today's trades of this strategy in the mode OpenAlgo is in now, Live or Sandbox"
     >
-      P&L today, Live + Sandbox{' '}
+      P&L today{' '}
       <span className={cn('font-mono', pnlToneClass(today_total))}>{formatPnl(today_total)}</span>
       {open_legs ? ` · ${open_legs} open` : ''}
       {unpriced_legs ? ` · ${unpriced_legs} without a price` : ''}

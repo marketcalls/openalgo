@@ -9,7 +9,7 @@ For SDK methods, request fields and complete examples, use the [Python SDK refer
 ## Upload a Hosted Strategy
 
 1. Connect the intended broker and generate an [OpenAlgo API key](../09-api-key-management/README.md).
-2. Open **Python Strategies** from the profile menu, or visit `/python`.
+2. Open **Python Strategies** from the side rail, or visit `/python`.
 3. Choose **Add Strategy**, supply a name and upload a `.py` file (up to 1 MB). The page also offers an Example Strategy Template you can copy and edit.
 4. Choose the **Exchange**. The selector follows the broker's supported exchanges and initially uses its default. This choice controls the host's holiday calendar and trading window; your script must still send the correct symbol and exchange in each API request.
 5. Set the mandatory schedule and upload. Review the saved schedule on the strategy card before starting.
@@ -84,12 +84,11 @@ client.placeorder(strategy=STRATEGY, symbol="SBIN", ...)
 ```
 
 - Give every strategy a different name. Two with the same name share their figures, and the page says so for another Python strategy or one on the Strategies page. It cannot tell when an outside program, such as a TradingView alert, sends the same name.
-- **Stop order** shows a stop resting at the broker. A stop the script watches itself, or a GTT, is not shown.
-- OpenAlgo keeps one record per strategy, so a strategy that traded in both Live and Sandbox today has both counted together.
+- **Stop order** shows a stop resting at the broker. A stop the script watches itself, one placed by hand, or a GTT, is not shown.
+- Live and Sandbox are kept apart. A close from the Positions page ends the legs but is not listed among the strategy's own trades. The figures, orders and trades are those of the mode OpenAlgo is in now. A record from before OpenAlgo kept them apart counts in both, and the page says so, until you say on the Positions page which one it was.
 - Positions and prices are the ones the Positions page shows. In Sandbox that page also settles expired contracts, and keeps the last known price when no newer one is available, so this page does too.
-- **not in account** means the strategy's record is still open but the account OpenAlgo is showing now does not hold it. It was closed by hand, or it was opened in the other of Live and Sandbox and is still open there. It is left out of the P&L. A record left open on an expired contract is not shown.
+- **not in account** means the strategy's record is still open but the account OpenAlgo is showing now does not list it as a position. It was closed by hand, or it is a delivery holding from an earlier day, which is on the Holdings page. It is left out of the P&L. A record left open on an expired contract is not shown.
 - The page warns when the strategies' records on a contract add up to more than the broker holds. A closing trade was missed, so check the trade book.
-- The orders, the trades and what the broker holds are those of the mode OpenAlgo is in now.
 
 ## Rehearse Before Live Trading
 

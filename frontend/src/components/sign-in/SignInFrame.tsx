@@ -1,6 +1,5 @@
 import type { LucideIcon } from 'lucide-react'
 import type * as React from 'react'
-import { DraftTape } from '@/components/layout/DraftTape'
 import { Footer } from '@/components/layout/Footer'
 import { cn } from '@/lib/utils'
 import { PLATE_TITLE, RULE } from './signInStyles'
@@ -9,14 +8,12 @@ import { PLATE_TITLE, RULE } from './signInStyles'
  * The frame of the pages before the app opens (Reset Password, Broker
  * Configuration and the other broker sign-in pages, and the status pages);
  * Sign in, Setup and Select Broker use CentredSignInFrame. No rail, top bar or
- * mode switch: the Analyzer tape, then a 48 band with the mark and the
- * wordmark, then the page body, then the footer the home page ends with. The
- * band is not a link.
+ * mode switch: a 48 band with the mark and the wordmark, then the page body,
+ * then the footer the home page ends with. The band is not a link.
  */
 export function SignInFrame({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-foreground">
-      <DraftTape />
       <header
         className={cn(
           'flex h-12 shrink-0 items-center gap-2 border-b border-line bg-canvas px-4 md:px-6',
@@ -36,9 +33,8 @@ export function SignInFrame({ children }: { children: React.ReactNode }) {
 
 /**
  * Sign in, Setup and Select Broker as main laid them out, by the owner's
- * choice: the page in a centred column, with no band above. The Analyzer tape
- * still runs along the top, and the footer every page before the app opens
- * ends with sits at the foot.
+ * choice: the page in a centred column, with no band above. The footer every
+ * page before the app opens ends with sits at the foot.
  */
 export function CentredSignInFrame({
   children,
@@ -53,7 +49,6 @@ export function CentredSignInFrame({
 }) {
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-foreground">
-      <DraftTape />
       <main
         className={cn(
           'flex flex-1 justify-center px-4 py-8 md:px-6 md:py-12',

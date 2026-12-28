@@ -31,7 +31,7 @@ def _drop_bars_after_close(df: pd.DataFrame, symbol: str, exchange: str) -> pd.D
 
     After the close, Dhan's /v2/charts/intraday appends one flat, zero-volume
     bar stamped at the request time to NSE and BSE index series (SENSEX 15m:
-    15:15, then 16:00). No session contains it, so the /trading chart's
+    15:15, then 16:00). No session contains it, so the /charts chart's
     resampler refuses the whole series ("Unknown source candle boundaries")
     on 30m. Its shape cannot single it out: Dhan sends no index volume, and a
     quiet GIFT NIFTY bar is flat too. A day with no session in the calendar is
@@ -56,6 +56,45 @@ def _drop_bars_after_close(df: pd.DataFrame, symbol: str, exchange: str) -> pd.D
     if dropped:
         logger.debug(f"Dropped {dropped} Dhan bar(s) after the {session_exchange} close")
     return df[keep].reset_index(drop=True)
+
+
+def _repair_candles(df: pd.DataFrame, symbol: str, exchange: str, interval: str) -> pd.DataFrame:
+    """Make every candle satisfy low <= open, close <= high.
+
+    Dhan's daily futures history has candles whose close (sometimes the open)
+    lies outside their own high and low: CRUDEOIL on 2024-07-19 came back with
+    low 6712 and close 6702. The charts validate that and refuse the whole
+    series over one such candle ("History contains an invalid candle"), on D
+    and on any longer interval built from it (issue #2805).
+
+    The open and the close are prices the broker reported, so the wick is
+    widened to cover them and they are left as they are. A row with a zero
+    price has no price there (get_history writes 0 for an empty field), and
+    widening to it would draw a spike to zero, so it is dropped. The test is
+    for zero, not for a positive price: crude has settled below zero.
+    """
+    if df.empty:
+        return df
+    ohlc = ["open", "high", "low", "close"]
+
+    priced = (df[ohlc] != 0).all(axis=1)
+    if not priced.all():
+        logger.debug(
+            f"Dropped {int((~priced).sum())} Dhan candle(s) without a price for "
+            f"{exchange}:{symbol} {interval}"
+        )
+        df = df[priced].reset_index(drop=True)
+
+    high = df[ohlc].max(axis=1)
+    low = df[ohlc].min(axis=1)
+    broken = (high != df["high"]) | (low != df["low"])
+    if broken.any():
+        logger.debug(
+            f"Widened {int(broken.sum())} Dhan candle(s) whose high/low excluded their "
+            f"own open/close for {exchange}:{symbol} {interval}"
+        )
+        df = df.assign(high=high, low=low)
+    return df
 
 
 # Rate limiters for Dhan API. Dhan enforces different limits per API class:
@@ -790,6 +829,7 @@ class BrokerData:
                 )
                 if interval != "D":
                     df = _drop_bars_after_close(df, symbol, exchange)
+                df = _repair_candles(df, symbol, exchange, interval)
 
             return df
 

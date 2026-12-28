@@ -198,7 +198,7 @@ __all__ = [
 PAYOFF_VIZ = "payoff"
 
 #: The renderer the premium series emits, which is the platform's own chart
-#: engine, the same one ``plot_price_chart`` and ``/trading`` draw with.
+#: engine, the same one ``plot_price_chart`` and ``/charts`` draw with.
 #:
 #: It drew through the generic plotting renderer once, on the reasoning that a
 #: line chart needs no new kind. That was true of the line and false of

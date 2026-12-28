@@ -47,6 +47,8 @@ const book = (over: Partial<StrategyBook> = {}): StrategyBook => ({
   open_legs: 1,
   unpriced_legs: 0,
   unmatched_legs: 0,
+  mode: 'live',
+  undecided_legs: 0,
   legs: [leg()],
   orders: [],
   trades: [],
@@ -72,6 +74,12 @@ beforeEach(() => {
 })
 
 describe('PythonStrategyLive', () => {
+  it('names the mode its figures are of, and a record that counts in both', async () => {
+    renderPage(book({ mode: 'sandbox', undecided_legs: 1 }))
+    expect(await screen.findByText(/^Sandbox/)).toBeInTheDocument()
+    expect(screen.getByText(/counted in both until you say on the Positions page/)).toBeVisible()
+  })
+
   it('shows the P&L, the leg and its stop at the broker', async () => {
     renderPage(book())
     expect(await screen.findByText('+550.00')).toBeInTheDocument()
@@ -102,7 +110,7 @@ describe('PythonStrategyLive', () => {
         ],
       })
     )
-    expect(await screen.findByText('None at broker')).toBeInTheDocument()
+    expect(await screen.findByText('None from this strategy')).toBeInTheDocument()
     expect(screen.getByText('for 50')).toBeInTheDocument()
   })
 

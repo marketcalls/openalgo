@@ -36,7 +36,7 @@ function afterSaving(tool: string, replace: boolean): string {
     const kept = replace
       ? ' It replaces the script of that name, whose source is kept as a .bak file.'
       : ''
-    return `Saved as source only: nothing compiles or runs it. You open it in the OpenScript editor on /trading.${kept}`
+    return `Saved as source only: nothing compiles or runs it. You open it in the OpenScript editor on /charts.${kept}`
   }
   return 'Imported inactive: it does not run until you activate it in /flow.'
 }

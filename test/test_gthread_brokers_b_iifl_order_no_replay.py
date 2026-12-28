@@ -6,11 +6,10 @@ some time". IIFL's generic EC003 error reads "Something went wrong, please try
 after some time", and neither it nor an HTTP 429 proves the order did not
 reach IIFL. So a place, modify or cancel could go out up to four times.
 
-Reads are still retried. Under the gthread worker order writes are answered
-once, with a message telling the trader to check the order book before sending
-again. The eventlet worker and the development server keep the old behaviour,
-because gthread is opt-in and an install that has not chosen it sees no change;
-the last cases pin that.
+Reads are still retried. An order write that gets EC003 is answered once under
+every worker, with a message telling the trader to check the order book before
+sending again. An HTTP 429 without that error refuses the write for the rate:
+the eventlet worker and the development server send it again, gthread does not.
 """
 
 from __future__ import annotations
@@ -165,6 +164,17 @@ def test_outside_gthread_a_throttled_write_is_retried_as_before(dev_client):
     order_api.place_order_api(dict(ORDER), "tok")
 
     assert fake.calls == ["POST", "POST"]
+
+
+@pytest.mark.parametrize("status", [200, 400, 429, 500])
+def test_outside_gthread_an_unclear_cancel_goes_out_once_and_is_not_a_success(dev_client, status):
+    fake = dev_client(Reply(status, EC003))
+
+    data, answered = order_api.cancel_order("ABC123", "tok")
+
+    assert fake.calls == ["DELETE"]
+    assert data["status"] == "error" and answered != 200
+    _assert_unconfirmed(data["message"])
 
 
 def test_outside_gthread_a_failed_cancel_keeps_the_broker_status(dev_client):

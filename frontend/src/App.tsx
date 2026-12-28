@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { Providers } from '@/app/providers'
 import { AuthSync } from '@/components/auth/AuthSync'
 import { FullWidthLayout } from '@/components/layout/FullWidthLayout'
@@ -128,6 +128,12 @@ function LeverageRoute() {
     return <Navigate to="/dashboard" replace />
   }
   return <Leverage />
+}
+
+/** /trading in a bookmark, a chat or an alert: the charts, with the symbol the link names. */
+function FormerChartsAddress() {
+  const { search, hash } = useLocation()
+  return <Navigate to={{ pathname: '/charts', search, hash }} replace />
 }
 
 /** Route guard: hide Holdings for crypto brokers (no equity holdings concept) */
@@ -340,7 +346,8 @@ function App() {
               {/* Full-width protected routes */}
               <Route element={<FullWidthLayout />}>
                 <Route path="/playground" element={<Playground />} />
-                <Route path="/trading" element={<Trading />} />
+                <Route path="/charts" element={<Trading />} />
+                <Route path="/trading" element={<FormerChartsAddress />} />
                 {/* The agent is an application surface, not a document: the
                     thread scrolls inside a fixed viewport with the composer
                     pinned under it, and a conversation sidebar sits beside it.

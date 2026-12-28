@@ -7,6 +7,7 @@ import {
   type EngineModelList,
   type EngineOwnCopy,
   type EngineRunAs,
+  type EngineSetUpStep,
   type EngineSnapshot,
   engineErrorMessage,
   engineQueryKeys,
@@ -16,9 +17,6 @@ import {
   setUpEngine,
 } from '@/api/agentEngines'
 
-const INSTALL_POLL_MS = 1500
-const TEST_POLL_MS = 5_000
-
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -27,11 +25,16 @@ import { EngineChats } from './EngineChats'
 import { EngineDeviceSignIn } from './EngineDeviceSignIn'
 import { EngineKeys } from './EngineKeys'
 import { EnginePathOverride } from './EnginePathOverride'
+import { EngineSetUpSteps } from './EngineSetUpSteps'
 import { storeSnapshot } from './engineListing'
 import { type EngineRowState, engineRowState } from './engineRowState'
+import { downloaded, megabytes, whyNotRunning } from './engineSetUp'
 import { SafetyCheckNote } from './SafetyCheckNote'
 import { SettingsFold, SettingsItem } from './SettingsList'
 import { engineStatus } from './settingsStatus'
+
+const INSTALL_POLL_MS = 1500
+const TEST_POLL_MS = 5_000
 
 function signedInText(engine: EngineSnapshot): string {
   if (onFreeModels(engine)) {
@@ -235,11 +238,14 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
 function pollMs(engines: EngineSnapshot[]): number | false {
   if (engines.some((engine) => engine.own_copy?.state === 'installing')) return INSTALL_POLL_MS
   if (engines.some((engine) => engine.testing || engine.test_waiting)) return TEST_POLL_MS
+  if (engines.some((engine) => engine.signing_in || engine.checking)) return TEST_POLL_MS
   return false
 }
 
-function signedInHere(engine: EngineSnapshot, onRescan: RescanProps['onRescan']) {
-  return () => onRescan(engine.signed_in === false ? engine.kind : undefined)
+/** Look again for an engine whose install or terminal sign-in the trader has just done. */
+function seenToHere(engine: EngineSnapshot, onRescan: RescanProps['onRescan']) {
+  const waited = !engine.installed || engine.signed_in === false
+  return () => onRescan(waited ? engine.kind : undefined)
 }
 
 function PerProviderSignIn({
@@ -267,7 +273,7 @@ function PerProviderSignIn({
           <EngineCommand engine={engine} command={engine.sign_out_command} />
         </>
       ) : null}
-      <CheckAgain onRescan={signedInHere(engine, onRescan)} rescanBusy={rescanBusy} />
+      <CheckAgain onRescan={seenToHere(engine, onRescan)} rescanBusy={rescanBusy} />
     </div>
   )
 }
@@ -300,7 +306,7 @@ function TerminalSignIn({
       </p>
       <EngineCommand engine={engine} command={engine.sign_in_command} />
       {engine.signed_in === false ? <SafetyCheckNote engine={engine} /> : null}
-      <CheckAgain onRescan={signedInHere(engine, onRescan)} rescanBusy={rescanBusy} />
+      <CheckAgain onRescan={seenToHere(engine, onRescan)} rescanBusy={rescanBusy} />
     </div>
   )
 }
@@ -331,10 +337,6 @@ function Reason({ text }: { text: string | undefined }) {
   return text ? <p className="text-sm text-muted-foreground">{text}</p> : null
 }
 
-function megabytes(bytes: number): number {
-  return Math.round(bytes / 1_000_000)
-}
-
 function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy }) {
   const queryClient = useQueryClient()
   const install = useMutation({
@@ -346,9 +348,7 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
   const name = `${engine.title} ${copy.version}`
   if (copy.state === 'installing') {
     return (
-      <output className="block text-sm text-muted-foreground">
-        Installing {name} for OpenAlgo: {megabytes(copy.done)} of {megabytes(copy.bytes)} MB.
-      </output>
+      <output className="block text-sm text-muted-foreground">{downloaded(engine, copy)}.</output>
     )
   }
   const failed = install.error
@@ -356,6 +356,21 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
     : copy.state === 'failed'
       ? copy.reason
       : null
+  if (copy.state === 'installed') {
+    return (
+      <div className="space-y-2">
+        {failed ? <p className="text-sm text-loss">{failed}</p> : null}
+        <Button
+          type="button"
+          size="sm"
+          disabled={install.isPending}
+          onClick={() => install.mutate()}
+        >
+          Install {name}
+        </Button>
+      </div>
+    )
+  }
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
@@ -376,6 +391,39 @@ function NotInstalled({
   rescanBusy,
   commandShell,
 }: { engine: EngineSnapshot } & RescanProps) {
+  if (engine.own_copy?.state === 'installing') {
+    return <OwnCopy engine={engine} copy={engine.own_copy} />
+  }
+  if (engine.checking) {
+    return (
+      <output className="block text-sm text-muted-foreground">
+        {engine.own_copy?.state === 'installed'
+          ? `OpenAlgo installed ${engine.title} and is checking it.`
+          : `OpenAlgo is looking for ${engine.title} on this machine before it downloads it.`}
+      </output>
+    )
+  }
+  const why = whyNotRunning(engine)
+  if (why) {
+    return (
+      <div className="space-y-2">
+        <p role="alert" className="text-sm break-words text-loss">
+          {why}
+        </p>
+        {engine.cli_path === null ? (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Run the vendor's command {whereToRun(commandShell, engine, engine.install_command)} on
+              the machine running OpenAlgo, then check again.
+            </p>
+            <InstallHelp engine={engine} />
+            {engine.own_copy ? <OwnCopy engine={engine} copy={engine.own_copy} /> : null}
+          </>
+        ) : null}
+        <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
+      </div>
+    )
+  }
   return (
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
@@ -468,13 +516,14 @@ function RowBody({
     case 'not_installed':
       return (
         <>
+          <EngineSetUpSteps engine={engine} />
           <NotInstalled
             engine={engine}
-            onRescan={onRescan}
+            onRescan={seenToHere(engine, onRescan)}
             rescanBusy={rescanBusy}
             commandShell={commandShell}
           />
-          <Reason text={engine.reason?.trim()} />
+          {whyNotRunning(engine) ? null : <Reason text={engine.reason?.trim()} />}
           <EngineChats engine={engine} state={state} />
           <Details>
             <EnginePathOverride engine={engine} />
@@ -505,6 +554,7 @@ function RowBody({
       const signedIn = engine.signed_in === true
       return (
         <>
+          <EngineSetUpSteps engine={engine} />
           <Reason text={engine.reason?.trim()} />
           <ApiKeyNote engine={engine} />
           <FreeModelsNote engine={engine} />
@@ -547,24 +597,50 @@ function EngineRow({
   engine,
   runAs,
   docker,
+  open,
+  onToggle,
   ...rescan
-}: RowProps & { runAs: EngineRunAs | null | undefined; docker: EngineDocker | null | undefined }) {
+}: RowProps & {
+  runAs: EngineRunAs | null | undefined
+  docker: EngineDocker | null | undefined
+  open: boolean
+  onToggle: () => void
+}) {
   const queryClient = useQueryClient()
-  const [open, setOpen] = useState(false)
+  const step = engine.set_up_step
+  /** Why the last press took no step, shown only while that step is still the next one. */
+  const [stopped, setStopped] = useState<{ step: EngineSetUpStep; why: string } | null>(null)
+  if (stopped && stopped.step !== step) setStopped(null)
   const setUp = useMutation({
-    mutationFn: () => setUpEngine(engine.kind),
+    mutationFn: (shown: EngineSetUpStep) =>
+      setUpEngine(engine.kind, shown, engine.tests_after_sign_in),
+    onMutate: () => setStopped(null),
     onSuccess: (snapshot) => {
       storeSnapshot(queryClient, snapshot)
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.signIn(engine.kind) })
+    },
+    onError: (cause, shown) =>
+      setStopped({
+        step: shown,
+        why: engineErrorMessage(cause, `OpenAlgo could not set up ${engine.title}. Try again.`),
+      }),
+    onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
     },
   })
   const toggle = () => {
-    if (!open && engine.tests_on_set_up && !setUp.isPending) setUp.mutate()
-    setOpen(!open)
+    if (open) setStopped(null)
+    onToggle()
+  }
+  const act = () => {
+    if (step && !setUp.isPending) setUp.mutate(step)
+    onToggle()
   }
   const state = engineRowState(engine)
-  const { status, action } = engineStatus(engine)
-  const commands = state === 'not_installed' || state === 'signed_out'
+  const { status, action } = engineStatus(engine, open)
+  const commands =
+    state === 'signed_out' ||
+    (state === 'not_installed' && !engine.checking && engine.own_copy?.state !== 'installing')
   return (
     <SettingsItem
       heading
@@ -573,13 +649,11 @@ function EngineRow({
       action={action}
       open={open}
       onToggle={toggle}
+      onAction={act}
     >
-      {setUp.isError ? (
-        <p role="alert" className="text-sm text-loss">
-          {engineErrorMessage(
-            setUp.error,
-            `OpenAlgo could not start the safety test for ${engine.title}. Press Test.`
-          )}
+      {stopped ? (
+        <p role="alert" className="text-sm break-words text-loss">
+          {stopped.why}
         </p>
       ) : null}
       {runAs && commands ? <RunAsNote runAs={runAs} /> : null}
@@ -597,6 +671,9 @@ export function EngineRows() {
   const queryClient = useQueryClient()
   const [rescanError, setRescanError] = useState<string | null>(null)
   const [moreOpen, setMoreOpen] = useState(false)
+  /** The open rows, and whether each stood under More providers when it was opened: it stays
+   * there until it is closed, so a step that finishes does not move it away. */
+  const [opened, setOpened] = useState<ReadonlyMap<EngineKind, boolean>>(new Map())
 
   const listing = useQuery({
     queryKey: engineQueryKeys.list(),
@@ -618,14 +695,24 @@ export function EngineRows() {
   const data = listing.data
   const refreshing = data?.refreshing === true
   const engines = data?.engines ?? []
-  const featured = engines.filter((engine) => engineStatus(engine).featured)
-  const more = engines.filter((engine) => !engineStatus(engine).featured)
+  const isMore = (engine: EngineSnapshot) =>
+    opened.get(engine.kind) ?? !engineStatus(engine).featured
+  const featured = engines.filter((engine) => !isMore(engine))
+  const more = engines.filter(isMore)
+  const toggle = (engine: EngineSnapshot) =>
+    setOpened((rows) => {
+      const next = new Map(rows)
+      if (!next.delete(engine.kind)) next.set(engine.kind, isMore(engine))
+      return next
+    })
   const rowFor = (engine: EngineSnapshot) => (
     <EngineRow
       key={engine.kind}
       engine={engine}
       runAs={data?.run_as}
       docker={data?.docker}
+      open={opened.has(engine.kind)}
+      onToggle={() => toggle(engine)}
       onRescan={(signedIn) => rescan.mutate(signedIn)}
       rescanBusy={rescan.isPending || refreshing}
       commandShell={data?.command_shell ?? 'sh'}

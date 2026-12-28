@@ -22,14 +22,15 @@ need → drill into the specific file. Don't load everything at once.
 | Service-layer functions & Flow JSON import | [prompt/services_documentation.md](prompt/services_documentation.md) · [prompt/flow-import-format.md](prompt/flow-import-format.md) |
 | Strategy module & risk engine (multi-leg options, signal mode, RMS) | [prompt/strategy_rms_documentation.md](prompt/strategy_rms_documentation.md) · [api/strategy-services/](api/strategy-services/) · [prd/strategy-module-rms.md](prd/strategy-module-rms.md) · [bdd/strategy_module_rms.feature](bdd/strategy_module_rms.feature) |
 | Technical indicators (`ta` library) | [<prompt/indicators/openalgo indicators - introduction.md>](<prompt/indicators/openalgo indicators - introduction.md>) |
-| The charting terminal at `/trading`, its order dock and its shortcuts | [userguide/32-charting-terminal](userguide/32-charting-terminal/README.md) |
-| Writing your own chart indicators for `/trading` | [custom-indicators.md](custom-indicators.md) |
-| Writing studies in OpenScript for `/trading` | [openscript.md](openscript.md) |
+| The charting terminal at `/charts`, its order dock and its shortcuts | [userguide/32-charting-terminal](userguide/32-charting-terminal/README.md) |
+| Writing your own chart indicators for `/charts` | [custom-indicators.md](custom-indicators.md) |
+| Writing studies in OpenScript for `/charts` | [openscript.md](openscript.md) |
 | Step-by-step user guide (setup → first order → integrations) | [userguide/README.md](userguide/README.md) |
 | MCP tool reference (Claude Desktop / Cursor / Windsurf) | [mcp-tool-reference.md](mcp-tool-reference.md) |
 | MCP connector integration guide for vendors | [mcp-connector-guide.md](mcp-connector-guide.md) |
 | Connecting hosted AI clients through Remote MCP | [userguide/remote-mcp.md](userguide/remote-mcp.md) |
 | Signing in the OpenAlgo mobile and TV apps with a code (turned on in Admin, Device sign-in), and Connected devices | [userguide/device-sign-in.md](userguide/device-sign-in.md) |
+| Setting up an AI engine for the Agent (Claude Code, Codex, OpenCode, Antigravity) with one button | [userguide/ai-engines.md](userguide/ai-engines.md) |
 | Saving broker keys and connecting a broker | [userguide/06-broker-connection/README.md](userguide/06-broker-connection/README.md) |
 
 ## Install, deploy & operate
@@ -70,7 +71,7 @@ need → drill into the specific file. Don't load everything at once.
 | Visual design: the standard every screen is measured against, the design before v3, and the gap page by page at that baseline | [DESIGN.md](../DESIGN.md) · [design/current-design.md](design/current-design.md) · [design/ui-audit.md](design/ui-audit.md) |
 | Product requirements — Flow, Python strategies, Strategy module & RMS, Sandbox, Historify, MCP, event bus, websocket proxy | [prd/README.md](prd/README.md) · [prd/PRD.md](prd/PRD.md) |
 | Device sign-in for the mobile and TV apps (code approval, tokens on `/api/v1` and the WebSocket proxy): design and implementation plan | [prd/device-auth.md](prd/device-auth.md) · [prd/device-auth-plan.md](prd/device-auth-plan.md) · [architecture](design/62-device-sign-in-and-chart-sync/README.md) · [user guide](userguide/device-sign-in.md) |
-| Chart sync: web `/trading` saves its chart setup to the server, signed-in devices given the Charts permission read it each time the app opens, OpenScript studies served by content hash (custom JavaScript indicators stay on the web in this release); server, web and app designs, the server and web plan and the device read routes; released in OpenAlgo 2.0.3.7 | [prd/chart-sync.md](prd/chart-sync.md) · [prd/chart-sync-plan.md](prd/chart-sync-plan.md) · [prd/chart-sync-mobile.md](prd/chart-sync-mobile.md) · [device read routes](api/README.md#chart-sync-for-signed-in-devices) |
+| Chart sync: web `/charts` saves its chart setup to the server, signed-in devices given the Charts permission read it each time the app opens, OpenScript studies served by content hash (custom JavaScript indicators stay on the web in this release); server, web and app designs, the server and web plan and the device read routes; released in OpenAlgo 2.0.3.7 | [prd/chart-sync.md](prd/chart-sync.md) · [prd/chart-sync-plan.md](prd/chart-sync-plan.md) · [prd/chart-sync-mobile.md](prd/chart-sync-mobile.md) · [device read routes](api/README.md#chart-sync-for-signed-in-devices) |
 | BDD feature specs (Gherkin `.feature`) | [bdd/README.md](bdd/README.md) |
 | WebSocket architecture & quote feed | [websocket-architecture.md](websocket-architecture.md) · [websocket-quote-feed.md](websocket-quote-feed.md) |
 | Documentation gap audit and verification limits (2026-11-06) | [audit/2026-11-06-documentation-gap-audit.md](audit/2026-11-06-documentation-gap-audit.md) |

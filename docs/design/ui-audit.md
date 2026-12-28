@@ -264,7 +264,7 @@ table below.
 | Page | Modules | Main gaps |
 | --- | ---: | --- |
 | `/dashboard` | 3 | P&L by colour alone and without `₹`; `0.00` on a failed read; `...` as loading; no empty state; 61 palette classes; KPI figures in `font-bold` |
-| `/trading` | 189 | 601 arbitrary values, 295 sizes below 12px, 289 spacing off scale, 213 raw clickables, 154 hex literals (chart settings) |
+| `/charts` | 189 | 601 arbitrary values, 295 sizes below 12px, 289 spacing off scale, 213 raw clickables, 154 hex literals (chart settings) |
 | `/agent` | 117 | 329 arbitrary values, 175 sizes off scale (13px body), 187 spacing off scale, 85 hex literals (mascot, code themes) |
 | Agent settings | 48 | 58 palette classes (status colours), 15 spacing off scale |
 | `/tools` | 2 | 20 palette classes on the tool tiles (category colours), 13 of them for roles that have a token |
@@ -386,7 +386,7 @@ Columns are counts for the page and its own modules. States: `L` loading,
 | `/action-center` | 3 | 0 | 0 | 19 | 0 | 0 | 6 | 0 | 0 | 0 | 1 | 0 | LEX. |
 | `/devices` | 3 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | .EX. |
 | `/playground` | 7 | 16 | 0 | 76 | 15 | 14 | 0 | 20 | 0 | 6 | 0 | 0 | LEX. |
-| `/trading` | 189 | 601 | 154 | 258 | 373 | 295 | 3 | 289 | 26 | 213 | 4 | 6 | LEXR |
+| `/charts` | 189 | 601 | 154 | 258 | 373 | 295 | 3 | 289 | 26 | 213 | 4 | 6 | LEXR |
 | `/agent` | 117 | 329 | 85 | 120 | 175 | 122 | 0 | 187 | 10 | 31 | 2 | 2 | LEXR |
 | `/agent/c/:conversationId` | 117 | 329 | 85 | 120 | 175 | 122 | 0 | 187 | 10 | 31 | 2 | 2 | LEXR |
 | `/agent/config/:section?` | 48 | 19 | 0 | 58 | 8 | 4 | 0 | 15 | 0 | 4 | 0 | 0 | LEXR |
@@ -407,7 +407,7 @@ listed once.
 
 ### Pages
 
-- `/trading`: 1923
+- `/charts`: 1923
 - `/agent`: 942
 - `/flow/editor/:id`: 837
 - `/strategybuilder`: 705

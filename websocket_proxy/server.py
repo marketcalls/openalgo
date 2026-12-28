@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from database.auth_db import get_broker_name, get_broker_name_for_user, verify_api_key
 from services.market_data_service import get_market_data_service
+from utils.constants import INVALID_API_KEY
 from utils.db_sessions import session_cleanup
 from utils.device_auth.revocation_bus import DEVICE_REVOKE_TOPIC, DEVICE_SIGN_IN_OFF
 from utils.device_auth.scopes import READ_ACCOUNT, READ_MARKET
@@ -945,7 +946,7 @@ class WebSocketProxy:
         user_id = verify_api_key(api_key)
 
         if not user_id:
-            await self.send_error(client_id, "AUTHENTICATION_ERROR", "Invalid API key")
+            await self.send_error(client_id, "AUTHENTICATION_ERROR", INVALID_API_KEY)
             return
 
         # Store the user mapping

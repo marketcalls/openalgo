@@ -1,6 +1,6 @@
 /**
  * The model the assistant runs on, remembered in this browser and shared by
- * every place the assistant appears (`/agent` and the `/trading` panel).
+ * every place the assistant appears (`/agent` and the `/charts` panel).
  *
  * Without it each page started on the configured default. The chat page let
  * the trader pick another model for the session, but the chart panel had no
