@@ -11,7 +11,7 @@
  * P&L stays visible until the session/day resets.
  */
 import { findLegSL, type SLState } from '@/hooks/useTrailingSL'
-import type { ScalpingPositionRow, ScalpingProduct } from '@/types/scalping'
+import type { ScalpingPosition, ScalpingPositionRow, ScalpingProduct } from '@/types/scalping'
 import type { Position, Trade } from '@/types/trading'
 
 interface Agg {
@@ -29,8 +29,28 @@ interface Agg {
 
 const keyOf = (s: string, e: string, p: string) => `${e}:${s}:${p}`
 
+const asNumber = (figure: unknown): number | undefined => {
+  const isGiven = typeof figure === 'string' ? figure.trim() !== '' : typeof figure === 'number'
+  const number = isGiven ? Number(figure) : Number.NaN
+  return Number.isFinite(number) ? number : undefined
+}
+
+/**
+ * The position book with its figures as numbers. Many brokers send them as text
+ * ("83.74"). An average price of 0 is what a broker sends when it knows none.
+ */
+export function readPositions(positions: Position[]): ScalpingPosition[] {
+  return positions.map((p) => ({
+    ...p,
+    quantity: asNumber(p.quantity),
+    average_price: asNumber(p.average_price) || undefined,
+    ltp: asNumber(p.ltp),
+    pnl: asNumber(p.pnl),
+  }))
+}
+
 export function buildPositionRows(
-  positions: Position[],
+  positions: ScalpingPosition[],
   trades: Trade[],
   slMap: Record<string, SLState>,
   liveLtp?: (symbol: string, exchange: string) => number | undefined,
@@ -70,13 +90,9 @@ export function buildPositionRows(
   for (const p of positions) {
     const product = (p.product || '').toUpperCase()
     const rec = ensure(p.symbol, p.exchange, product)
-    // Coerce broker numeric fields. The PositionBook API contract returns these
-    // as strings (e.g. "83.74") for live brokers, which previously left
-    // row.avgPrice a string and crashed the table on avgPrice.toFixed() (#1532).
-    // Sandbox returns numbers, where Number() is a no-op.
-    rec.posQty = Number(p.quantity) || 0
-    rec.ltp = Number(p.ltp) || 0
-    rec.posAvg = Number(p.average_price) || 0
+    rec.posQty = p.quantity
+    rec.ltp = p.ltp
+    rec.posAvg = p.average_price
   }
 
   const rows: ScalpingPositionRow[] = []
@@ -111,6 +127,8 @@ export function buildPositionRows(
       avgPrice = rec.posAvg && rec.posAvg > 0 ? rec.posAvg : sellAvg
       unrealizedPnl = (avgPrice - ltp) * Math.abs(netQty)
     }
+    const isCostKnown = avgPrice > 0
+    if (!isCostKnown) unrealizedPnl = 0
 
     // Realized P&L. When today's trades account for the whole open quantity (no lot
     // carried in from an earlier day), the leg's total is exact: what was sold, less
@@ -139,6 +157,7 @@ export function buildPositionRows(
       sl: sl ? sl.currentSl : null,
       target: sl && sl.target > 0 ? sl.target : null,
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
+      stopExit: (netQty !== 0 && sl?.exit) || null,
       realizedPnl,
       unrealizedPnl,
       totalPnl: realizedPnl + unrealizedPnl,

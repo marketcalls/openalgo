@@ -192,7 +192,7 @@ broker omits it.
 
 ## 8. Repair what chart clients reject, and drop bars no session holds
 
-The /trading chart rejects the whole series over one candle that breaks
+The /charts chart rejects the whole series over one candle that breaks
 `low <= open, close <= high` or `volume >= 0`. Brokers return such bars:
 Kotak's pre-open open outside its bar, Shoonya and Flattrade negative bar
 volume when NSE's running total resets at 15:20, Flattrade BSE index EOD closes
@@ -218,7 +218,7 @@ Drop bars no session contains:
   broker folder.
 
 Stamp each intraday bar at its open on the exchange session grid (09:15 for
-NSE cash, pre-open folded in). /trading derives 45m, 2h, 3h and 4h from the
+NSE cash, pre-open folded in). /charts derives 45m, 2h, 3h and 4h from the
 base bars and refuses a series whose bars sit off the grid with "Unknown source
 candle boundaries" (Nuvama #2461).
 

@@ -4,7 +4,7 @@ An **AI engine** lets the Agent answer with an AI program on the machine that
 runs OpenAlgo, on the account that program is signed in to: Claude Code, Codex,
 OpenCode or Antigravity. No API key is needed in OpenAlgo for it. Once an engine
 is ready, its models are in the model menu of the Agent page and of the
-Assistant panel in /trading.
+Assistant panel in /charts.
 
 Open **Agent settings**, **Engines**. Engines whose program is not on this
 machine are under **More providers**.

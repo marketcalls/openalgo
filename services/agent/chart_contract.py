@@ -1,6 +1,6 @@
 """The chart wire contract, in both directions.
 
-Inbound is :class:`ChartView`, what the `/trading` panel sends about the chart
+Inbound is :class:`ChartView`, what the `/charts` panel sends about the chart
 the operator is looking at. Outbound is the command vocabulary the agent sends
 back. Both live here so the panel, the toolkit and a test read one file, and so
 neither half needs agno or a database to be checked.

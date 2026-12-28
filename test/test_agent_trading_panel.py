@@ -1,4 +1,4 @@
-"""The agent panel on /trading is the OpenAlgo bot, with every agent feature.
+"""The agent panel on /charts is the OpenAlgo bot, with every agent feature.
 
 A chat opened beside the chart is the built-in bot's chat, every toolkit the chat
 offers reaches the chart surface unless it is named with its reason, the chart
@@ -368,7 +368,7 @@ def test_the_panel_opens_no_chat_of_another_bot(client: Any) -> None:
     response = client.post(f"{API}/conversations", json={"surface": "chart", "bot_id": _bot()})
 
     assert response.status_code == 400
-    assert response.get_json()["message"].startswith("The agent panel on the trading page is")
+    assert response.get_json()["message"].startswith("The agent panel on the Charts page is")
 
 
 def test_the_panel_asks_in_no_chat_of_another_bot(client: Any) -> None:
@@ -383,7 +383,7 @@ def test_the_panel_asks_in_no_chat_of_another_bot(client: Any) -> None:
     )
 
     assert response.status_code == 400
-    assert response.get_json()["message"].startswith("The agent panel on the trading page is")
+    assert response.get_json()["message"].startswith("The agent panel on the Charts page is")
 
 
 def test_the_panel_continues_no_chat_opened_on_the_agent_page(client: Any) -> None:
@@ -440,7 +440,7 @@ def test_no_routine_reports_into_a_panel_chat(client: Any) -> None:
         "options": {"report_to": panel},
     }
 
-    with pytest.raises(routines.RoutineRefusal, match="Trading page"):
+    with pytest.raises(routines.RoutineRefusal, match="Charts page"):
         routines.check_report_chat({"report_to": panel}, USER, None, {})
     to = reports.target({"user_id": USER, "routine": routine})
     assert to is not None and to != panel

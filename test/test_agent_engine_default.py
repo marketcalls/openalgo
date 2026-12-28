@@ -271,7 +271,7 @@ def test_a_trading_chat_continued_on_the_agent_page_has_no_chart(client, engines
     assert status == 200, text
     dump = turn_dumps(engines.home)[-1]
     assert "THIS SURFACE: THE CHAT PAGE" in dump["system_prompt"]
-    assert "This chat was opened beside the chart on the trading page" in dump["system_prompt"]
+    assert "This chat was opened beside the chart on the Charts page" in dump["system_prompt"]
     assert "draw_levels" not in engine_chat_tests.bridge_tools(dump)
 
 

@@ -1,7 +1,7 @@
 """TradeSmart intraday history must never carry a candle the chart rejects.
 
 TPSeries reports NSE closing-session bars with negative volume (BHEL 1m
-30-11-2026 15:20 intv=-6,740,114), and /trading refused the whole series
+30-11-2026 15:20 intv=-6,740,114), and /charts refused the whole series
 with "History contains an invalid candle".
 """
 

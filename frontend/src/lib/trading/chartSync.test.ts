@@ -1,5 +1,5 @@
 /**
- * The chart setup the server keeps for devices, built from what /trading
+ * The chart setup the server keeps for devices, built from what /charts
  * already holds, touching only what changed.
  *
  * Two fixtures fix the PUT bodies the server and the web agree on

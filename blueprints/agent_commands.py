@@ -3,7 +3,7 @@
 ``/agent/api/commands``:
 
 - ``GET|PUT /bots/<bot>``: the command switch, the bot's approval level and its
-  working folder (``builtin`` for the built-in bot, which the /trading panel
+  working folder (``builtin`` for the built-in bot, which the /charts panel
   runs).
 - ``GET|POST /bots/<bot>/rules``, ``DELETE /bots/<bot>/rules/<id>``: saved
   commands.
