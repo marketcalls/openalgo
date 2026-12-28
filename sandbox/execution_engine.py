@@ -390,6 +390,7 @@ class ExecutionEngine:
                 SandboxOrderFilledEvent(
                     mode="analyze",
                     api_type="sandbox.fill",
+                    request_data={"user_id": user_id} if user_id else {},
                     orderid=orderid,
                     tradeid=tradeid,
                     symbol=symbol,

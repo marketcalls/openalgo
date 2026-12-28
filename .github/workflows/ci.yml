@@ -158,6 +158,11 @@ jobs:
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
             test/test_migrate_sandbox_charges.py \
+            test/test_migrate_strategy_book_modes.py \
+            test/test_position_strategies.py \
+            test/test_strategy_book_leg_ends.py \
+            test/test_strategy_book_modes.py \
+            test/test_strategy_book_owner_and_migration.py \
             test/test_sandbox_charges_api.py \
             test/test_charges_api.py \
             test/test_agent_engines_discovery.py \
@@ -356,10 +361,19 @@ jobs:
             test/test_agent_backtest_models.py \
             test/test_agent_backtest_routes.py \
             test/test_agent_backtest_wiring.py \
+            test/test_scalping_stops_watched.py \
             test/test_apikey_session_identity.py \
             test/test_identity_from_request_guard.py \
             test/test_order_mode_fails_closed.py \
             test/test_options_multiorder_hedges.py \
+            test/test_order_outcome.py \
+            test/test_broker_http2_answers.py \
+            test/test_scalping_stop_exit.py \
+            test/test_scalping_stop_changes.py \
+            test/test_scalping_stop_alerts.py \
+            test/test_scalping_stop_close.py \
+            test/test_scalping_stop_press.py \
+            test/test_scalping_stop_runs.py \
             -v --timeout=60
       - name: Run the Nubra broker tests in their own process
         if: matrix.part == '1/2'
@@ -492,6 +506,7 @@ jobs:
             test/test_agent_stream_eventlet.py \
             test/test_agent_engines_eventlet.py \
             test/test_agent_run_queue_eventlet.py \
+            test/test_scalping_stops_watched_eventlet.py \
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \

@@ -107,6 +107,9 @@ class OrderUpdateEvent(OrderEvent):
     average_price: float = 0.0
     rejection_reason: str = ""
     broker: str = ""
+    # True when the broker's message describes one fill, sized as that fill, and
+    # not the order: its "complete" does not say the order is.
+    fill_only: bool = False
 
 
 # -----------------------------------------------------------------------------
@@ -181,8 +184,10 @@ class GTTTriggeredEvent(OrderEvent):
     """Fired when a GTT trigger condition is met and the underlying order is placed."""
 
     topic: str = "gtt.triggered"
+    strategy: str = ""
     symbol: str = ""
     exchange: str = ""
+    product: str = ""
     trigger_id: str = ""
     triggered_order_id: str = ""
 

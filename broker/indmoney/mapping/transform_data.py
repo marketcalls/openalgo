@@ -6,6 +6,7 @@ from flask import session
 from broker.indmoney.api.data import BrokerData
 from database.auth_db import get_auth_token
 from database.token_db import get_symbol_info
+from utils.httpx_client import price_read
 from utils.logging import get_logger
 from utils.mpp_slab import calculate_protected_price, get_instrument_type_from_symbol
 
@@ -100,7 +101,8 @@ def transform_data(data, token):
             broker_data = BrokerData(auth_token)
 
             # Fetch quotes for the symbol
-            quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
+            with price_read():
+                quote_data = broker_data.get_quotes(data["symbol"], data["exchange"])
             logger.info(f"Quote data for market order adjustment: {quote_data}")
 
             # Adjust price based on action (BUY or SELL) using LTP

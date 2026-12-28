@@ -270,6 +270,278 @@ shows the built-in bot's. The command levels are now this one setting.
     once you come forward, and asks for the rest until you choose "As the bot"
     again in that chat.
 
+### Scalping: a stop-loss exit is never sent twice
+
+For the stops you set on `/scalping`, with every broker.
+
+- **A stop no longer sells more than you hold.** If the broker's answer to the
+  exit order was lost or unclear, the stop used to send the whole exit again
+  after 3 seconds, which could leave you with a new position the other way.
+  An order that may have reached the broker is now never sent again.
+- **"Needs you".** When OpenAlgo cannot tell what became of an order, the stop
+  stays on the row, stops firing by itself, and tells you how much went out and
+  what to check. Look at the order book, then press **Close** or **Arm again**.
+  If the price is beyond the stop, Arm again closes the position at once.
+- **When the broker does not answer, you hear of it after 10 seconds**, once for
+  each exit, not only when the wait is over, which can take minutes. Wait for the
+  next message before you close anything yourself: it says how the exit ended, and
+  it also comes when you closed the position or removed the stop meanwhile.
+- **You hear of it wherever you are.** That message is sent at once, stays on
+  every page of OpenAlgo until you close it, and goes to Telegram, WhatsApp,
+  Slack and Discord where you have alerts for orders switched on. It is sent
+  twice more, after 5 and 15 minutes, while the position is still open, and again
+  when OpenAlgo restarts. An order without a clear answer is no longer called
+  rejected in an alert, and a split order that has one is titled "Split Order
+  Needs You".
+- **Moving the stop while it is selling does not sell twice.** A stop you save
+  while its exit is on its way goes with that exit. It takes over for whatever the
+  broker refused. So does a new level for the same position while the refused part
+  is tried again, or up to two minutes later. What you added meanwhile is then not
+  sold, and you are told on your phone too. Saved later, a stop covers all that is
+  open.
+- **After an exit has ended, a stop of the same contract and product waits
+  3 seconds before it can fire**, whatever the result, so that the broker's
+  position book can catch up. If you enter again within those 3 seconds and the
+  new stop is hit, its exit goes out when they are over.
+- **"Trying again".** An order the broker refused is tried again while the price
+  is beyond the stop, after 3 seconds and then less often, up to once a minute.
+  You are told after about a minute and a half, and again when it goes through.
+  If you close the position in your broker's app meanwhile, remove the stop in
+  OpenAlgo first: the position book can be late, and the stop would sell again.
+- **A large exit that went out in part is finished, not repeated.** Above the
+  exchange's freeze limit an exit is several orders. When some were accepted and
+  some refused, the stop was removed with part of the position open. The refused
+  part now follows.
+- **A position book that cannot be read is no longer taken for a closed
+  position**, which removed the stop. This includes an expired session or a
+  server error at Flattrade.
+- **Close and the stop no longer sell the same part.** An accepted Close takes
+  its stop with it at once, so a price that reaches the stop a moment later sells
+  nothing again. A stop that is selling sends no further order once you press
+  Close, Close all or F6. Your Close sends the rest right away and leaves out what
+  the stop has sold, what is still on its way and what got no clear answer, and it
+  says so. If the broker refuses your Close, the stop goes on, also with a part
+  that was refused.
+- **You hear of whatever is left open without a stop.** What you buy while the stop
+  or your Close is closing a position has no stop once that is done. You are told
+  how much it is, on your phone too: at once where OpenAlgo knows it, or after it
+  has looked at the position 3 seconds later. With some brokers the position book
+  is later than that and still shows what was closed. The message says so.
+- **The same holds in Analyze mode.** A Close next to a stop that is selling no
+  longer sells the same part twice there either.
+- **An order without a clear answer is only sent again when you say so.** Look in
+  your order book first. A Close you press 3 seconds or more after you were told
+  sends it again.
+- **After a Close without a clear answer a stop that has not fired stays on**, and
+  sends nothing for 30 seconds, until the position book shows what became of it.
+  You are told at once.
+- **Removing a stop stops it**, also in the middle of an exit of several orders.
+  You are told what went out and how much is still open without a stop.
+- **A second press on Close sends nothing** until the first has its answer, and for
+  3 seconds after that it leaves out what the first has closed. What you bought in
+  between on the Scalping page can be closed at once. Close all leaves out a
+  position you are closing already, and says so.
+- **Close all does not hold up your other positions.** When the broker hangs on one
+  of them, the stops and the Close buttons of the others go on working, also while
+  Close all is still under way.
+- **A switch between Live and Analyze ends what waits.** When you switch while a
+  stop or a Close waits, it sends nothing more, and a Close says so. What you buy
+  or sell on the Scalping page counts as open only in the mode that carried the
+  order out. An order that waits for your approval is listed in the mode you
+  pressed it in.
+- **Close all waits 5 seconds at most for the position book.** If that cannot be
+  read, nothing is sent, your stops go on, and the message says so.
+- **Close, Close all and F6 report a success only when every order was
+  accepted.** Otherwise they say how much went out.
+- **Set in the Risk column no longer crashes the page** with Zerodha and the
+  other brokers that send the average price as text.
+- **A stop that could not be saved or removed is no longer shown as if it were.**
+  The row goes back to what OpenAlgo has, and an error stays on the page until you
+  close it.
+- **A split order says "2 of 2 SELL orders placed for ..."**, as an error when
+  fewer were placed. It used to look the same either way.
+- **Upgrade from 2.0.4.4:** nothing to run. OpenAlgo adds one small table when it
+  starts. Your saved stops stay as they are, and they fire even where that table
+  cannot be added.
+
+### Scalping: every stop on the page is watched
+
+A stop-loss, target or trailing stop could be shown on `/scalping` although
+nothing watched its price, so it did not fire.
+
+- **After a switch between Analyze and Live**, the stops of the mode you switch
+  to are watched at once, wherever you switch: page, API, Telegram or assistant.
+  Before, that took until you saved or removed a stop.
+- **When OpenAlgo starts before the broker login**, the stops are watched within about a
+  minute after you log in. Before, that also took until the next save.
+- **When the feed refuses a contract, or another part of OpenAlgo unsubscribes
+  it**, OpenAlgo asks for its prices again. A stop that has none is named once in
+  the log.
+- **After a new broker login or a new API key**, stops and strategies get their
+  live prices back by themselves, within about half a minute of the login. While
+  the broker is logged out, OpenAlgo no longer keeps signing in with the old token.
+- A trailed level stays where it was after a switch there and back, and a stop
+  never acts in the other mode.
+- If the stops cannot be read, `/scalping` says so instead of showing none, and
+  those watched so far stay on.
+- **A stop that was stored is called saved**, also when the database fails right
+  after it. Before, the page said that it had failed, and nothing watched it.
+- **A second install on one server** (`install-multi.sh`) now takes the prices for
+  these stops and for strategies from its own feed, not from the first install's.
+
+### The Positions page shows which strategy holds what
+
+- **A Strategy column names who holds each position**: a strategy, the page of
+  OpenAlgo you placed the order from, such as **Charts**, **Scalping** or **Option
+  Chain**, or several of them. An order that reached OpenAlgo without a strategy's
+  name reads **OpenAlgo**. **Manual** is only the part that no order of OpenAlgo
+  explains, such as a trade in the broker's own app. With more than two holders it
+  says how many.
+  Point at the tag, move to it with the keyboard or tap it to see each share. It
+  works in Live and in Sandbox. An OpenScript strategy and a routine go by their
+  own names.
+- **Group or filter by strategy** in **Settings**. Each row is then one
+  strategy's share, with its own quantity, average price and P&L. A figure that
+  OpenAlgo's own orders do not explain shows `--`, not a guess. Without a
+  strategy filter, Total P&L stays the broker's. With one, a line above the table
+  says how many positions it hides because they are not confirmed.
+- **Strategies that cancel each other out keep their shares.** One long 100 and
+  one short 100 are 0 at the broker, and each still shows its own 100.
+- **Your own pages count as one holder.** What you bought from Charts and sold from
+  Scalping is closed, and what you hold is named after the pages of your newest
+  orders. A position no strategy had a part in keeps the broker's figures in every
+  view. Grouped by strategy where one had a part, yours shows the average price and
+  P&L of your own orders. If you traded it from more than one page and held it
+  overnight, it shows `--` when the orders do not add up to the broker's P&L.
+- A strategy that is itself called Manual, or like one of the pages, says so:
+  `"Charts" (strategy)`.
+- **A Sandbox GTT belongs to who placed it.** The order it sends when it triggers
+  now counts for that strategy or page, also in Strategy P&L. A GTT that triggers
+  at the broker in Live still reads Manual, because the broker sends that order
+  itself.
+- **Not confirmed** marks a part OpenAlgo cannot place: an order it has not seen
+  fill, or a trade from before Live and Sandbox were kept apart. For the second,
+  a notice above the table asks once whether it was Live or Sandbox. With a
+  broker that sends OpenAlgo no order updates, today's orders are checked against
+  its order book first.
+- When OpenAlgo missed one order and saw later ones, the quantity is right, but
+  the average price and today's profit show `--` unless they are the same
+  whichever came first. Without order updates, orders count in the order
+  you placed them. If one waited and filled after a later one, the total profit is
+  right, but the price of a strategy's part, and how much of its profit is already
+  realized, may not be.
+- **Delivery (CNC) shares count on the day they are traded.** From the next
+  trading day they are in your holdings, so the position and a strategy's share
+  show only that day's trades. If the strategy already held shares, the price of
+  its share is not given, because its average includes the older ones.
+- **Close asks first when a strategy and something else share a position**, because
+  the broker closes the whole position. Every other position closes at once, as
+  before, also when you placed it from more than one page or OpenAlgo cannot tell
+  who holds it.
+- **The question names the mode, Live or Sandbox, and keeps up with the
+  market.** While Close or Close All is asking, quantities, holders and the list
+  follow each refresh, and the button that closes stays where it is. The question
+  goes away only when the mode changes or the position is already closed, and a
+  message says so. A screen reader hears the changes, every five seconds at most.
+- **A refresh that failed does not hold up an exit.** The question stays, says
+  since when the positions could not be refreshed, and closes whatever is open.
+- **When you switch mode, the old positions go at once.** Close All works in the
+  new mode before its positions are read.
+- **Close and Close All on this page never act in the other mode.** If another tab
+  has switched since the page last refreshed, nothing is closed, a message says
+  so, and the page and the mode label change to the mode OpenAlgo is in.
+- **Close All counts and names every position it closes**, and says how many
+  your filters hide. It counted only the rows shown, and closed them all.
+- **The CSV export has a Strategy column** after Product and holds the rows
+  shown. A script that reads the file by column number needs the new order.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and orders are placed as
+  before. Your saved grouping and filters stay. Positions opened before the
+  upgrade carry the names their orders were sent with. Delivery shares a strategy
+  traded earlier on the day you upgrade are not confirmed until the next trading
+  day. If the strategies cannot be read, the positions show as before with one
+  line saying so.
+
+### A strategy's Live and Sandbox P&L are kept apart
+
+- **A strategy used in both modes no longer shows one mixed figure.** OpenAlgo
+  counts each strategy's quantity, average price and profit from its own orders.
+  Orders sent in Sandbox and Live under one strategy name went into the same
+  count, so the **Strategy P&L** node in Flow, and an exit built on it, could act
+  in Live on Sandbox trades. An OpenScript strategy's profit had the same fault.
+  Each mode now has its own count, and the node reports the mode OpenAlgo is in.
+- **Resetting the sandbox clears each strategy's Sandbox figures too**, the
+  scheduled reset included. They stayed before, so a Sandbox exit could fire on
+  trades you had erased.
+- The node also answers `mode` and `undecided_legs`.
+- An options order sent in parts (split size) is counted in the mode each part
+  was sent in, also when you switch between Live and Sandbox while it runs.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and a position you hold
+  keeps its figures in the mode you hold it in. The first start, or
+  `upgrade/migrate_all.py`, sorts what each strategy already holds into Live or
+  Sandbox from the order logs, the sandbox's orders and the order numbers. A
+  position with orders from both modes, or with no record left, goes on counting
+  in both, as it does today, and your exits on it work as before. New trades
+  count only in their own mode. The log names these strategies at each start and
+  a Flow run says when one is included. To say which mode it was, stop OpenAlgo
+  and run `uv run migrate_strategy_book_modes.py --strategy "NAME" --mode live` (or
+  `sandbox`) in the `upgrade` folder; `--status` lists them.
+- **If you go back to 2.0.4.4:** a strategy with more than one record of a
+  contract, because it traded it in both modes or an older position counts in
+  both, shows them added together there and gets no new fills counted. What
+  2.0.4.4 does count is taken as either mode when you come forward again, until
+  you say which it was.
+
+### A strategy's position ends when you close it, and an intraday one with its day
+
+- **Closing a position on the Positions page now ends it for every strategy that
+  held it**, at the price the closing order filled at. OpenAlgo counted only a
+  strategy's own orders, so after you pressed **Close** the strategy still
+  showed the quantity. The next position in that contract could take its name,
+  and an exit built on the **Strategy P&L** node could sell what you no longer
+  held. In Sandbox, **Close All** and the automatic square-off do the same.
+- **An intraday (MIS) position no longer carries into the next trading day.** The
+  broker squares it off without telling OpenAlgo, so the strategy went on holding
+  it. It ends at 03:00 IST, also if you set another `SESSION_EXPIRY_TIME`. Crypto
+  positions do carry over, as they do at the exchange.
+- Nothing ends until the closing order fills. One that is rejected or cancelled
+  before that changes nothing, and neither does a close of another contract,
+  product or mode. What a strategy buys or sells while the closing order waits
+  stays with it.
+- **On a crypto broker** a position has no product, so in Live **Close** ends what a
+  strategy bought with MIS as well as with NRML. In Sandbox each product keeps its
+  own position.
+- **A closing order that fills in part** is booked as it fills if one strategy
+  held the position. If several did, OpenAlgo cannot tell whose quantity went, so
+  each keeps its own until the position is closed completely. Profit is then
+  booked only on as much as that last order closed.
+- **Closing a delivery (CNC) position ends only what was traded that day.** Shares
+  bought earlier are in your holdings and are not sold by it, so they stay with
+  the strategy and no profit is booked for them.
+- **What is not covered:**
+  - **Close All** in Live, because the broker does not say which orders it
+    placed, and a position closed in the broker's own app. An intraday position
+    then ends with the day; any other stays with the strategy. With a broker that
+    sends OpenAlgo no order updates, **Close** in Live is not seen either.
+  - An intraday position you convert to CNC or NRML. OpenAlgo is not told, so the
+    strategy still shows it as intraday, and no longer has it the next day.
+  - A contract that expired. It keeps its last quantity, as before.
+  - An order that filled before you pressed **Close** and that the broker reports
+    after it. It stays with the strategy.
+  - A position that counts in both modes ends only in the mode you close it in.
+    If that close is rejected and you then go back to 2.0.4.4 and forward again,
+    that mode does not show what 2.0.4.4 counted in between.
+  - In Sandbox, a strategy that opens the position again in the moment after
+    **Close All**, before the close is counted. It then shows both quantities.
+- **Upgrade from 2.0.4.4:** there is nothing to set and no record is removed. An
+  intraday position left over from an earlier day shows no quantity from the
+  first start. The profit or loss of the broker's own square-off is not known to
+  OpenAlgo, so a strategy's total does not include it. A delivery or carry
+  forward position you closed by hand before the upgrade still shows, because
+  its closing order was not recorded. Delivery shares a strategy traded earlier
+  on the day you upgrade are not ended by a close until the next trading day.
+- **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
+  only a strategy's own orders again.
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
