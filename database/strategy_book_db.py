@@ -55,7 +55,7 @@ read time in `services/strategy_pnl_service.py`.
 
 import os
 import threading
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any, Literal, TypedDict
@@ -269,10 +269,23 @@ class UnfilledOrder(TypedDict):
     to_end: dict[tuple[str, str], float]
 
 
+class FilledOrder(TypedDict):
+    """An order the book counts. It records how much was filled, not whether it was bought or sold."""
+
+    strategy: str
+    symbol: str
+    exchange: str
+    product: str
+    quantity: float
+    closes_position: bool
+
+
 class OpenBook(TypedDict):
     """What one user's strategies hold in one mode, for a page to show."""
 
     legs: list[StrategyLeg]
+    #: The legs that were closed before this session in contracts that can be carried into it.
+    closed_legs: list[StrategyLeg]
     unknown_legs: list[StrategyLeg]
     unfilled_orders: list[UnfilledOrder]
     undecided_legs: list[StrategyLeg]
@@ -452,6 +465,11 @@ def _ends_with_its_day(row: Any) -> bool:
     order from the strategy. A crypto venue carries it over.
     """
     return row.product == "MIS" and row.exchange not in CRYPTO_EXCHANGES
+
+
+def _is_carried(row: Any) -> bool:
+    """Whether the position book keeps a contract's position from one day to the next."""
+    return row.product == "NRML" or row.exchange in CRYPTO_EXCHANGES
 
 
 def _held(leg: Any, figures: Any) -> tuple[float, float]:
@@ -1150,7 +1168,7 @@ def _as_leg(leg: Any, figures: Any, today: str) -> StrategyLeg:
         "today_realized_pnl": (
             float(figures.today_realized_pnl or 0) if figures.trade_date == today else 0.0
         ),
-        "traded_today": _traded_today(figures),
+        "traded_today": figures.trade_date == today,
         "updated_at": figures.updated_at.isoformat() if figures.updated_at else None,
     }
 
@@ -1180,7 +1198,7 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
     """What one user's strategies hold in one mode, and what is still unexplained.
 
     ``legs`` are the trades known to be of this mode, a flat leg only if it
-    traded in this session. A delivery leg is there with what it traded this
+    traded in this session; one that closed before it is in ``closed_legs``. A delivery leg is there with what it traded this
     exchange day, as in the position book, and with an average price of 0 when
     its own mixes in shares from before. ``unknown_legs`` are the delivery legs
     whose part in the position is not known. ``undecided_legs`` are listed apart,
@@ -1212,6 +1230,7 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
             for row in rows
             if row.mode == mode and (row.trade_date == today or _in_position(row, row) != 0)
         ]
+        listed = {row.id for row in shown}
         parts = [(row, _position_part(row, today)) for row in shown]
         tags: list[Any] = (
             db_session.query(StrategyOrderTag)
@@ -1244,12 +1263,54 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
         ]
         return {
             "legs": [part for _, part in parts if part],
+            "closed_legs": [
+                _as_leg(row, row, today)
+                for row in rows
+                if row.mode == mode and row.id not in listed and _is_carried(row)
+            ],
             "unknown_legs": [_as_leg(row, row, today) for row, part in parts if part is None],
             "unfilled_orders": unfilled,
             "undecided_legs": [
                 _as_leg(row, row, today) for row in rows if row.mode != mode and _held(row, row)[0]
             ],
         }
+
+
+def get_filled_orders(
+    user_id: str, mode: BookMode, strategies: Collection[str], symbols: Collection[str]
+) -> list[FilledOrder]:
+    """The orders behind what ``strategies`` hold in ``symbols``, and every close, newest first.
+
+    They reach back as far as the tag retention, and no further than today for a
+    contract whose position book starts empty each day.
+
+    Raises:
+        StrategyBookUnavailable: as `get_strategy_legs`.
+    """
+    with _reading():
+        tags = (
+            db_session.query(StrategyOrderTag)
+            .filter_by(mode=mode)
+            .filter(StrategyOrderTag.applied_quantity > 0)
+            .filter(StrategyOrderTag.user_id.in_(owners_of(user_id)))
+            .filter(StrategyOrderTag.symbol.in_(symbols))
+            .filter(
+                or_(StrategyOrderTag.strategy.in_(strategies), StrategyOrderTag.closes_position)
+            )
+            .order_by(StrategyOrderTag.id.desc())
+        )
+        return [
+            {
+                "strategy": tag.strategy,
+                "symbol": tag.symbol,
+                "exchange": tag.exchange,
+                "product": tag.product,
+                "quantity": float(tag.applied_quantity),
+                "closes_position": tag.closes_position,
+            }
+            for tag in tags
+            if _is_carried(tag) or _exchange_day_of(tag.created_at) == get_exchange_date()
+        ]
 
 
 _FLAT = StrategyCarriedLeg(

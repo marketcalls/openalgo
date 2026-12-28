@@ -79,7 +79,6 @@ import {
   keyedPositions,
   namedHolders,
   type PositionRow,
-  whyNoFigure,
   whyNoTotal,
 } from '@/lib/positionStrategies'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
@@ -666,7 +665,7 @@ export default function Positions() {
                               <TableCell className="text-right font-mono">
                                 <Figure
                                   value={row.averagePrice}
-                                  why={whyNoFigure(row)}
+                                  why={row.noAverage}
                                   format={formatCurrency}
                                   plain
                                 />
@@ -679,16 +678,12 @@ export default function Positions() {
                                 )}
                               </TableCell>
                               <TableCell className="text-right font-mono">
-                                <Figure
-                                  value={row.pnl}
-                                  why={whyNoFigure(row)}
-                                  format={formatCurrency}
-                                />
+                                <Figure value={row.pnl} why={row.noPnl} format={formatCurrency} />
                               </TableCell>
                               <TableCell className="text-right font-mono">
                                 <Figure
                                   value={row.pnlPercent}
-                                  why={whyNoFigure(row)}
+                                  why={whyNoTotal([row])}
                                   format={percent}
                                 />
                               </TableCell>
@@ -812,9 +807,7 @@ export default function Positions() {
                           className="max-w-full"
                         />
                       }
-                      amount={
-                        <Figure value={row.pnl} why={whyNoFigure(row)} format={formatCurrency} />
-                      }
+                      amount={<Figure value={row.pnl} why={row.noPnl} format={formatCurrency} />}
                       amountLabel="P&L"
                       figures={
                         <>
@@ -834,7 +827,7 @@ export default function Positions() {
                             value={
                               <Figure
                                 value={row.averagePrice}
-                                why={whyNoFigure(row)}
+                                why={row.noAverage}
                                 format={formatCurrency}
                                 plain
                               />
@@ -853,7 +846,7 @@ export default function Positions() {
                         </>
                       }
                       percent={
-                        <Figure value={row.pnlPercent} why={whyNoFigure(row)} format={percent} />
+                        <Figure value={row.pnlPercent} why={whyNoTotal([row])} format={percent} />
                       }
                       percentLabel="P&L %"
                       actions={

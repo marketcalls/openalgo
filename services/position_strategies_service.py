@@ -24,8 +24,10 @@ from database.strategy_book_db import (
     LIVE,
     NO_STRATEGY,
     BookMode,
+    FilledOrder,
     StrategyLeg,
     UnfilledOrder,
+    get_filled_orders,
     get_open_book,
     net_fill,
     new_part,
@@ -74,7 +76,11 @@ class PositionLeg(TypedDict):
     ``average_price`` None says that OpenAlgo does not know what was paid, so no
     P&L can be worked out from it. ``today_realized_pnl`` is None too when it is not
     known which fill came first. ``manual`` True is a page of OpenAlgo's, which ``name``
-    names, and not a strategy. ``confirmed`` False is an order whose fill was not
+    names, and not a strategy. ``newest`` is what a page has when the newest orders of all
+    pages count first, because a trader sells from one page what another bought. For a
+    strategy it is its ``quantity``.
+    ``alone`` says that nobody else ever had a part of what the position carries, so
+    the broker's figures for it are the strategy's. ``confirmed`` False is an order whose fill was not
     seen, or delivery shares that OpenAlgo cannot tell from the holdings: it may hold
     something or nothing.
     """
@@ -86,8 +92,10 @@ class PositionLeg(TypedDict):
     name: str
     manual: bool
     quantity: float
+    newest: float
     average_price: float | None
     today_realized_pnl: float | None
+    alone: bool
     confirmed: bool
 
 
@@ -126,6 +134,9 @@ class _Share:
     #: When the book took in the last fill of it that it saw.
     booked_at: str = ""
     in_order: bool = True
+    traded_today: bool = False
+    #: Whether a fill is in it that the book does not have.
+    recovered: bool = False
 
     def add(self, leg: StrategyLeg) -> None:
         """Take in one of the book's legs. A contract has a second where one names no owner."""
@@ -133,6 +144,7 @@ class _Share:
             self.trade(leg["quantity"], leg["average_price"] or None)
         self.realized += leg["today_realized_pnl"]
         self.booked_at = max(self.booked_at, leg["updated_at"] or "")
+        self.traded_today = self.traded_today or leg["traded_today"]
 
     def trade(self, signed: float, price: float | None) -> None:
         """Net ``signed`` more in. One unknown price leaves the whole share's P&L unknown."""
@@ -158,6 +170,7 @@ class _Share:
             self.in_order = self.known
         elif not adds:
             self.in_order = False
+        self.traded_today = self.recovered = True
         self.trade(signed, price)
 
     @property
@@ -205,15 +218,9 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     shares: dict[_Holder, _Share] = {}
     for leg in book["legs"]:
         shares.setdefault(_holder(leg), _Share()).add(leg)
-    carried = {holder: deepcopy(share) for holder, share in shares.items()}
-    for leg in book["legs"]:
-        if leg["traded_today"]:
-            carried.pop(_holder(leg), None)
     unconfirmed = [_holder(leg) for leg in book["unknown_legs"]]
     if mode == LIVE and book["unfilled_orders"] and not _feed_is_up(user_id):
         unconfirmed += _settle(shares, book["unfilled_orders"], user_id, broker)
-    for holder in _closed_earlier(shares, carried, mode):
-        del shares[holder]
 
     # An order without a product, which the sandbox's Close left in books before
     # it was recognised as a close, belongs to no position.
@@ -221,11 +228,35 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     names = _names(
         user_id,
         {holder.strategy for holder in [*shares, *unconfirmed]}
-        | {leg["strategy"] for leg in undecided},
+        | {leg["strategy"] for leg in [*undecided, *book["closed_legs"]]}
+        | PAGE_NAMES.keys(),
     )
+    owners: dict[_Contract, set[str]] = {}
+    for each in [*shares, *map(_holder, [*undecided, *book["closed_legs"]])]:
+        owners.setdefault(_contract(each, mode), set()).add(names[each.strategy])
+    newest = _newest_of_pages(user_id, mode, shares)
+
+    def leg_of(holder: _Holder, share: _Share | None) -> PositionLeg:
+        is_page = holder.strategy in PAGE_NAMES
+        quantity = share.quantity if share else 0.0
+        return {
+            "symbol": holder.symbol,
+            "exchange": holder.exchange,
+            "product": holder.product,
+            "strategy": holder.strategy,
+            "name": names[holder.strategy],
+            "manual": is_page,
+            "quantity": quantity,
+            "newest": newest.get(holder, 0.0) if is_page else quantity,
+            "average_price": share.average if share and share.known else None,
+            "today_realized_pnl": share.today_realized if share else 0.0,
+            "alone": len(owners.get(_contract(holder, mode), ())) == 1,
+            "confirmed": share is not None,
+        }
+
     return {
-        "legs": [_leg(holder, names, share) for holder, share in shares.items() if holder.product]
-        + [_leg(holder, names, None) for holder in dict.fromkeys(unconfirmed)],
+        "legs": [leg_of(holder, share) for holder, share in shares.items() if holder.product]
+        + [leg_of(holder, None) for holder in dict.fromkeys(unconfirmed)],
         "undecided": [
             {
                 "strategy": leg["strategy"],
@@ -240,31 +271,117 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     }
 
 
-def _closed_earlier(
-    shares: dict[_Holder, _Share], carried: dict[_Holder, _Share], mode: BookMode
-) -> list[_Holder]:
-    """The pages whose parts of a contract cancelled out before today.
+def _open_parts_of_pages(
+    shares: dict[_Holder, _Share], mode: BookMode
+) -> dict[_Contract, dict[_Holder, float]]:
+    """What each page has in the book of the contracts that the pages together hold something of.
 
-    What was bought from one page and sold from another stays with both in the book.
-    The position is closed and what it made is not in today's position book.
+    The parts of pages that cancelled out before today are taken out of ``shares``: that
+    position is closed, and what it made is not in today's position book.
+    """
+    pages: dict[_Contract, dict[_Holder, float]] = {}
+    for holder, share in shares.items():
+        if holder.strategy in PAGE_NAMES:
+            pages.setdefault(_contract(holder, mode), {})[holder] = share.quantity
+    held = {}
+    for contract, parts in pages.items():
+        if without_speck(sum(parts.values())):
+            held[contract] = parts
+        elif not any(shares[holder].traded_today for holder in parts):
+            for holder in parts:
+                del shares[holder]
+    return held
+
+
+def _newest_of_pages(
+    user_id: str, mode: BookMode, shares: dict[_Holder, _Share]
+) -> dict[_Holder, float]:
+    """What each page has of the pages' part of a contract, by their newest orders.
+
+    Where the orders do not say, a page that holds something on the side of the whole has
+    that. A page whose own part is closed is added to ``shares`` when what is held is from
+    its orders.
+    """
+    open_pages = _open_parts_of_pages(shares, mode)
+    if not open_pages:
+        return {}
+
+    orders: dict[_Contract, list[FilledOrder]] = {}
+    for order in get_filled_orders(user_id, mode, PAGE_NAMES, {key[0] for key in open_pages}):
+        orders.setdefault(_contract(_holder(order), mode), []).append(order)
+    newest: dict[_Holder, float] = {}
+    for contract, parts in open_pages.items():
+        found = None
+        if not any(shares[holder].recovered for holder in parts):
+            found = _by_newest_orders(parts, orders.get(contract, []))
+        if found is None:
+            net = sum(parts.values())
+            found = {holder: part for holder, part in parts.items() if part * net > 0}
+        for holder in found:
+            shares.setdefault(holder, _Share())
+        newest.update(found)
+    return newest
+
+
+def _by_newest_orders(
+    parts: dict[_Holder, float], orders: list[FilledOrder]
+) -> dict[_Holder, float] | None:
+    """Whose orders what the pages hold together is from, when the newest count first.
+
+    The book does not record which way an order went, only what a page's orders come to. So
+    the orders of a page that went one way are taken one by one. Of a page that both bought
+    and sold it is only known how much it bought in all, somewhere between its first order
+    and its last.
 
     Args:
-        shares: What each holder has now.
-        carried: What those had that the book saw no trade of today.
-        mode: The mode they are in, which tells its contracts apart.
+        parts: What each page has in the book.
+        orders: The orders of the pages in the contract, newest first. A close ended all before it.
+
+    Returns:
+        The parts, which add up to the whole and are all on its side, or None when the
+        orders do not say.
     """
-    pages: dict[_Contract, list[_Holder]] = {}
-    for holder in shares:
-        if holder.strategy in PAGE_NAMES:
-            contract = position_contract(holder.symbol, holder.exchange, holder.product, mode)
-            pages.setdefault(contract, []).append(holder)
-    return [
-        holder
-        for own in pages.values()
-        if all(shares[each] == carried.get(each) for each in own)
-        and not without_speck(sum(shares[each].quantity for each in own))
-        for holder in own
-    ]
+    net = without_speck(sum(parts.values()))
+    side = math.copysign(1.0, net)
+    placed: dict[_Holder, list[tuple[int, float]]] = {holder: [] for holder in parts}
+    for place, order in enumerate(orders):
+        if order["closes_position"]:
+            break
+        placed.setdefault(_holder(order), []).append((place, order["quantity"]))
+
+    runs: list[tuple[int, int, _Holder, float]] = []
+    for holder, own in placed.items():
+        part = parts.get(holder, 0.0) * side
+        traded = sum(quantity for _place, quantity in own)
+        added, taken = (traded + part) / 2, (traded - part) / 2
+        least = min((quantity for _place, quantity in own), default=math.inf)
+        if not without_speck(taken):
+            runs += [(place, place, holder, quantity) for place, quantity in own]
+        elif without_speck(added) and without_speck(min(added, taken, least) - least):
+            # More than is recorded went into it, so any part of the whole may be its own.
+            runs.append((own[0][0] if own else len(orders), len(orders), holder, math.inf))
+        elif without_speck(added):
+            runs.append((own[0][0], own[-1][0], holder, added))
+
+    # Runs that overlap do not say which of them is newer.
+    spans: list[tuple[int, dict[_Holder, float]]] = []
+    for first, last, holder, added in sorted(runs, key=lambda run: run[0]):
+        end, together = spans.pop() if spans and first <= spans[-1][0] else (last, {})
+        together[holder] = together.get(holder, 0.0) + added
+        spans.append((max(end, last), together))
+
+    left = abs(net)
+    found: dict[_Holder, float] = {}
+    for _end, together in spans:
+        if not left:
+            break
+        if len(together) > 1 and without_speck(sum(together.values()) - left) > 0:
+            return None
+        for holder, added in together.items():
+            taken = min(added, left)
+            found[holder] = found.get(holder, 0.0) + taken * side
+            left = without_speck(left - taken)
+    return None if left else found
 
 
 def _feed_is_up(user_id: str) -> bool:
@@ -272,27 +389,12 @@ def _feed_is_up(user_id: str) -> bool:
     return bool(get_order_update_status().get(user_id, {}).get("connected"))
 
 
-def _holder(row: StrategyLeg | UnfilledOrder) -> _Holder:
+def _holder(row: StrategyLeg | UnfilledOrder | FilledOrder) -> _Holder:
     return _Holder(row["strategy"], row["symbol"], row["exchange"], row["product"])
 
 
-def _contract(holder: _Holder) -> _Contract:
-    return position_contract(holder.symbol, holder.exchange, holder.product, LIVE)
-
-
-def _leg(holder: _Holder, names: dict[str, str], share: _Share | None) -> PositionLeg:
-    return {
-        "symbol": holder.symbol,
-        "exchange": holder.exchange,
-        "product": holder.product,
-        "strategy": holder.strategy,
-        "name": names[holder.strategy],
-        "manual": holder.strategy in PAGE_NAMES,
-        "quantity": share.quantity if share else 0.0,
-        "average_price": share.average if share and share.known else None,
-        "today_realized_pnl": share.today_realized if share else 0.0,
-        "confirmed": share is not None,
-    }
+def _contract(holder: _Holder, mode: BookMode = LIVE) -> _Contract:
+    return position_contract(holder.symbol, holder.exchange, holder.product, mode)
 
 
 def _settle(

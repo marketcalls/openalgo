@@ -1,7 +1,8 @@
 /**
- * OpenAlgo's pages are one holder in every figure; their names only say where a part came from.
+ * Who a position is shown under, on random books: the figures are those of the broker or of the
+ * strategy book, or there are none.
  *
- * Random books are drawn twice: by the page, and by a plain rule that calls every page "Manual".
+ * They are drawn twice: by the page, and by a plain rule that calls every page "Manual".
  */
 
 import { renderHook } from '@testing-library/react'
@@ -11,6 +12,7 @@ import {
   isShared,
   knownTotal,
   MANUAL,
+  namedHolders,
   strategyHolder,
 } from '@/lib/positionStrategies'
 import type { Position, StrategyLeg } from '@/types/trading'
@@ -55,6 +57,20 @@ function net(trades: Trade[], today: number): Account {
   return account
 }
 
+/** What each page has of `held`, taken from the newest orders on its side. */
+function newestOf(trades: Trade[], held: number): Map<string, number> {
+  const newest = new Map<string, number>()
+  let left = held
+  for (const { who, quantity } of trades.filter((each) => PAGES.includes(each.who)).reverse()) {
+    if (quantity * left <= 0) continue
+    const taken = Math.sign(left) * Math.min(Math.abs(left), Math.abs(quantity))
+    newest.set(who, (newest.get(who) ?? 0) + taken)
+    left -= taken
+  }
+  return newest
+}
+
+/** What the broker lists and what the server answers for it. */
 function bookOf(trades: Trade[], ltp: number) {
   const today = Math.max(...trades.map((trade) => trade.day))
   const broker = net(trades, today)
@@ -67,21 +83,35 @@ function bookOf(trades: Trade[], ltp: number) {
     pnl: broker.quantity * (ltp - broker.average) + broker.realized,
     pnlpercent: 0,
   }
-  const legs = [...STRATEGIES, ...PAGES].flatMap((who): StrategyLeg[] => {
-    const own = net(
-      trades.filter((trade) => trade.who === who),
-      today
-    )
-    if (own.quantity === 0 && !own.tradedToday) return []
+  const owners = new Set(trades.map((trade) => trade.who).filter((who) => who !== OUTSIDE))
+  const has = new Map(
+    [...owners].map((who) => [
+      who,
+      net(
+        trades.filter((trade) => trade.who === who),
+        today
+      ),
+    ])
+  )
+  const ofPages = [...has].filter(([who]) => PAGES.includes(who)).map(([, own]) => own)
+  const held = ofPages.reduce((total, own) => total + own.quantity, 0)
+  const areGone = held === 0 && !ofPages.some((own) => own.tradedToday)
+  const newest = newestOf(trades, held)
+  const legs = [...has].flatMap(([who, own]): StrategyLeg[] => {
+    const manual = PAGES.includes(who)
+    if (manual && areGone) return []
+    if (own.quantity === 0 && !own.tradedToday && !newest.get(who)) return []
     return [
       {
         ...CONTRACT,
         strategy: who,
         name: who,
-        manual: PAGES.includes(who),
+        manual,
         quantity: own.quantity,
+        newest: manual ? (newest.get(who) ?? 0) : own.quantity,
         average_price: own.average,
         today_realized_pnl: own.realized,
+        alone: owners.size === 1,
         confirmed: true,
       },
     ]
@@ -160,18 +190,19 @@ function randomTrades(seed: number): Trade[] {
     quantity: (roll(2) === 0 ? 1 : -1) * 50 * (1 + roll(3)),
     price: 200 + roll(100),
   })).sort((a, b) => a.day - b.day)
-  // Some books end with everything closed, or with everything that came from the pages closed.
+  // Some books end with everything closed, or with what came from the pages closed, now or earlier.
   const end = roll(5)
-  const closed = trades.filter(({ who }) => end === 0 || PAGES.includes(who))
-  const open = closed.reduce((total, trade) => total + trade.quantity, 0)
-  if (end < 2 && open !== 0) {
-    const last = {
-      day: trades[trades.length - 1].day,
-      who: names[roll(end === 0 ? names.length : 1)],
-    }
-    trades.push({ ...last, quantity: -open, price: 200 + roll(100) })
+  const isEarlier = end === 2
+  const kept = trades.filter(({ day, who }) => !isEarlier || day === 1 || !PAGES.includes(who))
+  const open = kept
+    .filter(({ who }) => end === 0 || PAGES.includes(who))
+    .reduce((total, trade) => total + trade.quantity, 0)
+  if (end < 3 && open !== 0) {
+    const day = isEarlier ? 1 : trades[trades.length - 1].day
+    const who = names[roll(end === 0 ? names.length : 1)]
+    kept.push({ day, who, quantity: -open, price: 200 + roll(100) })
   }
-  return trades
+  return kept.sort((a, b) => a.day - b.day)
 }
 
 function draw(
@@ -211,58 +242,70 @@ const held = (rows: Array<{ quantity: number }>) =>
 const expectSame = (value: number | null, wanted: number | null) =>
   wanted === null ? expect(value).toBeNull() : expect(value ?? Number.NaN).toBeCloseTo(wanted, 2)
 
-describe('a contract traded from several pages, on random books', () => {
+describe('a contract traded by strategies and from pages, on random books', () => {
   const books = Array.from({ length: 1500 }, (_, seed) => {
     const trades = randomTrades(seed + 1)
     return { trades, book: bookOf(trades, 180 + (seed % 140)) }
   })
 
-  it('has the figures it had when every page was Manual', () => {
-    const kinds = { apart: 0, oneOfSeveral: 0, hidden: 0, flat: 0 }
-    for (const { book } of books) {
-      const { position } = book
+  it('has figures of the broker or of the strategy book, or none', () => {
+    const kinds = { pagesBeside: 0, notKnown: 0, notAlone: 0, left: 0, flat: 0 }
+    for (const { trades, book } of books) {
+      const { position, legs } = book
       const { shares, left } = asManual(book)
       const before = [...shares, ...left]
-      const isWhole = before.length === 1
       const page = draw(book, 'strategy')
 
       expect(page.stats.totalPnl).toBeCloseTo(position.pnl, 6)
-      expectSame(knownTotal(page.groups.map((group) => group.totalPnl)), total(page.rows))
-      expectSame(total(page.rows), isWhole ? position.pnl : total(before))
       expect(held(page.rows)).toBe(position.quantity)
       expect(page.asks).toBe(shares.length > 1)
 
-      const strategies = page.rows.filter((row) => !isOfPages(row))
-      const strategiesBefore = before.filter((share) => !isOfPages(share))
-      expect(strategies.map(({ holder }) => holder)).toEqual(
-        strategiesBefore.map(({ holder }) => holder)
-      )
-      strategies.forEach((row, place) => {
-        if (isWhole) return
-        expect(row.quantity).toBe(strategiesBefore[place].quantity)
-        expectSame(row.averagePrice, strategiesBefore[place].averagePrice)
-        expectSame(row.pnl, strategiesBefore[place].pnl)
-      })
+      const split = page.splitOf(position)
+      if (split && split.shares.length > 0) expect(held(namedHolders(split))).toBe(split.quantity)
 
-      const rows = page.rows.filter(isOfPages)
+      const [mine, others] = [page.rows.filter(isOfPages), page.rows.filter((r) => !isOfPages(r))]
+      const isOneHolders = new Set(trades.map((trade) => trade.who)).size === 1
+      for (const row of others) {
+        const own = legs.find((leg) => strategyHolder(leg.name) === row.holder)
+        if (!own || (row.quantity === 0 && own.quantity !== 0)) continue
+        const average = own.average_price ?? 0
+        const node = own.quantity * ((position.ltp ?? 0) - average) + (own.today_realized_pnl ?? 0)
+        expect(row.quantity).toBe(own.quantity)
+        if (!legs[0].alone || isOneHolders) expectSame(row.pnl, node)
+        if (own.quantity !== 0 && !own.alone) expect(row.averagePrice).toBeCloseTo(average, 6)
+        kinds.notAlone += Number(page.rows.length === 1 && !own.alone)
+      }
+
+      expect(mine.length).toBeLessThan(2)
+      expect(mine.length).toBe(Number(before.some(isOfPages)))
+      if (mine.length === 0) continue
+      const [row] = mine
       const manual = before.find(isOfPages)
-      expect(rows.length > 0).toBe(manual !== undefined)
-      if (!manual) continue
-      expect(held(rows)).toBe(manual.quantity)
-      expectSame(total(rows), isWhole ? position.pnl : manual.pnl)
-      expect(new Set(rows.map((row) => Math.sign(row.quantity))).size).toBe(1)
-      if (rows.length === 1 && !isWhole) expectSame(rows[0].averagePrice, manual.averagePrice)
+      expect(row.quantity).toBe(manual?.quantity)
+      if (others.length === 0) {
+        expectSame(row.pnl, position.pnl)
+      } else if (row.pnl === null) {
+        expect(row.averagePrice).toBeNull()
+        expect(row.noPnl).toMatch(/no recorded order explains|do not add up/)
+        const known = knownTotal(before.map((share) => share.pnl))
+        if (known !== null) expect(Math.abs(known - position.pnl)).toBeGreaterThan(1)
+      } else {
+        expectSame(row.pnl, manual?.pnl ?? null)
+        expectSame(total(page.rows), position.pnl)
+        if (row.averagePrice !== null) expectSame(row.averagePrice, manual?.averagePrice ?? null)
+      }
 
-      const chosen = draw(book, 'none', [...new Set(rows.flatMap((row) => row.choices))])
-      expect(chosen.rows).toHaveLength(rows.length)
-      expectSame(chosen.stats.totalPnl, isWhole ? position.pnl : manual.pnl)
-
-      kinds.apart += Number(rows.length > 1)
-      kinds.oneOfSeveral += Number(rows.length === 1 && rows[0].choices.length > 1)
-      kinds.hidden += Number(left.includes(manual) && position.quantity !== 0)
+      for (const choice of row.choices) {
+        const chosen = draw(book, 'none', [choice])
+        expect(chosen.rows.map((each) => each.holder)).toEqual([row.holder])
+        expectSame(chosen.stats.totalPnl, row.pnl)
+      }
+      kinds.pagesBeside += Number(others.length > 0 && row.pnl !== null)
+      kinds.notKnown += Number(row.pnl === null)
+      kinds.left += Number(row.quantity === 0 && position.quantity !== 0)
       kinds.flat += Number(position.quantity === 0)
     }
-    expect(Math.min(...Object.values(kinds))).toBeGreaterThan(50)
+    expect(Math.min(...Object.values(kinds))).toBeGreaterThan(15)
   })
 
   it('adds up to the P&L of the broker when OpenAlgo placed all of it today', () => {

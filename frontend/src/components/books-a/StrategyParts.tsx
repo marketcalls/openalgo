@@ -37,13 +37,13 @@ export function Unknown({ why }: { why: string }) {
 /** A money or percent figure in its tone, or the missing sign while a part of it is not known. */
 export function Figure({
   value,
-  why,
+  why = 'Not known',
   format,
   plain = false,
 }: {
   value: number | null
   /** The reason when it is not known. */
-  why: string
+  why?: string
   format: (value: number) => string
   /** A price, which has no profit or loss tone. */
   plain?: boolean
@@ -109,7 +109,7 @@ export function StrategyTag({
   const unconfirmed = holders.some((share) => share.holder === UNCONFIRMED)
   const variant =
     choices.includes(UNCONFIRMED) || (holder === null && unconfirmed) ? 'warning' : 'secondary'
-  const isTogether = split.shares.some((share) => share.pages)
+  const isTogether = split.shares.some((share) => share.parts)
 
   if (holders.length === 1 && !unconfirmed && !isTogether) {
     return (

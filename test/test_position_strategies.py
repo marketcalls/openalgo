@@ -7,7 +7,9 @@ come back as not known.
 
 from __future__ import annotations
 
+import random
 import re
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -32,6 +34,7 @@ import utils.latency_monitor as latency_monitor
 import utils.session as sessions
 from database.strategy_book_undecided import settle_undecided
 from limiter import limiter
+from services.strategy_pnl_service import strategy_figures
 
 USER = "positions-user"
 SBIN: dict[str, Any] = {"symbol": "SBIN", "exchange": "NSE", "product": "CNC"}
@@ -164,8 +167,10 @@ def test_the_answer_names_each_strategys_part_of_a_position(client):
                 "name": "EMA Cross",
                 "manual": False,
                 "quantity": 100,
+                "newest": 100,
                 "average_price": 812.5,
                 "today_realized_pnl": 0.0,
+                "alone": True,
                 "confirmed": True,
             }
         ],
@@ -238,6 +243,213 @@ def test_pages_that_closed_each_other_out_hold_nothing_from_the_next_day_on(clie
     trade("5", "BUY", 100, 250.0, "OptionChain", **carried)
     assert held(client)["OptionChain", True] == (200.0, 225.0)
     assert held(client)["Scalping", True] == (-100.0, 300.0)
+
+
+def test_pages_of_a_sandbox_crypto_position_are_left_out_by_product(client, monkeypatch):
+    where = {**BITCOIN, "mode": book.SANDBOX}
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 0.1, 100.0, "OptionChain", product="NRML", **where)
+        trade("2", "BUY", 0.2, 100.0, "chart-trading", product="NRML", **where)
+        trade("3", "SELL", 0.3, 100.0, "Scalping", product="NRML", **where)
+        trade("4", "BUY", 0.3, 100.0, "OptionChain", product="CNC", **where)
+
+    # 0.1 + 0.2 - 0.3 is not 0 in binary, and one product does not close another.
+    assert [(leg["product"], leg["quantity"]) for leg in read(client, "sandbox")["legs"]] == [
+        ("CNC", 0.3)
+    ]
+
+
+def test_pages_that_closed_each_other_out_stay_until_the_session_ends(client, monkeypatch):
+    monkeypatch.setenv("SESSION_EXPIRY_TIME", "06:00")
+    at(monkeypatch, "2026-12-28 23:00")
+    trade("1", "BUY", 100, 200.0, "OptionChain", product="NRML")
+    trade("2", "SELL", 100, 300.0, "Scalping", product="NRML")
+
+    at(monkeypatch, "2026-12-29 05:00")
+    assert len(read(client)["legs"]) == 2
+    at(monkeypatch, "2026-12-29 07:00")
+    assert read(client)["legs"] == []
+
+
+def newest(browser, mode="live"):
+    return {leg["name"]: leg["newest"] for leg in read(browser, mode)["legs"] if leg["newest"]}
+
+
+def test_what_the_pages_hold_is_from_their_newest_orders(client, monkeypatch):
+    carried = {"product": "NRML"}
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 100, 200.0, "OptionChain", **carried)
+        trade("2", "SELL", 100, 300.0, "Scalping", **carried)
+    trade("3", "BUY", 100, 250.0, "Scalping", **carried)
+    assert newest(client) == {"Scalping": 100.0}
+
+    at(monkeypatch, "2099-01-01 10:00")
+    assert newest(client) == {"Scalping": 100.0}
+    trade("4", "SELL", 40, 260.0, "Scalping", **carried)
+    assert newest(client) == {"Scalping": 60.0}
+    trade("5", "BUY", 30, 260.0, "chart-trading", **carried)
+    assert newest(client) == {"Charts": 30.0, "Scalping": 60.0}
+
+
+def test_what_an_old_close_button_closed_is_not_what_the_pages_hold(client, monkeypatch):
+    carried = {"product": "NRML"}
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 100, 200.0, "OptionChain", **carried)
+        trade("2", "SELL", 100, 300.0, "UI Exit Position", **carried)
+    before_the_upgrade()
+    trade("3", "BUY", 100, 250.0, "chart-trading", **carried)
+    assert newest(client) == {"Charts": 100.0}
+
+    book.db_session.query(book.StrategyOrderTag).filter(
+        book.StrategyOrderTag.orderid.in_(["1", "2"])
+    ).delete()
+    book.db_session.commit()
+    assert newest(client) == {"Charts": 100.0}
+
+
+def test_orders_that_are_not_recorded_leave_the_pages_on_the_side_of_the_whole(client):
+    trade("1", "BUY", 100, 200.0, "OptionChain", product="NRML")
+    trade("2", "SELL", 60, 200.0, "Scalping", product="NRML")
+    book.db_session.query(book.StrategyOrderTag).delete()
+    book.db_session.commit()
+
+    assert newest(client) == {"Option Chain": 100.0}
+
+
+def test_a_fill_the_book_never_saw_leaves_the_pages_on_the_side_of_the_whole(
+    client, order_book, monkeypatch
+):
+    rows, _reads = order_book
+    carried = {"product": "NRML"}
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 50, 200.0, "Scalping", **carried)
+        trade("2", "BUY", 50, 200.0, "Scalping", **carried)
+        trade("3", "SELL", 100, 200.0, "Scalping", **carried)
+        trade("4", "BUY", 100, 200.0, "OptionChain", **carried)
+        trade("5", "SELL", 100, 200.0, "chart-trading", **carried)
+    place("6", "Scalping", **carried)
+    rows.append(row("6", "BUY", 50, average_price=310.0))
+
+    assert newest(client) == {"Option Chain": 100.0, "Scalping": 50.0}
+
+
+def test_a_live_crypto_position_is_from_the_newest_orders_of_any_product(client):
+    trade("1", "BUY", 0.3, 100.0, "OptionChain", product="NRML", **BITCOIN)
+    trade("2", "SELL", 0.3, 100.0, "Scalping", product="MIS", **BITCOIN)
+    trade("3", "BUY", 0.2, 100.0, "chart-trading", product="CNC", **BITCOIN)
+
+    assert newest(client) == {"Charts": 0.2}
+
+
+def test_orders_from_before_a_close_are_not_what_the_pages_hold(client):
+    trade("1", "BUY", 100, 200.0, "OptionChain", product="NRML")
+    leg = {**SBIN, "product": "NRML"}
+    book.record_closing_order("2", USER, "UI Exit Position", **leg, mode=book.LIVE)
+    book.apply_fill("2", 100, 210.0, "SELL", mode=book.LIVE, completes_order=True)
+    trade("3", "BUY", 50, 200.0, "Scalping", product="NRML")
+    trade("4", "BUY", 50, 200.0, "OptionChain", product="NRML")
+    trade("5", "SELL", 50, 200.0, "chart-trading", product="NRML")
+
+    assert newest(client) == {"Option Chain": 50.0}
+
+
+def test_the_newest_orders_name_the_pages_that_bought_what_is_held_or_nobody():
+    dice = random.Random(20261228)
+    answers: Counter[str] = Counter()
+    for _ in range(4000):
+        pages = ["OptionChain", "Scalping", "chart-trading"][: dice.randint(1, 3)]
+        placed = [
+            (
+                service._Holder(dice.choice(pages), "SBIN", "NSE", "NRML"),
+                dice.choice([-50, 50, 100]),
+            )
+            for _ in range(dice.randint(1, 8))
+        ]
+        parts: dict[Any, float] = {}
+        for holder, signed in placed:
+            parts[holder] = parts.get(holder, 0.0) + signed
+        net = sum(parts.values())
+        if not net:
+            continue
+        wanted: dict[Any, float] = {}
+        left = abs(net)
+        for holder, signed in reversed(placed):
+            if signed * net > 0 and left:
+                taken = min(abs(signed), left) * (1 if net > 0 else -1)
+                wanted[holder] = wanted.get(holder, 0.0) + taken
+                left -= abs(taken)
+        orders: list[Any] = [
+            {**holder._asdict(), "quantity": abs(signed), "closes_position": False}
+            for holder, signed in reversed(placed)
+        ]
+        found = service._by_newest_orders(
+            {holder: part for holder, part in parts.items() if part}, orders
+        )
+        answers["named" if found else "not known"] += 1
+        assert found is None or found == wanted
+    assert answers["named"] > 3 * answers["not known"] > 0
+
+
+def test_a_strategys_figures_are_those_of_the_strategy_pnl_node(client, monkeypatch):
+    dice = random.Random(7)
+    prices = [{**SBIN, "product": product, "ltp": 260.0} for product in ("NRML", "MIS")]
+    sides = ("BUY", "SELL")
+    for number in range(60):
+        who = dice.choice(["EMA Cross", "RSI Dip", "OptionChain", "Scalping"])
+        order = (dice.choice(sides), dice.choice([50, 100]), float(dice.randint(200, 300)), who)
+        product = dice.choice(["NRML", "MIS"])
+        if number < 30:
+            with an_earlier_day(monkeypatch):
+                trade(str(number), *order, product=product)
+        else:
+            trade(str(number), *order, product=product)
+        node = {
+            (name, leg["product"]): (leg["quantity"], leg["average_price"], leg["today_realized"])
+            for name, figures in strategy_figures(book.LIVE, prices, user_id=USER).items()
+            for leg in figures["legs"]
+        }
+        for leg in read(client)["legs"]:
+            assert node[leg["strategy"], leg["product"]] == (
+                leg["quantity"],
+                pytest.approx(leg["average_price"], abs=1e-4),
+                pytest.approx(leg["today_realized_pnl"], abs=1e-4),
+            )
+
+
+@pytest.mark.parametrize(
+    ("other", "where", "alone"),
+    [
+        ([], {"product": "NRML"}, True),
+        ([("EMA Cross", "BUY", 100, 300.0)], {"product": "NRML"}, True),
+        (
+            [("OptionChain", "BUY", 100, 300.0), ("Scalping", "SELL", 100, 250.0)],
+            {"product": "NRML"},
+            False,
+        ),
+        (
+            [("RSI Dip", "BUY", 100, 300.0), ("RSI Dip", "SELL", 100, 250.0)],
+            {"product": "NRML"},
+            False,
+        ),
+        (
+            [("RSI Dip", "BUY", 100, 300.0), ("RSI Dip", "SELL", 100, 250.0)],
+            {"product": "MIS"},
+            True,
+        ),
+        ([("RSI Dip", "BUY", 100, 300.0), ("RSI Dip", "SELL", 100, 250.0)], {}, True),
+    ],
+)
+def test_a_strategy_is_alone_when_nobody_else_had_a_part_of_what_is_carried(
+    client, monkeypatch, other, where, alone
+):
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 100, 200.0, **where)
+        for number, (strategy, action, quantity, price) in enumerate(other, start=2):
+            trade(str(number), action, quantity, price, strategy, **where)
+    trade("9", "BUY", 5, 200.0, **where)
+
+    (leg,) = read(client)["legs"]
+    assert (leg["strategy"], leg["alone"]) == ("EMA Cross", alone)
 
 
 def test_pages_that_closed_each_other_out_today_are_still_named(client):

@@ -36,7 +36,7 @@ The broker keeps one position per contract. OpenAlgo splits it between your stra
 
 Point at a tag with a dotted line, move to it with the keyboard or tap it to see each share or the reason. Shares can point in opposite directions: 100 bought by one strategy and 150 sold by another is a position of -50. If you sell part of a strategy's quantity in the broker's own app, Manual shows a negative quantity. Two strategies can also cancel each other out: the broker then shows 0 and has nothing to close, while each strategy still shows its own share.
 
-The pages of OpenAlgo and Manual count as one holder: you. When you buy 100 from Charts and sell 40 from Scalping, you hold 60, shown under Charts. When you sell all 100 from Scalping, the position is closed and reads Charts + Scalping, with the profit you made. When you only bought, or only sold, from several pages, each page shows its own part if the parts add up to the broker's P&L, and they show together if not.
+The pages of OpenAlgo and Manual count as one holder: you. When you buy 100 from Charts and sell 40 from Scalping, you hold 60, shown under Charts. When you sell all 100 from Scalping, the position is closed and reads Charts + Scalping, with the profit you made. Later orders count first: buy 100 from Scalping the next day, and the position reads Scalping. When you group by strategy and a strategy holds a part too, your part shows `--` for its P&L if the recorded orders do not add up to the broker's P&L, for example because you closed a part of it on an earlier day.
 
 In **Settings**, choose **Strategy** under Grouping to see the shares under each strategy, or pick names under Strategy to see only theirs. Each row is then one share.
 

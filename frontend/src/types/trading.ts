@@ -27,6 +27,11 @@ export interface StrategyLeg {
   manual: boolean
   /** Signed: positive long, negative short. 0 for a leg closed today. */
   quantity: number
+  /**
+   * What the leg has when the newest orders of a contract count first. It differs from `quantity`
+   * only for a page of OpenAlgo that sold what another bought, or the other way round.
+   */
+  newest: number
   /** Null when no fill price is known. */
   average_price: number | null
   /**
@@ -34,6 +39,8 @@ export interface StrategyLeg {
    * Null when the order of the fills is not known.
    */
   today_realized_pnl: number | null
+  /** Nobody else ever had a part of what the position carries. */
+  alone: boolean
   /** False for an order whose fill OpenAlgo has not seen. */
   confirmed: boolean
 }
