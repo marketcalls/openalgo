@@ -249,6 +249,8 @@ class StrategyLeg(TypedDict):
     realized_pnl: float
     today_realized_pnl: float
     traded_today: bool
+    #: Whether nothing was held before this exchange day's orders. False when that is not known.
+    flat_overnight: bool
     updated_at: str | None
 
 
@@ -467,7 +469,7 @@ def _ends_with_its_day(row: Any) -> bool:
     return row.product == "MIS" and row.exchange not in CRYPTO_EXCHANGES
 
 
-def _is_carried(row: Any) -> bool:
+def is_carried(row: Any) -> bool:
     """Whether the position book keeps a contract's position from one day to the next."""
     return row.product == "NRML" or row.exchange in CRYPTO_EXCHANGES
 
@@ -1169,6 +1171,9 @@ def _as_leg(leg: Any, figures: Any, today: str) -> StrategyLeg:
             float(figures.today_realized_pnl or 0) if figures.trade_date == today else 0.0
         ),
         "traded_today": figures.trade_date == today,
+        "flat_overnight": (
+            figures.session_start_quantity == 0 if _traded_today(figures) else quantity == 0
+        ),
         "updated_at": figures.updated_at.isoformat() if figures.updated_at else None,
     }
 
@@ -1266,7 +1271,7 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
             "closed_legs": [
                 _as_leg(row, row, today)
                 for row in rows
-                if row.mode == mode and row.id not in listed and _is_carried(row)
+                if row.mode == mode and row.id not in listed and is_carried(row)
             ],
             "unknown_legs": [_as_leg(row, row, today) for row, part in parts if part is None],
             "unfilled_orders": unfilled,
@@ -1309,7 +1314,7 @@ def get_filled_orders(
                 "closes_position": tag.closes_position,
             }
             for tag in tags
-            if _is_carried(tag) or _exchange_day_of(tag.created_at) == get_exchange_date()
+            if is_carried(tag) or _exchange_day_of(tag.created_at) == get_exchange_date()
         ]
 
 

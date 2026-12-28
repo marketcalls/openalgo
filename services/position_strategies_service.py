@@ -25,10 +25,12 @@ from database.strategy_book_db import (
     NO_STRATEGY,
     BookMode,
     FilledOrder,
+    OpenBook,
     StrategyLeg,
     UnfilledOrder,
     get_filled_orders,
     get_open_book,
+    is_carried,
     net_fill,
     new_part,
     position_contract,
@@ -80,7 +82,9 @@ class PositionLeg(TypedDict):
     pages count first, because a trader sells from one page what another bought. For a
     strategy it is its ``quantity``.
     ``alone`` says that nobody else ever had a part of what the position carries, so
-    the broker's figures for it are the strategy's. ``confirmed`` False is an order whose fill was not
+    the broker's figures for it are the strategy's, or the pages', which count as one.
+    ``own_figures`` True on a page says that the book's figures for the pages are right
+    whatever the broker's are. ``confirmed`` False is an order whose fill was not
     seen, or delivery shares that OpenAlgo cannot tell from the holdings: it may hold
     something or nothing.
     """
@@ -96,6 +100,7 @@ class PositionLeg(TypedDict):
     average_price: float | None
     today_realized_pnl: float | None
     alone: bool
+    own_figures: bool
     confirmed: bool
 
 
@@ -231,9 +236,11 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
         | {leg["strategy"] for leg in [*undecided, *book["closed_legs"]]}
         | PAGE_NAMES.keys(),
     )
-    owners: dict[_Contract, set[str]] = {}
+    owners: dict[_Contract, set[str | None]] = {}
     for each in [*shares, *map(_holder, [*undecided, *book["closed_legs"]])]:
-        owners.setdefault(_contract(each, mode), set()).add(names[each.strategy])
+        owner = None if each.strategy in PAGE_NAMES else names[each.strategy]
+        owners.setdefault(_contract(each, mode), set()).add(owner)
+    own_figures = _known_of_pages(book, shares, unconfirmed, mode)
     newest = _newest_of_pages(user_id, mode, shares)
 
     def leg_of(holder: _Holder, share: _Share | None) -> PositionLeg:
@@ -251,6 +258,7 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
             "average_price": share.average if share and share.known else None,
             "today_realized_pnl": share.today_realized if share else 0.0,
             "alone": len(owners.get(_contract(holder, mode), ())) == 1,
+            "own_figures": is_page and _contract(holder, mode) in own_figures,
             "confirmed": share is not None,
         }
 
@@ -268,6 +276,38 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
             }
             for leg in undecided
         ],
+    }
+
+
+def _known_of_pages(
+    book: OpenBook, shares: dict[_Holder, _Share], unconfirmed: list[_Holder], mode: BookMode
+) -> set[_Contract]:
+    """The contracts where the book knows what the pages paid and what they made today.
+
+    When one page sells what another bought, the book has a part of both until each has
+    traded back, and in them the profit of that day. So it knows if only one page ever
+    had a part, or if none had one before today.
+    """
+    booked = [_holder(leg) for leg in [*book["legs"], *book["closed_legs"]]]
+    pages: dict[_Contract, list[_Holder]] = {}
+    for holder in [*booked, *(shares.keys() - booked)]:
+        if holder.strategy in PAGE_NAMES:
+            pages.setdefault(_contract(holder, mode), []).append(holder)
+    overnight = {
+        _contract(_holder(leg), mode)
+        for leg in book["legs"]
+        if leg["strategy"] in PAGE_NAMES and not leg["flat_overnight"]
+    }
+    not_known = {
+        _contract(holder, mode)
+        for holder in [*unconfirmed, *map(_holder, book["undecided_legs"])]
+        if holder.strategy in PAGE_NAMES
+    }
+    return {
+        contract
+        for contract, holders in pages.items()
+        if contract not in not_known
+        and (contract not in overnight or (len(holders) == 1 and is_carried(holders[0])))
     }
 
 

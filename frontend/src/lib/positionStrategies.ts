@@ -55,7 +55,7 @@ export interface Share extends Part, Figures {
 
 const NOT_EXPLAINED = 'Not known: no recorded order explains all of it'
 const NOT_ADDING_UP =
-  'Not known: the recorded orders do not add up to the P&L of the position. A part of it may have been closed on an earlier day, or outside OpenAlgo.'
+  'Not known: the recorded orders do not add up to the P&L of the position. A part of it may have been closed earlier, or outside OpenAlgo.'
 const NO_COST = 'Not known: OpenAlgo has not seen the price of every order in it'
 const NO_LTP = 'The last price is not known'
 const BOTH_WAYS = 'Its orders both bought and sold, so it has no single average price'
@@ -174,9 +174,9 @@ const isRounding = (difference: number, units: number, made: number) =>
   Math.abs(difference) <= 0.01 + 0.01 * units + 0.001 * made
 
 /**
- * The figures of what is no strategy's: what the broker's P&L leaves beside the strategies. They
- * are shown only when the orders of the pages say the same, so never with the profit of a part
- * that was closed on an earlier day, which the book still has and the broker does not.
+ * The figures of what is no strategy's where the book may still have the profit of a part that was
+ * closed on an earlier day: what the broker's P&L leaves beside the strategies, and only when the
+ * orders of the pages say the same.
  */
 function figuresOfPages(pages: Share, strategies: Share[], lines: Position[]): Figures {
   const all = [...strategies, pages].map((share) => share.pnl)
@@ -246,6 +246,7 @@ export function splitContract(
   const fromPages = legs.filter((leg) => leg.manual && known(leg))
   const pages = shareOf(MANUAL, fromPages, line)
   const isExplained = pages.quantity === rest && (rest === 0 || !mayBeAStrategys)
+  const hasOwnFigures = isExplained && fromPages.some((leg) => leg.own_figures)
   const isOver = closed && (holding.length === 0 || (rest !== 0 && !isExplained))
   const others = isOver ? strategies.map(asLeft) : strategies
 
@@ -253,8 +254,9 @@ export function splitContract(
   const hasLeft = isOver
     ? fromPages.length > 0 || strategies.length === 0
     : !isHolder && isExplained && pages.pnl !== 0
+  const checked = isExplained ? figuresOfPages(pages, others, lines) : unknown(NOT_EXPLAINED)
   const byHand: Share = {
-    ...(isExplained ? figuresOfPages(pages, others, lines) : unknown(NOT_EXPLAINED)),
+    ...(hasOwnFigures ? pages : checked),
     ...namesOf(isHolder ? rest : 0, isHolder && mayBeAStrategys ? [] : fromPages, unexplained),
   }
   const shares = isOver ? [] : isHolder ? [...holding, byHand] : holding
@@ -269,7 +271,8 @@ export function splitContract(
     undecidedBy,
     isOneHolders:
       shares.length + left.length === 1 &&
-      (isHolder || hasLeft || ofStrategies.every((leg) => leg.alone)),
+      (((isHolder || hasLeft) && !isExplained) ||
+        [...ofStrategies, ...fromPages].every((leg) => leg.alone)),
   }
 }
 

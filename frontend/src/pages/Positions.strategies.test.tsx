@@ -84,6 +84,7 @@ const leg = (
   average_price: 810,
   today_realized_pnl: 0,
   alone: true,
+  own_figures: false,
   confirmed: true,
   ...more,
 })
@@ -1119,7 +1120,7 @@ describe('orders placed from the pages of OpenAlgo', () => {
     save({ grouping: 'strategy' })
     await open([held], answer({ legs }))
     const reason =
-      '--Not known: the recorded orders do not add up to the P&L of the position. A part of it may have been closed on an earlier day, or outside OpenAlgo.'
+      '--Not known: the recorded orders do not add up to the P&L of the position. A part of it may have been closed earlier, or outside OpenAlgo.'
     expect(rows('SBIN').map((each) => cells(each).slice(3, 9))).toEqual([
       ['EMA Cross', '50', '₹250.00', '₹255.00', '₹250.00', '+2.00%'],
       ['Option Chain', '100', reason, '₹255.00', reason, reason],
@@ -1139,6 +1140,21 @@ describe('orders placed from the pages of OpenAlgo', () => {
       '₹260.00',
       '₹6,000.00',
     ])
+  })
+
+  it('have their own figures beside a strategy that closed its part today in Live', async () => {
+    const held = position('SBIN', 100, { average_price: 205, ltp: 210, pnl: 500 })
+    const legs = [
+      leg('SBIN', 'EMA Cross', 0, { average_price: 0, today_realized_pnl: 500, alone: false }),
+      page('SBIN', 'Charts', 100, { average_price: 205, alone: false, own_figures: true }),
+    ]
+    save({ grouping: 'strategy' })
+    await open([held], answer({ legs }))
+    expect(rows('SBIN').map((each) => cells(each).slice(3, 8))).toEqual([
+      ['EMA Cross', '0', '--Nothing of it is held now', '₹210.00', '₹500.00'],
+      ['Charts', '100', '₹205.00', '₹210.00', '₹500.00'],
+    ])
+    expect(headline()).toHaveTextContent('₹500.00')
   })
 
   it('say that the last price is missing when that is why there is no figure', async () => {

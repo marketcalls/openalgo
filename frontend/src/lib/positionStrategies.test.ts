@@ -43,6 +43,7 @@ const leg = (strategy: string, quantity: number, more: Partial<StrategyLeg> = {}
   average_price: 810,
   today_realized_pnl: 0,
   alone: true,
+  own_figures: false,
   confirmed: true,
   ...more,
 })
@@ -65,7 +66,7 @@ const CHARTS = pageHolder('Charts')
 const SCALPING = pageHolder('Scalping')
 const BOTH_PAGES = pageHolder('Charts + Scalping')
 const NOT_EXPLAINED = 'Not known: no recorded order explains all of it'
-const NOT_ADDING_UP = expect.stringMatching(/do not add up .* closed on an earlier day/)
+const NOT_ADDING_UP = expect.stringMatching(/do not add up .* closed earlier/)
 
 /** The split, checked to add up to what the broker reports. */
 function split(position: Partial<Position>, legs: StrategyLeg[], old: UndecidedLeg[] = []) {
@@ -241,6 +242,70 @@ describe('splitting a position between its holders', () => {
     const [, pages] = split({ average_price: 811.33, pnl: 1300.5 }, legs).shares
     expect(pages).toMatchObject({ averagePrice: 810, pnl: 500.5 })
     expect(split({ pnl: 1305 }, legs).shares[1]).toMatchObject({ pnl: null })
+  })
+
+  it.each([
+    [
+      'an option',
+      { quantity: 6565, average_price: 5.01, ltp: 5, pnl: -65.65 },
+      leg('EMA Cross', 6500, { average_price: 5.0051, alone: false }),
+      page('Charts', 65, { average_price: 5 }),
+      0,
+    ],
+    [
+      'a crypto contract',
+      { quantity: 11_000, average_price: 0.12, ltp: 0.124, pnl: 44 },
+      leg('EMA Cross', 10_000, { average_price: 0.1234, alone: false }),
+      page('Charts', 1000, { average_price: 0.123 }),
+      1,
+    ],
+    [
+      'a Live position a part of which was closed today',
+      { quantity: 100, average_price: 205, ltp: 210, pnl: 500 },
+      leg('EMA Cross', 0, { average_price: 0, today_realized_pnl: 500, alone: false }),
+      page('Charts', 100, { average_price: 205 }),
+      500,
+    ],
+  ])('never puts what the broker rounds or leaves out on the pages: %s', (_, held, ema, own, pnl) => {
+    const [row, ...others] = rowsOf(
+      [{ ...SBIN, ...held }],
+      [ema, { ...own, alone: false, own_figures: true }]
+    ).filter(({ holder }) => holder === CHARTS)
+    expect(others).toEqual([])
+    expect(row.averagePrice).toBeCloseTo(own.average_price ?? 0, 6)
+    expect(row.pnl).toBeCloseTo(pnl, 6)
+  })
+
+  it('keeps the own figures of a page that a strategy had a part beside on an earlier day', () => {
+    // EMA Cross bought at 200, Charts at 300, and EMA Cross sold at 250.
+    const today = { ...SBIN, quantity: 100, average_price: 250, ltp: 260, pnl: 1000 }
+    const own = page('Charts', 100, { average_price: 300, alone: false, own_figures: true })
+    expect(rowsOf([today], [own])).toMatchObject([
+      { holder: CHARTS, quantity: 100, averagePrice: 300, pnl: -4000 },
+    ])
+    expect(rowsOf([today], [{ ...own, alone: true }])).toMatchObject([
+      { holder: CHARTS, quantity: 100, averagePrice: 250, pnl: 1000 },
+    ])
+  })
+
+  it('has no figure for two pages then, when the orders say something else', () => {
+    const today = { ...SBIN, quantity: 100, average_price: 250, ltp: 260, pnl: 1000 }
+    const legs = [
+      page('Charts', 150, { average_price: 300, newest: 100, alone: false }),
+      page('Scalping', -50, { average_price: 310, newest: 0, alone: false }),
+    ]
+    expect(rowsOf([today], legs)).toMatchObject([
+      { holder: CHARTS, quantity: 100, averagePrice: null, pnl: null, noPnl: NOT_ADDING_UP },
+    ])
+  })
+
+  it('has the P&L and no average price for pages that both bought and sold today', () => {
+    const { shares } = split({ quantity: 110, average_price: 205, ltp: 210, pnl: 550 }, [
+      leg('EMA Cross', 50, { average_price: 200, alone: false }),
+      page('Charts', 100, { average_price: 200, newest: 60, own_figures: true }),
+      page('Scalping', -40, { average_price: 220, newest: 0, own_figures: true }),
+    ])
+    expect(shares[1]).toMatchObject({ holder: CHARTS, quantity: 60, averagePrice: null, pnl: 1400 })
   })
 
   it('lists several pages of one side with their net quantity when another page sold some', () => {

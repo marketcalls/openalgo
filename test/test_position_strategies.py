@@ -7,6 +7,7 @@ come back as not known.
 
 from __future__ import annotations
 
+import itertools
 import random
 import re
 from collections import Counter
@@ -171,6 +172,7 @@ def test_the_answer_names_each_strategys_part_of_a_position(client):
                 "average_price": 812.5,
                 "today_realized_pnl": 0.0,
                 "alone": True,
+                "own_figures": False,
                 "confirmed": True,
             }
         ],
@@ -450,6 +452,74 @@ def test_a_strategy_is_alone_when_nobody_else_had_a_part_of_what_is_carried(
 
     (leg,) = read(client)["legs"]
     assert (leg["strategy"], leg["alone"]) == ("EMA Cross", alone)
+
+
+CHARTS_BUYS = ("chart-trading", "BUY", 100, 300.0)
+SCALPING_BUYS = ("Scalping", "BUY", 50, 300.0)
+SCALPING_SELLS = ("Scalping", "SELL", 50, 250.0)
+
+
+@pytest.mark.parametrize(
+    ("earlier", "today", "where", "known"),
+    [
+        ([CHARTS_BUYS], [], {"product": "NRML"}, True),
+        ([CHARTS_BUYS], [CHARTS_BUYS], {"product": "NRML"}, True),
+        ([], [CHARTS_BUYS, SCALPING_SELLS], {"product": "NRML"}, True),
+        ([SCALPING_BUYS, SCALPING_SELLS], [CHARTS_BUYS], {"product": "NRML"}, True),
+        ([CHARTS_BUYS], [SCALPING_SELLS], {"product": "NRML"}, False),
+        ([CHARTS_BUYS, SCALPING_SELLS], [], {"product": "NRML"}, False),
+        ([CHARTS_BUYS, SCALPING_BUYS, SCALPING_SELLS], [], {"product": "NRML"}, False),
+        ([CHARTS_BUYS, SCALPING_SELLS], [CHARTS_BUYS], {"product": "MIS"}, True),
+        ([], [CHARTS_BUYS, SCALPING_SELLS], {}, True),
+        ([CHARTS_BUYS], [CHARTS_BUYS], {}, False),
+    ],
+)
+def test_the_figures_of_the_pages_are_known_unless_two_share_what_was_held_overnight(
+    client, monkeypatch, earlier, today, where, known
+):
+    number = itertools.count(1)
+    with an_earlier_day(monkeypatch):
+        for strategy, action, quantity, price in earlier:
+            trade(str(next(number)), action, quantity, price, strategy, **where)
+    for strategy, action, quantity, price in [*today, ("EMA Cross", "BUY", 5, 300.0)]:
+        trade(str(next(number)), action, quantity, price, strategy, **where)
+
+    legs = read(client)["legs"]
+    assert {leg["own_figures"] for leg in legs if leg["manual"]} == {known}
+    assert [leg["own_figures"] for leg in legs if not leg["manual"]] == [False]
+
+
+def test_the_figures_of_the_pages_are_not_known_with_an_order_that_may_be_theirs(
+    client, order_book, monkeypatch
+):
+    carried = {"product": "NRML"}
+    with an_earlier_day(monkeypatch):
+        trade("1", "BUY", 100, 300.0, "chart-trading", **carried)
+    place("2", "Scalping", **carried)
+
+    legs = read(client)["legs"]
+    assert {(leg["name"], leg["confirmed"]): leg["own_figures"] for leg in legs} == {
+        ("Charts", True): False,
+        ("Scalping", False): False,
+    }
+    rows, _reads = order_book
+    rows.append(row("2", "BUY", 50, average_price=310.0))
+    assert {leg["own_figures"] for leg in read(client)["legs"]} == {False}
+
+
+def test_pages_are_alone_together_until_a_strategy_has_a_part(client, monkeypatch):
+    carried = {"product": "NRML"}
+    trade("1", "BUY", 100, 300.0, "chart-trading", **carried)
+    trade("2", "BUY", 50, 300.0, "Scalping", **carried)
+    assert [leg["alone"] for leg in read(client)["legs"]] == [True, True]
+
+    with an_earlier_day(monkeypatch):
+        trade("3", "BUY", 100, 200.0, **carried)
+        trade("4", "SELL", 100, 250.0, **carried)
+    assert {(leg["name"], leg["alone"]) for leg in read(client)["legs"]} == {
+        ("Charts", False),
+        ("Scalping", False),
+    }
 
 
 def test_pages_that_closed_each_other_out_today_are_still_named(client):

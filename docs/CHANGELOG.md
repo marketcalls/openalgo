@@ -290,10 +290,10 @@ shows the built-in bot's. The command levels are now this one setting.
   one short 100 are 0 at the broker, and each still shows its own 100.
 - **Your own pages count as one holder.** What you bought from Charts and sold from
   Scalping is closed, and what you hold is named after the pages of your newest
-  orders. A position no strategy has a part in keeps the broker's figures in every
-  view. Grouped by strategy beside a strategy, your part shows `--` for its P&L when
-  the recorded orders do not add up to the broker's P&L, for example because a part
-  was closed on an earlier day.
+  orders. A position no strategy had a part in keeps the broker's figures in every
+  view. Grouped by strategy where one had a part, yours shows the average price and
+  P&L of your own orders. If you traded it from more than one page and held it
+  overnight, it shows `--` when the orders do not add up to the broker's P&L.
 - A strategy that is itself called Manual, or like one of the pages, says so:
   `"Charts" (strategy)`.
 - **A Sandbox GTT belongs to who placed it.** The order it sends when it triggers

@@ -39,8 +39,13 @@ export interface StrategyLeg {
    * Null when the order of the fills is not known.
    */
   today_realized_pnl: number | null
-  /** Nobody else ever had a part of what the position carries. */
+  /** Nobody else ever had a part of what the position carries. OpenAlgo's pages count as one. */
   alone: boolean
+  /**
+   * For a page of OpenAlgo: the average price and the P&L that the book has for the pages are
+   * right, whatever the broker's are. False for a strategy.
+   */
+  own_figures: boolean
   /** False for an order whose fill OpenAlgo has not seen. */
   confirmed: boolean
 }
