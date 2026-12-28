@@ -101,7 +101,7 @@ export function PositionSettingsDialog({
   isCrypto: boolean
   grouping: GroupingType
   onGroupingChange: (grouping: GroupingType) => void
-  /** The strategies on the page, then Manual and Not confirmed. */
+  /** The strategies and OpenAlgo's pages that hold something, then Manual and Not confirmed. */
   holders: string[]
   filters: FilterState
   onToggleFilter: (type: keyof FilterState, value: string) => void

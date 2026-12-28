@@ -79,7 +79,6 @@ import {
   keyedPositions,
   namedHolders,
   type PositionRow,
-  strategyLabel,
 } from '@/lib/positionStrategies'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -413,10 +412,7 @@ export default function Positions() {
     try {
       const response = await tradingApi.settleUndecidedStrategy(strategy, heldIn)
       if (response.status === 'success') {
-        showToast.success(
-          `${strategyLabel(name)} is now counted in ${MODE_NAMES[heldIn]}`,
-          'positions'
-        )
+        showToast.success(`${name} is now counted in ${MODE_NAMES[heldIn]}`, 'positions')
         await readAgain()
       } else {
         showToast.error(response.message || failed, 'positions')

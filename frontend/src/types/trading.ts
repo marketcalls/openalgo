@@ -14,16 +14,16 @@ export interface Position {
 /** The book a position or a strategy's leg belongs to. */
 export type BookMode = 'live' | 'sandbox'
 
-/** What one strategy, or one kind of order placed by hand, holds in one contract. */
+/** What one strategy, or the orders from one of OpenAlgo's own pages, hold in one contract. */
 export interface StrategyLeg {
   symbol: string
   exchange: string
   product: string
   /** The tag its orders carry. */
   strategy: string
-  /** The name a person reads, for a tag that is an id. */
+  /** The name a person reads: the strategy's, or the page's. */
   name: string
-  /** Placed by hand on one of OpenAlgo's own screens. */
+  /** Not a strategy's, but placed from one of OpenAlgo's own pages. */
   manual: boolean
   /** Signed: positive long, negative short. 0 for a leg closed today. */
   quantity: number

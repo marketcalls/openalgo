@@ -10,6 +10,7 @@ import {
   keyedPositions,
   knownTotal,
   MANUAL,
+  pageHolder,
   shareRows,
   splitContract,
   splitPositions,
@@ -41,9 +42,10 @@ const leg = (strategy: string, quantity: number, more: Partial<StrategyLeg> = {}
   confirmed: true,
   ...more,
 })
-const byHand = (quantity: number, more: Partial<StrategyLeg> = {}) =>
-  leg('chart-trading', quantity, { manual: true, ...more })
-const unseen = (strategy: string) => leg(strategy, 0, { confirmed: false, average_price: null })
+const page = (name: string, quantity: number, more: Partial<StrategyLeg> = {}) =>
+  leg(`tag of ${name}`, quantity, { name, manual: true, ...more })
+const unseen = (strategy: string, more: Partial<StrategyLeg> = {}) =>
+  leg(strategy, 0, { confirmed: false, average_price: null, ...more })
 const undecided = (strategy: string, quantity: number): UndecidedLeg => ({
   symbol: 'SBIN',
   exchange: 'NSE',
@@ -55,6 +57,8 @@ const undecided = (strategy: string, quantity: number): UndecidedLeg => ({
 
 const EMA = strategyHolder('EMA Cross')
 const RSI = strategyHolder('RSI Dip')
+const CHARTS = pageHolder('Charts')
+const SCALPING = pageHolder('Scalping')
 
 /** The split, checked to add up to what the broker reports. */
 function split(position: Partial<Position>, legs: StrategyLeg[], old: UndecidedLeg[] = []) {
@@ -120,36 +124,53 @@ describe('splitting a position between its holders', () => {
     ])
   })
 
-  it('prices the Manual part only when the orders placed by hand add up to it', () => {
-    const explained = split({}, [
+  it('names the pages of OpenAlgo orders were placed from, each at its own price', () => {
+    const { shares } = split({}, [
+      page('Scalping', 20, { average_price: 817 }),
+      page('Charts', 30, { average_price: 812 }),
       leg('EMA Cross', 100),
-      byHand(30, { average_price: 812 }),
-      byHand(20, { strategy: 'Scalping', average_price: 817 }),
     ])
-    expect(explained.shares[1]).toEqual({
-      holder: MANUAL,
-      quantity: 50,
-      averagePrice: 814,
-      pnl: 300,
-    })
-
-    const partly = split({}, [leg('EMA Cross', 100), byHand(30, { average_price: 812 })])
-    expect(partly.shares[1]).toEqual({
-      holder: MANUAL,
-      quantity: 50,
-      averagePrice: null,
-      pnl: null,
-    })
+    expect(shares).toEqual([
+      { holder: EMA, quantity: 100, averagePrice: 810, pnl: 1000 },
+      { holder: CHARTS, quantity: 30, averagePrice: 812, pnl: 240 },
+      { holder: SCALPING, quantity: 20, averagePrice: 817, pnl: 60 },
+    ])
   })
 
-  it('knows the P&L but not the price of a Manual part bought and partly sold by hand', () => {
-    // Bought 100 at 800, sold 50 at 810: 50 left that made 20 each, and 10 each on the 50 sold.
-    const { shares } = split({}, [
-      leg('EMA Cross', 100),
-      byHand(100, { average_price: 800 }),
-      byHand(-50, { strategy: 'UI Exit Position', average_price: 810 }),
+  it('leaves to Manual only what the pages do not explain either', () => {
+    const { shares } = split({}, [leg('EMA Cross', 100), page('Charts', 30)])
+    expect(shares).toEqual([
+      { holder: EMA, quantity: 100, averagePrice: 810, pnl: 1000 },
+      { holder: CHARTS, quantity: 30, averagePrice: 810, pnl: 300 },
+      { holder: MANUAL, quantity: 20, averagePrice: null, pnl: null },
     ])
-    expect(shares[1]).toEqual({ holder: MANUAL, quantity: 50, averagePrice: null, pnl: 1500 })
+  })
+
+  it('gives a position from one page to it, with the figures of the broker', () => {
+    expect(rowsOf([SBIN], [page('Charts', 150, { average_price: 1 })])).toMatchObject([
+      { holder: CHARTS, quantity: 150, averagePrice: 811, pnl: 1350 },
+    ])
+  })
+
+  it('shows what one page bought and another partly sold', () => {
+    const { shares } = split({ quantity: 60 }, [
+      page('Charts', 100, { average_price: 800 }),
+      page('Scalping', -40, { average_price: 810 }),
+    ])
+    expect(shares).toEqual([
+      { holder: CHARTS, quantity: 100, averagePrice: 800, pnl: 2000 },
+      { holder: SCALPING, quantity: -40, averagePrice: 810, pnl: -400 },
+    ])
+  })
+
+  it('adds up the orders of one page under its name', () => {
+    const { shares } = split({ quantity: 50 }, [
+      page('GTT', 30, { average_price: 800 }),
+      page('GTT', 20, { average_price: 810, strategy: 'GTT Modify' }),
+    ])
+    expect(shares).toEqual([
+      { holder: pageHolder('GTT'), quantity: 50, averagePrice: 804, pnl: 800 },
+    ])
   })
 
   it('makes Manual negative when a part of a strategy was sold elsewhere', () => {
@@ -160,8 +181,8 @@ describe('splitting a position between its holders', () => {
     ])
   })
 
-  it('has no Manual part when the strategies explain the whole position', () => {
-    const { shares } = split({}, [leg('EMA Cross', 150), byHand(20)])
+  it('has no other part when the strategies explain the whole position', () => {
+    const { shares } = split({}, [leg('EMA Cross', 150), page('Charts', 20)])
     expect(shares.map((share) => share.holder)).toEqual([EMA])
   })
 
@@ -173,13 +194,63 @@ describe('splitting a position between its holders', () => {
     expect(shares).toEqual([{ holder: EMA, quantity: 100, averagePrice: 804, pnl: 1600 }])
   })
 
-  it('keeps a strategy called Manual apart from orders placed by hand', () => {
-    const { shares } = split({}, [leg('Manual', 100)])
-    expect(shares.map((share) => share.holder)).toEqual([strategyHolder('Manual'), MANUAL])
-    expect(shares.map((share) => holderName(share.holder))).toEqual([
-      '"Manual" (strategy)',
-      'Manual',
+  it('keeps a strategy apart from a page or Manual with the same name', () => {
+    const { shares } = split({}, [leg('manual', 100), leg('Charts', 10), page('Charts', 30)])
+    expect(shares.map((share) => share.holder)).toEqual([
+      strategyHolder('Charts'),
+      strategyHolder('manual'),
+      CHARTS,
+      MANUAL,
     ])
+  })
+})
+
+describe('the pages of OpenAlgo together', () => {
+  const PAGES = ['Charts', 'Scalping', 'GTT']
+  const NAMES = ['EMA Cross', 'RSI Dip', ...PAGES]
+  // Every mix of -50, 0 and 50 for two strategies and three pages, against each quantity.
+  const mixes = Array.from({ length: 3 ** NAMES.length }, (_, mix) =>
+    NAMES.map((name, place) => ({
+      name,
+      quantity: ((Math.floor(mix / 3 ** place) % 3) - 1) * 50,
+    }))
+  )
+  const both = (quantity: number, mix: (typeof mixes)[number]) => {
+    const legs = (nameOf: (name: string) => string) =>
+      mix.map(({ name, quantity }, place) =>
+        PAGES.includes(name)
+          ? page(nameOf(name), quantity, { average_price: 800 + place, today_realized_pnl: place })
+          : leg(name, quantity)
+      )
+    const [apart, asOne] = [legs((name) => name), legs(() => 'One page')]
+    const read = { mode: 'live' as const, undecided: [] }
+    const quantities = contractQuantities([{ ...SBIN, quantity }], 'live')
+    return {
+      apart: split({ quantity }, apart),
+      asOne: split({ quantity }, asOne),
+      asks: isShared(SBIN, { ...read, legs: apart, quantities }),
+      askedAsOne: isShared(SBIN, { ...read, legs: asOne, quantities }),
+    }
+  }
+
+  it.each([150, 100, 50, 0, -50])('change nothing but the names, at %d in all', (quantity) => {
+    for (const mix of mixes) {
+      const { apart, asOne, asks, askedAsOne } = both(quantity, mix)
+      const strategies = ({ shares }: typeof apart) =>
+        shares.filter((share) => share.holder.startsWith('strategy:'))
+      expect(strategies(apart)).toEqual(strategies(asOne))
+      expect(asks).toBe(askedAsOne)
+      expect(asks).toBe(asOne.shares.length > 1 && strategies(asOne).length > 0)
+    }
+  })
+
+  it('make together what they would as one', () => {
+    for (const mix of mixes) {
+      const { apart, asOne } = both(150, mix)
+      const pnl = (each: typeof apart) =>
+        knownTotal([...each.shares, ...each.left].map((share) => share.pnl))
+      if (pnl(apart) !== null) expect(pnl(apart)).toBeCloseTo(pnl(asOne) ?? Number.NaN)
+    }
   })
 })
 
@@ -211,9 +282,21 @@ describe('what is not confirmed', () => {
     expect(split({}, [unread]).shares).toMatchObject([{ holder: UNCONFIRMED, quantity: 150 }])
   })
 
-  it('does not come from an order placed by hand, which is Manual either way', () => {
-    const { shares } = split({}, [byHand(0, { confirmed: false, average_price: null })])
-    expect(shares.map((share) => share.holder)).toEqual([MANUAL])
+  it('is what an unseen order from a page may hold, beside the parts the pages do hold', () => {
+    const unseenPage = unseen('chart-trading', { name: 'Charts', manual: true })
+    const only = split({}, [unseenPage])
+    expect(only.shares).toMatchObject([{ holder: UNCONFIRMED, quantity: 150 }])
+    expect(only.unconfirmedBy).toEqual(['Charts'])
+
+    const beside = split({}, [page('Scalping', 100), page('Charts', 30), unseenPage])
+    expect(beside.shares).toMatchObject([
+      { holder: CHARTS, quantity: 30, averagePrice: 810 },
+      { holder: SCALPING, quantity: 100, averagePrice: 810 },
+      { holder: UNCONFIRMED, quantity: 20, averagePrice: null },
+    ])
+    expect(split({}, [page('Charts', 150), unseenPage]).shares).toMatchObject([
+      { holder: CHARTS, quantity: 150 },
+    ])
   })
 })
 
@@ -222,14 +305,28 @@ describe('a closed position', () => {
 
   it('names who traded it and has no shares', () => {
     const { shares, left } = split(closed, [
+      page('Charts', 0, { today_realized_pnl: 200 }),
       leg('EMA Cross', 0, { today_realized_pnl: 500 }),
-      byHand(0, { today_realized_pnl: 200 }),
     ])
     expect(shares).toEqual([])
     expect(left).toEqual([
       { holder: EMA, quantity: 0, averagePrice: null, pnl: 500 },
-      { holder: MANUAL, quantity: 0, averagePrice: null, pnl: 200 },
+      { holder: CHARTS, quantity: 0, averagePrice: null, pnl: 200 },
     ])
+  })
+
+  it('names the page it was bought from and the page it was sold from, without a guess', () => {
+    const legs = [page('Charts', 100, { average_price: 800 }), page('Scalping', -100)]
+    const { shares, left } = split(closed, legs)
+    expect(shares).toEqual([])
+    expect(left).toEqual([
+      { holder: CHARTS, quantity: 0, averagePrice: null, pnl: null },
+      { holder: SCALPING, quantity: 0, averagePrice: null, pnl: null },
+    ])
+
+    const beside = split({ quantity: 100 }, [leg('EMA Cross', 100), ...legs])
+    expect(beside.shares.map((share) => share.holder)).toEqual([EMA])
+    expect(beside.left).toEqual(left)
   })
 
   it('keeps the P&L of the broker when one holder traded it', () => {
@@ -241,38 +338,44 @@ describe('a closed position', () => {
     const { quantity, shares, left } = split({ ...closed, ltp: 820 }, [
       leg('EMA Cross', 100),
       leg('RSI Dip', -100, { average_price: 815 }),
-      byHand(0, { today_realized_pnl: 200 }),
+      page('Charts', 0, { today_realized_pnl: 200 }),
     ])
     expect(quantity).toBe(0)
     expect(shares).toEqual([
       { holder: EMA, quantity: 100, averagePrice: 810, pnl: 1000 },
       { holder: RSI, quantity: -100, averagePrice: 815, pnl: -500 },
     ])
-    expect(left).toMatchObject([{ holder: MANUAL, quantity: 0, pnl: 200 }])
+    expect(left).toMatchObject([{ holder: CHARTS, quantity: 0, pnl: 200 }])
   })
 
-  it('keeps the shares of a strategy and an order by hand that cancel each other out', () => {
-    const { shares } = split(closed, [leg('EMA Cross', 100), byHand(-100, { average_price: 815 })])
+  it('keeps the shares of a strategy and the pages that cancel it out', () => {
+    const { shares } = split(closed, [
+      leg('EMA Cross', 100),
+      page('Charts', -60, { average_price: 815 }),
+      page('Scalping', -40, { average_price: 815 }),
+    ])
     expect(shares).toMatchObject([
       { holder: EMA, quantity: 100, pnl: 1000 },
-      { holder: MANUAL, quantity: -100, pnl: -500 },
+      { holder: CHARTS, quantity: -60, pnl: -300 },
+      { holder: SCALPING, quantity: -40, pnl: -200 },
     ])
   })
 
   it('has no shares when an unexplained order may be what closed it', () => {
-    const { shares, left } = split(closed, [leg('EMA Cross', 100), byHand(-100), unseen('RSI Dip')])
+    const legs = [leg('EMA Cross', 100), page('Charts', -100), unseen('RSI Dip')]
+    const { shares, left } = split(closed, legs)
     expect(shares).toEqual([])
     expect(left).toMatchObject([
       { holder: EMA, pnl: null },
-      { holder: MANUAL, pnl: null },
+      { holder: CHARTS, pnl: null },
     ])
   })
 
   it('has no P&L for a strategy whose part was closed elsewhere', () => {
-    const { left } = split(closed, [leg('EMA Cross', 100), byHand(0, { today_realized_pnl: 200 })])
-    expect(left).toMatchObject([
+    const own = page('Charts', 0, { today_realized_pnl: 200 })
+    expect(split(closed, [leg('EMA Cross', 100), own]).left).toMatchObject([
       { holder: EMA, quantity: 0, pnl: null },
-      { holder: MANUAL, quantity: 0, pnl: 200 },
+      { holder: CHARTS, quantity: 0, pnl: 200 },
     ])
   })
 
@@ -282,28 +385,15 @@ describe('a closed position', () => {
   })
 })
 
-describe('a strategy named like a holder that is none', () => {
+describe('the name of a holder', () => {
   it.each([
-    'Manual',
-    'manual',
-    ' MANUAL ',
-    'Not confirmed',
-  ])('tells %j apart in its label', (name) => {
-    expect(holderName(strategyHolder(name))).toBe(`"${name}" (strategy)`)
-  })
-
-  it('leaves other names and the two real holders alone', () => {
-    expect(['EMA Cross', 'Manual Scalper'].map((name) => holderName(strategyHolder(name)))).toEqual(
-      ['EMA Cross', 'Manual Scalper']
-    )
-    expect([MANUAL, UNCONFIRMED].map(holderName)).toEqual(['Manual', 'Not confirmed'])
-  })
-
-  it('is told apart in the reason too', () => {
-    expect(split({}, [unseen('Manual')], [undecided('Manual', 5)])).toMatchObject({
-      unconfirmedBy: ['"Manual" (strategy)'],
-      undecidedBy: ['"Manual" (strategy)'],
-    })
+    [strategyHolder('EMA: Cross'), 'EMA: Cross'],
+    [strategyHolder('"Charts" (strategy)'), '"Charts" (strategy)'],
+    [CHARTS, 'Charts'],
+    [MANUAL, 'Manual'],
+    [UNCONFIRMED, 'Not confirmed'],
+  ])('of %j is %j', (holder, name) => {
+    expect(holderName(holder)).toBe(name)
   })
 })
 
@@ -311,16 +401,16 @@ describe('a holder that has left an open position', () => {
   it('keeps what it made today apart from the P&L of the one that holds it', () => {
     const rows = rowsOf(
       [{ ...SBIN, quantity: 100, pnl: 1500 }],
-      [leg('EMA Cross', 100), byHand(0, { today_realized_pnl: 500 })]
+      [leg('EMA Cross', 100), page('Charts', 0, { today_realized_pnl: 500 })]
     )
     expect(rows).toMatchObject([
       { holder: EMA, quantity: 100, averagePrice: 810, pnl: 1000 },
-      { holder: MANUAL, quantity: 0, averagePrice: null, pnl: 500, pnlPercent: 0 },
+      { holder: CHARTS, quantity: 0, averagePrice: null, pnl: 500, pnlPercent: 0 },
     ])
   })
 
   it('is left out when it made nothing', () => {
-    const rows = rowsOf([{ ...SBIN, quantity: 100 }], [leg('EMA Cross', 100), byHand(0)])
+    const rows = rowsOf([{ ...SBIN, quantity: 100 }], [leg('EMA Cross', 100), page('Charts', 0)])
     expect(rows).toMatchObject([{ holder: EMA, pnl: 1350 }])
   })
 })
@@ -331,11 +421,11 @@ describe('figures as they arrive', () => {
   it('reads quantities and prices sent as strings', () => {
     const { shares } = split({ quantity: text('150'), ltp: text('820') }, [
       leg('EMA Cross', text('100'), { average_price: text('810') }),
-      byHand(text('50'), { average_price: text('814'), today_realized_pnl: text('5') }),
+      page('Charts', text('50'), { average_price: text('814'), today_realized_pnl: text('5') }),
     ])
     expect(shares).toEqual([
       { holder: EMA, quantity: 100, averagePrice: 810, pnl: 1000 },
-      { holder: MANUAL, quantity: 50, averagePrice: 814, pnl: 305 },
+      { holder: CHARTS, quantity: 50, averagePrice: 814, pnl: 305 },
     ])
   })
 
@@ -347,10 +437,11 @@ describe('figures as they arrive', () => {
     const { shares } = split({ quantity: 0.3 }, [leg('EMA Cross', 0.1), leg('RSI Dip', 0.2)])
     expect(shares.map((share) => share.quantity)).toEqual([0.1, 0.2])
 
-    const rest = split({ quantity: 0.3 }, [leg('EMA Cross', 0.1), byHand(0.2)])
-    expect(rest.shares).toMatchObject([
+    const legs = [leg('EMA Cross', 0.1), page('Charts', 0.4), page('Scalping', -0.2)]
+    expect(split({ quantity: 0.3 }, legs).shares).toMatchObject([
       { holder: EMA, quantity: 0.1 },
-      { holder: MANUAL, quantity: 0.2, averagePrice: 810 },
+      { holder: CHARTS, quantity: 0.4, averagePrice: 810 },
+      { holder: SCALPING, quantity: -0.2, averagePrice: 810 },
     ])
   })
 
@@ -360,7 +451,7 @@ describe('figures as they arrive', () => {
   })
 
   it.each([undefined, 0, Number.NaN])('has no P&L for a share with a live price of %s', (ltp) => {
-    const { shares } = split({ ltp: ltp as number }, [leg('EMA Cross', 100), byHand(50)])
+    const { shares } = split({ ltp: ltp as number }, [leg('EMA Cross', 100), page('Charts', 50)])
     expect(shares).toMatchObject([
       { averagePrice: 810, pnl: null },
       { averagePrice: 810, pnl: null },
@@ -441,9 +532,9 @@ describe('contracts', () => {
 })
 
 describe('holders and totals', () => {
-  it('orders strategies by name, then Manual, then Not confirmed', () => {
-    const holders = [UNCONFIRMED, MANUAL, RSI, EMA]
-    expect(holders.sort(compareHolders)).toEqual([EMA, RSI, MANUAL, UNCONFIRMED])
+  it('orders strategies by name, then the pages by name, then Manual, then Not confirmed', () => {
+    const holders = [UNCONFIRMED, MANUAL, SCALPING, RSI, CHARTS, EMA]
+    expect(holders.sort(compareHolders)).toEqual([EMA, RSI, CHARTS, SCALPING, MANUAL, UNCONFIRMED])
   })
 
   it('has no total when a part of it is not known', () => {
@@ -468,6 +559,18 @@ describe('isShared', () => {
     expect(isShared(SBIN, read(150, [unseen('RSI Dip')]))).toBe(false)
     expect(isShared(SBIN, read(150, [], [undecided('RSI Dip', 40)]))).toBe(false)
     expect(isShared(SBIN, read(150, []))).toBe(false)
+  })
+
+  it('counts the pages, Manual and an unseen order of a page as the one trader they are', () => {
+    const own = [
+      page('Charts', 30),
+      page('Scalping', 50),
+      unseen('OptionChain', { name: 'Option Chain', manual: true }),
+    ]
+    expect(isShared(SBIN, read(80, own))).toBe(false)
+    expect(isShared(SBIN, read(150, own))).toBe(false)
+    expect(isShared(SBIN, read(150, own.slice(0, 2)))).toBe(false)
+    expect(isShared(SBIN, read(150, [...own, leg('EMA Cross', 70)]))).toBe(true)
   })
 
   it('goes by the quantity the strategies were read with, not by one that has changed since', () => {

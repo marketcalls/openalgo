@@ -130,7 +130,7 @@ def test_the_book_subscribers_run_on_the_critical_lane():
     assert bus.subscriptions, "nothing was registered"
     assert all(critical for _topic, _name, critical in bus.subscriptions), bus.subscriptions
     topics = {topic for topic, _name, _critical in bus.subscriptions}
-    assert {"order.placed", "order.update", "basket.completed"} <= topics
+    assert {"order.placed", "order.update", "basket.completed", "gtt.triggered"} <= topics
 
 
 def test_critical_book_callbacks_survive_a_best_effort_backlog():

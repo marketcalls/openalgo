@@ -25,7 +25,12 @@ import database.strategy_book_db as book
 import database.strategy_book_undecided as undecided_legs
 import subscribers.strategy_book_subscriber as subscriber
 from database.strategy_book_undecided import settle_undecided
-from events import MultiOrderCompletedEvent, OrderPlacedEvent, OrderUpdateEvent
+from events import (
+    GTTTriggeredEvent,
+    MultiOrderCompletedEvent,
+    OrderPlacedEvent,
+    OrderUpdateEvent,
+)
 from services import openscript_books
 from services.flow_executor_service import NodeExecutor, WorkflowContext
 from services.strategy_pnl_service import get_strategy_pnl
@@ -197,6 +202,51 @@ def test_each_leg_of_a_multi_leg_order_is_booked_in_the_mode_it_was_sent_in(own_
     assert book.get_order_tag("L1", "live") is not None
     assert book.get_order_tag("L1", "sandbox") is None
     assert book.get_order_tag("L2", "sandbox") is not None
+
+
+# An order that names no strategy is OpenAlgo's own, not a trade made elsewhere.
+
+
+@pytest.mark.parametrize("mode", ["live", "analyze"])
+@pytest.mark.parametrize("nameless", ["", "  ", None])
+def test_an_order_without_a_strategy_is_booked_as_openalgos(own_book, mode, nameless):
+    trade(mode, "1", "BUY", 10, 100.0, strategy=nameless)
+
+    (leg,) = book.get_strategy_legs(BOOK_MODE[mode])
+    assert (leg["strategy"], leg["quantity"], leg["average_price"]) == (
+        book.NO_STRATEGY,
+        10.0,
+        100.0,
+    )
+
+
+def test_the_legs_of_a_multi_leg_order_without_a_strategy_are_openalgos(own_book):
+    subscriber.on_batch_completed(
+        MultiOrderCompletedEvent(mode="live", api_key=KEY, results=[{**LEG, "orderid": "L1"}])
+    )
+
+    tag = book.get_order_tag("L1", "live")
+    assert tag is not None
+    assert tag.strategy == book.NO_STRATEGY
+
+
+@pytest.mark.parametrize("strategy", ["Breakout", "GTT"])
+def test_the_order_a_sandbox_gtt_placed_belongs_to_who_placed_the_gtt(own_book, strategy):
+    subscriber.on_gtt_triggered(
+        GTTTriggeredEvent(
+            mode="analyze", strategy=strategy, triggered_order_id="G1", api_key=KEY, **LEG
+        )
+    )
+    book.apply_fill("G1", 10, 100.0, "SELL", mode="sandbox")
+
+    (leg,) = book.get_strategy_legs("sandbox", USER)
+    assert (leg["strategy"], leg["product"], leg["quantity"]) == (strategy, "MIS", -10.0)
+
+
+def test_a_gtt_that_placed_no_order_books_nothing(own_book):
+    subscriber.on_gtt_triggered(GTTTriggeredEvent(mode="analyze", strategy="Breakout", **LEG))
+
+    assert book.db_session.query(book.StrategyOrderTag).count() == 0
 
 
 # A leg from before the modes were kept apart, that could be either.

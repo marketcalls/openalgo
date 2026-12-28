@@ -1,7 +1,7 @@
 """Which strategy holds each position, as the Positions page asks for it.
 
 A wrong name here is a trader closing somebody else's trade, and an empty answer
-reads as "you placed all of this by hand". So what the book does not know has to
+reads as "none of this came from OpenAlgo". So what the book does not know has to
 come back as not known.
 """
 
@@ -200,12 +200,38 @@ def test_a_leg_with_no_owner_adds_to_the_traders_own(client):
     assert held(client) == {("EMA Cross", True): (200.0, 510.0)}
 
 
-@pytest.mark.parametrize("tag", sorted(service.MANUAL_STRATEGIES))
-def test_an_order_placed_by_hand_is_marked(client, tag):
+@pytest.mark.parametrize(
+    ("tag", "page"),
+    [
+        ("calendar_arbitrage", "Calendar Arbitrage"),
+        ("chart-trading", "Charts"),
+        ("GTT", "GTT"),
+        ("GTT Modify", "GTT"),
+        ("Holdings", "Holdings"),
+        ("OptionChain", "Option Chain"),
+        ("Scalping", "Scalping"),
+        ("UI Exit Position", "Positions"),
+        (book.NO_STRATEGY, "OpenAlgo"),
+    ],
+)
+def test_an_order_from_one_of_openalgos_pages_is_named_after_the_page(client, tag, page):
     trade("1", "BUY", 10, 500.0, tag)
 
     (leg,) = read(client)["legs"]
-    assert leg["manual"] is True
+    assert (leg["strategy"], leg["name"], leg["manual"]) == (tag, page, True)
+
+
+@pytest.mark.parametrize(
+    "tag", ["Charts", "charts ", "Option Chain", "scalping", "OpenAlgo", "Manual", "not confirmed"]
+)
+def test_a_strategy_called_what_a_page_is_says_that_it_is_a_strategy(client, tag):
+    trade("1", "BUY", 10, 500.0, tag)
+    undecided(tag, symbol="TCS")
+
+    answer = read(client)
+    (leg,) = answer["legs"]
+    assert (leg["name"], leg["manual"]) == (f'"{tag}" (strategy)', False)
+    assert [old["name"] for old in answer["undecided"]] == [f'"{tag}" (strategy)']
 
 
 def test_an_id_is_shown_as_the_name_it_stands_for(client, monkeypatch):
@@ -321,11 +347,12 @@ def test_an_order_of_an_earlier_day_stays_unconfirmed_and_reads_no_order_book(cl
     assert reads == []
 
 
-def test_an_order_placed_by_hand_is_never_unconfirmed(client, order_book):
-    """What no strategy claims is shown as placed by hand already."""
+def test_an_order_from_a_page_whose_fill_was_not_seen_is_not_confirmed(client, order_book):
+    """It may be what holds the position, so that is not a trade made elsewhere."""
     place("1", "chart-trading", days_ago=2)
 
-    assert read(client)["legs"] == []
+    (leg,) = read(client)["legs"]
+    assert (leg["name"], leg["manual"], leg["confirmed"]) == ("Charts", True, False)
 
 
 def test_the_order_book_nets_a_strategys_orders_and_its_position_ends_with_a_close(
@@ -1339,7 +1366,7 @@ NAMED_ON_A_SCREEN = re.compile(
 )
 
 
-def test_every_name_an_order_dialog_sends_is_known_as_placed_by_hand():
+def test_every_name_an_order_dialog_sends_is_known_as_a_page():
     """A dialog with a new name would otherwise show the trader's own order as a strategy's."""
     sources = [
         path
@@ -1353,7 +1380,8 @@ def test_every_name_an_order_dialog_sends_is_known_as_placed_by_hand():
         for match in NAMED_ON_A_SCREEN.finditer(path.read_text(encoding="utf-8"))
     }
 
-    assert found - NOT_AN_ORDER_BY_HAND == service.MANUAL_STRATEGIES
+    sent_by_the_server = {"GTT", book.NO_STRATEGY}
+    assert found - NOT_AN_ORDER_BY_HAND == set(service.PAGE_NAMES) - sent_by_the_server
 
 
 # Close and Close All on the page, when another tab has changed the mode since.

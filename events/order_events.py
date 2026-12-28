@@ -184,8 +184,10 @@ class GTTTriggeredEvent(OrderEvent):
     """Fired when a GTT trigger condition is met and the underlying order is placed."""
 
     topic: str = "gtt.triggered"
+    strategy: str = ""
     symbol: str = ""
     exchange: str = ""
+    product: str = ""
     trigger_id: str = ""
     triggered_order_id: str = ""
 

@@ -93,6 +93,9 @@ LIVE: BookMode = "live"
 SANDBOX: BookMode = "sandbox"
 UNDECIDED = "undecided"
 
+#: The strategy of an order that OpenAlgo placed without the name of one.
+NO_STRATEGY = "(no strategy)"
+
 # Serializes the read-modify-write of an order's applied-quantity watermark and
 # its position row. The event bus dispatches on a thread pool, so concurrent
 # updates for one order would otherwise double-book or lose a fill. Reentrant

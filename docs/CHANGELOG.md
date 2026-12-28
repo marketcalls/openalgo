@@ -272,8 +272,12 @@ shows the built-in bot's. The command levels are now this one setting.
 
 ### The Positions page shows which strategy holds what
 
-- **A Strategy column names who holds each position**: a strategy, **Manual**
-  for what you placed by hand, or both. With more than two it says how many.
+- **A Strategy column names who holds each position**: a strategy, the page of
+  OpenAlgo you placed the order from, such as **Charts**, **Scalping** or **Option
+  Chain**, or several of them. An order that reached OpenAlgo without a strategy's
+  name reads **OpenAlgo**. **Manual** is only the part that no order of OpenAlgo
+  explains, such as a trade in the broker's own app. With more than two holders it
+  says how many.
   Point at the tag, move to it with the keyboard or tap it to see each share. It
   works in Live and in Sandbox. An OpenScript strategy and a routine go by their
   own names.
@@ -284,7 +288,12 @@ shows the built-in bot's. The command levels are now this one setting.
   says how many positions it hides because they are not confirmed.
 - **Strategies that cancel each other out keep their shares.** One long 100 and
   one short 100 are 0 at the broker, and each still shows its own 100.
-- A strategy that is itself called Manual reads `"Manual" (strategy)`.
+- A strategy that is itself called Manual, or like one of the pages, says so:
+  `"Charts" (strategy)`.
+- **A Sandbox GTT belongs to who placed it.** The order it sends when it triggers
+  now counts for that strategy or page, also in Strategy P&L. A GTT that triggers
+  at the broker in Live still reads Manual, because the broker sends that order
+  itself.
 - **Not confirmed** marks a part OpenAlgo cannot place: an order it has not seen
   fill, or a trade from before Live and Sandbox were kept apart. For the second,
   a notice above the table asks once whether it was Live or Sandbox. With a
@@ -300,9 +309,10 @@ shows the built-in bot's. The command levels are now this one setting.
   trading day they are in your holdings, so the position and a strategy's share
   show only that day's trades. If the strategy already held shares, the price of
   its share is not given, because its average includes the older ones.
-- **Close asks first when a position has more than one holder**, because the
-  broker closes the whole position. Every other position closes at once, as
-  before, also when OpenAlgo cannot tell who holds it.
+- **Close asks first when a strategy and something else share a position**, because
+  the broker closes the whole position. Every other position closes at once, as
+  before, also when you placed it from more than one page or OpenAlgo cannot tell
+  who holds it.
 - **The question names the mode, Live or Sandbox, and keeps up with the
   market.** While Close or Close All is asking, quantities, holders and the list
   follow each refresh, and the button that closes stays where it is. The question

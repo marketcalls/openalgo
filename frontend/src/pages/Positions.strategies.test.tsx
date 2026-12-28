@@ -101,6 +101,10 @@ const answer = (more: Partial<PositionStrategies> = {}): PositionStrategies => (
 })
 const book = (data: Position[], more = {}) => ({ status: 'success', data, ...more })
 
+/** What the server answers for an order placed from one of OpenAlgo's own pages. */
+const page = (symbol: string, name: string, quantity: number, more: Partial<StrategyLeg> = {}) =>
+  leg(symbol, `tag of ${name}`, quantity, { name, manual: true, ...more })
+
 /** A promise answered by hand, to land two answers in the order a test needs. */
 function deferred<T>() {
   let resolve: (value: T) => void = () => {}
@@ -1049,23 +1053,55 @@ describe('what a strategy filter leaves out', () => {
   })
 })
 
-describe('a strategy called Manual', () => {
-  it('is told apart from Manual on the row, in the filter and in the notice', async () => {
-    const old = {
-      strategy: 'Manual',
-      name: 'Manual',
-      symbol: 'TCS',
-      exchange: 'NSE',
-      product: 'MIS',
-      quantity: 5,
-    }
-    await open([SBIN], answer({ legs: [leg('SBIN', 'Manual', 100)], undecided: [old] }))
-    expect(cells(row('SBIN'))[3]).toBe('"Manual" (strategy) + Manual')
-    expect(screen.getByText(/^"Manual" \(strategy\) held TCS/)).toBeInTheDocument()
+describe('orders placed from the pages of OpenAlgo', () => {
+  it('go by the name of the page, and Manual is only what no order explains', async () => {
+    await open([SBIN, INFY], answer({ legs: [page('SBIN', 'Charts', 150)] }))
+    expect(cells(row('SBIN'))[3]).toBe('Charts')
+    expect(cells(row('INFY'))[3]).toBe('Manual')
+  })
+
+  it('are holders of their own in the tag, the groups, the filter and the question', async () => {
+    const legs = [
+      page('SBIN', 'Scalping', 20),
+      page('SBIN', 'Charts', 30),
+      leg('SBIN', '"Charts" (strategy)', 90),
+    ]
+    save({ grouping: 'strategy' })
+    await open([SBIN], answer({ legs }))
+    const all = ['"Charts" (strategy)', 'Charts', 'Scalping', 'Manual']
+    expect(rows('SBIN').map((each) => cells(each)[3])).toEqual(all)
+
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Close SBIN position (NSE, MIS), Charts share' })
+    )
+    const question = await screen.findByRole('dialog')
+    expect(question).toHaveTextContent('not only the 30 of Charts')
+    expect(listed(question)).toEqual([
+      '"Charts" (strategy) 90',
+      'Charts 30',
+      'Scalping 20',
+      'Manual 10',
+    ])
+    await userEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
 
     await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(screen.getByRole('button', { name: '"Manual" (strategy)' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Manual' })).toBeInTheDocument()
+    const chips = within(screen.getByText('Strategy', { selector: 'label' }).parentElement!)
+    expect(chips.getAllByRole('button').map((chip) => chip.textContent)).toEqual([
+      ...all,
+      'Not confirmed',
+    ])
+    await userEvent.click(chips.getByRole('button', { name: 'Charts' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(rows('SBIN').map((each) => cells(each).slice(3, 5))).toEqual([['Charts', '30']])
+  })
+
+  it('are closed at once when no strategy has a part, however many pages they came from', async () => {
+    const legs = [page('SBIN', 'Charts', 30), page('SBIN', 'Scalping', 20)]
+    await open([SBIN], answer({ legs }))
+    expect(cells(row('SBIN'))[3]).toBe('3 holders')
+    await userEvent.click(screen.getByRole('button', { name: 'Close SBIN position' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(mocks.closePosition.mock.calls).toEqual([['SBIN', 'NSE', 'MIS', 'live']])
   })
 })
 
@@ -1125,14 +1161,15 @@ describe('the CSV export', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     const formula = '=1+1,"x"'
     save({ grouping: 'strategy' })
-    await open([SBIN], answer({ legs: [leg('SBIN', formula, 100)] }))
+    await open([SBIN], answer({ legs: [leg('SBIN', formula, 100), page('SBIN', 'Charts', 20)] }))
     await userEvent.click(screen.getByRole('button', { name: 'Export' }))
     vi.unstubAllGlobals()
 
     expect(csv.split('\n')).toEqual([
       'Symbol,Exchange,Product,Strategy,Quantity,Avg Price,LTP,P&L,P&L %',
       expect.stringMatching(/^SBIN,NSE,MIS,"'=1\+1,""x""",100,810,820,1000,1\.23/),
-      'SBIN,NSE,MIS,Manual,50,,820,,',
+      expect.stringMatching(/^SBIN,NSE,MIS,Charts,20,810,820,200,1\.23/),
+      'SBIN,NSE,MIS,Manual,30,,820,,',
     ])
   })
 })

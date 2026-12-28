@@ -9,7 +9,6 @@ import {
   namedHolders,
   type PositionRow,
   type Share,
-  strategyLabel,
   UNCONFIRMED,
   whyNotConfirmed,
 } from '@/lib/positionStrategies'
@@ -201,8 +200,8 @@ export function UndecidedNotice({
           return (
             <div key={strategy} className="flex flex-wrap items-center gap-x-3 gap-y-2">
               <p className="min-w-0 [overflow-wrap:anywhere]">
-                {strategyLabel(name)} held {[...new Set(symbols)].join(', ')} before OpenAlgo kept
-                Live and Sandbox apart. Which was it?
+                {name} held {[...new Set(symbols)].join(', ')} before OpenAlgo kept Live and Sandbox
+                apart. Which was it?
               </p>
               <div className="flex gap-2">
                 {(['live', 'sandbox'] as const).map((mode) => (
@@ -213,7 +212,7 @@ export function UndecidedNotice({
                     className="max-md:h-11 max-md:px-4 max-md:text-sm"
                     disabled={saving}
                     onClick={() => settle(strategy, name, mode)}
-                    aria-label={`${MODE_NAMES[mode]}, for ${strategyLabel(name)}`}
+                    aria-label={`${MODE_NAMES[mode]}, for ${name}`}
                   >
                     {MODE_NAMES[mode]}
                   </Button>

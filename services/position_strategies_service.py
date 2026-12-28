@@ -22,6 +22,7 @@ from database.agent_db import list_user_routines
 from database.auth_db import get_auth_token
 from database.strategy_book_db import (
     LIVE,
+    NO_STRATEGY,
     BookMode,
     StrategyLeg,
     UnfilledOrder,
@@ -41,18 +42,25 @@ from utils.logging import get_logger
 
 logger = get_logger(__name__)
 
-#: What OpenAlgo's own screens call an order the trader places by hand. Any other
-#: name is a strategy's. A screen that places orders under a new name adds it here.
-MANUAL_STRATEGIES = frozenset(
-    {
-        "calendar_arbitrage",
-        "chart-trading",
-        "GTT Modify",
-        "Holdings",
-        "OptionChain",
-        "Scalping",
-        "UI Exit Position",
-    }
+#: The page of OpenAlgo behind each name its own pages give an order, as a person reads
+#: it. Any other name is a strategy's. A page that places orders under a new name adds
+#: it here. An order sent without a strategy's name is OpenAlgo's.
+PAGE_NAMES = {
+    "calendar_arbitrage": "Calendar Arbitrage",
+    "chart-trading": "Charts",
+    "GTT": "GTT",
+    "GTT Modify": "GTT",
+    "Holdings": "Holdings",
+    "OptionChain": "Option Chain",
+    "Scalping": "Scalping",
+    "UI Exit Position": "Positions",
+    NO_STRATEGY: "OpenAlgo",
+}
+
+#: What the Positions page calls a part that is no strategy's: a page's, one that no order
+#: of OpenAlgo explains, and one that is not confirmed.
+_NOT_A_STRATEGY = frozenset(
+    name.lower() for name in (*PAGE_NAMES.values(), "Manual", "Not confirmed")
 )
 
 #: Order book statuses of an order that holds nothing beyond what it has filled.
@@ -65,7 +73,8 @@ class PositionLeg(TypedDict):
 
     ``average_price`` None says that OpenAlgo does not know what was paid, so no
     P&L can be worked out from it. ``today_realized_pnl`` is None too when it is not
-    known which fill came first. ``confirmed`` False is an order whose fill was not
+    known which fill came first. ``manual`` True is a page of OpenAlgo's, which ``name``
+    names, and not a strategy. ``confirmed`` False is an order whose fill was not
     seen, or delivery shares that OpenAlgo cannot tell from the holdings: it may hold
     something or nothing.
     """
@@ -190,7 +199,7 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
 
     Raises:
         StrategyBookUnavailable: The book cannot be read. An empty answer would
-            say that the trader placed every position by hand.
+            say that no position came from OpenAlgo.
     """
     book = get_open_book(user_id, mode)
     shares: dict[_Holder, _Share] = {}
@@ -245,7 +254,7 @@ def _leg(holder: _Holder, names: dict[str, str], share: _Share | None) -> Positi
         "product": holder.product,
         "strategy": holder.strategy,
         "name": names[holder.strategy],
-        "manual": holder.strategy in MANUAL_STRATEGIES,
+        "manual": holder.strategy in PAGE_NAMES,
         "quantity": share.quantity if share else 0.0,
         "average_price": share.average if share and share.known else None,
         "today_realized_pnl": share.today_realized if share else 0.0,
@@ -264,8 +273,7 @@ def _settle(
     were closed, they were; if not, they are not confirmed.
 
     Returns:
-        The strategies' orders it says nothing about. One placed by hand is left
-        out: a position nobody claims is the trader's own already.
+        Who sent the orders it says nothing about.
     """
     todays = any(order["placed_today"] for order in orders)
     rows = _order_book(user_id, broker) if todays else {}
@@ -334,7 +342,7 @@ def _replay(
     What was placed before the Close that ``doubtful`` names is left out of them.
 
     Returns:
-        The strategies whose orders are not confirmed.
+        Whose orders are not confirmed.
     """
     unconfirmed: dict[_Holder, None] = {}
     traded: dict[_Holder, float] = {}
@@ -347,8 +355,7 @@ def _replay(
             if fill and fill.complete and contract not in doubtful:
                 unconfirmed = {key: None for key in unconfirmed if _contract(key) != contract}
         elif fill is None or (fill.signed and place < doubtful.get(contract, -1)):
-            if holder.strategy not in MANUAL_STRATEGIES:
-                unconfirmed[holder] = None
+            unconfirmed[holder] = None
         elif fill.signed:
             share = shares.setdefault(holder, _Share())
             share.recover(fill.signed, fill.price, order["placed_at"], contract in one_way)
@@ -465,7 +472,10 @@ def _number(value: Any) -> float:
 
 
 def _names(user_id: str, strategies: Iterable[str]) -> dict[str, str]:
-    """What a person calls each strategy: its own name, or what its id stands for."""
+    """What a person calls each strategy: its own name, or what its id stands for.
+
+    A strategy that is called what a page is, or "Manual", says that it is a strategy.
+    """
     names = {strategy: strategy for strategy in strategies}
     if any(is_deployment_id(strategy) for strategy in names):
         for deployment, saved in all_run_configs().items():
@@ -476,4 +486,10 @@ def _names(user_id: str, strategies: Iterable[str]) -> dict[str, str]:
         for routine in list_user_routines(user_id) or []:
             if strategy_of(routine["id"]) in names:
                 names[strategy_of(routine["id"])] = routine["name"]
-    return names
+    return {strategy: _own_name(strategy, name) for strategy, name in names.items()}
+
+
+def _own_name(strategy: str, name: str) -> str:
+    if strategy in PAGE_NAMES:
+        return PAGE_NAMES[strategy]
+    return f'"{name}" (strategy)' if name.strip().lower() in _NOT_A_STRATEGY else name

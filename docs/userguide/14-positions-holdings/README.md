@@ -13,26 +13,28 @@ Quantity is units, with positive net quantity long, negative short and zero flat
 Open **Positions** in the side rail (or the top bar; on a phone, the bottom bar) or `/positions`. Read symbol, exchange, product, strategy, net quantity, average price, LTP and P&L. Use the page's filters, sorting, Refresh and export controls to inspect the book. Price updates depend on feed availability; use broker books when reconciling a discrepancy.
 
 - **Chart** opens the instrument in `/charts`.
-- **Close** on a nonzero row requests a market exit for that symbol, exchange and product. It always closes the whole position at the broker. When more than one strategy holds it, or a strategy and you, Close first asks and names the mode (Live or Sandbox), the whole quantity and each holder. In every other case it closes at once, also when the page cannot tell who holds the position. A squared-off row has no Close button.
+- **Close** on a nonzero row requests a market exit for that symbol, exchange and product. It always closes the whole position at the broker. When more than one strategy holds it, or a strategy and you, Close first asks and names the mode (Live or Sandbox), the whole quantity and each holder. In every other case it closes at once, also when you placed it from several pages or the page cannot tell who holds the position. A squared-off row has no Close button.
 - **Close All** asks for confirmation and requests exits for the account's open positions, whatever the filters show. The question names the mode and each position, and says how many your filters hide. Review all exposure before confirming. Close All is off only when the positions were read and none is open.
 
 While Close or Close All is asking, the quantities, the holders and the list follow each refresh, and the answer closes whatever is open by then. If the last refresh failed, the question says since when, and you can still close. The question goes away only when the mode changes, or when the one position it is about is already closed; nothing is sent then, and a message says why. If another tab has switched the mode since the page last refreshed, Close and Close All close nothing, say so, and change the page to the mode OpenAlgo is in.
 
 ### Positions by strategy
 
-The broker keeps one position per contract. OpenAlgo splits it between your strategies from the orders each one sent. The **Strategy** column shows:
+The broker keeps one position per contract. OpenAlgo splits it between your strategies, and its own pages you place orders from, by the orders each one sent. The **Strategy** column shows:
 
 | Tag | Meaning |
 |---|---|
 | A strategy's name | That strategy holds the whole position |
-| Manual | You placed it by hand, in OpenAlgo or in the broker's own app |
-| EMA Cross + Manual | Two holders share it |
+| Charts, Scalping, Option Chain, Holdings, GTT, Calendar Arbitrage or Positions | You placed it from that page of OpenAlgo |
+| OpenAlgo | The order came through OpenAlgo without a strategy's name, for example from an API call that left it blank |
+| Manual | No order of OpenAlgo explains it: you traded in the broker's own app, or a GTT triggered at the broker |
+| EMA Cross + Charts | Two holders share it |
 | 3 holders | More than two share it |
-| Not confirmed | OpenAlgo cannot say whose this part is: a strategy's order has not been seen to fill, or the trade is from before Live and Sandbox were kept apart |
-| "Manual" (strategy) | A strategy that is itself called Manual |
+| Not confirmed | OpenAlgo cannot say whose this part is: an order it sent has not been seen to fill, or the trade is from before Live and Sandbox were kept apart |
+| "Charts" (strategy) | A strategy that is itself called Charts, or like another page, or Manual |
 | `--` | The strategies could not be read. The positions themselves are correct; press Refresh to try again |
 
-Point at a tag with a dotted line, move to it with the keyboard or tap it to see each share or the reason. Shares can point in opposite directions: 100 bought by one strategy and 150 sold by another is a position of -50. If you sell part of a strategy's quantity in the broker's own app, Manual shows a negative quantity. Two strategies can also cancel each other out: the broker then shows 0 and has nothing to close, while each strategy still shows its own share.
+Point at a tag with a dotted line, move to it with the keyboard or tap it to see each share or the reason. Shares can point in opposite directions: 100 bought by one strategy and 150 sold by another is a position of -50, and 100 bought from Charts and 40 sold from Scalping is 60. If you sell part of a strategy's quantity in the broker's own app, Manual shows a negative quantity. Two strategies can also cancel each other out: the broker then shows 0 and has nothing to close, while each strategy still shows its own share. What you bought from one page and sold from another is closed, and shows no share.
 
 In **Settings**, choose **Strategy** under Grouping to see the shares under each strategy, or pick names under Strategy to see only theirs. Each row is then one share.
 

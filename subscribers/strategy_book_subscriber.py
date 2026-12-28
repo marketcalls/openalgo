@@ -6,7 +6,10 @@ modified:
 
 * ``order.placed`` is the only moment the strategy tag is known - it is
   supplied by the caller and never round-trips through the broker. The
-  orderid -> strategy mapping is recorded here.
+  orderid -> strategy mapping is recorded here. An order without one is
+  recorded as OpenAlgo's own, so it is not taken for a trade made elsewhere.
+* ``gtt.triggered`` says the same of the order a sandbox GTT placed. The order a
+  broker places for its own GTT is not announced, so it has no tag.
 * ``order.update`` reports fills. The mapping is looked up and the unseen
   portion of the fill is booked against that strategy's position.
 * ``position.closed``, and in the sandbox a square-off order that left nothing
@@ -17,7 +20,7 @@ modified:
 
 Both live and analyze (sandbox) orders publish these events, and each says
 which it is, so the book keeps the two apart. Orders placed through ``/api/v1``
-are tracked exactly like Flow-placed ones as long as they carry a ``strategy``.
+are tracked exactly like Flow-placed ones.
 """
 
 from sqlalchemy import select
@@ -26,6 +29,7 @@ from database.sandbox_db import SandboxPositions
 from database.sandbox_db import engine as sandbox_engine
 from database.strategy_book_db import (
     LIVE,
+    NO_STRATEGY,
     SANDBOX,
     BookMode,
     apply_fill,
@@ -75,6 +79,11 @@ def _user_id(event) -> str:
     return verify_api_key(api_key) or ""
 
 
+def _strategy(event) -> str:
+    """The strategy an order names, or the book's name for one that names none."""
+    return str(getattr(event, "strategy", "") or "").strip() or NO_STRATEGY
+
+
 def _request_field(event, key: str) -> str:
     data = getattr(event, "request_data", None) or {}
     return str(data.get(key) or "") if isinstance(data, dict) else ""
@@ -92,9 +101,9 @@ def _is_close_button(event, strategy: str) -> bool:
 
 def on_order_placed(event) -> None:
     """Record which strategy an order belongs to, or that it closes a position."""
-    strategy = (getattr(event, "strategy", "") or "").strip()
+    strategy = _strategy(event)
     orderid = getattr(event, "orderid", "") or ""
-    if not orderid or not strategy:
+    if not orderid:
         return
     if _is_close_button(event, strategy):
         _record_close(event, strategy)
@@ -108,6 +117,20 @@ def on_order_placed(event) -> None:
         product=getattr(event, "product", "") or "",
         mode=_book_mode(event.mode),
     )
+
+
+def on_gtt_triggered(event) -> None:
+    """Record whose order a sandbox GTT placed."""
+    if event.triggered_order_id:
+        record_order_tag(
+            orderid=str(event.triggered_order_id),
+            user_id=_user_id(event),
+            strategy=_strategy(event),
+            symbol=event.symbol,
+            exchange=event.exchange,
+            product=event.product,
+            mode=_book_mode(event.mode),
+        )
 
 
 def _record_close(event, placed_by: str) -> None:
@@ -157,9 +180,9 @@ def on_batch_completed(event) -> None:
     the legs would otherwise never be tagged. Each batch instead publishes one
     completion event carrying the strategy and a results list of child orders.
     """
-    strategy = (getattr(event, "strategy", "") or "").strip()
+    strategy = _strategy(event)
     results = getattr(event, "results", None) or []
-    if not strategy or not isinstance(results, list):
+    if not isinstance(results, list):
         return
 
     user_id = _user_id(event)
@@ -269,6 +292,7 @@ def register(bus) -> None:
     bus.subscribe("order.placed", on_order_placed, name="StrategyBookTagger", critical=True)
     bus.subscribe("order.update", on_order_update, name="StrategyBookFills", critical=True)
     bus.subscribe("position.closed", on_position_closed, name="StrategyBookCloses", critical=True)
+    bus.subscribe("gtt.triggered", on_gtt_triggered, name="StrategyBookGttOrders", critical=True)
     bus.subscribe(
         "sandbox.order_filled",
         on_sandbox_order_filled,
