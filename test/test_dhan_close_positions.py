@@ -9,7 +9,7 @@ from broker.dhan.api import order_api
 
 @pytest.fixture
 def book(monkeypatch):
-    positions = []
+    positions: list[dict[str, str | int]] = []
     monkeypatch.setattr(order_api, "get_positions", lambda auth: positions)
     monkeypatch.setattr(order_api, "get_symbol", lambda security_id, exchange: security_id)
     monkeypatch.setattr(order_api, "place_order_api", lambda *args: pytest.fail("Unexpected order"))
