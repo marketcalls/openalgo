@@ -150,12 +150,12 @@ export function StrategyTag({
 export function StrategiesUnread({ failed, filtered }: { failed: boolean; filtered: boolean }) {
   if (!failed && !filtered) return null
   return (
-    <p role="status" className={cn(BAND, 'text-text-2 py-2 text-sm leading-5')}>
+    <output className={cn(BAND, 'text-text-2 block py-2 text-sm leading-5')}>
       {failed
         ? 'The strategies behind these positions could not be read. Press Refresh to try again.'
         : 'Reading the strategies behind these positions.'}
       {filtered && ' Until then every position is shown, not only the strategies you chose.'}
-    </p>
+    </output>
   )
 }
 
@@ -163,13 +163,13 @@ export function StrategiesUnread({ failed, filtered }: { failed: boolean; filter
 export function UnconfirmedHidden({ count }: { count: number }) {
   if (count === 0) return null
   return (
-    <p role="status" className={cn(BAND, 'text-text-2 py-2 text-sm leading-5')}>
+    <output className={cn(BAND, 'text-text-2 block py-2 text-sm leading-5')}>
       Your Strategy filter hides{' '}
       {count === 1
         ? '1 position that is not confirmed'
         : `${count} positions that are not confirmed`}
       , in whole or in part. The total leaves that out.
-    </p>
+    </output>
   )
 }
 

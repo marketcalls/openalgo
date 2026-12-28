@@ -45,9 +45,5 @@ export function QuestionNews({ quantities, unsure }: Told) {
     return () => clearTimeout(timer)
   }, [quantities, unsure])
 
-  return (
-    <p role="status" className="sr-only">
-      {news}
-    </p>
-  )
+  return <output className="sr-only">{news}</output>
 }
