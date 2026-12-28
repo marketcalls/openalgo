@@ -157,7 +157,6 @@ test/test_flow_workflow_validator.py                 # unreviewed
 test/test_fyers_cash_expiry.py                       # unreviewed
 test/test_fyers_gtt_market.py                        # unreviewed
 test/test_fyers_history_chunks.py                    # unreviewed
-test/test_fyers_hsm_subscribe_chunks.py              # unreviewed
 test/test_fyers_hsm_update_merge.py                  # unreviewed
 test/test_fyers_master_contract_guard.py             # unreviewed
 test/test_fyers_plan_limits.py                       # unreviewed

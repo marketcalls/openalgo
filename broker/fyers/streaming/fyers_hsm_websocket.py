@@ -44,20 +44,31 @@ def _topic_cost(topic: str) -> int:
     return 1 + len(str(topic).encode("ascii"))
 
 
-def _chunk_topics(topics: list[str]) -> list[list[str]]:
-    """Split topics into subscribe frames within both caps, in order.
+def _is_depth(topic: str) -> bool:
+    return topic.startswith("dp|")
 
-    A chunk closes when one more topic would exceed MAX_TOPICS_PER_FRAME or
-    make the built frame larger than MAX_FRAME_BYTES. Every topic lands in
-    exactly one chunk.
+
+def _chunk_topics(topics: list[str]) -> list[list[str]]:
+    """Split topics into subscribe frames within both caps.
+
+    Depth (dp) topics never share a frame with quote (sf, if) topics. When one
+    frame holds both the dp and the sf topic of a symbol, Fyers streams only
+    the depth, and that symbol's depth ticks have no last price. Quotes go
+    first, so the first depth tick can already carry them.
+
+    A chunk also closes when one more topic would exceed MAX_TOPICS_PER_FRAME
+    or make the built frame larger than MAX_FRAME_BYTES. Every topic lands in
+    exactly one chunk, and each of the two groups keeps its order.
     """
     chunks: list[list[str]] = []
     current: list[str] = []
     size = SUBSCRIBE_FRAME_OVERHEAD
-    for topic in topics:
+    for topic in sorted(topics, key=_is_depth):
         cost = _topic_cost(topic)
         if current and (
-            len(current) >= MAX_TOPICS_PER_FRAME or size + cost > MAX_FRAME_BYTES
+            len(current) >= MAX_TOPICS_PER_FRAME
+            or size + cost > MAX_FRAME_BYTES
+            or _is_depth(topic) != _is_depth(current[0])
         ):
             chunks.append(current)
             current = []
