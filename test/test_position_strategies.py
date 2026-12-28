@@ -582,22 +582,58 @@ def test_an_id_is_shown_as_the_name_it_stands_for(client, monkeypatch):
     }
 
 
-def test_two_strategies_of_one_name_stay_apart(client, monkeypatch):
-    monkeypatch.setattr(
-        service,
-        "list_user_routines",
-        lambda _user: [{"id": 7, "name": "Breakout"}, {"id": 8, "name": "Breakout"}],
-    )
+def routines(monkeypatch, *names):
+    listed = [{"id": number, "name": name} for number, name in enumerate(names, 7)]
+    monkeypatch.setattr(service, "list_user_routines", lambda _user: listed)
+
+
+def names_of(legs):
+    return {leg["strategy"]: leg["name"] for leg in legs}
+
+
+def test_strategies_of_one_name_on_a_contract_are_told_apart(client, monkeypatch):
+    routines(monkeypatch, "Breakout", "Breakout")
     for number, tag in enumerate(["Breakout", "OpenAlgo Routine 7", "OpenAlgo Routine 8"]):
         trade(str(number), "BUY", 10, 500.0, tag)
 
     legs = read(client)["legs"]
-    assert {leg["strategy"]: leg["name"] for leg in legs} == {
+    assert names_of(legs) == {
         "Breakout": "Breakout",
         "OpenAlgo Routine 7": "Breakout (OpenAlgo Routine 7)",
         "OpenAlgo Routine 8": "Breakout (OpenAlgo Routine 8)",
     }
     assert not any(leg["alone"] for leg in legs)
+
+
+def test_routines_called_like_a_page_are_told_apart_beside_it(client, monkeypatch):
+    routines(monkeypatch, "Charts", "Charts")
+    for number, tag in enumerate(["chart-trading", "OpenAlgo Routine 7", "OpenAlgo Routine 8"]):
+        trade(str(number), "BUY", 10, 500.0, tag)
+
+    assert names_of(read(client)["legs"]) == {
+        "chart-trading": "Charts",
+        "OpenAlgo Routine 7": '"Charts" (strategy) (OpenAlgo Routine 7)',
+        "OpenAlgo Routine 8": '"Charts" (strategy) (OpenAlgo Routine 8)',
+    }
+
+
+def test_one_that_closed_its_part_is_told_apart_too(client, monkeypatch):
+    routines(monkeypatch, "Breakout", "Breakout")
+    trade("1", "BUY", 10, 500.0, "OpenAlgo Routine 7")
+    trade("2", "SELL", 10, 510.0, "OpenAlgo Routine 7")
+    trade("3", "BUY", 10, 500.0, "OpenAlgo Routine 8")
+
+    assert names_of(read(client)["legs"])["OpenAlgo Routine 8"] == "Breakout (OpenAlgo Routine 8)"
+
+
+def test_a_name_is_kept_where_no_contract_is_shared(client, monkeypatch):
+    on_sbin, on_infy = "openscript_trend_SBIN_NSE_5m", "openscript_trend_INFY_NSE_5m"
+    saved = {"script": "trend.oscript", "interval": "5m"}
+    monkeypatch.setattr(service, "all_run_configs", lambda: {on_sbin: saved, on_infy: saved})
+    trade("1", "BUY", 10, 500.0, on_sbin)
+    trade("2", "BUY", 10, 1500.0, on_infy, symbol="INFY")
+
+    assert names_of(read(client)["legs"]) == {on_sbin: "trend (5m)", on_infy: "trend (5m)"}
 
 
 # Orders the book saw no fill for.

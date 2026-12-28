@@ -13,7 +13,6 @@ counted twice.
 from __future__ import annotations
 
 import math
-from collections import Counter
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -231,14 +230,12 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     # An order without a product, which the sandbox's Close left in books before
     # it was recognised as a close, belongs to no position.
     undecided = [leg for leg in book["undecided_legs"] if leg["product"]]
-    names = _names(
-        user_id,
-        {holder.strategy for holder in [*shares, *unconfirmed]}
-        | {leg["strategy"] for leg in [*undecided, *book["closed_legs"]]}
-        | PAGE_NAMES.keys(),
-    )
+    others = [_holder(leg) for leg in [*undecided, *book["closed_legs"]]]
+    holders = [*shares, *unconfirmed, *others]
+    names = _names(user_id, {holder.strategy for holder in holders} | PAGE_NAMES.keys())
+    names = _told_apart(names, holders, mode)
     owners: dict[_Contract, set[str | None]] = {}
-    for each in [*shares, *map(_holder, [*undecided, *book["closed_legs"]])]:
+    for each in [*shares, *others]:
         owner = None if each.strategy in PAGE_NAMES else names[each.strategy]
         owners.setdefault(_contract(each, mode), set()).add(owner)
     own_figures = _known_of_pages(book, shares, unconfirmed, mode)
@@ -651,7 +648,6 @@ def _names(user_id: str, strategies: Iterable[str]) -> dict[str, str]:
     """What a person calls each strategy: its own name, or what its id stands for.
 
     A strategy that is called what a page is, or "Manual", says that it is a strategy.
-    No two strategies get the same name, because the page tells holders apart by it.
     """
     names = {strategy: strategy for strategy in strategies}
     if any(is_deployment_id(strategy) for strategy in names):
@@ -663,11 +659,24 @@ def _names(user_id: str, strategies: Iterable[str]) -> dict[str, str]:
         for routine in list_user_routines(user_id) or []:
             if strategy_of(routine["id"]) in names:
                 names[strategy_of(routine["id"])] = routine["name"]
-    used = Counter(name for strategy, name in names.items() if strategy not in PAGE_NAMES)
-    for strategy, name in names.items():
-        if used[name] > 1 and strategy != name:
-            names[strategy] = f"{name} ({strategy})"
     return {strategy: _own_name(strategy, name) for strategy, name in names.items()}
+
+
+def _told_apart(names: dict[str, str], holders: list[_Holder], mode: BookMode) -> dict[str, str]:
+    """The names, with its id behind one that two strategies on a contract have.
+
+    The page tells the holders of a position apart by name.
+    """
+    called: dict[tuple[_Contract, str], set[str]] = {}
+    for holder in holders:
+        if holder.strategy not in PAGE_NAMES:
+            key = (_contract(holder, mode), names[holder.strategy])
+            called.setdefault(key, set()).add(holder.strategy)
+    alike = {each for strategies in called.values() if len(strategies) > 1 for each in strategies}
+    return {
+        strategy: f"{name} ({strategy})" if strategy in alike and strategy != name else name
+        for strategy, name in names.items()
+    }
 
 
 def _own_name(strategy: str, name: str) -> str:
