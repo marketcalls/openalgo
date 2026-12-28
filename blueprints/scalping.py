@@ -17,9 +17,11 @@ import math
 import re
 import time
 from datetime import datetime, timedelta
+from functools import wraps
 
 import pytz
 from flask import Blueprint, jsonify, request, session
+from sqlalchemy.exc import SQLAlchemyError
 
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
@@ -1003,8 +1005,23 @@ def reset_tracked():
     return jsonify({"status": "success", "cleared": clear_tracked_symbols(mode=_current_mode())})
 
 
+def _says_when_unread(view):
+    """Answer that the stops could not be read, where the app would show its error page."""
+
+    @wraps(view)
+    def answer():
+        try:
+            return view()
+        except SQLAlchemyError:
+            logger.exception("The scalping stops could not be read")
+            return jsonify({"status": "error", "message": "Could not read the stop-losses"}), 500
+
+    return answer
+
+
 @scalping_bp.route("/scalping/api/sl", methods=["GET"])
 @check_session_validity
+@_says_when_unread
 def get_sl_states():
     """Return active stop-loss states to rehydrate the terminal on load."""
     from database.scalping_db import get_active_sl_states
@@ -1078,7 +1095,12 @@ def upsert_sl():
 
     from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-    result = get_scalping_risk_monitor().save_stop(cleaned)
+    try:
+        result = get_scalping_risk_monitor().save_stop(cleaned)
+    except Exception:
+        logger.exception("The stop of %s could not be saved", symbol)
+        message = "The database could not be read, so nothing was changed. Try it again."
+        return jsonify({"status": "error", "message": message}), 500
     if result is None:
         return jsonify({"status": "error", "message": "Failed to save SL state"}), 500
     _notify_risk_monitor()

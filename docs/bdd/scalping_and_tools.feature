@@ -1,35 +1,35 @@
 Feature: Scalping terminal and current analytics tools
   The scalping terminal combines session-authenticated discovery, execution, streaming, and server-side risk controls.
 
-  # Source: blueprints/scalping.py:267, blueprints/scalping.py:299, blueprints/scalping.py:432
+  # Source: blueprints/scalping.py:269, blueprints/scalping.py:301, blueprints/scalping.py:434
   Scenario: Scalping instrument discovery resolves underlyings expiries and strikes
     Given a session user has an OpenAlgo API key
     When the terminal selects an F&O exchange and underlying
     Then available expiries and an ATM-centered chain can be returned
     And MCX or CDS can use the current-month future as the underlying reference
 
-  # Source: blueprints/scalping.py:619, blueprints/scalping.py:69
+  # Source: blueprints/scalping.py:621, blueprints/scalping.py:71
   Scenario: Scalping order entry enforces server-side quantity rails
     Given a scalping order request is session authenticated
     When the action, exchange, product, quantity, or lot multiple is invalid
     Then the server rejects the order before execution
     And manual clicks are capped at 20 lots and 100000 units
 
-  # Source: blueprints/scalping.py:722, blueprints/scalping.py:824, blueprints/scalping.py:871
+  # Source: blueprints/scalping.py:724, blueprints/scalping.py:826, blueprints/scalping.py:873
   Scenario: Scalping exits can only reduce existing exposure
     Given one or more tracked positions are open
     When a leg or all legs are closed
     Then the exit action is derived from the current position side
     And the requested exit cannot increase exposure
 
-  # Source: database/scalping_db.py:46, database/scalping_db.py:291, blueprints/scalping.py:1026
+  # Source: database/scalping_db.py:46, database/scalping_db.py:291, blueprints/scalping.py:1043
   Scenario: Stop and trailing-stop state persists by mode and leg
     Given a live or analyzer position has a stop configuration
     When the stop state is saved
     Then it is keyed by symbol, exchange, product, and mode
     And malformed or non-reducible stop state is rejected
 
-  # Source: services/scalping_risk_monitor_service.py:147, services/scalping_risk_monitor_service.py:463
+  # Source: services/scalping_risk_monitor_service.py:225, services/scalping_risk_monitor_service.py:541
   Scenario: Server risk monitor remains active after the browser leaves
     Given an active stop or target is stored
     When market-data ticks arrive after the scalping page closes
@@ -46,7 +46,7 @@ Feature: Scalping terminal and current analytics tools
     And a stop saved while the exit is still on its way arms nothing again
     And a new level for the same position keeps what a refused part's exit has sold
 
-  # Source: services/scalping_risk_monitor_service.py:463, events/scalping_events.py:12, blueprints/scalping.py:1111
+  # Source: services/scalping_risk_monitor_service.py:541, events/scalping_events.py:12, blueprints/scalping.py:1133
   Scenario: A stop that needs the trader is heard and can be armed again
     Given an order of a stop's exit got no clear answer from the broker
     When the answer fails to come
@@ -56,7 +56,7 @@ Feature: Scalping terminal and current analytics tools
     And every alert channel that hears of orders is told, again after 5 and 15 minutes while the position is open
     And Arm again lets the same stop fire once more
 
-  # Source: services/scalping_risk_monitor_service.py:1801, services/scalping_risk_monitor_service.py:1994, blueprints/scalping.py:824, blueprints/scalping.py:871
+  # Source: services/scalping_risk_monitor_service.py:2118, services/scalping_risk_monitor_service.py:2311, blueprints/scalping.py:826, blueprints/scalping.py:873
   Scenario: The trader closes a position while its stop is selling it
     Given a stop has fired and its exit goes out as several orders
     When the trader presses Close or Close all, or removes the stop

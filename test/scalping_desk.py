@@ -430,6 +430,7 @@ class Desk:
             ("_mode", lambda: self.mode),
             ("_resolve_auth", lambda: ("key", None, None)),
             ("_resolve_api_key", lambda: None),
+            ("_what_is_left", lambda token: None),
             ("_username", lambda: "trader"),
         ):
             self._monkeypatch.setattr(self.monitor, name, value)
@@ -753,6 +754,9 @@ class _ClockEvent:
 
     def set(self) -> None:
         self._is_set = True
+
+    def clear(self) -> None:
+        self._is_set = False
 
     def wait(self, timeout: float) -> bool:
         deadline = time.monotonic() + timeout

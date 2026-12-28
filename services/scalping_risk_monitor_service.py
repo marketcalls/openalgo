@@ -8,8 +8,9 @@ the engine server-side and is fully event-driven — there is NO polling:
 
   * Prices arrive as live ticks from the unified WebSocket proxy
     (services/websocket_client.py), and each tick drives one evaluation.
-  * The watched-symbol set changes only when an SL is saved/deleted — the
-    /scalping SL endpoints call sync(), so the monitor never polls the DB either.
+  * The watched-symbol set changes only when an SL is saved/deleted or the trading
+    mode is switched, so the monitor never polls the DB either. Only while a stop
+    has no prices does it look again, after 5, 10, 30 and then every 60 seconds.
   * Trailing updates and auto-clears are pushed to the browser via a SocketIO
     'scalping_sl_update' event, so the UI is event-driven too (no interval polling).
 
@@ -53,6 +54,7 @@ Threading:
 from __future__ import annotations
 
 import atexit
+import enum
 import math
 import threading
 import time
@@ -83,6 +85,14 @@ from utils.logging import get_logger
 from utils.order_outcome import OrderOutcome, Outcome
 
 logger = get_logger(__name__)
+
+FEED_WAITS_SEC = (5.0, 10.0, 30.0, 60.0)  # between looks for missing prices, the last one repeats
+CONNECT_EVERY = 30  # of the looks nobody asked for, the ones that connect though logged out
+QUIET_SEC = 120.0  # after this long without trouble, the waits start small again
+CHANGED_LOOK_SEC = 1.0  # wait before stops that changed during a read are read again
+LEVEL_FIELDS = ("current_sl", "highest_price", "lowest_price")
+#: In a watched stop: the levels its row can hold that no trader set.
+OWN_LEVELS = "_own_levels"
 
 MIN_TRAIL_PROFIT = 1.0  # don't trail until >= 1 in profit (matches the UI engine)
 PERSIST_THROTTLE_SEC = 1.5  # rate-limit trailing-SL writes (latest value, bounds restart staleness)
@@ -119,6 +129,11 @@ def _slkey(symbol: str, exchange: str, product: str) -> str:
     return f"{exchange}:{symbol}:{product}"
 
 
+def _leg_of(slkey: str) -> Leg:
+    exchange, symbol, product = slkey.split(":")
+    return Leg(symbol, exchange, product)
+
+
 def _symkey(symbol: str, exchange: str) -> str:
     return f"{exchange}:{symbol}"
 
@@ -142,6 +157,69 @@ def _client_usable(ws) -> bool:
 def _has_callback(ws, event_type: str, callback) -> bool:
     """Whether ``callback`` is already registered on ``ws`` for ``event_type``."""
     return callback in (getattr(ws, "callbacks", None) or {}).get(event_type, ())
+
+
+def _is_signed_in(ws) -> bool:
+    """Whether a usable client is signed in. One without ``authenticated`` counts as signed in."""
+    return _client_usable(ws) and bool(getattr(ws, "authenticated", True))
+
+
+def _symkeys(stops) -> set[str]:
+    return {_symkey(s["symbol"], s["exchange"]) for s in stops}
+
+
+def _level(stop: dict) -> tuple:
+    return tuple(stop.get(field) for field in LEVEL_FIELDS)
+
+
+def _says_nothing_new(row: dict, state: dict) -> bool:
+    """Whether the row of a watched stop holds only what the monitor read or wrote itself."""
+    settings = row.keys() - set(LEVEL_FIELDS)
+    return all(row[field] == state.get(field) for field in settings) and (
+        _level(row) == _level(state) or _level(row) in state.get(OWN_LEVELS, ())
+    )
+
+
+def _read_answer(answer: dict, asked: set[str]) -> tuple[set[str], set[str]]:
+    """The symbols of ``asked`` that a subscribe answer accepts, and those it refuses.
+
+    An answer that names no symbol, such as one for a lost connection, refuses none.
+    """
+    if answer.get("status") == "success":
+        return asked, set()
+    named = {
+        _symkey(s.get("symbol"), s.get("exchange")): s.get("status") == "success"
+        for s in answer.get("subscriptions") or ()
+    }
+    return {k for k in asked if named.get(k)}, {k for k in asked if named.get(k) is False}
+
+
+class _LookAgain(enum.Enum):
+    """Why a sync has to be followed by another one."""
+
+    READ = enum.auto()  # the mode, the stops or their unfinished exits could not be read
+    PRICES = enum.auto()  # an active stop gets no prices
+    CHANGED = enum.auto()  # a stop was saved or removed during the read, so its row was left out
+
+
+class _Waits:
+    """The waits between looks for missing prices, longer each time."""
+
+    def __init__(self) -> None:
+        self._taken = 0
+        self._last = 0.0
+
+    def start_again(self) -> None:
+        self._taken = 0
+
+    def next(self) -> float:
+        now = time.monotonic()
+        if now - self._last > QUIET_SEC:
+            self.start_again()
+        wait = FEED_WAITS_SEC[min(self._taken, len(FEED_WAITS_SEC) - 1)]
+        self._taken += 1
+        self._last = now
+        return wait
 
 
 def evaluate_trail(state: dict, ltp: float) -> dict:
@@ -524,14 +602,32 @@ class ScalpingRiskMonitor:
         # request_sync() schedules it on a single daemon worker and coalesces repeats.
         self._sync_lock = threading.Lock()
         self._sync_pending = False
+        self._trader_waits = False
         self._sync_thread: threading.Thread | None = None
+        self._prices_lost = False
+        self._stopped = False
+        self._wake = threading.Event()
+        self._waits = _Waits()
+        self._needs_login = False
+        self._is_asked_for = False
+        #: Clients of an earlier API key that still deliver prices.
+        self._former: list = []
+        self._refused: set[str] = set()
+        #: When another part of the app last unsubscribed the symbol of a stop.
+        self._taken_at: dict[str, float] = {}
+        self._watched_mode: str | None = None
+        #: The stops of the mode that is off, by (slkey, mode), and their symbols.
+        self._resting: dict[tuple[str, str | None], dict] = {}
+        self._resting_syms: set[str] = set()
         atexit.register(self.stop)
 
     # ------------------------------------------------------------------ lifecycle
     def start(self) -> None:
         """Initial reconcile at boot (non-blocking). Idles when nothing is set."""
+        from database.settings_db import on_analyze_mode_set
         from extensions import connect_listeners
 
+        on_analyze_mode_set(notify_sl_changed)
         if self.show_unfinished not in connect_listeners:
             connect_listeners.append(self.show_unfinished)
         self.request_sync()
@@ -540,31 +636,107 @@ class ScalpingRiskMonitor:
         """Schedule a reconcile on the background worker (NEVER blocks the caller).
 
         Coalesces bursts: if a sync is already running, just flag that another is
-        needed so it re-runs once. Safe to call from request threads.
+        needed so it re-runs once. Safe to call from request threads. For what
+        the trader did: it connects although the broker seems logged out, and
+        has a feed client that was refused try again.
         """
         with self._sync_lock:
-            self._sync_pending = True
-            if self._sync_thread is not None and self._sync_thread.is_alive():
-                return
-            self._sync_thread = threading.Thread(
-                target=self._sync_worker, name="scalping-sync", daemon=True
-            )
-            self._sync_thread.start()
+            self._trader_waits = True
+            self._stopped = False
+            self._sync_soon()
+
+    def _sync_soon(self) -> None:
+        """Have the worker sync without a wait. Takes ``_sync_lock`` held."""
+        self._sync_pending = True
+        self._wake.set()
+        self._ensure_worker()
+
+    def _look_later(self) -> None:
+        """Have a stop that lost its prices looked after, once the next wait is over."""
+        with self._sync_lock:
+            self._prices_lost = True
+            self._ensure_worker()
+
+    def _ensure_worker(self) -> None:
+        """Start the worker unless it runs. Takes ``_sync_lock`` held."""
+        if self._sync_thread is not None and self._sync_thread.is_alive():
+            return
+        self._sync_thread = threading.Thread(
+            target=self._sync_worker, name="scalping-sync", daemon=True
+        )
+        self._sync_thread.start()
 
     def _sync_worker(self) -> None:
+        """Sync when asked, and again until every active stop is watched."""
+        left: _LookAgain | None = None
+        told: _LookAgain | None = None
+        named: set[str] = set()
+        looks = 0
         while True:
             with self._sync_lock:
-                if not self._sync_pending:
+                asked, self._sync_pending = self._sync_pending, False
+                if self._prices_lost and left is None:
+                    left = _LookAgain.PRICES
+                self._wake.clear()
+                if self._is_stopping() or not (asked or left):
                     self._sync_thread = None
                     return
-                self._sync_pending = False
+            if asked:
+                self._waits.start_again()
+            elif self._wake.wait(
+                CHANGED_LOOK_SEC if left is _LookAgain.CHANGED else self._waits.next()
+            ):
+                continue
+            if self._is_stopping():
+                continue
+            self._prices_lost = False
+            with self._sync_lock:
+                self._is_asked_for, self._trader_waits = self._trader_waits, False
+            looks = 0 if self._is_asked_for else looks + 1
+            self._needs_login = looks % CONNECT_EVERY != 0
+            error: Exception | None = None
             try:
-                self.sync()
+                left = self.sync()
             except Exception as e:
-                logger.exception("Scalping risk monitor sync error: %s", e)
+                left, error = _LookAgain.READ, e
+                with self._sync_lock:
+                    self._trader_waits = self._trader_waits or self._is_asked_for
+            if left is _LookAgain.CHANGED:
+                continue
+            with self._lock:
+                missing = self._without_prices() if left is _LookAgain.PRICES else set()
+            if left is not told or not missing <= named:
+                self._log_watching(left, missing, error)
+            told, named = left, named | missing if left else set()
+
+    def _is_stopping(self) -> bool:
+        from utils import stream_registry
+
+        return self._stopped or stream_registry.should_stop()
+
+    def _log_watching(
+        self, left: _LookAgain | None, missing: set[str], error: Exception | None
+    ) -> None:
+        """Log that the stops are watched, or why not."""
+        if left is None:
+            logger.info("No scalping stop is without live prices any more")
+        elif left is _LookAgain.READ:
+            logger.error(
+                "The scalping stops or their unfinished exits could not be read. "
+                "Those watched so far stay on; trying again.",
+                exc_info=error,
+            )
+        else:
+            logger.warning(
+                "No live prices for the scalping stops on %s, so they cannot fire. "
+                "Trying again until the prices come.",
+                ", ".join(sorted(missing)),
+            )
 
     def stop(self) -> None:
         """Tear down the feed subscription/connection (FD hygiene)."""
+        self._stopped = True
+        self._wake.set()
         ws = self._ws
         if ws is not None:
             try:
@@ -575,6 +747,7 @@ class ScalpingRiskMonitor:
                 ws.disconnect()
             except Exception:
                 pass
+        self._leave_former_clients()
         with self._lock:
             self._ws = None
             self._subscribed.clear()
@@ -589,21 +762,26 @@ class ScalpingRiskMonitor:
             return len(self._states)
 
     # ------------------------------------------------------------------ sync (event)
-    def sync(self) -> None:
-        """Reconcile watched symbols with the active SL states.
+    def sync(self) -> _LookAgain | None:
+        """Reconcile watched symbols with the active SL states of the current mode.
 
-        Called at startup and by the SL save/delete endpoints — never on a timer.
-        Rebuilds the in-memory state from the DB and subscribes/unsubscribes the
-        feed to exactly the set of symbols that have an active SL.
+        Called at startup, by the SL save/delete endpoints and on every switch of
+        the mode. A stop whose row says nothing new keeps the state it has.
+
+        Returns:
+            What is left to do, None when every active stop is watched.
+
+        Raises:
+            Exception: The mode or the stops could not be read. Those watched so
+                far stay as they are.
         """
-        from database.scalping_db import get_active_sl_states
-
         with self._lock:
             self._sync_token += 1
             token = self._sync_token
             self._syncs_in_flight[token] = self._clear_gen
         try:
-            self._sync_from(get_active_sl_states, token)
+            self._sync_from(self._read_stops, token)
+            return self._what_is_left(token)
         finally:
             with self._lock:
                 self._syncs_in_flight.pop(token, None)
@@ -612,6 +790,47 @@ class ScalpingRiskMonitor:
                     self._cleared = {k: g for k, g in self._cleared.items() if g > oldest}
                 else:
                     self._cleared.clear()
+
+    def _read_stops(self, mode: str | None) -> list[dict]:
+        """The active stops of ``mode``. Notes the symbols that only the other mode's need."""
+        from database.scalping_db import get_active_sl_states
+
+        if mode is None:
+            raise RuntimeError("The trading mode could not be read")
+        rows = get_active_sl_states()
+        self._watched_mode = mode
+        self._resting_syms = _symkeys(r for r in rows if r.get("mode") != mode)
+        return [r for r in rows if r.get("mode") == mode]
+
+    def _keep_known(self, before: dict[str, dict]) -> None:
+        """Put back the state of every stop whose row says nothing new. Takes the lock held.
+
+        It can hold a trailed level that is not saved yet, and an exit that a
+        tick has just decided on goes out only while this state is in place.
+        """
+        known = self._resting | {(k, s.get("mode")): s for k, s in before.items()}
+        for key, row in self._states.items():
+            state = known.get((key, row.get("mode")))
+            if state is not None and _says_nothing_new(row, state):
+                self._states[key] = state
+        self._resting = {k: s for k, s in known.items() if k[1] != self._watched_mode}
+
+    def _without_prices(self) -> set[str]:
+        """The symbols of active stops that get no prices. Takes the lock held."""
+        wanted = _symkeys(self._states.values())
+        return wanted - self._subscribed if _is_signed_in(self._ws) else wanted
+
+    def _what_is_left(self, token: int) -> _LookAgain | None:
+        with self._lock:
+            if self._without_prices():
+                return _LookAgain.PRICES
+            # Only the leg is on record, so this can be a stop of the other mode.
+            if any(g > self._syncs_in_flight[token] for g in self._cleared.values()):
+                return _LookAgain.CHANGED
+            exits_are_read = self._modes_with_exits_loaded | self._modes_loading_again
+            if self._watched_mode not in exits_are_read:
+                return _LookAgain.READ
+        return None
 
     def _sync_from(self, get_active_sl_states, token: int) -> None:
         """The body of sync(), registered as in flight under ``token``."""
@@ -628,6 +847,7 @@ class ScalpingRiskMonitor:
         # actual subscribe/unsubscribe (blocking WS calls) happen OUTSIDE the lock so
         # they never block tick processing (_on_tick).
         with self._lock:
+            before = self._states
             # Rows cleared by an exit after this sync started are stale: the
             # read may have happened before the delete. Reinstalling one would
             # breach again on the next tick with no cooldown left, and a
@@ -644,38 +864,55 @@ class ScalpingRiskMonitor:
             }
             wanted_syms = {_symkey(s["symbol"], s["exchange"]) for s in self._states.values()}
             to_remove = self._subscribed - wanted_syms
+            self._keep_known(before)
 
+        # Another part of the app may have come to need the symbol of a stop of
+        # the other mode, and the shared feed does not count who does.
+        to_remove -= self._resting_syms
         if not wanted_syms:
             if to_remove:
                 self._unsubscribe(to_remove)
             return
 
         if not self._ensure_ws():
-            # Not logged in / proxy unavailable yet — retried on the next sync.
             return
 
         with self._lock:
             to_add = wanted_syms - self._subscribed
-            to_remove = self._subscribed - wanted_syms
+            to_remove = self._subscribed - wanted_syms - self._resting_syms
         if to_add:
             self._subscribe(to_add)
+        with self._lock:
+            has_all_prices = self._without_prices() <= self._refused
+        if has_all_prices:
+            self._leave_former_clients()
         if to_remove:
             self._unsubscribe(to_remove)
 
     # ------------------------------------------------------------------ ws plumbing
     def _ensure_ws(self) -> bool:
-        if _client_usable(self._ws):
-            return True
+        """Have the feed client of the current API key. Returns whether there is one to use.
+
+        The client of an earlier key stays until the new one is there, and still
+        delivers prices until the stops are subscribed on that one. It is not
+        closed: other parts of the app may hold it.
+        """
+        before = self._ws
+        is_usable = _client_usable(before)
         api_key = self._resolve_api_key()
-        if not api_key:
-            return False
+        if is_usable and getattr(before, "api_key", api_key) == api_key:
+            if self._is_asked_for and not _is_signed_in(before):
+                before.sign_in_soon()
+            return True
+        if not api_key or (self._needs_login and self._is_logged_out()):
+            return is_usable
         try:
             from services.websocket_client import get_websocket_client
 
             ws = get_websocket_client(api_key)
         except Exception as e:
             logger.debug("Scalping risk monitor: feed not available yet: %s", e)
-            return False
+            return is_usable
         with self._lock:
             if ws is not self._ws:
                 # A replacement client holds none of our subscriptions, so none
@@ -685,25 +922,58 @@ class ScalpingRiskMonitor:
         # Checked on the client itself, not remembered here: the shared client
         # is replaced when it stops for good, and the replacement may or may
         # not already carry these (it adopts the old client's callbacks).
-        if not _has_callback(ws, "market_data", self._on_tick):
-            ws.register_callback("market_data", self._on_tick)
-        if not _has_callback(ws, "auth", self._on_auth):
-            # Re-subscribe after a (re)connect — the client re-auths but does not
-            # restore subscriptions itself.
-            ws.register_callback("auth", self._on_auth)
+        for kind, callback in (
+            ("market_data", self._on_tick),
+            ("auth", self._on_auth),
+            ("unsubscribe", self._on_unsubscribe),
+            ("error", self._on_error),
+        ):
+            if not _has_callback(ws, kind, callback):
+                ws.register_callback(kind, callback)
+            if is_usable and kind != "market_data":
+                before.unregister_callback(kind, callback)
+        if is_usable:
+            self._former.append(before)
         self._callbacks_registered = True
         return True
 
+    def _leave_former_clients(self) -> None:
+        former, self._former = self._former, []
+        for ws in former:
+            ws.unregister_callback("market_data", self._on_tick)
+
     def _subscribe(self, symkeys: set[str]) -> None:
-        if not symkeys or self._ws is None:
+        ws = self._ws
+        asked = {k for k in symkeys if k not in self._refused or self._is_listed(k)}
+        if not symkeys or ws is None:
             return
-        symbols = [{"exchange": k.split(":", 1)[0], "symbol": k.split(":", 1)[1]} for k in symkeys]
+        symbols = [{"exchange": k.split(":", 1)[0], "symbol": k.split(":", 1)[1]} for k in asked]
+        asked_at = time.monotonic()
+        answer = {}
+        if asked:
+            try:
+                answer = ws.subscribe(symbols, mode=SUBSCRIBE_MODE) or {}  # blocking (off-lock)
+            except Exception as e:
+                logger.debug("Scalping risk monitor subscribe failed: %s", e)
+        accepted, refused = _read_answer(answer, asked)
+        with self._lock:
+            self._refused = (self._refused | refused) - accepted
+            if ws is self._ws:
+                # Taken away again while the answer was on its way: not subscribed.
+                self._subscribed |= {k for k in accepted if self._taken_at.get(k, 0.0) < asked_at}
+            is_missing = not self._without_prices().isdisjoint(symkeys)
+        if is_missing:
+            self._look_later()
+
+    def _is_listed(self, symkey: str) -> bool:
+        """Whether the broker's contract list has the symbol. An expired contract is not in it."""
+        from database.token_db import get_token
+
+        exchange, symbol = symkey.split(":", 1)
         try:
-            self._ws.subscribe(symbols, mode=SUBSCRIBE_MODE)  # blocking (off-lock)
-            with self._lock:
-                self._subscribed |= symkeys
-        except Exception as e:
-            logger.warning("Scalping risk monitor subscribe failed: %s", e)
+            return get_token(symbol, exchange) is not None
+        finally:
+            self._remove_session("database.symbol")
 
     def _unsubscribe(self, symkeys: set[str]) -> None:
         if not symkeys or self._ws is None:
@@ -730,6 +1000,38 @@ class ScalpingRiskMonitor:
             self._subscribed.clear()
         if syms:
             self._subscribe(syms)
+
+    def _on_error(self, _data: dict) -> None:
+        """Look after the stops when the client was refused, such as for an old API key."""
+        with self._lock:
+            is_missing = bool(self._without_prices())
+        if is_missing:
+            self._look_later()
+
+    def _on_unsubscribe(self, data: dict) -> None:
+        """Get back the prices of a stop that another part of the app unsubscribed.
+
+        The connection is shared and does not count who needs a symbol. Taken
+        away a second time soon after, they are asked for again after a wait.
+        """
+        gone = {
+            _symkey(s.get("symbol"), s.get("exchange"))
+            for s in data.get("successful") or ()
+            if s.get("mode", SUBSCRIBE_MODE) == SUBSCRIBE_MODE
+        }
+        now = time.monotonic()
+        with self._lock:
+            self._subscribed -= gone
+            lost = gone & _symkeys(self._states.values())
+            if not lost:
+                return
+            recently = {k: t for k, t in self._taken_at.items() if now - t <= QUIET_SEC}
+            self._taken_at = recently | dict.fromkeys(lost, now)
+        if lost.isdisjoint(recently):
+            with self._sync_lock:
+                self._sync_soon()
+        else:
+            self._look_later()
 
     # ------------------------------------------------------------------ tick handler
     def _on_tick(self, data: dict) -> None:
@@ -781,6 +1083,7 @@ class ScalpingRiskMonitor:
                     or result["lowest_price"] != state.get("lowest_price")
                 )
                 if moved:
+                    state.setdefault(OWN_LEVELS, {_level(state)})
                     state["current_sl"] = result["current_sl"]
                     state["highest_price"] = result["highest_price"]
                     state["lowest_price"] = result["lowest_price"]
@@ -802,14 +1105,16 @@ class ScalpingRiskMonitor:
         # tick). MUST carry `mode` or the upsert would write the wrong row.
         # Called without the lock held; only the throttle bookkeeping takes it.
         now = time.monotonic()
+        own_levels = state.get(OWN_LEVELS, set())
         with self._lock:
             if key not in self._states or now - self._last_persist.get(key, 0.0) < PERSIST_THROTTLE_SEC:
                 return
             self._last_persist[key] = now
+            own_levels.add(_level(state))
         try:
             from database.scalping_db import upsert_sl_state
 
-            upsert_sl_state(
+            saved = upsert_sl_state(
                 {
                     "symbol": state["symbol"],
                     "exchange": state["exchange"],
@@ -820,6 +1125,11 @@ class ScalpingRiskMonitor:
                     "lowest_price": state.get("lowest_price"),
                 }
             )
+            with self._lock:
+                if saved is None:
+                    own_levels.discard(_level(state))
+                elif not self._syncs_in_flight:
+                    own_levels.intersection_update({_level(state)})
         except Exception as e:
             logger.debug("Trailing persist failed for %s: %s", key, e)
         finally:
@@ -1639,12 +1949,16 @@ class ScalpingRiskMonitor:
             self._in_background(self._remind, run)
 
     def unfinished_exits(self, mode: str) -> dict[tuple[str, str, str], StopExit]:
-        """The exits of a trading mode that need the trader or are tried again, by leg."""
+        """The exits of a trading mode that need the trader or are tried again, by leg.
+
+        Whether or not that mode's stops are watched yet, because the page asks
+        as soon as OpenAlgo was switched to it.
+        """
         with self._lock:
             return {
-                (state["symbol"], state["exchange"], state["product"]): unfinished
-                for key, state in self._states.items()
-                if (unfinished := self._exits.get((key, mode))) is not None and unfinished.state
+                _leg_of(key): unfinished
+                for (key, exit_mode), unfinished in self._exits.items()
+                if exit_mode == mode and unfinished.state
             }
 
     def save_stop(self, stop: dict) -> dict | None:
@@ -1654,6 +1968,9 @@ class ScalpingRiskMonitor:
         Close is under way, or an exit has sold a part and is tried again, it is
         still for the position that is being closed: that takes the new level,
         and nothing is armed again.
+
+        Raises:
+            SQLAlchemyError: The stop until now could not be read. Nothing has changed.
         """
         from database.scalping_db import upsert_sl_state
 
@@ -1765,7 +2082,7 @@ class ScalpingRiskMonitor:
 
         with self._lock:
             watched = self._states.get(_slkey(*leg))
-        if watched is not None:
+        if watched is not None and watched.get("mode") == mode:
             return watched
         stored = get_active_sl_states(mode)
         return next((s for s in stored if (s["symbol"], s["exchange"], s["product"]) == leg), None)
@@ -2488,6 +2805,14 @@ class ScalpingRiskMonitor:
         finally:
             self._remove_session("database.settings_db")
 
+    def _is_logged_out(self) -> bool:
+        from utils.broker_keys import is_logged_out
+
+        try:
+            return is_logged_out()
+        finally:
+            self._remove_session("database.auth_db")
+
     def _resolve_api_key(self) -> str | None:
         from database.auth_db import get_api_key_for_tradingview
         from database.user_db import find_user_by_username
@@ -2499,6 +2824,7 @@ class ScalpingRiskMonitor:
             return get_api_key_for_tradingview(user.username)
         finally:
             self._remove_session("database.user_db")
+            self._remove_session("database.auth_db")
 
     def _resolve_auth(self):
         """Resolve (api_key, auth_token, broker) for positionbook + exits.
@@ -2568,7 +2894,7 @@ def start_scalping_risk_monitor() -> None:
 
 
 def notify_sl_changed() -> None:
-    """Event hook: an SL was saved/deleted — reconcile the watched symbol set.
+    """Event hook: an SL was saved/deleted or the mode set: reconcile the watched symbol set.
 
     Non-blocking: schedules the reconcile on the monitor's background worker so the
     HTTP request that triggered it returns immediately (sync() does blocking WS

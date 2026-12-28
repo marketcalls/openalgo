@@ -344,8 +344,12 @@ def upsert_sl_state(
             _give_stop_exit_to(row)
         else:
             _forget_stop_exit(symbol, exchange, product, mode)
+        # Read back before the commit: a read that fails after it would call a saved stop unsaved.
+        db_session.flush()
+        db_session.refresh(row)
+        saved = _to_dict(row)
         db_session.commit()
-        return _to_dict(row)
+        return saved
     except Exception as e:
         logger.exception(f"Error upserting scalping SL state: {e}")
         db_session.rollback()
@@ -356,16 +360,19 @@ def get_active_sl_states(mode: str | None = None) -> list[dict]:
     """Return active SL states, optionally scoped to a trading mode.
 
     Pass mode="analyze" or "live" to segregate sandbox SLs from live SLs.
+
+    Raises:
+        sqlalchemy.exc.SQLAlchemyError: They could not be read, which is not
+            the same as none.
     """
     try:
         q = db_session.query(ScalpingSLState).filter_by(is_active=True)
         if mode is not None:
             q = q.filter_by(mode=mode)
         return [_to_dict(r) for r in q.all()]
-    except Exception as e:
-        logger.exception(f"Error fetching scalping SL states: {e}")
+    except Exception:
         db_session.rollback()
-        return []
+        raise
 
 
 def delete_sl_state(symbol: str, exchange: str, product: str, mode: str | None = None) -> bool:

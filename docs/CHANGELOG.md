@@ -364,6 +364,31 @@ For the stops you set on `/scalping`, with every broker.
   starts. Your saved stops stay as they are, and they fire even where that table
   cannot be added.
 
+### Scalping: every stop on the page is watched
+
+A stop-loss, target or trailing stop could be shown on `/scalping` although
+nothing watched its price, so it did not fire.
+
+- **After a switch between Analyze and Live**, the stops of the mode you switch
+  to are watched at once, wherever you switch: page, API, Telegram or assistant.
+  Before, that took until you saved or removed a stop.
+- **When OpenAlgo starts before the broker login**, the stops are watched within about a
+  minute after you log in. Before, that also took until the next save.
+- **When the feed refuses a contract, or another part of OpenAlgo unsubscribes
+  it**, OpenAlgo asks for its prices again. A stop that has none is named once in
+  the log.
+- **After a new broker login or a new API key**, stops and strategies get their
+  live prices back by themselves, within about half a minute of the login. While
+  the broker is logged out, OpenAlgo no longer keeps signing in with the old token.
+- A trailed level stays where it was after a switch there and back, and a stop
+  never acts in the other mode.
+- If the stops cannot be read, `/scalping` says so instead of showing none, and
+  those watched so far stay on.
+- **A stop that was stored is called saved**, also when the database fails right
+  after it. Before, the page said that it had failed, and nothing watched it.
+- **A second install on one server** (`install-multi.sh`) now takes the prices for
+  these stops and for strategies from its own feed, not from the first install's.
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
