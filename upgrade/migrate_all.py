@@ -77,7 +77,7 @@ MIGRATIONS = [
     ("migrate_health_process_details.py", "Health Metrics Process Details"),
     ("migrate_master_contract_stats.py", "Master Contract Smart Download"),
     ("migrate_contract_value.py", "Contract Value Column for Crypto"),
-    ("migrate_market_holidays.py", "2026 Market Holiday Calendar Update"),
+    ("migrate_market_holidays.py", "Market Holiday Calendar, 2026 and 2027"),
     ("migrate_leverage.py", "Leverage Configuration for Crypto"),
     ("migrate_samco_auth.py", "Samco 2FA Authentication"),
     ("migrate_zerodha_new_exchanges.py", "Zerodha NCO/GLOBAL_INDEX & GIFTNIFTY Cleanup"),
@@ -115,6 +115,7 @@ MIGRATIONS = [
     ("migrate_alert_openalgo_updates.py", "OpenAlgo Updates Alert Group on Saved Channels"),
     ("migrate_agent_approval_levels.py", "Agent Approval Levels for Every Tool"),
     ("migrate_agent_send_places.py", "Agent Also Send To Slack or Discord Keeps Its Alert Channel"),
+    ("migrate_strategy_book_modes.py", "Strategy Book Keeps Live and Sandbox Apart"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,

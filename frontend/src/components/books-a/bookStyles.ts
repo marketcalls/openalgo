@@ -7,26 +7,29 @@
 export { MICRO, MISSING, RULE } from '@/lib/classes'
 
 /*
- * Below 1024 a book table is wider than the screen: its symbol and action
- * columns stay pinned and the rest scroll between them. A pinned cell needs
- * its own ground, so the scrolled cells pass beneath it.
+ * Below 1280 a book table can be wider than the screen: its symbol and action
+ * columns stay pinned and the rest scroll between them. From there to 1536 it
+ * fits until its figures are long, beside the open rail first, so the columns
+ * stay pinned but draw no hairline. A pinned cell needs its own ground, so the
+ * scrolled cells pass beneath it.
  */
-const PIN = 'max-lg:sticky max-lg:z-10'
-export const PIN_START = `${PIN} max-lg:left-0 max-lg:shadow-[inset_-1px_0_0_0_var(--color-line)]`
-export const PIN_END = `${PIN} max-lg:right-0 max-lg:shadow-[inset_1px_0_0_0_var(--color-line)]`
+const PIN = 'max-2xl:sticky max-2xl:z-10'
+export const PIN_START = `${PIN} max-2xl:left-0 max-xl:shadow-[inset_-1px_0_0_0_var(--color-line)]`
+export const PIN_END = `${PIN} max-2xl:right-0 max-xl:shadow-[inset_1px_0_0_0_var(--color-line)]`
 /** The ground of a pinned header cell. */
-export const PIN_HEAD = 'max-lg:bg-raised'
+export const PIN_HEAD = 'max-2xl:bg-raised'
 /** The ground of a pinned body cell, which follows its row's hover. */
-export const PIN_BODY = 'max-lg:bg-surface max-lg:[tr:hover>&]:bg-raised'
+export const PIN_BODY =
+  'max-2xl:bg-surface max-2xl:transition-colors max-2xl:[tr:hover>&]:bg-raised'
 /**
  * The ground of a pinned cell in a group row. The row is a translucent raised
  * tint over the surface, so the cell lays the same tint over an opaque surface
  * and the scrolled totals pass beneath it unseen.
  */
 export const PIN_GROUP =
-  'max-lg:bg-surface max-lg:bg-linear-to-r max-lg:from-raised/60 max-lg:to-raised/60 max-lg:[tr:hover>&]:bg-raised max-lg:[tr:hover>&]:bg-none'
+  'max-2xl:bg-surface max-2xl:bg-linear-to-r max-2xl:from-raised/60 max-2xl:to-raised/60 max-2xl:[tr:hover>&]:bg-raised max-2xl:[tr:hover>&]:bg-none'
 /** The ground of a pinned footer cell. */
-export const PIN_FOOT = 'max-lg:bg-raised'
+export const PIN_FOOT = 'max-2xl:bg-raised'
 
 /**
  * Profit above zero, loss below, ink at zero: the tone of a money figure, shared

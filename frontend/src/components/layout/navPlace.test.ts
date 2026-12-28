@@ -234,7 +234,7 @@ describe('pageHeading', () => {
     ['/action-center', 'Action Center'],
     ['/devices', 'Connected devices'],
     ['/playground', 'Playground'],
-    ['/trading', 'Trading'],
+    ['/charts', 'Charts'],
     ['/agent', 'Agent'],
     ['/agent/c/42', 'Agent'],
     ['/agent/inbox', 'Agent'],
@@ -272,7 +272,7 @@ describe('getPageTitle', () => {
 
   it('leaves the tab of a page the map does not name as plain OpenAlgo', () => {
     // The top bar takes these from the navigation; the tab stays plain OpenAlgo.
-    for (const pathname of ['/devices', '/alerts', '/trading', '/agent', '/arbitrage']) {
+    for (const pathname of ['/devices', '/alerts', '/charts', '/agent', '/arbitrage']) {
       expect(getPageTitle(pathname), pathname).toBe('OpenAlgo')
     }
   })

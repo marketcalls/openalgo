@@ -45,7 +45,7 @@ export interface BotSidePanelProps {
   onSelectChat: (id: number) => void
   onNewChat: (botId: number | null) => void
   onDeleted: (id: number) => void
-  /** Cover the page it opens on at every width, as on the /trading panel. */
+  /** Cover the page it opens on at every width, as on the /charts panel. */
   covers?: boolean
 }
 

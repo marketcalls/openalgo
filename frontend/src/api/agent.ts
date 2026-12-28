@@ -806,7 +806,7 @@ export interface Bot {
 
 /**
  * The built-in bot every chat without a bot of its own belongs to, and the one
- * the /trading panel runs: every field of a bot under id null. It is never
+ * the /charts panel runs: every field of a bot under id null. It is never
  * archived or deleted.
  */
 export type BuiltinBot = Omit<Bot, 'id'> & { id: null }
@@ -2164,7 +2164,7 @@ export interface InboxItem {
   settled_at: string | null
   outcome: string | null
   created_at: string
-  /** Where its conversation was asked: the Agent chat, or the Trading page's panel (`chart`). */
+  /** Where its conversation was asked: the Agent chat, or the Charts page's panel (`chart`). */
   surface?: AgentSurface | null
 }
 

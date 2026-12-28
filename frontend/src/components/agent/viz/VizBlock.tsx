@@ -6,7 +6,7 @@
  *
  * | kind | engine | already used by |
  * | --- | --- | --- |
- * | `candles` | `openalgo-charts` | the `/trading` terminal |
+ * | `candles` | `openalgo-charts` | the `/charts` terminal |
  * | `plotly` | `Plot2D` / `Plot3D` | `/strategybuilder` and the option pages |
  * | `openui` | OpenUI genui-lib | new here |
  * | `instrument` | `openalgo-charts`, through `CandleViz` | as above |

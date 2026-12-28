@@ -205,21 +205,6 @@ const FADE_CELL = 'md:max-xl:before:from-surface md:max-xl:group-hover/row:befor
 // The last scrolling column keeps clear of the fade once scrolled to the end.
 const CLEAR_FADE = 'md:max-xl:pr-4!'
 
-/*
- * The table's own 8px scrollbar from 768 to 1279, a second cue that it
- * scrolls. The app draws every bar thin, and a Mac shows a thin bar only while
- * it moves. Where the engine styles ::-webkit-scrollbar, this container takes
- * those styles instead, which are always drawn, with the app's own thumb.
- * Other engines keep the app's thin bar. The app's scrollbar rules sit outside
- * any layer, so these need ! to win; each is written out whole so Tailwind
- * finds it.
- */
-const TABLE_SCROLLBAR = cn(
-  'md:max-xl:supports-[selector(::-webkit-scrollbar)]:[&>[data-slot=table-container]]:[scrollbar-width:auto]!',
-  'md:max-xl:supports-[selector(::-webkit-scrollbar)]:[&>[data-slot=table-container]]:[scrollbar-color:auto]!',
-  'md:max-xl:[&>[data-slot=table-container]::-webkit-scrollbar]:h-2!'
-)
-
 export default function OrderBook() {
   const { apiKey, user } = useAuthStore()
   const { isCrypto } = useSupportedExchanges()
@@ -667,7 +652,7 @@ export default function OrderBook() {
           {tab === 'orders' && phone && orderTools}
         </div>
 
-        <TabsContent value="orders" className={TABLE_SCROLLBAR}>
+        <TabsContent value="orders">
           {/* Active Filters Bar */}
           {hasActiveFilters && <ActiveFiltersRow values={statusFilter} onClear={clearFilters} />}
 

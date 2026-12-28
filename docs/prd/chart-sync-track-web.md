@@ -1,10 +1,10 @@
 # Chart Sync track: web
 
 One of three chart sync tracks built at the same time
-([chart-sync-plan.md](chart-sync-plan.md)). This track makes `/trading` save its
+([chart-sync-plan.md](chart-sync-plan.md)). This track makes `/charts` save its
 chart setup to the server: the terminal's change signal and listings, the pure
 builder that touches only what changed, the save hook with its first run and
-its bookkeeping, and the wiring on the trading page. It needs nothing from
+its bookkeeping, and the wiring on the Charts page. It needs nothing from
 device sign-in and shares no file with the
 [server store](chart-sync-track-server-store.md) or
 [server modules](chart-sync-track-server-modules.md) tracks. It talks to the
@@ -16,7 +16,7 @@ changed" and "Custom indicators and OpenScript"), "Contexts", "The document",
 "Limits", "Merge rules" (the reply), "Several browsers" and "Web write path"
 in full; the second review's table in "Review resolution"; the plan's "Before
 starting", "Shared interfaces" and "Test conventions"; CLAUDE.md in full,
-especially "/trading is a full-screen terminal", "Custom chart indicators" and
+especially "/charts is a full-screen terminal", "Custom chart indicators" and
 the frontend build rules.
 
 ## Setup
@@ -40,7 +40,7 @@ the frontend build rules.
 ## Binding rule
 
 A trader with no device reading charts sees **no behaviour change** in
-`/trading` except that their state is also saved to the server: no new toast,
+`/charts` except that their state is also saved to the server: no new toast,
 no new menu entry, no wait, **no slower chart**, no lost drawing, nothing on
 screen. Every chart sync message and the "Send this browser's charts to your
 devices" entry are shown only while the server reports `devices_reading:

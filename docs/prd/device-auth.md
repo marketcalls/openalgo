@@ -1530,7 +1530,7 @@ defaults):
 ## Follow-up: chart sync
 
 **Designed in [chart-sync.md](chart-sync.md) and built with OpenAlgo
-2.0.3.7.** The web's `/trading` saves its chart setup to the server (one way:
+2.0.3.7.** The web's `/charts` saves its chart setup to the server (one way:
 the web is the single source of truth) and devices with Charts read it on
 every app open; `read:charts` is grantable and ticked by default, discovery
 carries the `chart_sync` block, and the web learns whether any device reads
@@ -1539,7 +1539,7 @@ built-in indicators, OpenScript studies, settings and drawings, and no custom
 JavaScript indicator (chart-sync.md, open point 1). The rest of this section is
 what this design set out for it, kept for the record.
 
-A later feature syncs the `/trading` chart state (indicators and their
+A later feature syncs the `/charts` chart state (indicators and their
 settings, layouts, drawings) across the web, the mobile app and the TV app, and
 makes the trader's custom indicators (`strategies/indicators`, served by
 `blueprints/custom_indicators.py`) and OpenScript studies and strategies
@@ -1547,7 +1547,7 @@ makes the trader's custom indicators (`strategies/indicators`, served by
 Today that state lives only in the browser's `localStorage`
 (`frontend/src/lib/trading/terminal.ts`, a namespace per pane, through a
 pluggable preferences storage). Per the owner, it **syncs on app open**: the
-first sign-in imports the web's `/trading` state, and every time the app opens
+first sign-in imports the web's `/charts` state, and every time the app opens
 it syncs with the OpenAlgo web. There is no live push between devices.
 
 What it will need from this feature, all provided or reserved here:

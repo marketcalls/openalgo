@@ -337,7 +337,7 @@ class BrokerData:
 
         Nuvama's bars are clock-aligned: its 1h bars start 09:00, 10:00, and
         its 15m bars on Muhurat day (session 14:20) start 14:00, 14:15. The
-        /trading chart refuses a whole history request when one source bar is
+        /charts chart refuses a whole history request when one source bar is
         off its session grid ("Unknown source candle boundaries") while
         deriving 45m, 2h, 3h, 4h and the like, and shows only live bars.
 

@@ -1,6 +1,6 @@
 """Tradejini history: every candle satisfies low <= open, close <= high.
 
-/trading rejects the whole series over one bad bar ("History contains an
+/charts rejects the whole series over one bad bar ("History contains an
 invalid candle"). Tradejini's chart API returned MCX GOLDPETAL30NOV26FUT 1m at
 2026-10-27 09:00 with open=14328 below low=14334.
 """

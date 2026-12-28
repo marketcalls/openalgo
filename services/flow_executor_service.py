@@ -227,7 +227,7 @@ _locks_mutex = threading.Lock()
 # it: the websocket client is a process-wide singleton whose subscription set
 # outlives every run, so a workflow reading `{{webhook.symbol}}` accumulated one
 # per distinct symbol until the adapter ceiling (1000 x 3) was reached, after
-# which new subscriptions from /trading, the sandbox engine and the API began
+# which new subscriptions from /charts, the sandbox engine and the API began
 # failing. Deactivating or deleting the workflow now gives them back.
 _workflow_subscriptions: dict[int, set[tuple[str, str, str]]] = {}
 _workflow_subscriptions_lock = threading.Lock()
@@ -2106,6 +2106,7 @@ class NodeExecutor:
         `strategy` defaults to this workflow's name, which is also the tag its
         order nodes apply, so the common case needs no configuration.
         """
+        from database.strategy_book_undecided import how_to_settle
         from services.strategy_pnl_service import get_strategy_pnl
 
         strategy = self.get_str(node_data, "strategy", "") or self.default_strategy
@@ -2115,14 +2116,21 @@ class NodeExecutor:
             return result
 
         self.log(
-            f"Strategy P&L [{strategy}]: realized={result.get('realized')} "
-            f"unrealized={result.get('unrealized')} total={result.get('total')} "
-            f"openQty={result.get('open_quantity')}"
+            f"Strategy P&L [{strategy}, {result['mode'].title()}]: "
+            f"realized={result.get('realized')} unrealized={result.get('unrealized')} "
+            f"total={result.get('total')} openQty={result.get('open_quantity')}"
         )
         if result.get("unpriced_legs"):
             self.log(
                 f"{result['unpriced_legs']} open leg(s) had no live price and were "
                 "excluded from unrealized P&L",
+                "warning",
+            )
+        if result.get("undecided_legs"):
+            self.log(
+                f"{result['undecided_legs']} leg(s) from before Live and Sandbox trades were kept "
+                "apart are included and may hold trades of the other mode. "
+                f"{how_to_settle(strategy)}",
                 "warning",
             )
         self.store_output(node_data, result)

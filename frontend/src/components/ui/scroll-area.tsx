@@ -11,12 +11,15 @@ function ScrollArea({
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
+      // Mounted whenever the content overflows, so the mouse can find it. ScrollBar draws it in
+      // use, and lets a finger through to the content, which it would otherwise not scroll.
+      type="auto"
       className={cn('relative', className)}
       {...props}
     >
       <ScrollAreaPrimitive.Viewport
         data-slot="scroll-area-viewport"
-        className="focus-visible:ring-ring size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-inset"
+        className="peer focus-visible:ring-ring size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-inset"
       >
         {children}
       </ScrollAreaPrimitive.Viewport>
@@ -36,7 +39,7 @@ function ScrollBar({
       data-slot="scroll-area-scrollbar"
       orientation={orientation}
       className={cn(
-        'flex touch-none transition-colors select-none',
+        'flex touch-none opacity-0 transition-opacity duration-120 ease-out select-none peer-data-scrolling:opacity-100 hover:opacity-100 active:opacity-100 pointer-coarse:pointer-events-none',
         orientation === 'vertical' && 'h-full w-2',
         orientation === 'horizontal' && 'h-2 flex-col',
         className

@@ -87,6 +87,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from utils import real_threading as _real_threading
+from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -114,6 +115,20 @@ STALE = "stale"
 #: Subscription mode. LTP is the cheapest mode the proxy offers and the only
 #: field the risk engine reads.
 SUBSCRIBE_MODE = "LTP"
+
+#: Between attempts to replace a websocket client that ended for good.
+REPLACE_WS_SEC = 60.0
+
+
+def _has_ended(ws) -> bool:
+    """Whether a websocket client stopped for good, rather than being between reconnects.
+
+    A client without ``alive`` (a test double) falls back to ``connected``.
+    """
+    alive = getattr(ws, "alive", None)
+    if alive is None:
+        alive = getattr(ws, "connected", True)
+    return not alive
 
 
 def _env_float(name: str, default: float) -> float:
@@ -302,6 +317,8 @@ class RiskTickFeed:
         self._ws_lock = threading.Lock()
         self._ws = None
         self._ws_callbacks_registered = False
+        self._replace_thread: threading.Thread | None = None
+        self._replace_not_before = 0.0
 
         # REAL, because on_tick may run on the asyncio loop's OS thread.
         self._queue = _real_threading.Queue(maxsize=TICK_QUEUE_MAX)
@@ -831,6 +848,7 @@ class RiskTickFeed:
         while self._running:
             try:
                 self._poll_once()
+                self._replace_ended_ws()
             except Exception:
                 logger.exception("Strategy tick poll loop error")
             self._sleep(self.poll_interval_sec)
@@ -852,10 +870,10 @@ class RiskTickFeed:
         """
         with self._lifecycle_lock:
             self._running = False
-            drain, poll = self._drain_thread, self._poll_thread
-            self._drain_thread = self._poll_thread = None
+            threads = self._drain_thread, self._poll_thread, self._replace_thread
+            self._drain_thread = self._poll_thread = self._replace_thread = None
 
-        for thread in (drain, poll):
+        for thread in threads:
             if thread is not None and thread.is_alive():
                 # Green under eventlet, so this join yields; the timeout is
                 # there for the dev server, where it is a real thread.
@@ -969,20 +987,49 @@ class RiskTickFeed:
             )
         self._emit(events)
 
+    def _replace_ended_ws(self) -> None:
+        """Subscribe every symbol on a new client when the held one ended for good.
+
+        On a thread of its own: a connect can take 20 seconds, and until it is
+        done the calling poll loop has the only prices.
+        """
+        now = self._clock()
+        if self._ws is None or not _has_ended(self._ws) or now < self._replace_not_before:
+            return
+        if self._replace_thread is not None and self._replace_thread.is_alive():
+            return
+        with self._lock:
+            pairs = [(s.symbol, s.exchange) for s in self._symbols.values()]
+        if not pairs:
+            return
+        self._replace_not_before = now + REPLACE_WS_SEC
+        self._replace_thread = threading.Thread(
+            target=self._subscribe_if_logged_in,
+            args=(pairs,),
+            name="strategy-tick-connect",
+            daemon=True,
+        )
+        self._replace_thread.start()
+
+    def _subscribe_if_logged_in(self, pairs: list[tuple[str, str]]) -> None:
+        from utils.broker_keys import is_logged_out
+
+        with session_cleanup():
+            if self._running and not is_logged_out():
+                self._ws_subscribe(pairs)
+
     def _ensure_ws(self):
         """The shared websocket client, or None. Caller holds ``_ws_lock``.
 
         A held client is kept while it is ``alive`` (running, loop thread up),
         even between reconnects, and fetched again once it has stopped for
-        good: get_websocket_client then hands out its replacement. A client
-        without ``alive`` (a test double) falls back to ``connected``.
+        good: get_websocket_client then hands out its replacement. It can have
+        stopped because its API key is no longer valid, so the key is read anew.
         """
         if self._ws is not None:
-            alive = getattr(self._ws, "alive", None)
-            if alive is None:
-                alive = getattr(self._ws, "connected", True)
-            if alive:
+            if not _has_ended(self._ws):
                 return self._ws
+            self._api_key = None
         api_key = self._resolve_api_key()
         if not api_key:
             return None

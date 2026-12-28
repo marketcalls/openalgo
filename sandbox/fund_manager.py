@@ -37,6 +37,7 @@ from database.sandbox_db import (
     db_session,
     get_config,
 )
+from database.strategy_book_db import clear_sandbox_book
 from database.token_db import get_symbol_info
 from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
@@ -381,6 +382,7 @@ class FundManager:
                 SandboxPositions.query.filter_by(user_id=self.user_id).delete()
                 SandboxHoldings.query.filter_by(user_id=self.user_id).delete()
                 db_session.commit()
+                clear_sandbox_book(self.user_id, orders_deleted=False)
 
                 logger.info(
                     f"Funds reset successfully for user {self.user_id} (Reset #{funds.reset_count})"
