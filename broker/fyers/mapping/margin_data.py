@@ -2,6 +2,7 @@
 # Mapping Fyers Margin API
 
 from broker.fyers.mapping.transform_data import (
+    LotQuantityError,
     map_action,
     map_order_type,
     map_product_type,
@@ -92,6 +93,9 @@ def transform_margin_positions(positions):
                 f"Successfully transformed position: {symbol} ({exchange}) -> {br_symbol_str}"
             )
 
+        except LotQuantityError:
+            # Not skipped: a basket priced without one of its legs gets the wrong margin.
+            raise
         except Exception as e:
             logger.error(f"Error transforming position: {position}, Error: {e}")
             skipped_positions.append(f"{position.get('symbol', 'unknown')} - Error: {str(e)}")

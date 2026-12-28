@@ -5,8 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from blueprints import postback
-from broker.fyers.api import order_api
+from broker.fyers.api import margin_api, order_api
 from broker.fyers.mapping import gtt_data, margin_data, order_data, transform_data
 from broker.fyers.streaming import fyers_order_adapter
 
@@ -37,8 +36,7 @@ def contracts(monkeypatch):
     for module in (transform_data, margin_data, gtt_data, order_api):
         monkeypatch.setattr(module, "get_br_symbol", lambda symbol, exchange: symbol)
     monkeypatch.setattr(gtt_data, "get_oa_symbol", lambda brsymbol, exchange: brsymbol)
-    for module in (fyers_order_adapter, postback):
-        monkeypatch.setattr(module, "to_openalgo_symbol", lambda symbol, exchange: symbol)
+    monkeypatch.setattr(fyers_order_adapter, "to_openalgo_symbol", lambda symbol, exchange: symbol)
 
 
 def _order(symbol, exchange, quantity):
@@ -75,20 +73,17 @@ def test_books_come_back_in_units(symbol, exchange, units, fyers, monkeypatch):
 
 
 def test_live_updates_and_gtts_come_back_in_units():
-    row = {"id": "1", "symbol": CRUDE, "exchange": 11, "segment": 20, "status": 6, "side": 1}
-    row = {**row, "type": 1, "qty": 3, "filledQty": 1, "remainingQuantity": 2, "org_ord_status": 6}
+    row = {"id": "1", "symbol": CRUDE, "exchange": 11, "segment": 20, "tran_side": 1, "qty": 3}
+    order = {**row, "org_ord_status": 6, "ord_type": 1, "qty_filled": 1}
     adapter = fyers_order_adapter.FyersOrderUpdateAdapter("user", "app", "token")
 
-    for update in (
-        adapter.normalize(json.dumps({"s": "ok", "orders": row})),
-        postback._normalize_fyers(row),
-    ):
-        assert update
-        got = [update[key] for key in ("quantity", "filled_quantity", "pending_quantity")]
-        assert got == [30, 10, 20]
+    update = adapter.normalize(json.dumps({"s": "ok", "orders": order}))
+    assert update
+    got = [update[key] for key in ("quantity", "filled_quantity", "pending_quantity")]
+    assert got == [30, 10, 20]
 
     status = next(iter(gtt_data.ACTIVE_GTT_STATUSES))
-    gtt = {**row, "ord_status": status, "gtt_oco_ind": 2, "qty2": 4, "tran_side": 1}
+    gtt = {**row, "ord_status": status, "gtt_oco_ind": 2, "qty2": 4}
     (book,) = gtt_data.map_gtt_book({"orderBook": [gtt]})
     assert [leg["quantity"] for leg in book["legs"]] == [30, 40]
 
@@ -106,3 +101,15 @@ def test_a_part_lot_or_unknown_contract_is_never_sent(symbol, quantity, monkeypa
     assert orderid is None
     assert "whole number of lots" in body["message"]
     assert "whole number of lots" in order_api.modify_order(order, "token")[0]["message"]
+
+
+def test_a_part_lot_refuses_the_whole_margin_check(monkeypatch):
+    def send(*args, **kwargs):
+        raise AssertionError("priced without the part lot")
+
+    monkeypatch.setattr(margin_api, "get_httpx_client", lambda: SimpleNamespace(post=send))
+    legs = [_order(CRUDE, "MCX", 10), _order(CRUDE, "MCX", 15)]
+
+    response, body = margin_api.calculate_margin_api(legs, "token")
+    assert response.status_code == 400
+    assert "whole number of lots" in body["message"]

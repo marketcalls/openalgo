@@ -7,6 +7,10 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 
+class LotQuantityError(ValueError):
+    """A quantity that is not a whole number of lots."""
+
+
 def _lot_size(symbol, exchange):
     """Units in a Fyers quantity of 1: Fyers counts MCX and CDS in lots, the rest in units."""
     if exchange not in ("MCX", "CDS"):
@@ -19,7 +23,7 @@ def to_fyers_qty(quantity, symbol, exchange):
     """OpenAlgo units to Fyers quantity. Refuses a part lot rather than resize the order."""
     size = _lot_size(symbol, exchange)
     if not size or int(quantity) % size:
-        raise ValueError(f"Quantity {quantity} is not a whole number of lots of {symbol}")
+        raise LotQuantityError(f"Quantity {quantity} is not a whole number of lots of {symbol}")
     return int(quantity) // size
 
 
