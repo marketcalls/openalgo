@@ -2,7 +2,7 @@
  * Option Greeks: the ATM call's and put's IV, Delta, Theta, Vega and Gamma over
  * the session, one tab per metric, the call beside the put.
  *
- * Drawn by openalgo-charts, the engine /trading uses, driven the way the other
+ * Drawn by openalgo-charts, the engine /charts uses, driven the way the other
  * read-only charts drive it (`BacktestChart`, `CandleViz`): `createChart` on a
  * host div per panel, the app's theme tokens through `buildChartTheme`, and a
  * theme change applied with `setTheme` rather than by rebuilding ten charts.

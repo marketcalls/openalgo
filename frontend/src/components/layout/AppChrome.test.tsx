@@ -5,7 +5,7 @@ import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UPDATE_STATUS_KEY } from '@/api/updateCheck'
-import { externalLinks, navItems, profileMenuItems } from '@/config/navigation'
+import { externalLinks, navGroups, navItems, profileMenuItems } from '@/config/navigation'
 import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
 import { useSessionStore } from '@/stores/sessionStore'
@@ -119,6 +119,103 @@ describe('AppChrome navigation style', () => {
       'page'
     )
     expect(screen.getByText('page body')).toBeInTheDocument()
+  })
+})
+
+describe('AppChrome account menu', () => {
+  const originalMatchMedia = window.matchMedia
+  const labels = new Map(navGroups.flatMap(({ items }) => items.map((i) => [i.href, i.label])))
+  const everyPage = [...labels.values()]
+
+  /** Answer every width query in rem as a screen this wide would. */
+  function screenWidth(px: number) {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => {
+      const width = Number(/([\d.]+)rem/.exec(query)?.[1]) * 16
+      return {
+        matches: query.startsWith('(min-width') ? px >= width : px < width,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }
+    })
+  }
+
+  async function openMenu() {
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open user menu' }))
+    return screen.findByRole('menu')
+  }
+
+  function names(menu: HTMLElement) {
+    return within(menu)
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent ?? '')
+  }
+
+  /** The pages this part of the frame links to. */
+  function linked(container: HTMLElement) {
+    return within(container)
+      .getAllByRole('link')
+      .map((link) => labels.get(link.getAttribute('href') ?? ''))
+  }
+
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia
+  })
+
+  it('holds only the account pages beside the rail, which lists every page', async () => {
+    screenWidth(1440)
+    renderChrome('/dashboard')
+
+    expect(linked(rail())).toEqual(expect.arrayContaining(everyPage))
+    expect(names(await openMenu())).toEqual(['Profile', 'API Key', 'Connected devices', 'Logout'])
+  })
+
+  it.each([
+    1440, 1100, 800,
+  ])('lists every page the top bar leaves out, each once, at %i', async (width) => {
+    screenWidth(width)
+    useThemeStore.setState({ nav: 'top' })
+    renderChrome('/dashboard')
+    const tabs = linked(screen.getByRole('navigation', { name: 'Pages' }))
+
+    const menu = await openMenu()
+    const pages = names(menu).filter((name) => name !== 'Logout')
+    expect([...tabs, ...pages].sort()).toEqual([...everyPage].sort())
+    const data = within(menu).getByRole('group', { name: 'Data' })
+    expect(names(data)).toEqual(['Historify', 'Search', 'Master Contract'])
+    expect(within(menu).getByRole('menuitem', { name: 'Docs' })).toHaveAttribute('target', '_blank')
+  })
+
+  it.each([
+    'rail',
+    'top',
+  ] as const)('holds only the account pages on a phone, whose menu button lists every page (%s)', async (nav) => {
+    screenWidth(390)
+    useThemeStore.setState({ nav })
+    renderChrome('/dashboard')
+
+    const menu = await openMenu()
+    expect(names(menu)).toEqual(['Profile', 'API Key', 'Connected devices', 'Logout'])
+    fireEvent.keyDown(menu, { key: 'Escape' })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Toggle menu' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Navigation Menu' })
+    expect(linked(sheet)).toEqual(expect.arrayContaining(everyPage))
+  })
+
+  it('changes with the navigation style, and hides what the broker does not have', async () => {
+    screenWidth(1440)
+    setBroker({ broker_type: 'crypto', leverage_config: false })
+    useThemeStore.setState({ nav: 'top' })
+    renderChrome('/dashboard')
+
+    const pages = names(await openMenu())
+    expect(pages).toContain('Action Center')
+    expect(pages).not.toContain('Holdings')
+    expect(pages).not.toContain('Leverage')
+
+    act(() => useThemeStore.setState({ nav: 'rail' }))
+    expect(names(await openMenu())).toEqual(['Profile', 'API Key', 'Connected devices', 'Logout'])
   })
 })
 

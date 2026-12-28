@@ -2,7 +2,7 @@
  * The dynamic ATM straddle over time, with the spot and the synthetic future
  * beside it.
  *
- * Drawn by openalgo-charts, the engine /trading uses, driven the way the other
+ * Drawn by openalgo-charts, the engine /charts uses, driven the way the other
  * read-only charts drive it (`BacktestChart`, `CandleViz`): `createChart` on a
  * host div and the app's theme tokens through `buildChartTheme`. The chart is
  * built once and restyled in place, so a theme switch or a series toggle keeps

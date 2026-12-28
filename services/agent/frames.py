@@ -357,7 +357,7 @@ class Viz(Frame):
     mid-turn:
 
     * `candles` renders through `openalgo-charts`, the same engine as
-      `/trading`, so an OHLC chart in chat is the chart the operator already
+      `/charts`, so an OHLC chart in chat is the chart the operator already
       knows, indicators included.
     * `plotly` renders through the shared `Plot2D` and `Plot3D` wrappers, the
       same ones `/strategybuilder` and the option analytics pages use. Its
@@ -456,7 +456,7 @@ class McpApp(Frame):
 
 @dataclass(frozen=True, slots=True)
 class ChartCommand(Frame):
-    """Commands for the `/trading` terminal to apply.
+    """Commands for the `/charts` terminal to apply.
 
     Attributes:
         commands: A list of chart commands, each a dict with an `op` key. The

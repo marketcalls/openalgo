@@ -428,7 +428,10 @@ ones named at the end of this section: no page sits in a centred container.
 - **Top bar**: 48px, sticky, `canvas` ground and a bottom hairline. The page
   title, with its parent for a sub-page, sits at the left; the update badge
   when there is one and the account controls (broker tag, mode plate, mode
-  switch, theme toggle, profile menu) sit at the right. Below 768px it is the
+  switch, theme toggle, profile menu) sit at the right. The profile menu holds
+  only the account's own pages where the rail or the phone menu lists the
+  others, and those others too, under the rail's headings, with the classic top
+  bar and in the chart terminal. Below 768px it is the
   phone bar, with a 44px menu button in front of the title. With the classic
   top bar, the navbar fills the same 48px band and the page title sits in a
   40px band under it.
@@ -444,7 +447,7 @@ ones named at the end of this section: no page sits in a centred container.
   `canvas` with a top hairline; its Menu item opens the grouped navigation in
   a sheet. The body keeps space above the bar.
 - The agent and the Historify charts fill the height between the bars and
-  scroll inside themselves. The chart terminal at `/trading` draws no frame:
+  scroll inside themselves. The chart terminal at `/charts` draws no frame:
   one toolbar band carries Dashboard and the same account controls. The Flow
   editor's canvas, the Historify page and the Playground draw no frame either,
   each with a band of its own.

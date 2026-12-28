@@ -283,7 +283,7 @@ class WhatsAppNotify(Resource):
             # This answered "status": "success" whatever the report said, so
             # "Delivered to 0, failed 1" went back under the same status as a
             # message that arrived. Every caller keys on the status: the chart
-            # alert in /trading records the channel as accepted and the trader
+            # alert in /charts records the channel as accepted and the trader
             # is told the alert went out, which is the one outcome worse than a
             # refusal. The failure text is already written for a trader, so it
             # is carried up as the message rather than summarised away.
@@ -305,7 +305,7 @@ class WhatsAppNotify(Resource):
                     # The lie worth fixing is the `status` field: a report of
                     # "Delivered to 0, failed 1" came back as "success", and
                     # every caller branches on that, including the chart alert
-                    # in /trading which then recorded the channel as accepted.
+                    # in /charts which then recorded the channel as accepted.
                     # That field is now truthful.
                     #
                     # The HTTP code is left alone. This endpoint is public and

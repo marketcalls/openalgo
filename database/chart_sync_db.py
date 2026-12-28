@@ -1,5 +1,5 @@
 # database/chart_sync_db.py
-"""The chart setup store: what the web's /trading last saved, for devices to read.
+"""The chart setup store: what the web's /charts last saved, for devices to read.
 
 Two tables in ``openalgo.db``:
 

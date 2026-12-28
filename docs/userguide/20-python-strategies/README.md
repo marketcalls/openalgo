@@ -9,7 +9,7 @@ For SDK methods, request fields and complete examples, use the [Python SDK refer
 ## Upload a Hosted Strategy
 
 1. Connect the intended broker and generate an [OpenAlgo API key](../09-api-key-management/README.md).
-2. Open **Python Strategies** from the profile menu, or visit `/python`.
+2. Open **Python Strategies** from the side rail, or visit `/python`.
 3. Choose **Add Strategy**, supply a name and upload a `.py` file (up to 1 MB). The page also offers an Example Strategy Template you can copy and edit.
 4. Choose the **Exchange**. The selector follows the broker's supported exchanges and initially uses its default. This choice controls the host's holiday calendar and trading window; your script must still send the correct symbol and exchange in each API request.
 5. Set the mandatory schedule and upload. Review the saved schedule on the strategy card before starting.

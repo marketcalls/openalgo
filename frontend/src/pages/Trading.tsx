@@ -1789,7 +1789,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
 
   const accountControls = (
     <div className={cn('flex shrink-0 items-center gap-1 pr-2 pl-0.5', ACCOUNT_HIT, PHONE_ACCOUNT)}>
-      <AccountControls variant="toolbar" />
+      <AccountControls variant="toolbar" menu="pages" />
     </div>
   )
 

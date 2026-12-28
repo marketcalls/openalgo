@@ -1,4 +1,4 @@
-"""The instrument facts /trading hands the OpenScript engine.
+"""The instrument facts /charts hands the OpenScript engine.
 
 The engine derives every session fact a script reads (``session.isFirstBar``,
 ``session.isLastBar``, the bar ``vwap`` restarts on) from one session record and

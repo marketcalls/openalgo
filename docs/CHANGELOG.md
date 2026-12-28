@@ -8,6 +8,27 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### The charting page is now Charts, at `/charts`
+
+- **Charts replaces Trading** as the page's name in the side rail, the top bar,
+  the phone bar and the tag on an agent chat opened beside the chart. Its
+  address is `/charts`.
+- **Old links keep working.** `/trading` in a bookmark, a chat or an alert opens
+  `/charts` with the symbol, or the agent chat, the link names.
+- **Upgrade from 2.0.4.4:** there is nothing to set. Layouts, drawings, studies,
+  alerts and watchlists stay as they are.
+
+### A shorter account menu beside the side rail
+
+- **The menu at the top right no longer repeats the side rail.** Beside the rail,
+  and on a phone, it holds Profile, API Key, Connected devices and Logout; the
+  rail and the phone menu list everything else.
+- **With the Top bar style and in the charting terminal it still lists every
+  page the bar has no tab for**, now under the rail's headings. No page is
+  harder to reach than before.
+- **Upgrade from 2.0.4.4:** there is nothing to set. If you opened a page such as
+  Holdings or Flow Editor from this menu, it is in the side rail.
+
 ### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
 
 - **The side rail folds from its top.** The icon beside the OpenAlgo name
@@ -53,7 +74,7 @@ your own data or on figures from a web page it opened.
   price, inflation, a volume in tonnes or a company's P&L statement may come
   from the web, labelled.
 - Before-and-after, interval and distribution charts stay readable on a phone
-  and in the /trading panel: each row's name and value stand above its plot.
+  and in the /charts panel: each row's name and value stand above its plot.
 - A report sent to Telegram, WhatsApp, Slack or Discord carries the figures the
   assistant wrote into a dashboard as its cards show them: the same totals,
   units, order and rows, with a count of the rows a card hides. It says first
@@ -217,7 +238,7 @@ one-time code. Neither needs a public address.
 Each bot has one approval level, Ask for approval, Approve for me or Full
 access, that decides when any of its tools asks you: OpenAlgo's own tools,
 connector tools and commands. A chat can choose its own level from its
-composer, also while the bot is working, and the /trading Assistant panel
+composer, also while the bot is working, and the /charts Assistant panel
 shows the built-in bot's. The command levels are now this one setting.
 
 - **Full access** runs strategy, OpenScript and flow saves and commands
@@ -253,12 +274,34 @@ shows the built-in bot's. The command levels are now this one setting.
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
   only with candles from about January 2024. A request that covered both sides
-  of that date failed whole, so AmiBroker and /trading showed no chart. Older
+  of that date failed whole, so AmiBroker and /charts showed no chart. Older
   candles now show an open interest of zero.
 - **Long daily history takes fewer Fyers requests**, because each one now asks
   for the 366 days Fyers allows. The Standard plan still allows 50 market data
   requests a minute, so loading many symbols at once can still wait, and
   AmiBroker may give up before the wait ends.
+
+### The 2027 market holidays
+
+- **The calendar has the 2027 holidays**, on every exchange: the ten weekdays
+  NSE and BSE close (Republic Day, Id-Ul-Fitr, Holi, Good Friday, Ambedkar
+  Jayanti, Ram Navami, Mahavir Jayanti, Bakri Id, Muharram, Diwali Laxmi Pujan),
+  the four on which only currency closes (19 February, 1 April, 7 April,
+  20 May), and MCX's sessions. MCX opens at 17:00 on most of them, is closed on
+  26 January and 26 March, and closes at 17:00 on 1 January. Python strategies,
+  Flow, routines, the charts and the API read them. Holidays on a Saturday or
+  Sunday are not listed, as nothing trades then.
+- **Diwali, 29 October 2027, is marked closed for now.** The exchanges announce
+  the Muhurat timings shortly before it, and a later update will add them.
+- **A day on which only some exchanges close no longer closes all of them.** If
+  a holiday names only currency, the market timings listed no exchange as open,
+  and Flow's trading-day check and the sandbox's daily P&L took the day as a
+  holiday. When a holiday leaves NSE open, every exchange it does not name now
+  keeps its usual hours, and "is it a holiday" asked without an exchange answers
+  for NSE. A day NSE is closed answers as before.
+- **Upgrade from 2.0.4.4:** there is nothing to set. The first start, or
+  `upgrade/migrate_all.py`, adds the 2027 holidays once. A holiday you entered
+  for 2027 yourself stays as it is, and one you delete later stays deleted.
 
 ### Nubra prices after the market closes
 
