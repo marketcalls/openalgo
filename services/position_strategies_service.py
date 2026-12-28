@@ -13,6 +13,7 @@ counted twice.
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -650,6 +651,7 @@ def _names(user_id: str, strategies: Iterable[str]) -> dict[str, str]:
     """What a person calls each strategy: its own name, or what its id stands for.
 
     A strategy that is called what a page is, or "Manual", says that it is a strategy.
+    No two strategies get the same name, because the page tells holders apart by it.
     """
     names = {strategy: strategy for strategy in strategies}
     if any(is_deployment_id(strategy) for strategy in names):
@@ -661,6 +663,10 @@ def _names(user_id: str, strategies: Iterable[str]) -> dict[str, str]:
         for routine in list_user_routines(user_id) or []:
             if strategy_of(routine["id"]) in names:
                 names[strategy_of(routine["id"])] = routine["name"]
+    used = Counter(name for strategy, name in names.items() if strategy not in PAGE_NAMES)
+    for strategy, name in names.items():
+        if used[name] > 1 and strategy != name:
+            names[strategy] = f"{name} ({strategy})"
     return {strategy: _own_name(strategy, name) for strategy, name in names.items()}
 
 

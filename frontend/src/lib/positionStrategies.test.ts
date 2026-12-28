@@ -237,11 +237,24 @@ describe('splitting a position between its holders', () => {
     ])
   })
 
-  it('takes the rounding of the broker for the same P&L, and adds up to it', () => {
+  it('takes the rounding of the broker for the same P&L, and shows its own', () => {
     const legs = [leg('EMA Cross', 100, { average_price: 812 }), page('Charts', 50)]
     const [, pages] = split({ average_price: 811.33, pnl: 1300.5 }, legs).shares
-    expect(pages).toMatchObject({ averagePrice: 810, pnl: 500.5 })
+    expect(pages).toMatchObject({ averagePrice: 810, pnl: 500 })
     expect(split({ pnl: 1305 }, legs).shares[1]).toMatchObject({ pnl: null })
+  })
+
+  it('never puts what the broker rounds on two pages that held overnight', () => {
+    const rows = rowsOf(
+      [{ ...SBIN, quantity: 6630, average_price: 5.01, ltp: 5, pnl: -66.3 }],
+      [
+        leg('EMA Cross', 6500, { average_price: 5.0051, alone: false }),
+        page('Charts', 65, { average_price: 5, alone: false }),
+        page('Option Chain', 65, { average_price: 5, alone: false }),
+      ]
+    )
+    expect(rows).toHaveLength(2)
+    expect(rows[1].pnl).toBeCloseTo(0)
   })
 
   it.each([

@@ -175,8 +175,8 @@ const isRounding = (difference: number, units: number, made: number) =>
 
 /**
  * The figures of what is no strategy's where the book may still have the profit of a part that was
- * closed on an earlier day: what the broker's P&L leaves beside the strategies, and only when the
- * orders of the pages say the same.
+ * closed on an earlier day: the book's own, shown only when they and the strategies' add up to the
+ * broker's P&L.
  */
 function figuresOfPages(pages: Share, strategies: Share[], lines: Position[]): Figures {
   const all = [...strategies, pages].map((share) => share.pnl)
@@ -189,9 +189,7 @@ function figuresOfPages(pages: Share, strategies: Share[], lines: Position[]): F
     lines.map((line) => Math.abs((asNumber(line.quantity) ?? 0) * (nonZero(line.lot_size) ?? 1)))
   )
   const made = sum(all.map((pnl) => Math.abs(pnl ?? 0)))
-  return isRounding(reported - booked, units, made)
-    ? { ...pages, pnl: (pages.pnl ?? 0) + reported - booked }
-    : unknown(NOT_ADDING_UP)
+  return isRounding(reported - booked, units, made) ? pages : unknown(NOT_ADDING_UP)
 }
 
 /**

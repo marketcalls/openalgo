@@ -582,6 +582,24 @@ def test_an_id_is_shown_as_the_name_it_stands_for(client, monkeypatch):
     }
 
 
+def test_two_strategies_of_one_name_stay_apart(client, monkeypatch):
+    monkeypatch.setattr(
+        service,
+        "list_user_routines",
+        lambda _user: [{"id": 7, "name": "Breakout"}, {"id": 8, "name": "Breakout"}],
+    )
+    for number, tag in enumerate(["Breakout", "OpenAlgo Routine 7", "OpenAlgo Routine 8"]):
+        trade(str(number), "BUY", 10, 500.0, tag)
+
+    legs = read(client)["legs"]
+    assert {leg["strategy"]: leg["name"] for leg in legs} == {
+        "Breakout": "Breakout",
+        "OpenAlgo Routine 7": "Breakout (OpenAlgo Routine 7)",
+        "OpenAlgo Routine 8": "Breakout (OpenAlgo Routine 8)",
+    }
+    assert not any(leg["alone"] for leg in legs)
+
+
 # Orders the book saw no fill for.
 
 
