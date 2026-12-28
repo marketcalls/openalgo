@@ -115,6 +115,7 @@ MIGRATIONS = [
     ("migrate_alert_openalgo_updates.py", "OpenAlgo Updates Alert Group on Saved Channels"),
     ("migrate_agent_approval_levels.py", "Agent Approval Levels for Every Tool"),
     ("migrate_agent_send_places.py", "Agent Also Send To Slack or Discord Keeps Its Alert Channel"),
+    ("migrate_strategy_book_modes.py", "Strategy Book Keeps Live and Sandbox Apart"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,

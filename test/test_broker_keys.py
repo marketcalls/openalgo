@@ -1991,11 +1991,8 @@ def commit(monkeypatch):
     monkeypatch.setitem(
         sys.modules, "websocket_proxy.broker_factory", SimpleNamespace(cleanup_pools_for_user=noop)
     )
-    monkeypatch.setitem(
-        sys.modules,
-        "services.order_update_service",
-        SimpleNamespace(start_order_update_adapter=noop, stop_order_update_adapter=noop),
-    )
+    monkeypatch.setattr("services.order_update_service.start_order_update_adapter", noop)
+    monkeypatch.setattr("services.order_update_service.stop_order_update_adapter", noop)
     return emitted
 
 
