@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 
 import httpx
+import pandas as pd
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -754,3 +755,52 @@ def test_exchange_is_optional_and_described(fastmcp_tools, name, must_mention):
     assert "exchange" not in tool.parameters.get("required", [])
     for code in must_mention:
         assert code in tool.description, f"{name} description does not mention {code}"
+
+
+# ---------------------------------------------------- Supertrend direction
+
+
+@pytest.fixture
+def supertrend_server(server, monkeypatch):
+    """Use the real SDK on a rising series and the same series after a reversal."""
+    rise = range(100, 320)
+    prices = [*rise, *range(318, 258, -1)]
+    dates = pd.date_range("2025-01-01", periods=len(prices))
+    close = pd.Series(prices, index=dates, dtype=float)
+    bars = pd.DataFrame({"high": close + 1, "low": close - 1, "close": close})
+
+    def history(symbol, *args):
+        return bars.iloc[: len(rise)] if symbol == "UP" else bars
+
+    monkeypatch.setattr(server, "_load_history", history)
+    return server
+
+
+def test_supertrend_snapshot_describes_sdk_direction(supertrend_server):
+    server = supertrend_server
+    data = json.loads(server.get_trend_snapshot("UP", "NSE"))[server.DATA_KEY]
+    line, direction = data["indicators"]["supertrend"]
+    assert line < data["last_close"]
+    assert direction == -1
+    assert "-1 up / +1 down" in data["legend"]["supertrend"]
+
+
+def test_supertrend_flip_labels_both_turns(supertrend_server):
+    server = supertrend_server
+    result = server.detect_signals("DOWN", "NSE", signal_type="supertrend_flip")
+    data = json.loads(result)[server.DATA_KEY]
+    assert [event["signal"] for event in data["events"]] == ["bullish", "bearish"]
+    assert data["current"]["direction"] == 1
+
+
+@pytest.mark.parametrize(
+    "condition, expected",
+    [("supertrend_bullish", "UP"), ("supertrend_bearish", "DOWN")],
+)
+def test_supertrend_screen_preserves_sdk_direction(supertrend_server, condition, expected):
+    server = supertrend_server
+    symbols = [{"symbol": name, "exchange": "NSE"} for name in ("UP", "DOWN")]
+    result = server.screen_instruments(symbols, condition=condition)
+    rows = json.loads(result)[server.DATA_KEY]["results"]
+    assert {row["symbol"]: row["metric"] for row in rows} == {"UP": -1, "DOWN": 1}
+    assert [row["symbol"] for row in rows if row["passed"]] == [expected]

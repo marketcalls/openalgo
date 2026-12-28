@@ -1866,6 +1866,10 @@ def analyzer_toggle(mode: bool) -> str:
 # compute indicators with `from openalgo import ta`. They are SDK-only
 # and work under BOTH the stdio and HTTP transports.
 
+# ta.supertrend uses negative direction for an uptrend and positive for a downtrend.
+_SUPERTREND_UP = -1
+_SUPERTREND_DOWN = 1
+
 # Indicators whose first inputs are High/Low/Close (and optionally
 # Volume) rather than a single Close series. Used to auto-pick inputs
 # in calculate_indicator() when the caller does not pass `inputs`.
@@ -2165,7 +2169,7 @@ def get_trend_snapshot(
                 "last_close": _last(df["close"]),
                 "indicators": snap,
                 "legend": {
-                    "supertrend": "[supertrend_value, direction(+1 up / -1 down)]",
+                    "supertrend": "[supertrend_value, direction(-1 up / +1 down)]",
                     "adx_di": "[+DI, -DI, ADX]",
                     "ichimoku": "[tenkan, kijun, senkou_a, senkou_b, chikou]",
                 },
@@ -2429,8 +2433,9 @@ def detect_signals(
         elif signal_type == "supertrend_flip":
             st, d = ta.supertrend(df["high"], df["low"], close)
             d = pd.Series(list(d), index=df.index)
-            bull = (d > 0) & (d.shift(1) <= 0)
-            bear = (d < 0) & (d.shift(1) >= 0)
+            previous = d.shift(1)
+            bull = (previous == _SUPERTREND_DOWN) & (d == _SUPERTREND_UP)
+            bear = (previous == _SUPERTREND_UP) & (d == _SUPERTREND_DOWN)
             bull, bear = bull.fillna(False), bear.fillna(False)
             extra = {"supertrend": _last(st), "direction": _last(d)}
         elif signal_type == "rsi_threshold":
@@ -2527,7 +2532,10 @@ def screen_instruments(
                     _st, d = ta.supertrend(df["high"], df["low"], close)
                     metric = _last(pd.Series(list(d), index=df.index))
                     if metric is not None:
-                        passed = metric > 0 if condition == "supertrend_bullish" else metric < 0
+                        target = (
+                            _SUPERTREND_UP if condition == "supertrend_bullish" else _SUPERTREND_DOWN
+                        )
+                        passed = metric == target
                 else:
                     return _error(f"unknown condition '{condition}'")
                 results.append(
