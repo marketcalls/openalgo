@@ -28,7 +28,7 @@ KEY = "book-owner-api-key"
 OLD_TAGS_TABLE = """
 CREATE TABLE strategy_order_tags (
     id INTEGER PRIMARY KEY,
-    orderid VARCHAR(64) NOT NULL UNIQUE,
+    orderid VARCHAR(64) NOT NULL,
     user_id VARCHAR(64) NOT NULL,
     strategy VARCHAR(120) NOT NULL,
     symbol VARCHAR(64) NOT NULL,
@@ -38,6 +38,9 @@ CREATE TABLE strategy_order_tags (
     created_at DATETIME NOT NULL
 )
 """
+OLD_TAGS_INDEX = (
+    "CREATE UNIQUE INDEX ix_strategy_order_tags_orderid ON strategy_order_tags (orderid)"
+)
 
 
 @pytest.fixture
@@ -62,13 +65,14 @@ def keys(monkeypatch):
 
 
 def _tag_owner(orderid):
-    tag = book.get_order_tag(orderid)
+    tag = book.get_order_tag(orderid, "live")
     return tag.user_id if tag else None
 
 
 def test_an_order_placed_without_a_user_in_its_request_is_tagged_with_the_key_owner(own_book, keys):
     book.init_strategy_book_db()
     placed = SimpleNamespace(
+        mode="live",
         strategy="deployment-7",
         orderid="ORD-1",
         symbol="SBIN",
@@ -81,6 +85,7 @@ def test_an_order_placed_without_a_user_in_its_request_is_tagged_with_the_key_ow
     book_subscriber.on_order_placed(placed)
     book_subscriber.on_order_update(
         SimpleNamespace(
+            mode="live",
             orderid="ORD-1",
             order_status="complete",
             filled_quantity=5,
@@ -90,13 +95,14 @@ def test_an_order_placed_without_a_user_in_its_request_is_tagged_with_the_key_ow
     )
 
     assert _tag_owner("ORD-1") == OWNER
-    legs = book.get_strategy_legs(user_id=OWNER, strategy="deployment-7")
+    legs = book.get_strategy_legs("live", user_id=OWNER, strategy="deployment-7")
     assert [(leg["symbol"], leg["quantity"]) for leg in legs] == [("SBIN", 5.0)]
 
 
 def test_a_batch_without_a_user_in_its_request_tags_every_leg_with_the_key_owner(own_book, keys):
     book.init_strategy_book_db()
     completed = SimpleNamespace(
+        mode="live",
         strategy="deployment-8",
         results=[
             {"orderid": "LEG-1", "symbol": "NIFTY1", "exchange": "NFO", "product": "NRML"},
@@ -115,6 +121,7 @@ def test_a_batch_without_a_user_in_its_request_tags_every_leg_with_the_key_owner
 def test_a_user_named_in_the_request_is_kept(own_book, keys):
     book.init_strategy_book_db()
     placed = SimpleNamespace(
+        mode="live",
         strategy="deployment-9",
         orderid="ORD-9",
         symbol="SBIN",
@@ -132,6 +139,7 @@ def test_a_user_named_in_the_request_is_kept(own_book, keys):
 def test_a_column_migration_that_fails_leaves_the_book_uninitialized(own_book):
     with own_book.begin() as conn:
         conn.exec_driver_sql(OLD_TAGS_TABLE)
+        conn.exec_driver_sql(OLD_TAGS_INDEX)
 
     @event.listens_for(own_book, "before_cursor_execute")
     def locked(_conn, _cursor, statement, *_args):
@@ -143,16 +151,17 @@ def test_a_column_migration_that_fails_leaves_the_book_uninitialized(own_book):
 
     assert book.is_initialized() is False
     with pytest.raises(book.StrategyBookUnavailable):
-        book.get_strategy_legs(strategy="any")
+        book.get_strategy_legs("live", strategy="any")
 
 
 def test_an_old_tags_table_gains_its_column_and_the_book_starts(own_book):
     with own_book.begin() as conn:
         conn.exec_driver_sql(OLD_TAGS_TABLE)
+        conn.exec_driver_sql(OLD_TAGS_INDEX)
 
     book.init_strategy_book_db()
 
     assert book.is_initialized() is True
     with own_book.connect() as conn:
         columns = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(strategy_order_tags)")}
-    assert "applied_notional" in columns
+    assert {"applied_notional", "mode"} <= columns
