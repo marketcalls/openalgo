@@ -1,4 +1,5 @@
 import threading
+from collections.abc import Callable
 
 from flask_socketio import SocketIO
 
@@ -96,6 +97,11 @@ socketio = SerializedSocketIO(
 )
 
 
+#: Called with the id of every connection that was let in, for a notice that
+#: has to reach a browser which was not there when it was raised.
+connect_listeners: list[Callable[[str], None]] = []
+
+
 def require_signed_in_session(auth=None):
     """Refuse a Socket.IO connection that carries no valid broker session.
 
@@ -124,15 +130,24 @@ def require_signed_in_session(auth=None):
         False to refuse the connection, None to accept it.
     """
     try:
-        from flask import session
+        from flask import request, session
 
         from utils.session import is_session_valid
 
         if session.get("user") and is_session_valid():
+            _greet(request.sid)
             return None
     except Exception:
         logger.exception("Socket.IO connect check failed; refusing the connection")
     return False
+
+
+def _greet(sid: str) -> None:
+    for listener in connect_listeners:
+        try:
+            listener(sid)
+        except Exception:
+            logger.exception("A connect listener failed; the connection stays")
 
 
 socketio.on_event("connect", require_signed_in_session)
