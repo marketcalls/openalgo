@@ -6,6 +6,7 @@ import {
   DataLoadingController,
   ReplayGroup,
   type SeriesApi,
+  SessionCalendar,
 } from 'openalgo-charts'
 import {
   parseExpression,
@@ -16,6 +17,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { quietVolumeStyle } from './chartTheme'
 import { CHART_TYPES } from './chartTypes'
+import * as hours from './sessionHours'
 import { type SymbolView, TradingTerminal } from './terminal'
 import { WorkspaceReplayCoordinator } from './workspaceReplay'
 
@@ -1237,6 +1239,46 @@ describe('history refresh while replay controls the chart', () => {
 })
 
 describe('live candle alignment', () => {
+  it.each([
+    ['holiday', '2026-12-25T10:00:00'],
+    ['weekend', '2026-12-27T10:00:00'],
+    ['before open', '2026-12-28T08:00:00'],
+    ['pre-market', '2026-12-28T09:05:00'],
+    ['after close', '2026-12-24T16:00:00'],
+  ])('ignores daily ticks outside the exchange session (%s)', (_, stamp) => {
+    const { state } = mount()
+    const spec = hours.calendarSpec(
+      'NSE',
+      [{ exchange: 'NSE', start_offset: 33_300_000, end_offset: 55_800_000 }],
+      [
+        {
+          date: '2026-12-25',
+          holiday_type: 'TRADING_HOLIDAY',
+          closed_exchanges: ['NSE'],
+          open_exchanges: [],
+        },
+      ]
+    )
+    const calendar = new SessionCalendar(spec!)
+    vi.spyOn(hours, 'sessionCalendar').mockImplementation(({ exchange }) =>
+      exchange === 'NSE' ? calendar : null
+    )
+    state.sym = { ...state.sym, symbol: 'RELIANCE', exchange: 'NSE' }
+    state.interval = 'D'
+    const day = Date.UTC(2026, 11, 24) / 1000
+    state.rawBars = [bar(day, 100, 5000)]
+    state.ws = { onLtp: () => () => {}, onDepth: () => () => {}, subscribe() {} }
+    state.connectLive()
+    state.onTick({ timeSec: Date.parse(`${stamp}+05:30`) / 1000, ltp: 150, ltq: 10 })
+    expect(state.rawBars).toEqual([bar(day, 100, 5000)])
+
+    const open = Date.parse('2026-12-28T09:15:00+05:30') / 1000
+    state.onTick({ timeSec: open, ltp: 103 })
+    state.onTick({ timeSec: open + 1, ltp: 104 })
+    expect(state.rawBars).toHaveLength(2)
+    expect(state.rawBars[1]).toMatchObject({ time: day + 4 * 86400, open: 103, close: 104 })
+  })
+
   it.each([0, -19800])('updates one daily bar anchored to history at offset %s', (offset) => {
     const { state } = mount()
     const day = Date.UTC(2026, 8, 16) / 1000 + offset

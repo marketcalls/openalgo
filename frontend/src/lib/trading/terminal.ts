@@ -6661,7 +6661,19 @@ export class TradingTerminal {
     if (this.builder) {
       let u
       try {
-        u = this.builder.onTick({ time: e.timeSec || nowSec(), price: e.ltp, ltq: e.ltq })
+        const time = e.timeSec || nowSec()
+        if (this.interval === 'D') {
+          // Use the calendar for admission only. Keep the broker's daily bucket anchor.
+          const calendar = sessionCalendar({
+            symbol: this.sym.symbol,
+            exchange: this.sym.exchange || this.exprLegExchange,
+            interval: this.interval,
+            from: time,
+            to: time,
+          })
+          if (calendar && calendar.phaseAt(time) !== 'regular') return
+        }
+        u = this.builder.onTick({ time, price: e.ltp, ltq: e.ltq })
       } catch {
         return
       } // A late after-hours quote must not open a new session candle.
