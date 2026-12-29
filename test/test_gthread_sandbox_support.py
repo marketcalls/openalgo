@@ -122,6 +122,9 @@ def remove_symbols(specs) -> None:
 def prepare_databases() -> None:
     """Create the sandbox tables once per process, and put the shared state right.
 
+    The strategy book's tables are checked on every call: a test may have given
+    the book an engine of its own when the sandbox tables were made.
+
     Every call also reseeds the symbol master (see :func:`seed_symbols`) and
     switches charges off. These suites pin margin and P&L arithmetic under
     races, to the paisa, and a fill that also pays brokerage would move every
@@ -132,6 +135,8 @@ def prepare_databases() -> None:
     and a test that resets the sandbox settings puts the switch back to its
     default.
     """
+    from database import strategy_book_db
+
     global _prepared
     if not _prepared:
         from database.sandbox_db import init_db as init_sandbox_db
@@ -143,6 +148,7 @@ def prepare_databases() -> None:
             pass
         init_sandbox_db()
         _prepared = True
+    strategy_book_db.Base.metadata.create_all(bind=strategy_book_db.engine)
     seed_symbols()
     set_charges(False)
 

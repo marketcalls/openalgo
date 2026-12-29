@@ -80,6 +80,7 @@ def place_single_split_order(
                 "quantity": int(order_data["quantity"]),
                 "status": "success",
                 "orderid": order_response.get("orderid"),
+                "mode": order_response.get("mode", "live"),
             }
         else:
             return {

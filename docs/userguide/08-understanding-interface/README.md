@@ -2,13 +2,15 @@
 
 ## Navigation
 
-On desktop and tablet, a side rail lists every page in groups: Home, Books, Terminals, Tools, Automate, Data and System. It shows names from 1280 px wide and icons only below that; **Collapse** at its foot folds or opens it, and it stays as you left it on every page and after a reload. The bar above the page shows where you are, the broker, the Live or Analyze mode, the mode and theme switches and the profile menu. A thin strip at the bottom shows the broker, how many devices are signed in and the version.
+On desktop and tablet, a side rail lists every page in groups: Home, Books, Terminals, Tools, Automate, Data and System. It shows names from 1280 px wide and icons only below that. The icon at its top, beside the OpenAlgo name, folds it to icons; folded, click the logo to open it again (on a touch screen, tap the icon in its place). It stays as you left it on every page and after a reload. The bar above the page shows where you are, the broker, the Live or Analyze mode, the mode and theme switches and the profile menu. A thin strip at the bottom shows the broker, how many devices are signed in and the version.
 
-Prefer tabs across the top? Choose **Top bar** under **Profile, Theme, Navigation**. **Tradebook**, **Trading** and **Agent** then move into **More** on smaller desktops, as do **Platforms**, **Strategies**, **Logs** and **Tools** when space is limited. The choice is kept in this browser and stays available in Analyze mode.
+Prefer tabs across the top? Choose **Top bar** under **Profile, Theme, Navigation**. **Tradebook**, **Charts** and **Agent** then move into **More** on smaller desktops, as do **Platforms**, **Strategies**, **Logs** and **Tools** when space is limited. The choice is kept in this browser and stays available in Analyze mode.
 
-On phones, the bottom bar opens Dashboard, Orderbook, Positions and Trading. **Menu** opens every other page, with the Live and Analyze switch and the theme switch at the top.
+Scroll bars stay out of the way: one shows while you scroll and hides again after a moment. Moving the mouse to its place at the edge shows it too, so you can drag it.
 
-The charting terminal at `/trading` fills the viewport and has its own toolbar with **Dashboard**, mode control, theme toggle and profile menu. See [Charting Terminal](../32-charting-terminal/README.md). The agent and the Historify chart view start with the rail folded to icons, to give the page the width, until you fold or open it yourself.
+On phones, the bottom bar opens Dashboard, Orderbook, Positions and Charts. **Menu** opens every other page, with the Live and Analyze switch and the theme switch at the top.
+
+The charting terminal at `/charts` fills the viewport and has its own toolbar with **Dashboard**, mode control, theme toggle and profile menu. See [Charting Terminal](../32-charting-terminal/README.md). The agent and the Historify chart view start with the rail folded to icons, to give the page the width, until you fold or open it yourself.
 
 ## Main Destinations
 
@@ -18,7 +20,7 @@ The charting terminal at `/trading` fills the viewport and has its own toolbar w
 | Orderbook | `/orderbook` | Orders and GTT triggers/history |
 | Tradebook | `/tradebook` | Executed trades |
 | Positions | `/positions` | Current positions and exits |
-| Trading | `/trading` | Charting terminal, chart orders, scripts, backtests and deployments |
+| Charts | `/charts` | Charting terminal, chart orders, scripts, backtests and deployments |
 | Platforms | `/platforms` | TradingView, GoCharting and other integration entry points |
 | Strategies | `/strategy` | Batch and signal strategies with RMS; see the [strategy guide](../../prompt/strategy_rms_documentation.md) |
 | Logs | `/logs` | Live/sandbox logs, security, traffic and latency views |
@@ -26,7 +28,13 @@ The charting terminal at `/trading` fills the viewport and has its own toolbar w
 
 ## Profile Menu and Quick Access
 
-The profile menu opens **Profile**, **API Key**, **Action Center**, **Connected devices**, **Master Contract**, **Alerts**, **Holdings**, **Flow Editor**, **Scalping**, **Python Strategies**, **PnL Tracker**, **Historify**, **Search**, **Sandbox**, **Leverage**, **Admin** and **Docs**. Each of them is also in the side rail and the phone menu. The Telegram and WhatsApp pages open from **Alerts**.
+With the side rail, and on a phone, the profile menu holds only what belongs to your account: **Profile**, **API Key**, **Connected devices** and **Logout**. The side rail and the phone menu list every other page.
+
+With the **Top bar** style, and in the charting terminal, nothing else on the screen leads to those pages, so the profile menu lists them too, under the side rail's headings: **PnL Tracker**, **Holdings** and **Action Center** under Books, **Scalping** under Terminals, **Python Strategies**, **Flow Editor** and **Alerts** under Automate, **Historify**, **Search** and **Master Contract** under Data, and **Sandbox**, **Leverage**, **Admin** and **Docs** under System. Where this guide says to open a page from the side rail, look there.
+
+The Flow editor, Historify and the Playground fill the screen and have a profile menu of their own, which lists all of these pages.
+
+The Telegram and WhatsApp pages open from **Alerts**.
 
 Entries follow broker capabilities: Holdings is hidden for a crypto broker, and Leverage appears only when the broker supports leverage configuration.
 
@@ -52,7 +60,7 @@ Auto/Semi-Auto order mode is a separate control on **API Key**. Semi-Auto queues
 
 ## Orders and Charts
 
-Orderbook, Tradebook and Positions offer a chart action for an instrument. It opens `/trading` with that symbol and exchange. Placement success means acceptance, not a completed fill: check the order's status and trades before treating it as a position.
+Orderbook, Tradebook and Positions offer a chart action for an instrument. It opens `/charts` with that symbol and exchange. Placement success means acceptance, not a completed fill: check the order's status and trades before treating it as a position.
 
 Use the shortcuts documented for each surface. The charting terminal and Flow editor have their own shortcut sets; there is no application-wide command palette documented by the current interface.
 

@@ -51,7 +51,6 @@ const WatchlistPanel = lazy(() =>
 )
 
 import type { MagnetMode } from 'openalgo-charts/draw'
-import { DraftTape } from '@/components/layout/DraftTape'
 import { BacktestPanel } from '@/components/trading/BacktestPanel'
 import {
   BOTTOM_BAR_PX,
@@ -1790,14 +1789,13 @@ function TradingWorkspace({ account }: { account: string | null }) {
 
   const accountControls = (
     <div className={cn('flex shrink-0 items-center gap-1 pr-2 pl-0.5', ACCOUNT_HIT, PHONE_ACCOUNT)}>
-      <AccountControls variant="toolbar" />
+      <AccountControls variant="toolbar" menu="pages" />
     </div>
   )
 
   return (
     <ChartOrderBridgeContext.Provider value={orderBridge}>
       <div className={cn('flex flex-1 flex-col overflow-hidden', PHONE_PAGE)}>
-        <DraftTape />
         {/* Rail + grid */}
         <div aria-live="polite">
           {autosave.error && (

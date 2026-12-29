@@ -1,7 +1,7 @@
 # OpenScript on the charting terminal
 
 OpenScript is an open trading language. You write a study once, plot it on the
-`/trading` chart, and backtest or deploy a strategy from the same file.
+`/charts` chart, and backtest or deploy a strategy from the same file.
 
 It is not a replacement for the custom indicators described in
 [custom-indicators.md](custom-indicators.md). The two sit side by side and are
@@ -10,7 +10,7 @@ worth reading before you choose between them.
 
 ## Writing one
 
-Open the chart at `/trading`, choose **Scripts** on the right rail, and select
+Open the chart at `/charts`, choose **Scripts** on the right rail, and select
 **New script**. Choose Study or Strategy to start from its working template.
 
 The panel is an editor, a compiler and the chart, in that order:
@@ -109,20 +109,20 @@ and its price.
 ## Studies on a phone or TV
 
 When a phone or TV app is signed in to your OpenAlgo with Charts allowed, the
-OpenScript studies on your `/trading` charts appear on its chart too. The app
+OpenScript studies on your `/charts` charts appear on its chart too. The app
 reads your sources from this folder, by a fingerprint of their contents, each
 time it opens, and downloads a source again only after you save a change to it.
 
 - **The source is what is sent.** The compiled program beside it is not. The
   app compiles each source itself with the same compiler version the web uses,
-  so a study computes the same values on the phone as on `/trading`.
+  so a study computes the same values on the phone as on `/charts`.
 - **A study that does not compile there is left out**, with "could not be
   compiled", or "needs a newer app" when the script uses a newer version of the
   language than the app knows. The rest of the chart still loads.
 - **Nothing runs on the server for it, and nothing trades.** A strategy on the
   phone's chart shows what Run on chart shows on the web: its plots and the
   fills of its backtest. Deploying and starting a strategy stays on
-  `/trading`, and a device never starts, stops or changes a run.
+  `/charts`, and a device never starts, stops or changes a run.
 - **No new permission.** A study is a program the engine walks, not code the
   page runs, so it does not change how the phone's chart treats one-tap trading
   or links, the way a custom indicator does.
@@ -294,7 +294,7 @@ A deployment is a saved strategy, instrument, exchange and interval, with an opt
 
 ### Deploy and Start
 
-1. Open **Strategies** on `/trading`'s right rail and choose **Deploy a strategy**.
+1. Open **Strategies** on `/charts`'s right rail and choose **Deploy a strategy**.
 2. Choose a saved, compiling Strategy. Pick the instrument from the symbol master, its exchange, an available interval and the product where needed (`CNC`, `NRML` or `MIS`).
 3. Set the script's inputs, or leave them empty to use its defaults, then choose **Deploy** to save the settings. Saving settings does not start a process.
 4. Check the panel's **Live/Analyzer** badge. Choose **Start live** or **Start in sandbox**, as the current platform mode requires.
@@ -304,7 +304,7 @@ The instrument and interval are part of a deployment's identity. Changing either
 
 The current server runner sizes orders from units or lots, using known contract metadata; money-based and percent-of-equity sizing are refused. It sends whole-unit order quantities, so a fractional quantity that another API path accepts is not automatically supported here. Read startup refusals in the log.
 
-A server run outlives the browser tab. Closing `/trading` does not stop it. Its orders use OpenAlgo's own order path and key; it does not bypass order-mode checks or choose a destination independently of the platform's Live/Analyze setting.
+A server run outlives the browser tab. Closing `/charts` does not stop it. Its orders use OpenAlgo's own order path and key; it does not bypass order-mode checks or choose a destination independently of the platform's Live/Analyze setting.
 
 ### Pause and Stop Have Different Effects
 

@@ -37,10 +37,13 @@ using to decide whether to stop something.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from services.openscript_deployment import is_deployment_id
 from utils.logging import get_logger
+
+if TYPE_CHECKING:
+    from database.strategy_book_db import BookMode
 
 logger = get_logger(__name__)
 
@@ -156,7 +159,7 @@ def positions(name: str, api_key: str, mode: str) -> dict[str, Any]:
             if (_text(row.get("symbol")), _text(row.get("exchange"))) in traded
         ]
         _narrowed(payload, data, kept, under)
-        _own_totals(payload, name, api_key, found)
+        _own_totals(payload, name, api_key, found, "sandbox" if mode == "sandbox" else "live")
         return payload
     except Exception:
         logger.exception("Could not build the positions for %s", name)
@@ -224,15 +227,20 @@ ACCOUNT_TOTALS = (
 
 
 def _own_totals(
-    payload: dict[str, Any], name: str, api_key: str, positions: list[dict[str, Any]]
+    payload: dict[str, Any],
+    name: str,
+    api_key: str,
+    positions: list[dict[str, Any]],
+    mode: BookMode,
 ) -> None:
     """Replace the account's totals with this deployment's, or remove them.
 
     **The platform already keeps this per strategy.** Every order carries its
-    deployment's tag, and `strategy_book_db` keeps a leg per tag with the
-    realised profit accumulated across sessions. `pnl_from_book` marks the open
-    part of those legs against the position book that has just been read, which
-    is the same prices the rows in this answer carry.
+    deployment's tag, and `strategy_book_db` keeps a leg per tag and mode with
+    the realised profit accumulated across sessions. `strategy_figures` takes
+    the legs that count in this run's own mode and marks the open part against the position
+    book that has just been read, which is the same prices the rows in this
+    answer carry.
 
     **What cannot be worked out is removed rather than passed through.** An
     account total on a filtered list is not this strategy's profit, it is
@@ -252,12 +260,10 @@ def _own_totals(
 
     try:
         from database.auth_db import verify_api_key
-        from database.strategy_book_db import get_strategy_legs
-        from services.strategy_pnl_service import pnl_from_book
+        from services.strategy_pnl_service import strategy_figures
 
         user_id = verify_api_key(api_key)
-        legs = get_strategy_legs(user_id=user_id, strategy=tag)
-        figures = pnl_from_book(legs, positions, strategy=tag)
+        figures = strategy_figures(mode, positions, strategy=tag, user_id=user_id)
     except Exception:
         logger.exception("Could not read the per strategy profit for %s", tag)
         for key in ACCOUNT_TOTALS:

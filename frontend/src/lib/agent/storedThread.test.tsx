@@ -58,8 +58,8 @@ beforeEach(() => {
 })
 
 describe('where a conversation is answered', () => {
-  it("opens the Trading page's panel for a chart conversation and the chat otherwise", () => {
-    expect(conversationPlace(41, 'chart')).toBe('/trading?agent_chat=41')
+  it("opens the Charts page's panel for a chart conversation and the chat otherwise", () => {
+    expect(conversationPlace(41, 'chart')).toBe('/charts?agent_chat=41')
     expect(conversationPlace(41, 'chat')).toBe('/agent/c/41')
     expect(conversationPlace(41, null)).toBe('/agent/c/41')
   })

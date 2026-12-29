@@ -5,6 +5,11 @@ or held a resource, or fired a branch, on information it did not actually have.
 They are grouped because they share that shape, not because they share code.
 """
 
+from datetime import datetime
+from types import SimpleNamespace
+
+import pytest
+
 import services.flow_executor_service as fes
 
 
@@ -67,29 +72,64 @@ def test_fund_check_refuses_to_answer_on_a_failed_read():
 # --- windows and waits ------------------------------------------------------
 
 
-def test_time_window_spans_midnight():
+@pytest.fixture
+def clock(monkeypatch):
+    """Sets the time of day Flow reads."""
+
+    def at(hour, minute):
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 12, 28, hour, minute, tzinfo=tz)
+
+        monkeypatch.setattr(fes, "datetime", Clock)
+
+    return at
+
+
+@pytest.fixture
+def slept(monkeypatch):
+    seconds = []
+    monkeypatch.setattr(fes, "time_module", SimpleNamespace(sleep=seconds.append))
+    return seconds
+
+
+@pytest.mark.parametrize(
+    ("hour", "overnight", "daytime"), [(1, True, False), (12, False, True), (23, True, False)]
+)
+def test_time_window_spans_midnight(clock, hour, overnight, daytime):
     """`start <= now <= end` is unsatisfiable for 22:00-02:00, so an overnight
     MCX guard was always False, and always True once inverted."""
+    clock(hour, 0)
     executor = _node()
-    result = executor.execute_time_window({"startTime": "00:00", "endTime": "23:59"})
 
-    assert result["condition"] is True
+    def inside(start, end):
+        return executor.execute_time_window({"startTime": start, "endTime": end})["condition"]
 
-    # The wrap-around form must not be an empty window at any hour.
-    crossing = executor.execute_time_window({"startTime": "22:00", "endTime": "02:00"})
-    daytime = executor.execute_time_window({"startTime": "00:01", "endTime": "23:58"})
-    assert isinstance(crossing["condition"], bool)
-    assert daytime["condition"] is True
+    assert inside("22:00", "02:00") is overnight
+    assert inside("09:15", "15:30") is daytime
+    assert inside("00:00", "23:59") is True
 
 
-def test_wait_until_refuses_a_wait_measured_in_hours():
+def test_wait_until_refuses_a_wait_measured_in_hours(clock, slept):
     """The sleep holds the workflow lock and the triggering request, so a
     six-hour wait answered `already_running` to every trigger in between."""
-    result = _node().execute_wait_until({"targetTime": "23:59:59"})
+    clock(17, 0)
+    result = _node().execute_wait_until({"targetTime": "23:00"})
 
-    assert result["status"] in {"success", "error"}
-    if result["status"] == "error":
-        assert "schedule trigger" in result["message"]
+    assert result["status"] == "error"
+    assert "schedule trigger" in result["message"]
+    assert slept == []
+
+
+def test_wait_until_waits_for_a_time_that_is_near(clock, slept):
+    clock(9, 0)
+
+    assert _node().execute_wait_until({"targetTime": "09:15"}) == {
+        "status": "success",
+        "waited": True,
+    }
+    assert slept == [900]
 
 
 # --- subscriptions are given back -------------------------------------------

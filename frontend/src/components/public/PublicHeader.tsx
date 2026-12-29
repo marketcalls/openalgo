@@ -1,7 +1,6 @@
 import { Moon, Sun } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
-import { DraftTape } from '@/components/layout/DraftTape'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
@@ -21,7 +20,6 @@ export function PublicHeader({ page }: { page: PublicPage }) {
 
   return (
     <header className={cn('sticky top-0 z-30 w-full border-b border-line bg-canvas', RULE)}>
-      <DraftTape />
       <nav className="flex h-14 items-center justify-between gap-2 px-1 sm:px-4 md:px-6 xl:px-12">
         <div className="flex h-full items-center gap-1 sm:gap-2">
           <PublicMenuSheet page={page} />

@@ -187,7 +187,7 @@ node scripts/generate-chrome-icons.mjs                        # toolbar and rail
   `src/lib/trading/chromeIcons.ts`; CI runs both with `--check`. Never edit
   either file by hand or run a formatter over it (`frontend/biome.json` leaves
   them out), because the check compares the generator's exact output.
-- A bump that changes what /trading loads also runs the browser harness in the
+- A bump that changes what /charts loads also runs the browser harness in the
   openalgo-charts repo: `node scripts/check-openalgo-compat.mjs --frontend
   <worktree>/frontend --browser <chromium|firefox|webkit> --navigation true`.
   It needs a linked `git worktree` of this repo with `node_modules` copied, not

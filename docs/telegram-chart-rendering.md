@@ -36,7 +36,7 @@ interesting happens**, and the rest of this document is about that step.
 
 ## 2. Why Chromium must be installed on the host (or in the container)
 
-OpenAlgo pins `kaleido==1.3.0` in `pyproject.toml`. Kaleido had a major
+OpenAlgo pins `kaleido==1.5.2` in `pyproject.toml`. Kaleido had a major
 architectural change between v0.2.x and v1.x, and the switchover is the
 single most common reason new openalgo installs see `/chart` silently fail:
 

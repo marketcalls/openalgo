@@ -13,7 +13,7 @@
  * `validate.mjs` proves the text compiles. It runs no bar, so it cannot see a
  * line that is absent on every bar, a label that never fires, a read whose
  * candles start at the wrong minute, or a level that stretches the price scale.
- * This runs the engine `/trading` ships on the bars given and prints, for each
+ * This runs the engine `/charts` ships on the bars given and prints, for each
  * plot, the first bar with a value and the last value, and every marker with
  * its bar. Compare them with what the study is meant to draw.
  *

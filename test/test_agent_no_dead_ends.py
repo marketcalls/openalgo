@@ -1,4 +1,4 @@
-"""No dead ends on any kind of model, the /trading Assistant panel included.
+"""No dead ends on any kind of model, the /charts Assistant panel included.
 
 A model that calls a tool before it has the tool's schema gets the schema back
 and a neutral step, never a red one; the option chain and Greeks, the payoff,
@@ -65,7 +65,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "fixtures", "engines"
 from mcp_stdio_client import StdioMcpClient  # noqa: E402
 
 USER = "no-dead-ends-trader"
-#: The /trading Assistant panel runs the default agent on the chart surface.
+#: The /charts Assistant panel runs the default agent on the chart surface.
 MODEL_KINDS = ("api", "claude_code", "codex", "trading_panel")
 LEGS = [
     {"symbol": "NIFTY28NOV2524500CE", "side": "SELL"},

@@ -3,7 +3,6 @@
 // loading, error and invalid-id states sit in.
 
 import type { ReactNode } from 'react'
-import { DraftTape } from '@/components/layout/DraftTape'
 import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
@@ -27,7 +26,6 @@ export function EditorBrand({ className }: { className?: string }) {
 export function EditorStateShell({ children }: { children: ReactNode }) {
   return (
     <div className="bg-surface text-foreground flex h-screen flex-col">
-      <DraftTape />
       <div
         className={cn('border-line bg-canvas flex h-10 shrink-0 items-center border-b px-3', RULE)}
       >

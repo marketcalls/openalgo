@@ -75,6 +75,7 @@ This guide takes you from zero to automated trading, covering everything from ba
 | Understand symbol formats | [Symbol Format Guide](./symbol-format/README.md) |
 | Connect TradingView | [Module 16](./16-tradingview-integration/README.md) |
 | Sign in the mobile or TV app | [Device sign-in](./device-sign-in.md) |
+| Run the Agent on Claude Code, Codex, OpenCode or Antigravity | [AI engines](./ai-engines.md) |
 | Build visual strategies | [Module 21](./21-flow-visual-builder/README.md) |
 | Get Telegram alerts | [Module 23](./23-telegram-bot/README.md) |
 | Use options and portfolio analytics | [Module 31](./31-tools/README.md) |
