@@ -58,6 +58,10 @@ def get_api_response(endpoint, auth_token, method="GET", payload=""):
 def get_order_book(auth_token):
     response = get_api_response("/quick/user/orders", auth_token)
     if isinstance(response, dict) and str(response.get("stat", "")).lower() == "not_ok":
+        # Kotak Neo uses stCode 5203 ("No Data") to mean an empty order book,
+        # not an API/auth failure.
+        if str(response.get("stCode")) == "5203":
+            return {"stat": "Ok", "data": []}
         message = (
             response.get("errMsg")
             or response.get("emsg")

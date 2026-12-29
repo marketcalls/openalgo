@@ -30,10 +30,29 @@ def test_get_order_book_surfaces_not_ok_as_error(monkeypatch):
 
 
 @pytest.mark.parametrize(
+    "payload",
+    [
+        {"stCode": 5203, "errMsg": "No Data", "desc": "data not found", "stat": "Not_Ok"},
+        {"stCode": "5203", "errMsg": "No Data", "stat": "not_ok"},
+    ],
+)
+def test_get_order_book_treats_stcode_5203_as_empty_book(monkeypatch, payload):
+    monkeypatch.setattr(order_api, "get_api_response", lambda endpoint, auth_token: payload)
+
+    result = order_api.get_order_book("tok:::sid:::https://gw-napi.kotaksecurities.com:::key")
+
+    assert result == {"stat": "Ok", "data": []}
+    mapped = order_data.map_order_data(result)
+    assert mapped == []
+    assert order_data.transform_order_data(mapped) == []
+
+
+@pytest.mark.parametrize(
     ("payload", "expected_message"),
     [
         ({"stat": "Not_Ok", "errMsg": "Session expired"}, "Session expired"),
         ({"stat": "not_ok", "message": "Rate limit exceeded"}, "Rate limit exceeded"),
+        ({"stat": "Not_Ok", "errMsg": "No Data", "stCode": 5204}, "No Data"),
         ({"stat": "Not_Ok"}, "Error fetching order data from Kotak"),
     ],
 )
