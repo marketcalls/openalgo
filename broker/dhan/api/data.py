@@ -233,7 +233,7 @@ def get_api_response(endpoint, auth, method="POST", payload="", retry_count=0):
     try:
         response = json.loads(res.text)
     except ValueError:
-        if retry_count < MAX_RETRIES and not res.text.strip():
+        if retry_count < MAX_RETRIES and 200 <= res.status_code < 300 and not res.text.strip():
             retry_delay = TRANSPORT_RETRY_DELAY * (2**retry_count)
             logger.warning(
                 f"Empty Dhan response body on {endpoint} (HTTP {res.status_code}). "

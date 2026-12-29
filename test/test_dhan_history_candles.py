@@ -189,6 +189,29 @@ def test_get_api_response_retries_http_5xx_and_empty_body_but_not_4xx(monkeypatc
     assert calls["count"] == 1
     assert sleeps == []
 
+    # Empty or whitespace-only 4xx gateway rejections must NOT be retried either.
+    class Empty4xxClient:
+        def __init__(self, status_code, text):
+            self._status_code = status_code
+            self._text = text
+
+        def post(self, *args, **kwargs):
+            calls["count"] += 1
+            return FakeResp(self._status_code, self._text)
+
+    for status, body in ((401, ""), (403, "   ")):
+        sleeps.clear()
+        calls["count"] = 0
+        monkeypatch.setattr(
+            dhan_data,
+            "get_httpx_client",
+            lambda s=status, b=body: Empty4xxClient(s, b),
+        )
+        with pytest.raises(ValueError):
+            dhan_data.get_api_response("/v2/charts/intraday", "token")
+        assert calls["count"] == 1
+        assert sleeps == []
+
 
 def test_same_day_intraday_history_propagates_errors_instead_of_empty_df(monkeypatch):
     """Exhausted errors on same-day 1m history must raise, never return HTTP-200 empty []."""
