@@ -1,9 +1,9 @@
-import os
 """
 Shared httpx client module with connection pooling support for all broker APIs
 with automatic protocol negotiation (HTTP/2 when available, HTTP/1.1 fallback)
 """
 
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
