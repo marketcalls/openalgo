@@ -356,7 +356,7 @@ def should_use_static_proxy(url: str) -> bool:
     return any(p in url_lower for p in patterns)
 
 
-def log_static_proxy_egress_ip(timeout: float = 3.0) -> Optional[str]:
+def log_static_proxy_egress_ip(timeout: float = 3.0) -> str | None:
     """Best-effort log of the egress IP seen through OPENALGO_STATIC_PROXY.
 
     Creates a short-lived proxied client so the check always traverses the
