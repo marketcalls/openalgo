@@ -1,9 +1,9 @@
 ---
 name: trading-chart-check
-description: Validate the OpenAlgo /trading chart terminal for the logged-in broker across every supported exchange and every interval its timeframe menu offers - history loads, live prices stream, no out-of-session or zero candles - with an API and WebSocket probe and then visually in Chrome (Claude in Chrome). Use when asked to check /trading or its charts, validate sample symbols across exchanges, check every interval or timeframe, confirm live streaming, or QA a broker's history after a data.py or master contract change. Also explains "Unknown source candle boundaries" and "History contains an invalid candle".
+description: Validate the OpenAlgo /charts chart terminal for the logged-in broker across every supported exchange and every interval its timeframe menu offers - history loads, live prices stream, no out-of-session or zero candles - with an API and WebSocket probe and then visually in Chrome (Claude in Chrome). Use when asked to check /charts or its charts, validate sample symbols across exchanges, check every interval or timeframe, confirm live streaming, or QA a broker's history after a data.py or master contract change. Also explains "Unknown source candle boundaries" and "History contains an invalid candle".
 ---
 
-# /trading chart check
+# /charts chart check
 
 Read-only. Never place, modify or cancel an order. Leave One-Click off.
 Run from the repo root with the app running (default http://127.0.0.1:5000;
@@ -15,10 +15,10 @@ symptom.
 | Layer | What | Where |
 | --- | --- | --- |
 | 1 | Probe: quotes, depth, history, live ticks, out-of-session and zero candles | `scripts/probe.py` |
-| 2 | Audit rows TR-01..06 (/trading) and HF-01..06 (/historify), after the history rows (HS-*) | `docs/audit/qa_audit/broker/broker-qa-audit-checklist.md` sections 5.1 and 5.2, run by `qa_sandbox.py` |
+| 2 | Audit rows TR-01..06 (/charts) and HF-01..06 (/historify), after the history rows (HS-*) | `docs/audit/qa_audit/broker/broker-qa-audit-checklist.md` sections 5.1 and 5.2, run by `qa_sandbox.py` |
 | 3 | Visual: each exchange and interval drawn in Chrome, price moving | Claude in Chrome, below; `references/interval-runner.js`; `references/chrome-shortcut.md` for the extension's own shortcut |
 
-## How /trading turns history into a chart
+## How /charts turns history into a chart
 
 Knowing this makes every failure readable.
 
@@ -54,13 +54,13 @@ price, and failed quote, depth or history calls. An exchange with no market
 calendar gets one warning instead of a per-bar session check: the chart
 cannot build any interval for it, whatever the broker sends. It streams LTP and Quote ticks; no ticks is a
 defect only while the exchange's calendar session is open, a warning
-otherwise. It ends with a `/trading?symbol=..&exchange=..` URL per sample for
+otherwise. It ends with a `/charts?symbol=..&exchange=..` URL per sample for
 layer 3.
 
 ## 2. Audit rows
 
 `qa_sandbox.py` runs TR-01..06 and HF-01..06 right after the history rows
-(HS-*; HS-23 is the one /trading leans on most). Read the rows in checklist
+(HS-*; HS-23 is the one /charts leans on most). Read the rows in checklist
 sections 5.1 and 5.2 before changing either. TR-* sample every supported
 exchange from the symbol matrix, fall back to the master contract, and record
 an exchange with nothing to sample as untested. HF-* read what Historify
@@ -73,7 +73,7 @@ covers the same chart ground without them.
 
 Load the Claude in Chrome tools in one ToolSearch call (tabs_context_mcp,
 navigate, computer, find, javascript_tool, read_console_messages,
-browser_batch). If /trading redirects to /login, stop and ask the user to
+browser_batch). If /charts redirects to /login, stop and ask the user to
 sign in. **Never click Sign in on an autofilled password.**
 
 Per sample: navigate to its URL, hover off the chart, wait 5s, screenshot,

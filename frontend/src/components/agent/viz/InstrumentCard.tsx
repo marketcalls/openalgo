@@ -41,7 +41,7 @@
  * mounted the controls are not rendered at all.
  *
  * The chart is `CandleViz` in its inline variant, which is the same
- * `openalgo-charts` instance the `/trading` terminal and the agent's own
+ * `openalgo-charts` instance the `/charts` terminal and the agent's own
  * `candles` frames draw with. No second driver of the engine exists for this
  * card, and no third charting stack was introduced for it.
  *

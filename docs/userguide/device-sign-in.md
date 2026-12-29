@@ -55,7 +55,7 @@ delete them.
    | Market data | Quotes, depth, history, option chains and Greeks, symbol search, the live feed's market data |
    | Account | Orders, trades, positions, holdings, funds, margin, strategy runs, the live feed's order updates |
    | Trading | Place, modify and cancel orders, close positions, GTT orders, start and stop strategies |
-   | Charts | Read the chart setup you save on `/trading` (studies and their settings, chart settings, drawings and OpenScript studies) and your watchlists each time the app opens; custom JavaScript indicators stay on the web for now |
+   | Charts | Read the chart setup you save on `/charts` (studies and their settings, chart settings, drawings and OpenScript studies) and your watchlists each time the app opens; custom JavaScript indicators stay on the web for now |
 
    **Trading is never ticked for you.** Tick it only if this device should
    place orders. Charts is ticked; untick it and the device reads no chart

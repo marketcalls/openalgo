@@ -436,7 +436,7 @@ def chart_bars(
     seconds, then ``open``, ``high``, ``low``, ``close`` and an optional
     ``volume``. It is exactly what the library's ``OpenAlgoDataFeed`` builds when
     the terminal fetches history itself, so a chart in the conversation and a
-    chart on ``/trading`` are drawn from identically shaped data.
+    chart on ``/charts`` are drawn from identically shaped data.
 
     Module level, and here rather than in a chart module, because every tool
     that draws price over time needs the same conversion: the candle chart, the

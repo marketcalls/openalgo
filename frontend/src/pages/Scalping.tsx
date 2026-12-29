@@ -20,7 +20,7 @@ import {
   KeysHint,
 } from '@/components/scalping/ScalpParts'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
-import { CONTROL_H, DIVIDER, MICRO, RULE, TRIGGER_H } from '@/components/scalping/scalpLook'
+import { CONTROL_H, DIVIDER, MICRO, OFF, RULE, TRIGGER_H } from '@/components/scalping/scalpLook'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -34,10 +34,12 @@ import { Switch } from '@/components/ui/switch'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
-import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
+import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
+import { useUnderWay } from '@/hooks/useUnderWay'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
+import { clearStopNotice } from '@/lib/orderNotice'
 import { priceDecimals } from '@/lib/scalpingPrice'
-import { buildPositionRows } from '@/lib/scalpingRows'
+import { buildPositionRows, readPositions } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -46,6 +48,7 @@ import type {
   OptionChainRow,
   OptionType,
   ScalpingAction,
+  ScalpingOrderResponse,
   ScalpingPositionRow,
   ScalpingProduct,
   SearchInstrument,
@@ -186,6 +189,15 @@ function loadChartTf(): string {
 function apiErrorMessage(e: unknown): string {
   const err = e as { response?: { data?: { message?: string } }; message?: string }
   return err.response?.data?.message || err.message || 'Order failed'
+}
+
+/** What Close all is called among the Closes under way, beside the rows' keys. */
+const CLOSE_ALL = 'all'
+
+/** Says why a Close failed, unless the server has shown it already. */
+function showFailedClose(e: unknown): void {
+  const answer = (e as { response?: { data?: Partial<ScalpingOrderResponse> } }).response?.data
+  if (!answer?.is_shown) showToast.error(apiErrorMessage(e), 'orders')
 }
 
 function buildLeg(
@@ -457,7 +469,7 @@ export default function Scalping() {
   })
   // Memoised so an empty book is the same array from one render to the next,
   // and the memos built on it only recompute when a reply changes it.
-  const positions = useMemo(() => posResp?.data ?? [], [posResp])
+  const positions = useMemo(() => readPositions(posResp?.data ?? []), [posResp])
   const orders = useMemo(() => ordResp?.data?.orders ?? [], [ordResp])
   const trades = useMemo(() => trdResp?.data ?? [], [trdResp])
   const trackedKeys = useMemo(
@@ -636,7 +648,7 @@ export default function Scalping() {
   // fires exits runs SERVER-SIDE (services/scalping_risk_monitor_service.py) so
   // stops keep working after you leave /scalping or close the browser. This hook
   // only persists the config and reflects the server's live updates/auto-clears.
-  const { slMap, setSL, clearSL } = useTrailingSL(appMode)
+  const { slMap, setSL, clearSL, reloadSL } = useTrailingSL(appMode)
 
   // Position book: derived rows from positions + today's trades + SL,
   // with realtime LTP from the live feed (recomputes on each tick).
@@ -663,14 +675,15 @@ export default function Scalping() {
           p.product === slDialogTarget.product
       )
     : undefined
-  const slDialogEntry = slDialogPos?.average_price ?? slDialogTick?.ltp ?? 0
+  const slDialogEntry = slDialogPos?.average_price ?? slDialogTick?.ltp ?? slDialogPos?.ltp
   // A stop-loss is only meaningful for an actual open position — qty is 0 when
   // flat, which blocks the dialog's Save (prevents an SL that would open a fresh
   // naked position on "exit").
-  const slDialogQty = slDialogPos ? Math.abs(slDialogPos.quantity) : 0
+  const slDialogNet = slDialogPos?.quantity ?? 0
+  const slDialogQty = Math.abs(slDialogNet)
   // Side is derived from the actual open position: a short (qty < 0) stops out
   // when price RISES, a long when price FALLS — the SL engine needs this right.
-  const slDialogSide: ScalpingAction = slDialogPos && slDialogPos.quantity < 0 ? 'SELL' : 'BUY'
+  const slDialogSide: ScalpingAction = slDialogNet < 0 ? 'SELL' : 'BUY'
   const slDialogLeg: SelectedLeg | null = slDialogTarget
     ? {
         symbol: slDialogTarget.symbol,
@@ -826,18 +839,22 @@ export default function Scalping() {
   // SocketProvider (close_position_event / cancel_order_event / analyzer_update).
   // We only surface an error here when the global handler won't (live mode or a
   // transport error), to avoid duplicate notifications.
+  const { underWay: closing, track: trackClose } = useUnderWay()
   const doCloseAll = useCallback(async () => {
     try {
-      const res = await scalpingApi.closeAll()
-      if (res.status !== 'success' && appMode === 'live') {
-        showToast.error(res.message ?? 'Close all failed', 'orders')
-      }
+      await trackClose(CLOSE_ALL, async () => {
+        const res = await scalpingApi.closeAll()
+        if (res.status !== 'success' && !res.is_shown) {
+          showToast.error(res.message ?? 'Close all failed', 'orders')
+        } else if (res.message && res.left_out?.length) {
+          showToast.warning(res.message, 'orders')
+        }
+      })
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      showFailedClose(e)
     }
     refreshBooks()
-  }, [refreshBooks, appMode])
+  }, [refreshBooks, trackClose])
 
   const doCancelAll = useCallback(async () => {
     try {
@@ -858,23 +875,38 @@ export default function Scalping() {
       if (row.netQty === 0) return
       const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
       try {
-        const res = await scalpingApi.closeLeg({
-          symbol: row.symbol,
-          exchange: row.exchange,
-          action,
-          quantity: Math.abs(row.netQty),
-          product: row.product,
+        await trackClose(slKey(row.symbol, row.exchange, row.product), async () => {
+          const res = await scalpingApi.closeLeg({
+            symbol: row.symbol,
+            exchange: row.exchange,
+            action,
+            quantity: Math.abs(row.netQty),
+            product: row.product,
+          })
+          if (res.status !== 'success' && !res.is_shown) {
+            showToast.error(res.message ?? 'Close failed', 'orders')
+          }
         })
-        if (res.status !== 'success' && appMode === 'live') {
-          showToast.error(res.message ?? 'Close failed', 'orders')
-        }
       } catch (e) {
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        showFailedClose(e)
       }
       refreshBooks()
     },
-    [refreshBooks, appMode]
+    [refreshBooks, trackClose]
+  )
+
+  const armStopAgain = useCallback(
+    async ({ symbol, exchange, product }: ScalpingPositionRow) => {
+      try {
+        const res = await scalpingApi.armAgain(symbol, exchange, product)
+        clearStopNotice(slKey(symbol, exchange, product))
+        showToast.success(res.message ?? 'The stop is armed again', 'orders')
+      } catch (e) {
+        showToast.error(apiErrorMessage(e), 'orders')
+      }
+      reloadSL()
+    },
+    [reloadSL]
   )
 
   // Global keyboard handler: arrows fire orders, F6 close-all, F7 cancel-all.
@@ -1518,7 +1550,8 @@ export default function Scalping() {
   const closeAllButton = (
     <Button
       variant="danger-outline"
-      className={cn(FLATTEN, 'md:h-11')}
+      className={cn(FLATTEN, OFF, 'md:h-11')}
+      aria-disabled={closing.includes(CLOSE_ALL)}
       onClick={doCloseAll}
       title="Closes only the scalping strategy's positions (freeze-safe), not the whole account"
     >
@@ -1733,6 +1766,8 @@ export default function Scalping() {
           })
         }
         onClose={doCloseRow}
+        isClosing={(r) => closing.includes(slKey(r.symbol, r.exchange, r.product))}
+        onArmAgain={armStopAgain}
       />
 
       {phone && (

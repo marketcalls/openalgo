@@ -321,7 +321,7 @@ class ZerodhaWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 # legitimately hold LTP and Depth on the same symbol at once.
                 # The old symbol-only key made the second mode overwrite the
                 # first, so _handle_ticks stopped publishing the overwritten
-                # mode's topic and LTP consumers (the /trading chart) froze
+                # mode's topic and LTP consumers (the /charts chart) froze
                 # while depth kept flowing.
                 self.subscribed_symbols[f"{exchange}:{symbol}:{mode}"] = {
                     "exchange": exchange,  # Original exchange for unsubscribe

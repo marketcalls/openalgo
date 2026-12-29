@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Move an install off the first 2026 market holiday calendar.
+"""Bring a stored market holiday calendar up to date: 2026 corrected, 2027 added.
 
 The first calendar OpenAlgo shipped (December 2025) had 2026 wrong in places,
 corrected in March 2026 against the NSE and MCX circulars:
@@ -26,6 +26,10 @@ An install already on the corrected calendar, or one its admin has curated, is
 not touched, so a holiday an admin added stays and one an admin deleted stays
 deleted. The app makes the same correction at startup
 (database.market_calendar_db.correct_2026_calendar).
+
+The 2027 holidays are added once, on dates that are free
+(database.market_calendar_db.add_2027_calendar). A holiday an admin entered for
+2027 stays, and one an admin deletes later stays deleted.
 
 Idempotent, and safe to re-run.
 
@@ -99,17 +103,34 @@ def sqlite_file(db_url):
     return path if path and path != ":memory:" else None
 
 
+def plan(calendar):
+    """Every change this script would make.
+
+    Args:
+        calendar: The database.market_calendar_db module.
+
+    Returns:
+        list | None: (action, date, description) per change, or None when no
+        calendar is stored.
+    """
+    corrections = calendar.plan_2026_calendar_correction()
+    additions = calendar.plan_2027_calendar()
+    if corrections is None or additions is None:
+        return None
+    return corrections + additions
+
+
 def report(steps):
     """Print the plan, one line per change.
 
     Args:
-        steps: The plan from plan_2026_calendar_correction(), or None.
+        steps: The plan from plan(), or None.
     """
     if steps is None:
-        print("  No holidays stored yet. The app seeds the corrected calendar.")
+        print("  No holidays stored yet. The app seeds the current calendar.")
         return
     if not steps:
-        print("  The calendar is not the first 2026 release; nothing to change.")
+        print("  The calendar is up to date.")
         return
     for action, day, description in steps:
         sign = "-" if action == "remove" else "+"
@@ -123,7 +144,7 @@ def main():
         int: 0 on success, 1 on failure.
     """
     parser = argparse.ArgumentParser(
-        description="Move an install off the first 2026 market holiday calendar"
+        description="Correct the 2026 market holidays and add those of 2027"
     )
     parser.add_argument(
         "--status", action="store_true", help="Report what would change without changing it"
@@ -151,23 +172,24 @@ def main():
             return 0
 
         if args.status:
-            print("2026 market holiday calendar status")
+            print("Market holiday calendar status")
             print("-" * 62)
-            steps = calendar.plan_2026_calendar_correction()
+            steps = plan(calendar)
             report(steps)
             pending = len(steps or ())
             print(f"Would change {pending} holiday(s)." if pending else "Nothing to change.")
             return 0
 
         print("=" * 62)
-        print("Migration: 2026 market holiday calendar")
+        print("Migration: market holiday calendar, 2026 and 2027")
         print("=" * 62)
-        before = calendar.plan_2026_calendar_correction()
+        before = plan(calendar)
         calendar.correct_2026_calendar()
-        after = calendar.plan_2026_calendar_correction()
+        calendar.add_2027_calendar()
+        after = plan(calendar)
         report(before)
         if after:
-            print("  [FAIL] The calendar was not corrected. See log/errors.jsonl.")
+            print("  [FAIL] The calendar was not brought up to date. See log/errors.jsonl.")
             print("-" * 62)
             print("Migration failed. See the messages above.")
             return 1

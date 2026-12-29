@@ -8,7 +8,7 @@
  * chart, the 60fps tick path, and the WebSocket lifecycle stay off React's
  * render path, and unmount is a single `destroy()`.
  *
- * Ported from the standalone /trading page; the trading flow (history → live
+ * Ported from the standalone /charts page; the trading flow (history → live
  * candles → on-chart order lines, right-click to place, drag to modify, ✕ to
  * cancel, real-time order stream, REST fallback) is unchanged.
  */

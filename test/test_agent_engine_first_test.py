@@ -724,7 +724,7 @@ def test_one_set_up_press_readies_the_agent_page_and_the_trading_panel(client, e
 
 @pytest.mark.parametrize("surface", ["chat", "chart"])
 def test_a_saved_engine_this_version_does_not_know_is_skipped(client, engines, surface):
-    """A row another version left behind; the chart is the /trading panel."""
+    """A row another version left behind; the chart is the /charts panel."""
     kind = "another_engine"
     agent_db.db_session.add(
         agent_db.AgEngine(

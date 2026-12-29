@@ -56,17 +56,17 @@ describe('Navbar', () => {
 
   it('marks only the active sheet navigation link as current', async () => {
     const user = userEvent.setup()
-    renderNavbar('/trading')
+    renderNavbar('/charts')
 
     await user.click(screen.getByRole('button', { name: 'Toggle menu' }))
 
     const sheet = await screen.findByRole('dialog', { name: 'Navigation Menu' })
-    const trading = within(sheet).getByRole('link', { name: 'Trading' })
+    const charts = within(sheet).getByRole('link', { name: 'Charts' })
     const platforms = within(sheet).getByRole('link', { name: 'Platforms' })
 
-    expect(trading).toHaveAttribute('aria-current', 'page')
+    expect(charts).toHaveAttribute('aria-current', 'page')
     expect(platforms).not.toHaveAttribute('aria-current')
-    expect(currentLinks(sheet)).toEqual([trading])
+    expect(currentLinks(sheet)).toEqual([charts])
   })
 
   it('marks the active quick-access sheet link as current', async () => {
@@ -77,10 +77,10 @@ describe('Navbar', () => {
 
     const sheet = await screen.findByRole('dialog', { name: 'Navigation Menu' })
     const profile = within(sheet).getByRole('link', { name: 'Profile' })
-    const trading = within(sheet).getByRole('link', { name: 'Trading' })
+    const charts = within(sheet).getByRole('link', { name: 'Charts' })
 
     expect(profile).toHaveAttribute('aria-current', 'page')
-    expect(trading).not.toHaveAttribute('aria-current')
+    expect(charts).not.toHaveAttribute('aria-current')
     expect(currentLinks(sheet)).toEqual([profile])
   })
 })
@@ -130,7 +130,7 @@ describe('Navbar More menu', () => {
 
     expect(await moreMenuLabels()).toEqual([
       'Tradebook',
-      'Trading',
+      'Charts',
       'Agent',
       'Platforms',
       'Strategies',

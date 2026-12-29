@@ -31,7 +31,7 @@ already ship in this app.
 Domain                           ``kind``        Engine
 ===============================  ==============  ==========================
 Candles, OHLC, price+indicators  ``candles``     ``openalgo-charts`` 1.9.2,
-                                                 the engine ``/trading`` uses
+                                                 the engine ``/charts`` uses
 Option analytics                 ``plotly``      ``lib/Plot2D`` and
                                                  ``lib/Plot3D``, as used by
                                                  ``/strategybuilder`` and the
@@ -149,7 +149,7 @@ __all__ = [
 #: entry here and one more branch in the client.
 VIZ_KINDS: tuple[str, ...] = ("candles", "plotly")
 
-#: Price chart shapes the ``/trading`` terminal already draws, so the chat chart
+#: Price chart shapes the ``/charts`` terminal already draws, so the chat chart
 #: and the terminal chart are the same picture. Anything else is refused rather
 #: than sent for the client to ignore.
 CHART_TYPES: tuple[str, ...] = (

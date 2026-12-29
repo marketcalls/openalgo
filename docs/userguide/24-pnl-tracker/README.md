@@ -2,7 +2,7 @@
 
 ## Open the Tracker
 
-Choose **PnL Tracker** from the profile menu or visit `/pnl-tracker`. This page shows an **intraday MTM curve**, drawdown and summary metrics. It is separate from the historical Portfolio/SIP backtest tools and the Sandbox's own P&L page.
+Choose **PnL Tracker** from the side rail or visit `/pnl-tracker`. This page shows an **intraday MTM curve**, drawdown and summary metrics. It is separate from the historical Portfolio/SIP backtest tools and the Sandbox's own P&L page.
 
 ## Read the Page
 

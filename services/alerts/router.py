@@ -1,10 +1,10 @@
-"""Turning order events, needs-you pings, releases and a WhatsApp logout into alerts, and alerts into deliveries.
+"""Turning order events and OpenAlgo's own notices into alerts, and alerts into deliveries.
 
 Both steps are run by ``subscribers/alert_subscriber.py`` on the event bus:
 
-1. ``alert_for`` reads an order event, a needs-you ping, a newer OpenAlgo
-   release or a WhatsApp logout and, if it raises an alert, returns the
-   ``AlertRaisedEvent`` to publish.
+1. ``alert_for`` reads an order event, a needs-you ping, a stop that did not
+   close its position, a newer OpenAlgo release or a WhatsApp logout and, if it
+   raises an alert, returns the ``AlertRaisedEvent`` to publish.
 2. ``receivers`` names the channels that group is routed to, switched on, and
    ``recipients`` leaves out those the alert skips, so the alert is published
    only when somebody wants it and handed only to those channels.
@@ -18,16 +18,23 @@ from events.agent_events import NeedsYouEvent
 from events.alert_events import AlertRaisedEvent
 from events.base import OrderEvent
 from events.channel_events import WhatsAppLoggedOutEvent
+from events.scalping_events import StopExitEvent
 from events.update_events import ReleaseAvailableEvent
 from services.alerts.categories import CATEGORY_BY_TOPIC
 from services.alerts.channels.base import AlertChannel
-from services.alerts.formatting import BOT_REPORT, NOTICE_TYPES, RELEASE_NOTICE, WHATSAPP_LOGGED_OUT
+from services.alerts.formatting import (
+    BOT_REPORT,
+    NOTICE_TYPES,
+    RELEASE_NOTICE,
+    STOP_EXIT_NOTICE,
+    WHATSAPP_LOGGED_OUT,
+)
 from services.alerts.settings import settings_for
 from utils.event_bus import Event
 
 
 def alert_for(event: Event) -> AlertRaisedEvent | None:
-    """The alert an order event, a needs-you ping, a release or a logout raises, or None for none."""
+    """The alert an order event or one of OpenAlgo's own notices raises, or None for none."""
     category = CATEGORY_BY_TOPIC.get(event.topic)
     if category is None:
         return None
@@ -66,6 +73,22 @@ def alert_for(event: Event) -> AlertRaisedEvent | None:
         return AlertRaisedEvent(
             api_type=WHATSAPP_LOGGED_OUT,
             request_data={"link": event.link, "skip": ["whatsapp"]},
+            category=category,
+            source_topic=event.topic,
+            username=event.username,
+        )
+    if isinstance(event, StopExitEvent):
+        return AlertRaisedEvent(
+            mode=event.mode,
+            api_type=STOP_EXIT_NOTICE,
+            request_data={
+                "symbol": event.symbol,
+                "exchange": event.exchange,
+                "product": event.product,
+                "mode": event.mode,
+                "text": event.text,
+                "needs_trader": event.needs_trader,
+            },
             category=category,
             source_topic=event.topic,
             username=event.username,
