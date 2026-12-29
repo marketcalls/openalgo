@@ -1,4 +1,4 @@
-"""API and WebSocket probe for the /trading chart check.
+"""API and WebSocket probe for the /charts chart check.
 
 Run from the OpenAlgo repo root with the app running:
     uv run python .claude/skills/trading-chart-check/scripts/probe.py [--seconds 25] [--exchanges NSE,NFO]
@@ -8,7 +8,7 @@ Read-only. The API key is read in process and never printed.
 It samples every exchange the logged-in broker's plugin.json lists, works out
 which intervals the chart can offer and which native interval each one is
 built from, reads each native interval over the widest range the chart reads
-it, and flags what makes /trading refuse or misdraw a series: a bar outside
+it, and flags what makes /charts refuse or misdraw a series: a bar outside
 the calendar session, an invalid candle, a zero price, an exchange with no
 market calendar. Then it streams LTP and Quote
 ticks. An exchange it could not sample is reported as untested, never as clean.
@@ -496,7 +496,7 @@ def print_report(rep: Report, sources: dict[str, str], samples: list[Sample]) ->
         out(f"\nNo defects flagged on the {len(rep.rows)} samples above.")
     out("\nVisual check URLs:")
     for sym, ex in samples:
-        out(f"  {HOST}/trading?symbol={sym}&exchange={ex}")
+        out(f"  {HOST}/charts?symbol={sym}&exchange={ex}")
 
 
 def open_context(

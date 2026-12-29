@@ -35,7 +35,7 @@ It is several products sharing one broker session:
 | Python Strategy Host | `/python` | In-browser editor, strategies run as scheduled subprocesses |
 | Flow (no-code builder) | `/flow` | Node graph: market data to indicators to conditions to orders |
 | Options and Portfolio tools | `/tools` | 20 analytics tools (option chain, Greeks, max pain, backtesters) |
-| Charting Terminal | `/trading` | Chart based trading |
+| Charting Terminal | `/charts` | Chart based trading |
 | Scalping Terminal | `/scalping` | Keyboard driven options scalping |
 
 Two properties shape almost every design decision, and they explain a lot of the

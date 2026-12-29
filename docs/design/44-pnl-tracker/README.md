@@ -284,7 +284,7 @@ The PnL tracker relies on these services (no dedicated database):
 The React frontend:
 - Polls `/pnltracker/api/pnl` periodically
 - Renders metrics cards (current MTM, max, min, drawdown)
-- Draws the P&L curve with openalgo-charts, the engine the /trading terminal uses
+- Draws the P&L curve with openalgo-charts, the engine the /charts terminal uses
 - Shows the drawdown in its own pane below the P&L curve, on the same time axis
 
 ### Legacy Compatibility Route

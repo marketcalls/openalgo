@@ -1,4 +1,4 @@
-"""Chart sync: the web's /trading setup, saved to the server for devices to read.
+"""Chart sync: the web's /charts setup, saved to the server for devices to read.
 
 ``document`` checks and normalises what the web saves and holds the secrets
 rule; ``credentials`` reads, strictly, every credential the server holds, so

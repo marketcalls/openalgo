@@ -1,12 +1,12 @@
-// Every-interval runner for /trading, driven from Claude in Chrome.
+// Every-interval runner for /charts, driven from Claude in Chrome.
 //
-// Paste this whole file into javascript_tool on an open /trading tab after
+// Paste this whole file into javascript_tool on an open /charts tab after
 // filling SAMPLES and INTERVALS below. javascript_tool is cut off at 45s, so
 // the run starts from a timer and its results are polled:
 //
 //   JSON.stringify({done: window.__qaDone, r: window.__qaResults})
 //
-// Each case loads /trading?symbol=..&exchange=.. in a same-origin iframe with
+// Each case loads /charts?symbol=..&exchange=.. in a same-origin iframe with
 // the interval set through local storage (the symbol must come from the URL:
 // a saved layout overwrites the stored symbol on reload). It reads the first
 // pane (data-chart-pane="p0", the one the URL symbol and the p0 interval key
@@ -87,7 +87,7 @@ window.__qaRun = async (sym, ex, ivs) => {
     localStorage.setItem('oa-trading-p0-interval', iv);
     f.src = 'about:blank';
     await sleep(200);
-    f.src = `/trading?symbol=${encodeURIComponent(sym)}&exchange=${encodeURIComponent(ex)}`;
+    f.src = `/charts?symbol=${encodeURIComponent(sym)}&exchange=${encodeURIComponent(ex)}`;
     await sleep(1500);
     let res = 'timeout';
     for (let i = 0; i < 40; i++) {

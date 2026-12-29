@@ -3,7 +3,7 @@
 What the chart's alerts actually did.
 
 Alerts themselves are evaluated by the chart and live with it: a definition is
-part of the chart's own state, and one only fires while /trading is open. That
+part of the chart's own state, and one only fires while /charts is open. That
 is a deliberate limit, not an oversight, and it is why nothing here evaluates
 anything. What the browser cannot keep is the *history*. A tab closed at four
 o'clock takes the afternoon's fires with it, and an alert that fired while you

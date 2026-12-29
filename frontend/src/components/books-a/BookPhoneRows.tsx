@@ -51,6 +51,7 @@ export function RowFigure({
 export function BookPhoneRow({
   symbol,
   tags,
+  owner,
   amount,
   amountLabel,
   figures,
@@ -60,6 +61,8 @@ export function BookPhoneRow({
 }: {
   symbol: ReactNode
   tags: string[]
+  /** Whose position the row is, after the tags. */
+  owner?: ReactNode
   amount: ReactNode
   /** The table's name for the amount column, read before the figure. */
   amountLabel?: string
@@ -79,6 +82,7 @@ export function BookPhoneRow({
               {tag}
             </Badge>
           ))}
+          {owner}
         </div>
         <div className="shrink-0 text-right font-mono text-sm leading-5">
           {amountLabel ? <span className="sr-only">{amountLabel} </span> : null}

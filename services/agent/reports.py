@@ -110,7 +110,7 @@ def reports_apart(routine: Mapping[str, Any]) -> bool:
 def target(run: Mapping[str, Any]) -> int | None:
     """The chat a run reports into; None when it could not be read or made.
 
-    Always an Agent chat: a chosen conversation of the Trading page's panel or
+    Always an Agent chat: a chosen conversation of the Charts page's panel or
     of voice, or a run's own, is passed over for the bot's main chat.
     """
     routine = run["routine"]

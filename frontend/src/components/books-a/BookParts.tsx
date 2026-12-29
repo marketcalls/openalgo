@@ -1,5 +1,5 @@
 import { AlertTriangle } from 'lucide-react'
-import type { ReactNode } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
@@ -21,12 +21,15 @@ import { MICRO, MISSING, RULE } from './bookStyles'
  */
 export function BookBand({
   title,
+  titleRef,
   description,
   tag,
   actions,
   actionsClassName,
 }: {
   title: string
+  /** For a page that moves the focus to its heading. */
+  titleRef?: Ref<HTMLHeadingElement>
   description: string
   tag?: ReactNode
   actions?: ReactNode
@@ -40,7 +43,9 @@ export function BookBand({
         RULE
       )}
     >
-      <h1 className="sr-only">{title}</h1>
+      <h1 ref={titleRef} tabIndex={titleRef ? -1 : undefined} className="sr-only">
+        {title}
+      </h1>
       <p className="text-text-2 w-full text-sm leading-5 md:w-auto md:min-w-0">{description}</p>
       {tag}
       {actions ? (
