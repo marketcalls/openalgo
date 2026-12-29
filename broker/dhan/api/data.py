@@ -147,10 +147,14 @@ def _apply_rate_limit(category="data"):
         time.sleep(sleep_time)
 
 
+_RETRYABLE_TRANSPORT_ERRORS = (httpx.RemoteProtocolError, httpx.NetworkError)
+
+
 def get_api_response(endpoint, auth, method="POST", payload="", retry_count=0):
     """Make API request to Dhan with rate limiting and retry logic"""
     MAX_RETRIES = 3
-    RETRY_DELAY = 2.0  # Base delay for exponential backoff
+    RETRY_DELAY = 2.0  # Base delay for exponential backoff on rate limit (805)
+    TRANSPORT_RETRY_DELAY = 0.25  # Short backoff for idempotent read retries (HTTP/2 GOAWAY, 5xx)
 
     # Apply rate limiting before making the request. Quote endpoints
     # (/v2/marketfeed/*) are capped at 1 req/s by Dhan; charts/history at 5 req/s.
@@ -191,16 +195,53 @@ def get_api_response(endpoint, auth, method="POST", payload="", retry_count=0):
     # logger.debug(f"Headers: {headers}")
     # logger.debug(f"Payload: {payload}")
 
-    if method == "GET":
-        res = client.get(url, headers=headers)
-    elif method == "POST":
-        res = client.post(url, headers=headers, content=payload)
-    else:
-        res = client.request(method, url, headers=headers, content=payload)
+    # All Dhan data/quote endpoints are idempotent reads sent over POST.
+    # utils.httpx_client only auto-retries GET/HEAD/OPTIONS, so HTTP/2 GOAWAY
+    # (<ConnectionTerminated>) or dropped sockets must be retried here.
+    try:
+        if method == "GET":
+            res = client.get(url, headers=headers)
+        elif method == "POST":
+            res = client.post(url, headers=headers, content=payload)
+        else:
+            res = client.request(method, url, headers=headers, content=payload)
+    except _RETRYABLE_TRANSPORT_ERRORS as exc:
+        if retry_count < MAX_RETRIES:
+            retry_delay = TRANSPORT_RETRY_DELAY * (2**retry_count)
+            logger.warning(
+                f"Transient Dhan transport error on {endpoint} ({exc}). "
+                f"Retrying in {retry_delay:.2f}s... (attempt {retry_count + 1}/{MAX_RETRIES})"
+            )
+            time.sleep(retry_delay)
+            return get_api_response(endpoint, auth, method, payload, retry_count + 1)
+        raise
 
     # Add status attribute for compatibility with existing codebase
     res.status = res.status_code
-    response = json.loads(res.text)
+
+    if res.status_code >= 500:
+        if retry_count < MAX_RETRIES:
+            retry_delay = TRANSPORT_RETRY_DELAY * (2**retry_count)
+            logger.warning(
+                f"Transient Dhan HTTP {res.status_code} on {endpoint}. "
+                f"Retrying in {retry_delay:.2f}s... (attempt {retry_count + 1}/{MAX_RETRIES})"
+            )
+            time.sleep(retry_delay)
+            return get_api_response(endpoint, auth, method, payload, retry_count + 1)
+        raise Exception(f"Dhan HTTP {res.status_code} on {endpoint}")
+
+    try:
+        response = json.loads(res.text)
+    except ValueError:
+        if retry_count < MAX_RETRIES and not res.text.strip():
+            retry_delay = TRANSPORT_RETRY_DELAY * (2**retry_count)
+            logger.warning(
+                f"Empty Dhan response body on {endpoint} (HTTP {res.status_code}). "
+                f"Retrying in {retry_delay:.2f}s... (attempt {retry_count + 1}/{MAX_RETRIES})"
+            )
+            time.sleep(retry_delay)
+            return get_api_response(endpoint, auth, method, payload, retry_count + 1)
+        raise
 
     logger.debug(f"Response status: {res.status}")
     logger.debug(f"Response: {json.dumps(response, indent=2)}")
@@ -636,7 +677,10 @@ class BrokerData:
                     except BrokerBusyError:
                         raise
                     except Exception as e:
+                        # Do not swallow same-day intraday failures into an empty HTTP-200
+                        # DataFrame (which callers interpret as no_data / history unavailable).
                         logger.error(f"Error fetching intraday data: {str(e)}")
+                        raise
                 else:
                     # For multiple days, split into chunks
                     date_chunks = self._get_intraday_chunks(start_date, end_date)
