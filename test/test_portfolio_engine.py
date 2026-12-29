@@ -40,7 +40,7 @@ from portfolio.engine import Costs, normalise_weights, run_backtest
 from portfolio.health import grade_for, portfolio_health
 from portfolio.holdings import Holding, holdings_summary, parse_holdings
 from portfolio.rebalance import RebalancePolicy, calendar_dates, drifted
-from portfolio.walkforward import _bootstrap_path, walk_forward
+from portfolio.walkforward import _bootstrap_path, monte_carlo, walk_forward
 
 
 def matrix(data: dict[str, list[float]], start: str = "2024-01-01") -> PriceMatrix:
@@ -875,6 +875,18 @@ class TestRobustnessCalculations:
         )
 
         assert out["windows"][0]["total_return"] == pytest.approx(direct.total_return)
+
+    @pytest.mark.parametrize(
+        ("daily_return", "expected"),
+        [(-0.01, 0.99**4 - 1.0), (-1.0, -1.0), (0.01, 0.0)],
+    )
+    def test_monte_carlo_drawdown_includes_initial_capital(self, daily_return, expected):
+        # Constant returns make every resampled path identical.
+        result = monte_carlo(pd.Series([daily_return] * 4), simulations=5, block=2, seed=99)
+        assert result["worst_drawdown_seen"] == pytest.approx(expected)
+        assert result["max_drawdown"] == pytest.approx(
+            dict.fromkeys(("p05", "p25", "median", "p75", "p95"), expected)
+        )
 
     def test_block_bootstrap_keeps_full_length_and_last_start(self):
         class FakeRng:

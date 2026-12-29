@@ -169,7 +169,9 @@ def monte_carlo(
         path = _bootstrap_path(values, block, rng)
         curve = np.cumprod(1.0 + path)
         finals[i] = curve[-1] - 1.0
-        drawdowns[i] = float((curve / np.maximum.accumulate(curve) - 1.0).min())
+        # Equity starts at one before the first sampled return.
+        peaks = np.maximum(1.0, np.maximum.accumulate(curve))
+        drawdowns[i] = float((curve / peaks - 1.0).min())
 
     years = n / TRADING_DAYS
     cagrs = np.sign(1.0 + finals) * np.abs(1.0 + finals) ** (1.0 / years) - 1.0
