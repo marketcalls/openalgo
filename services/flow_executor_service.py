@@ -2106,6 +2106,7 @@ class NodeExecutor:
         `strategy` defaults to this workflow's name, which is also the tag its
         order nodes apply, so the common case needs no configuration.
         """
+        from database.strategy_book_undecided import how_to_settle
         from services.strategy_pnl_service import get_strategy_pnl
 
         strategy = self.get_str(node_data, "strategy", "") or self.default_strategy
@@ -2115,14 +2116,21 @@ class NodeExecutor:
             return result
 
         self.log(
-            f"Strategy P&L [{strategy}]: realized={result.get('realized')} "
-            f"unrealized={result.get('unrealized')} total={result.get('total')} "
-            f"openQty={result.get('open_quantity')}"
+            f"Strategy P&L [{strategy}, {result['mode'].title()}]: "
+            f"realized={result.get('realized')} unrealized={result.get('unrealized')} "
+            f"total={result.get('total')} openQty={result.get('open_quantity')}"
         )
         if result.get("unpriced_legs"):
             self.log(
                 f"{result['unpriced_legs']} open leg(s) had no live price and were "
                 "excluded from unrealized P&L",
+                "warning",
+            )
+        if result.get("undecided_legs"):
+            self.log(
+                f"{result['undecided_legs']} leg(s) from before Live and Sandbox trades were kept "
+                "apart are included and may hold trades of the other mode. "
+                f"{how_to_settle(strategy)}",
                 "warning",
             )
         self.store_output(node_data, result)

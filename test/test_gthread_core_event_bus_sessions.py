@@ -53,8 +53,8 @@ def pinned_tags(monkeypatch):
     pinned = []
     real = book.get_order_tag
 
-    def pinning_get_order_tag(orderid):
-        tag = real(orderid)
+    def pinning_get_order_tag(orderid, mode):
+        tag = real(orderid, mode)
         pinned.append(tag)
         return tag
 
@@ -74,18 +74,25 @@ def test_a_stale_worker_session_cannot_double_book_a_fill(own_book, pinned_tags)
             "NIFTY30SEP2624000CE",
             "NFO",
             "NRML",
+            mode="live",
         ).result(30)
 
         # Worker A books 50. Worker B then sees a duplicate 50, books nothing,
         # and before the fix kept the tag (watermark 50) in its session.
-        assert worker_a.submit(book.apply_fill, "ord-1", 50, 100.0, "BUY").result(30)
-        assert worker_b.submit(book.apply_fill, "ord-1", 50, 100.0, "BUY").result(30) is None
+        assert worker_a.submit(book.apply_fill, "ord-1", 50, 100.0, "BUY", mode="live").result(30)
+        assert (
+            worker_b.submit(book.apply_fill, "ord-1", 50, 100.0, "BUY", mode="live").result(30)
+            is None
+        )
 
         # Worker A books the next 50 (watermark 100). A duplicate 100 on B must
         # read 100, not its stale 50.
-        first = worker_a.submit(book.apply_fill, "ord-1", 100, 100.0, "BUY").result(30)
+        first = worker_a.submit(book.apply_fill, "ord-1", 100, 100.0, "BUY", mode="live").result(30)
         assert first is not None and first["booked_quantity"] == 50
-        assert worker_b.submit(book.apply_fill, "ord-1", 100, 100.0, "BUY").result(30) is None
+        assert (
+            worker_b.submit(book.apply_fill, "ord-1", 100, 100.0, "BUY", mode="live").result(30)
+            is None
+        )
     finally:
         worker_a.shutdown(wait=True)
         worker_b.shutdown(wait=True)
@@ -98,8 +105,10 @@ def test_a_stale_worker_session_cannot_double_book_a_fill(own_book, pinned_tags)
 
 
 def test_a_fill_that_beat_its_tag_is_still_booked_once(own_book):
-    assert book.apply_fill("ord-2", 25, 200.0, "SELL") is None  # buffered
-    assert book.record_order_tag("ord-2", "u1", "gt-strategy", "BANKNIFTY", "NFO", "NRML")
+    assert book.apply_fill("ord-2", 25, 200.0, "SELL", mode="live") is None  # buffered
+    assert book.record_order_tag(
+        "ord-2", "u1", "gt-strategy", "BANKNIFTY", "NFO", "NRML", mode="live"
+    )
     leg = own_book.query(book.StrategyPosition).filter_by(symbol="BANKNIFTY").one()
     assert leg.quantity == -25
     assert own_book.query(book.StrategyPendingFill).filter_by(orderid="ord-2").count() == 0
@@ -121,7 +130,7 @@ def test_the_book_subscribers_run_on_the_critical_lane():
     assert bus.subscriptions, "nothing was registered"
     assert all(critical for _topic, _name, critical in bus.subscriptions), bus.subscriptions
     topics = {topic for topic, _name, _critical in bus.subscriptions}
-    assert {"order.placed", "order.update", "basket.completed"} <= topics
+    assert {"order.placed", "order.update", "basket.completed", "gtt.triggered"} <= topics
 
 
 def test_critical_book_callbacks_survive_a_best_effort_backlog():
