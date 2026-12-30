@@ -8,18 +8,28 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### BSE charges from 1 January 2027
+### NSE freeze limits for the indices and every F&O stock
 
-- **Sensex and Bankex options cost more and BSE shares cost less** from trades of
-  1 January 2027: Rs 3,550 per crore of premium in place of Rs 3,250, and Rs 300
-  per crore on each side in place of Rs 375. Sandbox trades, the Sandbox
-  calculator and the charges API switch by themselves on that day.
-- **Sensex 50 and stock options on BSE pay their own rate**, Rs 500 per crore of
-  premium. They were charged the Sensex rate.
-- **The portfolio and SIP backtesters** use the new BSE share rate at once. You
-  can edit it there, as before.
-- **Upgrade from 2.0.4.4:** there is nothing to set, and no script to run. Sandbox
-  trades already made keep what they paid.
+- **The limits are NSE's of December 2026.** The indices follow circular
+  NSE/FAOP/77683 (30 November 2026), the stocks NSE's Quantity Freeze file. The
+  stock limits OpenAlgo carried until now were a year old.
+- **BANKNIFTY is 600, down from 900, and FINNIFTY 1,200, down from 1,800.** That
+  is 20 lots in one order for either. NIFTY (1,800), MIDCPNIFTY (2,800),
+  NIFTYNXT50 (600) and NIFTYFPI (8,500) stay.
+- **55 stocks have a lower limit and 70 a higher one.** SBIN is 22,500, down from
+  30,000, and RELIANCE 20,000, up from 15,000. NSE does not take an order above
+  its limit, so Charts, Scalping and tools that read `freeze_qty` could send one
+  that was too large.
+- **36 symbols that are new in F&O have a limit now**, such as ADANIPOWER, SWIGGY
+  and GROWW, and LTM and ICICILIFE under their new names. New installs no longer
+  carry the 20 that are gone.
+- **Upgrade from 2.0.4.4:** run `uv run migrate_all.py` in `upgrade` as with every
+  update, then restart OpenAlgo. A limit you set yourself on the Freeze Quantities
+  page stays as it is and is listed in the output, and one you deleted stays
+  deleted. Only on this first run, one equal to a limit OpenAlgo shipped before is
+  taken for OpenAlgo's own. `migrate_qty_freeze.py` replaces
+  `migrate_qty_freeze_nov_2026.py`, and `uv run migrate_qty_freeze.py --status`
+  shows what it would change.
 
 ### Order Book and Trade Book by strategy
 
@@ -572,6 +582,19 @@ nothing watched its price, so it did not fire.
   on the day you upgrade are not ended by a close until the next trading day.
 - **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
   only a strategy's own orders again.
+
+### BSE charges from 1 January 2027
+
+- **Sensex and Bankex options cost more and BSE shares cost less** from trades of
+  1 January 2027: Rs 3,550 per crore of premium in place of Rs 3,250, and Rs 300
+  per crore on each side in place of Rs 375. Sandbox trades, the Sandbox
+  calculator and the charges API switch by themselves on that day.
+- **Sensex 50 and stock options on BSE pay their own rate**, Rs 500 per crore of
+  premium. They were charged the Sensex rate.
+- **The portfolio and SIP backtesters** use the new BSE share rate at once. You
+  can edit it there, as before.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and no script to run. Sandbox
+  trades already made keep what they paid.
 
 ### Fyers long daily history for futures
 
