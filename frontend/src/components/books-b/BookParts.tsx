@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
 import { TableCell, TableHead, TableRow } from '@/components/ui/table'
+import { holderName } from '@/lib/positionStrategies'
 import { cn } from '@/lib/utils'
 import { RULE } from './bookStyles'
 
@@ -38,10 +39,13 @@ export function FilterChip({
   active,
   onToggle,
   mono = false,
+  title,
 }: {
   label: string
   active: boolean
   onToggle: () => void
+  /** The whole label, for one that may be cut off. */
+  title?: string
   /** Codes (NSE, CNC) are mono; words (Open, Buy) are not. */
   mono?: boolean
 }) {
@@ -51,7 +55,7 @@ export function FilterChip({
       size="sm"
       aria-pressed={active}
       className={cn(
-        'rounded-full px-3 max-md:h-9 max-md:px-3.5 max-md:text-sm',
+        'max-w-full rounded-full px-3 max-md:h-9 max-md:px-3.5 max-md:text-sm',
         mono && 'font-mono',
         active
           ? 'border-brand bg-brand-soft text-brand hover:bg-brand-soft active:bg-brand-soft'
@@ -59,7 +63,9 @@ export function FilterChip({
       )}
       onClick={onToggle}
     >
-      {label}
+      <span className="truncate" title={title}>
+        {label}
+      </span>
     </Button>
   )
 }
@@ -67,11 +73,14 @@ export function FilterChip({
 /** The row under the band while a filter is on: the values, then Clear All. */
 export function ActiveFiltersRow({
   values,
+  strategies = [],
   mono = false,
   onClear,
   clearLabel,
 }: {
   values: string[]
+  /** The strategies chosen, as `lib/positionStrategies` writes holders. */
+  strategies?: string[]
   mono?: boolean
   onClear: () => void
   /** The accessible name the page gives its Clear All button, if it gives one. */
@@ -88,6 +97,16 @@ export function ActiveFiltersRow({
       {values.map((value) => (
         <Badge key={value} variant="accent" className={cn(mono && 'font-mono')}>
           {value}
+        </Badge>
+      ))}
+      {strategies.map((holder) => (
+        <Badge
+          key={holder}
+          variant="accent"
+          className="max-w-full md:max-w-60"
+          title={holderName(holder)}
+        >
+          <span className="truncate">{holderName(holder)}</span>
         </Badge>
       ))}
       <Button
