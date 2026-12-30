@@ -799,10 +799,11 @@ def close_all_positions():
         # Call the service with appropriate parameters
         with paper_trading() if in_sandbox else nullcontext():
             success, response_data, status_code = close_position(
-                position_data={} if in_sandbox else {"user_id": login_username},
+                position_data={},
                 api_key=api_key,
                 auth_token=auth_token,
                 broker=broker_name,
+                user_id=login_username,
             )
 
         # Format the response for UI

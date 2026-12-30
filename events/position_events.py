@@ -15,8 +15,20 @@ class PositionClosedEvent(OrderEvent):
     product: str = ""
     orderid: str = ""
     message: str = ""
-    #: Close All in Live: the orders it placed, as `services.closing_orders.ClosingOrder`.
-    orders: list = field(default_factory=list)
+
+
+@dataclass
+class ClosingOrderPlacedEvent(OrderEvent):
+    """Fired for each order of Close All in Live, once the broker has taken it.
+
+    ``order`` is what the plugin of ``broker`` sent, in the terms it was written in.
+    """
+
+    topic: str = "closing_order.placed"
+    orderid: str = ""
+    user_id: str = ""
+    broker: str = ""
+    order: dict = field(default_factory=dict)
 
 
 @dataclass

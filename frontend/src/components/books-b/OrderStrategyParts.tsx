@@ -95,7 +95,7 @@ export function StrategiesNotRead({
   filtered: boolean
 }) {
   const failed = state === 'failed'
-  if (!matched || (!failed && (state === 'ready' || !filtered))) return null
+  if (matched ? !failed && (state === 'ready' || !filtered) : !filtered) return null
   return (
     <output
       className={cn(
@@ -103,11 +103,17 @@ export function StrategiesNotRead({
         RULE
       )}
     >
-      {failed
-        ? `The strategies behind these ${what} could not be read. Press Refresh to try again.`
-        : `Reading the strategies behind these ${what}.`}
-      {filtered &&
-        ` Until then ${what} of every strategy may be shown, not only of those you chose.`}
+      {matched ? (
+        <>
+          {failed
+            ? `The strategies behind these ${what} could not be read. Press Refresh to try again.`
+            : `Reading the strategies behind these ${what}.`}
+          {filtered &&
+            ` Until then ${what} of every strategy may be shown, not only of those you chose.`}
+        </>
+      ) : (
+        `${NOT_MATCHED} The strategy filter hides nothing here.`
+      )}
     </output>
   )
 }

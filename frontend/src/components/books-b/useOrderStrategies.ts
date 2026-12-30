@@ -55,18 +55,19 @@ async function answerFor(
  * stays on screen until the new answer comes; what is known about the other mode goes at once. Only
  * the latest request may answer.
  *
- * An order that appears while the page is open and has no strategy is asked for once more before it
- * is called Manual, because it may be on screen before OpenAlgo has written down who sent it.
+ * An order without a strategy is asked for once more before it is called Manual, because it may be
+ * on screen before OpenAlgo has written down who sent it.
  */
 export function useOrderStrategies(book: 'orders' | 'trades') {
   const [senders, setSenders] = useState<Senders>(NOTHING_READ)
   const latest = useRef<{ mode: BookMode; rows: OrderRow[] } | null>(null)
-  const answered = useRef<{ mode: BookMode; ids: Set<string> } | null>(null)
+  const firstAsked = useRef<{ mode: BookMode; at: ReadonlyMap<string, number> } | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const read = useCallback(
     async (mode: BookMode, rows: OrderRow[]) => {
       const request = { mode, rows }
+      const now = Date.now()
       latest.current = request
       setSenders((shown) => (shown.mode === mode ? shown : { ...NOTHING_READ, mode }))
 
@@ -84,18 +85,18 @@ export function useOrderStrategies(book: 'orders' | 'trades') {
           manual ? pageHolder(name) : strategyHolder(name),
         ])
       )
-      const before = answered.current?.mode === mode ? answered.current.ids : null
+      const before = firstAsked.current?.mode === mode ? firstAsked.current.at : null
+      const at = new Map(ids.map((id) => [id, before?.get(id) ?? now]))
+      firstAsked.current = { mode, at }
       let asksAgain = false
-      for (const id of answer.matched ? ids : []) {
+      for (const [id, since] of answer.matched ? at : []) {
         if (byOrder.has(id)) continue
-        const isNew = !before?.has(id)
-        asksAgain ||= isNew
-        if (!isNew || !before) byOrder.set(id, MANUAL)
+        if (now - since >= ASK_AGAIN_AFTER) byOrder.set(id, MANUAL)
+        else asksAgain = true
       }
-      answered.current = { mode, ids: new Set(ids) }
       setSenders({ state: 'ready', mode, matched: answer.matched, byOrder })
+      clearTimeout(timer.current)
       if (asksAgain) {
-        clearTimeout(timer.current)
         timer.current = setTimeout(() => {
           if (latest.current) read(latest.current.mode, latest.current.rows)
         }, ASK_AGAIN_AFTER)

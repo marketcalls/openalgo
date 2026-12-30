@@ -1,6 +1,7 @@
 /** Which strategy sent an order, as the Order Book and the Trade Book show and filter by it. */
 
 import { act } from '@testing-library/react'
+import type { ComponentType } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import type { Order, OrderOrigin, Trade } from '@/types/trading'
@@ -127,6 +128,14 @@ async function chooseStrategies(...names: string[]) {
   await user.click(within(dialog).getByRole('button', { name: 'Done' }))
 }
 
+/** Opens a book and waits until every order in it has its strategy, or is called Manual. */
+async function open(Book: ComponentType) {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  render(<Book />)
+  await screen.findByText('EMA Cross')
+  await act(() => vi.advanceTimersByTimeAsync(2100))
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.isCrypto = false
@@ -143,7 +152,7 @@ describe.each([
   ['Trade Book', TradeBook, 'trades'],
 ] as const)('%s', (_name, Book, what) => {
   it('names who sent each order and filters by nothing until asked to', async () => {
-    render(<Book />)
+    await open(Book)
 
     expect(await within(await screen.findByRole('table')).findByText('EMA Cross')).toBeVisible()
     expect(within(rowOf('SBIN')).getByText('EMA Cross')).toBeInTheDocument()
@@ -159,8 +168,7 @@ describe.each([
   })
 
   it('shows the orders of the strategies chosen, and all of them once cleared', async () => {
-    render(<Book />)
-    await screen.findByText('EMA Cross')
+    await open(Book)
 
     await chooseStrategies('EMA Cross', 'Manual')
     expect(symbolsShown()).toEqual(['SBIN', 'ITC'])
@@ -206,8 +214,7 @@ describe.each([
   })
 
   it('hides no order a filter cannot judge after a failed refresh', async () => {
-    render(<Book />)
-    await screen.findByText('EMA Cross')
+    await open(Book)
     await chooseStrategies('EMA Cross')
 
     mocks.getOrderStrategies.mockRejectedValue(new Error('down'))
@@ -223,22 +230,26 @@ describe.each([
     vi.useFakeTimers({ shouldAdvanceTime: true })
     render(<Book />)
     await screen.findByText('EMA Cross')
+    expect(within(rowOf('ITC')).getByText('Reading the strategy')).toBeInTheDocument()
     await act(() => vi.advanceTimersByTimeAsync(2100))
+    expect(within(rowOf('ITC')).getByText('Manual')).toBeInTheDocument()
     mocks.getOrderStrategies.mockClear()
 
     booksAre([...ORDERS, order('5', 'WIPRO')], [...TRADES, trade('5', 'WIPRO')])
-    act(() => mocks.modeChanged())
-    await screen.findByText('WIPRO')
-    await waitFor(() => expect(mocks.getOrderStrategies).toHaveBeenCalledTimes(1))
-    await act(() => vi.advanceTimersByTimeAsync(100))
-    expect(within(rowOf('WIPRO')).getByText('Reading the strategy')).toBeInTheDocument()
+    for (const asked of [1, 2]) {
+      act(() => mocks.modeChanged())
+      await screen.findByText('WIPRO')
+      await waitFor(() => expect(mocks.getOrderStrategies).toHaveBeenCalledTimes(asked))
+      await act(() => vi.advanceTimersByTimeAsync(300))
+      expect(within(rowOf('WIPRO')).getByText('Reading the strategy')).toBeInTheDocument()
+    }
 
     mocks.getOrderStrategies.mockResolvedValue(answered([...ORIGINS, sentBy('5', 'Late one')]))
     await act(() => vi.advanceTimersByTimeAsync(2100))
     expect(within(rowOf('WIPRO')).getByText('Late one')).toBeInTheDocument()
 
     await act(() => vi.advanceTimersByTimeAsync(10_000))
-    expect(mocks.getOrderStrategies).toHaveBeenCalledTimes(2)
+    expect(mocks.getOrderStrategies).toHaveBeenCalledTimes(3)
   })
 
   it('takes order ids that come as numbers', async () => {
@@ -267,8 +278,7 @@ describe.each([
     const saved: Blob[] = []
     vi.stubGlobal('URL', { ...URL, createObjectURL: (blob: Blob) => saved.push(blob) && 'blob:' })
     URL.revokeObjectURL = () => {}
-    render(<Book />)
-    await screen.findByText('EMA Cross')
+    await open(Book)
     await userEvent.click(screen.getByRole('button', { name: /export/i }))
 
     const lines = (await textOf(saved[0])).split('\n').map((line) => line.split(',').at(-1))
@@ -280,8 +290,7 @@ describe.each([
 
 describe('Order Book', () => {
   it('counts the orders of the strategies chosen, and those of the server without a choice', async () => {
-    render(<OrderBook />)
-    await screen.findByText('EMA Cross')
+    await open(OrderBook)
     expect(countOf('Buy Orders')).toBe('91')
 
     await chooseStrategies('Charts', 'Manual')
@@ -291,8 +300,7 @@ describe('Order Book', () => {
   })
 
   it('says that Cancel All reaches the orders a filter hides', async () => {
-    render(<OrderBook />)
-    await screen.findByText('EMA Cross')
+    await open(OrderBook)
     const user = userEvent.setup()
 
     await user.click(screen.getByRole('button', { name: 'Cancel All' }))
@@ -314,6 +322,17 @@ describe('Trade Book', () => {
 
     expect(await screen.findAllByText(/lists its trades under the exchange/)).toHaveLength(4)
     expect(screen.queryByText('Manual')).toBeNull()
+    expect(symbolsShown()).toEqual(['SBIN', 'TCS', 'INFY', 'ITC'])
+  })
+
+  it('says that a filter chosen before does nothing for such trades', async () => {
+    await open(TradeBook)
+    await chooseStrategies('EMA Cross')
+    expect(symbolsShown()).toEqual(['SBIN'])
+
+    mocks.getOrderStrategies.mockResolvedValue(answered([], 'live', false))
+    await userEvent.click(screen.getByRole('button', { name: /refresh/i }))
+    expect(await screen.findByText(/The strategy filter hides nothing here/)).toBeVisible()
     expect(symbolsShown()).toEqual(['SBIN', 'TCS', 'INFY', 'ITC'])
   })
 })

@@ -12,12 +12,12 @@ modified:
   broker places for its own GTT is not announced, so it has no tag.
 * ``order.update`` reports fills. The mapping is looked up and the unseen
   portion of the fill is booked against that strategy's position.
-* ``position.closed``, and in the sandbox a square-off order that left nothing
-  of the position, say that an order closes the whole position in a contract:
-  Close on the Positions page, and each order of Close All. Once it has filled
-  completely, it ends what every leg in that contract held when it was
-  recorded. With a broker whose Close All names no orders
-  (`services/closing_orders.py`), it ends none.
+* ``position.closed`` for the Close button, ``closing_order.placed`` for each
+  order of Close All in Live, and in the sandbox a square-off order that left
+  nothing of the position, say that an order closes the whole position in a
+  contract. Once it has filled completely, it ends what every leg in that
+  contract held when it was recorded. With a broker whose Close All names no
+  orders (`services/closing_orders.py`), it ends none.
 
 Both live and analyze (sandbox) orders publish these events, and each says
 which it is, so the book keeps the two apart. Orders placed through ``/api/v1``
@@ -37,6 +37,7 @@ from database.strategy_book_db import (
     record_closing_order,
     record_order_tag,
 )
+from services.closing_orders import contract_closed_by
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -148,19 +149,29 @@ def _record_close(event, placed_by: str) -> None:
 
 
 def on_position_closed(event) -> None:
-    """Record the orders that close positions. A close that names none is passed over."""
+    """Record the order that closes a position. A close that names no order is passed over."""
     if event.orderid:
         _record_close(event, _CLOSE_BUTTON)
-    for order in event.orders:
-        record_closing_order(
-            orderid=order["orderid"],
-            user_id=_user_id(event),
-            placed_by=_SQUARE_OFF,
-            symbol=order["symbol"],
-            exchange=order["exchange"],
-            product=order["product"],
-            mode=_book_mode(event.mode),
+
+
+def on_closing_order_placed(event) -> None:
+    """Record an order of Close All in Live."""
+    contract = contract_closed_by(event.order, event.broker)
+    if contract is None:
+        logger.warning(
+            f"Strategy book: order {event.orderid} of Close All is in a contract "
+            f"{event.broker} does not name, so it ends no leg"
         )
+        return
+    record_closing_order(
+        orderid=event.orderid,
+        user_id=event.user_id or _user_id(event),
+        placed_by=_SQUARE_OFF,
+        symbol=contract.symbol,
+        exchange=contract.exchange,
+        product=contract.product,
+        mode=_book_mode(event.mode),
+    )
 
 
 def on_sandbox_order_filled(event) -> None:
@@ -304,6 +315,12 @@ def register(bus) -> None:
     bus.subscribe("order.placed", on_order_placed, name="StrategyBookTagger", critical=True)
     bus.subscribe("order.update", on_order_update, name="StrategyBookFills", critical=True)
     bus.subscribe("position.closed", on_position_closed, name="StrategyBookCloses", critical=True)
+    bus.subscribe(
+        "closing_order.placed",
+        on_closing_order_placed,
+        name="StrategyBookCloseAllOrders",
+        critical=True,
+    )
     bus.subscribe("gtt.triggered", on_gtt_triggered, name="StrategyBookGttOrders", critical=True)
     bus.subscribe(
         "sandbox.order_filled",

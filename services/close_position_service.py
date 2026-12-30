@@ -1,11 +1,12 @@
 import copy
 import importlib
+from collections.abc import Mapping
 from typing import Any, Dict, Optional, Tuple
 
 from database.auth_db import get_auth_token_broker
 from database.settings_db import get_analyze_mode
-from events import AnalyzerErrorEvent, PositionClosedEvent
-from services.closing_orders import ClosingOrder, noting_orders
+from events import AnalyzerErrorEvent, ClosingOrderPlacedEvent, PositionClosedEvent
+from services.closing_orders import noting_orders
 from utils.broker_backpressure import BrokerBusyError
 from utils.event_bus import bus
 from utils.logging import get_logger
@@ -64,7 +65,11 @@ def import_broker_module(broker_name: str) -> Any | None:
 
 
 def close_position_with_auth(
-    position_data: dict[str, Any], auth_token: str, broker: str, original_data: dict[str, Any]
+    position_data: dict[str, Any],
+    auth_token: str,
+    broker: str,
+    original_data: dict[str, Any],
+    user_id: str = "",
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Close all positions using provided auth token.
@@ -74,6 +79,7 @@ def close_position_with_auth(
         auth_token: Authentication token for the broker API
         broker: Name of the broker
         original_data: Original request data for logging
+        user_id: Whose positions these are, for a call without an API key
 
     Returns:
         Tuple containing:
@@ -137,11 +143,24 @@ def close_position_with_auth(
         ))
         return False, error_response, 404
 
-    placed: list[ClosingOrder] = []
     try:
         # Use the dynamically imported module's function to close all positions
         api_key = position_data.get("apikey", "")
-        close_all = noting_orders(broker_module.close_all_positions, placed)
+
+        def note(orderid: str, order: Mapping[str, Any]) -> None:
+            bus.publish(
+                ClosingOrderPlacedEvent(
+                    mode="live",
+                    api_type=API_TYPE,
+                    orderid=orderid,
+                    user_id=user_id,
+                    broker=broker,
+                    order=dict(order),
+                    api_key=original_data.get("apikey", ""),
+                )
+            )
+
+        close_all = noting_orders(broker_module.close_all_positions, note)
         response_code, status_code = close_all(api_key, auth_token)
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
@@ -161,7 +180,6 @@ def close_position_with_auth(
                 request_data=position_request_data,
                 response_data=error_response,
                 api_key=original_data.get("apikey", ""),
-                orders=placed,
             )
         )
         return False, error_response, 429
@@ -177,7 +195,7 @@ def close_position_with_auth(
             product=position_data.get("product_type", "") or position_data.get("product", ""),
             orderid="", message="Failed to close positions due to internal error",
             request_data=position_request_data, response_data=error_response,
-            api_key=original_data.get("apikey", ""), orders=placed,
+            api_key=original_data.get("apikey", ""),
         ))
         return False, error_response, 500
 
@@ -189,7 +207,7 @@ def close_position_with_auth(
             product=position_data.get("product_type", "") or position_data.get("product", ""),
             orderid="", message="All Open Positions Squared Off",
             request_data=position_request_data, response_data=response_data,
-            api_key=original_data.get("apikey", ""), orders=placed,
+            api_key=original_data.get("apikey", ""),
         ))
         return True, response_data, 200
     else:
@@ -205,7 +223,7 @@ def close_position_with_auth(
             product=position_data.get("product_type", "") or position_data.get("product", ""),
             orderid="", message=message,
             request_data=position_request_data, response_data=error_response,
-            api_key=original_data.get("apikey", ""), orders=placed,
+            api_key=original_data.get("apikey", ""),
         ))
         return False, error_response, status_code
 
@@ -215,6 +233,7 @@ def close_position(
     api_key: str | None = None,
     auth_token: str | None = None,
     broker: str | None = None,
+    user_id: str = "",
 ) -> tuple[bool, dict[str, Any], int]:
     """
     Close all open positions.
@@ -225,6 +244,7 @@ def close_position(
         api_key: OpenAlgo API key (for API-based calls)
         auth_token: Direct broker authentication token (for internal calls)
         broker: Direct broker name (for internal calls)
+        user_id: Whose positions these are, for a call without an API key
 
     Returns:
         Tuple containing:
@@ -282,7 +302,7 @@ def close_position(
 
     # Case 2: Direct internal call with auth_token and broker
     elif auth_token and broker:
-        return close_position_with_auth(position_data, auth_token, broker, original_data)
+        return close_position_with_auth(position_data, auth_token, broker, original_data, user_id)
 
     # Case 3: Invalid parameters
     else:
