@@ -104,9 +104,7 @@ class OptionGreeks(Resource):
             except ValidationError as err:
                 logger.warning(f"Validation error in option greeks request: {err.messages}")
                 return make_response(
-                    jsonify(
-                        {"status": "error", "message": "Validation failed", "errors": err.messages}
-                    ),
+                    jsonify({"status": "error", "message": f"Validation failed: {err.messages}"}),
                     400,
                 )
 
