@@ -1,17 +1,8 @@
 /**
  * Web search configuration.
  *
- * Three providers, one selection, and a key per paid provider. The behaviour
- * this screen has to make obvious is the routing, because it is not guessable
- * from a provider list and an operator who guesses wrong reads a working setup
- * as broken:
- *
- * - DuckDuckGo needs no key and answers link searches out of the box.
- * - Tavily replaces it for link searches once its key is stored, and silently
- *   falls back to DuckDuckGo when the key is missing or the call fails.
- * - Perplexity is a different kind of result, a synthesised answer with
- *   citations, so it answers a different tool. Selecting it leaves link
- *   searches on DuckDuckGo rather than switching them off.
+ * Several providers, one selection, and a key per paid provider. Who answers is
+ * not guessable from a list of providers, so the page says it in sentences.
  *
  * Two rules from the module contract are enforced here rather than assumed:
  *
@@ -78,7 +69,12 @@ import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 import { DirectFetchSwitch } from './DirectFetchSwitch'
 import { PASSED_DOT } from './SettingsList'
-import { fetchRoutingState, researchRoutingState, searchRoutingState } from './settingsStatus'
+import {
+  fetchRoutingState,
+  researchRoutingState,
+  searchRoutingState,
+  withoutKey,
+} from './settingsStatus'
 
 /** The bounds the settings module enforces, mirrored only as input hints. */
 const MAX_CALLS_PER_TURN = 50
@@ -546,7 +542,8 @@ export function WebSearchPanel() {
             <AlertDialogTitle>Remove the {clearing?.label} key</AlertDialogTitle>
             <AlertDialogDescription>
               The stored key cannot be read back, so removing it means pasting it again from
-              wherever you keep it. {removalConsequence(clearing)}
+              wherever you keep it.{' '}
+              {config && clearing ? `Without it: ${withoutKey(config, clearing)}` : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -565,19 +562,6 @@ export function WebSearchPanel() {
       </AlertDialog>
     </div>
   )
-}
-
-const LIST = new Intl.ListFormat('en', { type: 'disjunction' })
-
-/** What the agent loses when a key is removed, said for the provider concerned. */
-function removalConsequence(provider: WebSearchProvider | null): string {
-  if (!provider) return ''
-  const lost = [
-    provider.result_kind === 'links' ? 'web searches' : null,
-    provider.fetch ? 'page reading' : null,
-    provider.research ? 'answers with sources' : null,
-  ].filter((part) => part !== null)
-  return `Until then ${provider.label} is not used for ${LIST.format(lost)}. The other providers with a key take over, and DuckDuckGo searches without one.`
 }
 
 /** The display name of a provider id, falling back to the id itself. */

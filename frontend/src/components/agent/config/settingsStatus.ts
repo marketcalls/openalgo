@@ -5,6 +5,7 @@ import type {
   ChatGptStatus,
   VoiceConfig,
   WebSearchConfig,
+  WebSearchProvider,
   WebSearchProviderId,
 } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
@@ -299,7 +300,8 @@ export function backupStatus(chosen: number, models: AgentModel[] | undefined): 
 export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus {
   if (!config) return { tone: null, text: 'Checking' }
   const chosen = providerOf(config, config.provider)
-  const name = chosen?.result_kind === 'answer' ? chosen.label : linkProviderLabel(config)
+  const name =
+    chosen?.result_kind === 'answer' && chosen.ready ? chosen.label : linkProviderLabel(config)
   return { tone: 'ready', text: config.fetch_ready ? `${name} · Reads whole pages` : name }
 }
 
@@ -401,4 +403,21 @@ export function fetchRoutingState(config: WebSearchConfig): RoutingState {
     }
   }
   return { text: `Pages are opened with ${label(first)}${fallback}.`, warn: false }
+}
+
+/** Who takes over each job of a provider once its key is removed. */
+export function withoutKey(config: WebSearchConfig, removed: WebSearchProvider): string {
+  const after = {
+    ...config,
+    providers: config.providers.map((entry) =>
+      entry.id === removed.id ? { ...entry, has_api_key: false, ready: false } : entry
+    ),
+  }
+  return [
+    removed.result_kind === 'links' ? searchRoutingState(after) : null,
+    removed.fetch ? fetchRoutingState(after) : null,
+    removed.research ? researchRoutingState(after) : null,
+  ]
+    .flatMap((state) => (state ? [state.text] : []))
+    .join(' ')
 }

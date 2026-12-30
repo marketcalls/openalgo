@@ -96,6 +96,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import math
 import re
 import string
 import time
@@ -1064,9 +1065,10 @@ def _float_or_none(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return float(value)
-    except (TypeError, ValueError):
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if math.isfinite(number) else None
 
 
 def _status_message(provider: str, status: int) -> str:
@@ -1801,6 +1803,11 @@ def _exa_json(
     return (payload if isinstance(payload, dict) else {}), None
 
 
+def _rows_of(value: Any) -> list[dict[str, Any]]:
+    """The objects in a list a provider sent, or none when it is not a list."""
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
 def _exa_cost(payload: Mapping[str, Any]) -> float | None:
     """What an Exa call cost, in US dollars, when the answer says."""
     cost = payload.get("costDollars")
@@ -1841,10 +1848,13 @@ def _exa_search(query: str, max_results: int, api_key: str) -> ProviderOutcome:
         return failure
 
     results: list[dict[str, Any]] = []
-    for row in payload.get("results") or []:
-        if not isinstance(row, dict):
-            continue
-        passages = [part for part in row.get("highlights") or [] if isinstance(part, str)]
+    for row in _rows_of(payload.get("results")):
+        highlights = row.get("highlights")
+        passages = (
+            [part for part in highlights or [] if isinstance(part, str)]
+            if (isinstance(highlights, list))
+            else []
+        )
         for shaped in _link_rows([{**row, "snippet": "\n".join(passages)}], 1, ("snippet",)):
             results.append({**shaped, **_exa_published(row)})
 
@@ -1888,7 +1898,7 @@ def _exa_fetch(url: str, api_key: str) -> ProviderOutcome:
     if failure is not None:
         return failure
 
-    row = next((row for row in payload.get("results") or [] if isinstance(row, dict)), {})
+    row = next(iter(_rows_of(payload.get("results"))), {})
     text = row.get("text") if isinstance(row.get("text"), str) else ""
     logger.info(
         "Exa fetched %d character(s) in %d ms",
@@ -1910,14 +1920,14 @@ def _exa_fetch(url: str, api_key: str) -> ProviderOutcome:
 
 def _exa_unread(statuses: Any) -> str:
     """Why Exa has no text for a page, from the ``statuses`` of its answer."""
-    first = next((row for row in statuses or [] if isinstance(row, dict)), {})
+    first = next(iter(_rows_of(statuses)), {})
     error = first.get("error") if isinstance(first.get("error"), dict) else {}
     status = error.get("httpStatusCode")
     if isinstance(status, int) and status >= 400:
         return f"The page answered with HTTP {status}, so there was nothing to read."
-    reason = _text(error.get("tag"), 60)
-    if reason:
-        return f"Exa could not read the page ({reason})."
+    tag = error.get("tag")
+    if isinstance(tag, str) and re.fullmatch(r"[A-Z_]{1,60}", tag):
+        return f"Exa could not read the page ({tag})."
     return "Exa returned the page with no readable text."
 
 
@@ -1952,8 +1962,8 @@ def _exa_research(question: str, api_key: str) -> ProviderOutcome:
             "title": _text(row.get("title"), MAX_TITLE_CHARS),
             **_exa_published(row),
         }
-        for number, row in enumerate(payload.get("citations") or [], start=1)
-        if isinstance(row, dict) and row.get("url")
+        for number, row in enumerate(_rows_of(payload.get("citations")), start=1)
+        if row.get("url")
     ]
     cost = _exa_cost(payload)
     logger.info(
@@ -2774,21 +2784,26 @@ class WebSearchToolkit(OpenAlgoToolkit):
         notices: list[str] = []
         name, api_key = providers[0]
         outcome = self._ask(name, constrained.text, api_key)
+        spent = [outcome.cost_usd]
         for name, api_key in providers[1:]:
             if outcome.ok or outcome.busy:
                 break
             self.budget.record_attempt()
+            label = PROVIDER_LABELS[name]
             if self.budget.refusal() is not None:
-                return self._research_failed(outcome, notices)
-            notices.append(f"{outcome.error} {PROVIDER_LABELS[name]} was tried instead.")
+                logger.info("Web research stopped at the turn's budget before %s was tried", label)
+                notices.append(f"{label} was not tried because this turn's web calls are used.")
+                return self._research_failed(outcome, spent, notices)
+            notices.append(f"{outcome.error} {label} was tried instead.")
             outcome = self._ask(name, constrained.text, api_key)
+            spent.append(outcome.cost_usd)
         if outcome.busy:
             return self.to_json(_busy_payload(outcome, notices))
         self._log_decision("web_research", outcome.provider, constrained, len(outcome.citations))
 
         if not outcome.ok:
             self.budget.record_attempt()
-            return self._research_failed(outcome, notices)
+            return self._research_failed(outcome, spent, notices)
 
         self.budget.record()
         self._note_pages([str(row.get("url") or "") for row in outcome.citations])
@@ -2801,7 +2816,7 @@ class WebSearchToolkit(OpenAlgoToolkit):
             "answer": outcome.answer,
             "citation_count": len(outcome.citations),
             "citations": list(outcome.citations),
-            "cost_usd": outcome.cost_usd,
+            "cost_usd": _total_cost(spent),
             "notices": notices,
         }
         return prompts.wrap_web_result(
@@ -2814,7 +2829,9 @@ class WebSearchToolkit(OpenAlgoToolkit):
             return _exa_research(question, api_key)
         return _perplexity_research(question, self.perplexity_model, api_key)
 
-    def _research_failed(self, outcome: ProviderOutcome, notices: list[str]) -> str:
+    def _research_failed(
+        self, outcome: ProviderOutcome, spent: list[float | None], notices: list[str]
+    ) -> str:
         """The result when no research provider answered."""
         return self.to_json(
             {
@@ -2822,7 +2839,7 @@ class WebSearchToolkit(OpenAlgoToolkit):
                 "error": "provider_failed",
                 "provider": outcome.provider,
                 "message": outcome.error,
-                "cost_usd": outcome.cost_usd,
+                "cost_usd": _total_cost(spent),
                 "notices": notices,
             }
         )
@@ -3198,6 +3215,12 @@ class WebSearchToolkit(OpenAlgoToolkit):
             self.budget.used_this_turn,
             self.budget.per_turn,
         )
+
+
+def _total_cost(costs: list[float | None]) -> float | None:
+    """What the calls behind one result cost together, or None when none said."""
+    known = [cost for cost in costs if cost is not None]
+    return sum(known) if known else None
 
 
 def _busy_payload(outcome: ProviderOutcome, notices: list[str]) -> dict[str, Any]:

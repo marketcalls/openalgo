@@ -1117,8 +1117,7 @@ WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
         research=True,
         description=(
             "Answers a question from current sources and cites them. It returns no links, so it "
-            "answers web_research rather than web_search, and selecting it here leaves "
-            "web_search on DuckDuckGo."
+            "answers web_research and leaves web_search to another provider."
         ),
     ),
     WebSearchProviderSpec(

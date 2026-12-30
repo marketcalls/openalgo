@@ -14,6 +14,8 @@ fix, live in [docs/releases](releases/).
   three jobs: it finds pages and quotes the passages that match your question, it
   reads a whole page, and it answers a question with its sources, which only
   Perplexity did before.
+- **A question that one provider cannot answer goes to the other** when both Exa
+  and Perplexity have a key. That is a second call on your account there.
 - **The providers are listed by name:** DuckDuckGo, Exa, Firecrawl, Perplexity,
   Tavily, TinyFish.
 - **The page says who really answers.** With DuckDuckGo selected and a key

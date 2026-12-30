@@ -2750,14 +2750,15 @@ providers by name. The search provider (`websearch_provider`) and the page
 provider (`webfetch_provider`) are chosen separately. The chosen provider is asked
 first, then the others that have a key: Tavily, Exa, Firecrawl, TinyFish for links,
 Exa, Firecrawl, TinyFish for a page, and Perplexity, Exa for `web_research`.
-DuckDuckGo answers a link search when none of them did. A keyed page provider is tried first; after it, or alone when no key
-is stored, the page is read from this server (`webfetch_direct`, on by default),
-so an install with nothing configured can open a page as it can search. With no
-key and the direct read off, the model and the operator are told pages cannot
-be read.
+DuckDuckGo answers a link search when none of them did. A page is read from this
+server (`webfetch_direct`, on by default) after them, or alone when no key is
+stored, so an install with nothing configured can open a page as it can search.
+With no key and the direct read off, the model and the operator are told pages
+cannot be read.
 `web_search`, `web_research` and `web_fetch` share the per-turn budget and the
-daily cap, because each is one paid call. The composer's Web search switch turns
-all three off together.
+daily cap, because each provider asked is one paid call. One that fails counts
+against the turn only. The composer's Web search switch turns all three off
+together.
 
 Keys live in `ag_secret` under `websearch:{provider}`, sealed the same way,
 returned to the UI as a fingerprint and a boolean, and testable with the
@@ -2768,9 +2769,9 @@ configured and nothing leaving the machine to a paid API.
 `web_research` is not the same kind of tool as `web_search`. It returns a
 synthesised answer with citations rather than a list of links, so it is a
 **separate tool** with its own name and description, whichever of Exa and
-Perplexity answers it. Presenting a synthesised
-answer as though it were search results would let a single upstream summary
-enter the context wearing the authority of primary sources.
+Perplexity answers it. Presenting a synthesised answer as though it were search
+results would let a single upstream summary enter the context wearing the
+authority of primary sources.
 
 ### The safety envelope
 

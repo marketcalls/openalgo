@@ -257,6 +257,28 @@ def test_the_page_reading_providers_are_keyed_link_providers():
     assert agent_settings.WEBFETCH_PROVIDER_IDS == ("exa", "firecrawl", "tinyfish")
 
 
+@pytest.mark.parametrize("provider", ["exa", "firecrawl", "tinyfish"])
+def test_the_test_button_reads_a_page_too_where_the_key_can(monkeypatch, provider):
+    websearch = pytest.importorskip("services.agent.tools.websearch")
+    asked: list[str] = []
+
+    def search(query, count, key):
+        asked.append(f"search {key}")
+        return websearch.ProviderOutcome(ok=True, provider=provider, results=({"url": "u"},))
+
+    def fetch(url, key):
+        asked.append(f"page {key}")
+        return websearch.ProviderOutcome(ok=False, provider=provider, error="No page.")
+
+    monkeypatch.setattr(websearch, "_LINK_SEARCH", {provider: search})
+    monkeypatch.setattr(websearch, "_PAGE_FETCH", {provider: fetch})
+    monkeypatch.setattr(agent_settings, "_load_all", lambda fresh=False: {})
+
+    probe = agent_settings.probe_websearch_provider(provider, "typed")
+
+    assert asked == ["search typed", "page typed"] and probe.ok is False
+
+
 def test_config_reports_the_fetch_provider_and_whether_fetch_can_run(stored_keys):
     config = agent_settings.get_websearch_config()
 
