@@ -1,5 +1,6 @@
 import io
 import os
+import re
 import zipfile
 from datetime import datetime
 
@@ -285,9 +286,8 @@ def process_shoonya_nse_data(output_path):
     df["lotsize"] = (
         pd.to_numeric(df["lotsize"], errors="coerce").fillna(0).astype(int)
     )  # Convert to int, default to 0
-    df["tick_size"] = (
-        pd.to_numeric(df["tick_size"], errors="coerce") / 100
-    )  # Convert from paise to rupees
+    # The file gives the tick size in rupees (RELIANCE-EQ 0.1), like every other segment
+    df["tick_size"] = pd.to_numeric(df["tick_size"], errors="coerce")
 
     # Reorder the columns to match the database structure
     columns_to_keep = [
@@ -781,9 +781,8 @@ def process_shoonya_bse_data(output_path):
     df["lotsize"] = (
         pd.to_numeric(df["lotsize"], errors="coerce").fillna(0).astype(int)
     )  # Convert to int, default to 0
-    df["tick_size"] = (
-        pd.to_numeric(df["tick_size"], errors="coerce") / 100
-    )  # Convert from paise to rupees
+    # The file gives the tick size in rupees (RELIANCE-EQ 0.1), like every other segment
+    df["tick_size"] = pd.to_numeric(df["tick_size"], errors="coerce")
 
     # Reorder the columns to match the database structure
     columns_to_keep = [
@@ -908,15 +907,25 @@ def process_shoonya_bfo_data(output_path):
     # Apply the expiry date format
     df["expiry"] = df["expiry"].apply(format_expiry_date)
 
-    # Extract the 'name' from the 'TradingSymbol'
-    def extract_name(tradingsymbol):
-        import re
-
-        match = re.match(r"([A-Za-z]+)", tradingsymbol)
+    # The Symbol column holds codes (BSXFUT, SX50FUT), so the underlying comes from
+    # the TradingSymbol with its expiry, strike and type removed: monthly
+    # SENSEX5026DECFUT, weekly SENSEX2710781500CE. The year is taken from the
+    # Expiry column, so digits and punctuation stay in the name (SENSEX50, 360ONE,
+    # M&M, BAJAJ-AUTO). A letters-only match stored SENSEX50 contracts as SENSEX
+    # and gave two futures the same symbol.
+    def extract_name(tradingsymbol, expiry):
+        year = expiry[-2:] if isinstance(expiry, str) and expiry else r"\d{2}"
+        match = re.match(
+            rf"^(.+?){year}(?:[A-Z]{{3}}|[1-9OND]\d{{2}})(?:\d+(?:\.\d+)?)?(?:CE|PE|FUT)$",
+            tradingsymbol,
+        )
         return match.group(1) if match else tradingsymbol
 
     # Apply name extraction
-    df["name"] = df["brsymbol"].apply(extract_name)
+    df["name"] = [
+        extract_name(brsymbol, expiry)
+        for brsymbol, expiry in zip(df["brsymbol"], df["expiry"], strict=True)
+    ]
 
     # Extract the instrument type (CE, PE, FUT) from TradingSymbol
     def extract_instrument_type(tradingsymbol):
