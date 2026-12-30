@@ -2214,6 +2214,17 @@
    "why": "Peak stream counts per kind."
   },
   {
+   "id": "utils/tls.py:_feed_context",
+   "role": "cache",
+   "owner": "broker feed certificates",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
    "id": "utils/trading_calendar.py:_HOLIDAY_CACHE",
    "role": "cache",
    "owner": "trading calendar",
