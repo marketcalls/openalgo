@@ -44,6 +44,7 @@ from sandbox.charges import (
     RATE_CHANGES,
     SEGMENTS,
     SEGMENTS_BY_KEY,
+    STATUTORY_SCHEDULE_AS_OF,
     Charges,
     brokerage_flat_key,
     brokerage_for,
@@ -61,6 +62,7 @@ from sandbox.charges import (
     is_enabled,
     market_for_broker_type,
     rupee,
+    schedule_as_of,
     segments_for,
     split_exchange_charges,
     validate_brokerage,
@@ -649,6 +651,11 @@ def test_bse_charges_change_with_the_first_trade_of_2027(
     assert _per_crore(segment, exchange, DAY, symbol, action) == D(before)
     assert _per_crore(segment, exchange, NEW_YEAR, symbol, action) == D(after)
     assert _per_crore(segment, exchange, NEW_YEAR + timedelta(days=400), symbol, action) == D(after)
+
+
+def test_the_rates_are_dated_by_the_last_change_in_force():
+    assert schedule_as_of(DAY) == STATUTORY_SCHEDULE_AS_OF
+    assert schedule_as_of(NEW_YEAR) == "2027-01-01"
 
 
 def test_no_other_exchange_charge_changes_on_that_day():

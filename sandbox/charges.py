@@ -334,6 +334,12 @@ def exchange_rates_on(segment: Segment, on: date) -> dict[str, Decimal]:
     return rates
 
 
+def schedule_as_of(on: date) -> str:
+    """The day the rates in force on ``on`` were last checked or changed, as an ISO date."""
+    started = [change.since.isoformat() for change in RATE_CHANGES if change.since <= on]
+    return max([STATUTORY_SCHEDULE_AS_OF, *started])
+
+
 def exchange_rate(segment: Segment, exchange: str, on: date, symbol: str = "") -> Decimal:
     """The exchange transaction charge for one contract on a trade date.
 

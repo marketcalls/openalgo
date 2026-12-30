@@ -23,7 +23,6 @@ from sandbox.charges import (
     MAX_BROKERAGE_PERCENT,
     NO_CHARGES,
     SEGMENTS_BY_KEY,
-    STATUTORY_SCHEDULE_AS_OF,
     Charges,
     brokerage_flat_key,
     brokerage_percent_key,
@@ -39,6 +38,7 @@ from sandbox.charges import (
     is_enabled,
     paisa,
     plain,
+    schedule_as_of,
     segments_for,
     split_exchange_charges,
     to_decimal,
@@ -245,7 +245,7 @@ def get_charge_settings(market=None) -> dict:
             "flat_max": plain(MAX_BROKERAGE_FLAT),
             "percent_max": plain(MAX_BROKERAGE_PERCENT),
         },
-        "statutory_as_of": STATUTORY_SCHEDULE_AS_OF,
+        "statutory_as_of": schedule_as_of(today),
     }
 
 

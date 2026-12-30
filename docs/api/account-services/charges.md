@@ -143,6 +143,8 @@ there is nothing to work out without it. For options, send the premium.
 - The statutory lines use the published rates and cannot be changed. On NSE
   and BSE the product decides the segment: **MIS** is intraday, **CNC** is
   delivery. An order is priced at the rates of the day you ask.
+- **BSE options** pay by underlying: Sensex and Bankex options pay one rate,
+  Sensex 50 and stock options a lower one.
 - The result is **an estimate of what the trade costs**. It does not depend on
   whether charges are switched on for the sandbox.
 - The order is priced as a contract note for that one order: **STT and stamp

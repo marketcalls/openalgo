@@ -19,9 +19,9 @@ Each runs on real threads with their own sessions, as the other
 from __future__ import annotations
 
 import threading
-from datetime import date
+from datetime import UTC, date
 from datetime import datetime as RealDatetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 import pytest
 from test_gthread_sandbox_support import (
@@ -133,6 +133,61 @@ def _fill(action, quantity, price, *, symbol="RELIANCE", exchange="NSE", product
     )
     assert ok, response
     return response["orderid"]
+
+
+def _bse_option(symbol, name, token):
+    return {
+        **OPTION_SPEC,
+        "symbol": symbol,
+        "brsymbol": symbol,
+        "name": name,
+        "exchange": "BFO",
+        "brexchange": "BFO",
+        "token": token,
+        "lotsize": 20,
+    }
+
+
+SENSEX_OPTION = "SENSEX27DEC3525000CE"
+SENSEX50_OPTION = "SENSEX5027DEC3525000CE"
+
+
+@pytest.mark.parametrize(
+    ("server_time_utc", "share_rate", "sensex_rate"),
+    [
+        (RealDatetime(2026, 12, 31, 18, 29), "0.00375", "0.0325"),  # 23:59 IST
+        (RealDatetime(2026, 12, 31, 18, 31), "0.003", "0.0355"),  # 00:01 IST
+    ],
+)
+def test_a_bse_fill_pays_the_rate_of_its_ist_day_and_its_underlying(
+    monkeypatch, server_time_utc, share_rate, sensex_rate
+):
+    from sandbox import charge_manager
+
+    class ServerInUtc(RealDatetime):
+        @classmethod
+        def now(cls, tz=None):
+            moment = server_time_utc.replace(tzinfo=UTC)
+            return moment.astimezone(tz) if tz else server_time_utc
+
+    options = [
+        _bse_option(SENSEX_OPTION, "SENSEX", "990011"),
+        _bse_option(SENSEX50_OPTION, "SENSEX50", "990012"),
+    ]
+    monkeypatch.setattr(charge_manager, "datetime", ServerInUtc)
+    seed_symbols(options)
+    try:
+        for symbol, rate in ((SENSEX_OPTION, sensex_rate), (SENSEX50_OPTION, "0.005")):
+            orderid = _fill("BUY", 2000, D("100"), symbol=symbol, exchange="BFO", product="NRML")
+            assert _trade(orderid)["exchange_charges"] == _percent(D("200000"), rate), symbol
+        orderid = _fill("BUY", 50, D("2500"), exchange="BSE")
+        assert _trade(orderid)["exchange_charges"] == _percent(D("125000"), share_rate)
+    finally:
+        remove_symbols(options)
+
+
+def _percent(value, rate):
+    return (value * D(rate) / 100).quantize(D("0.01"), ROUND_HALF_UP)
 
 
 def _rest(price=D("2500.00"), quantity=50):
