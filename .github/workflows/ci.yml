@@ -123,6 +123,7 @@ jobs:
             test/test_history_format.py \
             test/test_precompress_assets.py \
             test/test_broker_credential_logging.py \
+            test/test_broker_feed_certificates.py \
             test/test_option_symbol_service_validation.py \
             test/test_custom_straddle_service.py \
             test/test_fyers_hsm_price_precision.py \
@@ -510,6 +511,7 @@ jobs:
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
+            test/test_broker_feed_certificates_eventlet.py \
             -o addopts="" --timeout=120 -rs --junitxml=eventlet.xml
       - name: Every eventlet test ran
         run: |

@@ -10,8 +10,9 @@ import smtplib
 import ssl
 
 from database.settings_db import get_smtp_settings
-from utils.email_utils import CERTIFICATE_UNVERIFIED_MESSAGE, mail_tls_context
+from utils.email_utils import CERTIFICATE_UNVERIFIED_MESSAGE
 from utils.logging import get_logger
+from utils.tls import verified_tls_context
 
 logger = get_logger(__name__)
 
@@ -65,7 +66,7 @@ def debug_smtp_connection():
                 "details": details,
             }
 
-        context = mail_tls_context()
+        context = verified_tls_context()
 
         details.append("SSL Context created (certificate and host name verified)")
 
@@ -176,7 +177,7 @@ def test_gmail_configurations():
         results.append(f"   Mode: {config['ssl_mode']}")
 
         try:
-            context = mail_tls_context()
+            context = verified_tls_context()
 
             # Test connection
             if config["port"] == 465:

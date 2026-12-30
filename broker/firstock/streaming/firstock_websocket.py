@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-import ssl
 import threading
 import time
 from urllib.parse import urlencode
@@ -10,6 +9,7 @@ import websocket
 
 from utils.logging import get_logger
 from utils import runtime as _runtime
+from utils.tls import verified_sslopt
 
 _real_threading = _runtime.original("threading")
 
@@ -234,7 +234,7 @@ class FirstockWebSocket:
                     self.wsapp.run_forever(
                         ping_interval=self.HEART_BEAT_INTERVAL,
                         ping_timeout=10,
-                        sslopt={"cert_reqs": ssl.CERT_NONE},
+                        sslopt=verified_sslopt(),
                     )
                 except Exception as e:
                     self.logger.error(f"WebSocket run_forever crashed: {e}")

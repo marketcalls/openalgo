@@ -11,11 +11,10 @@ from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
-import certifi
-
 from database.settings_db import get_smtp_settings
 from utils import runtime
 from utils.logging import get_logger
+from utils.tls import verified_tls_context
 
 logger = get_logger(__name__)
 
@@ -51,28 +50,6 @@ GMAIL_RELAY_DENIED_MESSAGE = (
     "OpenAlgo server. Or use smtp.gmail.com on port 587 with an app password "
     "instead."
 )
-
-
-def mail_tls_context() -> ssl.SSLContext:
-    """A TLS context that verifies the mail server's certificate and host name.
-
-    The SMTP login and every email, password reset links included, travel over
-    this connection. Verification was once switched off here, which let anyone
-    on the network path between this server and the mail server present a
-    certificate of their own and read the password and the reset link. It
-    stays on: a certificate that does not check out ends the connection before
-    anything is sent.
-
-    The operating system's trusted roots are loaded, and certifi's on top, so a
-    host with no usable store of its own (a slim container, some Python builds)
-    still verifies the public mail providers.
-    """
-    context = ssl.create_default_context()
-    try:
-        context.load_verify_locations(cafile=certifi.where())
-    except OSError:
-        logger.debug("certifi bundle unavailable; using the system store", exc_info=True)
-    return context
 
 
 def _smtp_timeout_kwargs() -> dict:
@@ -444,7 +421,7 @@ def send_email(recipient_email, subject, text_content, html_content=None, smtp_s
         smtp_port = smtp_settings["smtp_port"]
         use_tls = smtp_settings.get("smtp_use_tls", True)
 
-        context = mail_tls_context()
+        context = verified_tls_context()
 
         # Choose connection method based on port
         if smtp_port == 465:
@@ -550,7 +527,7 @@ def validate_smtp_settings(smtp_settings):
         smtp_port = smtp_settings["smtp_port"]
         use_tls = smtp_settings.get("smtp_use_tls", True)
 
-        context = mail_tls_context()
+        context = verified_tls_context()
 
         # Choose connection method based on port
         if smtp_port == 465:
