@@ -583,6 +583,17 @@ nothing watched its price, so it did not fire.
 - **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
   only a strategy's own orders again.
 
+### Fyers long daily history for futures
+
+- **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
+  only with candles from about January 2024. A request that covered both sides
+  of that date failed whole, so AmiBroker and /charts showed no chart. Older
+  candles now show an open interest of zero.
+- **Long daily history takes fewer Fyers requests**, because each one now asks
+  for the 366 days Fyers allows. The Standard plan still allows 50 market data
+  requests a minute, so loading many symbols at once can still wait, and
+  AmiBroker may give up before the wait ends.
+
 ### Exa for the agent's web search
 
 - **Exa is a web search provider** in Agent settings, Web search. One key does
@@ -600,17 +611,6 @@ nothing watched its price, so it did not fire.
   request".
 - **Upgrade from 2.0.4.4:** there is nothing to set. Your provider and keys stay
   as they are, and Exa is not used until you store an Exa key.
-
-### Fyers long daily history for futures
-
-- **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
-  only with candles from about January 2024. A request that covered both sides
-  of that date failed whole, so AmiBroker and /charts showed no chart. Older
-  candles now show an open interest of zero.
-- **Long daily history takes fewer Fyers requests**, because each one now asks
-  for the 366 days Fyers allows. The Standard plan still allows 50 market data
-  requests a minute, so loading many symbols at once can still wait, and
-  AmiBroker may give up before the wait ends.
 
 ### The 2027 market holidays
 
