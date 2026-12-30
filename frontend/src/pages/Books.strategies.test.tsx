@@ -202,6 +202,29 @@ describe.each([
     expect(within(rowOf('SBIN')).getByText('Sandbox one')).toBeInTheDocument()
   })
 
+  it('keeps a filter on a strategy whose name changes when another gets the same one', async () => {
+    const seventh = { ...sentBy('1', 'Breakout'), strategy: 'OpenAlgo Routine 7' }
+    mocks.getOrderStrategies.mockResolvedValue(answered([seventh, sentBy('3', 'Charts', true)]))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    render(<Book />)
+    await screen.findByText('Breakout')
+    await act(() => vi.advanceTimersByTimeAsync(2100))
+    await chooseStrategies('Breakout')
+    expect(symbolsShown()).toEqual(['SBIN'])
+
+    mocks.getOrderStrategies.mockResolvedValue(
+      answered([
+        { ...seventh, name: 'Breakout (OpenAlgo Routine 7)' },
+        { ...sentBy('2', 'Breakout (OpenAlgo Routine 8)'), strategy: 'OpenAlgo Routine 8' },
+      ])
+    )
+    await userEvent.click(screen.getByRole('button', { name: /refresh/i }))
+
+    const chipAndRow = await screen.findAllByText('Breakout (OpenAlgo Routine 7)')
+    expect(chipAndRow).toHaveLength(2)
+    expect(symbolsShown()).toEqual(['SBIN'])
+  })
+
   it('keeps every order and says so when the strategies cannot be read', async () => {
     mocks.getOrderStrategies.mockRejectedValue(new Error('down'))
     render(<Book />)

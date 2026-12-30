@@ -183,17 +183,21 @@ def test_a_day_of_many_orders_is_read_whole(client):
     assert names(client, *many) == dict.fromkeys(many, "Scalper")
 
 
-def test_two_strategies_of_one_name_in_a_contract_are_told_apart(client, monkeypatch):
-    listed = [{"id": number, "name": "Breakout"} for number in (7, 8, 9)]
+def test_two_strategies_of_one_name_are_told_apart_in_every_contract(client, monkeypatch):
+    listed = [
+        {"id": 7, "name": "Breakout"},
+        {"id": 8, "name": "Breakout"},
+        {"id": 9, "name": "Trend"},
+    ]
     monkeypatch.setattr(strategy_names, "list_user_routines", lambda _user: listed)
     tag("1", "OpenAlgo Routine 7")
-    tag("2", "OpenAlgo Routine 8")
-    tag("3", "OpenAlgo Routine 9", symbol="TCS")
+    tag("2", "OpenAlgo Routine 8", symbol="TCS")
+    tag("3", "OpenAlgo Routine 9")
 
     assert names(client, "1", "2", "3") == {
         "1": "Breakout (OpenAlgo Routine 7)",
         "2": "Breakout (OpenAlgo Routine 8)",
-        "3": "Breakout",
+        "3": "Trend",
     }
 
 

@@ -49,7 +49,7 @@ A notice such as "EMA Cross held SBIN before OpenAlgo kept Live and Sandbox apar
 
 ### Orders and trades by strategy
 
-**Order Book** and **Trade Book** have the same **Strategy** column, in Live and in Sandbox. It names whoever sent the order, in the words of the table above. Three more things can stand there:
+**Order Book** and **Trade Book** have the same **Strategy** column, in Live and in Sandbox. It names whoever sent the order, in the words of the table above. Two strategies of one name carry their ids, such as **Breakout (OpenAlgo Routine 7)**, so that you can filter by either. Three more things can stand there:
 
 - **Positions** is an order of the Close button, and **Square-off** one of Close All, or of the sandbox's own square-off at the end of the day.
 - **Manual** is an order OpenAlgo has no record of sending: from the broker's own app, or from a GTT the broker triggered. At Fyers, CoinDCX, Paytm and Pocketful, Close All in Live also reads Manual, because OpenAlgo gets no order numbers for it there. In Sandbox nothing reads Manual. An order reads Manual only after OpenAlgo has looked for its strategy twice, two seconds apart.

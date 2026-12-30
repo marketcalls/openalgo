@@ -2,11 +2,11 @@ import { Unknown } from '@/components/books-a/StrategyParts'
 import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { compareHolders, holderName, MANUAL } from '@/lib/positionStrategies'
+import { compareHolders, MANUAL } from '@/lib/positionStrategies'
 import { cn } from '@/lib/utils'
 import { FilterChip } from './BookParts'
 import { FILTER_GROUP_LABEL, RULE } from './bookStyles'
-import type { Senders } from './useOrderStrategies'
+import { nameOf, type Senders } from './useOrderStrategies'
 
 /*
  * What the Order Book and the Trade Book show of the strategy behind an order.
@@ -20,13 +20,14 @@ const NOT_MATCHED =
 /** The strategy or page that sent an order. */
 export function SenderTag({
   sender,
-  senders: { state, matched },
+  senders,
 }: {
   /** Null while it is not known. */
   sender: string | null
   senders: Senders
 }) {
   if (sender === null) {
+    const { state, matched } = senders
     if (!matched) return <Unknown why={NOT_MATCHED} />
     if (state === 'failed') return <Unknown why="The strategy could not be read" />
     return (
@@ -40,16 +41,16 @@ export function SenderTag({
     <Badge
       variant="secondary"
       className="max-w-28 max-md:max-w-[75%] 2xl:max-w-36"
-      title={sender === MANUAL ? WHY_MANUAL : holderName(sender)}
+      title={sender === MANUAL ? WHY_MANUAL : nameOf(sender, senders)}
     >
-      <span className="truncate">{holderName(sender)}</span>
+      <span className="truncate">{nameOf(sender, senders)}</span>
     </Badge>
   )
 }
 
 /** The Strategy group of the Filters dialog: whoever sent an order in the book, and those chosen. */
 export function StrategyFilter({
-  senders: { matched, byOrder },
+  senders,
   chosen,
   onToggle,
 }: {
@@ -57,7 +58,12 @@ export function StrategyFilter({
   chosen: string[]
   onToggle: (sender: string) => void
 }) {
-  const choices = [...new Set([...byOrder.values(), ...chosen])].sort(compareHolders)
+  const { matched, byOrder } = senders
+  const kindAndName = (sender: string) =>
+    sender.slice(0, sender.indexOf(':') + 1) + nameOf(sender, senders)
+  const choices = [...new Set([...byOrder.values(), ...chosen])].sort((a, b) =>
+    compareHolders(a === MANUAL ? a : kindAndName(a), b === MANUAL ? b : kindAndName(b))
+  )
   return (
     <div className="space-y-2">
       <Label className={FILTER_GROUP_LABEL}>Strategy</Label>
@@ -66,8 +72,8 @@ export function StrategyFilter({
         {choices.map((sender) => (
           <FilterChip
             key={sender}
-            label={holderName(sender)}
-            title={holderName(sender)}
+            label={nameOf(sender, senders)}
+            title={nameOf(sender, senders)}
             active={chosen.includes(sender)}
             onToggle={() => onToggle(sender)}
           />

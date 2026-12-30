@@ -31,7 +31,7 @@ import {
   StrategiesNotRead,
   StrategyFilter,
 } from '@/components/books-b/OrderStrategyParts'
-import { senderOf, useOrderStrategies } from '@/components/books-b/useOrderStrategies'
+import { nameOf, senderOf, useOrderStrategies } from '@/components/books-b/useOrderStrategies'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -57,7 +57,6 @@ import {
 } from '@/components/ui/table'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
-import { holderName } from '@/lib/positionStrategies'
 import { keyedRows } from '@/lib/rowKeys'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -263,7 +262,7 @@ export default function TradeBook() {
 
   const nameOfSender = (trade: Trade) => {
     const sender = senderOf(trade, senders)
-    return sender === null ? '' : holderName(sender)
+    return sender === null ? '' : nameOf(sender, senders)
   }
 
   const exportToCSV = () => {
@@ -457,7 +456,7 @@ export default function TradeBook() {
         <ActiveFiltersRow
           mono
           values={[...filters.action, ...filters.exchange, ...(isCrypto ? [] : filters.product)]}
-          strategies={filters.strategy}
+          strategies={filters.strategy.map((id) => ({ id, name: nameOf(id, senders) }))}
           onClear={clearFilters}
           clearLabel="Clear active filters"
         />
