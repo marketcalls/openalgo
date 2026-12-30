@@ -124,7 +124,11 @@ def _indmoney():
 def _motilal():
     from broker.motilal.api.motilal_websocket import MotilalWebSocket
 
-    MotilalWebSocket("client", TOKEN, "key")._connect_with_retry()
+    client = MotilalWebSocket("client", TOKEN, "key")
+    try:
+        client._connect_with_retry()
+    finally:
+        client._stop_event.set()
 
 
 def _mstock_stream():
@@ -255,8 +259,8 @@ def test_the_context_checks_the_certificate_and_the_name():
 
 
 SWITCHED_OFF = (
-    "CERT_NONE|CERT_OPTIONAL|_create_unverified_context|tls_insecure_set"
-    "|check_hostname[\"']? *[=:] *False|verify *= *False"
+    "CERT_NONE|CERT_OPTIONAL|_create_unverified_context|tls_insecure_set|disable_ssl|ssl_verify"
+    "|(check_hostname|verify|verify_mode|cert_reqs)[\"']? *[=:] *(False|0|not )"
 )
 
 

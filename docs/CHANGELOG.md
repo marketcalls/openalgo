@@ -8,14 +8,14 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### Live data connections check the broker's certificate
+### Live data of ten brokers: the broker's certificate is checked
 
-- **OpenAlgo now checks who it is talking to before it sends your broker token.**
-  The live data connections of ten brokers accepted any security certificate:
-  5paisa, Alice Blue, Angel One, Firstock, Fyers, INDmoney, Motilal Oswal, mStock,
-  Upstox and Zerodha. Someone able to intercept the connection between your
-  OpenAlgo server and the broker could have received the token, which opens your
-  broker account to its API, and could have sent false prices
+- **OpenAlgo now checks who it is talking to before it sends your login to these
+  live data connections:** 5paisa, Alice Blue, Angel One, Firstock, Fyers,
+  INDmoney, Motilal Oswal, mStock, Upstox and Zerodha. They accepted any security
+  certificate. Someone able to intercept the connection between your OpenAlgo
+  server and the broker could have received what it sends to log in, at most of
+  these brokers the access token itself, and could have sent false prices
   (GHSA-f33w-773j-pxxv, reported by Lukasz Mikula of Monethic).
 - **Live data goes on as before.** Every feed address of these brokers had a valid
   certificate on 30 December 2026. Orders, funds and positions use other
@@ -24,7 +24,7 @@ fix, live in [docs/releases](releases/).
   broker again. If live data stops and the log says "certificate verify failed",
   first check the date and time of the server, then any antivirus or proxy that
   inspects its HTTPS traffic: OpenAlgo connects only if the system trusts the
-  certificate that program presents.
+  certificate that program presents. Then restart OpenAlgo.
 
 ### NSE freeze limits for the indices and every F&O stock
 
