@@ -8,6 +8,23 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Order Book and Trade Book by strategy
+
+- **A Strategy column in both books**, in Live and in Sandbox, says which strategy
+  sent each order, or which page of OpenAlgo you placed it from, in the same words
+  as the Positions page. **Manual** is an order OpenAlgo has no record of sending.
+- **Filter by strategy** in Filters, off until you choose one. The counts follow
+  it, and Export writes the strategy as the last column.
+- **Cancel All says how many open orders your filters hide**, because it cancels
+  those too.
+- **An order of Close All reads Square-off**, in Live as in Sandbox. At Fyers,
+  CoinDCX, Paytm and Pocketful it reads Manual in Live, because OpenAlgo gets no
+  order numbers for it there.
+- **Order Book and Trade Book refresh by themselves after Close and Close All in
+  Live**, as they did in Sandbox.
+- **Upgrade from 2.0.4.4:** there is nothing to set. Orders of the last 30 days
+  have their strategy at once.
+
 ### The charting page is now Charts, at `/charts`
 
 - **Charts replaces Trading** as the page's name in the side rail, the top bar,
@@ -518,10 +535,11 @@ nothing watched its price, so it did not fire.
   bought earlier are in your holdings and are not sold by it, so they stay with
   the strategy and no profit is booked for them.
 - **What is not covered:**
-  - **Close All** in Live, because the broker does not say which orders it
-    placed, and a position closed in the broker's own app. An intraday position
-    then ends with the day; any other stays with the strategy. With a broker that
-    sends OpenAlgo no order updates, **Close** in Live is not seen either.
+  - **Close All** in Live, because OpenAlgo does not record which position each
+    of its orders closes, and a position closed in the broker's own app. An
+    intraday position then ends with the day; any other stays with the strategy.
+    With a broker that sends OpenAlgo no order updates, **Close** in Live is not
+    seen either.
   - An intraday position you convert to CNC or NRML. OpenAlgo is not told, so the
     strategy still shows it as intraday, and no longer has it the next day.
   - A contract that expired. It keeps its last quantity, as before.

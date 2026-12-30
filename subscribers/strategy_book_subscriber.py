@@ -16,7 +16,9 @@ modified:
   of the position, say that an order closes the whole position in a contract:
   Close on the Positions page, Close All in the sandbox. Once it has filled
   completely, it ends what every leg in that contract held when it was
-  recorded. Close All in Live names no order, so it ends none.
+  recorded. Close All in Live does not say what its orders close, so it ends none.
+* ``closing_order.placed`` says that an order is one of Close All in Live. Only
+  that is recorded.
 
 Both live and analyze (sandbox) orders publish these events, and each says
 which it is, so the book keeps the two apart. Orders placed through ``/api/v1``
@@ -34,6 +36,7 @@ from database.strategy_book_db import (
     BookMode,
     apply_fill,
     record_closing_order,
+    record_order_name,
     record_order_tag,
 )
 from utils.logging import get_logger
@@ -149,6 +152,16 @@ def on_position_closed(event) -> None:
     """Record the order that closes a position. A close that names no order is passed over."""
     if event.orderid:
         _record_close(event, _CLOSE_BUTTON)
+
+
+def on_closing_order_placed(event) -> None:
+    """Record that an order is one of Close All in Live, under the name it has in the sandbox."""
+    record_order_name(
+        event.orderid,
+        event.user_id or _user_id(event),
+        _SQUARE_OFF,
+        mode=_book_mode(event.mode),
+    )
 
 
 def on_sandbox_order_filled(event) -> None:
@@ -292,6 +305,12 @@ def register(bus) -> None:
     bus.subscribe("order.placed", on_order_placed, name="StrategyBookTagger", critical=True)
     bus.subscribe("order.update", on_order_update, name="StrategyBookFills", critical=True)
     bus.subscribe("position.closed", on_position_closed, name="StrategyBookCloses", critical=True)
+    bus.subscribe(
+        "closing_order.placed",
+        on_closing_order_placed,
+        name="StrategyBookCloseAllOrders",
+        critical=True,
+    )
     bus.subscribe("gtt.triggered", on_gtt_triggered, name="StrategyBookGttOrders", critical=True)
     bus.subscribe(
         "sandbox.order_filled",
