@@ -1246,7 +1246,7 @@ class ScalpingRiskMonitor:
         self._remind(run)
 
     def _close(
-        self, run: _ExitRun, net_qty: int, auth: Auth, reason: str, ltp: float
+        self, run: _ExitRun, net_qty: int | float, auth: Auth, reason: str, ltp: float
     ) -> Callable[[], None] | None:
         """Send what may go out for ``run``, and keep a record of what became of it.
 
@@ -1292,7 +1292,7 @@ class ScalpingRiskMonitor:
             if not self._finish(run, ALL_WENT_OUT, has_sent=True):
                 self._tell_removed(run, after)
             logger.info(
-                "Scalping auto-exit (%s) %s %s %d @~%.2f", reason, action, symbol, quantity, ltp
+                "Scalping auto-exit (%s) %s %s %s @~%.2f", reason, action, symbol, quantity, ltp
             )
             has_more = before.gone or run.by_hand or self._has_new_entries(run.exit_key)
             texts = f"The stop sent orders for the {after.covered} it covered.", ADDED_TO_IT
@@ -1306,7 +1306,9 @@ class ScalpingRiskMonitor:
         is_unclear = len(after.unknown) > len(before.unknown)
         return partial(self._look_again, run) if is_unclear or run.is_called_off else None
 
-    def _so_far(self, run: _ExitRun, action: str, open_quantity: int) -> StopExit | None:
+    def _so_far(
+        self, run: _ExitRun, action: str, open_quantity: int | float
+    ) -> StopExit | None:
         """What was sent before ``run`` for a position a read has shown with ``open_quantity``.
 
         None when that is on the other side now.
@@ -2781,7 +2783,7 @@ class ScalpingRiskMonitor:
             logger.debug("scalping_sl_update emit failed: %s", e)
 
     # ------------------------------------------------------------------ helpers
-    def _live_net_qty(self, run: _ExitRun, auth: Auth) -> int | None:
+    def _live_net_qty(self, run: _ExitRun, auth: Auth) -> int | float | None:
         """The leg's signed open quantity, or None when it could not be read. None is not flat."""
         return read_open_quantity(run.leg, auth)
 

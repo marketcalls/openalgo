@@ -44,7 +44,7 @@ class OrderOutcome:
         reason: The broker's words for a refusal, or empty.
     """
 
-    quantity: int
+    quantity: int | float
     outcome: Outcome
     reason: str = ""
 
