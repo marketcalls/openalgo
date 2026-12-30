@@ -276,8 +276,10 @@ def process_shoonya_nse_data(output_path):
     df["expiry"] = ""  # No expiry for these instruments
     df["strike"] = -1  # Set default value -1 for strike price where missing
 
-    # Ensure the instrument type is consistent
-    df["instrumenttype"] = df["instrumenttype"].apply(lambda x: "EQ" if x in ["EQ", "BE"] else x)
+    # Shoonya's Instrument column holds the NSE series here (EQ, BE, SM, SG, N0...).
+    # OpenAlgo stores every cash and index row as EQ: NSE_INDEX already marks the
+    # indices, and brsymbol keeps the series suffix.
+    df["instrumenttype"] = "EQ"
 
     # Handle missing or invalid numeric values in 'lotsize' and 'tick_size'
     df["lotsize"] = (
@@ -811,7 +813,7 @@ def process_shoonya_bse_data(output_path):
             "expiry": "",
             "strike": -1,
             "lotsize": 1,
-            "instrumenttype": "INDEX",
+            "instrumenttype": "EQ",
             "tick_size": 0.05,
         },
         {
@@ -824,7 +826,7 @@ def process_shoonya_bse_data(output_path):
             "expiry": "",
             "strike": -1,
             "lotsize": 1,
-            "instrumenttype": "INDEX",
+            "instrumenttype": "EQ",
             "tick_size": 0.05,
         },
     ]
