@@ -583,6 +583,19 @@ nothing watched its price, so it did not fire.
 - **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
   only a strategy's own orders again.
 
+### BSE charges from 1 January 2027
+
+- **Sensex and Bankex options cost more and BSE shares cost less** from trades of
+  1 January 2027: Rs 3,550 per crore of premium in place of Rs 3,250, and Rs 300
+  per crore on each side in place of Rs 375. Sandbox trades, the Sandbox
+  calculator and the charges API switch by themselves on that day.
+- **Sensex 50 and stock options on BSE pay their own rate**, Rs 500 per crore of
+  premium. They were charged the Sensex rate.
+- **The portfolio and SIP backtesters** use the new BSE share rate at once. You
+  can edit it there, as before.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and no script to run. Sandbox
+  trades already made keep what they paid.
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
