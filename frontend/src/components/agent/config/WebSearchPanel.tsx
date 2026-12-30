@@ -78,7 +78,7 @@ import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 import { DirectFetchSwitch } from './DirectFetchSwitch'
 import { PASSED_DOT } from './SettingsList'
-import { fetchRoutingState } from './settingsStatus'
+import { fetchRoutingState, researchRoutingState, searchRoutingState } from './settingsStatus'
 
 /** The bounds the settings module enforces, mirrored only as input hints. */
 const MAX_CALLS_PER_TURN = 50
@@ -151,61 +151,6 @@ function formatUtc(value: string | null): string {
 /** What each provider gives back, said in the operator's words. */
 function resultKindLabel(provider: WebSearchProvider): string {
   return provider.result_kind === 'links' ? 'Links' : 'Cited answer'
-}
-
-/**
- * What the saved configuration actually does, and whether that needs a warning.
- *
- * Every branch names the provider that ends up answering, because the fallback
- * is silent at run time and an operator who cannot see it here will never see
- * it at all.
- */
-function routingState(config: WebSearchConfig): { text: string; warn: boolean } {
-  const selected = config.providers.find((entry) => entry.id === config.provider)
-  const ready = selected?.ready ?? false
-
-  if (config.provider === 'firecrawl' || config.provider === 'tinyfish') {
-    return ready
-      ? { text: `Link searches run on ${selected?.label}.`, warn: false }
-      : {
-          text:
-            `${selected?.label} is selected but no ${selected?.label} key is stored, so link ` +
-            'searches fall back to DuckDuckGo.',
-          warn: true,
-        }
-  }
-
-  if (config.provider === 'duckduckgo') {
-    return {
-      text: 'Link searches run on DuckDuckGo, which needs no key and works out of the box.',
-      warn: false,
-    }
-  }
-
-  if (config.provider === 'tavily') {
-    return ready
-      ? { text: 'Link searches run on Tavily.', warn: false }
-      : {
-          text:
-            'Tavily is selected but no Tavily key is stored, so link searches fall back to ' +
-            'DuckDuckGo.',
-          warn: true,
-        }
-  }
-
-  return ready
-    ? {
-        text:
-          'Perplexity answers questions with citations through the web_research tool. Link ' +
-          'searches still run on DuckDuckGo.',
-        warn: false,
-      }
-    : {
-        text:
-          'Perplexity is selected but no Perplexity key is stored, so web_research cannot run. ' +
-          'Link searches run on DuckDuckGo either way.',
-        warn: true,
-      }
 }
 
 /** A test outcome, whether the route answered it or the request itself failed. */
@@ -367,9 +312,9 @@ export function WebSearchPanel() {
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        DuckDuckGo works with nothing set up. A key for Tavily, Firecrawl or TinyFish replaces it,
-        and Firecrawl and TinyFish can also read a whole page. Perplexity answers questions with
-        citations through a separate tool.
+        DuckDuckGo works with nothing set up. A key for Exa, Firecrawl, Tavily or TinyFish replaces
+        it. Exa, Firecrawl and TinyFish can also read a whole page, and Exa and Perplexity answer
+        questions with their sources.
       </p>
       {query.isLoading ? <WebSearchSkeleton /> : null}
 
@@ -438,8 +383,8 @@ export function WebSearchPanel() {
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                Opens a page for the web_fetch tool. If it fails, the other one is tried. Reverts to{' '}
-                {labelOf(config, defaults.fetch_provider)}.
+                Opens a page for the web_fetch tool. If it fails, the others with a key are tried.
+                Reverts to {labelOf(config, defaults.fetch_provider)}.
               </p>
             </div>
 
@@ -473,7 +418,7 @@ export function WebSearchPanel() {
                 onChange={(event) => setDraft({ ...form, perplexityModel: event.target.value })}
               />
               <p className="text-xs text-muted-foreground">
-                {`The model web_research runs. Leave it empty to restore ${defaults.perplexity_model}.`}
+                {`The model Perplexity answers with. Leave it empty to restore ${defaults.perplexity_model}.`}
               </p>
             </div>
 
@@ -513,7 +458,8 @@ export function WebSearchPanel() {
             </div>
           </div>
 
-          <RoutingNotice state={routingState(config)} />
+          <RoutingNotice state={searchRoutingState(config)} />
+          <RoutingNotice state={researchRoutingState(config)} />
           <RoutingNotice state={fetchRoutingState(config)} />
           <DirectFetchSwitch enabled={config.fetch_direct} onSaved={applyConfig} />
 
@@ -621,19 +567,17 @@ export function WebSearchPanel() {
   )
 }
 
+const LIST = new Intl.ListFormat('en', { type: 'disjunction' })
+
 /** What the agent loses when a key is removed, said for the provider concerned. */
 function removalConsequence(provider: WebSearchProvider | null): string {
   if (!provider) return ''
-  if (provider.id === 'perplexity') {
-    return 'The web_research tool cannot run until a key is stored again.'
-  }
-  if (provider.fetch) {
-    return (
-      'Link searches fall back to DuckDuckGo if this provider was selected, and web_fetch uses ' +
-      'the other provider, or stops working if it has no key either.'
-    )
-  }
-  return 'Link searches fall back to DuckDuckGo until a key is stored again.'
+  const lost = [
+    provider.result_kind === 'links' ? 'web searches' : null,
+    provider.fetch ? 'page reading' : null,
+    provider.research ? 'answers with sources' : null,
+  ].filter((part) => part !== null)
+  return `Until then ${provider.label} is not used for ${LIST.format(lost)}. The other providers with a key take over, and DuckDuckGo searches without one.`
 }
 
 /** The display name of a provider id, falling back to the id itself. */
@@ -735,6 +679,11 @@ function ProviderRow({
             {provider.fetch ? (
               <Badge variant="outline" className="font-mono text-xs">
                 web_fetch
+              </Badge>
+            ) : null}
+            {provider.research && provider.tool !== 'web_research' ? (
+              <Badge variant="outline" className="font-mono text-xs">
+                web_research
               </Badge>
             ) : null}
           </div>

@@ -245,6 +245,147 @@ def test_tinyfish_reports_a_per_page_failure_that_arrives_inside_a_200(monkeypat
     assert outcome.ok is False and "bot_blocked" in outcome.error
 
 
+def _exa(monkeypatch, body, status=200):
+    """Answer every Exa request with ``body`` and hand back what was sent."""
+    sent: dict = {}
+
+    def post(url, **kwargs):
+        sent.update(url=url, **kwargs)
+        return _Response(body, status)
+
+    monkeypatch.setattr(websearch, "_post", post)
+    monkeypatch.setattr(websearch, "_mark_key_used", lambda name: None)
+    return sent
+
+
+def test_exa_search_takes_the_matching_passages_as_the_snippet(monkeypatch):
+    sent = _exa(
+        monkeypatch,
+        {
+            "results": [
+                {
+                    "title": "Reliance",
+                    "url": SCREENER,
+                    "publishedDate": "2026-12-04T00:00:00.000Z",
+                    "highlights": ["PE 24", "ROE 9 %"],
+                },
+                {"title": "No date", "url": "https://example.com/", "highlights": None},
+                {"title": "No address", "highlights": ["x"]},
+                "not a row",
+            ],
+            "costDollars": {"total": 0.007},
+        },
+    )
+
+    outcome = websearch._exa_search("reliance pe", 5, "exa-test")
+
+    assert outcome.ok and outcome.cost_usd == 0.007
+    first, second = outcome.results
+    assert "PE 24" in first["snippet"] and "ROE 9 %" in first["snippet"]
+    assert first["published"] == "2026-12-04" and "published" not in second
+    assert sent["url"] == websearch.EXA_SEARCH_URL
+    assert sent["headers"]["x-api-key"] == "exa-test"
+    assert sent["json"]["query"] == "reliance pe" and sent["json"]["numResults"] == 5
+    assert "includeDomains" not in sent["json"]
+
+
+@pytest.mark.parametrize(
+    ("query", "words", "domains"),
+    [
+        ("reliance ratios site:screener.in", "reliance ratios", ["screener.in"]),
+        ("ratios site:a.in, site:b.in/x", "ratios", ["a.in", "b.in/x"]),
+        ("site:screener.in", "site:screener.in", ["screener.in"]),
+    ],
+)
+def test_exa_gets_a_preferred_source_as_a_domain_filter(monkeypatch, query, words, domains):
+    sent = _exa(monkeypatch, {"results": []})
+
+    outcome = websearch._exa_search(query, 3, "exa-test")
+
+    assert outcome.ok and outcome.results == ()
+    assert sent["json"]["query"] == words and sent["json"]["includeDomains"] == domains
+
+
+def test_exa_fetch_reads_one_page(monkeypatch):
+    sent = _exa(
+        monkeypatch,
+        {
+            "results": [{"url": SCREENER, "title": "Reliance", "text": "# Reliance\nPE 24"}],
+            "statuses": [{"id": SCREENER, "status": "success"}],
+        },
+    )
+
+    outcome = websearch._exa_fetch(SCREENER, "exa-test")
+
+    assert outcome.ok and outcome.text.endswith("PE 24") and outcome.title == "Reliance"
+    assert outcome.final_url == SCREENER
+    assert sent["url"] == websearch.EXA_CONTENTS_URL and sent["json"]["urls"] == [SCREENER]
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        ({"httpStatusCode": 404, "tag": "CRAWL_NOT_FOUND"}, "HTTP 404"),
+        ({"httpStatusCode": None, "tag": "CRAWL_TIMEOUT"}, "CRAWL_TIMEOUT"),
+        (None, "no readable text"),
+    ],
+)
+def test_exa_reports_a_per_page_failure_that_arrives_inside_a_200(monkeypatch, error, expected):
+    _exa(
+        monkeypatch,
+        {"results": [], "statuses": [{"id": SCREENER, "status": "error", "error": error}]},
+    )
+
+    outcome = websearch._exa_fetch(SCREENER, "exa-test")
+
+    assert outcome.ok is False and expected in outcome.error
+
+
+def test_exa_answers_a_question_with_numbered_sources(monkeypatch):
+    sent = _exa(
+        monkeypatch,
+        {
+            "answer": "The repo rate is 6.00 percent [1].",
+            "citations": [
+                {"url": "https://www.rbi.org.in/", "title": "RBI", "publishedDate": "2026-12-04"},
+                {"title": "No address"},
+            ],
+            "costDollars": {"total": 0.005},
+        },
+    )
+
+    outcome = websearch._exa_research("what is the repo rate", "exa-test")
+
+    assert outcome.ok and outcome.answer.endswith("[1].") and outcome.cost_usd == 0.005
+    assert outcome.citations == (
+        {"id": "1", "url": "https://www.rbi.org.in/", "title": "RBI", "published": "2026-12-04"},
+    )
+    assert sent["url"] == websearch.EXA_ANSWER_URL
+
+
+def test_exa_with_no_answer_is_a_failure(monkeypatch):
+    _exa(monkeypatch, {"answer": " ", "citations": []})
+
+    assert websearch._exa_research("what is the repo rate", "exa-test").ok is False
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: websearch._exa_search("reliance", 3, "exa-secret-key"),
+        lambda: websearch._exa_fetch(SCREENER, "exa-secret-key"),
+        lambda: websearch._exa_research("reliance", "exa-secret-key"),
+    ],
+)
+def test_exa_out_of_credits_says_so_and_never_shows_the_key(monkeypatch, call):
+    _exa(monkeypatch, {"tag": "NO_MORE_CREDITS"}, status=402)
+
+    outcome = call()
+
+    assert outcome.ok is False and "out of credits" in outcome.error
+    assert "exa-secret-key" not in outcome.error
+
+
 def test_a_rejected_key_names_the_provider_properly(monkeypatch):
     monkeypatch.setattr(websearch, "_get", lambda url, **kw: _Response({}, status=401))
 
@@ -373,6 +514,71 @@ def test_a_research_answer_records_the_pages_it_cites(monkeypatch):
     body = _unwrap(kit.web_research("fundamentals for reliance"))
 
     assert body["ok"] and web_sources.log_of(kit.context).has(cited)
+
+
+def _research(monkeypatch, order, failing=()):
+    """Stand in for both research providers and record who was asked."""
+
+    def answer(name):
+        order.append(name)
+        if name in failing:
+            return websearch.ProviderOutcome(ok=False, provider=name, error=f"{name} is down.")
+        return websearch.ProviderOutcome(ok=True, provider=name, answer="Results.", citations=())
+
+    monkeypatch.setattr(websearch, "_perplexity_research", lambda q, m, k: answer("perplexity"))
+    monkeypatch.setattr(websearch, "_exa_research", lambda q, k: answer("exa"))
+
+
+@pytest.mark.parametrize(
+    ("configured", "keys", "expected"),
+    [
+        ("firecrawl", ("exa",), "exa"),
+        ("firecrawl", ("exa", "perplexity"), "perplexity"),
+        ("exa", ("exa", "perplexity"), "exa"),
+        ("perplexity", ("exa",), "exa"),
+    ],
+)
+def test_who_answers_a_research_question(monkeypatch, configured, keys, expected):
+    kit, _ = _toolkit(monkeypatch, keys=keys)
+    kit.link_provider = configured
+    order: list[str] = []
+    _research(monkeypatch, order)
+
+    body = _unwrap(kit.web_research("fundamentals for reliance"))
+
+    assert body["provider"] == expected and order == [expected]
+    assert ("model" in body) == (expected == "perplexity")
+
+
+def test_the_other_research_provider_answers_when_the_first_fails(monkeypatch):
+    kit, recorded = _toolkit(monkeypatch, keys=("exa", "perplexity"))
+    order: list[str] = []
+    _research(monkeypatch, order, failing=("perplexity",))
+
+    body = _unwrap(kit.web_research("fundamentals for reliance"))
+
+    assert order == ["perplexity", "exa"] and body["provider"] == "exa"
+    assert body["notices"] == ["perplexity is down. Exa was tried instead."]
+    assert kit.budget.used_this_turn == 2 and len(recorded) == 1
+
+
+def test_a_failed_research_question_stops_at_the_turn_budget(monkeypatch):
+    kit, recorded = _toolkit(monkeypatch, keys=("exa", "perplexity"), per_turn=1)
+    order: list[str] = []
+    _research(monkeypatch, order, failing=("perplexity", "exa"))
+
+    body = json.loads(kit.web_research("fundamentals for reliance"))
+
+    assert order == ["perplexity"] and body["error"] == "provider_failed" and recorded == []
+
+
+def test_research_without_a_key_names_both_providers_and_spends_nothing(monkeypatch):
+    kit, recorded = _toolkit(monkeypatch, keys=("firecrawl",))
+
+    body = json.loads(kit.web_research("fundamentals for reliance"))
+
+    assert body["error"] == "not_configured" and "Exa or Perplexity" in body["message"]
+    assert kit.budget.used_this_turn == 0 and recorded == []
 
 
 def test_a_fetch_with_no_search_and_no_operator_url_never_reaches_a_provider(monkeypatch):

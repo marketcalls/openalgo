@@ -8,6 +8,22 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Exa for the agent's web search
+
+- **Exa is a web search provider** in Agent settings, Web search. One key does
+  three jobs: it finds pages and quotes the passages that match your question, it
+  reads a whole page, and it answers a question with its sources, which only
+  Perplexity did before.
+- **The providers are listed by name:** DuckDuckGo, Exa, Firecrawl, Perplexity,
+  Tavily, TinyFish.
+- **The page says who really answers.** With DuckDuckGo selected and a key
+  stored for another provider, that provider already answered first, but the page
+  named DuckDuckGo. A second line now says who answers questions with sources.
+- **A provider that is out of credits says so**, instead of "rejected the
+  request".
+- **Upgrade from 2.0.4.4:** there is nothing to set. Your provider and keys stay
+  as they are, and Exa is not used until you store an Exa key.
+
 ### Order Book and Trade Book by strategy
 
 - **A Strategy column in both books**, in Live and in Sandbox, says which strategy
