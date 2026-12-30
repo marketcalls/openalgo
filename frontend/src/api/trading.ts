@@ -6,6 +6,7 @@ import type {
   MarginData,
   Order,
   OrderStats,
+  OrderStrategies,
   PlaceOrderRequest,
   PortfolioStats,
   Position,
@@ -150,15 +151,10 @@ export const tradingApi = {
   /**
    * Get positions. `mode` is `analyze` for the Sandbox book and absent for the broker's.
    */
-  getPositions: async (
-    apiKey: string
-  ): Promise<ApiResponse<Position[]> & { mode?: 'live' | 'analyze' }> => {
-    const response = await apiClient.post<ApiResponse<Position[]> & { mode?: 'live' | 'analyze' }>(
-      '/positionbook',
-      {
-        apikey: apiKey,
-      }
-    )
+  getPositions: async (apiKey: string): Promise<ApiResponse<Position[]>> => {
+    const response = await apiClient.post<ApiResponse<Position[]>>('/positionbook', {
+      apikey: apiKey,
+    })
     return response.data
   },
 
@@ -179,6 +175,22 @@ export const tradingApi = {
     const response = await webClient.post<ApiResponse<void>>('/positions/strategies/undecided', {
       strategy,
       mode,
+    })
+    return response.data
+  },
+
+  /**
+   * Get which strategy sent each order, or the order of each trade (uses session auth with CSRF)
+   */
+  getOrderStrategies: async (
+    mode: BookMode,
+    orderids: string[],
+    trades: boolean
+  ): Promise<OrderStrategies> => {
+    const response = await webClient.post<OrderStrategies>('/orders/strategies', {
+      mode,
+      orderids,
+      trades,
     })
     return response.data
   },

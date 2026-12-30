@@ -69,6 +69,28 @@ export interface PositionStrategies {
   undecided: UndecidedLeg[]
 }
 
+/** The strategy, or the page of OpenAlgo, that sent one order. */
+export interface OrderOrigin {
+  orderid: string
+  /** The tag the order carries. */
+  strategy: string
+  /** The name a person reads: the strategy's, or the page's. */
+  name: string
+  /** Not a strategy's, but placed from one of OpenAlgo's own pages. */
+  manual: boolean
+}
+
+/** The answer of `POST /orders/strategies`. */
+export interface OrderStrategies {
+  status: 'success' | 'error'
+  message?: string
+  mode: BookMode
+  /** False when the broker's trades do not say which order they are of. */
+  matched: boolean
+  /** An order that is not listed is one OpenAlgo has no record of sending. */
+  orders: OrderOrigin[]
+}
+
 export interface Order {
   symbol: string
   exchange: string
@@ -187,4 +209,6 @@ export interface ApiResponse<T> {
   status: 'success' | 'error' | 'info'
   message?: string
   data?: T
+  /** The mode a book was read in. A broker's book may come without it. */
+  mode?: 'live' | 'analyze'
 }
