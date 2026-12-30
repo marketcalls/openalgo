@@ -8,6 +8,19 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### BSE charges from 1 January 2027
+
+- **Sensex and Bankex options cost more and BSE shares cost less** from trades of
+  1 January 2027: Rs 3,550 per crore of premium in place of Rs 3,250, and Rs 300
+  per crore on each side in place of Rs 375. Sandbox trades, the Sandbox
+  calculator and the charges API switch by themselves on that day.
+- **Sensex 50 and stock options on BSE pay their own rate**, Rs 500 per crore of
+  premium. They were charged the Sensex rate.
+- **The portfolio and SIP backtesters** use the new BSE share rate at once. You
+  can edit it there, as before.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and no script to run. Sandbox
+  trades already made keep what they paid.
+
 ### Order Book and Trade Book by strategy
 
 - **A Strategy column in both books**, in Live and in Sandbox, says which strategy

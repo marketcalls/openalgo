@@ -19,6 +19,7 @@ Each runs on real threads with their own sessions, as the other
 from __future__ import annotations
 
 import threading
+from datetime import date
 from datetime import datetime as RealDatetime
 from decimal import Decimal
 
@@ -179,7 +180,15 @@ def _expected(segment, exchange, action, value):
     from sandbox.charges import SEGMENTS_BY_KEY, compute_charges
 
     row = SEGMENTS_BY_KEY[segment]
-    return compute_charges(segment, exchange, action, value, row.default_flat, row.default_percent)
+    return compute_charges(
+        segment,
+        exchange,
+        action,
+        value,
+        row.default_flat,
+        row.default_percent,
+        on=date(2026, 12, 31),
+    )
 
 
 # ---------------------------------------------------------------------------

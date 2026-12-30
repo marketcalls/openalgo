@@ -89,7 +89,7 @@ export function ChargeControls({ value, onChange, exchange, onExchange, classNam
                   onExchange(ex)
                   // The transaction fee differs by venue; move it with the choice
                   // rather than leaving a stale NSE rate against BSE.
-                  set('exchangeTxn', ex === 'BSE' ? 0.00375 : 0.00307)
+                  set('exchangeTxn', ex === 'BSE' ? 0.003 : 0.00307)
                 }}
                 className={cn(segment(exchange === ex), 'font-mono')}
               >

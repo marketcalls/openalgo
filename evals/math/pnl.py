@@ -12,7 +12,7 @@ import ast
 import inspect
 import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -356,8 +356,8 @@ def check_margin_contract_value(check: Check) -> None:
     check.near("margin_ratio", float(small) / float(whole), 0.01)
 
 
-def _charge_trades() -> list[Mapping[str, Any]]:
-    return list(json.loads(CHARGES_REFERENCE.read_text(encoding="utf-8"))["trades"])
+def _charges_reference() -> Mapping[str, Any]:
+    return dict(json.loads(CHARGES_REFERENCE.read_text(encoding="utf-8")))
 
 
 def _trade_name(trade: Mapping[str, Any]) -> str:
@@ -365,10 +365,12 @@ def _trade_name(trade: Mapping[str, Any]) -> str:
 
 
 def check_charges_against_published_calculator(check: Check) -> None:
-    """117 round trips read from a published brokerage calculator, line by line."""
+    """117 round trips read from a published brokerage calculator, at the rates of that day."""
     from sandbox.charges import estimate_round_trip
 
-    for trade in _charge_trades():
+    reference = _charges_reference()
+    read_on = date.fromisoformat(reference["read_on"])
+    for trade in reference["trades"]:
         charges = estimate_round_trip(
             trade["segment"],
             trade["exchange"],
@@ -377,6 +379,7 @@ def check_charges_against_published_calculator(check: Check) -> None:
             Decimal(trade["quantity"]),
             Decimal(trade["flat"]),
             Decimal(trade["percent"]),
+            on=read_on,
         )["total"]
         if (trade["segment"], trade["exchange"]) == ("currency_futures", "CDS"):
             check.near(
