@@ -48,7 +48,9 @@ a new value reaches new installs and nobody else.
 - Ship a migration that updates the rows, guarded on every value OpenAlgo
   shipped or the exchange published before, and leave an empty table to the
   seed, because one inserted row stops the seed from running.
-  `upgrade/migrate_qty_freeze_nov_2026.py` is the pattern.
+  `upgrade/migrate_qty_freeze.py` is the pattern. It reads the new limits from the
+  CSV, so a revision of the freeze limits is NSE's new Quantity Freeze file in
+  `data/qtyfreeze.csv` and the limits it replaces in the script's `EARLIER`.
 - A later revision of the same values replaces the earlier migration. Because
   `migrate_all.py` runs every listed script on every upgrade, an older revision
   left in the list rewrites the rows before the newer one runs (an exchange can

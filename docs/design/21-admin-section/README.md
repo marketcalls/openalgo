@@ -88,11 +88,13 @@ Manage F&O freeze quantity limits for automatic order splitting.
 
 ### Common Freeze Quantities
 
+NSE revises its limits every month. These are in force since 1 December 2026.
+
 | Symbol | Exchange | Freeze Qty |
 |--------|----------|------------|
 | NIFTY | NFO | 1800 |
-| BANKNIFTY | NFO | 900 |
-| FINNIFTY | NFO | 1800 |
+| BANKNIFTY | NFO | 600 |
+| FINNIFTY | NFO | 1200 |
 | SENSEX | BFO | 1000 |
 
 ## Market Holidays Management

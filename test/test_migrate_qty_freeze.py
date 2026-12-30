@@ -1,16 +1,10 @@
-"""The 2 November 2026 index freeze limits reach new and existing installs.
+"""Revised NSE freeze limits reach new and existing installs.
 
-The startup hook seeds qty_freeze from data/qtyfreeze.csv only when the table
-is empty, so a new CSV reaches a new install and nothing else. Without the
-migration an install carrying the 5 October limits would keep sending NIFTY
-orders of up to 3,510 when the exchange now rejects anything above 1,800.
-
-The October migration is not run alongside this one: it treated 1,800 as a
-stale NIFTY limit and raised it, so in migrate_all's list it would undo this
-revision on every upgrade. `test_the_october_migration_is_gone` pins that.
+The startup hook seeds qty_freeze from data/qtyfreeze.csv only when the table is
+empty, so a new CSV reaches a new install and nothing else. Without the migration an
+install would keep sending BANKNIFTY orders of up to 900 when the exchange takes 600.
 """
 
-import csv
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -24,10 +18,11 @@ from database.engine_factory import create_db_engine
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "upgrade"))
 
-import migrate_qty_freeze_nov_2026 as migration  # noqa: E402
+import migrate_qty_freeze as migration  # noqa: E402
 
-#: Rows the migration must never touch, present in every scenario.
-OTHERS = {("NFO", "RELIANCE"): 25000, ("MCX", "CRUDEOIL"): 10000}
+#: Rows the migration must never touch: an admin's own limit, one of another exchange
+#: and one of a stock that has left F&O.
+OTHERS = {("NFO", "RELIANCE"): 25000, ("MCX", "CRUDEOIL"): 10000, ("NFO", "IRCTC"): 35000}
 
 #: An install that applied the 5 October revision, or was seeded from its CSV.
 OCTOBER = {
@@ -37,6 +32,20 @@ OCTOBER = {
     ("NFO", "MIDCPNIFTY"): 5760,
     ("NFO", "NIFTYNXT50"): 1125,
     ("NFO", "NIFTYFPI"): 53900,
+    **OTHERS,
+}
+
+#: An install that applied the 2 November revision, or was seeded from its CSV.
+NOVEMBER = {
+    ("NFO", "NIFTY"): 1800,
+    ("NFO", "BANKNIFTY"): 900,
+    ("NFO", "FINNIFTY"): 1800,
+    ("NFO", "MIDCPNIFTY"): 2800,
+    ("NFO", "NIFTYNXT50"): 600,
+    ("NFO", "NIFTYFPI"): 8500,
+    ("NFO", "SBIN"): 30000,
+    ("NFO", "TCS"): 7000,
+    ("NFO", "ADANIENT"): 9270,
     **OTHERS,
 }
 
@@ -51,17 +60,20 @@ BEFORE_OCTOBER = {
     **OTHERS,
 }
 
-#: NSE/FAOP/77189, as published.
+#: NSE/FAOP/77683, as published.
 CIRCULAR = {
     "NIFTY": 1800,
-    "BANKNIFTY": 900,
-    "FINNIFTY": 1800,
+    "BANKNIFTY": 600,
+    "FINNIFTY": 1200,
     "MIDCPNIFTY": 2800,
     "NIFTYNXT50": 600,
     "NIFTYFPI": 8500,
 }
 
-NEW = {symbol: new for symbol, (new, _old) in migration.REVISION.items()}
+LIMITS = migration.seeded_limits()
+
+#: Underlyings NSE has added to F&O since OpenAlgo's first seed.
+ADDED = set(LIMITS) - set(migration.EARLIER)
 
 
 def _engine(tmp_path, rows):
@@ -92,58 +104,60 @@ def _migrated(tmp_path, rows):
         engine.dispose()
 
 
-def test_the_revision_is_the_circular():
-    assert NEW == CIRCULAR
+def test_the_seed_holds_the_circular_and_a_limit_for_every_underlying():
+    assert {symbol: LIMITS[symbol] for symbol in CIRCULAR} == CIRCULAR
+    assert len(LIMITS) == 230
+    assert all(limit > 0 for limit in LIMITS.values())
+    assert {"ADANIPOWER", "SWIGGY", "GROWW", "GVT&D"} <= ADDED
 
 
-def test_an_install_on_the_october_limits_comes_down(tmp_path):
-    rows = _migrated(tmp_path, OCTOBER)
-
-    assert {symbol: rows[("NFO", symbol)] for symbol in CIRCULAR} == CIRCULAR
-    assert len(rows) == len(OCTOBER)
-    for key, qty in OTHERS.items():
-        assert rows[key] == qty
-
-
-def test_an_install_that_never_took_the_october_limits_lands_in_the_same_place(tmp_path):
-    rows = _migrated(tmp_path, BEFORE_OCTOBER)
+@pytest.mark.parametrize("before", [NOVEMBER, OCTOBER, BEFORE_OCTOBER])
+def test_every_shipped_state_lands_on_the_circular(tmp_path, before):
+    rows = _migrated(tmp_path, before)
 
     assert {symbol: rows[("NFO", symbol)] for symbol in CIRCULAR} == CIRCULAR
-    # NIFTYFPI never had a row, so it is added; nothing else is.
-    assert len(rows) == len(BEFORE_OCTOBER) + 1
+    assert {key: rows[key] for key in OTHERS} == OTHERS
+    assert {symbol for _exchange, symbol in set(rows) - set(before)} - {"NIFTYFPI"} == ADDED
 
 
-@pytest.mark.parametrize(
-    "symbol,published,new",
-    [
-        ("BANKNIFTY", 600, 900),  # NSE's limit in most months to September 2026
-        ("FINNIFTY", 1200, 1800),  # the seed OpenAlgo shipped until October
-    ],
-)
-def test_an_earlier_published_limit_moves_too(tmp_path, symbol, published, new):
-    """An admin who copied in an NSE value that has since gone stale is updated."""
-    rows = _migrated(tmp_path, {("NFO", symbol): published, ("NFO", "NIFTY"): 3510})
+def test_a_stock_moves_either_way_and_one_that_stands_is_kept(tmp_path):
+    rows = _migrated(tmp_path, NOVEMBER)
 
-    assert rows[("NFO", symbol)] == new
+    assert rows[("NFO", "SBIN")] == 22500
+    assert rows[("NFO", "TCS")] == 10000
+    assert rows[("NFO", "ADANIENT")] == 9270
 
 
-def test_an_admin_value_is_left_alone(tmp_path):
-    rows = dict(OCTOBER)
+def test_an_install_seeded_in_november_ends_like_a_new_one(tmp_path):
+    seeded = {("NFO", symbol): max(held - {None}) for symbol, held in migration.EARLIER.items()}
+    rows = _migrated(tmp_path, seeded)
+
+    assert {symbol: rows[("NFO", symbol)] for symbol in LIMITS} == LIMITS
+    left_f_and_o = {symbol for _exchange, symbol in rows} - set(LIMITS)
+    assert len(left_f_and_o) == 20
+    assert "IRCTC" in left_f_and_o
+
+
+def test_an_admin_value_is_left_alone(tmp_path, capsys):
+    rows = dict(NOVEMBER)
     rows[("NFO", "BANKNIFTY")] = 750  # never published by NSE
-    del rows[("NFO", "NIFTYNXT50")]  # an admin deleted it
+    del rows[("NFO", "SBIN")]  # an admin deleted it
     engine = _engine(tmp_path, rows)
     try:
         steps = {symbol: action for symbol, _v, _n, action in migration.plan(engine)}
-        assert steps["BANKNIFTY"] == "custom"
-        assert steps["NIFTYNXT50"] == "custom"
+        assert steps["BANKNIFTY"] == steps["RELIANCE"] == "custom"
+        assert steps["SBIN"] == "deleted"
         assert migration.apply(engine)
         after = _rows(engine)
     finally:
         engine.dispose()
 
     assert after[("NFO", "BANKNIFTY")] == 750
-    assert ("NFO", "NIFTYNXT50") not in after
-    assert after[("NFO", "NIFTY")] == 1800
+    assert ("NFO", "SBIN") not in after
+    assert after[("NFO", "FINNIFTY")] == 1200
+    out = capsys.readouterr().out
+    assert "set by an admin, left alone (NSE limit is 600)" in out
+    assert "deleted by an admin, left out (NSE limit is 22500)" in out
 
 
 def test_rerunning_changes_nothing(tmp_path):
@@ -151,7 +165,7 @@ def test_rerunning_changes_nothing(tmp_path):
     try:
         assert migration.apply(engine)
         first = _rows(engine)
-        assert all(action == "current" for *_rest, action in migration.plan(engine))
+        assert not {"update", "insert"} & {action for *_rest, action in migration.plan(engine)}
         assert migration.apply(engine)
         assert _rows(engine) == first
     finally:
@@ -165,7 +179,7 @@ def test_status_changes_nothing(tmp_path, capsys):
         assert _rows(engine) == OCTOBER
     finally:
         engine.dispose()
-    assert "Would change 6 row(s)." in capsys.readouterr().out
+    assert f"Would change {6 + len(ADDED)} row(s)." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("make_table", [True, False])
@@ -183,16 +197,6 @@ def test_an_empty_or_missing_table_is_left_for_the_startup_seed(tmp_path, make_t
         engine.dispose()
 
 
-def test_the_seed_csv_carries_the_same_limits():
-    """A new install and a migrated one end up with the same values."""
-    with open(ROOT / "data" / "qtyfreeze.csv", newline="") as handle:
-        reader = csv.reader(handle)
-        next(reader)
-        seed = {row[1].strip(): int(row[2]) for row in reader if len(row) == 3}
-    for symbol, new in NEW.items():
-        assert seed[symbol] == new, symbol
-
-
 def _registered():
     # On Windows migrate_all rewraps stdout at import, which closes pytest's capture.
     with patch.object(sys, "platform", "test"):
@@ -202,17 +206,16 @@ def _registered():
 
 
 def test_the_migration_is_registered():
-    assert _registered().count("migrate_qty_freeze_nov_2026.py") == 1
+    assert _registered().count("migrate_qty_freeze.py") == 1
 
 
-def test_the_october_migration_is_gone():
-    """PINNED DEFECT. migrate_all runs every script on every upgrade, in order.
-    The October script raised NIFTY from 1,800 to 3,510, so listed before this
-    one it would undo this revision each time, and an upgrade stopped between
-    the two would leave limits the exchange rejects. Run by hand it would do
-    the same, so the file goes too."""
-    assert not [name for name in _registered() if name.startswith("migrate_qty_freeze_oct")]
-    assert not (ROOT / "upgrade" / "migrate_qty_freeze_oct_2026.py").exists()
+def test_no_second_freeze_migration_stands_beside_it():
+    """PINNED DEFECT. migrate_all runs every script on every upgrade, in order. An
+    older script treats a limit NSE has moved back to as stale and would undo this
+    revision each time, listed or run by hand."""
+    assert [name for name in _registered() if "freeze" in name] == ["migrate_qty_freeze.py"]
+    scripts = [path.name for path in (ROOT / "upgrade").glob("migrate_*freeze*.py")]
+    assert scripts == ["migrate_qty_freeze.py"]
 
 
 def test_niftyfpi_options_resolve_their_own_limit(monkeypatch):

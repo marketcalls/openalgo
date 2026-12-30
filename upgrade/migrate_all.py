@@ -99,7 +99,7 @@ MIGRATIONS = [
         "Sign in with ChatGPT (removes the retired ChatGPT device sign-in)",
     ),
     ("migrate_alert_log.py", "Chart Alert Log (/trading alerts history)"),
-    ("migrate_qty_freeze_nov_2026.py", "NSE Index Freeze Limits (2 November 2026)"),
+    ("migrate_qty_freeze.py", "NSE Freeze Limits (indices and F&O stocks)"),
     ("migrate_muhurat_2026.py", "Diwali Muhurat 2026 Published Timings"),
     ("migrate_broker_keys.py", "Broker Keys, Session Sign-out, Broker Login State and API Plans"),
     ("migrate_alert_channels.py", "Alert Channels (/alerts, Slack and Discord webhooks)"),
