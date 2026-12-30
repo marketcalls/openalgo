@@ -580,7 +580,9 @@ jobs:
   # portable runtime, lifecycle, session, shutdown and sandbox money tests,
   # and the agent engine, ChatGPT sign-in and MCP connector tests: finding a
   # CLI, starting and stopping its processes and writing its files differ on
-  # each. Shell launcher/systemd/Docker tests stay in the Linux migration job.
+  # each. So does the place where Python finds the trusted roots that the
+  # broker feeds are checked against.
+  # Shell launcher/systemd/Docker tests stay in the Linux migration job.
   # The ARM64 cell installs eventlet so the default-worker cases run.
   gthread-platforms:
     name: gthread-platforms (${{ matrix.runner }}, part ${{ matrix.part }})
@@ -636,6 +638,8 @@ jobs:
           test/test_gthread_memory_flow.py
           test/test_gthread_messaging_telegram_resume.py
           test/test_broker_keys.py
+          test/test_broker_feed_certificates.py
+          test/test_broker_feed_certificates_eventlet.py
           test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py
           test/test_mcp_oauth_totp_consent.py

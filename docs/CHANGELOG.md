@@ -22,9 +22,9 @@ fix, live in [docs/releases](releases/).
   connections, which already check the certificate.
 - **Upgrade from 2.0.4.4:** there is nothing to set, and no need to log in to your
   broker again. If live data stops and the log says "certificate verify failed",
-  first check the date and time of the server, then any antivirus or proxy that
-  inspects its HTTPS traffic: OpenAlgo connects only if the system trusts the
-  certificate that program presents. Then restart OpenAlgo.
+  first check the date and time of the server. If an antivirus or proxy inspects
+  its HTTPS traffic, exclude your broker's addresses from the inspection. Then
+  restart OpenAlgo.
 
 ### NSE freeze limits for the indices and every F&O stock
 
