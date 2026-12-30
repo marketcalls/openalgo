@@ -86,13 +86,14 @@ Manage F&O freeze quantity limits for automatic order splitting.
 }
 ```
 
-A second table, `qty_freeze_offered`, lists the underlyings OpenAlgo has shipped a
-limit for. An upgrade adds only an underlying that is not in it, so one deleted here
-is not brought back.
+A second table, `qty_freeze_shipped`, holds the limit OpenAlgo last gave this
+install for each underlying. An upgrade changes a limit only while it is still that
+one, so a limit set or deleted here stays as it is.
 
 ### Common Freeze Quantities
 
-NSE revises its limits every month. These are in force since 1 December 2026.
+NSE revises its limits every month. The NFO ones here are in force since
+1 December 2026.
 
 | Symbol | Exchange | Freeze Qty |
 |--------|----------|------------|

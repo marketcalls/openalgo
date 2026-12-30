@@ -26,8 +26,10 @@ fix, live in [docs/releases](releases/).
 - **Upgrade from 2.0.4.4:** run `uv run migrate_all.py` in `upgrade` as with every
   update, then restart OpenAlgo. A limit you set yourself on the Freeze Quantities
   page stays as it is and is listed in the output, and one you deleted stays
-  deleted. `migrate_qty_freeze.py` replaces `migrate_qty_freeze_nov_2026.py`, and
-  `uv run migrate_qty_freeze.py --status` shows what it would change.
+  deleted. Only on this first run, one equal to a limit OpenAlgo shipped before is
+  taken for OpenAlgo's own. `migrate_qty_freeze.py` replaces
+  `migrate_qty_freeze_nov_2026.py`, and `uv run migrate_qty_freeze.py --status`
+  shows what it would change.
 
 ### Order Book and Trade Book by strategy
 

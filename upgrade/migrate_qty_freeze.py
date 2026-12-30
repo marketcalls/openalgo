@@ -10,16 +10,18 @@ only seeds an empty table, so an existing install would keep its old limits, and
 the exchange does not accept an order above the new ones. This migration updates
 the NFO rows in place.
 
-It only changes a row that still holds a value OpenAlgo shipped or NSE published
-before (`EARLIER`). A row an admin set to anything else on the Freeze Quantities
-page is left alone and reported. An underlying this install was never given is
-added, and qty_freeze_offered then remembers it, so a row an admin deletes stays
-deleted. A row of a stock that has left F&O is not touched: it has no contracts.
+qty_freeze_shipped remembers the limit this install was last given for each
+underlying. A row is changed only while it still holds that limit. One an admin set
+to anything else on the Freeze Quantities page is left alone and reported, and one
+an admin deleted stays deleted. An underlying this install was never given is added.
+A row of a stock that has left F&O is not touched: it has no contracts.
 
-For the next revision, replace data/qtyfreeze.csv with NSE's file and add the
-limits it replaces to `EARLIER`. Never add a second script beside this one:
-migrate_all.py runs every script on every upgrade, and NSE moves limits back to
-values an older script would treat as stale.
+An install from before that table existed is recognised by the values OpenAlgo
+shipped or NSE published until December 2026 (`EARLIER`).
+
+For the next revision, replace data/qtyfreeze.csv with NSE's file. Never add a
+second script beside this one: migrate_all.py runs every script on every upgrade,
+and NSE moves limits back to values an older script would treat as stale.
 
 The table stores NSE's figure as published, not a whole number of lots: the order
 paths round down to whole lots themselves.
@@ -64,7 +66,7 @@ EXCHANGE = "NFO"
 SEED = os.path.join(PROJECT_ROOT, "data", "qtyfreeze.csv")
 
 #: The first limits OpenAlgo shipped, in December 2025. Every install without a record in
-#: qty_freeze_offered was given these. The stocks kept them until December 2026.
+#: qty_freeze_shipped was given these. The stocks kept them until December 2026.
 FIRST_SEED = """
 BANKNIFTY=600 FINNIFTY=1200 MIDCPNIFTY=2800 NIFTY=1800 NIFTYNXT50=600
 360ONE=20000 ABB=5000 ABCAPITAL=93000 ADANIENSOL=27000 ADANIENT=9270 ADANIGREEN=24000
@@ -108,7 +110,7 @@ FIRST_LIMITS = {
     symbol: int(limit) for symbol, limit in (entry.split("=") for entry in FIRST_SEED.split())
 }
 
-#: Underlying -> limits it may hold that the seed replaces.
+#: Underlying -> limits an install without a record may hold that the seed replaces.
 EARLIER = {
     **{symbol: {limit} for symbol, limit in FIRST_LIMITS.items()},
     "NIFTY": {1800, 3510},
@@ -200,7 +202,7 @@ def plan(engine: Engine) -> list[Step] | None:
     if TABLE not in tables:
         return None
 
-    from database.qty_freeze_db import QtyFreeze, QtyFreezeOffered
+    from database.qty_freeze_db import QtyFreeze, QtyFreezeShipped
 
     limits = seeded_limits()
     with Session(engine) as session:
@@ -210,24 +212,24 @@ def plan(engine: Engine) -> list[Step] | None:
             QtyFreeze.exchange == EXCHANGE, QtyFreeze.symbol.in_(list(limits))
         )
         current = {row.symbol: row.freeze_qty for row in rows}
-        offered = set(FIRST_LIMITS)
-        if QtyFreezeOffered.__tablename__ in tables:
-            offered |= {
-                symbol
-                for (symbol,) in session.query(QtyFreezeOffered.symbol).filter(
-                    QtyFreezeOffered.exchange == EXCHANGE
-                )
-            }
+        shipped = {}
+        if QtyFreezeShipped.__tablename__ in tables:
+            record = session.query(QtyFreezeShipped.symbol, QtyFreezeShipped.freeze_qty).filter(
+                QtyFreezeShipped.exchange == EXCHANGE
+            )
+            shipped = {row.symbol: {row.freeze_qty} for row in record}
+    replaceable = shipped or EARLIER
+    given = shipped or FIRST_LIMITS
 
     steps = []
     for symbol, new in limits.items():
         value = current.get(symbol)
         if value is None:
-            action = "deleted" if symbol in offered else "insert"
+            action = "deleted" if symbol in given else "insert"
         elif value == new:
             action = "current"
         else:
-            action = "update" if value in EARLIER.get(symbol, ()) else "custom"
+            action = "update" if value in replaceable.get(symbol, ()) else "custom"
         steps.append((symbol, value, new, action))
     return steps
 
@@ -316,11 +318,13 @@ def apply(engine: Engine) -> bool:
 
     pending = [step for step in steps if step[3] in ("update", "insert")]
     try:
-        from database.qty_freeze_db import QtyFreeze, QtyFreezeOffered, record_offered
+        from database.qty_freeze_db import QtyFreeze, QtyFreezeShipped, record_shipped
 
-        QtyFreezeOffered.__table__.create(engine, checkfirst=True)
+        QtyFreezeShipped.__table__.create(engine, checkfirst=True)
         with Session(engine) as session:
-            record_offered(session, EXCHANGE, [*FIRST_LIMITS, *(step[0] for step in steps)])
+            if session.query(QtyFreezeShipped).filter_by(exchange=EXCHANGE).count() == 0:
+                record_shipped(session, EXCHANGE, FIRST_LIMITS)
+            record_shipped(session, EXCHANGE, {step[0]: step[2] for step in steps})
             for symbol, value, new, action in pending:
                 if action == "insert":
                     session.add(QtyFreeze(exchange=EXCHANGE, symbol=symbol, freeze_qty=new))

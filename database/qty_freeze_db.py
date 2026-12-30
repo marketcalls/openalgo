@@ -70,32 +70,32 @@ class QtyFreeze(Base):
     __table_args__ = (Index("idx_exchange_symbol", "exchange", "symbol", unique=True),)
 
 
-class QtyFreezeOffered(Base):
+class QtyFreezeShipped(Base):
     """
-    Underlyings OpenAlgo has shipped a limit for to this install.
+    The limit OpenAlgo last gave this install for each underlying.
 
-    One that is here and has no row in qty_freeze was deleted by an admin, so an
-    upgrade does not add it again.
+    An upgrade replaces a limit only while it is still the one here, so a limit an
+    admin set stays, and so does the deletion of one.
     """
 
-    __tablename__ = "qty_freeze_offered"
+    __tablename__ = "qty_freeze_shipped"
 
     exchange = Column(String(10), primary_key=True)
     symbol = Column(String(50), primary_key=True)
+    freeze_qty = Column(Integer, nullable=False)
 
 
-def record_offered(session, exchange: str, symbols) -> None:
+def record_shipped(session, exchange: str, limits: dict[str, int]) -> None:
     """
-    Note that this install has been given a limit for these underlyings
+    Note the limits this install has been given
 
     Args:
         session: The session to add to. The caller commits it.
         exchange: Exchange code
-        symbols: The underlyings
+        limits: Underlying -> freeze limit
     """
-    known = session.query(QtyFreezeOffered.symbol).filter(QtyFreezeOffered.exchange == exchange)
-    for symbol in set(symbols) - {row.symbol for row in known}:
-        session.add(QtyFreezeOffered(exchange=exchange, symbol=symbol))
+    for symbol, limit in limits.items():
+        session.merge(QtyFreezeShipped(exchange=exchange, symbol=symbol, freeze_qty=limit))
 
 
 def init_db():
@@ -327,11 +327,12 @@ def ensure_qty_freeze_tables_exists():
             if os.path.exists(csv_path):
                 logger.info(f"Qty Freeze DB: Loading freeze quantities from {csv_path}")
                 if load_freeze_qty_from_csv(csv_path, "NFO"):
-                    record_offered(db_session, "NFO", get_all_freeze_qty("NFO"))
+                    record_shipped(db_session, "NFO", get_all_freeze_qty("NFO"))
                     db_session.commit()
             else:
                 logger.debug("Qty Freeze DB: No CSV file found, table remains empty")
     except Exception as e:
+        db_session.rollback()
         logger.debug(f"Qty Freeze DB: Auto-load may have race condition: {e}")
 
     # Load cache at startup

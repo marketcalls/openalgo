@@ -23,7 +23,12 @@ import migrate_qty_freeze as migration  # noqa: E402
 
 #: Rows the migration must never touch: an admin's own limit, one of another exchange
 #: and one of a stock that has left F&O.
-OTHERS = {("NFO", "RELIANCE"): 25000, ("MCX", "CRUDEOIL"): 10000, ("NFO", "IRCTC"): 35000}
+OTHERS = {
+    ("NFO", "RELIANCE"): 25000,
+    ("BFO", "NIFTY"): 3510,
+    ("MCX", "CRUDEOIL"): 10000,
+    ("NFO", "IRCTC"): 35000,
+}
 
 #: An install that applied the 5 October revision, or was seeded from its CSV.
 OCTOBER = {
@@ -196,7 +201,9 @@ def test_a_stock_added_after_the_last_upgrade_is_offered_once(tmp_path, monkeypa
         engine.dispose()
 
 
-def test_a_new_install_remembers_what_it_was_seeded_with(tmp_path, monkeypatch):
+@pytest.fixture
+def new_install(tmp_path, monkeypatch):
+    """The app's own engine and session on a database that does not exist yet."""
     engine = create_db_engine(f"sqlite:///{(tmp_path / 'openalgo.db').as_posix()}")
     session = scoped_session(sessionmaker(bind=engine))
     monkeypatch.setattr(qf, "engine", engine)
@@ -204,16 +211,88 @@ def test_a_new_install_remembers_what_it_was_seeded_with(tmp_path, monkeypatch):
     monkeypatch.setattr(qf.QtyFreeze, "query", session.query_property())
     monkeypatch.setattr(qf, "_freeze_qty_cache", {})
     monkeypatch.setattr(qf, "_cache_loaded", False)
+    yield engine
+    session.remove()
+    engine.dispose()
+
+
+def test_a_new_install_remembers_what_it_was_seeded_with(new_install, monkeypatch):
+    qf.ensure_qty_freeze_tables_exists()
+    qf.db_session.remove()
+    assert _rows(new_install) == {("NFO", symbol): limit for symbol, limit in LIMITS.items()}
+
+    _delete(new_install, "ADANIPOWER")
+    monkeypatch.setattr(migration, "seeded_limits", lambda: {**LIMITS, "IRCTC": 36000})
+    assert migration.apply(new_install)
+    rows = _rows(new_install)
+    assert ("NFO", "ADANIPOWER") not in rows
+    assert rows[("NFO", "IRCTC")] == 36000  # new to this install
+
+
+def test_the_limits_are_known_when_the_record_cannot_be_written(new_install, monkeypatch):
+    def refused(session, _exchange, _limits):
+        session.add(qf.QtyFreezeShipped(exchange="NFO", symbol="NIFTY", freeze_qty=None))
+        session.flush()
+
+    monkeypatch.setattr(qf, "record_shipped", refused)
+    qf.ensure_qty_freeze_tables_exists()
+
+    assert qf.get_freeze_qty("BANKNIFTY", "NFO") == 600
+
+
+def _set(engine, symbol, limit):
+    """What Edit on the Freeze Quantities page does."""
+    with engine.begin() as connection:
+        connection.execute(
+            text("UPDATE qty_freeze SET freeze_qty = :q WHERE symbol = :s AND exchange = 'NFO'"),
+            {"q": limit, "s": symbol},
+        )
+
+
+def test_a_limit_an_admin_sets_back_to_an_older_one_stays(tmp_path):
+    engine = _engine(tmp_path, NOVEMBER)
     try:
-        qf.ensure_qty_freeze_tables_exists()
-        session.remove()
-        assert _rows(engine) == {("NFO", symbol): limit for symbol, limit in LIMITS.items()}
-        _delete(engine, "ADANIPOWER")
         assert migration.apply(engine)
-        assert ("NFO", "ADANIPOWER") not in _rows(engine)
+        _set(engine, "TCS", 7000)
+        assert migration.apply(engine)
+        assert _rows(engine)[("NFO", "TCS")] == 7000
     finally:
-        session.remove()
         engine.dispose()
+
+
+def test_the_next_revision_needs_only_the_new_list(tmp_path, monkeypatch):
+    engine = _engine(tmp_path, NOVEMBER)
+    try:
+        assert migration.apply(engine)
+        _set(engine, "TCS", 9000)
+        revised = {**LIMITS, "BANKNIFTY": 900, "SBIN": 21000, "TCS": 11000, "IRCTC": 36000}
+        monkeypatch.setattr(migration, "seeded_limits", lambda: revised)
+        assert migration.apply(engine)
+        rows = _rows(engine)
+    finally:
+        engine.dispose()
+
+    assert rows[("NFO", "BANKNIFTY")] == 900
+    assert rows[("NFO", "SBIN")] == 21000
+    assert rows[("NFO", "TCS")] == 9000
+    assert rows[("NFO", "IRCTC")] == 36000  # back in F&O
+
+
+def test_a_change_made_while_it_runs_is_not_overwritten(tmp_path, monkeypatch):
+    engine = _engine(tmp_path, NOVEMBER)
+    try:
+        steps = migration.plan(engine)
+        _set(engine, "TCS", 9000)
+        monkeypatch.setattr(migration, "plan", lambda _engine: steps)
+        assert migration.apply(engine)
+        assert _rows(engine)[("NFO", "TCS")] == 9000
+    finally:
+        engine.dispose()
+
+
+def test_the_first_shipped_limits_are_as_they_were():
+    assert len(migration.FIRST_LIMITS) == 213
+    assert sum(migration.FIRST_LIMITS.values()) == 13_275_520
 
 
 def test_rerunning_changes_nothing(tmp_path):
@@ -233,7 +312,7 @@ def test_status_changes_nothing(tmp_path, capsys):
     try:
         assert migration.status(engine)
         assert _rows(engine) == OCTOBER
-        assert "qty_freeze_offered" not in inspect(engine).get_table_names()
+        assert "qty_freeze_shipped" not in inspect(engine).get_table_names()
     finally:
         engine.dispose()
     assert f"Would change {len(ADDED) + 5} row(s)." in capsys.readouterr().out
