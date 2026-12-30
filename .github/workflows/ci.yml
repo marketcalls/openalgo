@@ -160,6 +160,7 @@ jobs:
             test/test_migrate_sandbox_charges.py \
             test/test_migrate_strategy_book_modes.py \
             test/test_position_strategies.py \
+            test/test_order_strategies.py \
             test/test_strategy_book_leg_ends.py \
             test/test_strategy_book_modes.py \
             test/test_strategy_book_owner_and_migration.py \

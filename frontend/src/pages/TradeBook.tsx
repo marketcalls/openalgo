@@ -26,6 +26,12 @@ import {
   sideVariant,
   TABLET_TOOL,
 } from '@/components/books-b/bookStyles'
+import {
+  SenderTag,
+  StrategiesNotRead,
+  StrategyFilter,
+} from '@/components/books-b/OrderStrategyParts'
+import { senderOf, useOrderStrategies } from '@/components/books-b/useOrderStrategies'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -51,6 +57,7 @@ import {
 } from '@/components/ui/table'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { holderName } from '@/lib/positionStrategies'
 import { keyedRows } from '@/lib/rowKeys'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -62,7 +69,11 @@ interface FilterState {
   action: string[]
   exchange: string[]
   product: string[]
+  /** Who sent the order, as `lib/positionStrategies` writes holders. */
+  strategy: string[]
 }
+
+const NO_FILTERS: FilterState = { action: [], exchange: [], product: [], strategy: [] }
 
 // Sort configuration types
 type SortKey = 'timestamp' | 'symbol' | 'action'
@@ -118,8 +129,9 @@ function formatTime(timestamp: string): string {
 }
 
 /*
- * Below 768 a trade reads in three lines: symbol and side, then its value;
- * the tags and quantity, then the price; the order id, then the time.
+ * Below 768 a trade reads in four lines: symbol and side, then its value;
+ * the tags and quantity, then the price; the strategy; the order id, then the
+ * time.
  */
 const ROW = cn(REFLOW_ROW, 'max-md:before:order-[4] max-md:after:order-[9]')
 
@@ -133,11 +145,8 @@ export default function TradeBook() {
   const [error, setError] = useState<string | null>(null)
 
   // Filter state
-  const [filters, setFilters] = useState<FilterState>({
-    action: [],
-    exchange: [],
-    product: [],
-  })
+  const [filters, setFilters] = useState<FilterState>(NO_FILTERS)
+  const { senders, read: readStrategies } = useOrderStrategies('trades')
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   // Sort state - Default: most recent first
@@ -153,6 +162,11 @@ export default function TradeBook() {
       if (filters.action.length > 0 && !filters.action.includes(trade.action)) return false
       if (filters.exchange.length > 0 && !filters.exchange.includes(trade.exchange)) return false
       if (filters.product.length > 0 && !filters.product.includes(trade.product)) return false
+      if (filters.strategy.length > 0) {
+        // A trade whose strategy is not known stays in view.
+        const sender = senderOf(trade, senders)
+        if (sender !== null && !filters.strategy.includes(sender)) return false
+      }
       return true
     })
 
@@ -172,7 +186,7 @@ export default function TradeBook() {
       if (aValue > bValue) return sortConfig.direction === 'asc' ? 1 : -1
       return 0
     })
-  }, [trades, filters, sortConfig])
+  }, [trades, filters, senders, sortConfig])
 
   const requestSort = (key: SortKey) => {
     setSortConfig((prev) => ({
@@ -182,7 +196,10 @@ export default function TradeBook() {
   }
 
   const hasActiveFilters =
-    filters.action.length > 0 || filters.exchange.length > 0 || filters.product.length > 0
+    filters.action.length > 0 ||
+    filters.exchange.length > 0 ||
+    filters.product.length > 0 ||
+    filters.strategy.length > 0
 
   const toggleFilter = (type: keyof FilterState, value: string) => {
     setFilters((prev) => {
@@ -196,7 +213,7 @@ export default function TradeBook() {
   }
 
   const clearFilters = () => {
-    setFilters({ action: [], exchange: [], product: [] })
+    setFilters(NO_FILTERS)
   }
 
   const fetchTrades = useCallback(
@@ -212,6 +229,7 @@ export default function TradeBook() {
         const response = await tradingApi.getTrades(apiKey)
         if (response.status === 'success' && response.data) {
           setTrades(response.data)
+          readStrategies(response.mode === 'analyze' ? 'sandbox' : 'live', response.data)
           setError(null)
         } else {
           setError(response.message || 'Failed to fetch trades')
@@ -223,7 +241,7 @@ export default function TradeBook() {
         setIsRefreshing(false)
       }
     },
-    [apiKey]
+    [apiKey, readStrategies]
   )
 
   useEffect(() => {
@@ -232,7 +250,7 @@ export default function TradeBook() {
 
   // Refresh on order events instead of polling
   useOrderEventRefresh(fetchTrades, {
-    events: ['order_event', 'analyzer_update'],
+    events: ['order_event', 'analyzer_update', 'close_position_event'],
   })
 
   // Listen for mode changes (live/analyze) and refresh data
@@ -242,6 +260,11 @@ export default function TradeBook() {
     })
     return () => unsubscribe()
   }, [fetchTrades])
+
+  const nameOfSender = (trade: Trade) => {
+    const sender = senderOf(trade, senders)
+    return sender === null ? '' : holderName(sender)
+  }
 
   const exportToCSV = () => {
     if (sortedAndFilteredTrades.length === 0) {
@@ -260,6 +283,7 @@ export default function TradeBook() {
         'Trade Value',
         'Order ID',
         'Time',
+        'Strategy',
       ]
       const rows = sortedAndFilteredTrades.map((t) => [
         sanitizeCSV(t.symbol),
@@ -271,6 +295,7 @@ export default function TradeBook() {
         sanitizeCSV(t.trade_value),
         sanitizeCSV(t.orderid),
         sanitizeCSV(t.timestamp),
+        sanitizeCSV(nameOfSender(t)),
       ])
 
       const csv = [headers, ...rows].map((row) => row.join(',')).join('\n')
@@ -304,7 +329,7 @@ export default function TradeBook() {
   )
 
   const hasRows = !isLoading && !error && sortedAndFilteredTrades.length > 0
-  const columnCount = isCrypto ? 8 : 9
+  const columnCount = isCrypto ? 9 : 10
   const sortProps = (key: SortKey) => ({
     active: sortConfig.key === key,
     direction: sortConfig.direction,
@@ -347,8 +372,8 @@ export default function TradeBook() {
                 <DialogDescription>
                   {/* Crypto has no product to filter by. */}
                   {isCrypto
-                    ? 'Filter trades by action or exchange'
-                    : 'Filter trades by action, exchange, or product'}
+                    ? 'Filter trades by action, exchange, or strategy'
+                    : 'Filter trades by action, exchange, product, or strategy'}
                 </DialogDescription>
               </DialogHeader>
 
@@ -386,6 +411,12 @@ export default function TradeBook() {
                     </div>
                   </div>
                 )}
+
+                <StrategyFilter
+                  senders={senders}
+                  chosen={filters.strategy}
+                  onToggle={(sender) => toggleFilter('strategy', sender)}
+                />
               </div>
 
               <DialogFooter>
@@ -426,10 +457,12 @@ export default function TradeBook() {
         <ActiveFiltersRow
           mono
           values={[...filters.action, ...filters.exchange, ...(isCrypto ? [] : filters.product)]}
+          strategies={filters.strategy}
           onClear={clearFilters}
           clearLabel="Clear active filters"
         />
       )}
+      <StrategiesNotRead what="trades" senders={senders} filtered={filters.strategy.length > 0} />
 
       {/* The counts follow the filters. */}
       <SummaryStrip
@@ -456,6 +489,7 @@ export default function TradeBook() {
             <TableHead className={cn('w-20 text-right', SORT_BAR_HIDE)}>Qty</TableHead>
             <TableHead className={cn('w-28 text-right', SORT_BAR_HIDE)}>Price</TableHead>
             <TableHead className={cn('w-[136px] text-right', SORT_BAR_HIDE)}>Trade Value</TableHead>
+            <TableHead className={SORT_BAR_HIDE}>Strategy</TableHead>
             <TableHead className={cn('w-32', SORT_BAR_HIDE)}>Order ID</TableHead>
             <SortHead label="Time" {...sortProps('timestamp')} className="w-[104px]" />
           </TableRow>
@@ -473,6 +507,7 @@ export default function TradeBook() {
                 'w-9',
                 'w-8',
                 'w-16',
+                'w-20',
                 'w-20',
                 'w-24',
                 'w-16',
@@ -539,6 +574,10 @@ export default function TradeBook() {
                   </TableCell>
                   <TableCell className="text-right font-mono tabular-nums max-md:order-[3] max-md:ml-auto max-md:font-medium">
                     {formatCurrency(trade.trade_value)}
+                  </TableCell>
+                  <TableCell className="max-md:order-[9] max-md:basis-full">
+                    <PhoneLabel>Strategy</PhoneLabel>
+                    <SenderTag sender={senderOf(trade, senders)} senders={senders} />
                   </TableCell>
                   <TableCell className="text-text-2 font-mono text-xs max-md:order-[10]">
                     {trade.orderid}
