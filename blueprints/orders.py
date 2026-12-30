@@ -12,6 +12,7 @@ from database.strategy_book_db import LIVE, SANDBOX, BookMode, StrategyBookUnava
 from database.strategy_book_undecided import settle_undecided
 from limiter import limiter
 from services.holdings_service import get_holdings
+from services.order_strategies_service import names_orders_of_trades, order_origins
 from services.orderbook_service import get_orderbook
 from services.place_smart_order_service import place_smart_order
 from services.position_strategies_service import strategy_positions
@@ -283,6 +284,9 @@ def positions():
 _BOOK_MODES: dict[str, BookMode] = {"live": LIVE, "sandbox": SANDBOX}
 _NO_MODE = {"status": "error", "message": "Choose Live or Sandbox."}
 
+# More orders than any broker lets one account send in a day.
+_MOST_ORDERIDS = 20_000
+
 
 def _mode_named(name: object) -> BookMode | None:
     return _BOOK_MODES.get(name) if isinstance(name, str) else None
@@ -329,6 +333,39 @@ def position_strategies() -> tuple[Response, int]:
         )
         return jsonify({"status": "error", "message": message}), 503
     return jsonify({"status": "success", "mode": mode, **held}), 200
+
+
+@orders_bp.route("/orders/strategies", methods=["POST"])
+@check_session_validity
+@limiter.limit(API_RATE_LIMIT)
+def order_strategies() -> tuple[Response, int]:
+    """Which strategy sent each order of the Order Book, or of the Trade Book.
+
+    ``matched`` is false where the broker's trades do not say which order they are
+    of. An order that is missing from ``orders`` is otherwise not one of OpenAlgo's.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or (mode := _mode_named(data.get("mode"))) is None:
+        return jsonify(_NO_MODE), 400
+    orderids = data.get("orderids")
+    if (
+        not isinstance(orderids, list)
+        or len(orderids) > _MOST_ORDERIDS
+        or not all(isinstance(orderid, str) for orderid in orderids)
+    ):
+        message = f"Send the order ids as a list of up to {_MOST_ORDERIDS} strings."
+        return jsonify({"status": "error", "message": message}), 400
+    if data.get("trades") is True and not names_orders_of_trades(session.get("broker"), mode):
+        return jsonify({"status": "success", "mode": mode, "matched": False, "orders": []}), 200
+    try:
+        orders = order_origins(session["user"], mode, orderids)
+    except StrategyBookUnavailable:
+        message = (
+            "OpenAlgo could not read which strategy sent each order. "
+            "The orders themselves are not affected. Try again in a moment."
+        )
+        return jsonify({"status": "error", "message": message}), 503
+    return jsonify({"status": "success", "mode": mode, "matched": True, "orders": orders}), 200
 
 
 @orders_bp.route("/positions/strategies/undecided", methods=["POST"])

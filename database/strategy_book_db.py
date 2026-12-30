@@ -58,7 +58,7 @@ import threading
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NamedTuple, TypedDict
 
 from sqlalchemy import (
     JSON,
@@ -714,6 +714,41 @@ def get_order_tag(orderid: str, mode: BookMode) -> StrategyOrderTag | None:
         db_session.rollback()
         logger.exception(f"Could not read order tag for {orderid}")
         return None
+
+
+class TaggedOrder(NamedTuple):
+    """What an order's tag says of it."""
+
+    strategy: str
+    symbol: str
+    exchange: str
+    product: str
+
+
+def get_order_tags(
+    user_id: str, mode: BookMode, orderids: Collection[str]
+) -> dict[str, TaggedOrder]:
+    """What the tags of one user's orders in ``mode`` say, by order id.
+
+    An order from before Live and Sandbox were kept apart is there under its
+    undecided tag. One that is not there has no tag, or had it longer ago than tags
+    are kept.
+
+    Raises:
+        StrategyBookUnavailable: as `get_strategy_legs`.
+    """
+    with _reading():
+        rows: list[Any] = (
+            db_session.query(StrategyOrderTag)
+            .filter(StrategyOrderTag.orderid.in_(orderids))
+            .filter(StrategyOrderTag.mode.in_((mode, UNDECIDED)))
+            .filter(StrategyOrderTag.user_id.in_(owners_of(user_id)))
+            .all()
+        )
+        return {
+            row.orderid: TaggedOrder(row.strategy, row.symbol, row.exchange, row.product)
+            for row in sorted(rows, key=lambda row: bool(row.mode == mode))
+        }
 
 
 def apply_fill(
