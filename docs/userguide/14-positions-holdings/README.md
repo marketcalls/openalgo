@@ -47,6 +47,18 @@ In **Settings**, choose **Strategy** under Grouping to see the shares under each
 
 A notice such as "EMA Cross held SBIN before OpenAlgo kept Live and Sandbox apart. Which was it?" is about a trade OpenAlgo could not sort by itself. Choose **Live** or **Sandbox** once and it goes away.
 
+### Orders and trades by strategy
+
+**Order Book** and **Trade Book** have the same **Strategy** column, in Live and in Sandbox. It names whoever sent the order, in the words of the table above. Two strategies of one name carry their ids, such as **Breakout (OpenAlgo Routine 7)**, so that you can filter by either. A script you run on several symbols is one strategy. Three more things can stand there:
+
+- **Positions** is an order of the Close button, and **Square-off** one of Close All, or of the sandbox's own square-off at the end of the day.
+- **Manual** is an order OpenAlgo has no record of sending: from the broker's own app, or from a GTT the broker triggered. At Fyers, CoinDCX, Paytm and Pocketful, Close All in Live also reads Manual, because OpenAlgo gets no order numbers for it there. In Sandbox nothing reads Manual. An order reads Manual only after OpenAlgo has looked for its strategy twice, two seconds apart.
+- `--` in the Trade Book at 5paisa in Live: 5paisa numbers a trade otherwise than its order, so OpenAlgo cannot tell which order it is of. The Order Book shows the strategy.
+
+Open **Filters** and pick names under **Strategy** to see only their orders or trades. The filter is off until you choose one, and off again when you come back to the page. It works together with the other filters, and the counts above the table are then those of the strategies chosen. An order whose strategy is not known yet, or could not be read, stays in view. Export writes the rows shown, with Strategy as the last column.
+
+**Cancel All** in the Order Book always cancels every open order, whatever the filters show. The question says how many of them your filters hide.
+
 An accepted exit is not proof of a fill. Check the resulting orders, trades and remaining position, including any partial or rejected exit. Read the returned message if Semi-Auto or another service restriction refuses the operation.
 
 The web row-level close is an authenticated session action. It is distinct from public `POST /api/v1/closeposition`, which closes all open positions; adding a symbol to that public request does not make it a single-position close. See [ClosePosition](../../api/order-management/closeposition.md).

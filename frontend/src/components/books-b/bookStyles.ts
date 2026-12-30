@@ -47,14 +47,14 @@ export const SORT_BAR_HIDE = 'max-md:sr-only'
 export const FILTER_GROUP_LABEL = 'text-text-3 text-xs font-medium tracking-[0.06em] uppercase'
 
 /*
- * From 768 to 1279 a book scrolls sideways with Symbol pinned at the left,
+ * From 768 to 1679 a book may scroll sideways with Symbol pinned at the left,
  * so each row keeps its name in view. A pinned cell needs its own ground so
  * figures pass under it.
  */
-export const PIN = 'md:max-xl:sticky md:max-xl:z-10'
-export const PIN_SYMBOL = `${PIN} md:max-xl:left-0 md:max-xl:shadow-[inset_-1px_0_0_var(--color-line)]`
-export const PINNED_CELL = 'md:max-xl:bg-surface md:max-xl:group-hover/row:bg-raised'
-export const PINNED_HEAD = 'md:max-xl:bg-raised'
+export const PIN = 'md:max-[105rem]:sticky md:max-[105rem]:z-10'
+export const PIN_SYMBOL = `${PIN} md:max-[105rem]:left-0 md:max-[105rem]:shadow-[inset_-1px_0_0_var(--color-line)]`
+export const PINNED_CELL = 'md:max-[105rem]:bg-surface md:max-[105rem]:group-hover/row:bg-raised'
+export const PINNED_HEAD = 'md:max-[105rem]:bg-raised'
 
 // Band tools on a phone: 44 icon squares, named by their screen-reader-only words.
 export const PHONE_TOOL =
