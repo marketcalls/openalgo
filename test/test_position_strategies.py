@@ -31,6 +31,7 @@ import services.order_router_service as order_router
 import services.place_smart_order_service as smart_order_service
 import services.position_strategies_service as service
 import services.sandbox_service as sandbox_service
+import services.strategy_names as strategy_names
 import utils.latency_monitor as latency_monitor
 import utils.session as sessions
 from database.strategy_book_undecided import settle_undecided
@@ -362,7 +363,7 @@ def test_the_newest_orders_name_the_pages_that_bought_what_is_held_or_nobody():
         pages = ["OptionChain", "Scalping", "chart-trading"][: dice.randint(1, 3)]
         placed = [
             (
-                service._Holder(dice.choice(pages), "SBIN", "NSE", "NRML"),
+                service.Holder(dice.choice(pages), "SBIN", "NSE", "NRML"),
                 dice.choice([-50, 50, 100]),
             )
             for _ in range(dice.randint(1, 8))
@@ -562,12 +563,12 @@ def test_a_strategy_called_what_a_page_is_says_that_it_is_a_strategy(client, tag
 def test_an_id_is_shown_as_the_name_it_stands_for(client, monkeypatch):
     deployment = "openscript_EMA Cross_SBIN_NSE_5m_ab12".replace(" ", "")
     monkeypatch.setattr(
-        service,
+        strategy_names,
         "all_run_configs",
         lambda: {deployment: {"script": "EMA.oscript", "interval": "5m"}},
     )
     monkeypatch.setattr(
-        service, "list_user_routines", lambda _user: [{"id": 7, "name": "Morning breakout"}]
+        strategy_names, "list_user_routines", lambda _user: [{"id": 7, "name": "Morning breakout"}]
     )
     for number, tag in enumerate(
         [deployment, "openscript_Gone_SBIN_NSE_5m", "OpenAlgo Routine 7", "OpenAlgo Routine 8"]
@@ -584,7 +585,7 @@ def test_an_id_is_shown_as_the_name_it_stands_for(client, monkeypatch):
 
 def routines(monkeypatch, *names):
     listed = [{"id": number, "name": name} for number, name in enumerate(names, 7)]
-    monkeypatch.setattr(service, "list_user_routines", lambda _user: listed)
+    monkeypatch.setattr(strategy_names, "list_user_routines", lambda _user: listed)
 
 
 def names_of(legs):
@@ -629,7 +630,7 @@ def test_one_that_closed_its_part_is_told_apart_too(client, monkeypatch):
 def test_a_name_is_kept_where_no_contract_is_shared(client, monkeypatch):
     on_sbin, on_infy = "openscript_trend_SBIN_NSE_5m", "openscript_trend_INFY_NSE_5m"
     saved = {"script": "trend.oscript", "interval": "5m"}
-    monkeypatch.setattr(service, "all_run_configs", lambda: {on_sbin: saved, on_infy: saved})
+    monkeypatch.setattr(strategy_names, "all_run_configs", lambda: {on_sbin: saved, on_infy: saved})
     trade("1", "BUY", 10, 500.0, on_sbin)
     trade("2", "BUY", 10, 1500.0, on_infy, symbol="INFY")
 
@@ -1759,7 +1760,7 @@ def test_every_name_an_order_dialog_sends_is_known_as_a_page():
         for match in NAMED_ON_A_SCREEN.finditer(path.read_text(encoding="utf-8"))
     }
 
-    sent_by_the_server = {"GTT", book.NO_STRATEGY}
+    sent_by_the_server = {"GTT", "AUTO_SQUARE_OFF", book.NO_STRATEGY}
     assert found - NOT_AN_ORDER_BY_HAND == set(service.PAGE_NAMES) - sent_by_the_server
 
 
