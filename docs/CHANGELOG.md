@@ -8,6 +8,27 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Short options in Sandbox block SPAN-style notional margin
+
+- **A short option no longer blocks only its premium.** Sandbox now blocks
+  `option_sell_margin_percent` (default 11.5, about 9.5 SPAN plus 2 exposure)
+  of the underlying notional, so a far out-of-the-money short at premium 2
+  blocks roughly Rs 1.9 lakh for one NIFTY lot instead of Rs 130. Long options
+  still block their full premium.
+- **The new setting uses the underlying LTP when the order supplies it, and
+  falls back to the strike.** It is configurable from 0.1 to 100 on the
+  Sandbox settings page.
+- **`option_sell_leverage` is retired.** `upgrade/migrate_sandbox_option_margin.py`
+  inserts the new setting and removes the old key; a percentage already saved
+  is kept, and other settings are untouched.
+- **Still an estimate.** Hedged legs are not netted and a long leg still blocks
+  its premium, so defined-risk spreads reserve more than a broker's SPAN
+  offset. Check the live requirement with the margin calculator before going
+  live.
+- **Upgrade from 2.0.4.4:** run `uv run migrate_all.py` in `upgrade` as with
+  every update, then restart OpenAlgo. A restart without the script also seeds
+  the new setting at its default.
+
 ### NSE freeze limits for the indices and every F&O stock
 
 - **The limits are NSE's of December 2026.** The indices follow circular

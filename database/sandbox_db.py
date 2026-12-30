@@ -678,11 +678,6 @@ def init_default_config():
             "description": "Leverage for buying options (full premium) - Range: 1-50x",
         },
         {
-            "config_key": "option_sell_leverage",
-            "config_value": "1",
-            "description": "Leverage for selling options (same as buying - full premium) - Range: 1-50x",
-        },
-        {
             "config_key": "order_rate_limit",
             "config_value": "10",
             "description": "Maximum orders per second - Range: 1-100 orders/sec (for future use)",
@@ -724,11 +719,16 @@ def init_default_config():
         },
     ]
 
-    # The brokerage plan and the charges switch. The defaults come from the
-    # module that applies them, so the seed cannot drift from the calculation.
+    # The brokerage plan, the charges switch and the short-option margin
+    # setting. The defaults come from the modules that apply them, so the seed
+    # cannot drift from the calculation.
     from sandbox.charges import default_config_rows
 
     default_configs.extend(default_config_rows())
+
+    from sandbox.margins import default_config_rows as option_margin_config_rows
+
+    default_configs.extend(option_margin_config_rows())
 
     for config in default_configs:
         try:

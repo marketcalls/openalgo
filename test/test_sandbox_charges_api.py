@@ -867,7 +867,7 @@ def test_resetting_the_sandbox_clears_the_charges_and_restores_the_plan(monkeypa
         "equity_cnc_leverage",
         "futures_leverage",
         "option_buy_leverage",
-        "option_sell_leverage",
+        "option_sell_margin_percent",
     ]
     with configs_restored(reset_keys):
         payload, status, _ = _request("reset_config", method="POST", body={})

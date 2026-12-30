@@ -68,13 +68,13 @@ def sandbox_config():
                 },
             },
             "leverage": {
-                "title": "Leverage Settings",
+                "title": "Leverage & Margin Settings",
                 "configs": {
                     "equity_mis_leverage": configs.get("equity_mis_leverage", {}),
                     "equity_cnc_leverage": configs.get("equity_cnc_leverage", {}),
                     "futures_leverage": configs.get("futures_leverage", {}),
                     "option_buy_leverage": configs.get("option_buy_leverage", {}),
-                    "option_sell_leverage": configs.get("option_sell_leverage", {}),
+                    "option_sell_margin_percent": configs.get("option_sell_margin_percent", {}),
                 },
             },
             "square_off": {
@@ -129,7 +129,10 @@ def api_get_configs():
             },
             "futures_leverage": {"value": "10", "description": "Leverage multiplier for futures"},
             "option_buy_leverage": {"value": "1", "description": "Leverage for buying options"},
-            "option_sell_leverage": {"value": "1", "description": "Leverage for selling options"},
+            "option_sell_margin_percent": {
+                "value": "11.5",
+                "description": "Margin for selling options as % of underlying notional",
+            },
             "nse_bse_square_off_time": {
                 "value": "15:15",
                 "description": "Square-off time for NSE/BSE MIS",
@@ -176,13 +179,13 @@ def api_get_configs():
                 },
             },
             "leverage": {
-                "title": "Leverage Settings",
+                "title": "Leverage & Margin Settings",
                 "configs": {
                     "equity_mis_leverage": get_config_value("equity_mis_leverage"),
                     "equity_cnc_leverage": get_config_value("equity_cnc_leverage"),
                     "futures_leverage": get_config_value("futures_leverage"),
                     "option_buy_leverage": get_config_value("option_buy_leverage"),
-                    "option_sell_leverage": get_config_value("option_sell_leverage"),
+                    "option_sell_margin_percent": get_config_value("option_sell_margin_percent"),
                 },
             },
             "square_off": {
@@ -351,7 +354,6 @@ def _reset_config_locked():
             "equity_cnc_leverage": "1",
             "futures_leverage": "10",
             "option_buy_leverage": "1",
-            "option_sell_leverage": "1",
         }
 
         # The dialog promises every setting goes back to its default, and the
@@ -359,6 +361,12 @@ def _reset_config_locked():
         from sandbox.charges import default_config_values
 
         default_configs.update(default_config_values())
+
+        from sandbox.margins import default_config_rows as option_margin_defaults
+
+        default_configs.update(
+            {row["config_key"]: row["config_value"] for row in option_margin_defaults()}
+        )
 
         # Reset all configurations
         for key, value in default_configs.items():
@@ -942,7 +950,7 @@ def validate_config(config_key, config_value):
             "equity_cnc_leverage",
             "futures_leverage",
             "option_buy_leverage",
-            "option_sell_leverage",
+            "option_sell_margin_percent",
             "order_check_interval",
             "mtm_update_interval",
         ]:
@@ -964,6 +972,13 @@ def validate_config(config_key, config_value):
                         return "Leverage must be at least 1x"
                     if value > 50:
                         return "Leverage cannot exceed 50x"
+
+                if config_key == "option_sell_margin_percent":
+                    from sandbox.margins import validate_margin_percent
+
+                    error = validate_margin_percent(config_value)
+                    if error:
+                        return error
 
                 # Interval validations
                 if config_key == "order_check_interval":

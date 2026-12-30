@@ -336,9 +336,10 @@ def insert_default_config(conn):
             "Leverage multiplier for buying options (full premium) - Range: 1-50x",
         ),
         (
-            "option_sell_leverage",
-            "1",
-            "Leverage multiplier for selling options (same as buying - full premium) - Range: 1-50x",
+            "option_sell_margin_percent",
+            "11.5",
+            "SPAN and exposure margin for selling options as % of underlying notional "
+            "(default 11.5 = about 9.5 SPAN + 2 exposure) - Range: 0.1-100",
         ),
         ("order_rate_limit", "10", "Maximum orders per second - Range: 1-100 orders/sec"),
         ("api_rate_limit", "50", "Maximum API calls per second - Range: 1-1000 calls/sec"),

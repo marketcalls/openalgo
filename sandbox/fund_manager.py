@@ -5,7 +5,8 @@ Fund Manager - Handles simulated capital and margin calculations
 Features:
 - ₹10,000,000 (1 Crore) starting capital (configurable)
 - Automatic reset via APScheduler on configured day/time (default: Sunday 00:00 IST)
-- Leverage-based margin calculations
+- Leverage-based margin for equity, futures and long options
+- SPAN-style notional margin for short options
 - Real-time available balance tracking
 
 Auto-Reset:
@@ -39,6 +40,13 @@ from database.sandbox_db import (
 )
 from database.strategy_book_db import clear_sandbox_book
 from database.token_db import get_symbol_info
+from sandbox.margins import (
+    DEFAULT_OPTION_SELL_MARGIN_PERCENT,
+    OPTION_SELL_MARGIN_PERCENT_KEY,
+    parse_margin_percent,
+    reference_price,
+    short_option_margin,
+)
 from utils.logging import get_logger
 from utils.symbol_utils import is_future, is_option
 
@@ -899,8 +907,16 @@ class FundManager:
             logger.exception(f"Error updating unrealized P&L for user {self.user_id}: {e}")
             return False, f"Error updating unrealized P&L: {str(e)}"
 
-    def calculate_margin_required(self, symbol, exchange, product, quantity, price, action=None):
-        """Calculate margin required for a trade based on leverage rules"""
+    def calculate_margin_required(
+        self, symbol, exchange, product, quantity, price, action=None, underlying_price=None
+    ):
+        """Calculate margin required for an order.
+
+        Equity, futures and long options use ``traded value / leverage``.
+        Short options use SPAN-style margin on the underlying notional, because
+        the premium is not the risk and shrinks toward zero far out of the
+        money while the exchange margin stays roughly constant per lot.
+        """
         try:
             quantity = abs(int(quantity))
             price = Decimal(str(price))
@@ -911,6 +927,43 @@ class FundManager:
             if not symbol_obj:
                 logger.error(f"Symbol {symbol} not found on {exchange}")
                 return None, "Symbol not found"
+
+            action = str(action).upper() if action is not None else None
+
+            if is_option(symbol, exchange) and action == "SELL":
+                configured = get_config(
+                    OPTION_SELL_MARGIN_PERCENT_KEY, DEFAULT_OPTION_SELL_MARGIN_PERCENT
+                )
+                margin_percent = parse_margin_percent(configured)
+                if margin_percent is None:
+                    return (
+                        None,
+                        f"Invalid {OPTION_SELL_MARGIN_PERCENT_KEY} setting: {configured}. "
+                        "Set it to a percentage between 0.1 and 100 on the Sandbox settings page.",
+                    )
+                reference = reference_price(underlying_price, getattr(symbol_obj, "strike", None))
+                if reference is None:
+                    return (
+                        None,
+                        f"Underlying price or strike is missing for {symbol}; "
+                        "short option margin cannot be calculated.",
+                    )
+                contract_value_raw = getattr(symbol_obj, "contract_value", None)
+                try:
+                    contract_value = (
+                        Decimal(str(contract_value_raw)) if contract_value_raw else Decimal("1")
+                    )
+                except Exception:
+                    contract_value = Decimal("1")
+                if contract_value <= 0:
+                    contract_value = Decimal("1")
+                margin = short_option_margin(quantity, reference, margin_percent, contract_value)
+                logger.debug(
+                    f"Short option margin for {symbol} {exchange} {product}: ₹{margin} "
+                    f"(quantity={quantity}, reference={reference}, "
+                    f"margin_percent={margin_percent}, contract_value={contract_value})"
+                )
+                return margin, "Margin calculated successfully"
 
             # Calculate trade value (quantity × price)
             trade_value = quantity * price
@@ -935,7 +988,7 @@ class FundManager:
             return None, f"Error calculating margin: {str(e)}"
 
     def _get_leverage(self, exchange, product, symbol, action=None):
-        """Get leverage multiplier based on exchange, product, symbol type, and action"""
+        """Get leverage multiplier for instruments whose margin is value / leverage"""
         try:
             # Equity exchanges
             if exchange in ["NSE", "BSE"]:
@@ -950,13 +1003,12 @@ class FundManager:
             elif is_future(symbol, exchange):
                 return Decimal(get_config("futures_leverage", "10"))
 
-            # Options (NFO, BFO, MCX, CDS, BCD, NCDEX exchanges with CE/PE suffix)
+            # Long options block the full premium. Short options are priced by
+            # calculate_margin_required on the underlying notional instead.
             elif is_option(symbol, exchange):
-                # Options use different leverage based on BUY vs SELL
                 if action == "BUY":
                     return Decimal(get_config("option_buy_leverage", "1"))
-                else:  # SELL
-                    return Decimal(get_config("option_sell_leverage", "1"))
+                return None
 
             # Default to 1x leverage
             return Decimal("1")

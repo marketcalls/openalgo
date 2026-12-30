@@ -124,15 +124,16 @@ A complete sandbox trading environment that:
 ## Margin Calculation
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│                    Margin Rules                           │
-├──────────────────────────────────────────────────────────┤
-│ Product │ Leverage │ Margin Required                     │
-├─────────┼──────────┼─────────────────────────────────────┤
-│ CNC     │ 1x       │ Full value (qty × price)           │
-│ MIS     │ 5x       │ 20% of value                       │
-│ NRML    │ 1x       │ Full value (F&O overnight)         │
-└──────────┴──────────┴─────────────────────────────────────┘
+┌──────────────┬──────────┬───────────────────────────────────────────┐
+│ Product      │ Leverage │ Margin Required                           │
+├──────────────┼──────────┼───────────────────────────────────────────┤
+│ CNC          │ 1x       │ Full value (qty × price)                 │
+│ MIS          │ 5x       │ 20% of value                             │
+│ NRML         │ 1x       │ Full value (F&O overnight)               │
+│ Long option  │ 1x       │ Full premium                             │
+│ Short option │ n/a      │ SPAN-style % of underlying notional      │
+│              │          │ (option_sell_margin_percent, default 11.5)│
+└──────────────┴──────────┴───────────────────────────────────────────┘
 ```
 
 ## Position Netting Logic
