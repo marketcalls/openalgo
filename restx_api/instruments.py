@@ -43,6 +43,10 @@ class Instruments(Resource):
         Query Parameters:
             - apikey (required): API key for authentication
             - exchange (optional): Filter by exchange (NSE, BSE, NFO, BFO, BCD, CDS, MCX, NSE_INDEX, BSE_INDEX)
+            - underlying (optional): Filter F&O by underlying (e.g. NIFTY)
+            - expiry (optional): Filter by expiry, as stored (e.g. 27-NOV-26)
+            - instrumenttype (optional): Filter by instrument type (FUT, CE, PE, EQ)
+            - strike_min / strike_max (optional): Lowest and highest strike, options only
             - format (optional): Output format - 'json' (default) or 'csv'
 
         Returns:
@@ -54,6 +58,11 @@ class Instruments(Resource):
             query_params = {
                 "apikey": request.args.get("apikey"),
                 "exchange": request.args.get("exchange"),
+                "underlying": request.args.get("underlying"),
+                "expiry": request.args.get("expiry"),
+                "instrumenttype": request.args.get("instrumenttype"),
+                "strike_min": request.args.get("strike_min") or None,
+                "strike_max": request.args.get("strike_max") or None,
                 "format": request.args.get("format", "json").lower(),
             }
 
@@ -67,7 +76,14 @@ class Instruments(Resource):
 
             # Call the service function to get instruments
             success, response_data, status_code, headers = get_instruments(
-                exchange=exchange, api_key=api_key, format=format_type
+                exchange=exchange,
+                api_key=api_key,
+                format=format_type,
+                underlying=instruments_data.get("underlying"),
+                expiry=instruments_data.get("expiry"),
+                instrumenttype=instruments_data.get("instrumenttype"),
+                strike_min=instruments_data.get("strike_min"),
+                strike_max=instruments_data.get("strike_max"),
             )
 
             # Handle CSV response

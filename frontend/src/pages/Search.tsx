@@ -71,6 +71,7 @@ interface SearchResult {
   exchange: string
   brexchange: string
   token: string
+  expiry: string | null
   lotsize: number | null
   contract_value: number | null
   freeze_qty: number | null
@@ -82,6 +83,7 @@ type SortKey =
   | 'name'
   | 'exchange'
   | 'brexchange'
+  | 'expiry'
   | 'token'
   | 'lotsize'
   | 'freeze_qty'
@@ -100,6 +102,7 @@ const SORT_COLUMNS: { key: SortKey; label: string }[] = [
   { key: 'name', label: 'Name' },
   { key: 'exchange', label: 'Exchange' },
   { key: 'brexchange', label: 'Broker Exch' },
+  { key: 'expiry', label: 'Expiry' },
   { key: 'token', label: 'Token' },
   { key: 'lotsize', label: 'Lot Size' },
   { key: 'freeze_qty', label: 'Freeze Qty' },
@@ -196,6 +199,7 @@ export default function Search() {
         const instrumenttype = urlParams.get('instrumenttype')
         const strike_min = urlParams.get('strike_min')
         const strike_max = urlParams.get('strike_max')
+        const strikes_atm = urlParams.get('strikes_atm')
 
         // Use 'q' parameter for the API endpoint
         if (symbol) params.append('q', symbol)
@@ -205,6 +209,7 @@ export default function Search() {
         if (instrumenttype) params.append('instrumenttype', instrumenttype)
         if (strike_min) params.append('strike_min', strike_min)
         if (strike_max) params.append('strike_max', strike_max)
+        if (strikes_atm) params.append('strikes_atm', strikes_atm)
 
         // Use the API search endpoint which returns JSON
         const response = await fetch(`/search/api/search?${params.toString()}`, {
@@ -388,6 +393,7 @@ export default function Search() {
       'name',
       'exchange',
       'brexchange',
+      'expiry',
       'token',
       'lotsize',
       'contract_value',
@@ -402,6 +408,7 @@ export default function Search() {
           r.name,
           r.exchange,
           r.brexchange,
+          r.expiry,
           r.token,
           r.lotsize,
           r.contract_value,
@@ -617,6 +624,7 @@ export default function Search() {
               {sortableHeader('name', 'Name')}
               {sortableHeader('exchange', 'Exchange')}
               {sortableHeader('brexchange', 'Broker Exch')}
+              {sortableHeader('expiry', 'Expiry')}
               {sortableHeader('token', 'Token')}
               {sortableHeader('lotsize', 'Lot Size', true)}
               {sortableHeader('freeze_qty', 'Freeze Qty', true)}
@@ -625,7 +633,7 @@ export default function Search() {
           <TableBody>
             {paginatedResults.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={9} className="py-8 text-center text-text-2">
+                <TableCell colSpan={10} className="py-8 text-center text-text-2">
                   {emptyRow}
                 </TableCell>
               </TableRow>
@@ -670,6 +678,9 @@ export default function Search() {
                     </TableCell>
                     <TableCell className="py-1">
                       <span className={TAG}>{row.brexchange}</span>
+                    </TableCell>
+                    <TableCell className="py-1 font-mono text-text-2">
+                      {row.expiry || '--'}
                     </TableCell>
                     <TableCell className="py-1 font-mono">{row.token}</TableCell>
                     <TableCell className="py-1 text-right font-mono">{lotSize(row)}</TableCell>
@@ -756,6 +767,11 @@ export default function Search() {
                         <span className="min-w-0 [overflow-wrap:anywhere]">{row.name}</span>
                       </p>
                       <p className="flex flex-wrap gap-x-3 text-xs leading-5 text-text-3">
+                        {row.expiry ? (
+                          <span>
+                            Expiry <span className="font-mono text-foreground">{row.expiry}</span>
+                          </span>
+                        ) : null}
                         <span>
                           Token <span className="font-mono text-foreground">{row.token}</span>
                         </span>
