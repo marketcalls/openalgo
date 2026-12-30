@@ -523,6 +523,16 @@ def record_closing_order(
     )
 
 
+def record_order_name(orderid: str, user_id: str, placed_by: str, *, mode: BookMode) -> bool:
+    """Remember only who sent an order. What the strategies hold stays as it is when it fills.
+
+    It is kept as a close in no contract, which has no leg of its own and ends none.
+    """
+    return record_order_tag(
+        orderid, user_id, placed_by, "", "", "", mode=mode, closes_position=True
+    )
+
+
 def record_order_tag(
     orderid: str,
     user_id: str,
@@ -1276,6 +1286,7 @@ def get_open_book(user_id: str, mode: BookMode) -> OpenBook:
             db_session.query(StrategyOrderTag)
             .filter_by(mode=mode)
             .filter(or_(StrategyOrderTag.applied_quantity == 0, StrategyOrderTag.closes_position))
+            .filter(StrategyOrderTag.symbol != "")
             .filter(StrategyOrderTag.user_id.in_(owners))
             .order_by(StrategyOrderTag.id)
             .all()

@@ -12,12 +12,13 @@ modified:
   broker places for its own GTT is not announced, so it has no tag.
 * ``order.update`` reports fills. The mapping is looked up and the unseen
   portion of the fill is booked against that strategy's position.
-* ``position.closed`` for the Close button, ``closing_order.placed`` for each
-  order of Close All in Live, and in the sandbox a square-off order that left
-  nothing of the position, say that an order closes the whole position in a
-  contract. Once it has filled completely, it ends what every leg in that
-  contract held when it was recorded. With a broker whose Close All names no
-  orders (`services/closing_orders.py`), it ends none.
+* ``position.closed``, and in the sandbox a square-off order that left nothing
+  of the position, say that an order closes the whole position in a contract:
+  Close on the Positions page, Close All in the sandbox. Once it has filled
+  completely, it ends what every leg in that contract held when it was
+  recorded. Close All in Live does not say what its orders close, so it ends none.
+* ``closing_order.placed`` says that an order is one of Close All in Live. Only
+  that is recorded.
 
 Both live and analyze (sandbox) orders publish these events, and each says
 which it is, so the book keeps the two apart. Orders placed through ``/api/v1``
@@ -35,9 +36,9 @@ from database.strategy_book_db import (
     BookMode,
     apply_fill,
     record_closing_order,
+    record_order_name,
     record_order_tag,
 )
-from services.closing_orders import contract_closed_by
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -48,8 +49,7 @@ _FILLABLE = {"complete", "filled", "partially filled", "partial"}
 _COMPLETE = {"complete", "filled"}
 
 # What Close on the Positions page (blueprints/orders.py) and the sandbox's
-# square-off (sandbox/position_manager.py) call themselves on their orders. Close
-# All in Live goes by the second, as it does in the sandbox.
+# square-off (sandbox/position_manager.py) call themselves on their orders.
 _CLOSE_BUTTON = "UI Exit Position"
 _SQUARE_OFF = "AUTO_SQUARE_OFF"
 
@@ -155,21 +155,11 @@ def on_position_closed(event) -> None:
 
 
 def on_closing_order_placed(event) -> None:
-    """Record an order of Close All in Live."""
-    contract = contract_closed_by(event.order, event.broker)
-    if contract is None:
-        logger.warning(
-            f"Strategy book: order {event.orderid} of Close All is in a contract "
-            f"{event.broker} does not name, so it ends no leg"
-        )
-        return
-    record_closing_order(
-        orderid=event.orderid,
-        user_id=event.user_id or _user_id(event),
-        placed_by=_SQUARE_OFF,
-        symbol=contract.symbol,
-        exchange=contract.exchange,
-        product=contract.product,
+    """Record that an order is one of Close All in Live, under the name it has in the sandbox."""
+    record_order_name(
+        event.orderid,
+        event.user_id or _user_id(event),
+        _SQUARE_OFF,
         mode=_book_mode(event.mode),
     )
 

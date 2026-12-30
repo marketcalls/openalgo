@@ -67,7 +67,7 @@ export function useOrderStrategies(book: 'orders' | 'trades') {
   const read = useCallback(
     async (mode: BookMode, rows: OrderRow[]) => {
       const request = { mode, rows }
-      const now = Date.now()
+      const now = performance.now()
       latest.current = request
       setSenders((shown) => (shown.mode === mode ? shown : { ...NOTHING_READ, mode }))
 

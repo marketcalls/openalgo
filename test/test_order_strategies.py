@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import importlib
 from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
@@ -25,7 +24,6 @@ import services.strategy_names as strategy_names
 import utils.session as sessions
 from events import OrderPlacedEvent
 from limiter import limiter
-from services.closing_orders import Contract, contract_closed_by
 from subscribers.strategy_book_subscriber import (
     on_closing_order_placed,
     on_order_placed,
@@ -305,9 +303,7 @@ def test_it_is_only_for_somebody_who_is_signed_in(client, monkeypatch):
 
 PLUGIN = """
 def place_order_api(order, auth):
-    order["product"] = "changed by the plugin"
     sent.append(order["symbol"])
-    meanwhile(order["symbol"])
     if order["symbol"] == refused:
         return None, {"status": "error"}, None
     if order["symbol"] == breaks:
@@ -315,10 +311,8 @@ def place_order_api(order, auth):
     return None, {"status": "success"}, len(sent) + 100
 
 def close_all_positions(api_key, auth):
-    for symbol, product in held:
-        place_order_api(
-            {"symbol": symbol, "exchange": "NSE", "product": product, "strategy": "Squareoff"}, auth
-        )
+    for symbol in held:
+        place_order_api({"symbol": symbol}, auth)
     return {"message": "done"}, status
 """
 HANDLERS: dict[str, Callable[[Any], None]] = {
@@ -331,20 +325,14 @@ HANDLERS: dict[str, Callable[[Any], None]] = {
 def closes_all(client, monkeypatch):
     """Close All of the Positions page, with a broker that takes the orders it is told to."""
 
-    def close(
-        status: int = 200,
-        refused: str = "",
-        breaks: str = "",
-        meanwhile: Callable[[str], None] = lambda _symbol: None,
-    ) -> list[str]:
+    def close(status: int = 200, refused: str = "", breaks: str = "") -> list[str]:
         plugin = ModuleType("a_broker")
         vars(plugin).update(
             sent=[],
             status=status,
             refused=refused,
             breaks=breaks,
-            meanwhile=meanwhile,
-            held=[("SBIN", "CNC"), ("TCS", "MIS"), ("INFY", "CNC")],
+            held=["SBIN", "TCS", "INFY"],
         )
         exec(PLUGIN, vars(plugin))
         before = dict(vars(plugin))
@@ -358,17 +346,6 @@ def closes_all(client, monkeypatch):
         monkeypatch.setattr(module, "get_analyze_mode", lambda: False)
     monkeypatch.setattr(close_service.bus, "publish", lambda event: HANDLERS[event.topic](event))
     return close
-
-
-def buys(orderid: str, strategy: str, quantity: int) -> None:
-    tag(orderid, strategy)
-    book.apply_fill(orderid, quantity, 500.0, "BUY", mode=book.LIVE, completes_order=True)
-
-
-def held() -> dict[str, tuple[float, float]]:
-    """The quantity and the booked profit of each strategy."""
-    legs = book.get_open_book(USER, book.LIVE)["legs"]
-    return {leg["strategy"]: (leg["quantity"], leg["realized_pnl"]) for leg in legs}
 
 
 def test_the_orders_of_close_all_in_live_are_named_as_in_the_sandbox(client, closes_all):
@@ -401,90 +378,45 @@ def test_close_all_goes_on_when_an_order_cannot_be_noted(client, closes_all, mon
     assert names(client, "101", "102", "103") == {}
 
 
-def test_close_all_in_live_ends_what_the_strategies_held(client, closes_all):
-    buys("1", "EMA Cross", 10)
-    buys("2", "RSI Swing", 5)
-
-    closes_all()
-    book.apply_fill("101", 15, 510.0, "SELL", mode=book.LIVE, completes_order=True)
-
-    assert held() == {"EMA Cross": (0, 100.0), "RSI Swing": (0, 50.0)}
-
-
-@pytest.mark.parametrize("filled", ["before the new position", "at the end"])
-def test_a_position_opened_while_close_all_goes_on_stays_with_its_strategy(
-    client, closes_all, filled
-):
-    buys("1", "EMA Cross", 10)
-
-    def close_fills() -> None:
+@pytest.mark.parametrize("fills", ["after its name", "before its name"])
+def test_an_order_of_close_all_in_live_changes_nothing_a_strategy_holds(client, closes_all, fills):
+    def fill() -> None:
         book.apply_fill("101", 10, 510.0, "SELL", mode=book.LIVE, completes_order=True)
 
-    def meanwhile(symbol: str) -> None:
-        if symbol == "TCS":
-            if filled == "before the new position":
-                close_fills()
-            buys("3", "RSI Swing", 7)
+    tag("1", "EMA Cross")
+    book.apply_fill("1", 10, 500.0, "BUY", mode=book.LIVE, completes_order=True)
+    before = book.get_open_book(USER, book.LIVE)
+    assert [(leg["strategy"], leg["quantity"]) for leg in before["legs"]] == [("EMA Cross", 10)]
 
-    closes_all(meanwhile=meanwhile)
-    if filled == "at the end":
-        close_fills()
+    if fills == "before its name":
+        fill()
+    closes_all()
+    assert book.get_open_book(USER, book.LIVE) == before
+    if fills == "after its name":
+        fill()
 
-    assert held() == {"EMA Cross": (0, 100.0), "RSI Swing": (7, 0.0)}
-
-
-XTS = ("compositedge", "fivepaisaxts", "ibulls", "iifl", "jainamxts", "rmoney", "wisdom")
-XTS_ORDER = {"exchangeSegment": "NSEFO", "exchangeInstrumentID": 3045, "productType": "NRML"}
-IIFL_ORDER = {"instrumentId": "3045", "exchange": "NSEFO", "product": "NORMAL", "quantity": "75"}
-IN_BROKER_TERMS: list[tuple[str, dict[str, Any]]] = [
-    *((broker, XTS_ORDER) for broker in XTS),
-    ("iiflcapital", IIFL_ORDER),
-]
-
-
-@pytest.mark.parametrize(("broker", "order"), IN_BROKER_TERMS)
-def test_an_order_in_the_brokers_terms_is_in_the_contract_its_position_book_names(
-    monkeypatch, broker, order
-):
-    known = {("3045", "NFO"): "NIFTY27JAN27FUT"}
-    reader = importlib.import_module(f"broker.{broker}.mapping.order_data")
-    monkeypatch.setattr(reader, "get_symbol", lambda token, exchange: known.get((token, exchange)))
-
-    assert contract_closed_by(order, broker) == Contract("NIFTY27JAN27FUT", "NFO", "NRML")
-    known.clear()
-    assert contract_closed_by(order, broker) is None
+    assert book.get_open_book(USER, book.LIVE) == before
+    assert names(client, "101") == {"101": "Square-off"}
 
 
 def test_close_all_of_every_broker_plugin_can_be_noted_or_is_known_not_to_be():
     """A plugin that sends its orders in another way leaves them to be called Manual."""
-    in_openalgos_terms = {"symbol", "exchange", "product"}
-    in_broker_terms = {broker: set(order) for broker, order in IN_BROKER_TERMS}
     unknown = set()
     for path in PLUGINS:
-        broker = path.parts[-3]
         functions = {
             node.name: node
             for node in ast.parse(path.read_text(encoding="utf-8")).body
             if isinstance(node, ast.FunctionDef)
         }
-        inside = list(ast.walk(functions["close_all_positions"]))
         calls = [
             node
-            for node in inside
+            for node in ast.walk(functions["close_all_positions"])
             if isinstance(node, ast.Call) and ast.unparse(node.func) == "place_order_api"
         ]
         assert not functions["close_all_positions"].decorator_list, path
         assert all(len(call.args) == 2 and not call.keywords for call in calls), path
         if not calls:
-            unknown.add(broker)
-            continue
-        written = [
-            {key.value for key in node.keys if isinstance(key, ast.Constant)}
-            for node in inside
-            if isinstance(node, ast.Dict)
-        ]
-        needed = in_broker_terms.get(broker, in_openalgos_terms)
-        assert any(needed <= keys for keys in written), (broker, needed)
+            unknown.add(path.parts[-3])
 
     assert len(PLUGINS) > len(unknown)
     assert unknown == {"coindcx", "fyers", "paytm", "pocketful"}

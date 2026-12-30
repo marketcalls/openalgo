@@ -1,6 +1,5 @@
 import copy
 import importlib
-from collections.abc import Mapping
 from typing import Any, Dict, Optional, Tuple
 
 from database.auth_db import get_auth_token_broker
@@ -147,15 +146,13 @@ def close_position_with_auth(
         # Use the dynamically imported module's function to close all positions
         api_key = position_data.get("apikey", "")
 
-        def note(orderid: str, order: Mapping[str, Any]) -> None:
+        def note(orderid: str) -> None:
             bus.publish(
                 ClosingOrderPlacedEvent(
                     mode="live",
                     api_type=API_TYPE,
                     orderid=orderid,
                     user_id=user_id,
-                    broker=broker,
-                    order=dict(order),
                     api_key=original_data.get("apikey", ""),
                 )
             )

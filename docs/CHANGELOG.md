@@ -12,7 +12,7 @@ fix, live in [docs/releases](releases/).
 
 - **A Strategy column in both books**, in Live and in Sandbox, says which strategy
   sent each order, or which page of OpenAlgo you placed it from, in the same words
-  as the Positions page. **Manual** is only an order OpenAlgo did not send.
+  as the Positions page. **Manual** is an order OpenAlgo has no record of sending.
 - **Filter by strategy** in Filters, off until you choose one. The counts follow
   it, and Export writes the strategy as the last column.
 - **Cancel All says how many open orders your filters hide**, because it cancels
@@ -515,8 +515,7 @@ nothing watched its price, so it did not fire.
   strategy's own orders, so after you pressed **Close** the strategy still
   showed the quantity. The next position in that contract could take its name,
   and an exit built on the **Strategy P&L** node could sell what you no longer
-  held. **Close All** does the same, and so does the automatic square-off in
-  Sandbox.
+  held. In Sandbox, **Close All** and the automatic square-off do the same.
 - **An intraday (MIS) position no longer carries into the next trading day.** The
   broker squares it off without telling OpenAlgo, so the strategy went on holding
   it. It ends at 03:00 IST, also if you set another `SESSION_EXPIRY_TIME`. Crypto
@@ -536,11 +535,10 @@ nothing watched its price, so it did not fire.
   bought earlier are in your holdings and are not sold by it, so they stay with
   the strategy and no profit is booked for them.
 - **What is not covered:**
-  - A position closed in the broker's own app, and **Close All** in Live at Fyers,
-    CoinDCX, Paytm and Pocketful, where OpenAlgo gets no order numbers for it. An
-    intraday position then ends with the day; any other stays with the strategy.
-    With a broker that sends OpenAlgo no order updates, **Close** and **Close All**
-    in Live are not seen either.
+  - **Close All** in Live, because the broker does not say which orders it
+    placed, and a position closed in the broker's own app. An intraday position
+    then ends with the day; any other stays with the strategy. With a broker that
+    sends OpenAlgo no order updates, **Close** in Live is not seen either.
   - An intraday position you convert to CNC or NRML. OpenAlgo is not told, so the
     strategy still shows it as intraday, and no longer has it the next day.
   - A contract that expired. It keeps its last quantity, as before.
