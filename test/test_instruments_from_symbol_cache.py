@@ -182,3 +182,28 @@ def test_filtered_rows_keep_the_instrument_shape(cached):
         exchange="NFO", api_key="k", underlying="NIFTY", instrumenttype="CE"
     )
     assert body["data"] == expected([ROWS[1]])
+
+
+def test_a_request_without_fno_filters_is_not_a_validation_error():
+    """The filters are optional: an absent one is null, not a 400.
+
+    Otherwise every plain `/api/v1/instruments` call would be refused before
+    the API key is even checked (the route-auth probe caught this).
+    """
+    from restx_api.data_schemas import InstrumentsSchema
+
+    loaded = InstrumentsSchema().load(
+        {
+            "apikey": "wrong",
+            "exchange": "NSE",
+            "underlying": None,
+            "expiry": None,
+            "instrumenttype": None,
+            "strike_min": None,
+            "strike_max": None,
+            "format": "json",
+        }
+    )
+    assert loaded["underlying"] is None
+    assert loaded["expiry"] is None
+    assert loaded["instrumenttype"] is None

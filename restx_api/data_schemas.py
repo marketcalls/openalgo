@@ -180,9 +180,13 @@ class InstrumentsSchema(Schema):
         required=False,
         validate=validate.OneOf(VALID_EXCHANGES),
     )  # Optional exchange filter
-    underlying = fields.Str(required=False)  # Optional F&O underlying (e.g. NIFTY)
-    expiry = fields.Str(required=False)  # Optional expiry, as stored (e.g. 27-NOV-26)
-    instrumenttype = fields.Str(required=False)  # Optional instrument type (FUT, CE, PE, EQ)
+    underlying = fields.Str(required=False, allow_none=True)  # Optional F&O underlying (e.g. NIFTY)
+    expiry = fields.Str(
+        required=False, allow_none=True
+    )  # Optional expiry, as stored (e.g. 27-NOV-26)
+    instrumenttype = fields.Str(
+        required=False, allow_none=True
+    )  # Optional instrument type (FUT, CE, PE, EQ)
     strike_min = fields.Float(
         required=False, allow_none=True
     )  # Optional lowest strike, options only
