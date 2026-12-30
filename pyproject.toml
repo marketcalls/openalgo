@@ -98,6 +98,7 @@ dependencies = [
   "ordered-set==4.1.0",
   "packaging==24.1",
   "pandas==2.3.3",
+  "pandas_market_calendars==5.3.2",
   "pyarrow==23.0.1",
   "fastparquet==2025.12.0",
   "parso==0.8.7",
