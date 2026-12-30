@@ -38,6 +38,12 @@ import {
   sideVariant,
   TABLET_TOOL,
 } from '@/components/books-b/bookStyles'
+import {
+  SenderTag,
+  StrategiesNotRead,
+  StrategyFilter,
+} from '@/components/books-b/OrderStrategyParts'
+import { senderOf, useOrderStrategies } from '@/components/books-b/useOrderStrategies'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import GttTab from '@/components/trading/GttTab'
 import {
@@ -80,6 +86,7 @@ import { type OrderEventType, useOrderEventRefresh } from '@/hooks/useOrderEvent
 // Note: AlertDialog still used for Cancel All Orders
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import { holderName } from '@/lib/positionStrategies'
 import { keyedRows } from '@/lib/rowKeys'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -166,10 +173,24 @@ function isWorkingOrder(status: unknown): boolean {
   return s === 'open' || s === 'trigger pending'
 }
 
+function countOrders(orders: Order[]): OrderStats {
+  const count = (is: (order: Order) => boolean) => orders.filter(is).length
+  const hasStatus = (status: string) => (order: Order) =>
+    normaliseOrderStatus(order.order_status) === status
+  return {
+    total_buy_orders: count((order) => order.action === 'BUY'),
+    total_sell_orders: count((order) => order.action === 'SELL'),
+    total_completed_orders: count(hasStatus('complete')),
+    total_open_orders: count((order) => isWorkingOrder(order.order_status)),
+    total_rejected_orders: count(hasStatus('rejected')),
+  }
+}
+
 /*
  * Below 768 a row reads in lines: symbol and side, then price; the tags, the
- * quantity, then the trigger; the status and time, then the order id; and on a
- * working order its Cancel and Modify. The numbers are the cells' places.
+ * quantity, then the trigger; the strategy; the status and time, then the order
+ * id; and on a working order its Cancel and Modify. The numbers are the cells'
+ * places.
  */
 const ROW = cn(
   REFLOW_ROW,
@@ -220,6 +241,8 @@ export default function OrderBook() {
 
   // Filter state
   const [statusFilter, setStatusFilter] = useState<string[]>([])
+  const [strategyFilter, setStrategyFilter] = useState<string[]>([])
+  const { senders, read: readStrategies } = useOrderStrategies('orders')
   const [settingsOpen, setSettingsOpen] = useState(false)
   // The page band carries the Orders tab's tools, so the page holds which tab
   // shows rather than leaving it inside Tabs.
@@ -244,13 +267,24 @@ export default function OrderBook() {
     product: 'MIS' as string,
   })
 
+  // The orders of the strategies chosen. One whose strategy is not known stays in view.
+  const ordersOfStrategies = useMemo(() => {
+    if (strategyFilter.length === 0) return orders
+    return orders.filter((order) => {
+      const sender = senderOf(order, senders)
+      return sender === null || strategyFilter.includes(sender)
+    })
+  }, [orders, strategyFilter, senders])
+
   // Filter and Sort orders
   const sortedAndFilteredOrders = useMemo(() => {
     // 1. Filter Logic
     const filtered =
       statusFilter.length === 0
-        ? orders
-        : orders.filter((order) => statusFilter.includes(normaliseOrderStatus(order.order_status)))
+        ? ordersOfStrategies
+        : ordersOfStrategies.filter((order) =>
+            statusFilter.includes(normaliseOrderStatus(order.order_status))
+          )
 
     // 2. Sort Logic
     return [...filtered].sort((a, b) => {
@@ -281,7 +315,7 @@ export default function OrderBook() {
       }
       return 0
     })
-  }, [orders, statusFilter, sortConfig])
+  }, [ordersOfStrategies, statusFilter, sortConfig])
 
   const requestSort = (key: SortKey) => {
     setSortConfig((prev) => ({
@@ -290,7 +324,7 @@ export default function OrderBook() {
     }))
   }
 
-  const hasActiveFilters = statusFilter.length > 0
+  const hasActiveFilters = statusFilter.length > 0 || strategyFilter.length > 0
 
   const toggleStatusFilter = (status: string) => {
     setStatusFilter((prev) => {
@@ -301,8 +335,15 @@ export default function OrderBook() {
     })
   }
 
+  const toggleStrategyFilter = (sender: string) => {
+    setStrategyFilter((prev) =>
+      prev.includes(sender) ? prev.filter((s) => s !== sender) : [...prev, sender]
+    )
+  }
+
   const clearFilters = () => {
     setStatusFilter([])
+    setStrategyFilter([])
   }
 
   const fetchOrders = useCallback(
@@ -317,7 +358,9 @@ export default function OrderBook() {
       try {
         const response = await tradingApi.getOrders(apiKey)
         if (response.status === 'success' && response.data) {
-          setOrders(response.data.orders || [])
+          const read = response.data.orders || []
+          setOrders(read)
+          readStrategies(response.mode === 'analyze' ? 'sandbox' : 'live', read)
           setStats(response.data.statistics)
           setError(null)
         } else {
@@ -330,7 +373,7 @@ export default function OrderBook() {
         setIsRefreshing(false)
       }
     },
-    [apiKey]
+    [apiKey, readStrategies]
   )
 
   useEffect(() => {
@@ -445,6 +488,11 @@ export default function OrderBook() {
     }
   }
 
+  const nameOfSender = (order: Order) => {
+    const sender = senderOf(order, senders)
+    return sender === null ? '' : holderName(sender)
+  }
+
   const exportToCSV = () => {
     if (sortedAndFilteredOrders.length === 0) {
       showToast.error('No data to export', 'system')
@@ -464,6 +512,7 @@ export default function OrderBook() {
         'Order ID',
         'Status',
         'Time',
+        'Strategy',
       ]
       const rows = sortedAndFilteredOrders.map((o) => [
         sanitizeCSV(o.symbol),
@@ -477,6 +526,7 @@ export default function OrderBook() {
         sanitizeCSV(o.orderid),
         sanitizeCSV(o.order_status),
         sanitizeCSV(o.timestamp),
+        sanitizeCSV(nameOfSender(o)),
       ])
 
       const csv = [headers, ...rows].map((row) => row.join(',')).join('\n')
@@ -495,6 +545,10 @@ export default function OrderBook() {
   }
 
   const openOrders = orders.filter((o) => isWorkingOrder(o.order_status))
+  const hiddenOpenOrders =
+    openOrders.length - sortedAndFilteredOrders.filter((o) => isWorkingOrder(o.order_status)).length
+  const counts =
+    stats && strategyFilter.length > 0 && senders.matched ? countOrders(ordersOfStrategies) : stats
 
   const statusChip = (status: string, label: string) => (
     <FilterChip
@@ -508,7 +562,7 @@ export default function OrderBook() {
   // no trigger, so it reads as --.
   const priceOrMissing = (value: number) => (Number(value) ? formatCurrency(value) : MISSING)
   const hasRows = !isLoading && !error && sortedAndFilteredOrders.length > 0
-  const columnCount = isCrypto ? 12 : 13
+  const columnCount = isCrypto ? 13 : 14
   const sortProps = (key: SortKey) => ({
     active: sortConfig.key === key,
     direction: sortConfig.direction,
@@ -534,19 +588,27 @@ export default function OrderBook() {
         <DialogContent className="sm:max-w-[448px]">
           <DialogHeader>
             <DialogTitle>Order Filters</DialogTitle>
-            <DialogDescription>Filter orders by status</DialogDescription>
+            <DialogDescription>Filter orders by status or strategy</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-2">
+          <div className="space-y-5">
             {/* Order Status */}
-            <Label className={FILTER_GROUP_LABEL}>Order Status</Label>
-            <div className="flex flex-wrap gap-2">
-              {statusChip('complete', 'Complete')}
-              {statusChip('open', 'Open')}
-              {statusChip('trigger pending', 'Trigger Pending')}
-              {statusChip('rejected', 'Rejected')}
-              {statusChip('cancelled', 'Cancelled')}
+            <div className="space-y-2">
+              <Label className={FILTER_GROUP_LABEL}>Order Status</Label>
+              <div className="flex flex-wrap gap-2">
+                {statusChip('complete', 'Complete')}
+                {statusChip('open', 'Open')}
+                {statusChip('trigger pending', 'Trigger Pending')}
+                {statusChip('rejected', 'Rejected')}
+                {statusChip('cancelled', 'Cancelled')}
+              </div>
             </div>
+
+            <StrategyFilter
+              senders={senders}
+              chosen={strategyFilter}
+              onToggle={toggleStrategyFilter}
+            />
           </div>
 
           <DialogFooter>
@@ -621,8 +683,9 @@ export default function OrderBook() {
                   <AlertDialogHeader>
                     <AlertDialogTitle>Cancel All Orders?</AlertDialogTitle>
                     <AlertDialogDescription>
-                      This will cancel all {openOrders.length} open orders. This action cannot be
-                      undone.
+                      This will cancel all {openOrders.length} open orders
+                      {hiddenOpenOrders > 0 && `, also the ${hiddenOpenOrders} your filters hide`}.
+                      This action cannot be undone.
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
@@ -654,17 +717,24 @@ export default function OrderBook() {
 
         <TabsContent value="orders">
           {/* Active Filters Bar */}
-          {hasActiveFilters && <ActiveFiltersRow values={statusFilter} onClear={clearFilters} />}
+          {hasActiveFilters && (
+            <ActiveFiltersRow
+              values={statusFilter}
+              strategies={strategyFilter}
+              onClear={clearFilters}
+            />
+          )}
+          <StrategiesNotRead what="orders" senders={senders} filtered={strategyFilter.length > 0} />
 
-          {/* The day's counts from the server, whatever the filter. */}
+          {/* The day's counts from the server, or of the strategies chosen, whatever the status filter. */}
           <SummaryStrip
             columns="grid-cols-5"
             items={[
-              { label: 'Buy Orders', value: stats?.total_buy_orders ?? MISSING },
-              { label: 'Sell Orders', value: stats?.total_sell_orders ?? MISSING },
-              { label: 'Completed', value: stats?.total_completed_orders ?? MISSING },
-              { label: 'Open', value: stats?.total_open_orders ?? MISSING },
-              { label: 'Rejected', value: stats?.total_rejected_orders ?? MISSING },
+              { label: 'Buy Orders', value: counts?.total_buy_orders ?? MISSING },
+              { label: 'Sell Orders', value: counts?.total_sell_orders ?? MISSING },
+              { label: 'Completed', value: counts?.total_completed_orders ?? MISSING },
+              { label: 'Open', value: counts?.total_open_orders ?? MISSING },
+              { label: 'Rejected', value: counts?.total_rejected_orders ?? MISSING },
             ]}
           />
 
@@ -689,6 +759,7 @@ export default function OrderBook() {
                 <TableHead className={cn('w-24 text-right', SORT_BAR_HIDE)}>Trigger</TableHead>
                 <TableHead className={cn('w-[72px]', SORT_BAR_HIDE)}>Type</TableHead>
                 {!isCrypto && <TableHead className={cn('w-16', SORT_BAR_HIDE)}>Product</TableHead>}
+                <TableHead className={SORT_BAR_HIDE}>Strategy</TableHead>
                 <TableHead className={cn('w-[124px]', SORT_BAR_HIDE)}>Order ID</TableHead>
                 <SortHead label="Status" {...sortProps('order_status')} className="w-[124px]" />
                 <SortHead
@@ -734,6 +805,7 @@ export default function OrderBook() {
                     'w-14',
                     'w-12',
                     ...(isCrypto ? [] : ['w-9']),
+                    'w-20',
                     'w-24',
                     'w-16',
                     'w-16',
@@ -819,6 +891,10 @@ export default function OrderBook() {
                           </Badge>
                         </TableCell>
                       )}
+                      <TableCell className="max-md:order-[10] max-md:basis-full">
+                        <PhoneLabel>Strategy</PhoneLabel>
+                        <SenderTag sender={senderOf(order, senders)} senders={senders} />
+                      </TableCell>
                       <TableCell className="text-text-2 font-mono text-xs max-md:order-[13] max-md:ml-auto">
                         {order.orderid}
                       </TableCell>
