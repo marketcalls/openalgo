@@ -21,12 +21,10 @@ const NOT_MATCHED =
 export function SenderTag({
   sender,
   senders: { state, matched },
-  className,
 }: {
   /** Null while it is not known. */
   sender: string | null
   senders: Senders
-  className?: string
 }) {
   if (sender === null) {
     if (!matched) return <Unknown why={NOT_MATCHED} />
@@ -41,7 +39,7 @@ export function SenderTag({
   return (
     <Badge
       variant="secondary"
-      className={cn('max-w-36', className)}
+      className="max-w-28 max-md:max-w-[75%] 2xl:max-w-36"
       title={sender === MANUAL ? WHY_MANUAL : holderName(sender)}
     >
       <span className="truncate">{holderName(sender)}</span>
@@ -79,7 +77,9 @@ export function StrategyFilter({
       {matched && choices.length === 0 && (
         <p className="text-text-2 text-xs leading-4">Nothing to choose from yet.</p>
       )}
-      {choices.includes(MANUAL) && <p className="text-text-2 text-xs leading-4">{WHY_MANUAL}</p>}
+      {choices.includes(MANUAL) && (
+        <p className="text-text-2 pt-1 text-xs leading-4">{WHY_MANUAL}</p>
+      )}
     </div>
   )
 }

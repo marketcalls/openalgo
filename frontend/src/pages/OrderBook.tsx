@@ -194,7 +194,7 @@ function countOrders(orders: Order[]): OrderStats {
  */
 const ROW = cn(
   REFLOW_ROW,
-  'max-md:before:order-[4] max-md:after:order-[10] md:max-xl:[&>td]:px-1.5'
+  'max-md:before:order-[4] max-md:after:order-[10] md:max-[105rem]:[&>td]:px-1.5'
 )
 
 /*
@@ -214,17 +214,17 @@ const PHONE_ACTION = 'max-md:h-11 max-md:w-[100px] max-md:px-4 max-md:text-sm'
  */
 const PIN_CANCEL = cn(
   PIN,
-  'md:max-xl:right-[72px] md:max-xl:shadow-[inset_1px_0_0_var(--color-line)]',
-  'md:max-xl:before:pointer-events-none md:max-xl:before:absolute md:max-xl:before:inset-y-0 md:max-xl:before:right-full md:max-xl:before:w-4 md:max-xl:before:bg-linear-to-l md:max-xl:before:to-transparent'
+  'md:max-[105rem]:right-[72px] md:max-[105rem]:shadow-[inset_1px_0_0_var(--color-line)]',
+  'md:max-[105rem]:before:pointer-events-none md:max-[105rem]:before:absolute md:max-[105rem]:before:inset-y-0 md:max-[105rem]:before:right-full md:max-[105rem]:before:w-4 md:max-[105rem]:before:bg-linear-to-l md:max-[105rem]:before:to-transparent'
 )
-const PIN_MODIFY = cn(PIN, 'md:max-xl:right-0')
+const PIN_MODIFY = cn(PIN, 'md:max-[105rem]:right-0')
 
 // The fade's ground: the header's, and a row's at rest and under the pointer.
-const FADE_HEAD = 'md:max-xl:before:from-raised'
-const FADE_CELL = 'md:max-xl:before:from-surface md:max-xl:group-hover/row:before:from-raised'
+const FADE_HEAD = 'md:max-[105rem]:before:from-raised'
+const FADE_CELL = 'md:max-[105rem]:before:from-surface md:max-[105rem]:group-hover/row:before:from-raised'
 
 // The last scrolling column keeps clear of the fade once scrolled to the end.
-const CLEAR_FADE = 'md:max-xl:pr-4!'
+const CLEAR_FADE = 'md:max-[105rem]:pr-4!'
 
 export default function OrderBook() {
   const { apiKey, user } = useAuthStore()
@@ -741,7 +741,7 @@ export default function OrderBook() {
           {/* Orders Table */}
           <Table className="max-md:block md:max-xl:text-xs">
             <TableHeader className="max-md:block">
-              <TableRow className={cn(SORT_BAR_ROW, 'md:max-xl:[&>th]:px-1.5')}>
+              <TableRow className={cn(SORT_BAR_ROW, 'md:max-[105rem]:[&>th]:px-1.5')}>
                 <SortHead
                   label="Symbol"
                   {...sortProps('symbol')}
