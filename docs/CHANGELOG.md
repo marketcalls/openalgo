@@ -535,10 +535,11 @@ nothing watched its price, so it did not fire.
   bought earlier are in your holdings and are not sold by it, so they stay with
   the strategy and no profit is booked for them.
 - **What is not covered:**
-  - **Close All** in Live, because the broker does not say which orders it
-    placed, and a position closed in the broker's own app. An intraday position
-    then ends with the day; any other stays with the strategy. With a broker that
-    sends OpenAlgo no order updates, **Close** in Live is not seen either.
+  - **Close All** in Live, because OpenAlgo does not record which position each
+    of its orders closes, and a position closed in the broker's own app. An
+    intraday position then ends with the day; any other stays with the strategy.
+    With a broker that sends OpenAlgo no order updates, **Close** in Live is not
+    seen either.
   - An intraday position you convert to CNC or NRML. OpenAlgo is not told, so the
     strategy still shows it as intraday, and no longer has it the next day.
   - A contract that expired. It keeps its last quantity, as before.

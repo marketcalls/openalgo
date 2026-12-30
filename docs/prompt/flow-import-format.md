@@ -1529,7 +1529,7 @@ with **Close** on the Positions page, or the sandbox closing it with **Close
 All** or its own square-off, ends every strategy's leg in that contract at the
 price the closing order filled at. If it fills only in part, that part is booked
 when one strategy held the position, and nothing when several did. **Close All**
-in Live ends no leg, because the broker names no order for it: an MIS leg then
+in Live ends no leg, because its orders are recorded by name only: an MIS leg then
 ends with the day, any other stays open here until the strategy sells it.
 
 The book is fed from orders placed **through OpenAlgo carrying a strategy
