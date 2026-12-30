@@ -86,13 +86,20 @@ Manage F&O freeze quantity limits for automatic order splitting.
 }
 ```
 
+A second table, `qty_freeze_shipped`, holds the limit OpenAlgo last gave this
+install for each underlying. An upgrade changes a limit only while it is still that
+one, so a limit set or deleted here stays as it is.
+
 ### Common Freeze Quantities
+
+NSE revises its limits every month. The NFO ones here are in force since
+1 December 2026.
 
 | Symbol | Exchange | Freeze Qty |
 |--------|----------|------------|
 | NIFTY | NFO | 1800 |
-| BANKNIFTY | NFO | 900 |
-| FINNIFTY | NFO | 1800 |
+| BANKNIFTY | NFO | 600 |
+| FINNIFTY | NFO | 1200 |
 | SENSEX | BFO | 1000 |
 
 ## Market Holidays Management

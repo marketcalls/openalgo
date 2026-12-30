@@ -58,6 +58,8 @@ What is not modelled
 * Agricultural commodities (lower SEBI fee, no CTT on futures) and NCDEX's own
   slab rates. NCDEX trades use the MCX non-agricultural rates.
 * BSE scrip groups other than the standard rate.
+* Which BSE option the calculator prices: it takes no symbol, so it uses the
+  Sensex and Bankex rate. A fill and the charges API know the symbol.
 * Crypto is charged nothing by default. Every crypto value is zero until the
   trader enters a venue's fee, and nothing is added on top of that fee. A
   crypto venue prices differently from an Indian exchange (maker and taker
@@ -66,7 +68,9 @@ What is not modelled
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 PAISA = Decimal("0.01")
@@ -76,7 +80,7 @@ _HUNDRED = Decimal("100")
 
 #: The date the statutory schedule below was last checked against the published
 #: rates. Shown on the settings page so a trader can tell how current it is.
-STATUTORY_SCHEDULE_AS_OF = "2026-11-23"
+STATUTORY_SCHEDULE_AS_OF = "2026-12-30"
 
 #: The one switch that turns every charge off. Stored as "true" or "false".
 CHARGES_ENABLED_KEY = "charges_enabled"
@@ -120,7 +124,8 @@ class Segment:
         sebi: SEBI turnover fee.
         gst: GST on brokerage, exchange transaction charges and SEBI fees.
         exchange_txn: Exchange transaction charge by exchange code, including
-            any Investor Protection Fund Trust levy.
+            any Investor Protection Fund Trust levy. RATE_CHANGES holds what an
+            exchange has announced since, so read it through exchange_rates_on.
         ipft: The part of exchange_txn that is the Investor Protection Fund
             Trust levy, by exchange code. It is not charged again: it is
             listed so a breakdown can show the levy on its own line.
@@ -200,7 +205,9 @@ SEGMENTS: tuple[Segment, ...] = (
         key="fno_options",
         label="F&O Options",
         group="Equity F&O",
-        applies_to="Options on NFO and BFO, charged on the premium",
+        applies_to=(
+            "Options on NFO and BFO, charged on the premium. BFO shows the Sensex and Bankex rate"
+        ),
         default_flat=_d("20"),
         default_percent=_d("0"),
         stt_sell=_d("0.15"),
@@ -285,6 +292,65 @@ SEGMENTS: tuple[Segment, ...] = (
 )
 
 SEGMENTS_BY_KEY: dict[str, Segment] = {segment.key: segment for segment in SEGMENTS}
+
+
+@dataclass(frozen=True)
+class RateChange:
+    """An exchange transaction charge that applies from a trade date on.
+
+    Exchanges announce a new rate weeks before it starts. Listed here it can be
+    released at any time, and every trade pays the rate of its own day.
+    """
+
+    since: date
+    segment: str
+    exchange: str
+    rate: Decimal
+
+
+_JAN_2027 = date(2027, 1, 1)
+
+#: Oldest first. BSE notices 20261217-21 (equity) and 20261217-22 (options).
+RATE_CHANGES: tuple[RateChange, ...] = (
+    RateChange(_JAN_2027, "equity_delivery", "BSE", _d("0.003")),
+    RateChange(_JAN_2027, "equity_intraday", "BSE", _d("0.003")),
+    RateChange(_JAN_2027, "fno_options", "BFO", _d("0.0355")),
+)
+
+#: What BSE charges on Sensex 50 and single stock options, Rs 500 per crore of
+#: premium. BSE notice 20240927-37; notice 20261217-22 leaves it unchanged.
+BSE_OTHER_OPTIONS_RATE = _d("0.005")
+
+#: SENSEX or BANKEX and then the expiry, so SENSEX50 is not read as SENSEX.
+_SENSEX_OR_BANKEX = re.compile(r"(SENSEX|BANKEX)\d{2}[A-Z]{3}\d{2}\d")
+
+
+def exchange_rates_on(segment: Segment, on: date) -> dict[str, Decimal]:
+    """A segment's exchange transaction charges on a trade date, main exchange first."""
+    rates = dict(segment.exchange_txn)
+    for change in RATE_CHANGES:
+        if change.segment == segment.key and change.since <= on:
+            rates[change.exchange] = change.rate
+    return rates
+
+
+def schedule_as_of(on: date) -> str:
+    """The day the rates in force on ``on`` were last checked or changed, as an ISO date."""
+    started = [change.since.isoformat() for change in RATE_CHANGES if change.since <= on]
+    return max([STATUTORY_SCHEDULE_AS_OF, *started])
+
+
+def exchange_rate(segment: Segment, exchange: str, on: date, symbol: str = "") -> Decimal:
+    """The exchange transaction charge for one contract on a trade date.
+
+    Without a symbol a BSE option is taken for a Sensex or Bankex one.
+    """
+    exchange = (exchange or "").upper()
+    symbol = (symbol or "").upper()
+    if segment.key == "fno_options" and exchange == "BFO" and symbol:
+        if not _SENSEX_OR_BANKEX.match(symbol):
+            return BSE_OTHER_OPTIONS_RATE
+    return exchange_rates_on(segment, on).get(exchange, ZERO)
 
 
 def market_for_broker_type(broker_type) -> str:
@@ -467,6 +533,9 @@ def compute_charges(
     trade_value: Decimal,
     flat: Decimal,
     percent: Decimal,
+    *,
+    on: date,
+    symbol: str = "",
 ) -> Charges:
     """Everything one fill is charged.
 
@@ -478,6 +547,8 @@ def compute_charges(
         trade_value: Price times quantity (times the contract value, if any).
         flat: The trader's brokerage per executed order for this segment.
         percent: The trader's brokerage percentage for this segment.
+        on: The trade date (IST), which picks the rates in force.
+        symbol: OpenAlgo symbol. BSE bills its options by underlying.
 
     Returns:
         The charges as a contract note for this one trade prints them: STT and
@@ -494,6 +565,7 @@ def compute_charges(
     return _contract_note(
         segment,
         exchange,
+        exchange_rate(segment, exchange, on, symbol),
         buy_value=trade_value if is_buy else ZERO,
         sell_value=ZERO if is_buy else trade_value,
         brokerage=brokerage,
@@ -503,6 +575,7 @@ def compute_charges(
 def _contract_note(
     segment: Segment,
     exchange: str,
+    rate: Decimal,
     buy_value: Decimal,
     sell_value: Decimal,
     brokerage: Decimal,
@@ -512,7 +585,7 @@ def _contract_note(
     Either value may be zero, which is one fill. Both set is a buy and a sell
     billed together. Every line is worked on what it applies to (STT on the
     side the law names, stamp duty on the buy, the turnover lines on both) and
-    rounded once.
+    rounded once. ``rate`` is the exchange transaction charge, levy included.
     """
     exchange = (exchange or "").upper()
     turnover = buy_value + sell_value
@@ -525,7 +598,6 @@ def _contract_note(
     # trader sees is their sum. Rounding the combined rate once is a paisa out
     # about one time in five (6,670 of NSE equity turnover is 0.20 plus 0.01,
     # and 0.20 if the two rates are added first).
-    rate = segment.exchange_txn.get(exchange, ZERO)
     levy_rate = segment.ipft.get(exchange, ZERO)
     exchange_charges = paisa(of(turnover, rate - levy_rate)) + paisa(of(turnover, levy_rate))
     sebi_charges = paisa(of(turnover, segment.sebi))
@@ -748,6 +820,8 @@ def estimate_round_trip(
     quantity: Decimal,
     flat: Decimal,
     percent: Decimal,
+    *,
+    on: date,
 ) -> dict:
     """A buy and a sell of the same quantity, as a brokerage calculator shows it.
 
@@ -755,7 +829,8 @@ def estimate_round_trip(
     and every other line on the combined value, rounded once. That is how a
     published brokerage calculator works a round trip, so the lines here are
     the lines it shows. The two fills, each charged on its own when it
-    happens, can come to a paisa more or less on a line.
+    happens, can come to a paisa more or less on a line. ``on`` is the trade
+    date (IST) whose rates apply.
 
     Returns:
         The charges, the turnover, the gross and net profit, and the price
@@ -770,7 +845,8 @@ def estimate_round_trip(
         brokerage = paisa(
             brokerage_for(buy_value, flat, percent) + brokerage_for(sell_value, flat, percent)
         )
-        total = _contract_note(segment, exchange, buy_value, sell_value, brokerage)
+        rate = exchange_rate(segment, exchange, on)
+        total = _contract_note(segment, exchange, rate, buy_value, sell_value, brokerage)
     gross = sell_value - buy_value
     breakeven = paisa(total.total / quantity) if quantity > 0 else ZERO
     return {

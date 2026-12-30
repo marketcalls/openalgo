@@ -8,6 +8,29 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### NSE freeze limits for the indices and every F&O stock
+
+- **The limits are NSE's of December 2026.** The indices follow circular
+  NSE/FAOP/77683 (30 November 2026), the stocks NSE's Quantity Freeze file. The
+  stock limits OpenAlgo carried until now were a year old.
+- **BANKNIFTY is 600, down from 900, and FINNIFTY 1,200, down from 1,800.** That
+  is 20 lots in one order for either. NIFTY (1,800), MIDCPNIFTY (2,800),
+  NIFTYNXT50 (600) and NIFTYFPI (8,500) stay.
+- **55 stocks have a lower limit and 70 a higher one.** SBIN is 22,500, down from
+  30,000, and RELIANCE 20,000, up from 15,000. NSE does not take an order above
+  its limit, so Charts, Scalping and tools that read `freeze_qty` could send one
+  that was too large.
+- **36 symbols that are new in F&O have a limit now**, such as ADANIPOWER, SWIGGY
+  and GROWW, and LTM and ICICILIFE under their new names. New installs no longer
+  carry the 20 that are gone.
+- **Upgrade from 2.0.4.4:** run `uv run migrate_all.py` in `upgrade` as with every
+  update, then restart OpenAlgo. A limit you set yourself on the Freeze Quantities
+  page stays as it is and is listed in the output, and one you deleted stays
+  deleted. Only on this first run, one equal to a limit OpenAlgo shipped before is
+  taken for OpenAlgo's own. `migrate_qty_freeze.py` replaces
+  `migrate_qty_freeze_nov_2026.py`, and `uv run migrate_qty_freeze.py --status`
+  shows what it would change.
+
 ### Single-trigger MARKET GTTs use the trigger price for protection
 
 Zerodha, Angel One and Fyers BFO now calculate the protected limit from the
@@ -568,6 +591,19 @@ nothing watched its price, so it did not fire.
 - **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
   only a strategy's own orders again.
 
+### BSE charges from 1 January 2027
+
+- **Sensex and Bankex options cost more and BSE shares cost less** from trades of
+  1 January 2027: Rs 3,550 per crore of premium in place of Rs 3,250, and Rs 300
+  per crore on each side in place of Rs 375. Sandbox trades, the Sandbox
+  calculator and the charges API switch by themselves on that day.
+- **Sensex 50 and stock options on BSE pay their own rate**, Rs 500 per crore of
+  premium. They were charged the Sensex rate.
+- **The portfolio and SIP backtesters** use the new BSE share rate at once. You
+  can edit it there, as before.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and no script to run. Sandbox
+  trades already made keep what they paid.
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
@@ -578,6 +614,24 @@ nothing watched its price, so it did not fire.
   for the 366 days Fyers allows. The Standard plan still allows 50 market data
   requests a minute, so loading many symbols at once can still wait, and
   AmiBroker may give up before the wait ends.
+
+### Exa for the agent's web search
+
+- **Exa is a web search provider** in Agent settings, Web search. One key does
+  three jobs: it finds pages and quotes the passages that match your question, it
+  reads a whole page, and it answers a question with its sources, which only
+  Perplexity did before.
+- **A question that one provider cannot answer goes to the other** when both Exa
+  and Perplexity have a key. That is a second call on your account there.
+- **The providers are listed by name:** DuckDuckGo, Exa, Firecrawl, Perplexity,
+  Tavily, TinyFish.
+- **The page says who really answers.** With DuckDuckGo selected and a key
+  stored for another provider, that provider already answered first, but the page
+  named DuckDuckGo. A second line now says who answers questions with sources.
+- **A provider that is out of credits says so**, instead of "rejected the
+  request".
+- **Upgrade from 2.0.4.4:** there is nothing to set. Your provider and keys stay
+  as they are, and Exa is not used until you store an Exa key.
 
 ### The 2027 market holidays
 
