@@ -1,11 +1,12 @@
 import json
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import httpx
 import pandas as pd
 
+from broker.firstock.api.seconds_history import SECONDS_INTERVALS, fetch_seconds_history
 from database.token_db import get_br_symbol, get_symbol, get_token
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
@@ -133,8 +134,11 @@ class BrokerData:
         self.auth_token = auth_token
         # Map common timeframe format to Firstock resolutions
         self.timeframe_map = {
+            # Seconds (Firstock also has 3s, which OpenAlgo has no interval for)
+            **{interval: code for interval, (code, _) in SECONDS_INTERVALS.items()},
             # Minutes
             "1m": "1",  # 1 minute
+            "2m": "2",  # 2 minutes
             "3m": "3",  # 3 minutes
             "5m": "5",  # 5 minutes
             "10m": "10",  # 10 minutes
@@ -143,6 +147,7 @@ class BrokerData:
             # Hours
             "1h": "60",  # 1 hour (60 minutes)
             "2h": "120",  # 2 hours (120 minutes)
+            "3h": "180",  # 3 hours (180 minutes)
             "4h": "240",  # 4 hours (240 minutes)
             # Daily
             "D": "DAY",  # Daily data
@@ -430,8 +435,8 @@ class BrokerData:
             symbol: Trading symbol
             exchange: Exchange (e.g., NSE, BSE)
             interval: Candle interval in common format:
-                     Minutes: 1m, 3m, 5m, 10m, 15m, 30m
-                     Hours: 1h, 2h, 4h
+                     Minutes: 1m, 2m, 3m, 5m, 10m, 15m, 30m
+                     Hours: 1h, 2h, 3h, 4h
                      Days: D
             start_date: Start date (YYYY-MM-DD string or datetime.date/datetime object)
             end_date: End date (YYYY-MM-DD string or datetime.date/datetime object)
@@ -472,7 +477,7 @@ class BrokerData:
             if max_days is None:
                 if interval == "1m":
                     max_days = 2  # Extra small chunks for 1-minute data to prevent timeouts
-                elif interval in ["3m", "5m"]:
+                elif interval in ["2m", "3m", "5m"]:
                     max_days = 5  # Very small chunks for high-frequency data in notebooks
                 elif interval in ["10m", "15m", "30m"]:
                     max_days = 10  # Small chunks for medium-frequency data
@@ -733,6 +738,37 @@ class BrokerData:
             logger.error(f"Error in get_history_intraday_chunks: {e}")
             raise Exception(f"Error fetching 1m historical data: {str(e)}")
 
+    def _get_seconds_history(
+        self,
+        symbol: str,
+        exchange: str,
+        interval: str,
+        start_date: str | date,
+        end_date: str | date,
+    ) -> pd.DataFrame:
+        """Seconds candles, which Firstock serves under their own limits."""
+        firstock_exchange = map_firstock_exchange(exchange)
+        br_symbol = get_br_symbol(symbol, exchange)
+
+        def send(broker_interval: str, start_time: str, end_time: str) -> dict:
+            payload = {
+                "jKey": self.auth_token,
+                "exchange": firstock_exchange,
+                "tradingSymbol": br_symbol,
+                "startTime": start_time,
+                "endTime": end_time,
+                "interval": broker_interval,
+            }
+            return get_api_response("/timePriceSeries", self.auth_token, payload=payload)
+
+        return fetch_seconds_history(
+            send,
+            firstock_exchange,
+            interval,
+            pd.Timestamp(start_date).date(),
+            pd.Timestamp(end_date).date(),
+        )
+
     def get_history(
         self, symbol: str, exchange: str, interval: str, start_date, end_date
     ) -> pd.DataFrame:
@@ -746,14 +782,19 @@ class BrokerData:
             symbol: Trading symbol
             exchange: Exchange (e.g., NSE, BSE)
             interval: Candle interval in common format:
-                     Minutes: 1m, 3m, 5m, 10m, 15m, 30m
-                     Hours: 1h, 2h, 4h
+                     Seconds: 1s, 5s, 15s, 30s (last two market days only)
+                     Minutes: 1m, 2m, 3m, 5m, 10m, 15m, 30m
+                     Hours: 1h, 2h, 3h, 4h
                      Days: D
             start_date: Start date (YYYY-MM-DD string or datetime.date/datetime object)
             end_date: End date (YYYY-MM-DD string or datetime.date/datetime object)
         Returns:
             pd.DataFrame: Historical data with columns [timestamp, open, high, low, close, volume]
         """
+        # Outside the try below, which turns any failure into an empty result.
+        if interval in SECONDS_INTERVALS:
+            return self._get_seconds_history(symbol, exchange, interval, start_date, end_date)
+
         try:
             # Convert dates to datetime objects for validation - handle both string and date/datetime inputs
             if isinstance(start_date, str):
@@ -792,6 +833,7 @@ class BrokerData:
                 return self.get_history_intraday_chunks(symbol, exchange, start_date, end_date)
 
             interval_limits = {
+                "2m": 2,  # TWO_MINUTE - very small chunks
                 "3m": 2,  # THREE_MINUTE - very small chunks
                 "5m": 3,  # FIVE_MINUTE - very small chunks
                 "10m": 5,  # TEN_MINUTE - very small chunks
@@ -799,6 +841,7 @@ class BrokerData:
                 "30m": 10,  # THIRTY_MINUTE - very small chunks
                 "1h": 15,  # ONE_HOUR - smaller than Angel
                 "2h": 15,  # TWO_HOUR
+                "3h": 15,  # THREE_HOUR
                 "4h": 15,  # FOUR_HOUR
                 "D": 30,  # ONE_DAY - much smaller than Angel
             }
@@ -897,8 +940,8 @@ class BrokerData:
             symbol: Trading symbol
             exchange: Exchange (e.g., NSE, BSE)
             interval: Candle interval in common format:
-                     Minutes: 1m, 3m, 5m, 10m, 15m, 30m
-                     Hours: 1h, 2h, 4h
+                     Minutes: 1m, 2m, 3m, 5m, 10m, 15m, 30m
+                     Hours: 1h, 2h, 3h, 4h
                      Days: D
             start_date: Start date (YYYY-MM-DD string or datetime.date/datetime object)
             end_date: End date (YYYY-MM-DD string or datetime.date/datetime object)
@@ -956,13 +999,16 @@ class BrokerData:
                 # Map common timeframe to new API format
                 interval_map = {
                     "1m": "1mi",
+                    "2m": "2mi",
                     "3m": "3mi",
                     "5m": "5mi",
                     "10m": "10mi",
                     "15m": "15mi",
                     "30m": "30mi",
-                    "1h": "60mi",
-                    "2h": "120mi",
+                    "1h": "1hr",
+                    "2h": "2hr",
+                    "3h": "3hr",
+                    # Not in Firstock's published interval list, which ends at 3hr.
                     "4h": "240mi",
                 }
 

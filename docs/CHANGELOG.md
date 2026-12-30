@@ -8,6 +8,16 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Firstock: seconds charts
+
+- **Charts and the history API have 1s, 5s, 15s and 30s candles**, and 2m and 3h.
+  Firstock keeps seconds candles for the last two market days only. A full day of
+  1s candles takes 23 requests, so it loads more slowly than other intervals.
+- **Do not add up 1s volume.** In a second with no trade Firstock repeats the
+  candle before it, volume included, and OpenAlgo passes it on as received.
+- **1h and 2h are asked for by the names Firstock now publishes.**
+- **Upgrade from 2.0.4.4:** there is nothing to set.
+
 ### NSE freeze limits for the indices and every F&O stock
 
 - **The limits are NSE's of December 2026.** The indices follow circular
