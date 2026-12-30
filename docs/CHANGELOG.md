@@ -8,7 +8,7 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### Firstock: seconds charts
+### Firstock: seconds charts and OCO orders
 
 - **Charts and the history API have 1s, 5s, 15s and 30s candles**, and 2m and 3h.
   Firstock keeps seconds candles for the last two market days only. A full day of
@@ -16,6 +16,11 @@ fix, live in [docs/releases](releases/).
 - **Do not add up 1s volume.** In a second with no trade Firstock repeats the
   candle before it, volume included, and OpenAlgo passes it on as received.
 - **1h and 2h are asked for by the names Firstock now publishes.**
+- **OCO orders through the GTT endpoints**: place, modify and cancel a stop-loss
+  and a target together. Firstock has no single trigger, so SINGLE is refused.
+- **Not available:** a list of OCO orders, because Firstock does not share one. The
+  GTT tab says so. Keep the trigger ID to modify or cancel from OpenAlgo, or use
+  the Firstock app.
 - **Upgrade from 2.0.4.4:** there is nothing to set.
 
 ### NSE freeze limits for the indices and every F&O stock

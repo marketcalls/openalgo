@@ -394,7 +394,7 @@ jobs:
       - name: Run the Firstock broker tests in their own process
         if: matrix.part == '1/2'
         run: |
-          uv run pytest test/test_firstock_seconds_history.py \
+          uv run pytest test/test_firstock_seconds_history.py test/test_firstock_gtt.py \
             -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
