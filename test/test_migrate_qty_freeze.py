@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
+from sqlalchemy.orm import scoped_session, sessionmaker
 
 import database.qty_freeze_db as qf
 from database.engine_factory import create_db_engine
@@ -72,8 +73,8 @@ CIRCULAR = {
 
 LIMITS = migration.seeded_limits()
 
-#: Underlyings NSE has added to F&O since OpenAlgo's first seed.
-ADDED = set(LIMITS) - set(migration.EARLIER)
+#: Underlyings OpenAlgo has a limit for since its first seed.
+ADDED = set(LIMITS) - set(migration.FIRST_LIMITS)
 
 
 def _engine(tmp_path, rows):
@@ -93,6 +94,12 @@ def _rows(engine):
     with engine.connect() as connection:
         result = connection.execute(text("SELECT exchange, symbol, freeze_qty FROM qty_freeze"))
         return {(exchange, symbol): qty for exchange, symbol, qty in result}
+
+
+def _delete(engine, symbol):
+    """What Delete on the Freeze Quantities page does."""
+    with engine.begin() as connection:
+        connection.execute(text("DELETE FROM qty_freeze WHERE symbol = :s"), {"s": symbol})
 
 
 def _migrated(tmp_path, rows):
@@ -117,7 +124,9 @@ def test_every_shipped_state_lands_on_the_circular(tmp_path, before):
 
     assert {symbol: rows[("NFO", symbol)] for symbol in CIRCULAR} == CIRCULAR
     assert {key: rows[key] for key in OTHERS} == OTHERS
-    assert {symbol for _exchange, symbol in set(rows) - set(before)} - {"NIFTYFPI"} == ADDED
+    assert {symbol for _exchange, symbol in set(rows) - set(before)} == ADDED - {
+        symbol for _exchange, symbol in before
+    }
 
 
 def test_a_stock_moves_either_way_and_one_that_stands_is_kept(tmp_path):
@@ -129,7 +138,7 @@ def test_a_stock_moves_either_way_and_one_that_stands_is_kept(tmp_path):
 
 
 def test_an_install_seeded_in_november_ends_like_a_new_one(tmp_path):
-    seeded = {("NFO", symbol): max(held - {None}) for symbol, held in migration.EARLIER.items()}
+    seeded = {("NFO", symbol): max(held) for symbol, held in migration.EARLIER.items()}
     rows = _migrated(tmp_path, seeded)
 
     assert {symbol: rows[("NFO", symbol)] for symbol in LIMITS} == LIMITS
@@ -160,6 +169,53 @@ def test_an_admin_value_is_left_alone(tmp_path, capsys):
     assert "deleted by an admin, left out (NSE limit is 22500)" in out
 
 
+def test_a_new_stock_an_admin_deletes_stays_deleted(tmp_path):
+    engine = _engine(tmp_path, NOVEMBER)
+    try:
+        assert migration.apply(engine)
+        _delete(engine, "ADANIPOWER")
+        assert migration.apply(engine)
+        assert ("NFO", "ADANIPOWER") not in _rows(engine)
+        steps = {symbol: action for symbol, _v, _n, action in migration.plan(engine)}
+        assert steps["ADANIPOWER"] == "deleted"
+    finally:
+        engine.dispose()
+
+
+def test_a_stock_added_after_the_last_upgrade_is_offered_once(tmp_path, monkeypatch):
+    engine = _engine(tmp_path, NOVEMBER)
+    try:
+        assert migration.apply(engine)
+        monkeypatch.setattr(migration, "seeded_limits", lambda: {**LIMITS, "MEESHO": 9000})
+        assert migration.apply(engine)
+        assert _rows(engine)[("NFO", "MEESHO")] == 9000
+        _delete(engine, "MEESHO")
+        assert migration.apply(engine)
+        assert ("NFO", "MEESHO") not in _rows(engine)
+    finally:
+        engine.dispose()
+
+
+def test_a_new_install_remembers_what_it_was_seeded_with(tmp_path, monkeypatch):
+    engine = create_db_engine(f"sqlite:///{(tmp_path / 'openalgo.db').as_posix()}")
+    session = scoped_session(sessionmaker(bind=engine))
+    monkeypatch.setattr(qf, "engine", engine)
+    monkeypatch.setattr(qf, "db_session", session)
+    monkeypatch.setattr(qf.QtyFreeze, "query", session.query_property())
+    monkeypatch.setattr(qf, "_freeze_qty_cache", {})
+    monkeypatch.setattr(qf, "_cache_loaded", False)
+    try:
+        qf.ensure_qty_freeze_tables_exists()
+        session.remove()
+        assert _rows(engine) == {("NFO", symbol): limit for symbol, limit in LIMITS.items()}
+        _delete(engine, "ADANIPOWER")
+        assert migration.apply(engine)
+        assert ("NFO", "ADANIPOWER") not in _rows(engine)
+    finally:
+        session.remove()
+        engine.dispose()
+
+
 def test_rerunning_changes_nothing(tmp_path):
     engine = _engine(tmp_path, OCTOBER)
     try:
@@ -177,9 +233,10 @@ def test_status_changes_nothing(tmp_path, capsys):
     try:
         assert migration.status(engine)
         assert _rows(engine) == OCTOBER
+        assert "qty_freeze_offered" not in inspect(engine).get_table_names()
     finally:
         engine.dispose()
-    assert f"Would change {6 + len(ADDED)} row(s)." in capsys.readouterr().out
+    assert f"Would change {len(ADDED) + 5} row(s)." in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("make_table", [True, False])

@@ -12,9 +12,9 @@ the NFO rows in place.
 
 It only changes a row that still holds a value OpenAlgo shipped or NSE published
 before (`EARLIER`). A row an admin set to anything else on the Freeze Quantities
-page is left alone and reported. An underlying NSE has added since is inserted. A
-missing row that OpenAlgo did ship was deleted by an admin, so it stays deleted. A
-row of a stock that has left F&O is not touched: it has no contracts.
+page is left alone and reported. An underlying this install was never given is
+added, and qty_freeze_offered then remembers it, so a row an admin deletes stays
+deleted. A row of a stock that has left F&O is not touched: it has no contracts.
 
 For the next revision, replace data/qtyfreeze.csv with NSE's file and add the
 limits it replaces to `EARLIER`. Never add a second script beside this one:
@@ -50,17 +50,23 @@ sys.path.insert(0, PROJECT_ROOT)
 # waits the same 15s for a write lock the running app does instead of the
 # sqlite3 default of 5s (GitHub issue #1726).
 import _pragmas  # noqa: F401,E402
-from sqlalchemy import create_engine, inspect  # noqa: E402
+from sqlalchemy import Engine, create_engine, inspect  # noqa: E402
+from sqlalchemy.exc import SQLAlchemyError  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
+
+#: Symbol, limit held, NSE's limit, and what happens to the row.
+Step = tuple[str, int | None, int, str]
 
 TABLE = "qty_freeze"
 EXCHANGE = "NFO"
 
 SEED = os.path.join(PROJECT_ROOT, "data", "qtyfreeze.csv")
 
-#: The stock limits OpenAlgo shipped from December 2025 to December 2026.
-STOCKS_OF_2025 = """
+#: The first limits OpenAlgo shipped, in December 2025. Every install without a record in
+#: qty_freeze_offered was given these. The stocks kept them until December 2026.
+FIRST_SEED = """
+BANKNIFTY=600 FINNIFTY=1200 MIDCPNIFTY=2800 NIFTY=1800 NIFTYNXT50=600
 360ONE=20000 ABB=5000 ABCAPITAL=93000 ADANIENSOL=27000 ADANIENT=9270 ADANIGREEN=24000
 ADANIPORTS=14250 ALKEM=5000 AMBER=3000 AMBUJACEM=42000 ANGELONE=10000 APLAPOLLO=14000
 APOLLOHOSP=3750 ASHOKLEY=150000 ASIANPAINT=10000 ASTRAL=17000 AUBANK=30000
@@ -98,23 +104,23 @@ TVSMOTOR=7000 ULTRACEMCO=2000 UNIONBANK=177000 UNITDSPR=16000 UNOMINDA=16500 UPL
 VBL=45000 VEDL=46000 VOLTAS=18750 WIPRO=90000 YESBANK=933000 ZYDUSLIFE=27000
 """
 
-#: Underlying -> limits it may hold that the seed replaces. None means that the row may
-#: be absent and is then added.
+FIRST_LIMITS = {
+    symbol: int(limit) for symbol, limit in (entry.split("=") for entry in FIRST_SEED.split())
+}
+
+#: Underlying -> limits it may hold that the seed replaces.
 EARLIER = {
-    **{
-        symbol: {int(limit)}
-        for symbol, limit in (entry.split("=") for entry in STOCKS_OF_2025.split())
-    },
+    **{symbol: {limit} for symbol, limit in FIRST_LIMITS.items()},
     "NIFTY": {1800, 3510},
     "BANKNIFTY": {600, 900, 1440},
     "FINNIFTY": {1200, 1800, 3240},
     "MIDCPNIFTY": {2800, 5760},
     "NIFTYNXT50": {600, 1125},
-    "NIFTYFPI": {8500, 53900, None},
+    "NIFTYFPI": {8500, 53900},
 }
 
 
-def seeded_limits():
+def seeded_limits() -> dict[str, int]:
     """The limits a fresh install starts with.
 
     Returns:
@@ -126,7 +132,7 @@ def seeded_limits():
         return {row[1].strip(): int(row[2]) for row in rows if len(row) >= 3}
 
 
-def resolve_sqlite_path(db_url):
+def resolve_sqlite_path(db_url: str) -> str:
     """Make a relative sqlite:/// path absolute against the project root.
 
     The documented invocation runs from upgrade/, and DATABASE_URL is relative
@@ -149,7 +155,7 @@ def resolve_sqlite_path(db_url):
     return prefix + os.path.join(PROJECT_ROOT, path)
 
 
-def get_database_url():
+def get_database_url() -> str:
     """The database this instance uses.
 
     Returns:
@@ -161,7 +167,7 @@ def get_database_url():
     return resolve_sqlite_path(os.getenv("DATABASE_URL", "sqlite:///db/openalgo.db"))
 
 
-def sqlite_file(db_url):
+def sqlite_file(db_url: str) -> str | None:
     """The file a sqlite URL points at, or None for any other backend.
 
     Args:
@@ -177,50 +183,56 @@ def sqlite_file(db_url):
     return path if path and path != ":memory:" else None
 
 
-def plan(engine):
+def plan(engine: Engine) -> list[Step] | None:
     """What this migration would do to each underlying.
 
     Args:
         engine: An engine bound to the target database.
 
     Returns:
-        list[tuple[str, int | None, int, str]] | None: One (symbol, current,
+        list[Step] | None: One (symbol, current,
         new, action) per underlying, where action is "update", "insert",
         "current" (already at the new limit), "custom" or "deleted" (an admin's
         choice, left alone). None when the table is missing or empty and the
         app will seed it.
     """
-    if TABLE not in set(inspect(engine).get_table_names()):
+    tables = set(inspect(engine).get_table_names())
+    if TABLE not in tables:
         return None
 
-    from database.qty_freeze_db import QtyFreeze
+    from database.qty_freeze_db import QtyFreeze, QtyFreezeOffered
 
     limits = seeded_limits()
     with Session(engine) as session:
         if session.query(QtyFreeze).count() == 0:
             return None
-        rows = (
-            session.query(QtyFreeze)
-            .filter(QtyFreeze.exchange == EXCHANGE, QtyFreeze.symbol.in_(list(limits)))
-            .all()
+        rows = session.query(QtyFreeze.symbol, QtyFreeze.freeze_qty).filter(
+            QtyFreeze.exchange == EXCHANGE, QtyFreeze.symbol.in_(list(limits))
         )
         current = {row.symbol: row.freeze_qty for row in rows}
+        offered = set(FIRST_LIMITS)
+        if QtyFreezeOffered.__tablename__ in tables:
+            offered |= {
+                symbol
+                for (symbol,) in session.query(QtyFreezeOffered.symbol).filter(
+                    QtyFreezeOffered.exchange == EXCHANGE
+                )
+            }
 
     steps = []
     for symbol, new in limits.items():
         value = current.get(symbol)
-        replaces = EARLIER.get(symbol, {None})
-        if value == new:
+        if value is None:
+            action = "deleted" if symbol in offered else "insert"
+        elif value == new:
             action = "current"
-        elif value in replaces:
-            action = "insert" if value is None else "update"
         else:
-            action = "deleted" if value is None else "custom"
+            action = "update" if value in EARLIER.get(symbol, ()) else "custom"
         steps.append((symbol, value, new, action))
     return steps
 
 
-def describe(step):
+def describe(step: Step) -> str:
     """One report line for a planned step.
 
     Args:
@@ -240,7 +252,7 @@ def describe(step):
     return f"  {symbol:<11} {shown:>7}    set by an admin, left alone (NSE limit is {new})"
 
 
-def report(steps):
+def report(steps: list[Step]) -> int:
     """Print every row that changes or that an admin decided on, and count the rest.
 
     Args:
@@ -260,7 +272,7 @@ def report(steps):
     return actions.count("update") + actions.count("insert")
 
 
-def status(engine):
+def status(engine: Engine | None) -> bool:
     """Report what would change, without changing anything.
 
     Args:
@@ -282,7 +294,7 @@ def status(engine):
     return True
 
 
-def apply(engine):
+def apply(engine: Engine) -> bool:
     """Write the new limits to every row this revision replaces.
 
     Args:
@@ -293,7 +305,7 @@ def apply(engine):
     """
     try:
         steps = plan(engine)
-    except Exception as exc:
+    except (SQLAlchemyError, OSError, ValueError) as exc:
         print(f"  [FAIL] Could not read the freeze quantities: {type(exc).__name__}: {exc}")
         return False
 
@@ -304,9 +316,11 @@ def apply(engine):
 
     pending = [step for step in steps if step[3] in ("update", "insert")]
     try:
-        from database.qty_freeze_db import QtyFreeze
+        from database.qty_freeze_db import QtyFreeze, QtyFreezeOffered, record_offered
 
+        QtyFreezeOffered.__table__.create(engine, checkfirst=True)
         with Session(engine) as session:
+            record_offered(session, EXCHANGE, [*FIRST_LIMITS, *(step[0] for step in steps)])
             for symbol, value, new, action in pending:
                 if action == "insert":
                     session.add(QtyFreeze(exchange=EXCHANGE, symbol=symbol, freeze_qty=new))
@@ -319,7 +333,7 @@ def apply(engine):
                     QtyFreeze.freeze_qty == value,
                 ).update({QtyFreeze.freeze_qty: new}, synchronize_session=False)
             session.commit()
-    except Exception as exc:
+    except (SQLAlchemyError, OSError, ValueError) as exc:
         print(f"  [FAIL] Could not update the freeze quantities: {type(exc).__name__}: {exc}")
         return False
 
@@ -331,7 +345,7 @@ def apply(engine):
     return True
 
 
-def main():
+def main() -> int:
     """Entry point.
 
     Returns:

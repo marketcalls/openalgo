@@ -70,6 +70,34 @@ class QtyFreeze(Base):
     __table_args__ = (Index("idx_exchange_symbol", "exchange", "symbol", unique=True),)
 
 
+class QtyFreezeOffered(Base):
+    """
+    Underlyings OpenAlgo has shipped a limit for to this install.
+
+    One that is here and has no row in qty_freeze was deleted by an admin, so an
+    upgrade does not add it again.
+    """
+
+    __tablename__ = "qty_freeze_offered"
+
+    exchange = Column(String(10), primary_key=True)
+    symbol = Column(String(50), primary_key=True)
+
+
+def record_offered(session, exchange: str, symbols) -> None:
+    """
+    Note that this install has been given a limit for these underlyings
+
+    Args:
+        session: The session to add to. The caller commits it.
+        exchange: Exchange code
+        symbols: The underlyings
+    """
+    known = session.query(QtyFreezeOffered.symbol).filter(QtyFreezeOffered.exchange == exchange)
+    for symbol in set(symbols) - {row.symbol for row in known}:
+        session.add(QtyFreezeOffered(exchange=exchange, symbol=symbol))
+
+
 def init_db():
     """Initialize the qty_freeze database table"""
     from database.db_init_helper import init_db_with_logging
@@ -298,7 +326,9 @@ def ensure_qty_freeze_tables_exists():
             csv_path = os.path.join(os.path.dirname(__file__), "..", "data", "qtyfreeze.csv")
             if os.path.exists(csv_path):
                 logger.info(f"Qty Freeze DB: Loading freeze quantities from {csv_path}")
-                load_freeze_qty_from_csv(csv_path, "NFO")
+                if load_freeze_qty_from_csv(csv_path, "NFO"):
+                    record_offered(db_session, "NFO", get_all_freeze_qty("NFO"))
+                    db_session.commit()
             else:
                 logger.debug("Qty Freeze DB: No CSV file found, table remains empty")
     except Exception as e:
