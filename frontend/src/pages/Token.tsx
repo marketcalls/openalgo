@@ -155,6 +155,7 @@ function MultiPicker({
   // The popover from 768 and the bottom sheet below it, mounted where drawn so
   // only one of them is in the page at a time.
   const phone = useMediaQuery(PHONE_QUERY)
+  const chosen = new Set(selected)
   const list = (
     <>
       <div className="flex min-h-8 items-center justify-between px-2 text-xs text-text-3 max-md:min-h-11 max-md:text-sm">
@@ -171,7 +172,7 @@ function MultiPicker({
       </div>
       <div className="space-y-px">
         {options.map((value) => {
-          const checked = selected.includes(value)
+          const checked = chosen.has(value)
           return (
             <label
               key={value}
@@ -370,19 +371,23 @@ export default function Token() {
     if (!isFnoExchange) return
 
     // Dropped when the selection changes, so the expiries of what was picked
-    // before can never replace those of what is picked now.
+    // before can never replace those of what is picked now. Each underlying's
+    // list is fetched; the union is what a trader wants to see.
+    const controller = new AbortController()
     let cancelled = false
-    const scope = selectedUnderlyings.length > 0 ? selectedUnderlyings : ['']
-    const fetchExpiries = async () => {
+    const loadExpiries = async () => {
       try {
+        const scope = selectedUnderlyings.length > 0 ? selectedUnderlyings : ['']
         const replies = await Promise.all(
-          scope.map(async (u) => {
+          scope.map(async (underlying) => {
             const params = new URLSearchParams({ exchange })
-            if (u) params.append('underlying', u)
+            if (underlying) params.append('underlying', underlying)
             const response = await fetch(`/search/api/expiries?${params}`, {
               credentials: 'include',
+              signal: controller.signal,
             })
-            return response.ok ? await response.json() : null
+            if (cancelled || !response.ok) return null
+            return await response.json()
           })
         )
         if (cancelled) return
@@ -396,9 +401,10 @@ export default function Token() {
       } catch (_error) {}
     }
 
-    fetchExpiries()
+    loadExpiries()
     return () => {
       cancelled = true
+      controller.abort()
     }
   }, [selectedUnderlyings, exchange, isFnoExchange])
 
