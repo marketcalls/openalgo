@@ -13,7 +13,7 @@ import type { Senders } from './useOrderStrategies'
  */
 
 const WHY_MANUAL =
-  "Manual is an order OpenAlgo has no record of sending: one from the broker's own app, or from Close All in Live."
+  "Manual is an order OpenAlgo has no record of sending: from the broker's own app, from a GTT the broker triggered or, at a few brokers, from Close All in Live."
 const NOT_MATCHED =
   "Your broker lists its trades under the exchange's order number, so OpenAlgo cannot tell which strategy a trade is from. The Order Book shows it."
 

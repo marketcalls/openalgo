@@ -15,6 +15,8 @@ class PositionClosedEvent(OrderEvent):
     product: str = ""
     orderid: str = ""
     message: str = ""
+    #: Close All in Live: the orders it placed, as `services.closing_orders.ClosingOrder`.
+    orders: list = field(default_factory=list)
 
 
 @dataclass

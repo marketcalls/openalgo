@@ -107,6 +107,7 @@ const ORDER_BOOK_EVENTS: OrderEventType[] = [
   'analyzer_update',
   'cancel_order_event',
   'modify_order_event',
+  'close_position_event',
 ]
 
 /**
@@ -221,7 +222,8 @@ const PIN_MODIFY = cn(PIN, 'md:max-[105rem]:right-0')
 
 // The fade's ground: the header's, and a row's at rest and under the pointer.
 const FADE_HEAD = 'md:max-[105rem]:before:from-raised'
-const FADE_CELL = 'md:max-[105rem]:before:from-surface md:max-[105rem]:group-hover/row:before:from-raised'
+const FADE_CELL =
+  'md:max-[105rem]:before:from-surface md:max-[105rem]:group-hover/row:before:from-raised'
 
 // The last scrolling column keeps clear of the fade once scrolled to the end.
 const CLEAR_FADE = 'md:max-[105rem]:pr-4!'

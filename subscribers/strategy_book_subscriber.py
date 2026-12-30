@@ -14,9 +14,10 @@ modified:
   portion of the fill is booked against that strategy's position.
 * ``position.closed``, and in the sandbox a square-off order that left nothing
   of the position, say that an order closes the whole position in a contract:
-  Close on the Positions page, Close All in the sandbox. Once it has filled
+  Close on the Positions page, and each order of Close All. Once it has filled
   completely, it ends what every leg in that contract held when it was
-  recorded. Close All in Live names no order, so it ends none.
+  recorded. With a broker whose Close All names no orders
+  (`services/closing_orders.py`), it ends none.
 
 Both live and analyze (sandbox) orders publish these events, and each says
 which it is, so the book keeps the two apart. Orders placed through ``/api/v1``
@@ -46,7 +47,8 @@ _FILLABLE = {"complete", "filled", "partially filled", "partial"}
 _COMPLETE = {"complete", "filled"}
 
 # What Close on the Positions page (blueprints/orders.py) and the sandbox's
-# square-off (sandbox/position_manager.py) call themselves on their orders.
+# square-off (sandbox/position_manager.py) call themselves on their orders. Close
+# All in Live goes by the second, as it does in the sandbox.
 _CLOSE_BUTTON = "UI Exit Position"
 _SQUARE_OFF = "AUTO_SQUARE_OFF"
 
@@ -146,9 +148,19 @@ def _record_close(event, placed_by: str) -> None:
 
 
 def on_position_closed(event) -> None:
-    """Record the order that closes a position. A close that names no order is passed over."""
+    """Record the orders that close positions. A close that names none is passed over."""
     if event.orderid:
         _record_close(event, _CLOSE_BUTTON)
+    for order in event.orders:
+        record_closing_order(
+            orderid=order["orderid"],
+            user_id=_user_id(event),
+            placed_by=_SQUARE_OFF,
+            symbol=order["symbol"],
+            exchange=order["exchange"],
+            product=order["product"],
+            mode=_book_mode(event.mode),
+        )
 
 
 def on_sandbox_order_filled(event) -> None:

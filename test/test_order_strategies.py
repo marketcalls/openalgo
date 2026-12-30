@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -12,16 +15,19 @@ from sqlalchemy.pool import NullPool
 
 import blueprints.orders as orders_views
 import database.sandbox_db as sandbox_db
+import database.settings_db as settings_db
 import database.strategy_book_db as book
+import services.close_position_service as close_service
 import services.order_strategies_service as service
 import services.strategy_names as strategy_names
 import utils.session as sessions
 from events import OrderPlacedEvent
 from limiter import limiter
-from subscribers.strategy_book_subscriber import on_order_placed
+from subscribers.strategy_book_subscriber import on_order_placed, on_position_closed
 
 USER = "books-user"
 LIVE_BROKER = "any"
+PLUGINS = sorted(Path(__file__).resolve().parents[1].glob("broker/*/api/order_api.py"))
 
 
 @pytest.fixture
@@ -286,3 +292,121 @@ def test_it_is_only_for_somebody_who_is_signed_in(client, monkeypatch):
     monkeypatch.setattr(sessions, "is_session_valid", lambda: False)
     tag("1", "EMA Cross")
     assert b"EMA Cross" not in ask(client, "1").data
+
+
+# Close All in Live: the broker plugins answer no order ids for it.
+
+PLUGIN = """
+def place_order_api(order, auth):
+    order["product"] = "changed by the plugin"
+    sent.append(order["symbol"])
+    if order["symbol"] == refused:
+        return None, {"status": "error"}, None
+    if order["symbol"] == breaks:
+        raise RuntimeError("connection lost")
+    return None, {"status": "success"}, len(sent) + 100
+
+def close_all_positions(api_key, auth):
+    for symbol, product in held:
+        place_order_api(
+            {"symbol": symbol, "exchange": "NSE", "product": product, "strategy": "Squareoff"}, auth
+        )
+    return {"message": "done"}, status
+"""
+
+
+@pytest.fixture
+def closes_all(client, monkeypatch):
+    """Close All of the Positions page, with a broker that takes the orders it is told to."""
+
+    def close(status: int = 200, refused: str = "", breaks: str = "") -> list[str]:
+        plugin = ModuleType("a_broker")
+        vars(plugin).update(
+            sent=[],
+            status=status,
+            refused=refused,
+            breaks=breaks,
+            held=[("SBIN", "CNC"), ("TCS", "MIS"), ("INFY", "CNC")],
+        )
+        exec(PLUGIN, vars(plugin))
+        before = dict(vars(plugin))
+        monkeypatch.setattr(close_service, "import_broker_module", lambda _name: plugin)
+        client.post("/close_all_positions", json={"mode": "live"})
+        assert vars(plugin) == before
+        return plugin.sent
+
+    monkeypatch.setattr(orders_views, "get_auth_token", lambda _user: "token")
+    for module in (orders_views, close_service, settings_db):
+        monkeypatch.setattr(module, "get_analyze_mode", lambda: False)
+    monkeypatch.setattr(close_service.bus, "publish", on_position_closed)
+    return close
+
+
+def test_the_orders_of_close_all_in_live_are_named_as_in_the_sandbox(client, closes_all):
+    assert closes_all() == ["SBIN", "TCS", "INFY"]
+    assert names(client, "101", "102", "103") == dict.fromkeys(["101", "102", "103"], "Square-off")
+
+
+@pytest.mark.parametrize(
+    ("trouble", "placed"),
+    [
+        ({"refused": "TCS"}, ["101", "103"]),
+        ({"breaks": "INFY"}, ["101", "102"]),
+        ({"status": 500}, ["101", "102", "103"]),
+    ],
+)
+def test_what_close_all_did_place_is_named_when_a_part_of_it_fails(
+    client, closes_all, trouble, placed
+):
+    assert closes_all(**trouble) == ["SBIN", "TCS", "INFY"]
+    assert list(names(client, "101", "102", "103")) == placed
+
+
+def test_close_all_goes_on_when_an_order_cannot_be_noted(client, closes_all, monkeypatch):
+    class Unwritable(list):
+        def append(self, _order):
+            raise MemoryError
+
+    real = close_service.noting_orders
+    monkeypatch.setattr(close_service, "noting_orders", lambda close, _: real(close, Unwritable()))
+
+    assert closes_all() == ["SBIN", "TCS", "INFY"]
+    assert names(client, "101", "102", "103") == {}
+
+
+def test_close_all_in_live_ends_what_the_strategies_held(client, closes_all):
+    for orderid, strategy, quantity in (("1", "EMA Cross", 10), ("2", "RSI Swing", 5)):
+        tag(orderid, strategy)
+        book.apply_fill(orderid, quantity, 500.0, "BUY", mode=book.LIVE, completes_order=True)
+
+    closes_all()
+    book.apply_fill("101", 15, 510.0, "SELL", mode=book.LIVE, completes_order=True)
+
+    legs = {leg["strategy"]: leg for leg in book.get_open_book(USER, book.LIVE)["legs"]}
+    assert {name: (leg["quantity"], leg["realized_pnl"]) for name, leg in legs.items()} == {
+        "EMA Cross": (0, 100.0),
+        "RSI Swing": (0, 50.0),
+    }
+
+
+def test_close_all_of_every_broker_plugin_can_be_noted_or_is_known_not_to_be():
+    """A plugin that sends its orders in another way leaves them to be called Manual."""
+    unknown = set()
+    for path in PLUGINS:
+        functions = {
+            node.name: node
+            for node in ast.parse(path.read_text(encoding="utf-8")).body
+            if isinstance(node, ast.FunctionDef)
+        }
+        calls = [
+            node
+            for node in ast.walk(functions["close_all_positions"])
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "place_order_api"
+        ]
+        assert not functions["close_all_positions"].decorator_list, path
+        assert all(len(call.args) == 2 and not call.keywords for call in calls), path
+        if not calls:
+            unknown.add(path.parts[-3])
+
+    assert len(PLUGINS) > len(unknown)
+    assert unknown == {"coindcx", "fyers", "paytm", "pocketful"}
