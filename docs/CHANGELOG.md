@@ -8,6 +8,15 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Firstock: a steadier live feed
+
+- **The feed comes back after a long outage.** It used to stop for good after five
+  failed tries, about 20 seconds. It now keeps trying, waiting up to a minute
+  between tries, and stops only when Firstock refuses the login.
+- **Closing an option chain sends one unsubscribe message** instead of one for
+  each symbol.
+- **Prices reach the screen faster when many symbols are open.**
+
 ### Firstock: seconds charts and OCO orders
 
 - **Charts and the history API have 1s, 5s, 15s and 30s candles**, and 2m and 3h.

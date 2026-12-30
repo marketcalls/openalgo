@@ -4,6 +4,7 @@ import os
 import ssl
 import threading
 import time
+from http import HTTPStatus
 from urllib.parse import urlencode
 
 import websocket
@@ -21,6 +22,7 @@ class FirstockWebSocket:
 
     ROOT_URI = "wss://socket.firstock.in/V2/ws"
     HEART_BEAT_INTERVAL = 30  # Send ping every 30 seconds
+    MAX_RETRY_DELAY = 60  # Longest wait between reconnect attempts, in seconds
 
     # Available Actions
     SUBSCRIBE_ACTION = "subscribe"
@@ -32,7 +34,7 @@ class FirstockWebSocket:
     DISCONNECTED = 2
     ERROR = 3
 
-    def __init__(self, user_id, auth_token, max_retry_attempt=5, retry_delay=5, token_provider=None):
+    def __init__(self, user_id, auth_token, retry_delay=5, token_provider=None):
         """
         Initialize the Firstock WebSocket client
 
@@ -42,10 +44,9 @@ class FirstockWebSocket:
             User ID for Firstock account
         auth_token : str
             Authentication token (susertoken) from login API
-        max_retry_attempt : int
-            Maximum number of retry attempts on connection failure
         retry_delay : int
-            Delay between retry attempts in seconds
+            Seconds before the first reconnect attempt. It doubles after each
+            failed attempt, up to MAX_RETRY_DELAY.
         token_provider : callable, optional
             Callable returning a fresh auth_token (susertoken) from the DB.
             Used to refresh the token before each reconnect, since Firstock
@@ -54,7 +55,6 @@ class FirstockWebSocket:
         """
         self.user_id = user_id
         self.auth_token = auth_token
-        self.max_retry_attempt = max_retry_attempt
         self.retry_delay = retry_delay
         self.token_provider = token_provider
 
@@ -250,21 +250,14 @@ class FirstockWebSocket:
                 if not self.is_running:
                     break
 
-                # Decide whether to retry
-                self.current_retry_attempt += 1
-                if self.current_retry_attempt >= self.max_retry_attempt:
-                    self.logger.error(
-                        f"Max retry attempts ({self.max_retry_attempt}) reached, giving up"
-                    )
-                    self.is_running = False
-                    break
-
+                # Nothing restarts this thread after an outage, so it keeps
+                # trying until the feed is closed or Firstock refuses the login.
+                delay = self._next_retry_delay()
                 self.logger.info(
-                    f"Reconnecting in {self.retry_delay}s "
-                    f"(attempt {self.current_retry_attempt + 1}/{self.max_retry_attempt})..."
+                    f"Reconnecting in {delay}s (attempt {self.current_retry_attempt})..."
                 )
                 # Wake immediately if shutdown is requested mid-wait.
-                if self._shutdown_event.wait(self.retry_delay):
+                if self._shutdown_event.wait(delay):
                     self.logger.info("Shutdown requested during retry wait; exiting supervisor")
                     break
 
@@ -276,6 +269,12 @@ class FirstockWebSocket:
         finally:
             self.connection_state = self.DISCONNECTED
             self.logger.info("WebSocket supervisor exiting")
+
+    def _next_retry_delay(self) -> int:
+        """Count a failed attempt and return the seconds to wait before the next."""
+        delay = min(self.retry_delay * 2**self.current_retry_attempt, self.MAX_RETRY_DELAY)
+        self.current_retry_attempt += 1
+        return delay
 
     def close_connection(self):
         """
@@ -454,7 +453,6 @@ class FirstockWebSocket:
     def _on_open(self, wsapp):
         """Handle WebSocket connection open"""
         self.connection_state = self.CONNECTED
-        self.current_retry_attempt = 0
         self.last_pong_time = time.time()
 
         self.logger.info(
@@ -503,6 +501,9 @@ class FirstockWebSocket:
                                 f"Authentication successful: {data.get('message', 'No message')}"
                             )
                             self.authenticated = True
+                            # Only here, not on open: a socket Firstock opens
+                            # and drops at once must keep backing off.
+                            self.current_retry_attempt = 0
                             # Process any pending subscriptions
                             self._process_pending_subscriptions()
                         elif (
@@ -624,6 +625,15 @@ class FirstockWebSocket:
         """Handle WebSocket errors"""
         self.logger.error(f"Firstock WebSocket error: {error}")
         self.connection_state = self.ERROR
+
+        if (
+            isinstance(error, websocket.WebSocketBadStatusException)
+            and error.status_code == HTTPStatus.UNAUTHORIZED
+        ):
+            # Only a new login gives a token Firstock will take.
+            self.logger.error("Firstock refused the login for the feed. Log in to Firstock again.")
+            self.is_running = False
+            self._shutdown_event.set()
 
         if self.on_error:
             try:
