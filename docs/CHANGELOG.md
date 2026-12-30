@@ -8,6 +8,29 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### NSE freeze limits for the indices and every F&O stock
+
+- **The limits are NSE's of December 2026.** The indices follow circular
+  NSE/FAOP/77683 (30 November 2026), the stocks NSE's Quantity Freeze file. The
+  stock limits OpenAlgo carried until now were a year old.
+- **BANKNIFTY is 600, down from 900, and FINNIFTY 1,200, down from 1,800.** That
+  is 20 lots in one order for either. NIFTY (1,800), MIDCPNIFTY (2,800),
+  NIFTYNXT50 (600) and NIFTYFPI (8,500) stay.
+- **55 stocks have a lower limit and 70 a higher one.** SBIN is 22,500, down from
+  30,000, and RELIANCE 20,000, up from 15,000. NSE does not take an order above
+  its limit, so Charts, Scalping and tools that read `freeze_qty` could send one
+  that was too large.
+- **36 symbols that are new in F&O have a limit now**, such as ADANIPOWER, SWIGGY
+  and GROWW, and LTM and ICICILIFE under their new names. New installs no longer
+  carry the 20 that are gone.
+- **Upgrade from 2.0.4.4:** run `uv run migrate_all.py` in `upgrade` as with every
+  update, then restart OpenAlgo. A limit you set yourself on the Freeze Quantities
+  page stays as it is and is listed in the output, and one you deleted stays
+  deleted. Only on this first run, one equal to a limit OpenAlgo shipped before is
+  taken for OpenAlgo's own. `migrate_qty_freeze.py` replaces
+  `migrate_qty_freeze_nov_2026.py`, and `uv run migrate_qty_freeze.py --status`
+  shows what it would change.
+
 ### Order Book and Trade Book by strategy
 
 - **A Strategy column in both books**, in Live and in Sandbox, says which strategy
