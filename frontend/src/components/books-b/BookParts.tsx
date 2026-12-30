@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
 import { TableCell, TableHead, TableRow } from '@/components/ui/table'
+import { holderName } from '@/lib/positionStrategies'
 import { cn } from '@/lib/utils'
 import { RULE } from './bookStyles'
 
@@ -78,7 +79,8 @@ export function ActiveFiltersRow({
   clearLabel,
 }: {
   values: string[]
-  strategies?: { id: string; name: string }[]
+  /** The strategies chosen, as `lib/positionStrategies` writes holders. */
+  strategies?: string[]
   mono?: boolean
   onClear: () => void
   /** The accessible name the page gives its Clear All button, if it gives one. */
@@ -97,9 +99,14 @@ export function ActiveFiltersRow({
           {value}
         </Badge>
       ))}
-      {strategies.map(({ id, name }) => (
-        <Badge key={id} variant="accent" className="max-w-full md:max-w-60" title={name}>
-          <span className="truncate">{name}</span>
+      {strategies.map((holder) => (
+        <Badge
+          key={holder}
+          variant="accent"
+          className="max-w-full md:max-w-60"
+          title={holderName(holder)}
+        >
+          <span className="truncate">{holderName(holder)}</span>
         </Badge>
       ))}
       <Button

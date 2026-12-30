@@ -2,7 +2,7 @@
 
 An order carries a tag: a strategy's name, an id that stands for one, or the name one
 of OpenAlgo's own pages gives its orders. Positions, Order Book and Trade Book show
-the same words for it.
+the same words for it, with the id behind a name that two strategies there share.
 """
 
 from __future__ import annotations

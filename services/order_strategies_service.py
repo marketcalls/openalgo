@@ -19,8 +19,9 @@ from database.strategy_book_db import (
     NO_STRATEGY,
     BookMode,
     StrategyBookUnavailable,
-    get_order_strategies,
+    get_order_tags,
 )
+from services.openscript_deployment import is_deployment_id
 from services.strategy_names import PAGE_NAMES, Holder, strategy_names
 from utils.logging import get_logger
 
@@ -47,39 +48,48 @@ class OrderOrigin(TypedDict):
 def order_origins(user_id: str, mode: BookMode, orderids: Collection[str]) -> list[OrderOrigin]:
     """The strategy or page behind each order that OpenAlgo has a record of sending.
 
-    Two strategies of one name carry their ids, whatever they trade: a filter on one of
-    them spans the whole book.
+    A filter on a name spans the whole book, so two strategies of one name carry their
+    ids whatever they trade. A script deployed on several symbols is one strategy.
 
     Raises:
         StrategyBookUnavailable: the record could not be read.
     """
-    sent: dict[str, str] = {}
+    sent: dict[str, Holder] = {}
     for asked in batched(orderids, _IDS_PER_QUERY):
         if mode == LIVE:
-            sent.update(get_order_strategies(user_id, mode, asked))
+            tags = get_order_tags(user_id, mode, asked)
+            sent.update((orderid, Holder(*tag)) for orderid, tag in tags.items())
         else:
             sent.update(_sandbox_orders(user_id, asked))
-    in_one_book = {Holder(strategy, "", "", "") for strategy in sent.values()}
-    names = strategy_names(user_id, in_one_book, mode)
+    holders = {
+        order if is_deployment_id(order.strategy) else Holder(order.strategy, "", "", "")
+        for order in sent.values()
+    }
+    names = strategy_names(user_id, holders, mode)
     return [
         {
             "orderid": orderid,
-            "strategy": strategy,
-            "name": names[strategy],
-            "manual": strategy in PAGE_NAMES,
+            "strategy": order.strategy,
+            "name": names[order.strategy],
+            "manual": order.strategy in PAGE_NAMES,
         }
-        for orderid, strategy in sent.items()
+        for orderid, order in sent.items()
     ]
 
 
-def _sandbox_orders(user_id: str, orderids: Iterable[str]) -> dict[str, str]:
+def _sandbox_orders(user_id: str, orderids: Iterable[str]) -> dict[str, Holder]:
     try:
         rows: list[Any] = (
             sandbox_db.db_session.query(SandboxOrders)
             .filter(SandboxOrders.user_id == user_id, SandboxOrders.orderid.in_(orderids))
             .all()
         )
-        return {row.orderid: (row.strategy or "").strip() or NO_STRATEGY for row in rows}
+        return {
+            row.orderid: Holder(
+                (row.strategy or "").strip() or NO_STRATEGY, row.symbol, row.exchange, row.product
+            )
+            for row in rows
+        }
     except Exception as exc:
         sandbox_db.db_session.rollback()
         logger.exception("Could not read the strategies of sandbox orders")

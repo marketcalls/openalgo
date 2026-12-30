@@ -43,7 +43,7 @@ import {
   StrategiesNotRead,
   StrategyFilter,
 } from '@/components/books-b/OrderStrategyParts'
-import { nameOf, senderOf, useOrderStrategies } from '@/components/books-b/useOrderStrategies'
+import { senderOf, useOrderStrategies } from '@/components/books-b/useOrderStrategies'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import GttTab from '@/components/trading/GttTab'
 import {
@@ -86,6 +86,7 @@ import { type OrderEventType, useOrderEventRefresh } from '@/hooks/useOrderEvent
 // Note: AlertDialog still used for Cancel All Orders
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import { holderName } from '@/lib/positionStrategies'
 import { keyedRows } from '@/lib/rowKeys'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -491,7 +492,7 @@ export default function OrderBook() {
 
   const nameOfSender = (order: Order) => {
     const sender = senderOf(order, senders)
-    return sender === null ? '' : nameOf(sender, senders)
+    return sender === null ? '' : holderName(sender)
   }
 
   const exportToCSV = () => {
@@ -721,7 +722,7 @@ export default function OrderBook() {
           {hasActiveFilters && (
             <ActiveFiltersRow
               values={statusFilter}
-              strategies={strategyFilter.map((id) => ({ id, name: nameOf(id, senders) }))}
+              strategies={strategyFilter}
               onClear={clearFilters}
             />
           )}

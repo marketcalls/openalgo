@@ -183,6 +183,29 @@ def test_a_day_of_many_orders_is_read_whole(client):
     assert names(client, *many) == dict.fromkeys(many, "Scalper")
 
 
+def test_a_script_on_several_symbols_is_one_strategy_and_twice_on_one_is_two(client, monkeypatch):
+    on_sbin, again, on_infy = (
+        f"openscript_trend_{symbol}_NSE_5m_{end}"
+        for symbol, end in (("SBIN", "ab12"), ("SBIN", "cd34"), ("INFY", "ef56"))
+    )
+    saved = {"script": "trend.oscript", "interval": "5m"}
+    monkeypatch.setattr(
+        strategy_names,
+        "all_run_configs",
+        lambda: dict.fromkeys((on_sbin, again, on_infy), saved),
+    )
+    tag("1", on_sbin)
+    tag("2", on_infy, symbol="INFY")
+    assert set(names(client, "1", "2").values()) == {"trend (5m)"}
+
+    tag("3", again)
+    assert names(client, "1", "2", "3") == {
+        "1": f"trend (5m) ({on_sbin})",
+        "2": "trend (5m)",
+        "3": f"trend (5m) ({again})",
+    }
+
+
 def test_two_strategies_of_one_name_are_told_apart_in_every_contract(client, monkeypatch):
     listed = [
         {"id": 7, "name": "Breakout"},
