@@ -53,7 +53,7 @@ with the design eval suite.
   in local storage under `openalgo-theme`. See also
   [49 Themes](49-themes/README.md).
 - Toasts are `sonner`; icons are `lucide-react`; charts are `openalgo-charts`
-  (the `/trading` terminal), Plotly (the `/tools` analytics) and
+  (the `/charts` terminal), Plotly (the `/tools` analytics) and
   `@xyflow/react` (Flow).
 
 ## Tokens
@@ -347,7 +347,7 @@ variant.
 
 Outside the shared Button, the source has **373 clickable elements built by
 hand**: raw `<button>` elements and `onClick` handlers on `div`, `span`, `li`,
-`tr`, `td` and `img`. 213 of them are in the `/trading` terminal, which styles
+`tr`, `td` and `img`. 213 of them are in the `/charts` terminal, which styles
 its rail with the `.oa-rail__btn` CSS component.
 
 ## Layouts and navigation
@@ -364,16 +364,16 @@ its rail with the `.oa-rail__btn` CSS component.
   and the [`MobileBottomNav`](../../frontend/src/components/layout/MobileBottomNav.tsx)
   below 768px. 90 routes use it.
 - **`FullWidthLayout`** ([`FullWidthLayout.tsx`](../../frontend/src/components/layout/FullWidthLayout.tsx)):
-  a fixed-height viewport with no chrome, for `/trading`, `/agent`, Agent
+  a fixed-height viewport with no chrome, for `/charts`, `/agent`, Agent
   settings, `/playground`, Historify and the Flow editor. `/agent` and Agent
-  settings render the Navbar themselves (`fluid` mode); `/trading` renders
+  settings render the Navbar themselves (`fluid` mode); `/charts` renders
   its own toolbar band with the same
   [`AccountControls`](../../frontend/src/components/layout/AccountControls.tsx).
 - **Public pages** (Home, Login, Setup, FAQ, Download, broker selection and
   login, errors) have no shared layout; each sets its own frame.
 - **Navbar.** 56px high, sticky, `z-50`, `bg-background/95` with a backdrop
   blur. Ten items from [`config/navigation.ts`](../../frontend/src/config/navigation.ts)
-  (Dashboard, Orderbook, Tradebook, Positions, Trading, Agent, Platforms,
+  (Dashboard, Orderbook, Tradebook, Positions, Charts, Agent, Platforms,
   Strategies, Logs, Tools); items collapse into a "More" menu below 1024px or
   1280px each, and labels show from 1280px. On the right: broker badge, Live
   or Analyze badge, mode switch, theme toggle, profile menu. Below 768px a
@@ -382,10 +382,10 @@ its rail with the `.oa-rail__btn` CSS component.
 - **Bottom bar** (below 768px): fixed, 64px high, four items (Dashboard,
   Orderbook, Tradebook, Positions), each 64 x 44px minimum with a 20px icon
   and a 10px label.
-- **Profile menu:** 16 entries (Profile, API Key, Action Center, Connected
-  devices, Master Contract, Alerts, Holdings, Flow Editor, Scalping, Python
-  Strategies, PnL Tracker, Historify, Search, Sandbox, Leverage, Admin) and a
-  Docs link, filtered by broker capability.
+- **Profile menu:** Profile, API Key, Connected devices and Logout beside the
+  side rail and on a phone. With the top bar style and in the charting terminal
+  also the pages the bar has no tab for, in two columns under the rail's
+  headings, filtered by broker capability.
 - **Page header:** an `<h1>` (see Typography), usually with a muted
   description below and action buttons to the right on wide screens.
 - **Cards** are the main grouping surface: KPI tiles on the Dashboard

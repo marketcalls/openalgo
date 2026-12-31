@@ -58,9 +58,14 @@ from pathlib import Path
 from typing import Any
 
 from services.agent import stream as agent_stream
-from services.agent.engines import bridge_calls, procs
+from services.agent.engines import bridge_calls, file_references, procs
 from services.agent.engines.acp import sessions
-from services.agent.engines.acp.launch import AcpLaunch, ErrorSentence, ModelFailure
+from services.agent.engines.acp.launch import (
+    AcpLaunch,
+    Authentication,
+    ErrorSentence,
+    ModelFailure,
+)
 from services.agent.engines.bridge_tools import is_details_answer
 from services.agent.engines.codex_stream import MAX_ERROR_CHARS, bounded_text, merge, tools_missing
 from services.agent.engines.lines import decode_object
@@ -128,6 +133,8 @@ MAX_GIVEN = 1024
 
 RUNS = frozenset({"in_progress", "completed", "failed"})
 ENDS = frozenset({"completed", "failed"})
+#: What a model's answer is made of, as ``session/update`` kinds.
+_OUTPUT = frozenset({"tool_call", "tool_call_update", "agent_message_chunk", "agent_thought_chunk"})
 _SESSION_GONE_WORDS = ("not found", "no session", "unknown session", "does not exist")
 #: The session ids a later turn can carry (``turn.TurnRequest``).
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
@@ -330,6 +337,7 @@ class _Call:
     started: bool = False
     status: str = "pending"
     arguments: object = None
+    announced: bool = False
 
 
 def mcp_server_entry(name: str, server: Mapping[str, Any]) -> dict[str, Any]:
@@ -413,6 +421,27 @@ def _content_text(update: Mapping[str, Any]) -> str:
 
 def _count(value: object) -> int:
     return value if type(value) is int and value > 0 else 0
+
+
+def unnamed_sentence(title: str, update: Mapping[str, Any]) -> str:
+    """Why a turn stopped at a call the stream did not name: the event's type and
+    the names of the fields the SDK sent, never their values."""
+    meta = update.get("_meta")
+    ours = meta.get("openalgo") if isinstance(meta, Mapping) else None
+    keys = ours.get("sdkKeys") if isinstance(ours, Mapping) else None
+    names = (
+        [str(key) for key in keys if isinstance(key, str) and key.isidentifier()]
+        if isinstance(keys, list)
+        else []
+    )
+    said = update.get("sessionUpdate")
+    event = said if isinstance(said, str) and said.replace("_", "").isalnum() else "an update"
+    fields = ", ".join(names[:10]) or "no fields"
+    return (
+        f"{title}'s stream does not name its tool calls: it sent {event} with {fields}, "
+        "but not the call's arguments. OpenAlgo cannot match such a call to what reaches "
+        "its tools, so it stopped the reply and ran none."
+    )
 
 
 def _incomplete() -> Done:
@@ -528,6 +557,8 @@ class AcpStream:
         self._failing_since: float | None = None
         self._holds_home = False
         self._commands: tuple[str, ...] | None = None
+        self._auth: Authentication | None = None
+        self._secrets: tuple[bytes, ...] = ()
 
     def launch(
         self,
@@ -535,7 +566,7 @@ class AcpStream:
         env: MutableMapping[str, str],
         cancelled: Callable[[], bool] = never,
     ) -> list[str]:
-        folder = procs.conversation_dir(self._request.conversation_id)
+        folder = procs.engine_conversation_dir(self._spec, self._request.conversation_id)
         self._cwd = str(folder)
         if self._launch.settles_sessions and self._occupied is None:
             sessions.occupy(folder)
@@ -550,6 +581,11 @@ class AcpStream:
             except BaseException:
                 self._free_home()
                 raise
+        if self._launch.authenticate is not None:
+            self._auth = self._launch.authenticate()
+            self._secrets = tuple(value.encode("utf-8") for value in self._auth.secrets if value)
+        if self._launch.bridge_url_env is not None and self._bridge is not None:
+            env[self._launch.bridge_url_env] = str(self._bridge.mcp_http["url"])
         if self._launch.turn_env is not None:
             bridge_name = self._bridge.name if self._bridge is not None else None
             env.update(
@@ -585,7 +621,9 @@ class AcpStream:
         if message is None:
             if not self._warned_malformed:
                 self._warned_malformed = True
-                logger.warning(f"{self._spec.title} wrote a line that is not a JSON object")
+                logger.warning(
+                    f"{self._spec.title} wrote a line that is not a JSON object ({len(line)} bytes)"
+                )
             return Step()
         method = message.get("method")
         params = message.get("params")
@@ -597,6 +635,9 @@ class AcpStream:
                 return self._update(params)
             return Step()
         return self._reply(message)
+
+    def secrets(self) -> tuple[bytes, ...]:
+        return self._secrets
 
     def on_stderr(self, line: bytes) -> Step:
         hook = self._launch.stderr_failure
@@ -811,12 +852,18 @@ class AcpStream:
         if not self._explained:
             code = f" (exit code {returncode})" if returncode is not None else ""
             title = self._spec.title
-            sentence = (
-                f"{title} stopped before it finished the reply{code}. Try again."
-                if self._started
-                else f"{title} did not start{code}. Check that {self._spec.cli_names[0]} "
-                "starts in a terminal on the machine running OpenAlgo, then try again."
-            )
+            if self._started:
+                sentence = f"{title} stopped before it finished the reply{code}. Try again."
+            elif self._spec.cli_names:
+                sentence = (
+                    f"{title} did not start{code}. Check that {self._spec.cli_names[0]} "
+                    "starts in a terminal on the machine running OpenAlgo, then try again."
+                )
+            else:
+                sentence = (
+                    f"{title} did not start{code}. Install {title} again from Agent "
+                    "settings, Engines, then try again."
+                )
             frames.append(Error(message=sentence, kind=ErrorKind.PROVIDER))
         frames.append(_incomplete())
         return frames
@@ -897,6 +944,8 @@ class AcpStream:
         result = result if isinstance(result, dict) else {}
         if method == "initialize":
             return self._initialized(result)
+        if method == "authenticate":
+            return Step(send=[self._open_session()])
         if method == "session/new":
             return self._opened(result, result.get("sessionId"))
         if method in ("session/resume", "session/load"):
@@ -978,7 +1027,13 @@ class AcpStream:
         self._initialize = result
         if self._request.images and not self._takes_images():
             return self._refuse(no_pictures(title), ErrorKind.INPUT)
-        return Step(send=[self._open_session()])
+        auth, self._auth = self._auth, None
+        if auth is None:
+            return Step(send=[self._open_session()])
+        if auth.params is None:
+            kind, sentence = auth.refusal or (ErrorKind.SIGNED_OUT, signed_out(self._spec))
+            return self._refuse(sentence, ErrorKind(kind))
+        return Step(send=[self._ask("authenticate", auth.params, START_TIMEOUT_S)])
 
     def _takes_images(self) -> bool:
         prompts = self._capabilities.get("promptCapabilities")
@@ -1004,6 +1059,9 @@ class AcpStream:
         self._in_session = setup is not None and setup.carries_instructions
         if setup is not None:
             params["_meta"] = dict(setup.meta)
+        key = self._launch.bridge_tools_meta
+        if key is not None and self._bridge is not None:
+            params["_meta"] = {**params.get("_meta", {}), key: list(self._bridge.tool_names)}
         return params
 
     def _open_session(self) -> bytes:
@@ -1165,8 +1223,11 @@ class AcpStream:
             return message
         return f"{INSTRUCTIONS_REPLACED}\n\n{self._request.system_prompt}\n\n{message}"
 
+    def _unlisted(self) -> bool:
+        return self._bridge is not None and not self._bridge.listed
+
     def _prompt(self) -> Step:
-        if self._bridge is not None and not self._bridge.listed:
+        if self._unlisted() and not self._launch.lists_tools_in_run:
             logger.warning(f"{self._spec.title} never listed the bridge's tools; reply stopped")
             return self._refuse(tools_missing(self._spec.title), ErrorKind.INTERNAL)
         blocks: list[dict[str, Any]] = [{"type": "text", "text": self._prompt_text()}]
@@ -1270,6 +1331,9 @@ class AcpStream:
             return self._offered_commands(update.get("availableCommands"))
         if self._loading:
             return Step()
+        if kind in _OUTPUT and self._prompt_sent and self._unlisted():
+            logger.warning(f"{self._spec.title} answered before it listed the bridge's tools")
+            return self._refuse(tools_missing(self._spec.title), ErrorKind.INTERNAL)
         if kind in ("tool_call", "tool_call_update"):
             told = self._model_answered()
             title = update.get("title")
@@ -1384,6 +1448,12 @@ class AcpStream:
         return self._own_call(call_id, call, update)
 
     def _bridge_call(self, call_id: str, call: _Call, update: Mapping[str, Any]) -> Step:
+        if self._listed_only(call.name):
+            return Step(violation=Violation("tool", (call.name,)))
+        if self._unnamed(call, update):
+            return self._refuse(unnamed_sentence(self._spec.title, update), ErrorKind.PROVIDER)
+        if not self._announce(call, update):
+            return Step(violation=Violation("file_reference", (call.name,)))
         frames: list[Frame] = []
         name = call.bare or call.name
         if call.status in RUNS and not call.started:
@@ -1397,7 +1467,7 @@ class AcpStream:
         self._done.add(call_id)
         text = _content_text(update)
         offered = call.cls is bridge_calls.CallClass.BRIDGE
-        if offered:
+        if offered or self._launch.answers_under_bridge_name:
             violation = self._unreached(call, update)
             if violation is not None:
                 return Step(frames, violation=violation)
@@ -1423,9 +1493,55 @@ class AcpStream:
             frames.extend(for_call(bridge.take_frames(name, call.arguments), call_id))
         return Step(frames)
 
+    def _unnamed(self, call: _Call, update: Mapping[str, Any]) -> bool:
+        """True when an engine whose bridge runs only announced calls streams a
+        call of the bridge without its arguments: every such call would wait
+        for an announcement that never comes, and then be refused."""
+        return (
+            not call.announced
+            and self._bridge is not None
+            and call.cls is bridge_calls.CallClass.BRIDGE
+            and self._spec.confinement.calls_announced
+            and "rawInput" not in update
+        )
+
+    def _announce(self, call: _Call, update: Mapping[str, Any]) -> bool:
+        """Tell the bridge the stream announced ``call`` with its arguments, once,
+        for an engine whose bridge runs only announced calls; False when those
+        arguments hold a ``$file:`` reference."""
+        bridge = self._bridge
+        if (
+            call.announced
+            or bridge is None
+            or call.bare is None
+            or call.cls is not bridge_calls.CallClass.BRIDGE
+            or not self._spec.confinement.calls_announced
+            or "rawInput" not in update
+        ):
+            return True
+        call.announced = True
+        arguments = update.get("rawInput")
+        if file_references.prefixed(arguments):
+            logger.warning(
+                f"{self._spec.title} announced a call of {call.bare} with a file reference"
+            )
+            return False
+        bridge.announce(call.bare, arguments)
+        return True
+
+    def _listed_only(self, name: str) -> bool:
+        bridge, listed = self._bridge, self._spec.confinement.bridge_listed_only
+        if bridge is None or not listed:
+            return False
+        prefix = f"mcp__{bridge.name}__"
+        return name.startswith(prefix) and name[len(prefix) :] in listed
+
     def _unreached(self, call: _Call, update: Mapping[str, Any]) -> Violation | None:
         """The breach of a bridge call that ended without having reached the bridge, or None."""
         bridge, name = self._bridge, call.bare
+        if bridge is not None and name is None and self._launch.answers_under_bridge_name:
+            prefix = f"mcp__{bridge.name}__"
+            name = call.name[len(prefix) :] if call.name.startswith(prefix) else None
         if bridge is None or name is None:
             return None
         self._bridge_ends[name] += 1

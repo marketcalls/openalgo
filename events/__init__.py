@@ -28,7 +28,11 @@ from events.order_events import (
     OrderUpdateEvent,
     SmartOrderNoActionEvent,
 )
-from events.position_events import AllOrdersCancelledEvent, PositionClosedEvent
+from events.position_events import (
+    AllOrdersCancelledEvent,
+    ClosingOrderPlacedEvent,
+    PositionClosedEvent,
+)
 from events.sandbox_events import (
     SandboxAutoSquareOffEvent,
     SandboxOrderFilledEvent,
@@ -52,6 +56,7 @@ __all__ = [
     "OptionsOrderCompletedEvent",
     "MultiOrderCompletedEvent",
     "PositionClosedEvent",
+    "ClosingOrderPlacedEvent",
     "AllOrdersCancelledEvent",
     "AnalyzerErrorEvent",
     "SandboxOrderFilledEvent",

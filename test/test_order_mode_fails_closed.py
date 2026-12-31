@@ -545,7 +545,7 @@ def scalping_monitor(monkeypatch):
 
     monitor = scalping_monitor_service.ScalpingRiskMonitor()
     monkeypatch.setattr(monitor, "_states", {})
-    monkeypatch.setattr(monitor, "_exit_inflight", set())
+    monkeypatch.setattr(monitor, "_exit_inflight", {})
     monkeypatch.setattr(monitor, "_last_exit_attempt", {})
     monkeypatch.setattr(monitor, "_last_persist", {})
     monkeypatch.setattr(scalping_monitor_service, "EXIT_RETRY_COOLDOWN_SEC", 0.0)

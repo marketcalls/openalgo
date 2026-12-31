@@ -7,7 +7,6 @@ conflicts with eventlet in gunicorn deployments.
 """
 
 import json
-import ssl
 import threading
 import time
 import uuid
@@ -21,6 +20,7 @@ from google.protobuf.json_format import MessageToDict
 
 from database.auth_db import get_auth_token
 from utils.logging import get_logger
+from utils.tls import verified_sslopt
 
 from . import MarketDataFeedV3_pb2
 
@@ -223,7 +223,7 @@ class UpstoxWebSocketClient:
                     # websocket-client needs explicit pings to keep the connection alive,
                     # unlike the async websockets library which has internal keepalive.
                     self.ws.run_forever(
-                        sslopt={"cert_reqs": ssl.CERT_NONE},
+                        sslopt=verified_sslopt(),
                         ping_interval=30,
                         ping_timeout=10,
                     )

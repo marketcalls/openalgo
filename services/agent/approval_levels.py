@@ -172,6 +172,7 @@ class ModelKind:
 
 OPENCODE = "opencode"
 ANTIGRAVITY = "antigravity"
+GROK = "grok"
 GROK_BUILD = "grok_build"
 _ASK_ONLY_MODES: Mapping[str, str] = {
     ASK: "OpenAlgo's bridge asks",
@@ -212,7 +213,10 @@ MODEL_KINDS: Mapping[str, ModelKind] = {
         ModelKind(
             ANTIGRAVITY, "Antigravity", commands=False, reviewer=False, modes=_ASK_ONLY_MODES
         ),
-        ModelKind(GROK_BUILD, "Grok Build", commands=False, reviewer=False, modes=_ASK_ONLY_MODES),
+        ModelKind(GROK, "Grok Build", commands=False, reviewer=False, modes=_ASK_ONLY_MODES),
+        ModelKind(
+            GROK_BUILD, "Grok Build SDK", commands=False, reviewer=False, modes=_ASK_ONLY_MODES
+        ),
     )
 }
 

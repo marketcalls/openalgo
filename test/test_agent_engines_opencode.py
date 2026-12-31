@@ -3052,7 +3052,94 @@ def test_the_listing_offers_openalgos_own_opencode_at_the_checked_release(client
         "bytes": opencode.RELEASE.assets[standalone.release_platform()].size,
         "done": 0,
         "reason": None,
+        "only_own": False,
+        "left": False,
     }
+
+
+def test_removing_its_own_opencode_deletes_every_version_and_refreshes(
+    client, engines, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(standalone, "_states", {})
+    monkeypatch.setattr(standalone, "programs_root", lambda *_a: tmp_path / "programs")
+    for version in ("1.0.0", opencode.MIN_VERSION_2):
+        (tmp_path / "programs" / "opencode" / version / "bin").mkdir(parents=True)
+    refreshed = threading.Event()
+    monkeypatch.setattr(
+        agent_routes.engine_discovery, "request_refresh", lambda *_a, **_k: refreshed.set()
+    )
+
+    status, body = ask(client, "delete", f"{ENGINES}/opencode/install")
+
+    assert status == 202, body
+    assert refreshed.wait(10)
+    assert not (tmp_path / "programs" / "opencode").exists()
+    assert (tmp_path / "programs").is_dir()
+    assert opencode_row(client)["own_copy"]["state"] == "absent"
+
+
+def test_remove_keeps_the_program_another_install_still_uses_and_says_so(
+    client, engines, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(standalone, "_states", {})
+    monkeypatch.setattr(standalone, "programs_root", lambda *_a: tmp_path / "programs")
+    (tmp_path / "programs" / "opencode" / opencode.MIN_VERSION_2 / "bin").mkdir(parents=True)
+    monkeypatch.setattr(agent_routes.engine_leftovers, "shared", lambda _spec: True)
+    refreshed = threading.Event()
+    monkeypatch.setattr(
+        agent_routes.engine_discovery, "request_refresh", lambda *_a, **_k: refreshed.set()
+    )
+
+    status, body = ask(client, "delete", f"{ENGINES}/opencode/install")
+
+    assert status == 202, body
+    assert refreshed.wait(10)
+    assert (tmp_path / "programs" / "opencode" / opencode.MIN_VERSION_2).is_dir()
+    copy = opencode_row(client)["own_copy"]
+    assert copy["state"] == "kept"
+    assert "Another OpenAlgo install on this computer still uses" in copy["reason"]
+
+
+@pytest.mark.parametrize("what", ["turn", "sign_in"])
+def test_remove_is_refused_while_a_chat_answers_or_a_sign_in_runs(
+    client, engines, monkeypatch, tmp_path, what
+):
+    monkeypatch.setattr(standalone, "_states", {})
+    monkeypatch.setattr(standalone, "programs_root", lambda *_a: tmp_path / "programs")
+    kept = tmp_path / "programs" / "opencode" / opencode.MIN_VERSION_2 / "bin"
+    kept.mkdir(parents=True)
+    busy = SimpleNamespace(spec=SimpleNamespace(kind="opencode"))
+    monkeypatch.setattr(
+        agent_routes.engine_run, "running", lambda: [busy] if what == "turn" else []
+    )
+    signing_in = SimpleNamespace(live=what == "sign_in")
+    monkeypatch.setattr(
+        agent_routes._device_login(), "status", lambda _kind: signing_in, raising=True
+    )
+
+    status, body = ask(client, "delete", f"{ENGINES}/opencode/install")
+    monkeypatch.undo()
+
+    assert status == 409, body
+    assert ("is answering" if what == "turn" else "sign-in is running") in json.dumps(body)
+    assert kept.is_dir()
+    assert not standalone.removing("opencode")
+
+
+def test_a_turn_and_an_install_are_refused_while_remove_runs(monkeypatch):
+    spec = opencode.SPEC
+    release = spec.release
+    assert release is not None
+    monkeypatch.setattr(
+        standalone,
+        "_states",
+        {spec.kind: standalone.InstallState("removing", release.version, 1)},
+    )
+
+    assert standalone.start_install(spec, lambda: None) is False
+    claimed: Any = SimpleNamespace(spec=spec)
+    with pytest.raises(engine_run.EngineUnavailable, match="removing"):
+        engine_run._try_claim(claimed, "1")
 
 
 def test_its_own_opencode_installs_once_at_a_time_and_says_why_it_failed(

@@ -75,7 +75,6 @@ from database.agent_vault import SecretUnreadable, unreadable_sentence
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
 from limiter import limiter
-from services.agent import attachments as agent_attachments
 from services.agent import (
     approval_levels,
     automation_switches,
@@ -127,6 +126,7 @@ from services.agent import (
     watches,
     whatsapp_chat,
 )
+from services.agent import attachments as agent_attachments
 from services.agent import channels as agent_channels
 from services.agent import events as agent_events
 from services.agent import settings as agent_settings
@@ -142,8 +142,10 @@ from services.agent.engines import chat as engine_chat
 from services.agent.engines import confinement as engine_confinement
 from services.agent.engines import discovery as engine_discovery
 from services.agent.engines import keys as engine_keys
+from services.agent.engines import leftovers as engine_leftovers
 from services.agent.engines import retest as engine_retest
 from services.agent.engines import run as engine_run
+from services.agent.engines import set_up as engine_set_up
 from services.agent.engines import standalone as engine_standalone
 from services.agent.engines.acp import sessions as engine_sessions
 from services.agent.engines.chat import ENGINE_MODEL_REFUSED, ENGINE_PROVIDER_KIND
@@ -294,14 +296,14 @@ REPORT_KEPT = (
     "never removed. Reload the chat, then try again from a message after the report."
 )
 BUILTIN_BOT_PARAM = bots.BUILTIN_REF
-#: The agent panel on /trading is the built-in bot, and asks only in its chats.
+#: The agent panel on /charts is the built-in bot, and asks only in its chats.
 TRADING_PANEL_BOT = (
-    "The agent panel on the trading page is the OpenAlgo bot. Open this chat on the Agent "
+    "The agent panel on the Charts page is the OpenAlgo bot. Open this chat on the Agent "
     "page to ask its own bot."
 )
 NOT_A_PANEL_CHAT = (
     "This chat was opened on the Agent page. Continue it there; the agent panel on the "
-    "trading page continues only the chats opened beside the chart."
+    "Charts page continues only the chats opened beside the chart."
 )
 REQUEST_NOT_FOUND = "Request not found"
 
@@ -2547,9 +2549,16 @@ def _engine_snapshot(
         "testing": engine_confinement.testing(spec.kind) or engine_retest.running(spec.kind),
         "test_waiting": engine_retest.waiting(spec.kind),
         "last_test": engine_retest.last_test(spec.kind),
-        "test_refusal": engine_chat.test_unready(spec) or engine_retest.no_api_key(),
-        "tests_after_sign_in": engine_retest.tests_after_sign_in(spec, confinement),
-        "tests_on_set_up": not changed and engine_retest.tests_on_set_up(spec, confinement),
+        "test_refusal": (
+            engine_set_up.under_way(spec)
+            or engine_chat.test_unready(spec)
+            or engine_retest.no_api_key()
+        ),
+        "tests_after_sign_in": engine_set_up.test_follows(spec),
+        "test_paid_with": engine_set_up.paid_with(spec, _sign_in_method(row)),
+        "set_up_step": engine_set_up.next_step(spec),
+        "signing_in": engine_set_up.signing_in(spec),
+        "checking": engine_set_up.checking(spec),
         "confinement_reason": (
             saved.get("confinement_reason") if confinement == "cannot_confine" else None
         ),
@@ -2558,7 +2567,7 @@ def _engine_snapshot(
         "sandbox_blocked": bool(row["sandbox_blocked"]),
         "enabled": bool(saved.get("enabled")),
         "switched_off": engine_chat.switched_off(spec),
-        "reason": row["reason"],
+        "reason": row["reason"] or engine_set_up.does_not_start(spec),
         "install_command": install,
         "sign_in_kind": sign_in.kind,
         "sign_in_account": sign_in.account_label,
@@ -2568,6 +2577,7 @@ def _engine_snapshot(
         "sign_in_per_provider": sign_in.per_provider,
         "sign_ins": spec.sign_ins() if spec.sign_ins is not None else [],
         "can_sign_out": device_login.can_sign_out(spec.kind) and unavailable is None,
+        "holds_sign_in": sign_in.browser is not None and sign_in.browser.holds(spec.kind),
         "signs_in_own_home": sign_in.terminal_in_own_home,
         "link_hosts": device_login.link_hosts(spec.kind) if started else [],
         "docs_url": row["docs_url"],
@@ -2667,6 +2677,13 @@ def _sign_in_flow(spec: EngineSpec, raw: Any) -> dict[str, Any]:
     if pasted is not None:
         code = None
         url = pasted.accept_link(raw_url) if state == "pending" else None
+    elif spec.sign_in.kind == "browser":
+        code = None
+        url = (
+            spec.sign_in.accept_link(raw_url)
+            if state == "pending" and isinstance(raw_url, str)
+            else None
+        )
     else:
         code = (
             raw_code
@@ -2745,9 +2762,9 @@ def refresh_engines():
 
     Returns at once. While a refresh runs, one more is queued behind it
     however many times this is called. The body may name the engine
-    (``{signed_in: kind}``) whose terminal sign-in the trader just did: found
-    signed out before, it then has its first safety Test once the check finds
-    it signed in.
+    (``{signed_in: kind}``) the trader just installed or signed in to in a
+    terminal: found missing or signed out before, it then has its first safety
+    Test once the check finds it signed in.
 
     Returns:
         202 ``{data: {refreshing: true}}``; 404 for an unknown engine.
@@ -2759,7 +2776,7 @@ def refresh_engines():
     spec = None
     if signed_in is not None:
         if not isinstance(signed_in, str):
-            return _error("Name the engine you signed in to.", 400)
+            return _error("Name the engine you installed or signed in to.", 400)
         spec, refusal = _engine_spec_or_404(signed_in)
         if refusal:
             return refusal
@@ -2767,7 +2784,7 @@ def refresh_engines():
     if refusal:
         return refusal
     try:
-        if spec is not None and _reads_signed_out(spec):
+        if spec is not None and _waited_for_the_trader(spec):
             engine_retest.ask_for_test(spec)
         engine_discovery.request_refresh(engine_discovery.saved_cli_paths(settings))
     except Exception:
@@ -2778,32 +2795,58 @@ def refresh_engines():
 
 @agent_bp.route("/api/engines/<kind>/set-up", methods=["POST"])
 @check_session_validity
-@_api_limit
+@_test_limit
 def set_up_engine(kind: str):
-    """The trader pressed Set up on the engine's row. One found signed in and never tested
-    then has its first safety Test, which spends one short request on its account;
-    anything else is left as it is.
+    """The trader pressed Set up on the engine's row. The body is ``{step, test}``, the
+    snapshot's ``set_up_step`` and ``tests_after_sign_in`` that row showed: ``install`` its
+    own copy, start its ``sign_in``, or run its ``test``, which spends one short request.
+    ``test`` false lets no safety Test follow the first two. A step that is no longer the
+    next one is not taken, and the answer shows how the engine stands. Returns at once.
 
     Returns:
-        202 ``{data: EngineSnapshot}``; 404 for an unknown engine.
+        202 ``{data: EngineSnapshot}``; 404 for an unknown engine; 400 or 409 with the
+        trader's sentence for a body that lacks either or a sign-in that cannot start.
     """
     spec, refusal = _engine_spec_or_404(kind)
     if refusal:
         return refusal
+    body, refusal = _json_body(optional=True)
+    if refusal:
+        return refusal
+    shown, test = body.get("step"), body.get("test")
+    if (
+        not isinstance(shown, str)
+        or shown not in list(engine_set_up.Step)
+        or not isinstance(test, bool)
+    ):
+        return _error("Load this page again, then press Set up.", 400)
+    settings, refusal = _saved_engines()
+    if refusal:
+        return refusal
     try:
-        engine_retest.ask_on_set_up(spec)
-        settings, refusal = _saved_engines()
-        if refusal:
-            return refusal
+        engine_set_up.take(
+            spec,
+            engine_set_up.Step(shown),
+            engine_discovery.saved_cli_paths(settings),
+            test=test,
+        )
         return _ok({"data": _one_engine(settings, spec.kind)}, 202)
-    except Exception:
+    except Exception as exc:
+        refused = _refusal_response(exc)
+        if refused:
+            return refused
         logger.exception("Could not set up engine %s", spec.kind)
-        return _error(f"OpenAlgo could not start the safety test for {spec.title}. Try again.", 500)
+        return _error(f"OpenAlgo could not set up {spec.title}. Try again.", 500)
 
 
-def _reads_signed_out(spec: EngineSpec) -> bool:
+def _waited_for_the_trader(spec: EngineSpec) -> bool:
+    """Whether the engine was last found missing or signed out, for the trader to see to."""
     state = engine_discovery.current_state(spec.kind)
-    return state is not None and state.sign_in is not None and state.sign_in.signed_in is False
+    if state is None:
+        return False
+    return state.installed is False or (
+        state.sign_in is not None and state.sign_in.signed_in is False
+    )
 
 
 @agent_bp.route("/api/engines/<kind>/install", methods=["POST"])
@@ -2824,13 +2867,57 @@ def install_engine(kind: str):
         return refusal
     if engine_standalone.offered(spec) is None:
         return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
+    never = engine_discovery.never_runs_here(spec)
+    if never is not None:
+        return _error(never, 409)
+    if not engine_set_up.install(spec):
+        return _error(f"OpenAlgo is installing {spec.title} already.", 409)
+    return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
+
+
+@agent_bp.route("/api/engines/<kind>/install", methods=["DELETE"])
+@check_session_validity
+@_test_limit
+def remove_engine(kind: str):
+    """Remove the engine's own copy and what it left on this machine: its chats'
+    working folders and homes, and on Windows their app containers and every
+    grant it made. Its sign-in stays. Returns at once, like Install.
+
+    Returns:
+        202 ``{data: {own_copy}}``; 404 for an engine with no copy of its own;
+        409 while it installs or removes, or while one of its chats answers.
+    """
+    spec, refusal = _engine_spec_or_404(kind)
+    if refusal:
+        return refusal
+    if engine_standalone.offered(spec) is None:
+        return _error(f"OpenAlgo has no {spec.title} of its own for this system.", 404)
     settings, refusal = _saved_engines()
     if refusal:
         return refusal
     paths = engine_discovery.saved_cli_paths(settings)
-    started = engine_standalone.start_install(spec, lambda: engine_discovery.request_refresh(paths))
-    if not started:
-        return _error(f"OpenAlgo is installing {spec.title} already.", 409)
+
+    def busy() -> str | None:
+        if any(run.spec.kind == spec.kind for run in engine_run.running()):
+            return (
+                f"A {spec.title} chat is answering. Stop it or let it finish, "
+                "then choose Remove again."
+            )
+        if _device_login().status(spec.kind).live:
+            return (
+                f"A {spec.title} sign-in is running. Finish or cancel it, then choose Remove again."
+            )
+        return None
+
+    refused = engine_standalone.start_remove(
+        spec,
+        lambda: engine_leftovers.everything(spec),
+        lambda: engine_discovery.request_refresh(paths),
+        busy=busy,
+        shared=lambda: engine_leftovers.shared(spec),
+    )
+    if refused is not None:
+        return _error(refused, 409)
     return _ok({"data": {"own_copy": engine_standalone.state_of(spec)}}, 202)
 
 
@@ -6164,6 +6251,7 @@ def delete_conversation(conversation_id: int):
         return _error(message or "Could not delete the conversation", code)
     engine_chat.forget_conversation(conversation_id)
     engine_sessions.tidy(engine, conversation_id)
+    engine_leftovers.after_delete(engine, conversation_id)
     media_store.forget_conversation(conversation_id)
     mcp_app_store.forget_conversation(conversation_id)
     agent_events.inbox_changed()

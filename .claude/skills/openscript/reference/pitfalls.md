@@ -120,7 +120,7 @@ three   = req.timeframe("3", close)    // the last 3 minute bar closed by each c
 ```
 
 From openalgo-script 0.9.0 an intraday read is not limited to whole multiples
-of the chart's interval. On `/trading` charts and in backtests, fifteen and
+of the chart's interval. On `/charts` charts and in backtests, fifteen and
 twenty five minutes on a ten minute chart, and three, are built from finer bars
 the terminal fetches. A strategy **deployed to run on the server** still reads
 whole multiples only: the runner serves no extra bars, so a fifteen minute read
@@ -131,7 +131,7 @@ to save the script again does not help. Write a whole multiple of the interval
 the strategy will be deployed on if it is going to run live.
 
 The runner serves no other instrument either. A `req.symbol` read draws on a
-`/trading` chart and in a backtest, and a deployed strategy that makes one is
+`/charts` chart and in a backtest, and a deployed strategy that makes one is
 refused when it starts.
 
 Since 0.9.0 an intraday read starts at the session open, 09:15 on NSE: a sixty
@@ -178,7 +178,7 @@ nothing is fetched, and the read is absent while `req.error` names the
 interval. A bare count of minutes is spelled differently and is fetched. A
 timeframe setting (`kind = "interval"`) stores the spelled form, so a trader who
 picks such an interval in the settings dialog meets this too. Backtests on
-`/trading` fetch these reads. The chart fix is in the openscript repository for
+`/charts` fetch these reads. The chart fix is in the openscript repository for
 its next release; delete this entry when the pin moves past 0.9.0.
 
 ### A crossing level kept in `var` can be weeks old

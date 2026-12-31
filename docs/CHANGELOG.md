@@ -8,6 +8,173 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Firstock: symbols missing from the master contract
+
+- **Symbols that share a token number with another exchange are kept**, among them
+  BSE200, BSEAUTO and BSEMETAL. Only the first exchange's symbol used to be stored.
+- **Download the master contract again** to get them.
+
+### Firstock: live prices recover and close cleanly
+
+- **A server that does not answer no longer freezes the feed.** Connecting stops
+  after 10 seconds without a reply and is tried again. It used to wait for good.
+- **Disconnecting always ends the feed**, also in the middle of connecting.
+- **Firstock's security certificate is checked** before the login is sent.
+
+### Firstock: a refused order says why
+
+- **The reason Firstock gives is shown**, such as an IP address that is not on its
+  list. It used to say only "Failed to place order".
+- **A refused order is never reported as placed.**
+
+### Firstock: live order updates
+
+- **Order updates arrive on their own** when an order is accepted, filled,
+  rejected or cancelled, on a connection separate from live prices.
+- **A fill whose update has no price** is priced from Firstock's order book.
+- **An order refused before Firstock creates it**, for example over the IP address,
+  sends no update. The reason is in the reply to the order.
+
+### Firstock: charts and history
+
+- **Daily candles carry the right date.** They were dated one day early, so
+  Monday's candle showed on Sunday. Daily Firstock data already downloaded in
+  Historify has the wrong dates: delete it and download it again.
+- **Today's daily candle is there while the market is open**, from the live quote.
+- **45m and 4h charts load.** Firstock sends a few candles outside market hours,
+  and one was enough to stop the chart.
+- **"History contains an invalid candle" is gone.** Days without a trade are left
+  out, and a volume below zero is shown as zero.
+- **Long ranges load much faster**, in a few requests instead of hundreds.
+- **History has open interest** for futures and options. It was always zero.
+- **Daily volume of NSE futures and options is in units**, like every other
+  interval. It was in lots.
+- **The first day asked for is included** in daily candles. It was left out.
+- **A failed request is now an error.** It used to leave a gap in the candles, or
+  an empty chart, without saying so.
+- **4h is no longer offered as a Firstock interval**, because Firstock has none.
+  The chart builds its 4h candles from 2h.
+
+### Firstock: trade-to-trade shares and indices have the right type
+
+- **NSE trade-to-trade (BE) shares and all indices are stored as EQ**, as OpenAlgo
+  expects. They had types of their own, so a search by type EQ missed them.
+  Download the master contract once after updating to correct the saved symbols.
+
+### Firstock: a steadier live feed
+
+- **The feed comes back after a long outage.** It used to stop for good after five
+  failed tries, about 20 seconds. It now keeps trying, waiting up to a minute
+  between tries, and stops only when Firstock refuses the login.
+- **Closing an option chain sends one unsubscribe message** instead of one for
+  each symbol.
+- **Prices reach the screen faster when many symbols are open.**
+
+### Firstock: seconds charts and OCO orders
+
+- **Charts and the history API have 1s, 5s, 15s and 30s candles**, and 2m and 3h.
+  Firstock keeps seconds candles for the last two market days only. A full day of
+  1s candles takes 23 requests, so it loads more slowly than other intervals.
+- **Do not add up 1s volume.** In a second with no trade Firstock repeats the
+  candle before it, volume included, and OpenAlgo passes it on as received.
+- **1h and 2h are asked for by the names Firstock now publishes.**
+- **OCO orders through the GTT endpoints**: place, modify and cancel a stop-loss
+  and a target together. Firstock has no single trigger, so SINGLE is refused.
+- **Not available:** a list of OCO orders, because Firstock does not share one. The
+  GTT tab says so. Keep the trigger ID to modify or cancel from OpenAlgo, or use
+  the Firstock app.
+- **Upgrade from 2.0.4.4:** there is nothing to set.
+
+### NSE freeze limits for the indices and every F&O stock
+
+- **The limits are NSE's of December 2026.** The indices follow circular
+  NSE/FAOP/77683 (30 November 2026), the stocks NSE's Quantity Freeze file. The
+  stock limits OpenAlgo carried until now were a year old.
+- **BANKNIFTY is 600, down from 900, and FINNIFTY 1,200, down from 1,800.** That
+  is 20 lots in one order for either. NIFTY (1,800), MIDCPNIFTY (2,800),
+  NIFTYNXT50 (600) and NIFTYFPI (8,500) stay.
+- **55 stocks have a lower limit and 70 a higher one.** SBIN is 22,500, down from
+  30,000, and RELIANCE 20,000, up from 15,000. NSE does not take an order above
+  its limit, so Charts, Scalping and tools that read `freeze_qty` could send one
+  that was too large.
+- **36 symbols that are new in F&O have a limit now**, such as ADANIPOWER, SWIGGY
+  and GROWW, and LTM and ICICILIFE under their new names. New installs no longer
+  carry the 20 that are gone.
+- **Upgrade from 2.0.4.4:** run `uv run migrate_all.py` in `upgrade` as with every
+  update, then restart OpenAlgo. A limit you set yourself on the Freeze Quantities
+  page stays as it is and is listed in the output, and one you deleted stays
+  deleted. Only on this first run, one equal to a limit OpenAlgo shipped before is
+  taken for OpenAlgo's own. `migrate_qty_freeze.py` replaces
+  `migrate_qty_freeze_nov_2026.py`, and `uv run migrate_qty_freeze.py --status`
+  shows what it would change.
+
+### Order Book and Trade Book by strategy
+
+- **A Strategy column in both books**, in Live and in Sandbox, says which strategy
+  sent each order, or which page of OpenAlgo you placed it from, in the same words
+  as the Positions page. **Manual** is an order OpenAlgo has no record of sending.
+- **Filter by strategy** in Filters, off until you choose one. The counts follow
+  it, and Export writes the strategy as the last column.
+- **Cancel All says how many open orders your filters hide**, because it cancels
+  those too.
+- **An order of Close All reads Square-off**, in Live as in Sandbox. At Fyers,
+  CoinDCX, Paytm and Pocketful it reads Manual in Live, because OpenAlgo gets no
+  order numbers for it there.
+- **Order Book and Trade Book refresh by themselves after Close and Close All in
+  Live**, as they did in Sandbox.
+- **Upgrade from 2.0.4.4:** there is nothing to set. Orders of the last 30 days
+  have their strategy at once.
+
+### The charting page is now Charts, at `/charts`
+
+- **Charts replaces Trading** as the page's name in the side rail, the top bar,
+  the phone bar and the tag on an agent chat opened beside the chart. Its
+  address is `/charts`.
+- **Old links keep working.** `/trading` in a bookmark, a chat or an alert opens
+  `/charts` with the symbol, or the agent chat, the link names.
+- **Upgrade from 2.0.4.4:** there is nothing to set. Layouts, drawings, studies,
+  alerts and watchlists stay as they are.
+
+### A shorter account menu beside the side rail
+
+- **The menu at the top right no longer repeats the side rail.** Beside the rail,
+  and on a phone, it holds Profile, API Key, Connected devices and Logout; the
+  rail and the phone menu list everything else.
+- **With the Top bar style and in the charting terminal it still lists every
+  page the bar has no tab for**, now under the rail's headings. No page is
+  harder to reach than before.
+- **Upgrade from 2.0.4.4:** there is nothing to set. If you opened a page such as
+  Holdings or Flow Editor from this menu, it is in the side rail.
+
+### A calmer frame: the fold icon at the top, scroll bars only while scrolling, no striped line
+
+- **The side rail folds from its top.** The icon beside the OpenAlgo name
+  replaces **Collapse** at the foot. Folded, the logo turns into the open icon
+  under the mouse; click it to open the rail. On a touch screen the open icon
+  always shows. The rail stays as you left it, as before.
+- **Scroll bars show only while you scroll**, on every page, and hide again a
+  moment later. Moving the mouse to a bar's place at the edge shows it too, so
+  it can still be dragged. Nothing on the page moves when a bar shows.
+- **The striped line along the top edge in Sandbox mode is gone.** The petrol
+  colours, the dashed lines and the mode label in the bar still tell a Sandbox
+  screen from a live one.
+- **Upgrade from 2.0.4.4:** there is nothing to set. Folded, the logo no longer
+  leads to the Dashboard; the first icon below it does.
+
+### orjson removed
+
+- **OpenAlgo no longer installs orjson**, which has known vulnerabilities, one
+  of them critical (GHSA-x24x-6cph-g679, GHSA-8w9h-qcf8-jg86, GHSA-xx49-6mph-j9xm), and no
+  fixed release. Only kaleido, which draws the Telegram `/chart` images, needed
+  it; kaleido 1.5.2 with choreographer 1.4.0 does not. The charts look the same.
+- **Upgrade from 2.0.4.4:** there is nothing to set. After the normal update
+  OpenAlgo no longer uses orjson. Docker, Windows, macOS and local installs also
+  remove it then; an Ubuntu server removes its leftover copy at the update after
+  that. A strategy of your own that imports orjson stops working once it is
+  removed: use Python's `json` instead.
+- **axios 1.22.0** closes GHSA-6746-99mh-37fc and GHSA-26pv-57r2-4g6r in the web
+  pages. Two packages that only build them, domutils and postcss-selector-parser, are raised as well.
+
 ### Dashboard charts in the assistant's answers
 
 A view the assistant draws can now be a whole dashboard: headline numbers,
@@ -24,7 +191,7 @@ your own data or on figures from a web page it opened.
   price, inflation, a volume in tonnes or a company's P&L statement may come
   from the web, labelled.
 - Before-and-after, interval and distribution charts stay readable on a phone
-  and in the /trading panel: each row's name and value stand above its plot.
+  and in the /charts panel: each row's name and value stand above its plot.
 - A report sent to Telegram, WhatsApp, Slack or Discord carries the figures the
   assistant wrote into a dashboard as its cards show them: the same totals,
   units, order and rows, with a count of the rows a card hides. It says first
@@ -101,20 +268,38 @@ one-time code. Neither needs a public address.
 
 ### AI engines: install, sign in, ready
 
-- **An AI engine tests itself after you sign in.** Setting up an engine is now
-  install, sign in, ready: its safety check starts by itself once, on one
-  short request, and the card shows "Checking safety" and then "Ready". An
-  engine you signed in to somewhere else waits until you press Set up on its
-  row, which says so and then starts the same check. A check
-  that does not pass is not repeated by itself. One that could not start says
-  why on the engine's row, and Set up or Test tries it again. Without an
+- **One button sets an engine up.** Set up on an engine's row takes the next
+  step still missing, and the row says what that is and what it costs before
+  you press:
+  - OpenCode is downloaded for you (the row shows the size and then how far it
+    is), and its safety check follows by itself. OpenAlgo first looks for it on
+    your machine once more, and downloads nothing when you installed it since.
+  - Codex and Antigravity show their sign-in link at once, and the check
+    follows once you have signed in.
+  - An engine found signed in is checked.
+  - Claude Code, Codex and Antigravity are still installed with their maker's
+    own command, and Claude Code is signed in to in a terminal: the card shows
+    the command, and Check again goes on from there.
+  - The card lists install, sign in and safety test, and where each stands.
+    Close the page, restart OpenAlgo or lose the connection, and the same button
+    goes on from the step still missing. A step that stopped says why.
+  - On an engine you switched off, Set up only opens the card.
+  - The engine's name opens and closes its card and starts nothing. While the
+    card is open, its button reads Close and only closes it.
+  - The row says whether the check is paid with an account or an API key.
+- **An AI engine tests itself after you set it up.** Its safety check starts by
+  itself once, on one short request, and the card shows "Checking safety" and
+  then "Ready". A check that does not pass is not repeated by itself. One that
+  did not finish says why on the engine's row, and Set up or Test runs it
+  again. Without an
   OpenAlgo API key, which the check needs, the row says so. Turn all of this off with
   "Test engines automatically", which was "Re-test engines automatically
   after they update"; if you had that off, it stays off for sign-ins too.
 - **An engine that passed its safety check is ready for chats.** The "Use for
   chats" switch is gone for every engine: its models are in the model menu as
-  soon as it passes. An engine that fails answers no chat until it passes. To
-  stop using one, sign it out.
+  soon as it passes. An engine that fails answers no chat until it passes. An
+  engine is only used where you pick it. Signed out, it leaves the menu; OpenCode
+  answers on its free models without a sign-in, so it stays there.
 - **Every engine's card has a Test button**, with how the last test ended,
   when, and whether you or OpenAlgo started it. When it cannot run yet, the
   card says why. Version, program, models, sign out and the program path are
@@ -124,7 +309,10 @@ one-time code. Neither needs a public address.
 - **Upgrade from 2.0.4.4:** nothing to run, and updating OpenAlgo tests no
   engine that never passed.
   - An engine you had turned on stays on, with its models.
-  - An engine you had turned off stays off. No chat, bot or routine set to it
+  - An engine you had turned off stays off, also when you deleted its models
+    and chats, unless you had tested it again after you turned it off and then
+    deleted them: what 2.0.4.4 saved cannot tell that one from an engine that
+    was never on. No chat, bot or routine set to an engine that is off
     runs, and OpenAlgo never tests it by itself, even after its program updates.
     Its row says "Off". Press Test on its card to use it again: once it passes,
     everything set to it runs on it again.
@@ -167,7 +355,7 @@ one-time code. Neither needs a public address.
 Each bot has one approval level, Ask for approval, Approve for me or Full
 access, that decides when any of its tools asks you: OpenAlgo's own tools,
 connector tools and commands. A chat can choose its own level from its
-composer, also while the bot is working, and the /trading Assistant panel
+composer, also while the bot is working, and the /charts Assistant panel
 shows the built-in bot's. The command levels are now this one setting.
 
 - **Full access** runs strategy, OpenScript and flow saves and commands
@@ -199,16 +387,502 @@ shows the built-in bot's. The command levels are now this one setting.
     once you come forward, and asks for the rest until you choose "As the bot"
     again in that chat.
 
+### Scalping: a stop-loss exit is never sent twice
+
+For the stops you set on `/scalping`, with every broker.
+
+- **A stop no longer sells more than you hold.** If the broker's answer to the
+  exit order was lost or unclear, the stop used to send the whole exit again
+  after 3 seconds, which could leave you with a new position the other way.
+  An order that may have reached the broker is now never sent again.
+- **"Needs you".** When OpenAlgo cannot tell what became of an order, the stop
+  stays on the row, stops firing by itself, and tells you how much went out and
+  what to check. Look at the order book, then press **Close** or **Arm again**.
+  If the price is beyond the stop, Arm again closes the position at once.
+- **When the broker does not answer, you hear of it after 10 seconds**, once for
+  each exit, not only when the wait is over, which can take minutes. Wait for the
+  next message before you close anything yourself: it says how the exit ended, and
+  it also comes when you closed the position or removed the stop meanwhile.
+- **You hear of it wherever you are.** That message is sent at once, stays on
+  every page of OpenAlgo until you close it, and goes to Telegram, WhatsApp,
+  Slack and Discord where you have alerts for orders switched on. It is sent
+  twice more, after 5 and 15 minutes, while the position is still open, and again
+  when OpenAlgo restarts. An order without a clear answer is no longer called
+  rejected in an alert, and a split order that has one is titled "Split Order
+  Needs You".
+- **Moving the stop while it is selling does not sell twice.** A stop you save
+  while its exit is on its way goes with that exit. It takes over for whatever the
+  broker refused. So does a new level for the same position while the refused part
+  is tried again, or up to two minutes later. What you added meanwhile is then not
+  sold, and you are told on your phone too. Saved later, a stop covers all that is
+  open.
+- **After an exit has ended, a stop of the same contract and product waits
+  3 seconds before it can fire**, whatever the result, so that the broker's
+  position book can catch up. If you enter again within those 3 seconds and the
+  new stop is hit, its exit goes out when they are over.
+- **"Trying again".** An order the broker refused is tried again while the price
+  is beyond the stop, after 3 seconds and then less often, up to once a minute.
+  You are told after about a minute and a half, and again when it goes through.
+  If you close the position in your broker's app meanwhile, remove the stop in
+  OpenAlgo first: the position book can be late, and the stop would sell again.
+- **A large exit that went out in part is finished, not repeated.** Above the
+  exchange's freeze limit an exit is several orders. When some were accepted and
+  some refused, the stop was removed with part of the position open. The refused
+  part now follows.
+- **A position book that cannot be read is no longer taken for a closed
+  position**, which removed the stop. This includes an expired session or a
+  server error at Flattrade.
+- **Close and the stop no longer sell the same part.** An accepted Close takes
+  its stop with it at once, so a price that reaches the stop a moment later sells
+  nothing again. A stop that is selling sends no further order once you press
+  Close, Close all or F6. Your Close sends the rest right away and leaves out what
+  the stop has sold, what is still on its way and what got no clear answer, and it
+  says so. If the broker refuses your Close, the stop goes on, also with a part
+  that was refused.
+- **You hear of whatever is left open without a stop.** What you buy while the stop
+  or your Close is closing a position has no stop once that is done. You are told
+  how much it is, on your phone too: at once where OpenAlgo knows it, or after it
+  has looked at the position 3 seconds later. With some brokers the position book
+  is later than that and still shows what was closed. The message says so.
+- **The same holds in Analyze mode.** A Close next to a stop that is selling no
+  longer sells the same part twice there either.
+- **An order without a clear answer is only sent again when you say so.** Look in
+  your order book first. A Close you press 3 seconds or more after you were told
+  sends it again.
+- **After a Close without a clear answer a stop that has not fired stays on**, and
+  sends nothing for 30 seconds, until the position book shows what became of it.
+  You are told at once.
+- **Removing a stop stops it**, also in the middle of an exit of several orders.
+  You are told what went out and how much is still open without a stop.
+- **A second press on Close sends nothing** until the first has its answer, and for
+  3 seconds after that it leaves out what the first has closed. What you bought in
+  between on the Scalping page can be closed at once. Close all leaves out a
+  position you are closing already, and says so.
+- **Close all does not hold up your other positions.** When the broker hangs on one
+  of them, the stops and the Close buttons of the others go on working, also while
+  Close all is still under way.
+- **A switch between Live and Analyze ends what waits.** When you switch while a
+  stop or a Close waits, it sends nothing more, and a Close says so. What you buy
+  or sell on the Scalping page counts as open only in the mode that carried the
+  order out. An order that waits for your approval is listed in the mode you
+  pressed it in.
+- **Close all waits 5 seconds at most for the position book.** If that cannot be
+  read, nothing is sent, your stops go on, and the message says so.
+- **Close, Close all and F6 report a success only when every order was
+  accepted.** Otherwise they say how much went out.
+- **Set in the Risk column no longer crashes the page** with Zerodha and the
+  other brokers that send the average price as text.
+- **A stop that could not be saved or removed is no longer shown as if it were.**
+  The row goes back to what OpenAlgo has, and an error stays on the page until you
+  close it.
+- **A split order says "2 of 2 SELL orders placed for ..."**, as an error when
+  fewer were placed. It used to look the same either way.
+- **Upgrade from 2.0.4.4:** nothing to run. OpenAlgo adds one small table when it
+  starts. Your saved stops stay as they are, and they fire even where that table
+  cannot be added.
+
+### Scalping: every stop on the page is watched
+
+A stop-loss, target or trailing stop could be shown on `/scalping` although
+nothing watched its price, so it did not fire.
+
+- **After a switch between Analyze and Live**, the stops of the mode you switch
+  to are watched at once, wherever you switch: page, API, Telegram or assistant.
+  Before, that took until you saved or removed a stop.
+- **When OpenAlgo starts before the broker login**, the stops are watched within about a
+  minute after you log in. Before, that also took until the next save.
+- **When the feed refuses a contract, or another part of OpenAlgo unsubscribes
+  it**, OpenAlgo asks for its prices again. A stop that has none is named once in
+  the log.
+- **After a new broker login or a new API key**, stops and strategies get their
+  live prices back by themselves, within about half a minute of the login. While
+  the broker is logged out, OpenAlgo no longer keeps signing in with the old token.
+- A trailed level stays where it was after a switch there and back, and a stop
+  never acts in the other mode.
+- If the stops cannot be read, `/scalping` says so instead of showing none, and
+  those watched so far stay on.
+- **A stop that was stored is called saved**, also when the database fails right
+  after it. Before, the page said that it had failed, and nothing watched it.
+- **A second install on one server** (`install-multi.sh`) now takes the prices for
+  these stops and for strategies from its own feed, not from the first install's.
+
+### The Positions page shows which strategy holds what
+
+- **A Strategy column names who holds each position**: a strategy, the page of
+  OpenAlgo you placed the order from, such as **Charts**, **Scalping** or **Option
+  Chain**, or several of them. An order that reached OpenAlgo without a strategy's
+  name reads **OpenAlgo**. **Manual** is only the part that no order of OpenAlgo
+  explains, such as a trade in the broker's own app. With more than two holders it
+  says how many.
+  Point at the tag, move to it with the keyboard or tap it to see each share. It
+  works in Live and in Sandbox. An OpenScript strategy and a routine go by their
+  own names.
+- **Group or filter by strategy** in **Settings**. Each row is then one
+  strategy's share, with its own quantity, average price and P&L. A figure that
+  OpenAlgo's own orders do not explain shows `--`, not a guess. Without a
+  strategy filter, Total P&L stays the broker's. With one, a line above the table
+  says how many positions it hides because they are not confirmed.
+- **Strategies that cancel each other out keep their shares.** One long 100 and
+  one short 100 are 0 at the broker, and each still shows its own 100.
+- **Your own pages count as one holder.** What you bought from Charts and sold from
+  Scalping is closed, and what you hold is named after the pages of your newest
+  orders. A position no strategy had a part in keeps the broker's figures in every
+  view. Grouped by strategy where one had a part, yours shows the average price and
+  P&L of your own orders. If you traded it from more than one page and held it
+  overnight, it shows `--` when the orders do not add up to the broker's P&L.
+- A strategy that is itself called Manual, or like one of the pages, says so:
+  `"Charts" (strategy)`.
+- **A Sandbox GTT belongs to who placed it.** The order it sends when it triggers
+  now counts for that strategy or page, also in Strategy P&L. A GTT that triggers
+  at the broker in Live still reads Manual, because the broker sends that order
+  itself.
+- **Not confirmed** marks a part OpenAlgo cannot place: an order it has not seen
+  fill, or a trade from before Live and Sandbox were kept apart. For the second,
+  a notice above the table asks once whether it was Live or Sandbox. With a
+  broker that sends OpenAlgo no order updates, today's orders are checked against
+  its order book first.
+- When OpenAlgo missed one order and saw later ones, the quantity is right, but
+  the average price and today's profit show `--` unless they are the same
+  whichever came first. Without order updates, orders count in the order
+  you placed them. If one waited and filled after a later one, the total profit is
+  right, but the price of a strategy's part, and how much of its profit is already
+  realized, may not be.
+- **Delivery (CNC) shares count on the day they are traded.** From the next
+  trading day they are in your holdings, so the position and a strategy's share
+  show only that day's trades. If the strategy already held shares, the price of
+  its share is not given, because its average includes the older ones.
+- **Close asks first when a strategy and something else share a position**, because
+  the broker closes the whole position. Every other position closes at once, as
+  before, also when you placed it from more than one page or OpenAlgo cannot tell
+  who holds it.
+- **The question names the mode, Live or Sandbox, and keeps up with the
+  market.** While Close or Close All is asking, quantities, holders and the list
+  follow each refresh, and the button that closes stays where it is. The question
+  goes away only when the mode changes or the position is already closed, and a
+  message says so. A screen reader hears the changes, every five seconds at most.
+- **A refresh that failed does not hold up an exit.** The question stays, says
+  since when the positions could not be refreshed, and closes whatever is open.
+- **When you switch mode, the old positions go at once.** Close All works in the
+  new mode before its positions are read.
+- **Close and Close All on this page never act in the other mode.** If another tab
+  has switched since the page last refreshed, nothing is closed, a message says
+  so, and the page and the mode label change to the mode OpenAlgo is in.
+- **Close All counts and names every position it closes**, and says how many
+  your filters hide. It counted only the rows shown, and closed them all.
+- **The CSV export has a Strategy column** after Product and holds the rows
+  shown. A script that reads the file by column number needs the new order.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and orders are placed as
+  before. Your saved grouping and filters stay. Positions opened before the
+  upgrade carry the names their orders were sent with. Delivery shares a strategy
+  traded earlier on the day you upgrade are not confirmed until the next trading
+  day. If the strategies cannot be read, the positions show as before with one
+  line saying so.
+
+### A strategy's Live and Sandbox P&L are kept apart
+
+- **A strategy used in both modes no longer shows one mixed figure.** OpenAlgo
+  counts each strategy's quantity, average price and profit from its own orders.
+  Orders sent in Sandbox and Live under one strategy name went into the same
+  count, so the **Strategy P&L** node in Flow, and an exit built on it, could act
+  in Live on Sandbox trades. An OpenScript strategy's profit had the same fault.
+  Each mode now has its own count, and the node reports the mode OpenAlgo is in.
+- **Resetting the sandbox clears each strategy's Sandbox figures too**, the
+  scheduled reset included. They stayed before, so a Sandbox exit could fire on
+  trades you had erased.
+- The node also answers `mode` and `undecided_legs`.
+- An options order sent in parts (split size) is counted in the mode each part
+  was sent in, also when you switch between Live and Sandbox while it runs.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and a position you hold
+  keeps its figures in the mode you hold it in. The first start, or
+  `upgrade/migrate_all.py`, sorts what each strategy already holds into Live or
+  Sandbox from the order logs, the sandbox's orders and the order numbers. A
+  position with orders from both modes, or with no record left, goes on counting
+  in both, as it does today, and your exits on it work as before. New trades
+  count only in their own mode. The log names these strategies at each start and
+  a Flow run says when one is included. To say which mode it was, stop OpenAlgo
+  and run `uv run migrate_strategy_book_modes.py --strategy "NAME" --mode live` (or
+  `sandbox`) in the `upgrade` folder; `--status` lists them.
+- **If you go back to 2.0.4.4:** a strategy with more than one record of a
+  contract, because it traded it in both modes or an older position counts in
+  both, shows them added together there and gets no new fills counted. What
+  2.0.4.4 does count is taken as either mode when you come forward again, until
+  you say which it was.
+
+### A strategy's position ends when you close it, and an intraday one with its day
+
+- **Closing a position on the Positions page now ends it for every strategy that
+  held it**, at the price the closing order filled at. OpenAlgo counted only a
+  strategy's own orders, so after you pressed **Close** the strategy still
+  showed the quantity. The next position in that contract could take its name,
+  and an exit built on the **Strategy P&L** node could sell what you no longer
+  held. In Sandbox, **Close All** and the automatic square-off do the same.
+- **An intraday (MIS) position no longer carries into the next trading day.** The
+  broker squares it off without telling OpenAlgo, so the strategy went on holding
+  it. It ends at 03:00 IST, also if you set another `SESSION_EXPIRY_TIME`. Crypto
+  positions do carry over, as they do at the exchange.
+- Nothing ends until the closing order fills. One that is rejected or cancelled
+  before that changes nothing, and neither does a close of another contract,
+  product or mode. What a strategy buys or sells while the closing order waits
+  stays with it.
+- **On a crypto broker** a position has no product, so in Live **Close** ends what a
+  strategy bought with MIS as well as with NRML. In Sandbox each product keeps its
+  own position.
+- **A closing order that fills in part** is booked as it fills if one strategy
+  held the position. If several did, OpenAlgo cannot tell whose quantity went, so
+  each keeps its own until the position is closed completely. Profit is then
+  booked only on as much as that last order closed.
+- **Closing a delivery (CNC) position ends only what was traded that day.** Shares
+  bought earlier are in your holdings and are not sold by it, so they stay with
+  the strategy and no profit is booked for them.
+- **What is not covered:**
+  - **Close All** in Live, because OpenAlgo does not record which position each
+    of its orders closes, and a position closed in the broker's own app. An
+    intraday position then ends with the day; any other stays with the strategy.
+    With a broker that sends OpenAlgo no order updates, **Close** in Live is not
+    seen either.
+  - An intraday position you convert to CNC or NRML. OpenAlgo is not told, so the
+    strategy still shows it as intraday, and no longer has it the next day.
+  - A contract that expired. It keeps its last quantity, as before.
+  - An order that filled before you pressed **Close** and that the broker reports
+    after it. It stays with the strategy.
+  - A position that counts in both modes ends only in the mode you close it in.
+    If that close is rejected and you then go back to 2.0.4.4 and forward again,
+    that mode does not show what 2.0.4.4 counted in between.
+  - In Sandbox, a strategy that opens the position again in the moment after
+    **Close All**, before the close is counted. It then shows both quantities.
+- **Upgrade from 2.0.4.4:** there is nothing to set and no record is removed. An
+  intraday position left over from an earlier day shows no quantity from the
+  first start. The profit or loss of the broker's own square-off is not known to
+  OpenAlgo, so a strategy's total does not include it. A delivery or carry
+  forward position you closed by hand before the upgrade still shows, because
+  its closing order was not recorded. Delivery shares a strategy traded earlier
+  on the day you upgrade are not ended by a close until the next trading day.
+- **If you go back to 2.0.4.4:** it starts and works on the same data, and counts
+  only a strategy's own orders again.
+
+### BSE charges from 1 January 2027
+
+- **Sensex and Bankex options cost more and BSE shares cost less** from trades of
+  1 January 2027: Rs 3,550 per crore of premium in place of Rs 3,250, and Rs 300
+  per crore on each side in place of Rs 375. Sandbox trades, the Sandbox
+  calculator and the charges API switch by themselves on that day.
+- **Sensex 50 and stock options on BSE pay their own rate**, Rs 500 per crore of
+  premium. They were charged the Sensex rate.
+- **The portfolio and SIP backtesters** use the new BSE share rate at once. You
+  can edit it there, as before.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and no script to run. Sandbox
+  trades already made keep what they paid.
+
+### A safer reader for Parquet files
+
+- **`pyarrow` goes from 23.0.1 to 26.0.1.** It reads the Parquet files that you
+  import in Historify. A crafted file could crash OpenAlgo or run code on its
+  computer, through the Brotli decoder in every release before 26.0.1
+  (GHSA-9v8h-qqgm-4m35).
+- **Upgrade from 2.0.4.4:** there is nothing to set. The normal update installs the
+  new version. Files that you exported before still open. Until you update, import
+  only Parquet files that you made yourself or trust.
+
+### Live data of ten brokers: the broker's certificate is checked
+
+- **OpenAlgo now checks who it is talking to before it sends your login to these
+  live data connections:** 5paisa, Alice Blue, Angel One, Firstock, Fyers,
+  INDmoney, Motilal Oswal, mStock, Upstox and Zerodha. They accepted any security
+  certificate. Someone able to intercept the connection between your OpenAlgo
+  server and the broker could have received what it sends to log in, at most of
+  these brokers the access token itself, and could have sent false prices
+  (GHSA-f33w-773j-pxxv, reported by Lukasz Mikula of Monethic).
+- **Live data goes on as before.** Every feed address of these brokers had a valid
+  certificate on 30 December 2026. Orders, funds and positions use other
+  connections, which already check the certificate.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and no need to log in to your
+  broker again. If live data stops and the log says "certificate verify failed",
+  first check the date and time of the server. If an antivirus or proxy inspects
+  its HTTPS traffic, exclude your broker's addresses from the inspection. Then
+  restart OpenAlgo.
+
+### Sandbox margin and stop-loss fixes
+
+- **A resting order keeps its margin.** Any fill used to release the margin of
+  every other resting order, which then could not be cancelled ("only ₹200.00 is
+  reserved"). Orders already in that state are repaired when the sandbox next
+  starts: their margin is blocked again, so the available balance can drop.
+- **A reversal holds the right margin.** Going from long 100 to short 50 held a
+  third of the margin the short needs, so 5x intraday became 15x.
+- **A triggered stop-limit order fills.** Once its trigger is touched it is a
+  limit order; it used to wait for the trigger again and miss the pullback. A
+  stop-limit order already open when you upgrade waits for its trigger once more.
+  The sandbox now records which stops were touched, so going back to 2.0.4.4,
+  moving a trigger and upgrading again does not fill one early.
+- **The order book lists every order still working**, whatever day it was placed,
+  so Cancel All reaches it too. Orders from earlier days were hidden while they
+  still held margin.
+- **Delivery buys settle at what they cost.** Overnight settlement used the wrong
+  amount when an order filled away from its quote, and could leave margin blocked
+  or hand it back.
+- Modifying an order now moves its margin with it, a rejected fill gives its
+  margin back, and very small orders can be cancelled.
+
+Contributed by @dmchandru (#2282), @punksterlabs (#1704), @vivek386sx
+(#2802) and @vivek-darsanapu (#2412).
+
+### Sandbox: contract size, expiry, reset and modify
+
+- **Margin and expiry profit use the contract size.** Twenty contracts of 0.001
+  BTC blocked margin for twenty whole BTC, and an expired contract booked its
+  profit the same way. Indian contracts are unchanged.
+- **An expired contract whose margin cannot be released stays open** and is
+  tried again, instead of closing with its margin still blocked.
+- **A crypto position keeps the size of its contract.** A broker stops listing a
+  contract once it has expired, and one settled after that booked its profit as
+  if it were a whole coin. A position from before the upgrade gets its size at
+  the next start. When the size is not known anywhere, the position stays open
+  and keeps its margin, and the position book and a close by hand say why. A
+  sandbox reset frees the margin.
+- **The turnover in the cost report counts the contract size.** 20 contracts of
+  0.001 at 500 showed 10,000 instead of 10. Indian figures are unchanged.
+- **A GTT fires when it is the only thing in the book.** The polling engine
+  looked at GTTs only when an ordinary order was resting too.
+- **Crypto contracts settle at 17:30 IST** and the intraday square-off leaves
+  them alone. A crypto broker sees only the sandbox settings it uses.
+- **A position your current broker does not offer waits.** The square-off tried
+  to close it every minute after a switch to another market.
+- **Crypto prices keep every digit.** They were read at two decimals, so a stop
+  at 0.0849 fired at 0.08 and a coin below one cent showed 0.00. Orders, trades,
+  positions and GTTs now use the full price, for the ones already saved too.
+  Indian prices are read as before. A sandbox kept in a database other than
+  SQLite holds two decimals: it refuses a finer crypto price and says so.
+- **Crypto orders take fractions of a coin.** An order for 0.01 at a lot of 0.01
+  was refused, because quantities were cut to whole numbers. Orders, modifies,
+  GTTs, positions, profit, margin, the square-off and the exports now carry the
+  exact quantity, and a smart order to 0.5 trades to 0.5. Indian quantities and
+  live orders are unchanged. Flow and split orders still send whole quantities
+  and refuse a fraction in analyzer mode, and so does a sandbox kept in a database
+  other than SQLite. Close fractional positions before going back to 2.0.4.4,
+  which cannot read them (#2903).
+- **Reset clears GTT orders too.** One left active could fire into the new
+  account.
+- **A modify is checked like a new order.** An Indian quantity that is not a
+  whole number above zero is refused; 0.5 was stored as 0 and reported as a
+  success. A delivery sale cannot be raised past the shares held.
+- An old migration of the orders table, for installs from before 2.0.1.6, keeps
+  every column and index it finds. If it was interrupted, the next run brings
+  back the orders it had set aside: the ones that were still open come back
+  cancelled, and none from before the last sandbox reset comes back.
+
+Contributed by punksterlabs (#1628, #1703, #1659). Fractional quantities reported
+by venugopalreddy22169-a11y (#2903).
+
+### Agent: Grok Build SDK, a new engine
+
+- **The Agent on a paid Grok Build plan.** Grok Build SDK joins Claude Code,
+  Codex, OpenCode, Antigravity and Grok Build in Agent settings, Engines. It
+  runs through Grok Build's own SDK (the `cursor-sdk` package) on Windows
+  and Linux, Docker included, and everywhere an engine runs, the /trading
+  Assistant panel included. **Not on macOS in this release:** inside macOS's
+  sandbox a program can still read how your other programs were started,
+  their command lines and environment, and no rule of it closes that, so
+  the Engines row says Grok Build SDK is not available on a Mac yet. Guide:
+  [userguide/grok-build-sdk.md](userguide/grok-build-sdk.md).
+- **On Windows it does not start yet.** The boundary OpenAlgo puts around it
+  there is stricter than Grok Build's own package can run in, so the sign-in or
+  the first turn stops with a message. Linux and Docker are not affected, and
+  the other engines work on Windows as before.
+- **Install from Engines.** OpenAlgo downloads `cursor-sdk` 1.6.1 for your
+  machine from PyPI, checks it against the sha256 it was tested with, and
+  keeps it in its own engines folder, never in its Python environment. The
+  package is proprietary, so it is in neither this repository nor the Docker
+  image: in Docker, Install fetches it into the home volume as anywhere else.
+  Every file of the package is checked again before each sign-in and each
+  turn. If 1.6.1 leaves PyPI, a new install fails while existing installs
+  keep working.
+- **Remove from Engines, per install.** Remove deletes this install's Grok
+  Build SDK chat folders, homes and sign-in folders, and the package unless
+  another OpenAlgo install under the same account still has chats with it;
+  then the row says the package stays. Remove waits while a chat answers or
+  a sign-in runs, and no chat, sign-in or install starts while it runs.
+- **Sign in from the browser.** OpenAlgo shows Grok Build's sign-in link;
+  signing in makes a key named OpenAlgo, sealed in the Agent's vault. **The
+  key lasts 90 days: sign in again when the row asks** (from 7 days before
+  it ends). Sign out deletes it from OpenAlgo, and shows while OpenAlgo holds
+  a key, also one that has ended and after Remove; to end it at Grok Build
+  too, delete it on the dashboard's API keys page, which the Sign out dialog
+  links.
+- **A paid plan is needed.** A Free account, the one SuperGrok includes, reads
+  "Grok Build SDK needs a paid Grok Build plan".
+- **Only OpenAlgo's tools.** The SDK's built-in tools are off, and of its MCP
+  tools only listing and calling OpenAlgo's are on; no Cursor settings are
+  read, every other tool approval is refused, and the safety test fails on any
+  tool the model names beyond OpenAlgo's and those two, except the SDK's MCP
+  sign-in tool listed under OpenAlgo's tools, which is always refused and
+  whose call is a breach. As with
+  Antigravity, its chats get no order tools.
+- **Inside a boundary the operating system enforces.** Each turn and each
+  sign-in runs inside it, and a check from inside refuses the turn in a plain
+  sentence if OpenAlgo's files or keys, your user folder or another chat's
+  folder can be read. On Windows it is a less privileged app container that
+  holds `registryRead` (Windows starts Python and its network library there
+  only with it), under a copy of your sign-in with your own account switched
+  off, so your part of the registry stays closed; OpenAlgo must then run
+  under a Windows sign-in of its own, not as a service. The guide lists what
+  it still reaches.
+- **Telemetry.** The SDK reports usage events to Cursor, Grok Build's
+  provider, under your key (runs created and completed, timings, errors).
+  OpenAlgo cannot switch this off.
+- **Existing installs are unaffected.** No migration and no new Python
+  dependency; the Grok Build engine (the `grok` CLI with SuperGrok sign-in)
+  is unchanged.
+
 ### Fyers long daily history for futures
 
 - **Ten-year daily charts of futures load on Fyers.** Fyers sends open interest
   only with candles from about January 2024. A request that covered both sides
-  of that date failed whole, so AmiBroker and /trading showed no chart. Older
+  of that date failed whole, so AmiBroker and /charts showed no chart. Older
   candles now show an open interest of zero.
 - **Long daily history takes fewer Fyers requests**, because each one now asks
   for the 366 days Fyers allows. The Standard plan still allows 50 market data
   requests a minute, so loading many symbols at once can still wait, and
   AmiBroker may give up before the wait ends.
+
+### Exa for the agent's web search
+
+- **Exa is a web search provider** in Agent settings, Web search. One key does
+  three jobs: it finds pages and quotes the passages that match your question, it
+  reads a whole page, and it answers a question with its sources, which only
+  Perplexity did before.
+- **A question that one provider cannot answer goes to the other** when both Exa
+  and Perplexity have a key. That is a second call on your account there.
+- **The providers are listed by name:** DuckDuckGo, Exa, Firecrawl, Perplexity,
+  Tavily, TinyFish.
+- **The page says who really answers.** With DuckDuckGo selected and a key
+  stored for another provider, that provider already answered first, but the page
+  named DuckDuckGo. A second line now says who answers questions with sources.
+- **A provider that is out of credits says so**, instead of "rejected the
+  request".
+- **Upgrade from 2.0.4.4:** there is nothing to set. Your provider and keys stay
+  as they are, and Exa is not used until you store an Exa key.
+
+### The 2027 market holidays
+
+- **The calendar has the 2027 holidays**, on every exchange: the ten weekdays
+  NSE and BSE close (Republic Day, Id-Ul-Fitr, Holi, Good Friday, Ambedkar
+  Jayanti, Ram Navami, Mahavir Jayanti, Bakri Id, Muharram, Diwali Laxmi Pujan),
+  the four on which only currency closes (19 February, 1 April, 7 April,
+  20 May), and MCX's sessions. MCX opens at 17:00 on most of them, is closed on
+  26 January and 26 March, and closes at 17:00 on 1 January. Python strategies,
+  Flow, routines, the charts and the API read them. Holidays on a Saturday or
+  Sunday are not listed, as nothing trades then.
+- **Diwali, 29 October 2027, is marked closed for now.** The exchanges announce
+  the Muhurat timings shortly before it, and a later update will add them.
+- **A day on which only some exchanges close no longer closes all of them.** If
+  a holiday names only currency, the market timings listed no exchange as open,
+  and Flow's trading-day check and the sandbox's daily P&L took the day as a
+  holiday. When a holiday leaves NSE open, every exchange it does not name now
+  keeps its usual hours, and "is it a holiday" asked without an exchange answers
+  for NSE. A day NSE is closed answers as before.
+- **Upgrade from 2.0.4.4:** there is nothing to set. The first start, or
+  `upgrade/migrate_all.py`, adds the 2027 holidays once. A holiday you entered
+  for 2027 yourself stays as it is, and one you delete later stays deleted.
 
 ### Nubra prices after the market closes
 
@@ -219,6 +893,35 @@ shows the built-in bot's. The command levels are now this one setting.
 - NFO and BFO options show their closing open interest instead of 0.
 - Still 0 after the close: an index's open, high and low, and a future's open
   interest, which Nubra's quote service does not send then.
+
+### Orders at Paytm, IIFL Capital and CoinDCX go out once
+
+- **An order whose answer is unclear is not sent again.** The broker may have
+  taken the first one, so you could end up with the same order twice. It
+  happened at Paytm after a timeout, a dropped connection or a server error, at
+  IIFL Capital after "Something went wrong, please try after some time", and at
+  CoinDCX after a web page in place of an answer. This covers placing, changing
+  and cancelling an order.
+- **You are told to check the order book.** The message says that the order may
+  have been placed, instead of "Request failed after retries", "timed out",
+  "internal error" or the text of a web page.
+- **An order that surely never left is still tried again at Paytm**, up to three
+  times within about half a minute, when no connection could be made. After that
+  the message says that nothing was sent.
+- **Close all at IIFL Capital says what to check.** When an order gets no answer,
+  it stops there, says how many positions it did not try, and tells you to look at
+  the order book and your open positions.
+- **Close all at Paytm no longer says that everything is closed** when one of the
+  orders failed. It says how many were closed and how many were not.
+- **Close all at Paytm and IIFL Capital no longer says that everything is closed**
+  when your open positions could not be read, for example because the broker had
+  logged you out. It says so, and sends nothing.
+- **The Positions page shows what went wrong** when Close or Close all fails, for
+  example that you should check the order book, instead of only "Failed to close".
+- **A cancel that Paytm refused shows Paytm's reason**, not an internal error.
+- Order books, positions and other reads are repeated as before. So is an order
+  that IIFL Capital or CoinDCX refused because too many were sent at once.
+- **Upgrade from 2.0.4.4:** nothing to run.
 
 ## [2.0.4.4] - 2026-12-20
 

@@ -171,14 +171,14 @@ function renderSidebar(props: Partial<ConversationSidebarProps> = {}) {
 }
 
 describe('ConversationSidebar bots', () => {
-  it('tags a chat opened beside the chart on the trading page', async () => {
+  it('tags a chat opened beside the chart on the Charts page', async () => {
     builtinExtra.push({ ...conversation(3, 'Levels on RELIANCE'), opened_on: 'trading' })
     renderSidebar()
 
     const trading = await screen.findByRole('button', { name: /^Levels on RELIANCE/ })
-    expect(within(trading).getByText('Trading')).toBeInTheDocument()
+    expect(within(trading).getByText('Charts')).toBeInTheDocument()
     const typed = screen.getByRole('button', { name: /^On GPT/ })
-    expect(within(typed).queryByText('Trading')).toBeNull()
+    expect(within(typed).queryByText('Charts')).toBeNull()
   })
 
   it("lists the built-in bot first with its chats open, and a bot's chats once it is opened", async () => {

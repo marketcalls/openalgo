@@ -23,7 +23,13 @@ from database.telegram_db import (
     get_bot_config,
     get_telegram_user_by_username,
 )
-from services.alerts.formatting import NOTICE_TYPES, AlertMessage, build_message
+from services.alerts.formatting import (
+    NOTICE_TYPES,
+    AlertMessage,
+    build_message,
+    order_title,
+    split_outcome,
+)
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -149,14 +155,7 @@ class TelegramAlertService:
                         f"Failed: {failed_count}",
                     ]
                 )
-                if failed_count > 0 and success_count == 0:
-                    details.append("All orders rejected")
-                elif failed_count > 0:
-                    details.append("Partial fill")
-                    # Show first failure reason
-                    first_fail = next((r for r in results if r.get("status") != "success"), None)
-                    if first_fail and first_fail.get("message"):
-                        details.append(f"Reason: {first_fail['message']}")
+                details.extend(split_outcome(results))
 
             elif order_type == "modifyorder":
                 details.extend(
@@ -451,6 +450,8 @@ class TelegramAlertService:
                 message = render_report(build_message(order_type, order_data, response))
             else:
                 template = self.alert_templates.get(order_type, "*Order Update*\n{details}")
+                if order_type == "splitorder":
+                    template = f"*{order_title(order_type, response)}*\n{{details}}"
                 details = self.format_order_details(order_type, order_data, response)
                 message = template.format(details=details)
 

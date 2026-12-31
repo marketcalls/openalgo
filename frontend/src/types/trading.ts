@@ -4,11 +4,92 @@ export interface Position {
   product: 'MIS' | 'NRML' | 'CNC'
   quantity: number
   average_price: number
-  ltp: number
+  ltp?: number
   pnl: number
   pnlpercent: number
-  lot_size?: number // contract_value multiplier (e.g. 0.01 for ETHUSD.P)
+  lot_size?: number | null // contract_value multiplier (e.g. 0.01 for ETHUSD.P), null: not known
+  message?: string // Sandbox: what keeps an open position from being closed
   today_realized_pnl?: number // Sandbox: today's realized P&L from closed partial trades
+}
+
+/** The book a position or a strategy's leg belongs to. */
+export type BookMode = 'live' | 'sandbox'
+
+/** What one strategy, or the orders from one of OpenAlgo's own pages, hold in one contract. */
+export interface StrategyLeg {
+  symbol: string
+  exchange: string
+  product: string
+  /** The tag its orders carry. */
+  strategy: string
+  /** The name a person reads: the strategy's, or the page's. */
+  name: string
+  /** Not a strategy's, but placed from one of OpenAlgo's own pages. */
+  manual: boolean
+  /** Signed: positive long, negative short. 0 for a leg closed today. */
+  quantity: number
+  /**
+   * What the leg has when the newest orders of a contract count first. It differs from `quantity`
+   * only for a page of OpenAlgo that sold what another bought, or the other way round.
+   */
+  newest: number
+  /** Null when no fill price is known. */
+  average_price: number | null
+  /**
+   * Price difference times quantity, without the contract multiplier (`Position.lot_size`).
+   * Null when the order of the fills is not known.
+   */
+  today_realized_pnl: number | null
+  /** Nobody else ever had a part of what the position carries. OpenAlgo's pages count as one. */
+  alone: boolean
+  /**
+   * For a page of OpenAlgo: the average price and the P&L that the book has for the pages are
+   * right, whatever the broker's are. False for a strategy.
+   */
+  own_figures: boolean
+  /** False for an order whose fill OpenAlgo has not seen. */
+  confirmed: boolean
+}
+
+/** A leg from before Live and Sandbox were kept apart, which may belong to either. */
+export interface UndecidedLeg {
+  strategy: string
+  name: string
+  symbol: string
+  exchange: string
+  product: string
+  quantity: number
+}
+
+/** The answer of `GET /positions/strategies`. */
+export interface PositionStrategies {
+  status: 'success' | 'error'
+  message?: string
+  mode: BookMode
+  legs: StrategyLeg[]
+  undecided: UndecidedLeg[]
+}
+
+/** The strategy, or the page of OpenAlgo, that sent one order. */
+export interface OrderOrigin {
+  orderid: string
+  /** The tag the order carries. */
+  strategy: string
+  /** The name a person reads: the strategy's, or the page's. */
+  name: string
+  /** Not a strategy's, but placed from one of OpenAlgo's own pages. */
+  manual: boolean
+}
+
+/** The answer of `POST /orders/strategies`. */
+export interface OrderStrategies {
+  status: 'success' | 'error'
+  message?: string
+  mode: BookMode
+  /** False when the broker's trades do not say which order they are of. */
+  matched: boolean
+  /** An order that is not listed is one OpenAlgo has no record of sending. */
+  orders: OrderOrigin[]
 }
 
 export interface Order {
@@ -129,4 +210,6 @@ export interface ApiResponse<T> {
   status: 'success' | 'error' | 'info'
   message?: string
   data?: T
+  /** The mode a book was read in. A broker's book may come without it. */
+  mode?: 'live' | 'analyze'
 }

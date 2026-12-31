@@ -1311,6 +1311,11 @@
    "why": "Tripwire counts since start."
   },
   {
+   "id": "services/agent/engines/set_up.py:_installs",
+   "role": "state",
+   "why": "The engines Set up is installing now, each with whether its press announced a Test."
+  },
+  {
    "id": "services/agent/engines/spec.py:_found_versions",
    "role": "state",
    "why": "The program versions the last engine check found, replaced whole by each check."
@@ -1321,11 +1326,11 @@
    "owner": "engine install",
    "holds": "derived",
    "ttl_s": null,
-   "maxsize": "one entry per engine program file, by path",
+   "maxsize": "one entry per file of an engine program or unpacked package, by path",
    "lock": "_digests_lock",
    "invalidated_by": [],
    "crosses_processes": false,
-   "why_no_invalidation": "Each entry carries the file's size, change time and id; a changed file is read again."
+   "why_no_invalidation": "Each entry carries the file's size, modification time, change time and id; a changed file is read again."
   },
   {
    "id": "services/agent/engines/standalone.py:_signers",
@@ -1354,6 +1359,20 @@
    "maxsize": 1,
    "lock": "intrinsic",
    "invalidated_by": [],
+   "crosses_processes": false
+  },
+  {
+   "id": "services/agent/grok_build_account.py:_verdicts",
+   "role": "cache",
+   "owner": "Grok Build SDK account",
+   "holds": "external",
+   "ttl_s": 300,
+   "maxsize": "one entry: each answer replaces the last, so only the key in the vault is held",
+   "lock": "_verdicts_lock",
+   "invalidated_by": [
+    "services/agent/grok_build_account.py:forget",
+    "services/agent/grok_build_account.py:note"
+   ],
    "crosses_processes": false
   },
   {
@@ -2207,6 +2226,17 @@
    "id": "utils/stream_registry.py:_peak",
    "role": "state",
    "why": "Peak stream counts per kind."
+  },
+  {
+   "id": "utils/tls.py:_feed_context",
+   "role": "cache",
+   "owner": "broker feed certificates",
+   "holds": "derived",
+   "ttl_s": null,
+   "maxsize": 1,
+   "lock": "intrinsic",
+   "invalidated_by": [],
+   "crosses_processes": false
   },
   {
    "id": "utils/trading_calendar.py:_HOLIDAY_CACHE",

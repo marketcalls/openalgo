@@ -5,7 +5,7 @@ long only strategy on SBIN for 5 years, daily, 10 lakh capital, 95 percent".
 The agent writes the strategy, runs it on the trader's own OpenAlgo bars in a
 sandbox, shows a result card and explains the result in plain language. It
 works the same on every model kind (API models, Claude Code, Codex) and in the
-`/trading` Assistant panel.
+`/charts` Assistant panel.
 
 It ships in 2.0.4.3.
 
@@ -26,7 +26,7 @@ It ships in 2.0.4.3.
 4. A summary from the run's own numbers only, ending with a line that past
    results do not guarantee future returns.
 
-In the `/trading` panel, a card for the chart's own symbol and interval has a
+In the `/charts` panel, a card for the chart's own symbol and interval has a
 "Show trades on chart" button, which puts the trades on the chart with the same
 marks the chart's Backtest panel draws. On Telegram and WhatsApp the card arrives as two
 lines of figures and the tearsheet's link.
@@ -53,7 +53,7 @@ whole schema without a lookup.
 
 Like every skill, it starts off. A bot gets the two tools, and its prompt the
 skill's notes, only once the skill is on in the bot's Skills page; for the
-`/trading` panel that is the built-in bot's. A bot without it has neither
+`/charts` panel that is the built-in bot's. A bot without it has neither
 tool; asked for a backtest, it says the skill is off and shows a button to its
 Skills page.
 

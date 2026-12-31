@@ -169,7 +169,7 @@ COMMAND_BOT_FIELDS = ("commands_on", "command_level", "command_folder", "approva
 COMMAND_APPROVERS = ("trader", "saved", "level", "denied")
 COMMAND_OUTCOMES = ("ran", "failed", "denied", "stopped", "timed_out", "refused")
 
-#: ``ag_conversation.opened_on`` of a chat opened in the agent panel on /trading.
+#: ``ag_conversation.opened_on`` of a chat opened in the agent panel on /charts.
 #: Such a chat is stored as the built-in bot's ``chat``: the panel is that bot.
 OPENED_ON_TRADING = "trading"
 OPENED_ON = (OPENED_ON_TRADING,)
@@ -342,7 +342,8 @@ class AgSecret(Base):
     under the ``.env`` pepper instead; :func:`reseal_secrets` seals it again.
 
     ``name`` is ``provider:{provider_kind}``, ``model:{id}``,
-    ``oauth:chatgpt_plan``, ``mcp:{connector_key}:header:{header_name}``, or a
+    ``oauth:chatgpt_plan``, ``oauth:grok_build`` (the key Grok Build SDK's
+    browser sign-in made), ``mcp:{connector_key}:header:{header_name}``, or a
     connector's OAuth sign-in: ``mcp:{connector_key}:oauth`` and its
     ``:access``, ``:refresh``, ``:client_secret`` and ``:spent`` rows, or an
     engine's API key: ``engine:{kind}:{variable}``, or a chat app's token:

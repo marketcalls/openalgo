@@ -1,6 +1,5 @@
 import base64
 import json
-import ssl
 import time
 from typing import Dict, List, Optional
 from urllib.parse import quote
@@ -10,6 +9,7 @@ import websocket
 from logzero import logger
 
 from utils.logging import get_logger
+from utils.tls import verified_sslopt
 
 # WebSocket hosts, keyed by the RedirectServer claim in the access-token JWT.
 # 5Paisa shards the feed: order updates are only pushed on the host matching
@@ -178,7 +178,7 @@ class FivePaisaWebSocket:
             # so a half-open connection is detected and closed (freeing the FD and
             # triggering reconnect) instead of blocking run_forever indefinitely.
             self.wsapp.run_forever(
-                sslopt={"cert_reqs": ssl.CERT_NONE},
+                sslopt=verified_sslopt(),
                 ping_interval=self.HEART_BEAT_INTERVAL,
                 ping_timeout=self.PING_TIMEOUT,
             )

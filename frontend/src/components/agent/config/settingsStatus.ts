@@ -5,11 +5,14 @@ import type {
   ChatGptStatus,
   VoiceConfig,
   WebSearchConfig,
+  WebSearchProvider,
+  WebSearchProviderId,
 } from '@/api/agent'
 import type { EngineSnapshot } from '@/api/agentEngines'
 import { CHAT_ENGINES, isEngineModel } from '@/lib/agent/engines'
 import type { ChatGptPanelState } from './chatGptSignIn'
 import { changedSinceTest, engineRowState } from './engineRowState'
+import { downloaded, setUpAgain, setUpStarts, whyNotRunning } from './engineSetUp'
 
 /** A row's one line: a few plain words, with a dot when it is ready or needs the trader. */
 export interface RowStatus {
@@ -26,16 +29,82 @@ function withAccount(text: string, account: string | null | undefined): string {
 
 const OFF: RowStatus = { tone: 'attention', text: 'Off. Run its safety test to use it again' }
 
-/** What the trader can do about an automatic safety test that could not start. */
-export function refusedNextStep(engine: EngineSnapshot): string {
-  if (engine.changed_since_test) return 'OpenAlgo tries again within the hour, or press Test.'
-  return engine.tests_on_set_up
-    ? 'Set up tries again, with one short test request on its account.'
-    : 'Press Test to try again.'
+function sentences(...parts: (string | null | undefined)[]): string {
+  return parts
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .map((part) => (/[.!?]$/.test(part as string) ? part : `${part}.`))
+    .join(' ')
 }
 
-/** An engine's line, and whether it belongs among the providers set up on this machine. */
-export function engineStatus(engine: EngineSnapshot): {
+/** `text`, then what a press of Set up starts and spends, if the row shows it and it starts anything. */
+function thenStarts(text: string, engine: EngineSnapshot, open: boolean): string {
+  const starts = open ? null : setUpStarts(engine)
+  return starts ? sentences(text, starts) : text
+}
+
+/** Why the last safety test stopped, then what runs it again. Some engines' own sentences end in "Try again." */
+function thenAgain(why: string, engine: EngineSnapshot): string {
+  return sentences(why.replace(/\s*Try again\.\s*$/, ''), setUpAgain(engine))
+}
+
+function notInstalled(engine: EngineSnapshot, open: boolean): RowStatus {
+  const copy = engine.own_copy
+  if (copy?.state === 'installing') return { tone: null, text: downloaded(engine, copy) }
+  if (engine.checking) {
+    const looking = `Looking for ${engine.title} on this machine`
+    return { tone: null, text: copy?.state === 'installed' ? 'Installed, being checked' : looking }
+  }
+  const why = whyNotRunning(engine)
+  if (why) return { tone: 'attention', text: open ? 'Does not start' : why }
+  if (copy?.state === 'failed' && engine.set_up_step === 'install') {
+    const failed = open
+      ? 'Could not be installed'
+      : sentences('Could not be installed', copy.reason)
+    return { tone: 'attention', text: thenStarts(failed, engine, open) }
+  }
+  return { tone: null, text: thenStarts('Not installed', engine, open) }
+}
+
+function untested(engine: EngineSnapshot, open: boolean): RowStatus {
+  const { last_test: last, title } = engine
+  const attention = (text: string): RowStatus => ({ tone: 'attention', text })
+  if (engine.switched_off) return OFF
+  if (engine.test_refusal) return attention(engine.test_refusal)
+  if (last?.refused) {
+    const refused = 'The safety test could not start'
+    return attention(open ? refused : sentences(refused, thenAgain(last.message, engine)))
+  }
+  if (changedSinceTest(engine)) return attention('Changed since its safety test')
+  if (last && engine.test_note) {
+    return attention(sentences(`${title} did not answer its safety test`, 'Test another model'))
+  }
+  if (last) {
+    return attention(
+      engine.set_up_step === 'test' && !open
+        ? thenAgain(last.message, engine)
+        : 'Has not passed the safety test yet'
+    )
+  }
+  const signedIn = engine.signed_in === true ? 'Signed in' : 'Sign-in not known'
+  return attention(thenStarts(`${signedIn}, not set up yet`, engine, open))
+}
+
+function signedOut(engine: EngineSnapshot, open: boolean): RowStatus {
+  if (engine.signing_in) return { tone: 'attention', text: 'Waiting for you to sign in' }
+  if (engine.checking) return { tone: null, text: 'Checking its sign-in' }
+  return { tone: 'attention', text: thenStarts('Not signed in', engine, open) }
+}
+
+/**
+ * An engine's line, and whether it belongs among the providers set up on this machine.
+ * The line says what a press of Set up starts and spends. While the row is `open` its button
+ * only closes it, so the card's own buttons say that and why a step stopped.
+ */
+export function engineStatus(
+  engine: EngineSnapshot,
+  open = false
+): {
   status: RowStatus
   action: RowAction
   featured: boolean
@@ -52,14 +121,14 @@ export function engineStatus(engine: EngineSnapshot): {
     case 'unavailable':
       return manage({ tone: null, text: 'Not available here' })
     case 'not_installed':
-      return setUp({ tone: null, text: 'Not installed' })
+      return setUp(notInstalled(engine, open))
     case 'error':
       return setUp({
         tone: 'attention',
         text: engine.needs_update ? 'Needs an update' : 'Needs attention',
       })
     case 'signed_out':
-      return setUp({ tone: 'attention', text: 'Not signed in' })
+      return setUp(signedOut(engine, open))
     case 'cannot_confine':
       return manage({ tone: 'attention', text: 'Did not pass the safety test' })
     case 'untested':
@@ -68,26 +137,8 @@ export function engineStatus(engine: EngineSnapshot): {
       if (engine.testing || engine.test_waiting) {
         return manage({ tone: null, text: 'Checking safety' })
       }
-      if (engine.switched_off) return setUp(OFF)
-      if (engine.test_refusal) return setUp({ tone: 'attention', text: engine.test_refusal })
-      if (engine.last_test?.refused) {
-        return setUp({
-          tone: 'attention',
-          text: `The safety test could not start. ${engine.last_test.message} ${refusedNextStep(engine)}`,
-        })
-      }
-      if (changedSinceTest(engine)) {
-        return setUp({ tone: 'attention', text: 'Changed since its safety test' })
-      }
-      if (engine.last_test) {
-        return setUp({ tone: 'attention', text: 'Has not passed the safety test yet' })
-      }
-      return setUp({
-        tone: 'attention',
-        text: engine.tests_on_set_up
-          ? 'Signed in, not set up yet. Set up sends one short test request on its account.'
-          : `${signedIn}, not set up yet`,
-      })
+      if (engine.checking) return setUp({ tone: null, text: 'Being checked' })
+      return setUp(untested(engine, open))
     case 'ready':
       if (engine.switched_off) return setUp(OFF)
       if (engine.changed_since_test) {
@@ -248,9 +299,71 @@ export function backupStatus(chosen: number, models: AgentModel[] | undefined): 
 
 export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus {
   if (!config) return { tone: null, text: 'Checking' }
-  const provider = config.providers.find((entry) => entry.id === config.provider)
-  const name = provider?.label ?? config.provider
+  const chosen = providerOf(config, config.provider)
+  const name =
+    chosen?.result_kind === 'answer' && chosen.ready ? chosen.label : linkProviderLabel(config)
   return { tone: 'ready', text: config.fetch_ready ? `${name} · Reads whole pages` : name }
+}
+
+/** The keyed link providers, in the order the agent turns to them. */
+const LINK_ORDER: readonly WebSearchProviderId[] = ['tavily', 'exa', 'firecrawl', 'tinyfish']
+
+/** The research providers, in the order the agent turns to them. */
+const RESEARCH_ORDER: readonly WebSearchProviderId[] = ['perplexity', 'exa']
+
+interface RoutingState {
+  text: string
+  warn: boolean
+}
+
+function providerOf(config: WebSearchConfig, id: WebSearchProviderId) {
+  return config.providers.find((entry) => entry.id === id)
+}
+
+/** The first provider with a key, the chosen one before the others. */
+function firstReady(config: WebSearchConfig, order: readonly WebSearchProviderId[]) {
+  return [...order]
+    .sort((a, b) => Number(b === config.provider) - Number(a === config.provider))
+    .map((id) => providerOf(config, id))
+    .find((entry) => entry?.ready)
+}
+
+/** Who answers a link search first. DuckDuckGo answers only when no key is stored. */
+function linkProviderLabel(config: WebSearchConfig): string {
+  return firstReady(config, LINK_ORDER)?.label ?? 'DuckDuckGo'
+}
+
+/** What the saved configuration does with a link search, naming who answers it. */
+export function searchRoutingState(config: WebSearchConfig): RoutingState {
+  const chosen = providerOf(config, config.provider)
+  const answers = linkProviderLabel(config)
+  if (chosen?.needs_key && !chosen.ready) {
+    return {
+      text: `${chosen.label} is selected but no ${chosen.label} key is stored, so link searches run on ${answers}.`,
+      warn: true,
+    }
+  }
+  if (answers === 'DuckDuckGo') {
+    return { text: 'Link searches run on DuckDuckGo, which needs no key.', warn: false }
+  }
+  if (chosen?.needs_key === false) {
+    return {
+      text: `Link searches run on ${answers}, because its key is stored. DuckDuckGo answers when no key does.`,
+      warn: false,
+    }
+  }
+  return { text: `Link searches run on ${answers}.`, warn: false }
+}
+
+/** Who answers a question that wants a written answer with its sources. */
+export function researchRoutingState(config: WebSearchConfig): RoutingState {
+  const first = firstReady(config, RESEARCH_ORDER)
+  return first
+    ? { text: `Questions are answered with their sources by ${first.label}.`, warn: false }
+    : {
+        text: 'A written answer with its sources needs an Exa or Perplexity key.',
+        warn: false,
+      }
 }
 
 /**
@@ -260,7 +373,7 @@ export function webSearchStatus(config: WebSearchConfig | undefined): RowStatus 
  * cannot be read, and what to do about it. Without this the agent just reports
  * it, and the operator learns it from a chat answer.
  */
-export function fetchRoutingState(config: WebSearchConfig): { text: string; warn: boolean } {
+export function fetchRoutingState(config: WebSearchConfig): RoutingState {
   const label = (id: string) => config.providers.find((entry) => entry.id === id)?.label ?? id
   const keyed = config.providers.filter((entry) => entry.fetch && entry.ready)
   if (keyed.length === 0) {
@@ -268,13 +381,13 @@ export function fetchRoutingState(config: WebSearchConfig): { text: string; warn
       ? {
           text:
             'Pages are read from this server. A page that needs a browser to show its text ' +
-            'reads better with a Firecrawl or TinyFish key, which is then tried first.',
+            'reads better with an Exa, Firecrawl or TinyFish key, which is then tried first.',
           warn: false,
         }
       : {
           text:
-            'The agent cannot open pages: there is no Firecrawl or TinyFish key and reading from ' +
-            'this server is off. Until one is set it can search but only read the short extracts.',
+            'The agent cannot open pages: there is no Exa, Firecrawl or TinyFish key and reading ' +
+            'from this server is off. Until one is set it can search but only read the short extracts.',
           warn: true,
         }
   }
@@ -290,4 +403,21 @@ export function fetchRoutingState(config: WebSearchConfig): { text: string; warn
     }
   }
   return { text: `Pages are opened with ${label(first)}${fallback}.`, warn: false }
+}
+
+/** Who takes over each job of a provider once its key is removed. */
+export function withoutKey(config: WebSearchConfig, removed: WebSearchProvider): string {
+  const after = {
+    ...config,
+    providers: config.providers.map((entry) =>
+      entry.id === removed.id ? { ...entry, has_api_key: false, ready: false } : entry
+    ),
+  }
+  return [
+    removed.result_kind === 'links' ? searchRoutingState(after) : null,
+    removed.fetch ? fetchRoutingState(after) : null,
+    removed.research ? researchRoutingState(after) : null,
+  ]
+    .flatMap((state) => (state ? [state.text] : []))
+    .join(' ')
 }

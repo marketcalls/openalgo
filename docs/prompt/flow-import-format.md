@@ -348,7 +348,7 @@ trigger pending SL and LIMIT orders.
 **Subscriptions are released with the workflow.** A subscribe node opens a
 broker-side subscription against a process-wide client, so one left behind is
 held for the life of the worker and counts against the per-broker symbol
-ceiling that `/trading` and the Sandbox engine share. Deactivating or deleting
+ceiling that `/charts` and the Sandbox engine share. Deactivating or deleting
 a workflow now gives back everything it opened. You still do not need an
 `unsubscribe` node for cleanup; use one only to drop a stream mid-run.
 
@@ -1502,7 +1502,19 @@ performance while another strategy holds the same contract.
 
 Exposes `{{name.realized}}`, `{{name.today_realized}}`, `{{name.unrealized}}`,
 `{{name.total}}`, `{{name.today_total}}`, `{{name.open_quantity}}`,
-`{{name.unpriced_legs}}` and a per-leg `{{name.legs[0].*}}` breakdown.
+`{{name.unpriced_legs}}`, `{{name.mode}}`, `{{name.undecided_legs}}` and a
+per-leg `{{name.legs[0].*}}` breakdown.
+
+**Live and Sandbox are counted apart.** The node reports the mode OpenAlgo is
+in when it runs, which is also where the workflow's orders go, and `mode` says
+which (`live` or `sandbox`). Switch the mode while a position is open and the
+node reports the other side, until you switch back. Resetting the sandbox clears
+the strategy's Sandbox figures.
+
+`undecided_legs` counts legs recorded before the two were kept apart that could
+be either. They are included in the figures of both modes, as they were then, so
+an exit on such a position works as before. The run log says so and names the
+command that gives them to one mode.
 
 `legs` lists **open legs first**, so whenever `open_quantity` is non-zero,
 `{{name.legs[0]}}` is an open leg. The book keeps a strategy's flat legs
@@ -1510,6 +1522,16 @@ indefinitely and resets their `average_price` to 0 when they close, so without
 that ordering a positional read would eventually land on a stale closed leg and
 a percentage calculation would divide by zero. Guard on `open_quantity` before
 reading a leg.
+
+**A leg ends with its position.** An intraday (MIS) leg is flat from the next
+trading day (03:00 IST) on, except on a crypto venue. Closing the whole position
+with **Close** on the Positions page, or the sandbox closing it with **Close
+All** or its own square-off, ends every strategy's leg in that contract at the
+price the closing order filled at. If it fills only in part, that part is booked
+when one strategy held the position, and nothing when several did. **Close All**
+in Live ends no leg, because OpenAlgo does not record which position each of its
+orders closes: an MIS leg then ends with the day, any other stays open here
+until the strategy sells it.
 
 The book is fed from orders placed **through OpenAlgo carrying a strategy
 tag**; a position opened by hand in the broker terminal is invisible to it.
@@ -1996,7 +2018,7 @@ resolve. Shapes below were captured from live responses, not inferred.
 | `priorPeriodOhlc` | `{status, symbol, exchange, period, date, open, high, low, close, volume, pdh, pdl, pdc}` | `{{pd.pdh}}`, `{{pd.pdl}}`, `{{pd.close}}` |
 | `barOffset` | `{status, symbol, exchange, offsetBars, timestamp, open, high, low, close, volume}` | `{{b.close}}`, `{{b.high}}` |
 | `calendar` | `{status, date, is_trading_day, is_trading_holiday, is_weekend, weekday, weekday_num, day, month, quarter, year, week_of_year, day_of_year, is_new_day, is_new_week, is_new_month, is_new_quarter, is_new_year, is_last_day_of_week, is_last_day_of_month, is_last_day_of_quarter, is_last_day_of_year, prev_trading_day, next_trading_day, first_trading_day_of_week, first_trading_day_of_month, first_trading_day_of_quarter, last_trading_day_of_week, last_trading_day_of_month, last_trading_day_of_quarter}` | `{{cal.is_new_month}}`, `{{cal.is_trading_day}}`, `{{cal.prev_trading_day}}` |
-| `strategyPnl` | `{status, strategy, realized, today_realized, unrealized, total, today_total, open_quantity, unpriced_legs, legs: [{symbol, exchange, product, quantity, average_price, ltp, realized, today_realized, unrealized}]}` | `{{pnl.total}}`, `{{pnl.today_total}}`, `{{pnl.today_realized}}`, `{{pnl.open_quantity}}` |
+| `strategyPnl` | `{status, strategy, realized, today_realized, unrealized, total, today_total, open_quantity, unpriced_legs, mode, undecided_legs, legs: [{symbol, exchange, product, quantity, average_price, ltp, realized, today_realized, unrealized}]}` | `{{pnl.total}}`, `{{pnl.today_total}}`, `{{pnl.today_realized}}`, `{{pnl.open_quantity}}` |
 
 `strategyPnl` reports **only this strategy's** legs, not the account's. It
 defaults to the workflow's own name, which is the same tag its order nodes

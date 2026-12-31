@@ -246,7 +246,7 @@ export default function HistorifyCharts() {
    * The page's own controls, folded into the first pane's toolbar.
    *
    * They used to sit on a full-width strip, which put a third row of chrome
-   * above the chart where /trading manages with two, and spent that height on
+   * above the chart where /charts manages with two, and spent that height on
    * four controls. They are page-level, so only pane zero is given them.
    */
   const pageControls = (

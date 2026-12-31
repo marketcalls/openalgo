@@ -5,11 +5,12 @@ import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pandas as pd
 
+from database.market_calendar_db import get_market_timings_for_date, is_market_holiday
 from database.token_db import get_br_symbol, get_oa_symbol, get_token
 from utils import runtime
 from utils.httpx_client import get_httpx_client
@@ -322,6 +323,138 @@ def get_chart_api_response(endpoint, auth, method="POST", payload=None):
         logger.error(f"Error decoding chart JSON: {e}")
         logger.debug(f"Chart response data: {data}")
         raise
+
+
+#: Index history follows its exchange's session in the market calendar.
+_CALENDAR_EXCHANGE = {"NSE_INDEX": "NSE", "BSE_INDEX": "BSE"}
+
+
+def _chart_price(value, currency: bool) -> float:
+    """One TPSeries price in rupees.
+
+    On CDS, 1m bars carry the price with four decimals ("93.9000") while every
+    longer interval carries it multiplied by 100,000 with two ("9390000.00").
+    EURINR, GBPINR and EURUSD do the same. The two decimals identify the scaled
+    form, so a price Shoonya sends correctly is never divided. `currency` is
+    for CDS TPSeries only: EODChartData sends real prices with two decimals.
+    """
+    price = float(value)
+    if currency and len(str(value).partition(".")[2]) == 2:
+        return round(price / 100000, 7)
+    return price
+
+
+def _session_window(day: date, exchange: str) -> tuple[int, int] | None:
+    """The exchange's session on `day` as epoch seconds, from OpenAlgo's market calendar.
+
+    A special session answers its own window (Muhurat 2026: 14:20 to 15:30).
+    None when the calendar has no session that day or cannot be read: no
+    session time is assumed here.
+    """
+    for row in get_market_timings_for_date(day) or []:
+        if row.get("exchange") == exchange and row.get("start_time") and row.get("end_time"):
+            return int(row["start_time"]) // 1000, int(row["end_time"]) // 1000
+    return None
+
+
+def _closed_by_calendar(day: date, exchange: str) -> bool:
+    """Whether the calendar lists `day` as a holiday for the exchange.
+
+    A weekend is not enough: a special session the calendar does not carry yet
+    (a Sunday Budget session) would look the same.
+    """
+    return day.weekday() < 5 and is_market_holiday(day, exchange)
+
+
+def _merge_same_time(rows: list[dict]) -> list[dict]:
+    """Fold rows that now share a timestamp, in the order they traded."""
+    merged: dict[int, dict] = {}
+    for row in rows:
+        same = merged.get(row["timestamp"])
+        if same is None:
+            merged[row["timestamp"]] = dict(row)
+            continue
+        same["high"] = max(same["high"], row["high"])
+        same["low"] = min(same["low"], row["low"])
+        same["close"] = row["close"]
+        same["volume"] += row["volume"]
+        same["oi"] = row["oi"]
+    return sorted(merged.values(), key=lambda r: r["timestamp"])
+
+
+def _fit_to_session(df: pd.DataFrame, exchange: str, bar_seconds: int) -> pd.DataFrame:
+    """Keep every intraday bar inside the exchange session the chart resamples against.
+
+    /charts builds 2m, 45m and 3h from Shoonya's 1m, 15m and 1h bars by session
+    and refuses the whole history over one bar outside it ("Unknown source
+    candle boundaries"). TPSeries sends such bars: a 09:14 pre-open bar every
+    day on NSE and BSE 1m, bars from 09:09 and after the close on BFO, Muhurat
+    2026 (session 14:20 to 15:30) bars at 14:13 on BSE and 15:30 on CDS, and a
+    few on 25-12-2026, when BSE was closed.
+
+    - A bar wholly before the open is left out. If it has volume, the day's
+      first session bar opens at its close, the price the pre-open discovered.
+      Without volume it only repeats an old price.
+    - A bar that starts before the open but runs past it is moved to the open.
+    - A bar at or after the close is folded into the day's last session bar, or
+      left out when there is none.
+    - A bar on a day the calendar lists as a holiday for the exchange is left out.
+    - A day the calendar does not cover keeps every bar as sent.
+    """
+    if df.empty:
+        return df
+    exchange = _CALENDAR_EXCHANGE.get(exchange, exchange)
+    days = BrokerData._ist_dates(df["timestamp"])
+    windows = {day: _session_window(day, exchange) for day in days.unique()}
+    closed = {
+        day
+        for day, window in windows.items()
+        if window is None and _closed_by_calendar(day, exchange)
+    }
+    discovered: dict = {}
+    last_in_session: dict = {}
+    rows: list[dict] = []
+    outside = 0
+    for row, day in zip(df.to_dict("records"), days, strict=True):
+        # _repair_candles would drop a bar with a missing price. Merged into a
+        # session bar first, it would take that bar with it.
+        if any(pd.isna(row[key]) for key in ("open", "high", "low", "close")):
+            continue
+        if day in closed:
+            outside += 1
+            continue
+        window = windows[day]
+        stamp = int(row["timestamp"])
+        if window is None or window[0] <= stamp < window[1]:
+            rows.append(row)
+            last_in_session[day] = stamp
+            continue
+        outside += 1
+        opens = window[0]
+        if stamp + bar_seconds <= opens:
+            if row["volume"] > 0:
+                discovered[day] = row["close"]
+        elif stamp < opens:
+            rows.append({**row, "timestamp": opens})
+            last_in_session[day] = opens
+        elif day in last_in_session:
+            rows.append({**row, "timestamp": last_in_session[day]})
+    if not outside:
+        return df
+
+    fitted = pd.DataFrame(_merge_same_time(rows), columns=df.columns)
+    if discovered:
+        first_bars = fitted.groupby(BrokerData._ist_dates(fitted["timestamp"]))[
+            "timestamp"
+        ].idxmin()
+        for day, price in discovered.items():
+            if day in first_bars.index:
+                first = first_bars[day]
+                fitted.at[first, "open"] = price
+                fitted.at[first, "high"] = max(fitted.at[first, "high"], price)
+                fitted.at[first, "low"] = min(fitted.at[first, "low"], price)
+    logger.info(f"HISTORY API - Fitted {outside} bar(s) outside the {exchange} session")
+    return fitted
 
 
 class BrokerData:
@@ -1106,6 +1239,7 @@ class BrokerData:
         # for EODChartData. Prefer ssboe: it is already an integer and
         # avoids both the format split and timezone quirks. EODChartData
         # rows arrive as JSON strings and carry no `oi`.
+        currency = exchange == "CDS" and interval != "D"
         data = []
         for candle in response_candles:
             if isinstance(candle, str):
@@ -1158,10 +1292,10 @@ class BrokerData:
                 data.append(
                     {
                         "timestamp": timestamp,
-                        "open": float(candle.get("into", 0)),
-                        "high": float(candle.get("inth", 0)),
-                        "low": float(candle.get("intl", 0)),
-                        "close": float(candle.get("intc", 0)),
+                        "open": _chart_price(candle.get("into", 0), currency),
+                        "high": _chart_price(candle.get("inth", 0), currency),
+                        "low": _chart_price(candle.get("intl", 0), currency),
+                        "close": _chart_price(candle.get("intc", 0), currency),
                         "volume": float(candle.get("intv", 0)),
                         "oi": float(candle.get("oi", 0)),
                     }
@@ -1304,17 +1438,22 @@ class BrokerData:
                                     "oi": float(quotes_response.get("oi", 0)),
                                 }
                                 logger.debug(f"Today's quote data: {today_data}")
-                                # Append today's data. Concatenating onto the
-                                # all-NA placeholder frame raises a pandas
-                                # FutureWarning, so replace it outright when
-                                # the broker returned no candles at all.
-                                today_df = pd.DataFrame([today_data])
-                                df = (
-                                    today_df
-                                    if df.empty
-                                    else pd.concat([df, today_df], ignore_index=True)
-                                )
-                                logger.debug("Added today's data from quotes")
+                                # A contract not traded today has a last price
+                                # but no open, high or low. Charted as 0 they
+                                # are a drop to zero, so today is left out.
+                                if all(today_data[k] > 0 for k in ("open", "high", "low", "close")):
+                                    # Append today's data. Concatenating onto
+                                    # the all-NA placeholder frame raises a
+                                    # pandas FutureWarning, so replace it
+                                    # outright when the broker returned no
+                                    # candles at all.
+                                    today_df = pd.DataFrame([today_data])
+                                    df = (
+                                        today_df
+                                        if df.empty
+                                        else pd.concat([df, today_df], ignore_index=True)
+                                    )
+                                    logger.debug("Added today's data from quotes")
                         except Exception as e:
                             logger.info(f"Error fetching today's data from quotes: {e}")
                 else:
@@ -1359,6 +1498,9 @@ class BrokerData:
                         f"HISTORY API - Could not fetch 1m bars to repair the last bar of "
                         f"each day for {oa_exchange}:{symbol} {interval}: {e}"
                     )
+
+            if interval != "D":
+                df = _fit_to_session(df, oa_exchange, int(self.timeframe_map[interval]) * 60)
 
             df = self._repair_candles(df, oa_exchange, symbol, interval)
             return df.reset_index(drop=True)

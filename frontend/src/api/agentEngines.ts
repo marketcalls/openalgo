@@ -20,7 +20,7 @@
  * | cancelEngineSignIn   | DELETE /agent/api/engines/<kind>/sign-in |                  | EngineSignInFlow     |
  * | sendEngineSignInCode | POST   /agent/api/engines/<kind>/sign-in/code | `{flow_id, code}` | EngineSignInFlow |
  * | signOutEngine        | POST   /agent/api/engines/<kind>/sign-out | `{}`            | EngineSnapshot       |
- * | setUpEngine (202)    | POST   /agent/api/engines/<kind>/set-up | `{}`              | EngineSnapshot       |
+ * | setUpEngine (202)    | POST   /agent/api/engines/<kind>/set-up | `{step, test}`    | EngineSnapshot       |
  * | testEngine           | POST   /agent/api/engines/<kind>/test   | `{model?}`        | EngineTestOutcome    |
  *
  * `addEngineModel` answers `{status, data, message}`; the page shows that
@@ -51,7 +51,13 @@ import { type AgentModel, agentQueryKeys } from './agent'
 import { webClient } from './client'
 
 /** The engines this release serves. */
-export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode' | 'antigravity'
+export type EngineKind =
+  | 'claude_code'
+  | 'codex'
+  | 'grok'
+  | 'opencode'
+  | 'antigravity'
+  | 'grok_build'
 
 /**
  * How the operator signs an engine's CLI in.
@@ -64,9 +70,18 @@ export type EngineKind = 'claude_code' | 'codex' | 'grok' | 'opencode' | 'antigr
  *   vendor's authorization link; the trader opens it in their own browser and
  *   pastes back the code the vendor shows, or the address of the page it ends
  *   on (`sendEngineSignInCode`). The same wherever OpenAlgo runs.
+ * - `browser`: OpenAlgo runs the engine's own sign-in and shows only the
+ *   vendor's sign-in link, with no code; the key it mints is kept in
+ *   OpenAlgo's vault (Grok Build SDK).
  * - `acp_browser`, `none`: later engines.
  */
-export type EngineSignInKind = 'terminal' | 'device' | 'acp_browser' | 'pasted_code' | 'none'
+export type EngineSignInKind =
+  | 'terminal'
+  | 'device'
+  | 'acp_browser'
+  | 'pasted_code'
+  | 'browser'
+  | 'none'
 
 /** Whether the exact installed program passed the confinement Test. */
 export type EngineConfinement = 'untested' | 'confined' | 'cannot_confine'
@@ -147,6 +162,24 @@ export interface EngineModelList {
   options: EngineModel[]
 }
 
+/**
+ * What one press of Set up does: download OpenAlgo's own copy, whose safety test follows by
+ * itself, start the sign-in OpenAlgo may start, or run the safety test.
+ */
+export type EngineSetUpStep = 'install' | 'sign_in' | 'test'
+
+const SET_UP_STEPS: ReadonlySet<unknown> = new Set<EngineSetUpStep>(['install', 'sign_in', 'test'])
+
+/** What pays for the one request of a safety test; `either` when that cannot be told. */
+export type EngineTestPayer = 'free' | 'account' | 'api_key' | 'either'
+
+const TEST_PAYERS: ReadonlySet<unknown> = new Set<EngineTestPayer>([
+  'free',
+  'account',
+  'api_key',
+  'either',
+])
+
 /** One engine as discovery last saw it. */
 export interface EngineSnapshot {
   kind: EngineKind
@@ -199,10 +232,23 @@ export interface EngineSnapshot {
   last_test: EngineLastTest | null
   /** Why the safety test cannot run now, as a sentence; null when it can. */
   test_refusal: string | null
-  /** Signing the engine in from OpenAlgo now is followed by its safety test, by itself. */
+  /** Installing the engine or signing it in from OpenAlgo now is followed by its safety test,
+   * by itself. */
   tests_after_sign_in: boolean
-  /** Pressing Set up now starts the first safety test of an engine found signed in. */
-  tests_on_set_up: boolean
+  /** What pays for a safety test run now, on the model it runs on unless another is chosen. */
+  test_paid_with: EngineTestPayer
+  /**
+   * What pressing Set up on the engine's row does now; null when it only opens the row. The
+   * row says it, and what it spends, before the press.
+   */
+  set_up_step: EngineSetUpStep | null
+  /** True while a sign-in OpenAlgo started waits for the trader. */
+  signing_in: boolean
+  /**
+   * True while a check runs that says what comes next: before OpenAlgo downloads the engine,
+   * once it has, or after a sign-in it started.
+   */
+  checking: boolean
   /**
    * Why the engine cannot be confined: the sentence saved with
    * `cannot_confine` by a failed safety test or a reply that was stopped.
@@ -263,6 +309,8 @@ export interface EngineSnapshot {
   sign_in_per_provider: boolean
   /** The sign-out route runs the CLI's own sign-out for this engine. */
   can_sign_out: boolean
+  /** OpenAlgo's vault holds a sign-in of this engine's own, usable or not. */
+  holds_sign_in: boolean
   /** The engine's sign-ins with their last failure, for an engine with several. */
   sign_ins: EngineSignIn[]
   /**
@@ -320,8 +368,11 @@ export interface EngineCommandSandbox {
 
 /** The copy of an engine OpenAlgo installs for its own use. */
 export interface EngineOwnCopy {
-  /** `absent`, `installing`, `failed` or `installed` (its program matches the pin). */
-  state: 'absent' | 'installing' | 'failed' | 'installed'
+  /**
+   * `absent`, `installing`, `removing`, `failed`, `kept` (a Remove left the program for
+   * another install) or `installed` (its program matches the pin).
+   */
+  state: 'absent' | 'installing' | 'removing' | 'failed' | 'kept' | 'installed'
   /** The pinned release. */
   version: string
   /** The download's size in bytes. */
@@ -330,6 +381,10 @@ export interface EngineOwnCopy {
   done: number
   /** Why the last install failed, for the trader; null otherwise. */
   reason: string | null
+  /** True for a package OpenAlgo runs only from its own copy, never one the trader installed. */
+  only_own: boolean
+  /** Something of it is still on this machine for this install: the program folder or chat folders. */
+  left: boolean
 }
 
 /** An API key the trader may save for an engine, described and never shown. */
@@ -442,7 +497,12 @@ function readOwnCopy(value: unknown): EngineOwnCopy | null {
   const copy = value as Record<string, unknown>
   const state = copy.state
   if (
-    (state !== 'absent' && state !== 'installing' && state !== 'failed' && state !== 'installed') ||
+    (state !== 'absent' &&
+      state !== 'installing' &&
+      state !== 'removing' &&
+      state !== 'failed' &&
+      state !== 'kept' &&
+      state !== 'installed') ||
     typeof copy.version !== 'string' ||
     typeof copy.bytes !== 'number'
   ) {
@@ -454,6 +514,8 @@ function readOwnCopy(value: unknown): EngineOwnCopy | null {
     bytes: copy.bytes,
     done: typeof copy.done === 'number' ? copy.done : 0,
     reason: typeof copy.reason === 'string' && copy.reason.trim() ? copy.reason : null,
+    only_own: copy.only_own === true,
+    left: copy.left === true,
   }
 }
 
@@ -520,13 +582,17 @@ function readSnapshot(engine: EngineSnapshot): EngineSnapshot {
         ? engine.test_refusal
         : null,
     tests_after_sign_in: engine.tests_after_sign_in === true,
-    tests_on_set_up: engine.tests_on_set_up === true,
+    test_paid_with: TEST_PAYERS.has(engine.test_paid_with) ? engine.test_paid_with : 'either',
+    set_up_step: SET_UP_STEPS.has(engine.set_up_step) ? engine.set_up_step : null,
+    signing_in: engine.signing_in === true,
+    checking: engine.checking === true,
     confinement_reason:
       typeof confinementReason === 'string' && confinementReason.trim() ? confinementReason : null,
     loads_personal_instructions: engine.loads_personal_instructions === true,
     tripped_by: readNames(engine.tripped_by),
     sandbox_blocked: engine.sandbox_blocked === true,
     signs_in_own_home: engine.signs_in_own_home === true,
+    holds_sign_in: engine.holds_sign_in === true,
     own_copy: readOwnCopy(engine.own_copy),
     keys: readKeys(engine.keys),
     sign_out_command:
@@ -572,9 +638,20 @@ function readDocker(docker: unknown): EngineDocker | null {
   return typeof container === 'string' && typeof volume === 'string' ? { container, volume } : null
 }
 
-/** The trader pressed Set up: the server starts the first safety test where one is due. */
-export async function setUpEngine(kind: EngineKind): Promise<EngineSnapshot> {
-  const response = await webClient.post<{ data: EngineSnapshot }>(engineUrl(kind, '/set-up'), {})
+/**
+ * The trader pressed Set up on a row that showed `step`, and with `test` that a safety test
+ * follows it. The server takes that step only while it is still the engine's next one, lets no
+ * test follow that was not shown, and answers how the engine stands.
+ */
+export async function setUpEngine(
+  kind: EngineKind,
+  step: EngineSetUpStep,
+  test: boolean
+): Promise<EngineSnapshot> {
+  const response = await webClient.post<{ data: EngineSnapshot }>(engineUrl(kind, '/set-up'), {
+    step,
+    test,
+  })
   return readSnapshot(response.data.data)
 }
 
@@ -609,6 +686,11 @@ export async function installEngine(kind: EngineKind): Promise<void> {
   await webClient.post(`${ENGINES_BASE}/${kind}/install`, {})
 }
 
+/** Remove the engine's own copy and what it left on this machine; its sign-in stays. */
+export async function removeEngine(kind: EngineKind): Promise<void> {
+  await webClient.delete(`${ENGINES_BASE}/${kind}/install`)
+}
+
 /** Seal an API key for the engine in OpenAlgo's vault; a check of the engine follows. */
 export async function saveEngineKey(
   kind: EngineKind,
@@ -631,8 +713,9 @@ export async function removeEngineKey(kind: EngineKind, env: string): Promise<En
 }
 
 /**
- * Look for every engine again. `signedIn` names a signed-out engine the trader
- * has just signed in to in a terminal: its safety test follows by itself.
+ * Look for every engine again. `signedIn` names a missing or signed-out engine the trader
+ * has just installed or signed in to in a terminal: found signed in, its safety test
+ * follows by itself.
  */
 export async function refreshEngines(signedIn?: EngineKind): Promise<void> {
   await webClient.post(`${ENGINES_BASE}/refresh`, signedIn ? { signed_in: signedIn } : {})

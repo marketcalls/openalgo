@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from utils import email_debug, email_utils
+from utils import email_debug, email_utils, tls
 
 USERNAME = "trader@example.com"
 PASSWORD = "app-password-1234"
@@ -190,15 +190,15 @@ def _trusting(monkeypatch, pem: str) -> None:
     than on a missing name. Renaming the helper cannot make them pass quietly:
     the certificate would go untrusted and the logging-in control would fail.
     """
-    real = getattr(email_utils, "mail_tls_context", ssl.create_default_context)
+    real = tls.verified_tls_context
 
     def context():
         ctx = real()
         ctx.load_verify_locations(cadata=pem)
         return ctx
 
-    monkeypatch.setattr(email_utils, "mail_tls_context", context, raising=False)
-    monkeypatch.setattr(email_debug, "mail_tls_context", context, raising=False)
+    monkeypatch.setattr(email_utils, "verified_tls_context", context)
+    monkeypatch.setattr(email_debug, "verified_tls_context", context)
 
 
 def _run(entry: str, settings: dict, monkeypatch) -> dict:
@@ -258,7 +258,7 @@ def test_a_trusted_certificate_for_the_right_name_logs_in(
 
 
 def test_the_context_requires_a_verified_certificate_and_name():
-    context = email_utils.mail_tls_context()
+    context = tls.verified_tls_context()
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname is True
 

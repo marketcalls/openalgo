@@ -1,7 +1,6 @@
 import hashlib
 import json
 import os
-import ssl
 import threading
 import time
 from datetime import datetime, timedelta
@@ -11,6 +10,7 @@ import websocket
 
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
+from utils.tls import verified_sslopt
 
 logger = get_logger(__name__)
 
@@ -225,8 +225,7 @@ class AliceBlueWebSocket:
                     # Reset reconnect count on successful connection attempt
                     self.reconnect_count = 0
 
-                    # Run the WebSocket connection with proper SSL context
-                    self.ws.run_forever(sslopt={"cert_reqs": ssl.CERT_NONE})
+                    self.ws.run_forever(sslopt=verified_sslopt())
 
                     # If we're here, the connection was closed
                     if self.is_connected:

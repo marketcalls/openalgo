@@ -341,6 +341,7 @@ def test_engine_names_are_plain_text():
         "Grok Build",
         "OpenCode",
         "Antigravity",
+        "Grok Build SDK",
     ]
 
 

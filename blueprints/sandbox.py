@@ -17,16 +17,22 @@ from flask import (
 
 from database.sandbox_db import (
     SandboxFunds,
+    SandboxGTT,
+    SandboxGTTLeg,
     SandboxHoldings,
     SandboxOrders,
     SandboxPositions,
+    SandboxStopTrigger,
     SandboxTrades,
     db_session,
     get_all_configs,
     get_config,
     set_config,
 )
+from database.strategy_book_db import clear_sandbox_book
 from limiter import limiter
+from database.sandbox_types import as_number
+from sandbox.charges import MARKET_CRYPTO
 from utils.logging import get_logger
 from utils.runtime import gthread_active
 from utils.session import check_session_validity
@@ -45,6 +51,21 @@ def ratelimit_handler(e):
     return jsonify(
         {"status": "error", "message": "Rate limit exceeded. Please try again later."}
     ), 429
+
+
+def _crypto_settings(categories: dict) -> dict:
+    """The setting groups without the ones only an Indian exchange uses."""
+    shown = {key: group for key, group in categories.items() if key != "square_off"}
+    leverage = shown["leverage"]
+    shown["leverage"] = {
+        **leverage,
+        "configs": {
+            key: value
+            for key, value in leverage["configs"].items()
+            if key not in ("equity_mis_leverage", "equity_cnc_leverage")
+        },
+    }
+    return shown
 
 
 @sandbox_bp.route("/")
@@ -209,6 +230,9 @@ def api_get_configs():
             },
         }
 
+        if _charge_market() == MARKET_CRYPTO:
+            organized_configs = _crypto_settings(organized_configs)
+
         return jsonify({"status": "success", "configs": organized_configs})
     except Exception as e:
         logger.exception(f"Error getting sandbox configs: {str(e)}")
@@ -372,6 +396,9 @@ def _reset_config_locked():
         paused = _pause_sandbox_engines() if gthread_active() else None
         try:
             _wipe_sandbox_account(user_id, default_configs["starting_capital"])
+            # After the wipe, never before: a wipe that fails keeps the
+            # positions, and a strategy's P&L must keep them with it.
+            clear_sandbox_book(user_id, orders_deleted=True)
         finally:
             if paused:
                 _resume_sandbox_engines(paused)
@@ -380,7 +407,7 @@ def _reset_config_locked():
         return jsonify(
             {
                 "status": "success",
-                "message": "Configuration and data reset to defaults successfully. All orders, trades, positions, holdings, and P&L history have been cleared.",
+                "message": "Configuration and data reset to defaults successfully. All orders, GTT orders, trades, positions, holdings, and P&L history have been cleared.",
             }
         )
 
@@ -432,7 +459,7 @@ def _resume_sandbox_engines(paused):
 
 
 def _wipe_sandbox_account(user_id, starting_capital_value):
-    """Delete a user's sandbox orders, trades, positions, holdings and P&L; reset funds.
+    """Delete a user's sandbox orders, GTTs, trades, positions, holdings and P&L; reset funds.
 
     One transaction: either all of it is cleared or none of it is. The first
     DELETE takes the database's write lock and it is held to the commit, so no
@@ -441,8 +468,21 @@ def _wipe_sandbox_account(user_id, starting_capital_value):
     # Clear all sandbox data for the current user
     try:
         # Delete all orders
+        user_orderids = db_session.query(SandboxOrders.orderid).filter_by(user_id=user_id)
+        SandboxStopTrigger.query.filter(SandboxStopTrigger.orderid.in_(user_orderids)).delete(
+            synchronize_session=False
+        )
         deleted_orders = SandboxOrders.query.filter_by(user_id=user_id).delete()
         logger.info(f"Deleted {deleted_orders} sandbox orders for user {user_id}")
+
+        # The legs go first and by name: a bulk delete skips the ORM cascade, and
+        # SQLite does not enforce the foreign key's own.
+        user_gtt_ids = db_session.query(SandboxGTT.gtt_id).filter_by(user_id=user_id)
+        SandboxGTTLeg.query.filter(SandboxGTTLeg.gtt_id.in_(user_gtt_ids)).delete(
+            synchronize_session=False
+        )
+        deleted_gtts = SandboxGTT.query.filter_by(user_id=user_id).delete()
+        logger.info(f"Deleted {deleted_gtts} sandbox GTT orders for user {user_id}")
 
         # Delete all trades
         deleted_trades = SandboxTrades.query.filter_by(user_id=user_id).delete()
@@ -601,7 +641,7 @@ def api_my_pnl_data():
                     "symbol": pos.symbol,
                     "exchange": pos.exchange,
                     "product": pos.product,
-                    "quantity": pos.quantity,
+                    "quantity": as_number(pos.quantity),
                     "average_price": float(pos.average_price),
                     "ltp": float(pos.ltp) if pos.ltp else 0.0,
                     "unrealized_pnl": float(unrealized),
@@ -628,7 +668,7 @@ def api_my_pnl_data():
                         "symbol": holding.symbol,
                         "exchange": holding.exchange,
                         "product": "CNC",
-                        "quantity": holding.quantity,
+                        "quantity": as_number(holding.quantity),
                         "average_price": float(holding.average_price),
                         "ltp": float(holding.ltp) if holding.ltp else 0.0,
                         "unrealized_pnl": float(unrealized),
@@ -655,7 +695,7 @@ def api_my_pnl_data():
                     "symbol": trade.symbol,
                     "exchange": trade.exchange,
                     "action": trade.action,
-                    "quantity": trade.quantity,
+                    "quantity": as_number(trade.quantity),
                     "price": float(trade.price),
                     "product": trade.product,
                     "charges": float(trade.total_charges or 0),
@@ -785,7 +825,7 @@ def my_pnl():
                     "symbol": pos.symbol,
                     "exchange": pos.exchange,
                     "product": pos.product,
-                    "quantity": pos.quantity,
+                    "quantity": as_number(pos.quantity),
                     "average_price": float(pos.average_price),
                     "ltp": float(pos.ltp) if pos.ltp else 0.0,
                     "unrealized_pnl": float(unrealized),
@@ -812,7 +852,7 @@ def my_pnl():
                         "symbol": holding.symbol,
                         "exchange": holding.exchange,
                         "product": "CNC",
-                        "quantity": holding.quantity,
+                        "quantity": as_number(holding.quantity),
                         "average_price": float(holding.average_price),
                         "ltp": float(holding.ltp) if holding.ltp else 0.0,
                         "unrealized_pnl": float(unrealized),
@@ -839,7 +879,7 @@ def my_pnl():
                     "symbol": trade.symbol,
                     "exchange": trade.exchange,
                     "action": trade.action,
-                    "quantity": trade.quantity,
+                    "quantity": as_number(trade.quantity),
                     "price": float(trade.price),
                     "product": trade.product,
                     "charges": float(trade.total_charges or 0),
@@ -1105,7 +1145,7 @@ def generate_positions_csv(positions):
             sanitize_csv_value(pos.symbol),
             sanitize_csv_value(pos.exchange),
             sanitize_csv_value(pos.product),
-            pos.quantity,
+            as_number(pos.quantity),
             float(pos.average_price),
             float(pos.ltp) if pos.ltp else 0.0,
             unrealized,
@@ -1184,7 +1224,7 @@ def generate_trades_csv(trades):
             sanitize_csv_value(trade.symbol),
             sanitize_csv_value(trade.exchange),
             sanitize_csv_value(trade.action),
-            trade.quantity,
+            as_number(trade.quantity),
             float(trade.price),
             sanitize_csv_value(trade.product),
             sanitize_csv_value(trade.strategy or ""),

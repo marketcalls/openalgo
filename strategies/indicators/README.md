@@ -1,6 +1,6 @@
 # Custom Chart Indicators
 
-Drop a `.js` file in this folder and it becomes an indicator in the `/trading`
+Drop a `.js` file in this folder and it becomes an indicator in the `/charts`
 chart's indicator picker. No build step, no Node.js, no restart of the app.
 Refresh the chart and it is there.
 

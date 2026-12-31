@@ -3,6 +3,7 @@ import importlib
 from typing import Any
 
 from database.auth_db import get_auth_token_broker
+from database.sandbox_types import quantity_announced
 from database.settings_db import get_analyze_mode
 from events import AnalyzerErrorEvent, OrderFailedEvent, OrderPlacedEvent
 from restx_api.schemas import OrderSchema
@@ -18,6 +19,7 @@ from utils.constants import (
 from utils.event_bus import bus
 from utils.httpx_client import UNANSWERED_ORDER_MESSAGE, watch_for_unanswered_writes
 from utils.logging import get_logger
+from utils.order_outcome import note_sandbox_order, send_order
 
 # Initialize logger
 logger = get_logger(__name__)
@@ -179,6 +181,7 @@ def place_order_with_auth(
         success, response, status_code = sandbox_place_order(
             order_data, api_key, original_data, prefetched_quote=prefetched_quote
         )
+        note_sandbox_order(order_data.get("quantity"), success, response)
 
         if emit_event:
             bus.publish(
@@ -189,7 +192,7 @@ def place_order_with_auth(
                     symbol=order_data.get("symbol", ""),
                     exchange=order_data.get("exchange", ""),
                     action=order_data.get("action", ""),
-                    quantity=int(order_data.get("quantity", 0)),
+                    quantity=quantity_announced(order_data.get("quantity", 0)),
                     pricetype=order_data.get("pricetype", ""),
                     product=order_data.get("product", ""),
                     orderid=response.get("orderid", ""),
@@ -222,7 +225,7 @@ def place_order_with_auth(
     unanswered: list[str] = []
     try:
         with watch_for_unanswered_writes() as unanswered:
-            res, response_data, order_id = broker_module.place_order_api(order_data, auth_token)
+            res, response_data, order_id = send_order(broker_module, order_data, auth_token)
     except BrokerBusyError as e:
         # Refused before it was sent: the broker's request queue was longer
         # than a caller may wait under the gthread worker. Never raised under

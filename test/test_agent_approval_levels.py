@@ -81,6 +81,7 @@ COMMANDS: dict[str, tuple[al.Verdict, al.Verdict, al.Verdict]] = {
     levels.CODEX: (A, V, R),
     al.OPENCODE: (A, A, R),
     al.ANTIGRAVITY: (A, A, R),
+    al.GROK: (A, A, R),
     al.GROK_BUILD: (A, A, R),
 }
 
@@ -88,6 +89,11 @@ COMMANDS: dict[str, tuple[al.Verdict, al.Verdict, al.Verdict]] = {
 class TestTheTable:
     def test_every_model_kind_is_in_the_table(self) -> None:
         assert set(COMMANDS) == set(KINDS)
+
+    def test_the_table_names_every_engine_kind_this_release_defines(self) -> None:
+        from services.agent.engines.spec import ENGINE_KINDS as DEFINED
+
+        assert set(KINDS) == {levels.API, *DEFINED}
 
     @pytest.mark.parametrize("kind", KINDS)
     @pytest.mark.parametrize(("tool_class", "state"), list(EXPECTED))

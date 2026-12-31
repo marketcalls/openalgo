@@ -232,10 +232,40 @@ def test_the_page_opens_on_the_default_plan_with_charges_on():
     # The statutory schedule is shown, so a trader can see what is added on top.
     statutory = _segment(plan, "fno_options")["statutory"]
     assert statutory["stt_sell"] == "0.15"
-    assert statutory["exchange_txn"] == {"NFO": "0.03553", "BFO": "0.0325"}
+    assert set(statutory["exchange_txn"]) == {"NFO", "BFO"}
     assert statutory["gst"] == "18"
     assert plan["limits"] == {"flat_max": "1000", "percent_max": "5"}
     assert plan["statutory_as_of"]
+
+
+@pytest.mark.parametrize(
+    "today,equity,options",
+    [(date(2026, 12, 31), "0.00375", "0.0325"), (date(2027, 1, 1), "0.003", "0.0355")],
+)
+def test_the_page_and_its_calculator_use_the_bse_rates_of_the_day(
+    monkeypatch, today, equity, options
+):
+    monkeypatch.setattr("sandbox.charge_manager._trade_date", lambda: today)
+
+    plan = _plan()
+    rates = {
+        key: _segment(plan, key)["statutory"]["exchange_txn"]
+        for key in ("equity_delivery", "equity_intraday", "fno_options")
+    }
+    assert rates == {
+        "equity_delivery": {"NSE": "0.00307", "BSE": equity},
+        "equity_intraday": {"NSE": "0.00307", "BSE": equity},
+        "fno_options": {"NFO": "0.03553", "BFO": options},
+    }
+
+    trade = {"buy_price": 500, "sell_price": 500, "quantity": 1000, "flat": "20", "percent": "0"}
+    payload, status, _ = _request(
+        "api_estimate_charges",
+        method="POST",
+        body={"segment": "fno_options", "exchange": "BFO", **trade},
+    )
+    assert status == 200, payload
+    assert payload["data"]["total"]["exchange_charges"] == pytest.approx(float(options) * 10_000)
 
 
 def test_a_crypto_venue_is_shown_the_crypto_plan_and_nothing_from_the_indian_one(
@@ -955,3 +985,17 @@ def test_a_missed_snapshot_gets_that_days_charges_from_that_days_trades(monkeypa
     assert snapshot.charges == D("20.00")
     assert snapshot.realized_pnl == 0
     db_session.remove()
+
+
+def test_a_crypto_venue_is_not_shown_the_settings_of_the_indian_exchanges(on_a_crypto_venue):
+    indian, _, _ = _request("api_get_configs")
+    crypto, _, _ = _request("api_get_configs", broker=on_a_crypto_venue)
+
+    assert set(indian["configs"]) == {"capital", "leverage", "square_off", "intervals", "expiry"}
+    assert set(crypto["configs"]) == set(indian["configs"]) - {"square_off"}
+    assert set(crypto["configs"]["leverage"]["configs"]) == {
+        "futures_leverage",
+        "option_buy_leverage",
+        "option_sell_leverage",
+    }
+    assert "equity_mis_leverage" in indian["configs"]["leverage"]["configs"]

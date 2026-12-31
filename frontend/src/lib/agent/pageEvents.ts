@@ -46,7 +46,8 @@ function signInKey(provider: unknown): readonly unknown[] | null {
     provider === 'codex' ||
     provider === 'grok' ||
     provider === 'opencode' ||
-    provider === 'antigravity'
+    provider === 'antigravity' ||
+    provider === 'grok_build'
   ) {
     return engineQueryKeys.signIn(provider as EngineKind)
   }

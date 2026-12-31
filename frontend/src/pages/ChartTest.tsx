@@ -8,7 +8,7 @@
  *     (/chart/test/api/history), and
  *   - streams the forming 1-minute candle live via the shared useMarketData hook.
  *
- * The charts are drawn by openalgo-charts, the engine /trading uses, driven the
+ * The charts are drawn by openalgo-charts, the engine /charts uses, driven the
  * way the scalper's chart drives it: `createChart` on a host div and the app's
  * theme tokens through `buildChartTheme`, applied again with `setTheme` when
  * the theme or the app mode changes. Keyboard shortcuts and the hover zoom
@@ -326,7 +326,7 @@ function LiveChart({
     const container = containerRef.current
     if (!container) return
 
-    // The candle colours are the theme's, as on /trading. The engine tracks
+    // The candle colours are the theme's, as on /charts. The engine tracks
     // its container's size itself, so there is no ResizeObserver here.
     const chart = createChart(container, {
       theme: cardChartTheme(mode, appMode),

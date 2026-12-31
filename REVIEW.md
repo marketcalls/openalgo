@@ -17,7 +17,7 @@ Important.
 - When the agent changes, check that a tool that places, changes or cancels an
   order still goes through approval, that text a tool read is treated as data
   and never as instructions, and that a bot's switches (account tools,
-  connector permissions) still apply on every model and on the /trading panel.
+  connector permissions) still apply on every model and on the /charts panel.
 - When a broker plugin changes, check the symbol format, the exchange's
   timings in IST and lot or tick sizes against what that broker sends.
 - When an eval changes, no eval may get weaker: no loosened assertion, no

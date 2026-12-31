@@ -195,11 +195,17 @@ A fired trigger creates an ordinary child order. Triggering or acknowledgement d
 
 ## Broker-Specific Behaviour
 
-This checkout includes live GTT modules for **Angel, Dhan, Fyers, Pocketful, Rupeezy, Upstox and Zerodha**. Other brokers return `501` in live mode. Sandbox GTT is routed before that live capability gate. Supported exchanges, products, child-order types and history differ by broker.
+This checkout includes live GTT modules for **Angel, Dhan, Firstock, Fyers, INDmoney, Pocketful, Rupeezy, Upstox and Zerodha**. Other brokers return `501` in live mode. Sandbox GTT is routed before that live capability gate. Supported exchanges, products, child-order types and history differ by broker.
 
 ### Angel — two independent rules
 
 Angel has no native two-leg OCO. OpenAlgo creates two independent single rules and returns a composite trigger ID such as `1234567-1234568`. Keep that entire ID for modify/cancel. The book exposes two separate SINGLE rows, because the broker does not store their pairing. **Do not rely on one rule automatically cancelling the other** when it fires. Modify and cancel operate sequentially and can fail after only one rule was changed; reconcile both rules before retrying. A failed second placement attempts to cancel the first rule, but a transport failure can still require broker-book verification.
+
+### Firstock: OCO only, no book
+
+Firstock's API has a two-leg OCO and no single trigger, so `trigger_type=SINGLE` is refused before anything is sent. One leg cancels the other at Firstock. Firstock checks the triggers against its own live price: one must be at or above it and the other below, or it refuses the order. A `MARKET` request goes out as two `LIMIT` legs priced with Market Price Protection from each leg's trigger.
+
+Firstock has no endpoint that lists OCO orders, so [GTTOrderBook](./gttorderbook.md) returns `501` with a message instead of an empty list. **Keep the `trigger_id`** returned at placement: it is the only way to modify or cancel the order from OpenAlgo. Otherwise use the Firstock app. A place, modify or cancel that gets no clear answer is never retried: check the Firstock app before trying again.
 
 ### Rupeezy — per-leg modification and history
 

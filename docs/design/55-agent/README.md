@@ -52,7 +52,7 @@ services/agent/
   page_reader.py        web_fetch's keyless read: public addresses only, text only
   documents.py          Word, Excel and zip files read to text, in memory and bounded
   prompts.py            system prompt assembly
-  chart_contract.py     the /trading wire contract, both directions
+  chart_contract.py     the /charts wire contract, both directions
   chart_geometry.py     levels and zones computed from real bars
   indicators/           registry, compute and descriptions for openalgo.ta
   backtest/             the backtesting skill's check, sandboxed run, kept runs and card
@@ -77,7 +77,7 @@ services/agent/
     websearch.py strategy_gen.py flow_gen.py openscript_gen.py backtest.py
     skills.py mcp.py sdk_guide.py
 
-services/openscript_store.py  the one OpenScript write path, shared with /trading
+services/openscript_store.py  the one OpenScript write path, shared with /charts
 database/agent_db.py    schema + store
 blueprints/agent.py     session API
 upgrade/migrate_agent.py
@@ -890,7 +890,7 @@ a dedicated setup route.
 wrapper. `components/agent/AgentSetupGate.tsx` exports the setup screen and
 `useAgentConfigured`, the hook that reads `/status` under one shared query key;
 `AgentIndex` renders the gate when `configured` is false and `AgentChat`
-otherwise, and the `/trading` panel renders the same gate with `compact`. One
+otherwise, and the `/charts` panel renders the same gate with `compact`. One
 component, so the two surfaces cannot drift, and opening the panel after the
 chat costs no second request. An unreachable status reads as **not
 configured**: a status call nobody could answer is not evidence of a working
@@ -1024,7 +1024,7 @@ booked yet: the browser's realtime voice session, which talks to the provider
 directly, and the model Test.
 
 **Each row also keeps its `source`**, who or what started the work: `you` (the
-Agent page and the /trading panel, an engine's safety Test, a summary asked for
+Agent page and the /charts panel, an engine's safety Test, a summary asked for
 by hand), `routine` (a routine's schedule, check, webhook or order event, and a
 bot's check-backs and watches), `chat_app` (Telegram and WhatsApp) or `bot`
 (another bot handing work on). The turn's entry decides it
@@ -1181,7 +1181,7 @@ A message sent while a chat answers either goes into the running turn (it is
 **steered**), or waits on the server (`ag_queued_message`) and is sent as the
 chat's next turn when the answer ends, whether or not a page is open. It is the
 same on every model (API models, Claude Code, Codex) and every surface (the
-chat page, the /trading Assistant panel, Telegram and WhatsApp).
+chat page, the /charts Assistant panel, Telegram and WhatsApp).
 
 The trader picks one of three, and the server decides from what the running
 turn can take (`services/agent/follow_ups.py`, one decision for every route):
@@ -1245,7 +1245,7 @@ turn can take (`services/agent/follow_ups.py`, one decision for every route):
   Stop and send left go first, together.
 - **Sent as typed, on the chat's model then.** A waiting message keeps its
   text, its switches (web search, trading, reasoning effort), its files and
-  the surface it was sent on (the /trading panel's `chart`, else `chat`); the
+  the surface it was sent on (the /charts panel's `chart`, else `chat`); the
   model is the chat's when it is sent. A panel message keeps the chart it was
   sent beside (`chart_context`). Messages beside different charts (symbol,
   exchange and interval) are never sent together; a group beside one chart
@@ -1322,7 +1322,7 @@ chat's queue changed.
 ### What the bot is doing, and when
 
 While a turn runs, one line under the answer says what the bot is doing in
-plain words, on every model kind and on both the chat page and the /trading
+plain words, on every model kind and on both the chat page and the /charts
 panel. It is never a tool's name.
 
 - **The status frame.** `{type: "status", phrase, step}` is live only
@@ -1662,7 +1662,7 @@ start of a long chat silently falls out of the model's context.
 
 **The composer rings how full the model's context is** (`lib/agent/context.ts`,
 `components/agent/ContextRing.tsx`, `lib/agent/useContextControls.ts`), always,
-in the Agent chat and the /trading panel alike. Every answer's `usage` carries
+in the Agent chat and the /charts panel alike. Every answer's `usage` carries
 `context_tokens`, what its last model call read and wrote, and
 `context_window`, the model's input window. The ring fills to the share, turns
 to a warning from 50% and to danger from 80%, where an API chat is condensed
@@ -1889,7 +1889,7 @@ sent as null or empty counts as missing). `PendingConfirm` in
 names what did not arrive. It is deliberately not "the arguments are empty":
 `cancel_all_orders` and `close_all_positions` take no arguments at all, and an
 empty-arguments rule made them impossible to approve. It is one component, so
-the chat page and the `/trading` panel behave the same; `AgentPanel.test.tsx`
+the chat page and the `/charts` panel behave the same; `AgentPanel.test.tsx`
 pins both cases and `test_agent_tool_guard.py` pins the server side.
 
 Order of checks: kill switch, trading enabled, analyzer mode if required,
@@ -2001,7 +2001,7 @@ and where it is, and the model can show a card whose button opens that page
   risk**).
 
 `test/test_agent_no_dead_ends.py` pins the platform and bot switches on an API
-chat, an engine and the `/trading` panel, the chat app line, and that no
+chat, an engine and the `/charts` panel, the chat app line, and that no
 setting changes.
 
 ## Security
@@ -2437,15 +2437,15 @@ prose.
 ### OpenScript
 
 `tools/openscript_gen.py:OpenScriptToolkit` offers `list_openscripts` and
-`save_openscript`, on the chat page and the `/trading` panel but not voice: a
-study is written beside the chart it plots on, and `/trading` is where it
+`save_openscript`, on the chat page and the `/charts` panel but not voice: a
+study is written beside the chart it plots on, and `/charts` is where it
 compiles.
 
 **Saved as source, by necessity.** The OpenScript compiler is TypeScript and
 runs in the browser. Production carries no JavaScript runtime and this server
 has no compiler, so the agent can store a script's source and nothing more. That
 is a state the platform already gives a meaning to: a `<name>.oscript` with no
-`<name>.oscript.program.json` beside it opens in the `/trading` editor, which
+`<name>.oscript.program.json` beside it opens in the `/charts` editor, which
 compiles it, plots it and lists any errors, and nothing on the server will run
 it until the trader saves it from that editor with a clean console, which is
 what writes the compiled program a strategy needs. Every result says so in
@@ -2583,7 +2583,7 @@ chat app gets the card as one line with the page's whole address
 any other page). The bot never turns a skill on itself.
 `get_skill_instructions` refuses an off skill by name.
 
-The /trading Assistant panel runs the built-in bot, so the chart surface lists
+The /charts Assistant panel runs the built-in bot, so the chart surface lists
 a skill only when the built-in bot has it on.
 
 **A skill can bring its own tools.** `SkillSpec.toolkits` names the toolkits a
@@ -2695,9 +2695,10 @@ browser against a running instance rather than asserted in a test:
 
 **Web search**
 - Search with DuckDuckGo out of the box, no key, nothing configured.
-- Configure Tavily and Perplexity keys in the same settings UI, never `.env`.
-- Get links from DuckDuckGo and Tavily, and a cited synthesised answer from
-  Perplexity, which is a separate tool because it is a different kind of result.
+- Configure the provider keys in the same settings UI, never `.env`.
+- Get links from DuckDuckGo or a keyed provider, and a cited synthesised answer
+  from Exa or Perplexity, which is a separate tool because it is a different kind
+  of result.
 
 **Visualization**
 - Ask a question whose answer is numeric and get a **rendered chart in the
@@ -2712,7 +2713,7 @@ browser against a running instance rather than asserted in a test:
   invented prices is worse than no chart.
 
 **Chart**
-- Open the agent panel on `/trading` beside Watchlist and Option Chain.
+- Open the agent panel on `/charts` beside Watchlist and Option Chain.
 - Ask it to analyse the chart and have it read the current symbol and interval.
 - Ask it to draw, and see markup appear on the existing chart, namespaced so
   `clear` never removes the operator's own drawings.
@@ -2720,7 +2721,7 @@ browser against a running instance rather than asserted in a test:
   the same approval card as `/agent` in the panel; with it off, be told trading
   is switched off rather than shown a Buy or Sell control.
 - Ask for an OpenScript study, see the full source, approve the save, and open
-  it in the `/trading` OpenScript editor, where it compiles.
+  it in the `/charts` OpenScript editor, where it compiles.
 
 **External data**
 - With no server registered (today), `/agent/config` shows no External data
@@ -2731,28 +2732,33 @@ browser against a running instance rather than asserted in a test:
 
 ## Web search
 
-Five providers, configured in the same database-backed settings UI as the LLM
+Six providers, configured in the same database-backed settings UI as the LLM
 providers. **No web search key ever goes in `.env`**, including Perplexity's.
 
 | provider | key | shape of result | tools |
 | --- | --- | --- | --- |
 | DuckDuckGo | none | links | `web_search` |
-| Tavily | required | links | `web_search` |
-| Perplexity | required | a synthesised answer with citations | `web_research` |
+| Exa | required | links, the text of a page, and a synthesised answer with citations | `web_search`, `web_fetch`, `web_research` |
 | Firecrawl | required | links, and the text of a page | `web_search`, `web_fetch` |
+| Perplexity | required | a synthesised answer with citations | `web_research` |
+| Tavily | required | links | `web_search` |
 | TinyFish | required | links, and the text of a page | `web_search`, `web_fetch` |
 | this server | none | the text of a page | `web_fetch` |
 
-One key serves every tool its provider offers. The search provider
-(`websearch_provider`) and the page provider (`webfetch_provider`) are chosen
-separately. A keyed page provider is tried first; after it, or alone when no key
-is stored, the page is read from this server (`webfetch_direct`, on by default),
-so an install with nothing configured can open a page as it can search. With no
-key and the direct read off, the model and the operator are told pages cannot
-be read.
+One key serves every tool its provider offers. The settings page lists the
+providers by name. The search provider (`websearch_provider`) and the page
+provider (`webfetch_provider`) are chosen separately. The chosen provider is asked
+first, then the others that have a key: Tavily, Exa, Firecrawl, TinyFish for links,
+Exa, Firecrawl, TinyFish for a page, and Perplexity, Exa for `web_research`.
+DuckDuckGo answers a link search when none of them did. A page is read from this
+server (`webfetch_direct`, on by default) after them, or alone when no key is
+stored, so an install with nothing configured can open a page as it can search.
+With no key and the direct read off, the model and the operator are told pages
+cannot be read.
 `web_search`, `web_research` and `web_fetch` share the per-turn budget and the
-daily cap, because each is one paid call. The composer's Web search switch turns
-all three off together.
+daily cap, because each provider asked is one paid call. One that fails counts
+against the turn only. The composer's Web search switch turns all three off
+together.
 
 Keys live in `ag_secret` under `websearch:{provider}`, sealed the same way,
 returned to the UI as a fingerprint and a boolean, and testable with the
@@ -2760,11 +2766,12 @@ same cheapest-real-call pattern as a model. DuckDuckGo appears in the UI with no
 key field and is the default, so search works out of the box with nothing
 configured and nothing leaving the machine to a paid API.
 
-Perplexity is not the same kind of tool as the other two. It returns a
+`web_research` is not the same kind of tool as `web_search`. It returns a
 synthesised answer with citations rather than a list of links, so it is a
-**separate tool** with its own name and description. Presenting a synthesised
-answer as though it were search results would let a single upstream summary
-enter the context wearing the authority of primary sources.
+**separate tool** with its own name and description, whichever of Exa and
+Perplexity answers it. Presenting a synthesised answer as though it were search
+results would let a single upstream summary enter the context wearing the
+authority of primary sources.
 
 ### The safety envelope
 
@@ -2876,15 +2883,15 @@ empty list turns the preference off.
 - **A blocked source is dropped, not fatal.** When a preferred source cannot be
   read, it is skipped for the rest of the run, the result says which source to use
   instead, and the open web is the next step only when every source has failed.
-  A site that blocks one provider is often readable through the other, which is
-  why fetch tries Firecrawl and TinyFish in turn before a source counts as failed.
+  A site that blocks one provider is often readable through another, which is
+  why fetch tries every page provider with a key before a source counts as failed.
 - **The model is taught the order** by the `web_sources` prompt section
   (`services/agent/web_prompt.py`), added only to a run that is offered the web
   tools, like the MCP section.
 
 ### Requests run on the hub
 
-Tavily and Perplexity are called through `websearch._post`, which hands the
+The keyed providers are called through `websearch._post` and `websearch._get`, which hand the
 whole request to `base.call_on_hub`. The agent's tools run on a real OS thread,
 and the shared `utils/httpx_client` client is green: its connection-pool locks
 were built after eventlet patched the standard library, and its event hooks read
@@ -3166,7 +3173,7 @@ fourth charting stack.
 
 | Domain | Renderer | Already used by |
 | --- | --- | --- |
-| Candlesticks, OHLC, price with indicators | `openalgo-charts` 1.9.2 | `/trading` |
+| Candlesticks, OHLC, price with indicators | `openalgo-charts` 1.9.2 | `/charts` |
 | Option analytics: payoff, greeks, OI, GEX, max pain, vol surface | Plotly, via `lib/Plot2D.tsx` and `lib/Plot3D.tsx` | `/strategybuilder` and eight option pages |
 | Everything else: bar, line, area, pie, tables, figures, pickers, cards, drawings | OpenUI's Intelligent UI library, less four components and plus six market ones (`lib/agent/openuiViews.ts`) | new here |
 
@@ -3280,7 +3287,7 @@ backend cannot break an older client mid-turn.
   no view.
   The guide tool is offered on **chat and voice**, the two surfaces whose
   `render_ui` tool is registered, and never on the chart panel, which drives
-  the real `/trading` chart and has no `render_ui`: a surface is never taught a
+  the real `/charts` chart and has no `render_ui`: a surface is never taught a
   tool it does not have.
 - **Do not reimplement palettes or animation.** The library's `Chart` passes
   `isAnimationActive={false}` to every chart type, so no chart animates on
@@ -3413,7 +3420,7 @@ Do not commit React state per token.
 ## Chart surface
 
 **There is no second chart and no second chart page.** The agent is a docked
-right-hand panel on the existing `/trading` terminal, hosted by
+right-hand panel on the existing `/charts` terminal, hosted by
 `frontend/src/components/trading/panelShell.tsx` exactly as `WatchlistPanel` and
 `OptionChainPanel` are, with its own rail button, its own remembered width, and
 the same `PANEL_HEADER` horizon so it reads as shipped rather than bolted on.
@@ -3518,7 +3525,7 @@ conversation with no `bot_id` belongs to the built-in bot.
 ### The built-in bot
 
 The built-in bot answers every chat without a bot of its own, the Assistant on
-the Trading page, voice, and a chat app paired with no bot. It is a bot like the
+the Charts page, voice, and a chat app paired with no bot. It is a bot like the
 trader's own: its name, job, instructions, look, model, reasoning, tools,
 connectors, skills, trading and paper switches and Automations on switch are
 all changed the same way, from the same panel, and kept in the same history.
@@ -3551,7 +3558,7 @@ It cannot be archived or deleted, since every chat without a bot needs it.
   set. `--status` says what it would do. The app makes the row at start too.
 - *Its model.* Null follows the default model set in Agent settings, and the
   panel's model row says "(default)" and offers "Use the default model". The
-  Trading page's Assistant chooses its model as a chat on `/agent` does: the
+  Charts page's Assistant chooses its model as a chat on `/agent` does: the
   chat's own, else the built-in bot's (an engine included), else the default.
 - *Not offered.* It never opens on the setup card: a chat with it is already
   the place to tell it what to do.
@@ -3696,7 +3703,7 @@ connectors, the order and paper switches, which wear the bot's colour) and its
 latest chats. Journal is the bot's journal, today first. The gear opens
 Settings: instructions, history and delete; the built-in bot's says why it
 cannot be archived or deleted instead. The built-in bot's panel is the same
-panel, on `/agent` and over the Trading page's Assistant, whose header draws the
+panel, on `/agent` and over the Charts page's Assistant, whose header draws the
 built-in bot and opens it.
 Tools, connectors and the instructions each open a page with a back link, and
 Escape walks back a page.
@@ -3773,7 +3780,7 @@ from before the palette maps onto its nearest (`slate` to silver, `amber` to
 orange, `rose` to red, `violet` to purple), and anything else draws silver. The
 built-in bot starts as the green hexagon and wears whatever look the trader
 gives it, everywhere it is drawn: the sidebar, the chat header and its turns,
-its panel, Automations and the Trading page's Assistant. A new bot never starts
+its panel, Automations and the Charts page's Assistant. A new bot never starts
 on steel: it takes the first colour no other bot wears.
 
 The mascot moves with what its bot is doing. In the sidebar it works while any
@@ -4546,7 +4553,7 @@ A bot can run commands on the computer OpenAlgo runs on
 
 - **Off until the trader turns it on, per bot.** `commands_on` is on the bot's
   own row, `ag_bot` or `ag_builtin_bot`, so the built-in bot, which also
-  answers the /trading Assistant panel, has the same switch. It is in the
+  answers the /charts Assistant panel, has the same switch. It is in the
   bot's details under "What it may do", next to its tools, connectors and
   order switch, and opens its Commands page; only that page changes it (the
   bot PATCH route takes no command field). Every change is a row in the bot's
@@ -4677,7 +4684,7 @@ A bot can run commands on the computer OpenAlgo runs on
   code), answered once through
   `POST /api/chat/<run_id>/requests/<request_id>` (`remember` saves it). It is
   an Inbox item like any engine request, opened when the card opens and
-  settled however it ends, so the chat, the /trading panel, the Inbox,
+  settled however it ends, so the chat, the /charts panel, the Inbox,
   Telegram and WhatsApp show and answer the same card. A turn started without
   the trader waits on it until it expires; Stop denies it.
 - **What a command shows.** Its live output, its result, its step, its
@@ -4814,7 +4821,7 @@ A bot can run commands on the computer OpenAlgo runs on
 One approval level per bot decides when any of its tools asks the trader:
 OpenAlgo's own tools, connector tools and commands
 (`services/agent/approval_levels.py`). A chat can choose its own level in
-its composer, and the /trading Assistant panel shows the built-in bot's.
+its composer, and the /charts Assistant panel shows the built-in bot's.
 The command levels above are the same setting: choosing a level writes
 `approval_level` and `command_level` together.
 
@@ -4919,7 +4926,7 @@ chat apps and the phone pings read; nothing keeps a second copy.
   the same gate, so whichever answers first settles the item and the others
   are refused with the outcome. A turn the Inbox starts runs on its
   conversation's own surface and goes on with nobody following it
-  (`live_turns.go_on_unfollowed`), so one from the Trading page's panel is
+  (`live_turns.go_on_unfollowed`), so one from the Charts page's panel is
   not stopped when the Inbox closes its response.
 - **Settled elsewhere**: the trader writing in a chat settles its open
   questions; a decision in the chat, a chat app or the routine's own allowance
@@ -4950,9 +4957,9 @@ chat apps and the phone pings read; nothing keeps a second copy.
   fixes it; once answered the next item opens, or the list when none is left.
   A stored confirm card in a chat offers its buttons only while its approval is
   among the chat's `open_requests`.
-- **The Trading page's panel** (surface `chart`) opens items the same way, and
+- **The Charts page's panel** (surface `chart`) opens items the same way, and
   each listed item carries its conversation's `surface`: a `chart` item links
-  to `/trading?agent_chat=<id>`, which opens the panel on that conversation.
+  to `/charts?agent_chat=<id>`, which opens the panel on that conversation.
   The panel and the Agent chat read the conversation on screen again when one
   of its items settles somewhere else while its card still waits there
   (`storedThread.useAnsweredElsewhere`), so an answer in either place clears
@@ -5597,7 +5604,7 @@ limit, CSRF on by default.
 | GET/PUT | `/settings` | agent settings |
 | GET/PUT | `/websearch` | web-search settings |
 | PUT/DELETE | `/websearch/providers/<provider>/key` | store, remove a search key |
-| POST | `/websearch/providers/<provider>/test` | validate a search key; for Firecrawl and TinyFish it also reads a page |
+| POST | `/websearch/providers/<provider>/test` | validate a search key; for Exa, Firecrawl and TinyFish it also reads a page |
 | GET | `/mcp` | the external data switch and the registered servers; contacts none |
 | POST | `/mcp/test` | test every server, or the one named in `{"server": key}`; on the tighter limit |
 | GET | `/chatgpt/status` | is a plan authorised, plus any login in flight |

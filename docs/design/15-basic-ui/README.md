@@ -13,7 +13,7 @@
 | Execution | Action Center, Analyzer, Sandbox, Scalping |
 | Monitoring | PnL Tracker, Latency, Traffic, Health, Security, Logs |
 | Configuration | API key, broker credentials, admin (including Device sign-in), Telegram, WhatsApp |
-| Devices | `/device` (approve a phone or TV sign-in, outside the sidebar layout), `/devices` (Connected devices, in the profile menu after Action Center) |
+| Devices | `/device` (approve a phone or TV sign-in, outside the sidebar layout), `/devices` (Connected devices, in the profile menu) |
 | Data | Search, Historify, Download, Master Contract |
 
 Account pages combine TanStack Query with Socket.IO-triggered refreshes. The active broker capability store controls exchange/feature options; app mode comes from the backend analyzer setting.

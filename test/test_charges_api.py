@@ -9,6 +9,7 @@ out as ``charges.total``, ``charges.brokerage``, ``charges.taxes`` and
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -30,9 +31,11 @@ D = Decimal
 USER = "charges_api_user"
 KEY = "a-valid-openalgo-key"
 #: Instruments these tests add and remove. None is named after a real
-#: underlying, so a row left behind by a killed run cannot change what
+#: contract, so a row left behind by a killed run cannot change what
 #: another test reads.
 OPTION = "CHGTEST27DEC3525000CE"
+SENSEX_OPTION = "SENSEX27DEC3525000CE"
+SENSEX50_OPTION = "SENSEX5027DEC3525000CE"
 INDEX = "CHGTESTIDX"
 PERPETUAL = "CHGTESTUSDFUT"
 
@@ -51,6 +54,26 @@ EXTRA_SYMBOLS = [
         "tick_size": 0.05,
         "contract_value": 1.0,
     },
+    *(
+        {
+            "symbol": symbol,
+            "brsymbol": symbol,
+            "name": name,
+            "exchange": "BFO",
+            "brexchange": "BFO",
+            "token": token,
+            "expiry": "27-DEC-35",
+            "strike": 25000.0,
+            "lotsize": 20,
+            "instrumenttype": "CE",
+            "tick_size": 0.05,
+            "contract_value": 1.0,
+        }
+        for symbol, name, token in (
+            (SENSEX_OPTION, "SENSEX", "990004"),
+            (SENSEX50_OPTION, "SENSEX50", "990005"),
+        )
+    ),
     {
         "symbol": INDEX,
         "brsymbol": INDEX,
@@ -236,7 +259,13 @@ def test_the_exchange_levy_is_listed_apart_and_not_charged_twice():
 
     row = SEGMENTS_BY_KEY["fno_options"]
     paid = compute_charges(
-        "fno_options", "NFO", "SELL", D("1000000"), row.default_flat, row.default_percent
+        "fno_options",
+        "NFO",
+        "SELL",
+        D("1000000"),
+        row.default_flat,
+        row.default_percent,
+        on=date(2026, 12, 31),
     )
 
     other = charges(
@@ -248,11 +277,37 @@ def test_the_exchange_levy_is_listed_apart_and_not_charged_twice():
     assert D(str(other["transaction"])) + D(str(other["ipft"])) == paid.exchange_charges
 
 
-def test_an_exchange_with_no_levy_reports_none():
+@pytest.mark.parametrize(
+    "today,transaction",
+    [
+        (date(2026, 12, 31), 4.69),  # 0.00375% of 1,25,000
+        (date(2027, 1, 1), 3.75),  # 0.003%
+    ],
+)
+def test_an_exchange_with_no_levy_reports_none_and_the_rate_of_the_day(
+    monkeypatch, today, transaction
+):
+    monkeypatch.setattr("sandbox.charge_manager._trade_date", lambda: today)
+
     other = charges(exchange="BSE")["charges"]["other_charges"]
 
     assert other["ipft"] == 0.0
-    assert other["transaction"] == 4.69  # 0.00375% of 1,25,000
+    assert other["transaction"] == transaction
+
+
+@pytest.mark.parametrize(
+    "symbol,transaction",
+    [
+        (SENSEX_OPTION, 35.5),  # 0.0355% of 1,00,000
+        (SENSEX50_OPTION, 5.0),  # 0.005%
+    ],
+)
+def test_a_bse_option_is_charged_by_its_underlying(monkeypatch, symbol, transaction):
+    monkeypatch.setattr("sandbox.charge_manager._trade_date", lambda: date(2027, 1, 1))
+
+    result = charges(symbol=symbol, exchange="BFO", product="NRML", quantity=1000, price=100)
+
+    assert result["charges"]["other_charges"]["transaction"] == transaction
 
 
 def test_an_option_sell_pays_stt_on_its_premium_and_no_stamp_duty():
