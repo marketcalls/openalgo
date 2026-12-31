@@ -1,10 +1,10 @@
 # Version 3.0.0.0 Released
 
-**Date: 31st December 2026**
+**Date: 1st January 2027**
 
 **This release shows which strategy holds each position, order and trade, in Live and in the Sandbox. Your bots now answer on Slack and Discord as well as Telegram and WhatsApp, each bot has one approval level for all its tools, and a usage page shows what your bots cost and who started the work. One button takes an AI engine through its setup, Grok Build joins the engines on Linux and Docker, and the assistant can draw a whole dashboard. Depth reaches 200 levels on Dhan and 30 on Upstox. A stop-loss exit is never sent twice, the Sandbox handles crypto contract sizes and fractions, and the live data of ten brokers now checks the broker's certificate before it sends your login.**
 
-This is the first release after 2.0.4.4, with 55 commits since that release, excluding automated frontend build commits and including this release. It builds on the v3 look of 2.0.4.4:
+This is the first release after 2.0.4.4, with 56 commits since that release, excluding automated frontend build commits and including this release. It builds on the v3 look of 2.0.4.4:
 - **Books:** Positions, Order Book and Trade Book name the strategy or the page behind every row, and filter by it. A strategy's Live and Sandbox figures are counted apart, and its position ends when you close it.
 - **Agent:** Slack and Discord, approval levels, usage meters, one-button engine setup, the Grok Build SDK engine, dashboards and Exa web search.
 - **Trading safety:** stop-loss exits, orders with an unclear answer at Paytm, IIFL Capital and CoinDCX, and the Sandbox's margin, stops and settlement.
@@ -13,7 +13,7 @@ This is the first release after 2.0.4.4, with 55 commits since that release, exc
 
 **To upgrade**
 - **Look at your stops on the Scalping page before you update.** A stop that the page showed but nothing watched is watched after the update, and it fires at once if the price is already beyond it.
-- **Update now if you use Nubra.** Its old market data service ends on 31 December 2026, and quotes, charts and live prices stop without this release.
+- **Update now if you use Nubra.** Its old market data service ended on 31 December 2026, and quotes, charts and live prices do not work without this release.
 - **Update soon if you use live data from 5paisa, Alice Blue, Angel One, Firstock, Fyers, INDmoney, Motilal Oswal, mStock, Upstox or Zerodha**, or if you import Parquet files that others made. Both had a security hole that this release closes (Security below).
 - **Migrations:** run `cd upgrade && uv run migrate_all.py` (Docker runs it at start), then restart OpenAlgo. Five migrations are new: approval levels, where a saved report to Slack or Discord goes, the Sandbox's contract sizes, its touched stops, and Live and Sandbox apart in the strategy book. `migrate_qty_freeze.py` replaces `migrate_qty_freeze_nov_2026.py`, the holiday migration adds 2027, and `migrate_agent.py` adds one column for the usage page. Each one is safe to run twice, and your holidays, bots and chats stay as you set them. So do your freeze limits, except that on this first run one equal to a limit OpenAlgo shipped before counts as OpenAlgo's own.
 - **Python packages:** `orjson` is removed, `pyarrow` moves to 26.0.1, `kaleido` to 1.5.2 and `choreographer` to 1.4.0. The normal update installs them. On an Ubuntu server run `update.sh` a second time, because the first run does not remove the old `orjson` yet. A strategy of your own that imports `orjson` needs Python's `json` instead. The web pages come already built.
@@ -40,13 +40,14 @@ This is the first release after 2.0.4.4, with 55 commits since that release, exc
 - **A stop on the Scalping page sends its exit once (#2909)**: when the broker's answer is lost or unclear, OpenAlgo no longer sends the exit again, which could leave you in a new position the other way. It tells you, on every page and in the chat apps where you have order alerts on, how much went out and what to check. A large exit that went out in part is finished, not repeated.
 - **Every stop on the page is watched (#2925)**: also after a switch between Live and Sandbox, after a broker login and after a restart.
 - **An order with an unclear answer goes out once (#2910)**: at Paytm, IIFL Capital and CoinDCX, which used to repeat it. The message says to check the order book.
+- **The live feed keeps a message that arrives as its wait ends (#3039)**: a price, an order update or a device's sign-out that arrived at that moment was thrown away. It happened between messages a fraction of a second or more apart, and we saw it on Windows. Placing orders was not affected.
 - **A sturdier Sandbox (#2891, #2908)**: resting orders keep their margin, reversals hold the right margin and a triggered stop-limit order fills. Crypto contracts use their contract size, full price and fractions of a coin, and settle at 17:30 IST.
 - **NSE freeze limits (#2997)**: BANKNIFTY is 600, down from 900, and FINNIFTY 1,200, down from 1,800. 125 F&O stocks change, and 36 new symbols have a limit. NSE publishes the list for January after the market closes on 31 December; it is not in this release.
 - **BSE charges from 1 January 2027 (#2998)**: Sensex and Bankex options cost more and BSE shares cost less. The Sandbox, its calculator and the charges API switch by themselves on that day.
 - **2027 market holidays (#2968)**: on every exchange, with MCX's evening sessions. A day on which only currency closes no longer closes the other exchanges.
 - **Charts, a shorter account menu and a calmer frame (#2958, #2962, #2963)**: the charting page is called Charts, the side rail folds from its top, scroll bars show only while you scroll, and the striped line in Sandbox mode is gone.
 - **Firstock (#3009)**: charts with 1 to 30 second candles, OCO orders, live order updates, faster long history with open interest, a feed that recovers by itself, and the reason when an order is refused. Firstock keeps the seconds candles of the last two market days only and shares no list of OCO orders.
-- **Nubra (#2902, #2928)**: moved to Nubra's Market Data V2 before the old service ends on 31 December 2026. Index prices and option open interest stay after the close, and holdings show their quantity and price.
+- **Nubra (#2902, #2928)**: moved to Nubra's Market Data V2 before the old service ended on 31 December 2026. Index prices and option open interest stay after the close, and holdings show their quantity and price.
 - **Fyers (#2880, #2896, #2940)**: the option chain shows the prices of the expiry you ask for, where a later expiry showed the nearest one's. Ten-year daily charts of futures load. In the GTT book each OCO leg stays with its own trigger, so a limit is no longer shown and sent again against the wrong one.
 - **Kotak (#2881)**: contracts whose number another exchange also uses are kept, such as NATURALGAS futures on MCX and 1,107 currency contracts.
 - **Dhan (#2935)**: Daily and Weekly charts of futures such as CRUDEOIL, GOLDM and NIFTY load again. Monthly charts of MCX contracts still do not.

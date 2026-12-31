@@ -6,11 +6,11 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [3.0.0.0] - 2026-12-31
+## [3.0.0.0] - 2027-01-01
 
 ### Strategy Books, Chat Apps and Engines Release
 
-55 commits since 2.0.4.4, excluding automated frontend build commits and
+56 commits since 2.0.4.4, excluding automated frontend build commits and
 including this release. Full notes:
 [version-3.0.0.0-released.md](releases/version-3.0.0.0-released.md).
 Positions, Order Book and Trade Book name the strategy behind every row; the
@@ -31,7 +31,8 @@ migrations and brings the freeze limits and the holidays up to date.
 - **Trading safety:** a Scalping stop sends its exit once (#2909) and every
   stop on the page is watched (#2925); an order with an unclear answer goes
   out once at Paytm, IIFL Capital and CoinDCX (#2910); the Sandbox keeps
-  margins right and handles crypto contracts (#2891, #2908).
+  margins right and handles crypto contracts (#2891, #2908); the live feed no
+  longer loses a message that arrives as its wait ends (#3039).
 - **Brokers:** 200-level depth on Dhan (#2899), 30-level depth on Upstox
   (#2898), Nubra's Market Data V2 (#2928), Firstock seconds charts, OCO orders
   and order updates (#3009), and fixes for Fyers, Kotak, Dhan and Shoonya.
@@ -45,7 +46,7 @@ migrations and brings the freeze limits and the holidays up to date.
 - **Look at your stops on `/scalping` before you update.** One that was shown
   but not watched is watched after the update, and it fires at once if the price
   is already beyond it.
-- **Update now if you use Nubra:** its old market data service ends on
+- **Update now if you use Nubra:** its old market data service ended on
   31 December 2026.
 - **Update soon** if you use live data from 5paisa, Alice Blue, Angel One,
   Firstock, Fyers, INDmoney, Motilal Oswal, mStock, Upstox or Zerodha, or

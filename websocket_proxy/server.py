@@ -36,6 +36,9 @@ from .port_check import find_available_port, is_port_in_use
 # Initialize logger
 logger = get_logger("websocket_proxy")
 
+#: How long the bus listener waits for a message before it looks at its other work.
+BUS_WAIT_SECONDS = 0.3
+
 
 class WebSocketProxy:
     """
@@ -2396,7 +2399,7 @@ class WebSocketProxy:
         OPTIMIZED: Listen for messages from broker adapters via ZeroMQ and forward to clients
 
         Key Performance Improvements:
-        1. Increased timeout from 0.1s to 0.3s (reduces busy-waiting by 66%)
+        1. Wakes once per BUS_WAIT_SECONDS while the bus is quiet
         2. Use subscription_index for O(1) lookup instead of O(n²) iteration
         3. Batch message sending with asyncio.gather
 
@@ -2405,6 +2408,7 @@ class WebSocketProxy:
         """
         logger.debug("Starting OPTIMIZED ZeroMQ listener with subscription indexing and cache invalidation support")
 
+        receive = None
         while self.running:
             try:
                 # Check if we should stop
@@ -2417,15 +2421,17 @@ class WebSocketProxy:
                 # OBSERVABILITY: periodically warn on connected-but-silent feeds
                 self._log_stale_adapters()
 
-                # OPTIMIZATION 1: Increased timeout to reduce busy-waiting
-                try:
-                    [topic, data] = await aio.wait_for(
-                        self.socket.recv_multipart(),
-                        timeout=0.3,  # Increased from 0.1s (66% less CPU usage)
-                    )
-                except TimeoutError:
-                    # No message received within timeout, continue the loop
-                    continue
+                # The receive stays open when a wait ends without a message.
+                # Cancelling it there (wait_for) loses a message that lands at
+                # that moment: ZeroMQ has already handed it over.
+                if receive is None:
+                    receive = aio.ensure_future(self.socket.recv_multipart())
+                if not receive.done():
+                    await aio.wait({receive}, timeout=BUS_WAIT_SECONDS)
+                    if not receive.done():
+                        continue
+                received, receive = receive, None
+                [topic, data] = received.result()
 
                 # Parse the message
                 topic_str = topic.decode("utf-8")
@@ -2609,6 +2615,9 @@ class WebSocketProxy:
                 logger.exception(f"Error in ZeroMQ listener: {e}")
                 # Continue running despite errors
                 await aio.sleep(1)
+
+        if receive is not None:
+            receive.cancel()
 
 
 #: Set by the app when it starts this process as a supervised child (gthread

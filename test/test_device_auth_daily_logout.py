@@ -421,7 +421,7 @@ async def _deliver(proxy, published):
             if queue:
                 return queue.pop(0)
             proxy.running = False
-            raise TimeoutError
+            await asyncio.Event().wait()  # a quiet bus has no answer
 
     proxy.socket = FakeSub()
     proxy.running = True
