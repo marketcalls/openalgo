@@ -784,6 +784,10 @@ by venugopalreddy22169-a11y (#2903).
   their command lines and environment, and no rule of it closes that, so
   the Engines row says Grok Build SDK is not available on a Mac yet. Guide:
   [userguide/grok-build-sdk.md](userguide/grok-build-sdk.md).
+- **On Windows it does not start yet.** The boundary OpenAlgo puts around it
+  there is stricter than Grok Build's own package can run in, so the sign-in or
+  the first turn stops with a message. Linux and Docker are not affected, and
+  the other engines work on Windows as before.
 - **Install from Engines.** OpenAlgo downloads `cursor-sdk` 1.6.1 for your
   machine from PyPI, checks it against the sha256 it was tested with, and
   keeps it in its own engines folder, never in its Python environment. The

@@ -21,6 +21,9 @@ models; using one changes nothing in the other.
    is Linux (glibc), so it can run there too. Alpine and Windows on Arm are not
    offered: the Engines page says Grok Build SDK is not available on this
    system. **Not on macOS in this release:** see [Where it runs](#where-it-runs).
+   **On Windows it does not start yet:** the boundary described there is
+   stricter than Grok Build's own package can run in, so the sign-in or the
+   first turn stops with a message. Use it on Linux or in Docker for now.
 3. **Internet access from the machine running OpenAlgo** to
    `files.pythonhosted.org` and, on Windows, `www.python.org` (the install),
    `cursor.com`, `api.cursor.com` and `api2.cursor.sh` (the sign-in, the
