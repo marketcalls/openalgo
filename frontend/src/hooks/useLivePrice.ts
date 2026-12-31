@@ -17,7 +17,7 @@ export interface PriceableItem {
   quantity?: number
   average_price?: number
   today_realized_pnl?: number // Sandbox: today's realized P&L from closed partial trades
-  lot_size?: number // Contract multiplier (e.g. 0.01 for Delta Exchange ETHUSD.P)
+  lot_size?: number | null // Contract multiplier (e.g. 0.01 for ETHUSD.P), null: not known
 }
 
 /**
@@ -270,7 +270,8 @@ export function useLivePrice<T extends PriceableItem>(
       // This ensures cumulative P&L (realized + unrealized) is shown correctly
       const todayRealizedPnl = item.today_realized_pnl || 0
 
-      if (currentLtp && avgPrice > 0) {
+      // Without the multiplier the book's own P&L stands
+      if (currentLtp && avgPrice > 0 && item.lot_size !== null) {
         // Contract multiplier: e.g. 0.01 for Delta Exchange ETHUSD.P (1 lot = 0.01 ETH)
         // Defaults to 1 for all standard brokers where qty is already in underlying units
         const lotSize = item.lot_size ?? 1

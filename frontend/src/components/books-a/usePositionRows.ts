@@ -1,12 +1,12 @@
 import { useMemo } from 'react'
 import type { QuotesData } from '@/api/trading'
-import { nonZero } from '@/components/agent/viz/spec'
 import {
   brokerRows,
   type ContractSplit,
   choicesOf,
   compareHolders,
   contractKey,
+  contractSize,
   holderName,
   knownTotal,
   MANUAL,
@@ -96,9 +96,9 @@ function groupOf(key: string, rows: PositionRow[], grouping: GroupingType): Posi
     rows.map(({ position, quantity, averagePrice }) => {
       const size = Math.abs(quantity || 0)
       if (size === 0) return 0
-      return averagePrice === null
-        ? null
-        : (averagePrice || 0) * size * (nonZero(position.lot_size) ?? 1)
+      const contract = contractSize(position)
+      if (averagePrice === null || contract === null) return null
+      return (averagePrice || 0) * size * contract
     })
   )
   let pnlPercent: number | null = null

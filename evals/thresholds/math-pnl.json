@@ -55,11 +55,6 @@
       "reason": "An order filled as 75 at 100, 150 at 100.5 and 75 at 101.2 reports 100, not 100.55."
     },
     {
-      "id": "sandbox-margin-contract-value",
-      "issue": "no issue yet: sandbox/fund_manager.py:914 trade_value = quantity * price with no contract value",
-      "reason": "A crypto future worth 0.01 of its price blocks 100 times the margin its realized P&L and charges are scaled for."
-    },
-    {
       "id": "margin-initial-and-final",
       "issue": "#1620: broker/zerodha/mapping/margin_data.py:189 returns final.total only",
       "reason": "The initial total is logged and dropped, so sizing sees only the premium-netted figure."

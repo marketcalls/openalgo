@@ -24,10 +24,25 @@ from sqlalchemy import null, or_, update
 # Add parent directory to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from database.sandbox_db import SandboxOrders, SandboxPositions, SandboxTrades, db_session
+from database.sandbox_db import (
+    SandboxHoldings,
+    SandboxOrders,
+    SandboxPositions,
+    SandboxTrades,
+    db_session,
+)
+from database.sandbox_types import (
+    as_number,
+    as_quantity,
+    as_read_back,
+    is_whole_lots,
+    quantity_asked,
+    quantity_rule,
+    refuse_what_is_not_kept,
+)
 from database.symbol import SymToken
 from database.token_db import get_symbol_info
-from sandbox.charges import paisa
+from sandbox.contract_size import SIZE_UNKNOWN_MESSAGE, contract_size
 from sandbox.fund_manager import FundManager
 from sandbox.position_locks import holds_position_lock
 from sandbox.resting_orders import (
@@ -39,10 +54,12 @@ from sandbox.resting_orders import (
     reserved_margin,
     takes_margin,
 )
-from utils.constants import VALID_EXCHANGES
+from sandbox.stop_triggers import forget_touch, record_touch
+from utils.constants import CRYPTO_EXCHANGES, VALID_EXCHANGES
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
 
 def api_order_status(status):
     """The order_status the order book and order status endpoints report.
@@ -65,6 +82,16 @@ def api_order_status(status):
 _order_id_lock = threading.Lock()
 _last_order_day = None
 _last_order_seq = -1
+
+
+def _new_quantity(value: object, exchange: str) -> int | Decimal | None:
+    """``value`` as a quantity this exchange takes, or None when it is not one."""
+    try:
+        quantity = as_quantity(value)
+    except ValueError:
+        return None
+    takes_it = isinstance(quantity, int) or exchange in CRYPTO_EXCHANGES
+    return quantity if quantity > 0 and takes_it else None
 
 
 def _order_position(manager, order_data, *args, **kwargs):
@@ -122,7 +149,7 @@ class OrderManager:
             symbol = order_data["symbol"]
             exchange = order_data["exchange"].upper()
             action = order_data["action"].upper()
-            quantity = int(order_data["quantity"])
+            quantity = quantity_asked(order_data["quantity"], exchange)
             price = Decimal(str(order_data.get("price", 0))) if order_data.get("price") else None
             trigger_price = (
                 Decimal(str(order_data.get("trigger_price", 0)))
@@ -145,6 +172,10 @@ class OrderManager:
             if price_type in ("MARKET", "LIMIT"):
                 trigger_price = None
 
+            too_fine = refuse_what_is_not_kept(exchange, price, trigger_price, quantity=quantity)
+            if too_fine:
+                return False, {"status": "error", "message": too_fine, "mode": "analyze"}, 400
+
             # Get symbol info for lot size validation (from cache)
             symbol_obj = get_symbol_info(symbol, exchange)
             if not symbol_obj:
@@ -152,7 +183,7 @@ class OrderManager:
                     False,
                     {
                         "status": "error",
-                        "message": f"Symbol {symbol} not found on {exchange}",
+                        "message": self._why_not_listed(symbol, exchange, product),
                         "mode": "analyze",
                     },
                     400,
@@ -161,7 +192,7 @@ class OrderManager:
             # Validate lot size for F&O
             if exchange in ["NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "CRYPTO"]:
                 lot_size = symbol_obj.lotsize or 1
-                if quantity % lot_size != 0:
+                if not is_whole_lots(quantity, lot_size):
                     return (
                         False,
                         {
@@ -243,42 +274,7 @@ class OrderManager:
             # CNC (delivery) requires existing positions/holdings, MIS (intraday) allows short selling
             if action == "SELL":
                 if product == "CNC":
-                    # CNC SELL orders require existing long positions or holdings
-                    # Check existing position
-                    existing_position = SandboxPositions.query.filter_by(
-                        user_id=self.user_id, symbol=symbol, exchange=exchange, product=product
-                    ).first()
-
-                    # Check holdings (T+1 settled positions)
-                    from database.sandbox_db import SandboxHoldings
-
-                    existing_holdings = SandboxHoldings.query.filter_by(
-                        user_id=self.user_id, symbol=symbol, exchange=exchange
-                    ).first()
-
-                    # Calculate total available quantity
-                    # SIGNED on purpose. A CNC sell now leaves a negative day
-                    # position until T+1 reduces the holding, so the holding
-                    # still reads at full quantity for the rest of the session.
-                    # Counting only positive positions would let the same shares
-                    # be sold repeatedly: hold 70, sell 10 (position -10, holding
-                    # still 70), and a naive check would offer 70 more.
-                    position_qty = existing_position.quantity if existing_position else 0
-                    holdings_qty = (
-                        existing_holdings.quantity
-                        if existing_holdings and existing_holdings.quantity > 0
-                        else 0
-                    )
-                    total_available = position_qty + holdings_qty
-
-                    if total_available <= 0:
-                        cnc_sell_rejection_reason = f"Cannot sell {symbol} in CNC. No positions or holdings available. CNC (delivery) requires existing shares. Use MIS for intraday short selling."
-                    elif quantity > total_available:
-                        cnc_sell_rejection_reason = f"Cannot sell {quantity} shares of {symbol} in CNC. Only {total_available} shares available (Position: {position_qty}, Holdings: {holdings_qty})"
-                    else:
-                        logger.info(
-                            f"CNC SELL validation passed: {symbol} - Available: {total_available} (Pos: {position_qty}, Hold: {holdings_qty}), Requested: {quantity}"
-                        )
+                    cnc_sell_rejection_reason = self._undeliverable(symbol, exchange, quantity)
 
                 elif product == "MIS":
                     # MIS allows short selling (negative positions) since it's intraday
@@ -683,14 +679,15 @@ class OrderManager:
                 rejection_reason=None,
                 # An order that reserves nothing stores NULL. SQLAlchemy would
                 # store the column's default of 0.00 for a Python None.
-                margin_blocked=(
-                    actual_margin_to_block if actual_margin_to_block > 0 else null()
-                ),
+                margin_blocked=(actual_margin_to_block if actual_margin_to_block > 0 else null()),
                 gtt_leg_id=order_data.get("gtt_leg_id"),
                 order_timestamp=datetime.now(pytz.timezone("Asia/Kolkata")),
             )
 
             db_session.add(order)
+            if trigger_price_met:
+                db_session.flush()
+                record_touch(order)
             db_session.commit()
 
             logger.info(f"Order placed: {orderid} - {symbol} {action} {quantity} @ {price_type}")
@@ -842,7 +839,17 @@ class OrderManager:
             # are valid, and then only while the order is still pending.
             changes = {}
             if "quantity" in new_data:
-                new_quantity = int(new_data["quantity"])
+                new_quantity = _new_quantity(new_data["quantity"], order.exchange)
+                if new_quantity is None:
+                    return (
+                        False,
+                        {
+                            "status": "error",
+                            "message": quantity_rule(order.exchange),
+                            "mode": "analyze",
+                        },
+                        400,
+                    )
                 # Validate lot size (from cache)
                 symbol_obj = get_symbol_info(order.symbol, order.exchange)
                 if symbol_obj and order.exchange in [
@@ -855,7 +862,7 @@ class OrderManager:
                     "CRYPTO",
                 ]:
                     lot_size = symbol_obj.lotsize or 1
-                    if new_quantity % lot_size != 0:
+                    if not is_whole_lots(new_quantity, lot_size):
                         return (
                             False,
                             {
@@ -899,6 +906,15 @@ class OrderManager:
                     )
                 changes["trigger_price"] = Decimal(str(new_data["trigger_price"]))
 
+            too_fine = refuse_what_is_not_kept(
+                order.exchange,
+                changes.get("price"),
+                changes.get("trigger_price"),
+                quantity=changes.get("quantity", 0),
+            )
+            if too_fine:
+                return False, {"status": "error", "message": too_fine, "mode": "analyze"}, 400
+
             # The claim comes first and holds the write lock, so the order and
             # the position read after it are the ones this change commits
             # against. A fill or cancel that landed earlier wins, instead of
@@ -929,12 +945,13 @@ class OrderManager:
             values = {
                 name: value for name, value in changes.items() if value != getattr(order, name)
             }
-            # Compared at the two places the column reads back, or sending the
-            # same four-place currency trigger again would count as a change.
+            # Compared as it reads back, or sending the same four-place currency
+            # trigger again would count as a change.
             moves_trigger = "trigger_price" in values and (
-                paisa(values["trigger_price"]) != order.trigger_price
+                as_read_back(values["trigger_price"], order.exchange) != order.trigger_price
             )
-            if moves_trigger and order.price_type == "SL" and not awaits_trigger(order):
+            fired = order.price_type == "SL" and not awaits_trigger(order)
+            if moves_trigger and fired:
                 db_session.rollback()
                 return (
                     False,
@@ -950,6 +967,11 @@ class OrderManager:
                     400,
                 )
 
+            if fired:
+                values.pop("trigger_price", None)
+            elif moves_trigger:
+                forget_touch(order)
+
             refusal = self._apply_modification(order, values)
             if refusal:
                 db_session.rollback()
@@ -957,7 +979,7 @@ class OrderManager:
                     False,
                     {
                         "status": "error",
-                        "message": f"{refusal}. The order is unchanged.",
+                        "message": f"{refusal.rstrip('.')}. The order is unchanged.",
                         "mode": "analyze",
                     },
                     400,
@@ -1001,6 +1023,11 @@ class OrderManager:
         Returns:
             Why the change is refused, or None when it was staged.
         """
+        if order.product == "CNC" and order.action == "SELL" and "quantity" in values:
+            undeliverable = self._undeliverable(order.symbol, order.exchange, values["quantity"])
+            if undeliverable:
+                return undeliverable
+
         old_margin = reserved_margin(order)
 
         values["update_timestamp"] = datetime.now(pytz.timezone("Asia/Kolkata"))
@@ -1021,6 +1048,45 @@ class OrderManager:
             new_margin - old_margin, f"Order modified: {order.orderid}"
         )
         return None if staged else reason
+
+    def _undeliverable(self, symbol: str, exchange: str, quantity: int) -> str | None:
+        """Why a delivery sale of this many shares cannot be made, or None when it can.
+
+        The day's position counts with its sign: a delivery sale leaves it
+        negative until T+1 settlement reduces the holding, so the holding still
+        reads in full and the same shares could otherwise be sold again.
+        """
+        held = {"user_id": self.user_id, "symbol": symbol, "exchange": exchange}
+        position = (
+            db_session.query(SandboxPositions.quantity).filter_by(product="CNC", **held).scalar()
+            or 0
+        )
+        holding = max(db_session.query(SandboxHoldings.quantity).filter_by(**held).scalar() or 0, 0)
+        available = position + holding
+        if available <= 0:
+            return (
+                f"Cannot sell {symbol} in CNC. No positions or holdings available. CNC "
+                "(delivery) requires existing shares. Use MIS for intraday short selling."
+            )
+        if quantity > available:
+            return (
+                f"Cannot sell {quantity} shares of {symbol} in CNC. Only {available} shares "
+                f"available (Position: {position}, Holdings: {holding})"
+            )
+        return None
+
+    def _why_not_listed(self, symbol, exchange, product):
+        """Why an order for a contract the broker does not list is refused."""
+        held = (
+            SandboxPositions.query.filter_by(
+                user_id=self.user_id, symbol=symbol, exchange=exchange, product=product
+            )
+            .filter(SandboxPositions.quantity != 0)
+            .first()
+        )
+        if held is not None and contract_size(held) is None:
+            return SIZE_UNKNOWN_MESSAGE
+        return f"Symbol {symbol} not found on {exchange}"
 
     @staticmethod
     def _write_order(order, values):
@@ -1095,6 +1161,7 @@ class OrderManager:
                     },
                     400,
                 )
+            forget_touch(order)
 
             # The claim holds the write lock, so this is the reservation as it
             # stands: a modify that landed after the order was read moved it.
@@ -1174,7 +1241,7 @@ class OrderManager:
                     symbol=order.symbol,
                     exchange=order.exchange,
                     action=order.action,
-                    quantity=int(order.quantity),
+                    quantity=as_number(order.quantity),
                     price=float(order.price or 0),
                     pricetype=order.price_type or "",
                     trigger_price=float(order.trigger_price or 0),
@@ -1235,15 +1302,15 @@ class OrderManager:
                         "symbol": order.symbol,
                         "exchange": order.exchange,
                         "action": order.action,
-                        "quantity": order.quantity,
+                        "quantity": as_number(order.quantity),
                         "price": float(order.price) if order.price else 0.0,
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "pricetype": order.price_type,  # Match broker API format
                         "product": order.product,
                         "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
-                        "filled_quantity": order.filled_quantity,
-                        "pending_quantity": order.pending_quantity,
+                        "filled_quantity": as_number(order.filled_quantity or 0),
+                        "pending_quantity": as_number(order.pending_quantity),
                         "rejection_reason": order.rejection_reason
                         or "",  # Include rejection reason
                         "timestamp": order.order_timestamp.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1297,15 +1364,15 @@ class OrderManager:
                         "symbol": order.symbol,
                         "exchange": order.exchange,
                         "action": order.action,
-                        "quantity": order.quantity,
+                        "quantity": as_number(order.quantity),
                         "price": float(order.price) if order.price else 0.0,
                         "trigger_price": float(order.trigger_price) if order.trigger_price else 0.0,
                         "price_type": order.price_type,
                         "product": order.product,
                         "order_status": api_order_status(order.order_status),
                         "average_price": float(order.average_price) if order.average_price else 0.0,
-                        "filled_quantity": order.filled_quantity,
-                        "pending_quantity": order.pending_quantity,
+                        "filled_quantity": as_number(order.filled_quantity or 0),
+                        "pending_quantity": as_number(order.pending_quantity),
                         "timestamp": order.order_timestamp.strftime("%Y-%m-%d %H:%M:%S"),
                         "strategy": order.strategy or "",
                     },
@@ -1368,11 +1435,11 @@ class OrderManager:
 
         # Validate quantity
         try:
-            quantity = int(order_data["quantity"])
+            quantity = quantity_asked(order_data["quantity"], exchange)
             if quantity <= 0:
                 return False, "Quantity must be positive"
-        except (ValueError, TypeError):
-            return False, "Invalid quantity"
+        except ValueError:
+            return False, quantity_rule(exchange)
 
         # Validate price for LIMIT and SL orders
         if order_data["price_type"].upper() in ["LIMIT", "SL"]:

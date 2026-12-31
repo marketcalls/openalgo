@@ -221,6 +221,43 @@ def test_a_change_the_balance_cannot_cover_is_refused_whole(ledger: Ledger) -> N
     ledger.assert_books(used="1000.00")
 
 
+def test_a_delivery_sale_cannot_be_raised_past_the_shares_held(ledger: Ledger) -> None:
+    ledger.trade("BUY", 100, 100, product="CNC")
+    resting = ledger.place("SELL", 50, 110, ltp=100, product="CNC")
+
+    ok, response, status = ledger.modify(resting, quantity=101)
+    assert (ok, status) == (False, 400)
+    assert "Only 100 shares available" in response["message"]
+    assert ledger.order(resting)["quantity"] == 50
+
+    ok, response, _ = ledger.modify(resting, quantity=100, price=112)
+    assert ok, response
+    assert ledger.order(resting)["quantity"] == 100
+
+
+@pytest.mark.parametrize("quantity", [0.5, 1.5, 0, -50, "ten", None, float("nan"), float("inf")])
+def test_a_modify_to_a_quantity_that_cannot_be_ordered_changes_nothing(
+    ledger: Ledger, quantity: object
+) -> None:
+    resting = ledger.place("BUY", 50, 100, ltp=110)
+    before = (ledger.order(resting), ledger.funds())
+
+    ok, response, status = ledger.modify(resting, quantity=quantity, price=99)
+    assert (ok, status) == (False, 400), response
+    assert "whole number" in response["message"]
+    assert (ledger.order(resting), ledger.funds()) == before
+
+
+@pytest.mark.parametrize("quantity", [20, 20.0, "20"])
+def test_a_modify_takes_a_whole_quantity_however_it_is_written(
+    ledger: Ledger, quantity: object
+) -> None:
+    resting = ledger.place("BUY", 50, 100, ltp=110)
+    ok, response, _ = ledger.modify(resting, quantity=quantity)
+    assert ok, response
+    assert ledger.order(resting)["quantity"] == 20
+
+
 def test_a_cancel_releases_what_a_modify_just_before_it_reserved(
     ledger: Ledger, monkeypatch: pytest.MonkeyPatch
 ) -> None:

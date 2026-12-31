@@ -294,6 +294,9 @@ def clean_gtt_user():
             funds.available_balance += D(str(funds.used_margin or 0))
             funds.used_margin = D("0.00")
             db_session.commit()
+        # SQLite hands a deleted row's id to the next one. A session that still
+        # knows the old object refuses the new row under the same identity.
+        db_session.remove()
 
     purge()
     yield FundManager(GTT_TEST_USER)

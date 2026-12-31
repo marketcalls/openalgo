@@ -14,7 +14,7 @@ class OrderPlacedEvent(OrderEvent):
     symbol: str = ""
     exchange: str = ""
     action: str = ""
-    quantity: int = 0
+    quantity: float = 0
     pricetype: str = ""
     product: str = ""
     orderid: str = ""
@@ -96,14 +96,14 @@ class OrderUpdateEvent(OrderEvent):
     symbol: str = ""
     exchange: str = ""
     action: str = ""
-    quantity: int = 0
+    quantity: float = 0
     price: float = 0.0
     trigger_price: float = 0.0
     pricetype: str = ""
     product: str = ""
     order_status: str = ""
-    filled_quantity: int = 0
-    pending_quantity: int = 0
+    filled_quantity: float = 0
+    pending_quantity: float = 0
     average_price: float = 0.0
     rejection_reason: str = ""
     broker: str = ""
