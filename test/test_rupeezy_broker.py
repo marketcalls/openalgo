@@ -810,11 +810,11 @@ class _Sequence:
 
 
 @pytest.fixture
-def client_module(monkeypatch):
+def client_module(monkeypatch, module_sleep):
     import broker.rupeezy.api.client as client
 
     monkeypatch.setattr(client, "wait_for_slot", lambda category, kind="data": None)
-    monkeypatch.setattr(client.time, "sleep", lambda s: None)
+    module_sleep(client, lambda s: None)
     return client
 
 

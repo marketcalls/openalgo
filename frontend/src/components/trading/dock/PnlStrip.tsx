@@ -18,9 +18,9 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { toneClass } from './cells'
+import { ACTION_TOUCH, toneClass } from './cells'
 import { signed } from './format'
 
 interface Props {
@@ -36,6 +36,19 @@ interface Props {
   formatCurrency(value: number): string
 }
 
+/**
+ * The currency the formatter printed, taken off the figure so it can sit
+ * beside it as a quiet slot rather than inside the coloured number. The
+ * digits, grouping and decimals are the formatter's own, untouched; only
+ * where the symbol stands changes. A formatter that puts its symbol after the
+ * number is read the same way, and one that prints none leaves the slot empty.
+ */
+function splitCurrency(text: string): { unit: string; figure: string } {
+  const match = /^(\D*?)\s*(\d(?:.*\d)?)\s*(\D*)$/.exec(text)
+  if (!match) return { unit: '', figure: text }
+  return { unit: (match[1] || match[3]).trim(), figure: match[2] }
+}
+
 function Figure({
   label,
   value,
@@ -46,12 +59,15 @@ function Figure({
   format(value: number): string
 }) {
   const sign = signed(value).charAt(0)
-  const shown = format(Math.abs(value))
+  const { unit, figure } = splitCurrency(format(Math.abs(value)))
   return (
-    <span className="flex items-baseline gap-1 whitespace-nowrap text-[12px]">
-      <span className="text-muted-foreground">{label}</span>
-      <span className={cn('font-medium tabular-nums', toneClass(value))}>
-        {value === 0 ? shown : `${sign}${shown}`}
+    <span className="flex items-baseline gap-1.5 whitespace-nowrap text-xs">
+      <span className="text-text-3">{label}</span>
+      <span className="flex items-baseline gap-0.5">
+        {unit && <span className="text-text-3">{unit}</span>}
+        <span className={cn('font-mono font-medium tabular-nums', toneClass(value))}>
+          {value === 0 ? figure : `${sign}${figure}`}
+        </span>
       </span>
     </span>
   )
@@ -67,66 +83,89 @@ export function PnlStrip({
   onCloseAll,
   formatCurrency,
 }: Props) {
+  // The figures at the left and the two flatten buttons pushed to the right
+  // when the strip has a row of its own (a portrait tablet); in the open
+  // header beside the tabs the whole strip sits at the right instead.
   return (
-    <div className="flex min-w-0 items-center gap-3">
-      <Figure label={`Open (${openCount})`} value={openPnl} format={formatCurrency} />
-      {realised !== null && <Figure label="Realised" value={realised} format={formatCurrency} />}
-      {live && openCount > 0 && (
-        <Badge variant="secondary" className="h-4 px-1.5 text-[9px] uppercase tracking-wide">
-          Live
-        </Badge>
-      )}
-
-      <AlertDialog>
-        <AlertDialogTrigger asChild>
-          <Button
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 max-lg:flex-1 max-lg:justify-start">
+      <div className="flex min-w-0 items-center gap-3">
+        <Figure label={`Open (${openCount})`} value={openPnl} format={formatCurrency} />
+        {realised !== null && <Figure label="Realised" value={realised} format={formatCurrency} />}
+        {live && openCount > 0 && (
+          // A neutral tag: surface on the band's canvas ground, the dot saying the figure moves.
+          <Badge
             variant="outline"
-            size="sm"
-            className="h-6 px-2 text-[11px]"
-            disabled={workingOrders === 0}
+            className="h-5 gap-1.5 bg-surface text-foreground before:size-1.5 before:rounded-full before:bg-profit"
           >
-            Cancel all
-          </Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Cancel all open orders?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Every working order is withdrawn, across every symbol. {workingOrders} in the book.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction onClick={onCancelAll}>Cancel all orders</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+            Live
+          </Badge>
+        )}
+      </div>
 
-      <AlertDialog>
-        <AlertDialogTrigger asChild>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-6 px-2 text-[11px] text-rose-600 hover:text-rose-600 dark:text-rose-400"
-            disabled={openCount === 0}
-          >
-            Close all
-          </Button>
-        </AlertDialogTrigger>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Close all positions?</AlertDialogTitle>
-            <AlertDialogDescription>
-              Every open position is squared off at market, across every symbol and product.{' '}
-              {openCount} open.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep</AlertDialogCancel>
-            <AlertDialogAction onClick={onCloseAll}>Close all positions</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <div className="flex items-center gap-2 max-lg:ml-auto">
+        <span aria-hidden="true" className="h-[18px] w-px bg-line max-lg:hidden" />
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button
+              variant="danger-outline"
+              size="xs"
+              className={ACTION_TOUCH}
+              disabled={workingOrders === 0}
+            >
+              Cancel all
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Cancel all open orders?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Every working order is withdrawn, across every symbol.{' '}
+                <span className="font-mono text-foreground">{workingOrders}</span> in the book.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep</AlertDialogCancel>
+              <AlertDialogAction
+                className={buttonVariants({ variant: 'destructive' })}
+                onClick={onCancelAll}
+              >
+                Cancel all orders
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button
+              variant="danger-outline"
+              size="xs"
+              className={ACTION_TOUCH}
+              disabled={openCount === 0}
+            >
+              Close all
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Close all positions?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Every open position is squared off at market, across every symbol and product.{' '}
+                <span className="font-mono text-foreground">{openCount}</span> open.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep</AlertDialogCancel>
+              <AlertDialogAction
+                className={buttonVariants({ variant: 'destructive' })}
+                onClick={onCloseAll}
+              >
+                Close all positions
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
     </div>
   )
 }

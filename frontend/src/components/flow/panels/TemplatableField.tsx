@@ -25,6 +25,7 @@ import type { ReactNode } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
+import { FIELD_INPUT, FIELD_LABEL } from './inspectorStyles'
 
 /** A value is a reference the moment it carries a token, not by a flag we store. */
 export function isTemplateValue(value: unknown): boolean {
@@ -65,15 +66,17 @@ export function TemplatableField({
   const dynamic = isTemplateValue(value)
 
   return (
-    <div className="relative space-y-2">
-      <Label className="text-xs" htmlFor={htmlFor}>
+    // A plain input passed as the picker is drawn at field height (FIELD_INPUT), whatever
+    // height its caller gave it, so Price and Trigger Price match the controls around them.
+    <div className="relative space-y-2 [&>input]:h-9 xl:[&>input]:h-7 xl:[&>input]:text-xs">
+      <Label className={FIELD_LABEL} htmlFor={htmlFor}>
         {label}
       </Label>
 
       {dynamic ? (
         <Input
           id={htmlFor}
-          className="h-8 font-mono text-xs"
+          className={cn(FIELD_INPUT, 'font-mono text-xs')}
           placeholder={placeholder}
           value={(value as string) ?? ''}
           onChange={(e) => onChange(e.target.value)}
@@ -82,7 +85,7 @@ export function TemplatableField({
         children
       )}
 
-      {dynamic && hint && <p className="text-[10px] text-muted-foreground">{hint}</p>}
+      {dynamic && hint && <p className="text-xs text-text-2">{hint}</p>}
 
       {/* Last child, and an icon rather than text: the control above it stays
           the first button in this wrapper, and this one adds nothing to the
@@ -93,11 +96,13 @@ export function TemplatableField({
         aria-label={dynamic ? `Use a fixed ${label}` : `Take ${label} from the payload`}
         title={dynamic ? 'Pick a fixed value instead' : 'Take this value from the payload'}
         className={cn(
-          'absolute right-0 top-0 rounded p-0.5 transition-colors',
-          dynamic ? 'text-primary' : 'text-muted-foreground/50 hover:bg-muted hover:text-foreground'
+          // A 24 icon button centred on the 16 label line.
+          'absolute -top-1 right-0 flex size-6 items-center justify-center rounded-sm transition-colors',
+          'focus-visible:outline-ring focus-visible:outline-2 focus-visible:outline-offset-1',
+          dynamic ? 'text-brand' : 'text-text-3 hover:bg-raised hover:text-foreground'
         )}
       >
-        <Braces className="h-3 w-3" />
+        <Braces className="size-3.5" />
       </button>
     </div>
   )

@@ -1,0 +1,40 @@
+{
+  "suites": [
+    {
+      "name": "trading",
+      "area": "agent",
+      "tier": "hermetic",
+      "entry": "evals.trading.suite:run_scripted",
+      "timeout_s": 600,
+      "cases": "cases.json",
+      "why": "The trading benchmark checks itself: every scripted question runs through the real chat route and scores right."
+    },
+    {
+      "name": "trading-live",
+      "area": "agent",
+      "tier": "live",
+      "entry": "evals.trading.suite:run_live",
+      "timeout_s": 3600,
+      "cases": "cases.json",
+      "why": "A real model answers a trader's questions correctly, within each case's call budget, on the fixed market."
+    },
+    {
+      "name": "views",
+      "area": "agent",
+      "tier": "hermetic",
+      "entry": "evals.trading.suite:run_scripted",
+      "timeout_s": 600,
+      "cases": "views.json",
+      "why": "Every scripted view question, on platform reads, NSE and a custom server, draws the view its shape calls for from the stored figures, through the real chat route."
+    },
+    {
+      "name": "views-live",
+      "area": "agent",
+      "tier": "live",
+      "entry": "evals.trading.suite:run_live",
+      "timeout_s": 3600,
+      "cases": "views.json",
+      "why": "A real model answers a trader's view questions with the right chart or card, its figures the stored ones, and a table when the result fits none."
+    }
+  ]
+}

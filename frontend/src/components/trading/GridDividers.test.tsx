@@ -7,14 +7,14 @@ const cells = parseAreas('"a b" "c d"')
 const weights = { columns: [1, 1], rows: [1, 1] }
 
 beforeEach(() => {
-  // The layer measures itself: an 808 x 608 grid leaves 400 x 300 for each chart.
+  // The layer measures itself: an 801 x 601 grid leaves 400 x 300 for each chart.
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
-    width: 824,
-    height: 624,
+    width: 801,
+    height: 601,
     top: 0,
     left: 0,
-    right: 824,
-    bottom: 624,
+    right: 801,
+    bottom: 601,
     x: 0,
     y: 0,
     toJSON() {},
@@ -41,12 +41,12 @@ describe('grid dividers', () => {
       />
     )
     const column = view.getByRole('separator', { name: 'Resize chart columns' })
-    // 8px padding, a 400px chart, then the 8px gap the divider fills.
-    expect(column.style.left).toBe('408px')
-    expect(column.style.width).toBe('8px')
+    // No padding, a 400px chart, then the 1px gap the divider's hairline fills.
+    expect(column.style.left).toBe('400px')
+    expect(column.style.width).toBe('1px')
     const row = view.getByRole('separator', { name: 'Resize chart rows' })
-    expect(row.style.top).toBe('308px')
-    expect(row.style.height).toBe('8px')
+    expect(row.style.top).toBe('300px')
+    expect(row.style.height).toBe('1px')
   })
 
   it('resizes the charts either side as it is dragged and keeps the split on release', () => {

@@ -1,10 +1,17 @@
-import { Check, ChevronsUpDown } from 'lucide-react'
+import { Check, ChevronDown } from 'lucide-react'
 import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type MaxPainResponse, oiTrackerApi } from '@/api/oi-tracker'
-import { Badge } from '@/components/ui/badge'
+import {
+  TOOL_COMBOBOX,
+  TOOL_COMBOBOX_VALUE,
+  TOOL_PRIMARY,
+  TOOL_SELECT,
+  ToolChartState,
+  ToolControlBand,
+} from '@/components/options-a/ToolControls'
+import { ToolFigure, ToolFigureStrip } from '@/components/options-a/ToolFigures'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import {
   Command,
   CommandEmpty,
@@ -23,7 +30,17 @@ import {
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
+import {
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_SANS,
+  plotAxis,
+  plotFrame,
+  plotLook,
+} from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
+import { formatIndian, formatRatio, formatStrike, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
+import { cn } from '@/lib/utils'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -41,8 +58,6 @@ function convertExpiryForAPI(expiry: string): string {
 export default function MaxPain() {
   const { mode, appMode } = useThemeStore()
   const { toolsFnoExchanges, defaultToolsFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultToolsFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -159,28 +174,11 @@ export default function MaxPain() {
     if (selectedExpiry) {
       fetchMaxPain()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires only on an expiry change: fetchMaxPain also changes on an exchange switch, and running it then would send a request with the new exchange and the old underlying
   }, [selectedExpiry])
 
-  // Theme colors
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      barColor: isAnalyzer ? '#8b5cf6' : '#7c3aed',
-      maxPainBar: isAnalyzer ? '#c084fc' : '#a78bfa',
-      markerLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
-      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // The chart's colours, read from the theme tokens of the look that is on.
+  const look = useMemo(() => plotLook(mode, appMode), [mode, appMode])
 
   // Build Plotly chart data
   const plotData = useMemo(() => {
@@ -191,7 +189,7 @@ export default function MaxPain() {
 
     // Use integer indices for x-axis to force even spacing
     const xIndices = painData.map((_, i) => i)
-    const tickLabels = painData.map((item) => item.strike.toString())
+    const tickLabels = painData.map((item) => formatStrike(item.strike))
     const totalPainCr = painData.map((item) => item.total_pain_cr)
 
     // Show every Nth tick to avoid label overlap
@@ -201,7 +199,7 @@ export default function MaxPain() {
 
     // Color each bar - highlight max pain strike differently
     const barColors = painData.map((item) =>
-      item.strike === maxPainStrike ? themeColors.maxPainBar : themeColors.barColor
+      item.strike === maxPainStrike ? look.ink : look.quiet
     )
 
     const data: PlotlyTypes.Data[] = [
@@ -211,7 +209,7 @@ export default function MaxPain() {
         type: 'bar' as const,
         name: 'Max Pain',
         marker: { color: barColors },
-        hovertemplate: 'Strike %{text}<br>MaxPain: %{y:.2f} Crs.<extra></extra>',
+        hovertemplate: 'Strike %{text}<br>MaxPain: %{y:,.2f} Crs.<extra></extra>',
         text: tickLabels,
         textposition: 'none' as const,
       },
@@ -229,10 +227,13 @@ export default function MaxPain() {
               x: maxPainIndex,
               y: 1,
               yref: 'paper' as const,
-              text: `Max Pain ${maxPainStrike}`,
+              text: `Max Pain ${formatStrike(maxPainStrike)}`,
               showarrow: false,
-              font: { color: themeColors.text, size: 12, family: 'system-ui, sans-serif' },
+              font: { family: PLOT_SANS, color: look.ink, size: 12 },
+              bgcolor: look.band,
+              borderpad: 4,
               yanchor: 'bottom' as const,
+              yshift: 4,
             },
           ]
         : []
@@ -247,53 +248,57 @@ export default function MaxPain() {
               y0: 0,
               y1: 1,
               yref: 'paper' as const,
-              line: { color: themeColors.markerLine, width: 1.5, dash: 'dash' as const },
+              line: { color: look.ink, width: 1, dash: 'dash' as const },
             },
           ]
         : []
 
+    // The trace's one word, set where a panel header puts its title. The
+    // swatch before it is hidden by the chart host's class, and the entry is
+    // pulled left into the room it leaves (indentation here, the last 9px by
+    // the host) to the 16px inset of the band above. Plotly 3 reads
+    // legend.indentation; the bundled types predate it.
+    const legend: Partial<PlotlyTypes.Legend> & { indentation: number } = {
+      indentation: -15,
+      orientation: 'h' as const,
+      x: 0,
+      xref: 'container' as const,
+      xanchor: 'left' as const,
+      y: 1,
+      yref: 'container' as const,
+      yanchor: 'top' as const,
+      font: { family: PLOT_SANS, color: look.ink, size: 14, weight: 600 },
+    }
+
     const layout: Partial<PlotlyTypes.Layout> = {
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
+      ...plotFrame(look),
       bargap: 0.15,
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
       showlegend: true,
-      legend: {
-        orientation: 'h' as const,
-        x: 0.5,
-        xanchor: 'center' as const,
-        y: -0.15,
-        font: { color: themeColors.text, size: 11 },
-      },
-      margin: { l: 60, r: 30, t: 30, b: 80 },
+      legend,
+      margin: { l: 64, r: 16, t: 64, b: 56 },
       xaxis: {
+        ...plotAxis(look, 'Strike Price'),
         tickmode: 'array' as const,
         tickvals: tickVals,
         ticktext: tickText,
-        title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
-        tickangle: -45,
+        tickangle: 'auto',
+        zeroline: false,
+        showgrid: false,
       },
       yaxis: {
-        title: { text: 'Max-Pain (Crs.)', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
+        ...plotAxis(look, 'Max-Pain (Crs.)'),
+        tickformat: ',',
       },
       annotations,
       shapes,
     }
 
     return { data, layout }
-  }, [maxPainData, themeColors])
+  }, [maxPainData, look])
 
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -309,143 +314,144 @@ export default function MaxPain() {
   )
 
   return (
-    <div className="py-6 space-y-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <h1 className="text-2xl font-bold">Max Pain</h1>
-        <div className="flex items-center gap-3">
-          {/* Exchange selector */}
-          <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-            <SelectTrigger className="w-[100px]">
-              <SelectValue placeholder="Exchange" />
-            </SelectTrigger>
-            <SelectContent>
-              {toolsFnoExchanges.map((ex) => (
-                <SelectItem key={ex.value} value={ex.value}>
-                  {ex.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+    <div data-page-flush className="flex flex-col">
+      <h1 className="sr-only">Max Pain</h1>
+      <ToolControlBand
+        selectors={
+          <>
+            {/* Exchange selector */}
+            <Select value={selectedExchange} onValueChange={setSelectedExchange}>
+              <SelectTrigger className={cn('w-24', TOOL_SELECT)}>
+                <SelectValue placeholder="Exchange" />
+              </SelectTrigger>
+              <SelectContent>
+                {toolsFnoExchanges.map((ex) => (
+                  <SelectItem key={ex.value} value={ex.value}>
+                    {ex.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
-          {/* Underlying selector */}
-          <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                role="combobox"
-                aria-expanded={underlyingOpen}
-                className="w-[160px] justify-between"
-              >
-                {selectedUnderlying || 'Underlying'}
-                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-48 p-0" align="start">
-              <Command>
-                <CommandInput placeholder="Search underlying..." />
-                <CommandList>
-                  <CommandEmpty>No underlying found</CommandEmpty>
-                  <CommandGroup>
-                    {underlyings.map((u) => (
-                      <CommandItem
-                        key={u}
-                        value={u}
-                        onSelect={() => {
-                          setSelectedUnderlying(u)
-                          setUnderlyingOpen(false)
-                        }}
-                      >
-                        <Check
-                          className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
-                        />
-                        {u}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
+            {/* Underlying selector */}
+            <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  role="combobox"
+                  aria-expanded={underlyingOpen}
+                  className={cn('w-38', TOOL_COMBOBOX)}
+                >
+                  <span className={TOOL_COMBOBOX_VALUE}>{selectedUnderlying || 'Underlying'}</span>
+                  <ChevronDown className="text-text-3 size-4 shrink-0" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-48 p-0" align="start">
+                <Command>
+                  <CommandInput placeholder="Search underlying..." />
+                  <CommandList>
+                    <CommandEmpty>No underlying found</CommandEmpty>
+                    <CommandGroup>
+                      {underlyings.map((u) => (
+                        <CommandItem
+                          key={u}
+                          value={u}
+                          onSelect={() => {
+                            setSelectedUnderlying(u)
+                            setUnderlyingOpen(false)
+                          }}
+                        >
+                          <Check
+                            className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
+                          />
+                          {u}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
 
-          {/* Expiry selector */}
-          <Select
-            value={selectedExpiry}
-            onValueChange={setSelectedExpiry}
-            disabled={expiries.length === 0}
-          >
-            <SelectTrigger className="w-[160px]">
-              <SelectValue placeholder="Expiry" />
-            </SelectTrigger>
-            <SelectContent>
-              {expiries.map((e) => (
-                <SelectItem key={e} value={e}>
-                  {e}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          {/* Refresh */}
-          <Button variant="outline" size="sm" onClick={fetchMaxPain} disabled={isLoading}>
+            {/* Expiry selector */}
+            <Select
+              value={selectedExpiry}
+              onValueChange={setSelectedExpiry}
+              disabled={expiries.length === 0}
+            >
+              <SelectTrigger className={cn('w-38', TOOL_SELECT)}>
+                <SelectValue placeholder="Expiry" />
+              </SelectTrigger>
+              <SelectContent>
+                {expiries.map((e) => (
+                  <SelectItem key={e} value={e}>
+                    {e}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        }
+        actions={
+          <Button onClick={fetchMaxPain} disabled={isLoading} className={TOOL_PRIMARY}>
             {isLoading ? 'Loading...' : 'Refresh'}
           </Button>
-        </div>
-      </div>
+        }
+      />
 
-      {/* Info badges */}
+      {/* Figures, Max Pain given its weight */}
       {maxPainData && maxPainData.status === 'success' && (
-        <div className="flex flex-wrap gap-2">
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {maxPainData.spot_price?.toFixed(1)}
-          </Badge>
+        <ToolFigureStrip>
+          <ToolFigure joined label="Spot" value={formatIndian(maxPainData.spot_price, 2)} />
           {maxPainData.futures_price && (
-            <Badge variant="secondary" className="text-sm px-3 py-1">
-              Futures: {maxPainData.futures_price.toFixed(1)}
-            </Badge>
+            <ToolFigure joined label="Futures" value={formatIndian(maxPainData.futures_price, 2)} />
           )}
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Lot Size: {maxPainData.lot_size}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (OI): {maxPainData.pcr_oi?.toFixed(2)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (Vol): {maxPainData.pcr_volume?.toFixed(2)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1 font-semibold">
-            Max Pain: {maxPainData.max_pain_strike}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {maxPainData.atm_strike}
-          </Badge>
-        </div>
+          <ToolFigure joined label="Lot Size" value={formatIndian(maxPainData.lot_size, 0)} />
+          <ToolFigure joined label="PCR (OI)" value={formatRatio(maxPainData.pcr_oi)} />
+          <ToolFigure joined label="PCR (Vol)" value={formatRatio(maxPainData.pcr_volume)} />
+          <ToolFigure
+            joined
+            size="lg"
+            label="Max Pain"
+            value={formatStrike(maxPainData.max_pain_strike)}
+            valueClassName="font-semibold"
+          />
+          <ToolFigure joined label="ATM" value={formatStrike(maxPainData.atm_strike)} />
+        </ToolFigureStrip>
       )}
 
-      {/* Chart */}
-      <Card>
-        <CardContent className="p-2 sm:p-4">
-          {isLoading && !maxPainData ? (
-            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
-              Calculating Max Pain...
-            </div>
-          ) : maxPainData?.pain_data && maxPainData.pain_data.length > 0 ? (
+      {/* Chart: the legend's one word sits in the panel's header, drawn here as a hairline. */}
+      <div
+        className={cn(
+          'relative h-[460px] min-w-0 md:h-[max(26rem,calc(100dvh-var(--frame-h)-7.5rem))] [&_.legend]:-translate-x-[9px] [&_.legendsymbols]:hidden',
+          PLOT_MODEBAR
+        )}
+        style={PLOT_MODEBAR_GLYPHS}
+      >
+        {isLoading && !maxPainData ? (
+          <ToolChartState loading>Calculating Max Pain...</ToolChartState>
+        ) : maxPainData?.pain_data && maxPainData.pain_data.length > 0 ? (
+          <>
+            <div
+              aria-hidden="true"
+              className="border-line pointer-events-none absolute inset-x-0 top-10 border-b [--tw-border-style:var(--rule-style)]"
+            />
             <Plot
               data={plotData.data}
               layout={plotData.layout}
               config={plotConfig}
               useResizeHandler
-              style={{ width: '100%', height: '500px' }}
+              style={{ width: '100%', height: '100%' }}
             />
-          ) : (
-            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
-              {selectedExpiry
-                ? 'No data available for Max Pain calculation'
-                : 'Select an underlying and expiry to view Max Pain'}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          </>
+        ) : (
+          <ToolChartState>
+            {selectedExpiry
+              ? 'No data available for Max Pain calculation'
+              : 'Select an underlying and expiry to view Max Pain'}
+          </ToolChartState>
+        )}
+      </div>
     </div>
   )
 }

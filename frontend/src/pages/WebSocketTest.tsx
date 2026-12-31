@@ -1,71 +1,32 @@
-import {
-  Activity,
-  ArrowDown,
-  ArrowUp,
-  Cable,
-  ChevronDown,
-  ChevronRight,
-  Layers,
-  Link2,
-  Link2Off,
-  Radio,
-  RefreshCw,
-  Search,
-  Settings2,
-  Terminal,
-  Trash2,
-  TrendingDown,
-  TrendingUp,
-  Wifi,
-  WifiOff,
-  X,
-  Zap,
-  ZapOff,
-} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { fetchCSRFToken } from '@/api/client'
+import { OrderUpdatesPanel } from '@/components/developer/OrderUpdatesPanel'
+import { type MarketData, QuoteCard } from '@/components/developer/QuoteCard'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
+  ConsoleEmpty,
+  ConsoleLine,
+  ConsolePanel,
+  StatCell,
+  StatStrip,
+  StreamBand,
+} from '@/components/developer/StreamParts'
+import { SymbolsPanel } from '@/components/developer/SymbolsPanel'
+import { formatPrice } from '@/components/developer/streamFormat'
+import { RULE } from '@/components/developer/streamStyles'
+import { Button } from '@/components/ui/button'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { TABLET_UP_QUERY } from '@/lib/breakpoints'
+import { readJsonReply } from '@/lib/jsonReply'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
-
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', { credentials: 'include' })
-  const data = await response.json()
-  return data.csrf_token
-}
 
 interface SearchResult {
   symbol: string
   name: string
   exchange: string
   token: string
-}
-
-interface MarketData {
-  ltp?: number
-  open?: number
-  high?: number
-  low?: number
-  close?: number
-  volume?: number
-  change?: number
-  change_percent?: number
-  timestamp?: string
-  depth?: {
-    buy: Array<{ price: number; quantity: number; orders?: number }>
-    sell: Array<{ price: number; quantity: number; orders?: number }>
-  }
 }
 
 interface SymbolData {
@@ -92,9 +53,13 @@ interface OrderUpdate {
   broker: string
   mode: string
   receivedAt: number
+  /** Assigned on arrival: the row's identity while the list is trimmed. */
+  id: number
 }
 
 interface LogEntry {
+  /** Assigned when logged: the line's identity while the log is trimmed. */
+  id: number
   timestamp: string
   message: string
   type: 'info' | 'success' | 'error' | 'data' | 'warn'
@@ -102,143 +67,40 @@ interface LogEntry {
 
 // EXCHANGES is now dynamic — provided by useSupportedExchanges() hook
 
-function formatPrice(price: number): string {
-  return new Intl.NumberFormat('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(price)
-}
+/*
+ * From 768 the page is two columns: the counts, symbols and console at the
+ * left, the market cards at the right. On a tablet the page scrolls and Order
+ * Updates runs under both columns; from 1280 the page fills the body between
+ * the top bar and the status strip, the cards and the console scroll inside,
+ * and Order Updates sits under the cards. A phone stacks them, console last.
+ *
+ * The DOM follows what is drawn, row by row: from 768 the controls, the
+ * cards, the console and then Order Updates; on a phone the console comes
+ * after Order Updates. No CSS order is used.
+ */
+const BODY_GRID = cn(
+  'grid min-h-0 flex-1 grid-cols-1',
+  "md:grid-cols-[300px_minmax(0,1fr)] md:grid-rows-[auto_1fr_auto] md:[grid-template-areas:'controls_cards''console_cards''orders_orders']",
+  "xl:grid-cols-[360px_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)_180px] xl:[grid-template-areas:'controls_cards''console_cards''console_orders']"
+)
 
-function formatVolume(volume: number): string {
-  if (volume >= 10000000) return `${(volume / 10000000).toFixed(2)}Cr`
-  if (volume >= 100000) return `${(volume / 100000).toFixed(2)}L`
-  if (volume >= 1000) return `${(volume / 1000).toFixed(1)}K`
-  return volume.toString()
-}
+/** From 1280 the page is the height the frame leaves (--frame-h), and its panels scroll inside. */
+const BODY_HEIGHT = 'xl:h-[calc(100dvh-var(--frame-h))]'
 
-function formatTime(timestamp?: string): string {
-  if (!timestamp) return '--:--:--'
-  return new Date(timestamp).toLocaleTimeString('en-IN', {
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
-}
-
-// Glowing status indicator
-function StatusOrb({
-  status,
-  size = 'md',
-}: {
-  status: 'success' | 'warning' | 'error' | 'idle'
-  size?: 'sm' | 'md'
-}) {
-  const sizeClasses = size === 'sm' ? 'w-2 h-2' : 'w-3 h-3'
-  return (
-    <div className="relative">
-      <div
-        className={cn(
-          sizeClasses,
-          'rounded-full transition-all duration-500',
-          status === 'success' && 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]',
-          status === 'warning' && 'bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]',
-          status === 'error' && 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.8)]',
-          status === 'idle' && 'bg-muted'
-        )}
-      />
-      {status !== 'idle' && (
-        <div
-          className={cn(
-            'absolute inset-0 rounded-full animate-ping opacity-40',
-            status === 'success' && 'bg-emerald-400',
-            status === 'warning' && 'bg-amber-400',
-            status === 'error' && 'bg-rose-400'
-          )}
-        />
-      )}
-    </div>
-  )
-}
-
-// Stat card component
-function StatCard({
-  label,
-  value,
-  icon: Icon,
-  status,
-  subtitle,
-}: {
-  label: string
-  value: string | number
-  icon: React.ElementType
-  status?: 'success' | 'warning' | 'error' | 'idle'
-  subtitle?: string
-}) {
-  return (
-    <div className="relative group">
-      <div className="absolute inset-0 bg-gradient-to-br from-cyan-500/5 to-transparent rounded-lg opacity-0 group-hover:opacity-100 transition-opacity" />
-      <div className="relative px-4 py-3 rounded-lg bg-card border border-border hover:border-border/60 transition-colors">
-        <div className="flex items-center justify-between mb-1.5">
-          <Icon className="w-3.5 h-3.5 text-muted-foreground" />
-          {status && <StatusOrb status={status} size="sm" />}
-        </div>
-        <div className="text-lg font-bold font-mono text-foreground tracking-tight">{value}</div>
-        <div className="text-[10px] uppercase tracking-wider text-muted-foreground mt-0.5">
-          {label}
-        </div>
-        {subtitle && <div className="text-[9px] text-muted-foreground/60 mt-1">{subtitle}</div>}
-      </div>
-    </div>
-  )
-}
-
-// Depth bar visualization
-function DepthLevel({
-  price,
-  quantity,
-  maxQty,
-  side,
-}: {
-  price: number
-  quantity: number
-  maxQty: number
-  side: 'buy' | 'sell'
-}) {
-  const pct = Math.min((quantity / maxQty) * 100, 100)
-  return (
-    <div className="relative flex items-center gap-2 py-1">
-      <div className="absolute inset-0 rounded overflow-hidden">
-        <div
-          className={cn(
-            'absolute top-0 bottom-0 transition-all duration-300',
-            side === 'buy'
-              ? 'left-0 bg-gradient-to-r from-emerald-500/20 to-transparent'
-              : 'right-0 bg-gradient-to-l from-rose-500/20 to-transparent'
-          )}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-      <span className="relative z-10 flex-1 font-mono text-xs text-muted-foreground">
-        {formatPrice(price)}
-      </span>
-      <span
-        className={cn(
-          'relative z-10 font-mono text-xs font-medium',
-          side === 'buy' ? 'text-emerald-400' : 'text-rose-400'
-        )}
-      >
-        {quantity.toLocaleString()}
-      </span>
-    </div>
-  )
-}
+/**
+ * The symbol to send for a depth level. The 50 and 200-level feeds are asked for
+ * with a suffix, which also keeps them apart from the plain symbol's LTP and
+ * Quote: those feeds carry no last price of their own.
+ */
+const depthSymbol = (symbol: string, depthLevel: number) =>
+  depthLevel >= 50 ? `${symbol}:${depthLevel}` : symbol
 
 interface WebSocketTestProps {
   depthLevel?: number
 }
 
 export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
+  const wide = useMediaQuery(TABLET_UP_QUERY)
   const { user } = useAuthStore()
   const { tradingExchanges } = useSupportedExchanges()
   const formatCurrency = useMemo(() => makeFormatCurrency(user?.broker), [user?.broker])
@@ -285,7 +147,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
   // UI state
   const [showRawLogs, setShowRawLogs] = useState(false)
   const [logs, setLogs] = useState<LogEntry[]>([])
-  const [rawMessages, setRawMessages] = useState<string[]>([])
+  const [rawMessages, setRawMessages] = useState<Array<{ id: number; text: string }>>([])
 
   // Order updates (account-level stream, no symbols)
   const [ordersSubscribed, setOrdersSubscribed] = useState(false)
@@ -293,15 +155,19 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
   const logContainerRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLDivElement>(null)
 
-  // Logging
+  // Logging. Each entry gets an id as it is logged, since the lists drop their
+  // oldest entries and an index would then name a different line every time.
+  const entrySeq = useRef(0)
   const logEvent = useCallback((message: string, type: LogEntry['type'] = 'info') => {
     const timestamp = new Date().toLocaleTimeString('en-IN', { hour12: false })
-    setLogs((prev) => [...prev.slice(-199), { timestamp, message, type }])
+    const id = ++entrySeq.current
+    setLogs((prev) => [...prev.slice(-199), { id, timestamp, message, type }])
   }, [])
 
   const logRaw = useCallback((data: string) => {
     const timestamp = new Date().toLocaleTimeString('en-IN', { hour12: false })
-    setRawMessages((prev) => [...prev.slice(-99), `[${timestamp}] ${data}`])
+    const id = ++entrySeq.current
+    setRawMessages((prev) => [...prev.slice(-99), { id, text: `[${timestamp}] ${data}` }])
   }, [])
 
   // CSRF token
@@ -323,7 +189,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const configData = await configResponse.json()
+      const configData = await readJsonReply(configResponse)
 
       if (!mountedRef.current) return
       if (configData.status !== 'success') throw new Error('Config fetch failed')
@@ -331,7 +197,9 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
       const wsUrl = configData.websocket_url
       logEvent(`Connecting to ${wsUrl}`, 'info')
 
-      const socket = new WebSocket(wsUrl)
+      // Stored the moment it exists, so the unmount cleanup can always close it.
+      socketRef.current = new WebSocket(wsUrl)
+      const socket = socketRef.current
 
       socket.onopen = async () => {
         logEvent('Connection established', 'success')
@@ -344,7 +212,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
             headers: { 'X-CSRFToken': authCsrfToken },
             credentials: 'include',
           })
-          const apiKeyData = await apiKeyResponse.json()
+          const apiKeyData = await readJsonReply(apiKeyResponse)
 
           if (apiKeyData.status === 'success' && apiKeyData.api_key) {
             socket.send(JSON.stringify({ action: 'authenticate', api_key: apiKeyData.api_key }))
@@ -388,8 +256,6 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
           logEvent('Parse error', 'error')
         }
       }
-
-      socketRef.current = socket
     } catch (err) {
       logEvent(`Connection failed: ${err}`, 'error')
       setIsConnecting(false)
@@ -426,10 +292,10 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
           break
 
         case 'market_data': {
-          // Normalize symbol by removing :50/:30/:20 suffix for matching
+          // Normalize symbol by removing :200/:50/:30/:20 suffix for matching
           let symbol = (data.symbol as string).toUpperCase()
           // Strip depth level suffix (e.g., RELIANCE:50 -> RELIANCE)
-          symbol = symbol.replace(/:(?:50|30|20)$/, '')
+          symbol = symbol.replace(/:(?:200|50|30|20)$/, '')
           const exchange = data.exchange as string
           const mode = data.mode as number
           const marketData = (data.data || {}) as MarketData
@@ -512,6 +378,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
             broker: String(data.broker ?? ''),
             mode: String(data.mode ?? ''),
             receivedAt: Date.now(),
+            id: ++entrySeq.current,
           }
           setOrderUpdates((prev) => [update, ...prev].slice(0, 100))
           logEvent(
@@ -554,7 +421,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
     const subscribeMessage: Record<string, unknown> = {
       action: 'subscribe',
       symbols: [
-        { symbol: mode === 'Depth' && depthLevel === 50 ? `${symbol}:50` : symbol, exchange },
+        { symbol: mode === 'Depth' ? depthSymbol(symbol, depthLevel) : symbol, exchange },
       ],
       mode,
     }
@@ -588,7 +455,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
       action: 'unsubscribe',
       symbols: [
         {
-          symbol: mode === 'Depth' && depthLevel === 50 ? `${symbol}:50` : symbol,
+          symbol: mode === 'Depth' ? depthSymbol(symbol, depthLevel) : symbol,
           exchange,
           mode: modeMap[mode],
         },
@@ -651,6 +518,9 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
       if (exchange && exchange !== '_all') params.append('exchange', exchange)
 
       const response = await fetch(`/search/api/search?${params}`, { credentials: 'include' })
+      // A failed search is not an empty one: drop the list rather than
+      // showing it as no matches.
+      if (!response.ok) throw new Error('Search unavailable')
       const data = await response.json()
       setSearchResults((data.results || []).slice(0, 8))
       setShowSearchResults(true)
@@ -757,698 +627,178 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
     localStorage.setItem('ws_test_symbols', JSON.stringify(Array.from(activeSymbols.keys())))
   }, [activeSymbols])
 
-  // Computed values
-  const connectionStatus = isConnected
-    ? isAuthenticated
-      ? 'success'
-      : 'warning'
-    : isConnecting
-      ? 'warning'
-      : 'idle'
+  const subscribedCount = Array.from(activeSymbols.values()).filter(
+    (s) => s.subscriptions.size > 0
+  ).length
+
+  // Market Data Cards
+  const cardsPart = (
+    <div
+      key="cards"
+      className={cn(
+        'grid content-start bg-surface md:[grid-area:cards] xl:min-h-0 xl:grid-cols-2 xl:overflow-y-auto',
+        '[&>*]:border-b [&>*]:border-line xl:[&>*:nth-child(odd)]:border-r',
+        '[&>*]:[--tw-border-style:var(--rule-style)]'
+      )}
+    >
+      {Array.from(activeSymbols.entries()).map(([key, symbolData]) => (
+        <QuoteCard
+          key={key}
+          label={key}
+          data={symbolData.data}
+          subscriptions={symbolData.subscriptions}
+          lastUpdate={symbolData.lastUpdate}
+          depthLevel={depthLevel}
+          expanded={expandedCards.has(key)}
+          depthExpanded={expandedDepths.has(key)}
+          onToggleCard={() => toggleCard(key)}
+          onToggleDepth={() => toggleDepth(key)}
+          onModeClick={(mode) =>
+            symbolData.subscriptions.has(mode)
+              ? unsubscribe(symbolData.symbol, symbolData.exchange, mode)
+              : subscribe(symbolData.symbol, symbolData.exchange, mode)
+          }
+          formatCurrency={formatCurrency}
+        />
+      ))}
+    </div>
+  )
+
+  // Order Updates (account-level stream)
+  const ordersPart = (
+    <OrderUpdatesPanel
+      key="orders"
+      updates={orderUpdates}
+      getKey={(u) => u.id}
+      subscribed={ordersSubscribed}
+      isAuthenticated={isAuthenticated}
+      onToggle={toggleOrderUpdates}
+      onClear={() => setOrderUpdates([])}
+      idleText="Subscribe, then order status changes (from the broker feed or analyzer mode) appear here in real time."
+      formatPrice={formatPrice}
+      className={cn('border-t border-line md:[grid-area:orders]', RULE)}
+    />
+  )
+
+  // Event Log
+  const consolePart = (
+    <ConsolePanel
+      key="console"
+      count={showRawLogs ? rawMessages.length : logs.length}
+      actions={
+        <Button
+          variant="ghost"
+          size="xs"
+          onClick={() => setShowRawLogs(!showRawLogs)}
+          className={cn(
+            'max-md:h-11 max-md:px-3 max-md:text-sm',
+            showRawLogs && 'bg-raised text-foreground'
+          )}
+        >
+          {showRawLogs ? 'Parsed' : 'Raw'}
+        </Button>
+      }
+      onClear={() => {
+        setLogs([])
+        setRawMessages([])
+      }}
+      scrollRef={logContainerRef}
+      className={cn(
+        'relative border-t border-line md:min-h-[260px] md:border-r md:[grid-area:console]',
+        RULE
+      )}
+      bodyClassName="h-56 md:absolute md:inset-x-0 md:top-9 md:bottom-0 md:h-auto"
+    >
+      {showRawLogs ? (
+        rawMessages.length === 0 ? (
+          <ConsoleEmpty>No raw messages...</ConsoleEmpty>
+        ) : (
+          rawMessages.map((msg) => (
+            <div key={msg.id} className="break-all text-text-2">
+              {msg.text}
+            </div>
+          ))
+        )
+      ) : logs.length === 0 ? (
+        <ConsoleEmpty>Waiting for events...</ConsoleEmpty>
+      ) : (
+        logs.map((log) => (
+          <ConsoleLine
+            key={log.id}
+            timestamp={log.timestamp}
+            message={log.message}
+            type={log.type}
+          />
+        ))
+      )}
+    </ConsolePanel>
+  )
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      {/* Background texture */}
-      <div
-        className="fixed inset-0 opacity-[0.015] pointer-events-none"
-        style={{
-          backgroundImage: `url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E")`,
-        }}
+    <div data-page-flush className={cn('flex flex-col', BODY_HEIGHT)}>
+      <h1 className="sr-only">WebSocket Console</h1>
+      <StreamBand
+        tag={depthLevel > 5 ? `DEPTH ${depthLevel}` : 'TEST'}
+        description={
+          depthLevel > 5
+            ? `${depthLevel}-level market depth testing (broker dependent)`
+            : 'Real-time market data testing interface (independent connection)'
+        }
+        autoReconnect={autoReconnect}
+        onAutoReconnectChange={setAutoReconnect}
+        isConnected={isConnected}
+        isConnecting={isConnecting}
+        isAuthenticated={isAuthenticated}
+        onConnect={connectWebSocket}
+        onDisconnect={disconnectWebSocket}
       />
 
-      <div className="relative">
-        {/* Header */}
-        <header className="border-b border-border bg-background/80 backdrop-blur-xl sticky top-0 z-40">
-          <div className="container mx-auto px-4 py-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-4">
-                <div className="relative">
-                  <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-cyan-500/20 via-cyan-500/10 to-transparent border border-cyan-500/30 flex items-center justify-center">
-                    <Terminal className="w-6 h-6 text-cyan-400" />
-                  </div>
-                  <div className="absolute -bottom-0.5 -right-0.5">
-                    <StatusOrb status={connectionStatus} />
-                  </div>
-                </div>
-                <div>
-                  <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
-                    WebSocket Console
-                    <Badge
-                      variant="outline"
-                      className="text-[9px] border-cyan-500/30 text-cyan-400 font-mono"
-                    >
-                      {depthLevel > 5 ? `DEPTH ${depthLevel}` : 'TEST'}
-                    </Badge>
-                  </h1>
-                  <p className="text-xs text-muted-foreground">
-                    {depthLevel > 5
-                      ? `${depthLevel}-level market depth testing (broker dependent)`
-                      : 'Real-time market data testing interface (independent connection)'}
-                  </p>
-                </div>
-              </div>
-
-              {/* Connection controls */}
-              <div className="flex items-center gap-4">
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <Switch checked={autoReconnect} onCheckedChange={setAutoReconnect} />
-                  <span>Auto-reconnect</span>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {!isConnected ? (
-                    <Button
-                      onClick={connectWebSocket}
-                      disabled={isConnecting}
-                      className="gap-2 bg-gradient-to-r from-cyan-600 to-cyan-500 hover:from-cyan-500 hover:to-cyan-400 text-white font-semibold shadow-lg shadow-cyan-500/20"
-                    >
-                      {isConnecting ? (
-                        <RefreshCw className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Link2 className="w-4 h-4" />
-                      )}
-                      {isConnecting ? 'Connecting' : 'Connect'}
-                    </Button>
-                  ) : (
-                    <Button
-                      onClick={disconnectWebSocket}
-                      variant="outline"
-                      className="gap-2 border-rose-500/30 text-rose-400 hover:bg-rose-500/10"
-                    >
-                      <Link2Off className="w-4 h-4" />
-                      Disconnect
-                    </Button>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-muted/50 border border-border">
-                  {isAuthenticated ? (
-                    <Wifi className="w-4 h-4 text-emerald-400" />
-                  ) : isConnected ? (
-                    <Cable className="w-4 h-4 text-amber-400" />
-                  ) : (
-                    <WifiOff className="w-4 h-4 text-muted-foreground" />
-                  )}
-                  <span
-                    className={cn(
-                      'text-sm font-medium',
-                      isAuthenticated
-                        ? 'text-emerald-400'
-                        : isConnected
-                          ? 'text-amber-400'
-                          : 'text-muted-foreground'
-                    )}
-                  >
-                    {isAuthenticated ? 'Authenticated' : isConnected ? 'Connected' : 'Offline'}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </header>
-
-        <main className="container mx-auto px-4 py-6 space-y-6">
-          {/* Stats Grid */}
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            <StatCard
+      <div className={BODY_GRID}>
+        <div className={cn('border-line md:border-r md:[grid-area:controls]', RULE)}>
+          <StatStrip cells={3}>
+            <StatCell
               label="Messages"
               value={messageCount}
-              icon={Radio}
-              subtitle={
+              caption={
                 lastMessageTime
                   ? `${((Date.now() - lastMessageTime) / 1000).toFixed(1)}s ago`
                   : '--'
               }
             />
-            <StatCard
+            <StatCell
               label="Symbols"
               value={activeSymbols.size}
-              icon={Layers}
-              subtitle={`${Array.from(activeSymbols.values()).filter((s) => s.subscriptions.size > 0).length} subscribed`}
+              caption={`${subscribedCount} subscribed`}
             />
-            <StatCard
+            <StatCell
               label="Status"
               value={isAuthenticated ? 'Ready' : isConnected ? 'Pending' : 'Offline'}
-              icon={isAuthenticated ? Wifi : isConnected ? Cable : WifiOff}
-              status={connectionStatus}
+              mono={false}
             />
-          </div>
+          </StatStrip>
+          <SymbolsPanel
+            searchRef={searchInputRef}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
+            onSearchFocus={() => searchQuery.length >= 2 && setShowSearchResults(true)}
+            isSearching={isSearching}
+            showResults={showSearchResults}
+            results={searchResults}
+            onPick={addSymbol}
+            searchExchange={searchExchange}
+            onSearchExchangeChange={setSearchExchange}
+            exchanges={tradingExchanges}
+            symbols={Array.from(activeSymbols.entries())}
+            onRemove={removeSymbol}
+            isConnected={isConnected}
+            depthLevel={depthLevel}
+            onSubscribeAll={subscribeAll}
+            onUnsubscribeAll={unsubscribeAll}
+            onClearAll={clearAllSymbols}
+          />
+        </div>
 
-          {/* Symbol Search & Bulk Controls */}
-          <div className="rounded-xl bg-card border border-border p-5">
-            <div className="flex flex-col lg:flex-row gap-4 mb-4">
-              {/* Search */}
-              <div className="flex-1 relative" ref={searchInputRef}>
-                <div className="relative">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                  <Input
-                    type="text"
-                    placeholder="Search symbols..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    onFocus={() => searchQuery.length >= 2 && setShowSearchResults(true)}
-                    className="pl-10 bg-muted/50 border-border/50 text-foreground placeholder:text-muted-foreground/60 focus:border-cyan-500/50 focus:ring-cyan-500/20"
-                  />
-                  {isSearching && (
-                    <RefreshCw className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground animate-spin" />
-                  )}
-                </div>
-
-                {showSearchResults && searchResults.length > 0 && (
-                  <div className="absolute z-50 w-full mt-2 rounded-lg border border-border/50 bg-card backdrop-blur-xl shadow-2xl overflow-hidden">
-                    {searchResults.map((result, i) => (
-                      <div
-                        key={i}
-                        className="px-4 py-3 border-b border-border/50 last:border-0 hover:bg-cyan-500/5 cursor-pointer transition-colors"
-                        onClick={() => addSymbol(result.symbol, result.exchange)}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div>
-                            <span className="font-semibold text-foreground">{result.symbol}</span>
-                            <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">
-                              {result.name}
-                            </p>
-                          </div>
-                          <Badge
-                            variant="outline"
-                            className="text-[10px] border-border text-muted-foreground"
-                          >
-                            {result.exchange}
-                          </Badge>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Exchange filter */}
-              <Select value={searchExchange} onValueChange={setSearchExchange}>
-                <SelectTrigger className="w-full lg:w-40 bg-muted/50 border-border/50 text-foreground/80">
-                  <SelectValue placeholder="All Exchanges" />
-                </SelectTrigger>
-                <SelectContent className="bg-card border-border">
-                  <SelectItem value="_all">All Exchanges</SelectItem>
-                  {tradingExchanges.map((ex) => (
-                    <SelectItem key={ex.value} value={ex.value}>
-                      {ex.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Active symbols */}
-            <div className="flex flex-wrap gap-2 mb-4">
-              {Array.from(activeSymbols.entries()).map(([key, data]) => (
-                <Badge
-                  key={key}
-                  variant="secondary"
-                  className={cn(
-                    'gap-1.5 py-1.5 px-3 border transition-colors',
-                    data.subscriptions.size > 0
-                      ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300'
-                      : 'bg-muted/50 border-border/50 text-muted-foreground'
-                  )}
-                >
-                  <span className="font-mono text-xs">{key}</span>
-                  {data.subscriptions.size > 0 && <StatusOrb status="success" size="sm" />}
-                  <button
-                    type="button"
-                    onClick={() => removeSymbol(data.symbol, data.exchange)}
-                    className="ml-1 hover:text-rose-400 transition-colors"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </Badge>
-              ))}
-              {activeSymbols.size === 0 && (
-                <span className="text-sm text-muted-foreground/60">No symbols. Search to add.</span>
-              )}
-            </div>
-
-            {/* Bulk controls */}
-            <div className="flex flex-wrap gap-2">
-              <Button
-                onClick={() => subscribeAll('LTP')}
-                variant="outline"
-                disabled={!isConnected}
-                size="sm"
-                className="border-amber-500/30 text-amber-400 hover:bg-amber-500/10 disabled:opacity-30"
-              >
-                <Zap className="w-3.5 h-3.5 mr-1.5" /> LTP All
-              </Button>
-              <Button
-                onClick={() => subscribeAll('Quote')}
-                variant="outline"
-                disabled={!isConnected}
-                size="sm"
-                className="border-cyan-500/30 text-cyan-400 hover:bg-cyan-500/10 disabled:opacity-30"
-              >
-                <Activity className="w-3.5 h-3.5 mr-1.5" /> Quote All
-              </Button>
-              <Button
-                onClick={() => subscribeAll('Depth')}
-                variant="outline"
-                disabled={!isConnected}
-                size="sm"
-                className="border-violet-500/30 text-violet-400 hover:bg-violet-500/10 disabled:opacity-30"
-              >
-                <Layers className="w-3.5 h-3.5 mr-1.5" /> Depth {depthLevel > 5 ? depthLevel : ''}{' '}
-                All
-              </Button>
-              <Button
-                onClick={unsubscribeAll}
-                variant="outline"
-                disabled={!isConnected}
-                size="sm"
-                className="border-rose-500/30 text-rose-400 hover:bg-rose-500/10 disabled:opacity-30"
-              >
-                <ZapOff className="w-3.5 h-3.5 mr-1.5" /> Unsub All
-              </Button>
-              <Button
-                onClick={clearAllSymbols}
-                variant="outline"
-                size="sm"
-                className="border-border/50 text-muted-foreground hover:bg-muted/50"
-              >
-                <Trash2 className="w-3.5 h-3.5 mr-1.5" /> Clear All
-              </Button>
-            </div>
-          </div>
-
-          {/* Order Updates (account-level stream) */}
-          <div className="rounded-xl bg-card border border-border p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-2">
-                <Radio className="w-4 h-4 text-cyan-400" />
-                <h2 className="text-sm font-semibold text-foreground">Order Updates</h2>
-                {ordersSubscribed && <StatusOrb status="success" size="sm" />}
-                <span className="text-xs text-muted-foreground">
-                  {ordersSubscribed
-                    ? 'Live — fills, rejections and cancels stream here'
-                    : 'Real-time order status stream (no symbols needed)'}
-                </span>
-              </div>
-              <div className="flex gap-2">
-                {orderUpdates.length > 0 && (
-                  <Button
-                    onClick={() => setOrderUpdates([])}
-                    variant="outline"
-                    size="sm"
-                    className="border-border/50 text-muted-foreground hover:bg-muted/50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5 mr-1.5" /> Clear
-                  </Button>
-                )}
-                <Button
-                  onClick={toggleOrderUpdates}
-                  variant="outline"
-                  disabled={!isAuthenticated}
-                  size="sm"
-                  className={cn(
-                    'disabled:opacity-30',
-                    ordersSubscribed
-                      ? 'border-rose-500/30 text-rose-400 hover:bg-rose-500/10'
-                      : 'border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10'
-                  )}
-                >
-                  {ordersSubscribed ? (
-                    <>
-                      <ZapOff className="w-3.5 h-3.5 mr-1.5" /> Unsubscribe
-                    </>
-                  ) : (
-                    <>
-                      <Zap className="w-3.5 h-3.5 mr-1.5" /> Subscribe
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-
-            {orderUpdates.length === 0 ? (
-              <p className="text-sm text-muted-foreground/60">
-                {ordersSubscribed
-                  ? 'Waiting for order events… place, fill, reject or cancel an order to see updates.'
-                  : 'Subscribe, then order status changes (from the broker feed or analyzer mode) appear here in real time.'}
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="text-left text-muted-foreground border-b border-border/50">
-                      <th className="py-2 pr-3 font-medium">Time</th>
-                      <th className="py-2 pr-3 font-medium">Order ID</th>
-                      <th className="py-2 pr-3 font-medium">Symbol</th>
-                      <th className="py-2 pr-3 font-medium">Action</th>
-                      <th className="py-2 pr-3 font-medium">Type</th>
-                      <th className="py-2 pr-3 font-medium">Status</th>
-                      <th className="py-2 pr-3 font-medium text-right">Filled</th>
-                      <th className="py-2 pr-3 font-medium text-right">Avg Price</th>
-                      <th className="py-2 font-medium">Info</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {orderUpdates.map((u, i) => (
-                      <tr
-                        key={`${u.orderid}-${u.receivedAt}-${i}`}
-                        className="border-b border-border/30 last:border-0"
-                      >
-                        <td className="py-2 pr-3 text-muted-foreground font-mono">
-                          {new Date(u.receivedAt).toLocaleTimeString('en-IN', { hour12: false })}
-                        </td>
-                        <td className="py-2 pr-3 font-mono text-foreground/80">{u.orderid}</td>
-                        <td className="py-2 pr-3 font-semibold text-foreground">
-                          {u.symbol}
-                          {u.exchange && (
-                            <span className="ml-1 text-[10px] text-muted-foreground">
-                              {u.exchange}
-                            </span>
-                          )}
-                        </td>
-                        <td
-                          className={cn(
-                            'py-2 pr-3 font-medium',
-                            u.action === 'BUY' && 'text-emerald-400',
-                            u.action === 'SELL' && 'text-rose-400'
-                          )}
-                        >
-                          {u.action}
-                        </td>
-                        <td className="py-2 pr-3 text-muted-foreground">
-                          {u.pricetype}
-                          {u.product && ` · ${u.product}`}
-                        </td>
-                        <td className="py-2 pr-3">
-                          <Badge
-                            variant="outline"
-                            className={cn(
-                              'text-[10px] uppercase',
-                              u.order_status === 'complete' &&
-                                'border-emerald-500/30 text-emerald-400',
-                              u.order_status === 'rejected' && 'border-rose-500/30 text-rose-400',
-                              u.order_status === 'cancelled' &&
-                                'border-amber-500/30 text-amber-400',
-                              u.order_status === 'open' && 'border-cyan-500/30 text-cyan-400'
-                            )}
-                          >
-                            {u.order_status}
-                          </Badge>
-                        </td>
-                        <td className="py-2 pr-3 text-right font-mono text-foreground/80">
-                          {u.filled_quantity}/{u.quantity}
-                        </td>
-                        <td className="py-2 pr-3 text-right font-mono text-foreground/80">
-                          {u.average_price ? formatPrice(u.average_price) : '--'}
-                        </td>
-                        <td className="py-2 text-muted-foreground max-w-[200px] truncate">
-                          {u.rejection_reason || (u.mode === 'analyze' ? 'sandbox' : u.broker)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {/* Market Data Cards */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {Array.from(activeSymbols.entries()).map(([key, symbolData]) => {
-              const change = symbolData.data.change ?? 0
-              const changePct = symbolData.data.change_percent ?? 0
-              const isPositive = change >= 0
-              const hasLtp = symbolData.data.ltp !== undefined
-              const isLive = !!(symbolData.lastUpdate && Date.now() - symbolData.lastUpdate < 5000)
-              const isExpanded = expandedCards.has(key)
-              const isDepthExpanded = expandedDepths.has(key)
-
-              return (
-                <div
-                  key={key}
-                  className={cn(
-                    'rounded-xl border bg-card overflow-hidden transition-all',
-                    isLive ? 'border-cyan-500/40' : 'border-border'
-                  )}
-                >
-                  {/* Live indicator */}
-                  {isLive && (
-                    <div className="h-0.5 bg-gradient-to-r from-cyan-500 via-emerald-500 to-cyan-500" />
-                  )}
-
-                  {/* Card header */}
-                  <div className="flex items-center justify-between p-4 border-b border-border/40">
-                    <div className="flex items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={() => toggleCard(key)}
-                        className="hover:text-cyan-400 transition-colors"
-                      >
-                        {isExpanded ? (
-                          <ChevronDown className="w-4 h-4" />
-                        ) : (
-                          <ChevronRight className="w-4 h-4" />
-                        )}
-                      </button>
-                      <span className="font-bold font-mono text-lg">{key}</span>
-                      {isLive && <StatusOrb status="success" size="sm" />}
-                    </div>
-
-                    {/* Per-symbol subscription toggles */}
-                    <div className="flex gap-1">
-                      {(['LTP', 'Quote', 'Depth'] as const).map((mode) => {
-                        const isActive = symbolData.subscriptions.has(mode)
-                        const displayLabel =
-                          mode === 'Depth' && depthLevel > 5 ? `D${depthLevel}` : mode
-                        return (
-                          <button
-                            type="button"
-                            key={mode}
-                            onClick={() =>
-                              isActive
-                                ? unsubscribe(symbolData.symbol, symbolData.exchange, mode)
-                                : subscribe(symbolData.symbol, symbolData.exchange, mode)
-                            }
-                            className={cn(
-                              'px-2.5 py-1 text-[10px] font-bold rounded-md transition-all',
-                              isActive
-                                ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
-                                : 'bg-muted/50 text-muted-foreground border border-border/50 hover:text-foreground'
-                            )}
-                          >
-                            {displayLabel}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Card content */}
-                  <div className="p-4">
-                    {/* LTP + Change */}
-                    <div className="flex items-end justify-between mb-4">
-                      <div>
-                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">
-                          LTP
-                        </div>
-                        <div className="text-3xl font-bold font-mono tracking-tight">
-                          {hasLtp ? formatCurrency(symbolData.data.ltp!) : '---'}
-                        </div>
-                      </div>
-                      {hasLtp && (
-                        <div
-                          className={cn(
-                            'flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm font-semibold',
-                            isPositive
-                              ? 'bg-emerald-500/10 text-emerald-400'
-                              : 'bg-rose-500/10 text-rose-400'
-                          )}
-                        >
-                          {isPositive ? (
-                            <TrendingUp className="w-4 h-4" />
-                          ) : (
-                            <TrendingDown className="w-4 h-4" />
-                          )}
-                          {isPositive ? '+' : ''}
-                          {changePct.toFixed(2)}%
-                        </div>
-                      )}
-                    </div>
-
-                    {/* OHLCV */}
-                    {(isExpanded || hasLtp) && (
-                      <div className="grid grid-cols-5 gap-2 mb-4">
-                        {[
-                          { label: 'Open', value: symbolData.data.open },
-                          { label: 'High', value: symbolData.data.high, color: 'text-emerald-400' },
-                          { label: 'Low', value: symbolData.data.low, color: 'text-rose-400' },
-                          { label: 'Close', value: symbolData.data.close },
-                          { label: 'Vol', value: symbolData.data.volume, format: 'volume' },
-                        ].map((item) => (
-                          <div key={item.label} className="bg-muted/50 rounded-lg px-2 py-1.5">
-                            <div className="text-[8px] uppercase tracking-wider text-muted-foreground">
-                              {item.label}
-                            </div>
-                            <div
-                              className={cn(
-                                'text-xs font-mono font-semibold mt-0.5',
-                                item.color || 'text-foreground/80'
-                              )}
-                            >
-                              {item.value !== undefined
-                                ? item.format === 'volume'
-                                  ? formatVolume(item.value)
-                                  : formatPrice(item.value)
-                                : '--'}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Market Depth */}
-                    {symbolData.data.depth && (
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => toggleDepth(key)}
-                          className="flex items-center gap-2 text-xs text-muted-foreground hover:text-foreground transition-colors mb-2"
-                        >
-                          <ChevronDown
-                            className={cn(
-                              'w-3 h-3 transition-transform',
-                              isDepthExpanded && 'rotate-180'
-                            )}
-                          />
-                          Market Depth ({symbolData.data.depth.buy.length}/
-                          {symbolData.data.depth.sell.length})
-                        </button>
-
-                        {isDepthExpanded && (
-                          <div className="grid grid-cols-2 gap-4 p-3 bg-muted/30 rounded-lg border border-border/40 max-h-[400px] overflow-y-auto">
-                            <div>
-                              <div className="text-[9px] uppercase tracking-wider text-emerald-400 mb-2 flex items-center gap-1 sticky top-0 bg-muted/30 py-1">
-                                <ArrowUp className="w-3 h-3" /> Bids
-                              </div>
-                              {symbolData.data.depth.buy.slice(0, depthLevel).map((level, i) => (
-                                <DepthLevel
-                                  key={i}
-                                  price={level.price}
-                                  quantity={level.quantity}
-                                  maxQty={Math.max(
-                                    1,
-                                    ...symbolData.data.depth!.buy.map((l) => l.quantity)
-                                  )}
-                                  side="buy"
-                                />
-                              ))}
-                            </div>
-                            <div>
-                              <div className="text-[9px] uppercase tracking-wider text-rose-400 mb-2 flex items-center gap-1 sticky top-0 bg-muted/30 py-1">
-                                <ArrowDown className="w-3 h-3" /> Asks
-                              </div>
-                              {symbolData.data.depth.sell.slice(0, depthLevel).map((level, i) => (
-                                <DepthLevel
-                                  key={i}
-                                  price={level.price}
-                                  quantity={level.quantity}
-                                  maxQty={Math.max(
-                                    1,
-                                    ...symbolData.data.depth!.sell.map((l) => l.quantity)
-                                  )}
-                                  side="sell"
-                                />
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Timestamp */}
-                    <div className="text-[10px] text-muted-foreground/60 mt-3 font-mono">
-                      {formatTime(symbolData.data.timestamp)}
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-
-          {/* Event Log */}
-          <div className="rounded-xl bg-card border border-border overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3 border-b border-border/40">
-              <div className="flex items-center gap-3">
-                <Terminal className="w-4 h-4 text-muted-foreground" />
-                <span className="text-sm font-medium text-muted-foreground">Console</span>
-                <Badge variant="outline" className="text-[9px] border-border text-muted-foreground">
-                  {showRawLogs ? rawMessages.length : logs.length}
-                </Badge>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowRawLogs(!showRawLogs)}
-                  className={cn(
-                    'h-7 px-2 text-xs',
-                    showRawLogs ? 'text-cyan-400' : 'text-muted-foreground'
-                  )}
-                >
-                  <Settings2 className="w-3.5 h-3.5 mr-1" />
-                  {showRawLogs ? 'Parsed' : 'Raw'}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setLogs([])
-                    setRawMessages([])
-                  }}
-                  className="h-7 px-2 text-muted-foreground hover:text-foreground"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </Button>
-              </div>
-            </div>
-
-            <div
-              ref={logContainerRef}
-              className="h-56 overflow-y-auto p-4 font-mono text-xs space-y-0.5"
-            >
-              {showRawLogs ? (
-                rawMessages.length === 0 ? (
-                  <div className="text-muted-foreground/60">No raw messages...</div>
-                ) : (
-                  rawMessages.map((msg, i) => (
-                    <div key={i} className="text-muted-foreground break-all">
-                      {msg}
-                    </div>
-                  ))
-                )
-              ) : logs.length === 0 ? (
-                <div className="text-muted-foreground/60">Waiting for events...</div>
-              ) : (
-                logs.map((log, i) => (
-                  <div
-                    key={i}
-                    className={cn(
-                      'py-0.5',
-                      log.type === 'success' && 'text-emerald-400',
-                      log.type === 'error' && 'text-rose-400',
-                      log.type === 'warn' && 'text-amber-400',
-                      log.type === 'data' && 'text-cyan-400',
-                      log.type === 'info' && 'text-muted-foreground'
-                    )}
-                  >
-                    <span className="text-muted-foreground/60">[{log.timestamp}]</span>{' '}
-                    {log.message}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </main>
+        {wide ? [cardsPart, consolePart, ordersPart] : [cardsPart, ordersPart, consolePart]}
       </div>
     </div>
   )

@@ -13,8 +13,12 @@
  * contract, and a copy drifts.
  */
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import { MemoryRouter } from 'react-router'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { ViewHostContext } from '@/lib/agent/viewScope'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiSpec } from '@/lib/agent/viz'
 import { VizBlock } from './VizBlock'
@@ -23,6 +27,9 @@ import { VizBlock } from './VizBlock'
 // opens a WebSocket and fetches a CSRF token. Neither exists in jsdom, and
 // neither is what this file is about.
 vi.mock('@/lib/MarketDataManager', () => import('@/test/marketDataHarness'))
+
+const client = vi.hoisted(() => ({ post: vi.fn(), put: vi.fn() }))
+vi.mock('@/api/client', () => ({ webClient: client }))
 
 // The instrument card mounts the live-quote layer, which reaches the shared
 // WebSocket manager and the market calendar. Neither exists in jsdom, and
@@ -53,6 +60,14 @@ vi.mock('@/hooks/useMarketStatus', () => ({
   }),
 }))
 
+function Routed({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>{children}</MemoryRouter>
+    </QueryClientProvider>
+  )
+}
+
 function item(kind: string, spec: Record<string, unknown> = {}): AgentVizItem {
   return { kind, spec, title: 'A chart', source: 'history_service', at: 0 }
 }
@@ -63,11 +78,77 @@ describe('VizBlock', () => {
     // pulls in the whole component library. Warming the module cache here
     // keeps that cost out of a per-test timeout.
     await import('./OpenUiViz')
-  }, 30000)
+  }, 120_000)
 
   it('renders nothing, and says nothing, for a kind it does not know', () => {
-    for (const kind of ['sankey', '', 'CANDLES', 'openui ', 'live', 'live_quote']) {
+    for (const kind of [
+      'sankey',
+      '',
+      'CANDLES',
+      'openui ',
+      'live',
+      'live_quote',
+      'SNAPSHOT',
+      'snapshots',
+    ]) {
       const { container } = render(<VizBlock item={item(kind, { anything: true })} />)
+      expect(container).toBeEmptyDOMElement()
+    }
+  })
+
+  it("asks for a connector's sign-in, offering it here and on its page", () => {
+    render(
+      <Routed>
+        <VizBlock
+          item={item('connector_sign_in', {
+            key: 'acme',
+            title: 'Acme research',
+            state: 'needs_sign_in',
+            page: '/agent/config/connectors/custom/acme',
+          })}
+        />
+      </Routed>
+    )
+
+    expect(
+      screen.getByText(/Acme research needs you to sign in before the agent can use it/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+    expect(screen.getByRole('link', { name: "Open the connector's page" })).toHaveAttribute(
+      'href',
+      '/agent/config/connectors/custom/acme'
+    )
+  })
+
+  it('says a sign-in expired, and offers Reconnect', () => {
+    render(
+      <Routed>
+        <VizBlock
+          item={item('connector_sign_in', {
+            title: 'Acme research',
+            state: 'expired',
+            page: '/agent/config/connectors/custom/acme',
+          })}
+        />
+      </Routed>
+    )
+
+    expect(screen.getByText(/OpenAlgo lost access to Acme research/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Reconnect Acme research' })).toBeInTheDocument()
+  })
+
+  it('draws no sign-in card for a page that is not a connector page', () => {
+    for (const page of [
+      'https://evil.example/agent/config/connectors/custom/acme',
+      '/agent/config/connectors/custom/../../logout',
+      '/agent/config/models',
+      42,
+    ]) {
+      const { container } = render(
+        <Routed>
+          <VizBlock item={item('connector_sign_in', { title: 'Acme', page })} />
+        </Routed>
+      )
       expect(container).toBeEmptyDOMElement()
     }
   })
@@ -77,7 +158,7 @@ describe('VizBlock', () => {
       <VizBlock
         item={{
           ...item(OPENUI_VIZ),
-          spec: openUiSpec('root = Card([t])\nt = TextContent("Funds available")'),
+          spec: openUiSpec('root = Col([t])\nt = Text("Funds available")'),
         }}
       />
     )
@@ -85,6 +166,39 @@ describe('VizBlock', () => {
     // and is fetched only once a turn actually composes markup, so the block
     // arrives on the chunk rather than with the page.
     expect(await screen.findByText('Funds available')).toBeInTheDocument()
+  })
+
+  it('lets a whole view read while the rest of its answer streams', async () => {
+    client.post.mockResolvedValue({
+      data: {
+        status: 'success',
+        data: { positions: [{ symbol: 'SBIN', pnl: 120.5 }] },
+        source: 'Positions (broker)',
+        as_of: 1,
+        cached: false,
+      },
+    })
+    const markup = [
+      'root = Col([t])',
+      'pos = Query("positions", {}, {})',
+      't = Table(["Symbol", "P&L"], @Each(pos.positions, "p", [p.symbol, p.pnl]))',
+    ].join('\n')
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ViewHostContext.Provider value={{ conversationId: 7 }}>
+          <VizBlock
+            item={{ ...item(OPENUI_VIZ), spec: openUiSpec(markup, '0123456789ab') }}
+            streaming
+          />
+        </ViewHostContext.Provider>
+      </QueryClientProvider>
+    )
+
+    expect(await screen.findByText('SBIN')).toBeInTheDocument()
+    expect(client.post).toHaveBeenCalledWith(
+      expect.stringContaining('/view-data'),
+      expect.objectContaining({ tool: 'positions' })
+    )
   })
 
   it('hands a candles frame to the candle renderer', () => {
@@ -160,6 +274,22 @@ describe('VizBlock', () => {
       />
     )
     expect(screen.getByText('NIFTY 08SEP26 23850 straddle')).toBeInTheDocument()
+  })
+
+  it('hands a snapshot frame to the snapshot card', () => {
+    render(
+      <VizBlock
+        item={item('snapshot', {
+          read: 'quotes',
+          args: { symbol: 'SBIN', exchange: 'NSE' },
+          data: { symbol: 'SBIN', exchange: 'NSE', quote: { ltp: 812.4, prev_close: 803.1 } },
+          as_of: 1796964300,
+          mode: 'live',
+        })}
+      />
+    )
+    expect(screen.getByText('SBIN')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Go live with SBIN' })).toBeInTheDocument()
   })
 
   it('hands a plotly frame to the plotly renderer', () => {

@@ -137,7 +137,7 @@ from services.agent.tools.option_viz import (
 from services.agent.tools.options import normalise_int, normalise_symbol
 from services.agent.tools.symbols import DERIVATIVE_EXCHANGES, INDEX_EXCHANGES
 from services.agent.tools.viz import tool_answer
-from services.agent.viz_sink import emit, no_sink_message, sink_of
+from services.agent.viz_sink import emit, not_drawn, sink_of
 from services.market_calendar_service import check_holiday, get_timings
 from services.option_symbol_service import (
     NO_SPOT_EXCHANGES,
@@ -196,9 +196,6 @@ _TIMEZONE = "Asia/Kolkata"
 
 _BUY = "BUY"
 _SELL = "SELL"
-
-_NO_SINK_QUOTES = no_sink_message("live quotes card")
-_NO_SINK_COMBO = no_sink_message("live combination card")
 
 
 # ---------------------------------------------------------------------------
@@ -435,34 +432,6 @@ def _epoch_ms(value: Any) -> int | None:
     return None if number is None else int(number)
 
 
-def _quote_rows(response: Any) -> dict[tuple[str, str], Mapping[str, Any]]:
-    """Index a batched quote response by the pair each row is about.
-
-    Args:
-        response: The payload ``quotes_service.get_multiquotes`` returned.
-
-    Returns:
-        The rows that carried data, keyed by ``(symbol, exchange)``. A row that
-        carried an error is left out, so the caller reports the instrument as
-        unseeded rather than as priced at zero.
-    """
-    results = response.get("results") if isinstance(response, Mapping) else None
-    rows: dict[tuple[str, str], Mapping[str, Any]] = {}
-    if not isinstance(results, list):
-        return rows
-    for row in results:
-        if not isinstance(row, Mapping):
-            continue
-        data = row.get("data")
-        if not isinstance(data, Mapping):
-            continue
-        symbol = str(row.get("symbol") or "").strip().upper()
-        exchange = str(row.get("exchange") or "").strip().upper()
-        if symbol and exchange:
-            rows[(symbol, exchange)] = data
-    return rows
-
-
 def symbols_argument(value: Any) -> Any:
     """Turn a bare ``NSE:INFY`` string into the one-entry list it stands for.
 
@@ -588,12 +557,9 @@ class LiveToolkit(OpenAlgoToolkit):
         position. Use this one when there are several instruments, or when the
         operator asked to watch rather than to know.
 
-        Every symbol is resolved against the instrument master first. One that
-        does not resolve is named back to you and left off the card, because a
-        subscription that never ticks looks exactly like a dead feed; the rest
-        still stream. The card is seeded with a snapshot, so it renders
-        complete even outside market hours, and it carries the trading session
-        so it can say the market is closed rather than showing a still price.
+        A symbol that does not resolve is named back to you and left off the
+        card; the rest still stream. Outside market hours the card shows the
+        last snapshot and says the market is closed.
 
         Args:
             symbols: The instruments to watch, as a list of objects each
@@ -668,16 +634,18 @@ class LiveToolkit(OpenAlgoToolkit):
         if notices:
             spec["notices"] = list(notices)
 
+        title = self._quotes_title(instruments, mode)
         drawn = emit(
             self._sink,
             tool="stream_quotes",
             kind=LIVE_QUOTES_VIZ,
             spec=json_safe(spec),
-            title=self._quotes_title(instruments, mode),
+            title=title,
             source="quotes_service, depth_service, market_calendar_service",
         )
         if not drawn:
-            return tool_answer("stream_quotes", _NO_SINK_QUOTES, notices)
+            missing = not_drawn(self._sink, "live quotes card", title)
+            return tool_answer("stream_quotes", missing, notices)
 
         return tool_answer(
             "stream_quotes",
@@ -714,27 +682,13 @@ class LiveToolkit(OpenAlgoToolkit):
         strike, the strike interval, the option symbols and the seeded premiums
         are all fetched here.
 
-        **The legs are pinned at resolution.** If spot later moves to a
-        different strike the card says so rather than quietly relabelling
-        itself as a different straddle, because resubscribing would change what
-        the number means while the operator was watching it.
-
-        Sensible defaults, so this usually answers in one call: the ATM
-        straddle, the current week's expiry, and whichever exchange the
-        underlying is listed on. The result says exactly which expiry date and
-        which strike were used, so correct it on a second call only if the
-        operator meant something else.
-
         Args:
             underlying: The underlying: ``NIFTY``, ``BANKNIFTY``, ``SENSEX``,
                 ``RELIANCE``, ``CRUDEOIL``. Required unless ``legs`` names the
                 contracts outright.
-            exchange: Exchange of the **underlying**, not of the options:
-                ``NSE_INDEX`` for NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY;
-                ``BSE_INDEX`` for SENSEX and BANKEX; ``NSE`` or ``BSE`` for a
-                stock; ``MCX`` for a commodity. Leave it empty or null to have
-                it looked up in the instrument master, which is right almost
-                always.
+            exchange: Exchange of the **underlying** (NSE_INDEX, BSE_INDEX, NSE,
+                BSE or MCX), not of the options. Leave it empty to look it up,
+                which is right almost always.
             structure: Which combination to build: ``straddle`` (the default,
                 the ATM call plus the ATM put), ``strangle``, ``call_spread``,
                 ``put_spread``, ``call_ratio``, ``put_ratio``, ``synthetic``
@@ -853,7 +807,7 @@ class LiveToolkit(OpenAlgoToolkit):
                 "starts empty and fills in on the first tick."
             )
             return {}
-        return _quote_rows(response)
+        return quotes_service.quote_rows(response)
 
     def _ladder(self, symbol: str, exchange: str) -> tuple[dict[str, Any] | None, str | None]:
         """Seed one instrument's order book.
@@ -941,7 +895,7 @@ class LiveToolkit(OpenAlgoToolkit):
         if not chosen.needs_width and as_number(width) not in (None, 1):
             notices.append(f"A {name} has no out of the money leg, so 'width' was not used.")
 
-        spot_symbol, spot_exchange = self._spot_instrument(base, venue)
+        spot_symbol, spot_exchange = self._spot_instrument(base, venue, settled)
         spot = self._spot_price(spot_symbol, spot_exchange)
 
         ladder = self.service_call(
@@ -1028,10 +982,10 @@ class LiveToolkit(OpenAlgoToolkit):
 
         combo_base = str(first.get("base") or "")
         combo_venue = str(first.get("underlying_exchange") or "")
-        spot_symbol, spot_exchange = self._spot_instrument(combo_base, combo_venue)
+        settled = str(first.get("expiry") or "")
+        spot_symbol, spot_exchange = self._spot_instrument(combo_base, combo_venue, settled)
         spot = self._spot_price(spot_symbol, spot_exchange, required=False)
 
-        settled = str(first.get("expiry") or "")
         interval = None
         atm_strike = None
         if spot is not None and settled and combo_base:
@@ -1062,34 +1016,41 @@ class LiveToolkit(OpenAlgoToolkit):
 
     # -- tool two: resolution ------------------------------------------------
 
-    def _spot_instrument(self, base: str, venue: str) -> tuple[str, str]:
+    def _spot_instrument(self, base: str, venue: str, expiry: str) -> tuple[str, str]:
         """The instrument the underlying is actually quoted on.
 
         A commodity or a currency has no spot instrument, so its reference
-        price is the near month future, which is what the option chain, the IV
-        surface and the straddle charts already use. That mapping belongs to
-        ``option_symbol_service`` and is read from there rather than repeated.
+        price is the future the options of this expiry are written on, which
+        is what the option chain, the IV surface and the straddle charts use.
+        That mapping belongs to ``option_symbol_service`` and is read from
+        there rather than repeated.
 
         Args:
             base: The underlying.
             venue: The underlying's exchange.
+            expiry: The expiry of the options, in DDMMMYY form; empty when the
+                legs carry none, which reads the near month future.
 
         Returns:
             The symbol and exchange to quote and to subscribe for spot.
 
         Raises:
-            RetryAgentRun: If a no-spot exchange lists no unexpired future.
+            RetryAgentRun: If a no-spot exchange lists no future to quote.
         """
         if venue not in NO_SPOT_EXCHANGES:
             return base, venue
 
-        resolved = resolve_underlying_quote(base, venue)
+        resolved = resolve_underlying_quote(base, venue, expiry=expiry)
         if not resolved:
+            listed = (
+                f"no futures contract expiring on or after {expiry}"
+                if expiry
+                else "no unexpired futures contract"
+            )
             invalid_argument(
                 "underlying",
-                f"{base} has no unexpired futures contract on {venue}, and {venue} lists no "
-                "spot instrument",
-                "Check the underlying, or re-download the master contract.",
+                f"{base} has {listed} on {venue}, and {venue} lists no spot instrument",
+                "Check the underlying and the expiry, or re-download the master contract.",
             )
         return resolved[0], resolved[1]
 
@@ -1401,7 +1362,8 @@ class LiveToolkit(OpenAlgoToolkit):
             ),
         )
         if not drawn:
-            return tool_answer("stream_combo", _NO_SINK_COMBO, notices)
+            missing = not_drawn(self._sink, "live combination card", spec["label"])
+            return tool_answer("stream_combo", missing, notices)
 
         return tool_answer(
             "stream_combo",

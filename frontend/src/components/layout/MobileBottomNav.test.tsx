@@ -53,7 +53,8 @@ describe('MobileBottomNav', () => {
       renderWithRouter('/dashboard')
 
       const dashboardLink = screen.getByRole('link', { name: /dashboard/i })
-      expect(dashboardLink).toHaveClass('text-primary')
+      // The current place is marked with the accent; text-primary is ink.
+      expect(dashboardLink).toHaveClass('text-brand')
       expect(dashboardLink).toHaveAttribute('aria-current', 'page')
     })
 
@@ -61,14 +62,16 @@ describe('MobileBottomNav', () => {
       renderWithRouter('/positions')
 
       const positionsLink = screen.getByRole('link', { name: /positions/i })
-      expect(positionsLink).toHaveClass('text-primary')
+      // The accent, as above.
+      expect(positionsLink).toHaveClass('text-brand')
     })
 
-    it('highlights Tradebook when on the tradebook route', () => {
-      renderWithRouter('/tradebook')
+    // Tradebook sits behind Menu; Orderbook is the other book in the bar.
+    it('highlights Orderbook when on the orderbook route', () => {
+      renderWithRouter('/orderbook')
 
-      const tradebookLink = screen.getByRole('link', { name: /tradebook/i })
-      expect(tradebookLink).toHaveClass('text-primary')
+      const orderbookLink = screen.getByRole('link', { name: /orderbook/i })
+      expect(orderbookLink).toHaveClass('text-brand')
     })
 
     it('non-active items have muted color', () => {

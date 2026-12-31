@@ -345,3 +345,13 @@ class TestNoSilentPutFallback:
 
     def test_nan_ltp_no_longer_resolves_to_the_lowest_strike(self):
         assert find_atm_strike_from_actual(math.nan, STRIKES) is None
+
+
+def test_the_helpers_a_chart_calls_for_every_bar_log_nothing_at_info(caplog):
+    """A combined premium or straddle chart calls both once per bar, about 3,000 times a view."""
+    with caplog.at_level("INFO", logger=oss.logger.name):
+        for close in (23_587.5, 23_612.0, 23_540.25):
+            strike = find_atm_strike_from_actual(close, STRIKES)
+            oss.construct_option_symbol("NIFTY", "28NOV25", strike, "CE")
+
+    assert [r.getMessage() for r in caplog.records if r.levelname == "INFO"] == []

@@ -1,10 +1,12 @@
-import pandas as pd
+import os
+
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 from openalgo import api
 
 # ─── Configuration ───────────────────────────────────────────────
-API_KEY = "9d5d445ffb2b55af20871a6142e2cedf8c1002e55fce8a93ebe7028b0a6b7cc4"
+API_KEY = os.getenv("OPENALGO_API_KEY", "your-api-key-here")
 HOST = "http://127.0.0.1:5000"
 SYMBOL = "ICICIBANK"
 EXCHANGE = "NSE"

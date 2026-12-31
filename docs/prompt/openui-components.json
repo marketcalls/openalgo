@@ -1,0 +1,2667 @@
+{
+  "root": "Col",
+  "components": [
+    "Badge",
+    "Box",
+    "Button",
+    "Candlestick",
+    "Caption",
+    "Card",
+    "Carousel",
+    "Celebration",
+    "Chart",
+    "Checkbox",
+    "Circle",
+    "Code",
+    "Col",
+    "DatePicker",
+    "Divider",
+    "Ellipse",
+    "Flashcard",
+    "Form",
+    "G",
+    "Grid",
+    "Icon",
+    "IconButton",
+    "Input",
+    "Label",
+    "Line",
+    "List",
+    "ListItem",
+    "LiveCombo",
+    "LiveDepth",
+    "LiveQuote",
+    "LiveTable",
+    "Markdown",
+    "Math",
+    "Path",
+    "Payoff",
+    "Polygon",
+    "Polyline",
+    "Popover",
+    "Pressable",
+    "Quote",
+    "RadioGroup",
+    "Rect",
+    "Row",
+    "SegmentedControl",
+    "Select",
+    "Slider",
+    "Spacer",
+    "Sparkline",
+    "Svg",
+    "SvgText",
+    "Table",
+    "Text",
+    "TextArea",
+    "Timer",
+    "Title",
+    "WebSources"
+  ],
+  "actions": [
+    "FillOrderTicket"
+  ],
+  "functions": [
+    "AddDays",
+    "AddMonths",
+    "Allocate",
+    "Append",
+    "Between",
+    "Bucket",
+    "Capitalize",
+    "Change",
+    "Chunk",
+    "Clamp",
+    "Concat",
+    "Convert",
+    "Cumulative",
+    "DaysBetween",
+    "Default",
+    "Duration",
+    "Find",
+    "Flatten",
+    "Format",
+    "FormatDate",
+    "GroupBy",
+    "Histogram",
+    "Includes",
+    "IndexOf",
+    "Join",
+    "Lerp",
+    "Lower",
+    "MixColor",
+    "MonthsBetween",
+    "MovingAvg",
+    "Now",
+    "Pad",
+    "Payment",
+    "Percent",
+    "Pick",
+    "Pivot",
+    "Plural",
+    "Pow",
+    "Prepend",
+    "Random",
+    "Range",
+    "Remove",
+    "RemoveAt",
+    "Replace",
+    "Reverse",
+    "Shuffle",
+    "Slice",
+    "Split",
+    "Sqrt",
+    "StartOf",
+    "Stats",
+    "Take",
+    "Today",
+    "Toggle",
+    "Top",
+    "Trim",
+    "Unique",
+    "Update",
+    "Upper"
+  ],
+  "parameters": {
+    "Badge": [
+      {
+        "name": "text",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "color",
+        "required": false,
+        "enum": [
+          "neutral",
+          "info",
+          "success",
+          "warning",
+          "danger",
+          "purple",
+          "pink"
+        ]
+      },
+      {
+        "name": "icon",
+        "required": false
+      }
+    ],
+    "Box": [
+      {
+        "name": "children",
+        "required": false
+      },
+      {
+        "name": "direction",
+        "required": false,
+        "enum": [
+          "row",
+          "col"
+        ]
+      },
+      {
+        "name": "gap",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "padding",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "background",
+        "required": false
+      },
+      {
+        "name": "radius",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "border",
+        "required": false
+      },
+      {
+        "name": "width",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "height",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "flex",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "align",
+        "required": false,
+        "enum": [
+          "start",
+          "center",
+          "end",
+          "stretch"
+        ]
+      },
+      {
+        "name": "justify",
+        "required": false,
+        "enum": [
+          "start",
+          "center",
+          "end",
+          "between"
+        ]
+      },
+      {
+        "name": "wrap",
+        "required": false
+      }
+    ],
+    "Button": [
+      {
+        "name": "label",
+        "required": true
+      },
+      {
+        "name": "action",
+        "required": false,
+        "holds": "options"
+      },
+      {
+        "name": "variant",
+        "required": false,
+        "enum": [
+          "solid",
+          "outline",
+          "soft",
+          "ghost"
+        ]
+      },
+      {
+        "name": "color",
+        "required": false,
+        "enum": [
+          "primary",
+          "danger",
+          "success"
+        ]
+      },
+      {
+        "name": "size",
+        "required": false,
+        "enum": [
+          "sm",
+          "md",
+          "lg"
+        ]
+      },
+      {
+        "name": "icon",
+        "required": false
+      },
+      {
+        "name": "disabled",
+        "required": false
+      },
+      {
+        "name": "block",
+        "required": false
+      }
+    ],
+    "Candlestick": [
+      {
+        "name": "symbol",
+        "required": true
+      },
+      {
+        "name": "exchange",
+        "required": true
+      },
+      {
+        "name": "interval",
+        "required": false
+      },
+      {
+        "name": "period",
+        "required": false,
+        "enum": [
+          "1D",
+          "5D",
+          "1M",
+          "3M",
+          "6M",
+          "1Y"
+        ]
+      },
+      {
+        "name": "type",
+        "required": false,
+        "enum": [
+          "candlestick",
+          "line",
+          "area",
+          "baseline"
+        ]
+      }
+    ],
+    "Caption": [
+      {
+        "name": "text",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "color",
+        "required": false
+      }
+    ],
+    "Card": [
+      {
+        "name": "children",
+        "required": true
+      },
+      {
+        "name": "variant",
+        "required": false,
+        "enum": [
+          "outline",
+          "soft"
+        ]
+      },
+      {
+        "name": "gap",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "padding",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Carousel": [
+      {
+        "name": "children",
+        "required": true
+      },
+      {
+        "name": "itemWidth",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "gap",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Celebration": [
+      {
+        "name": "when",
+        "required": true
+      }
+    ],
+    "Chart": [
+      {
+        "name": "type",
+        "required": true,
+        "enum": [
+          "bar",
+          "line",
+          "area",
+          "pie",
+          "donut",
+          "scatter"
+        ]
+      },
+      {
+        "name": "data",
+        "required": true,
+        "holds": "figure"
+      },
+      {
+        "name": "x",
+        "required": false
+      },
+      {
+        "name": "series",
+        "required": false
+      },
+      {
+        "name": "format",
+        "required": false,
+        "enum": [
+          "number",
+          "percent"
+        ]
+      },
+      {
+        "name": "stacked",
+        "required": false
+      },
+      {
+        "name": "height",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "labels",
+        "required": false
+      }
+    ],
+    "Checkbox": [
+      {
+        "name": "checked",
+        "required": true
+      },
+      {
+        "name": "label",
+        "required": true
+      },
+      {
+        "name": "lineThrough",
+        "required": false
+      },
+      {
+        "name": "rules",
+        "required": false,
+        "holds": "options"
+      }
+    ],
+    "Circle": [
+      {
+        "name": "cx",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "cy",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "r",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "fill",
+        "required": false
+      },
+      {
+        "name": "stroke",
+        "required": false
+      },
+      {
+        "name": "strokeWidth",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "opacity",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Code": [
+      {
+        "name": "code",
+        "required": true
+      },
+      {
+        "name": "language",
+        "required": false
+      }
+    ],
+    "Col": [
+      {
+        "name": "children",
+        "required": true
+      },
+      {
+        "name": "gap",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "align",
+        "required": false,
+        "enum": [
+          "start",
+          "center",
+          "end",
+          "stretch"
+        ]
+      }
+    ],
+    "DatePicker": [
+      {
+        "name": "value",
+        "required": true
+      },
+      {
+        "name": "label",
+        "required": false
+      },
+      {
+        "name": "min",
+        "required": false
+      },
+      {
+        "name": "max",
+        "required": false
+      },
+      {
+        "name": "rules",
+        "required": false,
+        "holds": "options"
+      }
+    ],
+    "Divider": [],
+    "Ellipse": [
+      {
+        "name": "cx",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "cy",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "rx",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "ry",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "fill",
+        "required": false
+      },
+      {
+        "name": "stroke",
+        "required": false
+      },
+      {
+        "name": "strokeWidth",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "opacity",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Flashcard": [
+      {
+        "name": "front",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "back",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "hint",
+        "required": false,
+        "holds": "text"
+      }
+    ],
+    "Form": [
+      {
+        "name": "children",
+        "required": true
+      }
+    ],
+    "G": [
+      {
+        "name": "children",
+        "required": true
+      },
+      {
+        "name": "transform",
+        "required": false
+      },
+      {
+        "name": "opacity",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Grid": [
+      {
+        "name": "children",
+        "required": true
+      },
+      {
+        "name": "columns",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "minChildWidth",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "gap",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Icon": [
+      {
+        "name": "name",
+        "required": true
+      },
+      {
+        "name": "size",
+        "required": false,
+        "enum": [
+          "sm",
+          "md",
+          "lg",
+          "xl"
+        ]
+      },
+      {
+        "name": "color",
+        "required": false
+      }
+    ],
+    "IconButton": [
+      {
+        "name": "icon",
+        "required": true
+      },
+      {
+        "name": "action",
+        "required": false,
+        "holds": "options"
+      },
+      {
+        "name": "label",
+        "required": false
+      },
+      {
+        "name": "variant",
+        "required": false,
+        "enum": [
+          "outline",
+          "ghost",
+          "solid"
+        ]
+      }
+    ],
+    "Input": [
+      {
+        "name": "value",
+        "required": true,
+        "holds": "level"
+      },
+      {
+        "name": "label",
+        "required": false
+      },
+      {
+        "name": "type",
+        "required": false,
+        "enum": [
+          "text",
+          "number"
+        ]
+      },
+      {
+        "name": "placeholder",
+        "required": false
+      },
+      {
+        "name": "rules",
+        "required": false,
+        "holds": "options"
+      }
+    ],
+    "Label": [
+      {
+        "name": "text",
+        "required": true,
+        "holds": "text"
+      }
+    ],
+    "Line": [
+      {
+        "name": "x1",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "y1",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "x2",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "y2",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "stroke",
+        "required": false
+      },
+      {
+        "name": "strokeWidth",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "opacity",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "List": [
+      {
+        "name": "items",
+        "required": true
+      },
+      {
+        "name": "marker",
+        "required": false,
+        "enum": [
+          "bullet",
+          "number",
+          "none"
+        ]
+      },
+      {
+        "name": "timeline",
+        "required": false
+      }
+    ],
+    "ListItem": [
+      {
+        "name": "title",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "description",
+        "required": false,
+        "holds": "text"
+      },
+      {
+        "name": "marker",
+        "required": false
+      },
+      {
+        "name": "children",
+        "required": false
+      }
+    ],
+    "LiveCombo": [
+      {
+        "name": "legs",
+        "required": true,
+        "holds": "options"
+      },
+      {
+        "name": "formula",
+        "required": false,
+        "enum": [
+          "straddle",
+          "strangle",
+          "iron_fly",
+          "iron_condor",
+          "custom"
+        ]
+      },
+      {
+        "name": "expiry",
+        "required": false
+      },
+      {
+        "name": "exchange",
+        "required": false
+      }
+    ],
+    "LiveDepth": [
+      {
+        "name": "symbol",
+        "required": true
+      },
+      {
+        "name": "exchange",
+        "required": true
+      }
+    ],
+    "LiveQuote": [
+      {
+        "name": "symbol",
+        "required": true
+      },
+      {
+        "name": "exchange",
+        "required": true
+      },
+      {
+        "name": "mode",
+        "required": false,
+        "enum": [
+          "LTP",
+          "Quote"
+        ]
+      }
+    ],
+    "LiveTable": [
+      {
+        "name": "instruments",
+        "required": true,
+        "holds": "options"
+      },
+      {
+        "name": "mode",
+        "required": false,
+        "enum": [
+          "LTP",
+          "Quote"
+        ]
+      }
+    ],
+    "Markdown": [
+      {
+        "name": "text",
+        "required": true,
+        "holds": "text"
+      }
+    ],
+    "Math": [
+      {
+        "name": "tex",
+        "required": true
+      },
+      {
+        "name": "inline",
+        "required": false
+      }
+    ],
+    "Path": [
+      {
+        "name": "d",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "fill",
+        "required": false
+      },
+      {
+        "name": "stroke",
+        "required": false
+      },
+      {
+        "name": "strokeWidth",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "opacity",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Payoff": [
+      {
+        "name": "legs",
+        "required": true,
+        "holds": "options"
+      },
+      {
+        "name": "underlying",
+        "required": false
+      }
+    ],
+    "Polygon": [
+      {
+        "name": "points",
+        "required": true
+      },
+      {
+        "name": "fill",
+        "required": false
+      },
+      {
+        "name": "stroke",
+        "required": false
+      },
+      {
+        "name": "strokeWidth",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "opacity",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Polyline": [
+      {
+        "name": "points",
+        "required": true
+      },
+      {
+        "name": "fill",
+        "required": false
+      },
+      {
+        "name": "stroke",
+        "required": false
+      },
+      {
+        "name": "strokeWidth",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "opacity",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Popover": [
+      {
+        "name": "trigger",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "content",
+        "required": true,
+        "holds": "text"
+      }
+    ],
+    "Pressable": [
+      {
+        "name": "children",
+        "required": true
+      },
+      {
+        "name": "action",
+        "required": false,
+        "holds": "options"
+      },
+      {
+        "name": "selected",
+        "required": false
+      },
+      {
+        "name": "padding",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "background",
+        "required": false
+      },
+      {
+        "name": "radius",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Quote": [
+      {
+        "name": "text",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "cite",
+        "required": false
+      }
+    ],
+    "RadioGroup": [
+      {
+        "name": "value",
+        "required": true
+      },
+      {
+        "name": "options",
+        "required": true,
+        "holds": "options"
+      },
+      {
+        "name": "label",
+        "required": false
+      },
+      {
+        "name": "variant",
+        "required": false,
+        "enum": [
+          "list",
+          "pills",
+          "cards"
+        ]
+      },
+      {
+        "name": "rules",
+        "required": false,
+        "holds": "options"
+      }
+    ],
+    "Rect": [
+      {
+        "name": "x",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "y",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "width",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "height",
+        "required": true,
+        "holds": "level"
+      },
+      {
+        "name": "fill",
+        "required": false
+      },
+      {
+        "name": "stroke",
+        "required": false
+      },
+      {
+        "name": "strokeWidth",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "opacity",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "rx",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "Row": [
+      {
+        "name": "children",
+        "required": true
+      },
+      {
+        "name": "gap",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "align",
+        "required": false,
+        "enum": [
+          "start",
+          "center",
+          "end",
+          "stretch"
+        ]
+      },
+      {
+        "name": "justify",
+        "required": false,
+        "enum": [
+          "start",
+          "center",
+          "end",
+          "between"
+        ]
+      },
+      {
+        "name": "wrap",
+        "required": false
+      }
+    ],
+    "SegmentedControl": [
+      {
+        "name": "value",
+        "required": true
+      },
+      {
+        "name": "options",
+        "required": true,
+        "holds": "options"
+      },
+      {
+        "name": "block",
+        "required": false
+      }
+    ],
+    "Select": [
+      {
+        "name": "value",
+        "required": true
+      },
+      {
+        "name": "options",
+        "required": true,
+        "holds": "options"
+      },
+      {
+        "name": "label",
+        "required": false
+      },
+      {
+        "name": "placeholder",
+        "required": false
+      },
+      {
+        "name": "rules",
+        "required": false,
+        "holds": "options"
+      }
+    ],
+    "Slider": [
+      {
+        "name": "value",
+        "required": true,
+        "holds": "level"
+      },
+      {
+        "name": "min",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "max",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "step",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "label",
+        "required": false
+      },
+      {
+        "name": "unit",
+        "required": false
+      },
+      {
+        "name": "marks",
+        "required": false,
+        "holds": "options"
+      }
+    ],
+    "Spacer": [],
+    "Sparkline": [
+      {
+        "name": "data",
+        "required": true,
+        "holds": "figure"
+      },
+      {
+        "name": "reference",
+        "required": false,
+        "holds": "figure"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "enum": [
+          "line",
+          "area"
+        ]
+      }
+    ],
+    "Svg": [
+      {
+        "name": "children",
+        "required": true
+      },
+      {
+        "name": "viewBox",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "label",
+        "required": false
+      },
+      {
+        "name": "width",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "height",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "SvgText": [
+      {
+        "name": "text",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "x",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "y",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "size",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "fill",
+        "required": false
+      },
+      {
+        "name": "anchor",
+        "required": false,
+        "enum": [
+          "start",
+          "middle",
+          "end"
+        ]
+      },
+      {
+        "name": "weight",
+        "required": false,
+        "enum": [
+          "normal",
+          "medium",
+          "semibold"
+        ]
+      }
+    ],
+    "Table": [
+      {
+        "name": "columns",
+        "required": true
+      },
+      {
+        "name": "rows",
+        "required": true,
+        "holds": "figure"
+      }
+    ],
+    "Text": [
+      {
+        "name": "text",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "size",
+        "required": false,
+        "enum": [
+          "xs",
+          "sm",
+          "md",
+          "lg"
+        ]
+      },
+      {
+        "name": "color",
+        "required": false
+      },
+      {
+        "name": "weight",
+        "required": false,
+        "enum": [
+          "normal",
+          "medium",
+          "semibold"
+        ]
+      },
+      {
+        "name": "italic",
+        "required": false
+      },
+      {
+        "name": "lineThrough",
+        "required": false
+      },
+      {
+        "name": "tabularNums",
+        "required": false
+      },
+      {
+        "name": "maxLines",
+        "required": false,
+        "holds": "size"
+      }
+    ],
+    "TextArea": [
+      {
+        "name": "value",
+        "required": true
+      },
+      {
+        "name": "label",
+        "required": false
+      },
+      {
+        "name": "placeholder",
+        "required": false
+      },
+      {
+        "name": "rows",
+        "required": false,
+        "holds": "size"
+      },
+      {
+        "name": "rules",
+        "required": false,
+        "holds": "options"
+      }
+    ],
+    "Timer": [
+      {
+        "name": "seconds",
+        "required": true,
+        "holds": "size"
+      },
+      {
+        "name": "label",
+        "required": false
+      }
+    ],
+    "Title": [
+      {
+        "name": "text",
+        "required": true,
+        "holds": "text"
+      },
+      {
+        "name": "size",
+        "required": false,
+        "enum": [
+          "sm",
+          "md",
+          "lg",
+          "xl",
+          "2xl",
+          "3xl"
+        ]
+      },
+      {
+        "name": "color",
+        "required": false
+      }
+    ],
+    "WebSources": [
+      {
+        "name": "pages",
+        "required": true,
+        "holds": "options"
+      }
+    ]
+  },
+  "dashboard": {
+    "root": "Dashboard",
+    "components": [
+      "Bars",
+      "Card",
+      "ChipFilter",
+      "Cohorts",
+      "Column",
+      "CompareToggle",
+      "Dashboard",
+      "DateRangeFilter",
+      "Distribution",
+      "Donut",
+      "Dumbbell",
+      "FilterBar",
+      "Flow",
+      "Funnel",
+      "GeoMap",
+      "Goal",
+      "Heatmap",
+      "Intervals",
+      "KeyValue",
+      "KeyValues",
+      "Kpi",
+      "Kpis",
+      "Leaderboard",
+      "Marker",
+      "MultiSelectFilter",
+      "PeriodPicker",
+      "PointMap",
+      "Progress",
+      "Reference",
+      "Row",
+      "Scatter",
+      "Section",
+      "SegmentedBar",
+      "SelectFilter",
+      "Series",
+      "SmallMultiples",
+      "Split",
+      "Stat",
+      "States",
+      "StatusTimeline",
+      "Table",
+      "TimeSeries",
+      "Treemap",
+      "Trend",
+      "Waterfall",
+      "WebSources"
+    ],
+    "actions": [],
+    "functions": [],
+    "parameters": {
+      "Bars": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "series",
+          "required": true
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "orientation",
+          "required": false,
+          "enum": [
+            "horizontal",
+            "vertical"
+          ]
+        },
+        {
+          "name": "stacked",
+          "required": false
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "references",
+          "required": false
+        },
+        {
+          "name": "diverging",
+          "required": false
+        }
+      ],
+      "Card": [
+        {
+          "name": "title",
+          "required": true,
+          "holds": "text"
+        },
+        {
+          "name": "content",
+          "required": true
+        },
+        {
+          "name": "width",
+          "required": false,
+          "enum": [
+            "quarter",
+            "third",
+            "half",
+            "two-thirds",
+            "three-quarters",
+            "full"
+          ]
+        },
+        {
+          "name": "subtitle",
+          "required": false,
+          "holds": "text"
+        },
+        {
+          "name": "controls",
+          "required": false
+        }
+      ],
+      "ChipFilter": [
+        {
+          "name": "value",
+          "required": true
+        },
+        {
+          "name": "options",
+          "required": true,
+          "holds": "options"
+        },
+        {
+          "name": "label",
+          "required": false
+        }
+      ],
+      "Cohorts": [
+        {
+          "name": "cohorts",
+          "required": true
+        },
+        {
+          "name": "periods",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "sizes",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "view",
+          "required": false,
+          "enum": [
+            "percent",
+            "people"
+          ]
+        },
+        {
+          "name": "showValues",
+          "required": false
+        }
+      ],
+      "Column": [
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "kind",
+          "required": false,
+          "enum": [
+            "text",
+            "primary",
+            "number",
+            "bar",
+            "delta",
+            "badge",
+            "sparkline",
+            "chip",
+            "date",
+            "progress",
+            "states",
+            "link",
+            "person"
+          ]
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "tones",
+          "required": false
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "total",
+          "required": false,
+          "enum": [
+            "sum",
+            "average"
+          ]
+        }
+      ],
+      "CompareToggle": [
+        {
+          "name": "label",
+          "required": false
+        },
+        {
+          "name": "defaultOn",
+          "required": false
+        },
+        {
+          "name": "value",
+          "required": false
+        },
+        {
+          "name": "options",
+          "required": false,
+          "holds": "options"
+        }
+      ],
+      "Dashboard": [
+        {
+          "name": "children",
+          "required": true
+        }
+      ],
+      "DateRangeFilter": [
+        {
+          "name": "value",
+          "required": true
+        },
+        {
+          "name": "options",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "label",
+          "required": false
+        }
+      ],
+      "Distribution": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "mins",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "q1s",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "medians",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "q3s",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "maxes",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        }
+      ],
+      "Donut": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "centerLabel",
+          "required": false
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        }
+      ],
+      "Dumbbell": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "before",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "after",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "beforeLabel",
+          "required": false
+        },
+        {
+          "name": "afterLabel",
+          "required": false
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        }
+      ],
+      "FilterBar": [
+        {
+          "name": "filters",
+          "required": true
+        }
+      ],
+      "Flow": [
+        {
+          "name": "from",
+          "required": true
+        },
+        {
+          "name": "to",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        }
+      ],
+      "Funnel": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "shape",
+          "required": false,
+          "enum": [
+            "bars",
+            "funnel"
+          ]
+        },
+        {
+          "name": "segments",
+          "required": false
+        },
+        {
+          "name": "basis",
+          "required": false,
+          "enum": [
+            "step",
+            "start"
+          ]
+        }
+      ],
+      "GeoMap": [
+        {
+          "name": "region",
+          "required": true,
+          "enum": [
+            "world",
+            "us"
+          ]
+        },
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "limit",
+          "required": false,
+          "holds": "size"
+        },
+        {
+          "name": "view",
+          "required": false,
+          "enum": [
+            "count",
+            "total"
+          ]
+        }
+      ],
+      "Goal": [
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "value",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "target",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "pace",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        }
+      ],
+      "Heatmap": [
+        {
+          "name": "rows",
+          "required": true
+        },
+        {
+          "name": "columns",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "showValues",
+          "required": false
+        },
+        {
+          "name": "midpoint",
+          "required": false,
+          "holds": "level"
+        },
+        {
+          "name": "view",
+          "required": false,
+          "enum": [
+            "count",
+            "total",
+            "row"
+          ]
+        }
+      ],
+      "Intervals": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "estimates",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "lows",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "highs",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "baseline",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "baselineLabel",
+          "required": false
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        }
+      ],
+      "KeyValue": [
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "value",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        }
+      ],
+      "KeyValues": [
+        {
+          "name": "rows",
+          "required": true
+        }
+      ],
+      "Kpi": [
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "value",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "hint",
+          "required": false,
+          "holds": "text"
+        },
+        {
+          "name": "chart",
+          "required": false
+        },
+        {
+          "name": "tone",
+          "required": false,
+          "enum": [
+            "good",
+            "bad",
+            "warning",
+            "info",
+            "neutral"
+          ]
+        }
+      ],
+      "Kpis": [
+        {
+          "name": "items",
+          "required": true
+        }
+      ],
+      "Leaderboard": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "limit",
+          "required": false,
+          "holds": "size"
+        }
+      ],
+      "Marker": [
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "at",
+          "required": true
+        }
+      ],
+      "MultiSelectFilter": [
+        {
+          "name": "value",
+          "required": true
+        },
+        {
+          "name": "options",
+          "required": true,
+          "holds": "options"
+        },
+        {
+          "name": "label",
+          "required": true
+        }
+      ],
+      "PeriodPicker": [
+        {
+          "name": "value",
+          "required": true
+        },
+        {
+          "name": "options",
+          "required": true,
+          "holds": "options"
+        }
+      ],
+      "PointMap": [
+        {
+          "name": "region",
+          "required": true,
+          "enum": [
+            "world",
+            "us"
+          ]
+        },
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "lats",
+          "required": true,
+          "holds": "place"
+        },
+        {
+          "name": "lons",
+          "required": true,
+          "holds": "place"
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "groups",
+          "required": false
+        },
+        {
+          "name": "valueLabel",
+          "required": false
+        }
+      ],
+      "Progress": [
+        {
+          "name": "target",
+          "required": true,
+          "holds": "figure"
+        }
+      ],
+      "Reference": [
+        {
+          "name": "label",
+          "required": true
+        },
+        {
+          "name": "value",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "axis",
+          "required": false,
+          "enum": [
+            "y",
+            "x"
+          ]
+        }
+      ],
+      "Row": [
+        {
+          "name": "items",
+          "required": true
+        },
+        {
+          "name": "height",
+          "required": false,
+          "holds": "size"
+        }
+      ],
+      "Scatter": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "xs",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "ys",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "xLabel",
+          "required": true
+        },
+        {
+          "name": "yLabel",
+          "required": true
+        },
+        {
+          "name": "xFormat",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "yFormat",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "sizes",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "groups",
+          "required": false
+        },
+        {
+          "name": "references",
+          "required": false
+        },
+        {
+          "name": "sizeLabel",
+          "required": false
+        },
+        {
+          "name": "quadrants",
+          "required": false
+        }
+      ],
+      "Section": [
+        {
+          "name": "title",
+          "required": true,
+          "holds": "text"
+        },
+        {
+          "name": "rows",
+          "required": true
+        },
+        {
+          "name": "description",
+          "required": false,
+          "holds": "text"
+        }
+      ],
+      "SegmentedBar": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        }
+      ],
+      "SelectFilter": [
+        {
+          "name": "value",
+          "required": true
+        },
+        {
+          "name": "options",
+          "required": true,
+          "holds": "options"
+        },
+        {
+          "name": "label",
+          "required": true
+        }
+      ],
+      "Series": [
+        {
+          "name": "name",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "mark",
+          "required": false,
+          "enum": [
+            "line",
+            "area",
+            "bar"
+          ]
+        },
+        {
+          "name": "lows",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "highs",
+          "required": false,
+          "holds": "figure"
+        }
+      ],
+      "SmallMultiples": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "series",
+          "required": true
+        },
+        {
+          "name": "type",
+          "required": false,
+          "enum": [
+            "area",
+            "line"
+          ]
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "columns",
+          "required": false,
+          "holds": "size"
+        }
+      ],
+      "Split": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        }
+      ],
+      "Stat": [
+        {
+          "name": "value",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "label",
+          "required": false
+        }
+      ],
+      "States": [
+        {
+          "name": "states",
+          "required": true
+        }
+      ],
+      "StatusTimeline": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "periods",
+          "required": true
+        },
+        {
+          "name": "states",
+          "required": true
+        }
+      ],
+      "Table": [
+        {
+          "name": "columns",
+          "required": true
+        },
+        {
+          "name": "pageSize",
+          "required": false,
+          "holds": "size"
+        },
+        {
+          "name": "totals",
+          "required": false
+        },
+        {
+          "name": "search",
+          "required": false
+        },
+        {
+          "name": "groupBy",
+          "required": false
+        }
+      ],
+      "TimeSeries": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "series",
+          "required": true
+        },
+        {
+          "name": "type",
+          "required": false,
+          "enum": [
+            "line",
+            "area",
+            "bar"
+          ]
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "stacked",
+          "required": false
+        },
+        {
+          "name": "references",
+          "required": false
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "markers",
+          "required": false
+        },
+        {
+          "name": "curve",
+          "required": false,
+          "enum": [
+            "smooth",
+            "linear",
+            "step"
+          ]
+        },
+        {
+          "name": "forecastFrom",
+          "required": false
+        }
+      ],
+      "Treemap": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        },
+        {
+          "name": "groups",
+          "required": false
+        }
+      ],
+      "Trend": [
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "previous",
+          "required": false,
+          "holds": "figure"
+        }
+      ],
+      "Waterfall": [
+        {
+          "name": "labels",
+          "required": true
+        },
+        {
+          "name": "values",
+          "required": true,
+          "holds": "figure"
+        },
+        {
+          "name": "format",
+          "required": false,
+          "holds": "options"
+        },
+        {
+          "name": "endLabel",
+          "required": false
+        },
+        {
+          "name": "goodWhen",
+          "required": false,
+          "enum": [
+            "up",
+            "down",
+            "neutral"
+          ]
+        },
+        {
+          "name": "subtotals",
+          "required": false
+        }
+      ],
+      "WebSources": [
+        {
+          "name": "pages",
+          "required": true,
+          "holds": "options"
+        }
+      ]
+    }
+  }
+}

@@ -19,7 +19,7 @@
  * fading out under them. The stylesheet is `.oa-rail` in index.css.
  */
 import type { MagnetMode } from 'openalgo-charts/draw'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,7 +33,7 @@ import { DRAW_GROUPS, drawToolIcon } from '@/lib/trading/drawTools'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { DrawStats } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
-import { RAIL_BTN } from './railStyles'
+import { RAIL_BTN, RAIL_GROUND } from './railStyles'
 import { Tip } from './Tip'
 
 interface Props {
@@ -124,38 +124,62 @@ const MAGNET_HINT: Record<MagnetMode, string> = {
 
 /**
  * The caret that opens a button's list without pressing the button: a small
- * chevron laid over the button's bottom right corner. It shows on hover, on
- * focus and while its list is open, so a column of resting buttons stays
- * quiet. A button of its own, beside the tool rather than inside it, because
- * a button cannot hold another.
+ * chevron laid over the button's bottom right corner, always shown in the
+ * quietest text colour so every button with a list says so, and in the text
+ * colour while its list is open. A button of its own, beside the tool rather
+ * than inside it, because a button cannot hold another.
  */
 function Caret({ label }: { label: string }) {
   return (
     <DropdownMenuTrigger asChild>
-      <button type="button" aria-label={label} className="oa-rail__chev">
-        <ChromeIcon id="chevron-right" size={9} />
+      <button
+        type="button"
+        aria-label={label}
+        className="oa-rail__chev place-items-end pb-px pr-px text-text-3 opacity-100 hover:text-foreground data-[state=open]:text-foreground"
+      >
+        {/* The engine's line at 8px; the stylesheet's heavier caret is undone here. */}
+        <ChromeIcon id="chevron-right" size={8} className="size-2 [stroke-width:2.6]" />
       </button>
     </DropdownMenuTrigger>
   )
 }
 
+/** A separator between the rail's groups: 20 wide on the stronger line. */
+const SEP = 'oa-rail__sep my-0.5 w-5 bg-line-strong'
+
+/**
+ * A button whose list is open, when it is not also the one in hand: the
+ * pressed ground with its glyph in the text colour. In hand, the accent wins.
+ */
+const OPENED = 'bg-pressed text-foreground'
+
 /** A chrome glyph in a rail button, at the 16px the chrome set is drawn for. */
 const chrome = (id: string) => <ChromeIcon id={id} />
 
-/** A list row's glyph. The size class keeps the menu's own 16px rule off it. */
-const rowTool = (id: string) => drawToolIcon(id, 20, 'size-5 text-current')
-const rowChrome = (id: string) => <ChromeIcon id={id} className="size-4 text-current" />
+/**
+ * A list row's glyph: the quieter text colour at rest, the accent on the row in
+ * hand, or the row's own tone (the loss of Remove all). The size class keeps
+ * the menu's own 16px rule off it.
+ */
+const rowTool = (id: string, on = false) =>
+  drawToolIcon(id, 20, cn('size-5', on ? 'text-brand' : 'text-text-2'))
+const rowChrome = (id: string, tone = 'text-text-2') => (
+  <ChromeIcon id={id} className={cn('size-4', tone)} />
+)
 
-/** The flyout's rows, after the reference host's: glyph, name, chord. */
+/**
+ * The flyout's rows, after the reference host's: glyph, name, chord. A row
+ * hovers on the neutral pressed ground, and the row in hand sits on the soft
+ * accent with its glyph, name and chord in the accent.
+ */
 const ROW =
-  'min-h-8 gap-2 rounded-[7px] py-1 pl-2 pr-1.5 text-[13px] text-foreground focus:bg-[var(--oa-rail-elev-2)] focus:text-foreground'
-const ROW_ON =
-  'bg-[var(--oa-rail-on-bg)] text-[var(--oa-rail-acc)] focus:bg-[var(--oa-rail-on-bg)] focus:text-[var(--oa-rail-acc)]'
+  'h-8 gap-2 rounded-sm py-0 pl-1.5 pr-2 text-sm text-foreground focus:bg-pressed focus:text-foreground'
+const ROW_ON = 'bg-brand-soft text-brand focus:bg-brand-soft focus:text-brand'
 const HEAD =
-  'px-2.5 pb-1 pt-2 text-[10px] font-medium uppercase tracking-[0.07em] text-muted-foreground/80'
-const NOTE = 'px-2 pb-1 pt-1.5 text-[11px] leading-snug text-muted-foreground'
-const CHORD =
-  'min-w-10 shrink-0 text-right font-mono text-[11px] tabular-nums text-muted-foreground/80'
+  'flex h-7 items-center px-2 text-xs font-medium uppercase tracking-[0.06em] font-stretch-[90%] text-text-3'
+const NOTE = 'px-2 pb-2 pt-1.5 text-xs text-text-3'
+const CHORD = 'min-w-10 shrink-0 text-right font-mono text-xs tabular-nums text-text-3'
+const CHORD_ON = 'text-brand'
 
 export function DrawingRail({
   stats,
@@ -187,28 +211,39 @@ export function DrawingRail({
 
   // An armed tool becomes its group's last one, wherever it was armed from
   // (a flyout row, a keyboard chord), so the button shows what it will pick.
+  // This effect is the only writer of `last`, so the committed value read
+  // through the ref is the one to extend, and the save stays out of the
+  // state updater, which React may run twice.
+  const lastRef = useRef(last)
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    lastRef.current = last
+  })
   useEffect(() => {
     if (!stats.tool || !activeGroup) return
-    setLast((prev) => {
-      if (prev[activeGroup] === stats.tool) return prev
-      const next = { ...prev, [activeGroup]: stats.tool as string }
-      try {
-        localStorage.setItem(RAIL_LAST_KEY, JSON.stringify(next))
-      } catch {
-        // Storage refused: the choice holds for this visit.
-      }
-      return next
-    })
+    const prev = lastRef.current
+    if (prev[activeGroup] === stats.tool) return
+    const next = { ...prev, [activeGroup]: stats.tool }
+    try {
+      localStorage.setItem(RAIL_LAST_KEY, JSON.stringify(next))
+    } catch {
+      // Storage refused: the choice holds for this visit.
+    }
+    setLast(next)
   }, [stats.tool, activeGroup])
 
-  useEffect(() => {
-    if (stats.magnetMode !== 'off') setMagnetOn(stats.magnetMode)
-  }, [stats.magnetMode])
+  // Remember each mode that is switched on, during render rather than in an
+  // effect, so the button never draws the previous one first.
+  if (stats.magnetMode !== 'off' && stats.magnetMode !== magnetOn) setMagnetOn(stats.magnetMode)
 
-  // A folded rail has no flyout to show.
-  useEffect(() => {
+  // A folded rail has no flyout to show. Closed as the rail folds, during
+  // render, so the flyout is never drawn over a folded rail.
+  const [wasFolded, setWasFolded] = useState(folded)
+  if (folded !== wasFolded) {
+    setWasFolded(folded)
     if (folded) setOpen(null)
-  }, [folded])
+  }
 
   // Esc returns to the cursor; Alt+<key> arms a tool; Ctrl+C, X and V move
   // drawings. The chord tables live in the draw tier, so `onShortcut` forwards
@@ -239,7 +274,7 @@ export function DrawingRail({
       side="right"
       align="start"
       sideOffset={6}
-      className={cn(width, 'rounded-[10px] p-1.5 shadow-[0_14px_40px_rgba(0,0,0,0.4)]')}
+      className={width}
     >
       {children}
     </DropdownMenuContent>
@@ -248,7 +283,17 @@ export function DrawingRail({
   return (
     // A flush column with a divider, not a floating card: the plot starts to
     // its right, so nothing the chart draws in that corner can sit under it.
-    <div className={cn('oa-rail border-r', folded && 'hidden')} data-drawing-rail>
+    // The rail's ground is the canvas both rails share, and its divider a
+    // rule that dashes in analyzer mode. The foot and its fade read the band
+    // colour, so it is pointed at the same canvas here.
+    <div
+      className={cn(
+        'oa-rail border-r pt-1 [--oa-band:var(--canvas)]',
+        RAIL_GROUND,
+        folded && 'hidden'
+      )}
+      data-drawing-rail
+    >
       {/* Cursor, with the eraser in its flyout */}
       <DropdownMenu {...menu('cursor')}>
         <Tip
@@ -272,7 +317,7 @@ export function DrawingRail({
                 e.preventDefault()
                 setOpen('cursor')
               }}
-              className={btn}
+              className={cn(btn, open === 'cursor' && !(erasing || !stats.tool) && OPENED)}
             >
               <span className="oa-rail__glyph">
                 {erasing ? chrome('eraser') : drawToolIcon('cursor')}
@@ -287,15 +332,17 @@ export function DrawingRail({
               onSelect={() => onPick(null)}
               className={cn(ROW, !stats.tool && ROW_ON)}
             >
-              {rowTool('cursor')}
+              {rowTool('cursor', !stats.tool)}
               <span className="flex-1">Cursor</span>
-              <span className={CHORD}>Esc</span>
+              <span className={cn(CHORD, !stats.tool && CHORD_ON)}>Esc</span>
             </DropdownMenuItem>
             <DropdownMenuItem
               onSelect={() => onPick(ERASER_TOOL)}
               className={cn(ROW, erasing && ROW_ON)}
             >
-              <span className="grid size-5 shrink-0 place-items-center">{rowChrome('eraser')}</span>
+              <span className="grid size-5 shrink-0 place-items-center">
+                {rowChrome('eraser', erasing ? 'text-brand' : undefined)}
+              </span>
               <span className="flex-1">Eraser</span>
             </DropdownMenuItem>
             <p className={NOTE}>
@@ -307,7 +354,7 @@ export function DrawingRail({
         )}
       </DropdownMenu>
 
-      <div className="oa-rail__sep" aria-hidden="true" />
+      <div className={SEP} aria-hidden="true" />
 
       {DRAW_GROUPS.map((g) => {
         const lastTool = last[g.key]
@@ -346,7 +393,7 @@ export function DrawingRail({
                     e.preventDefault()
                     setOpen(g.key)
                   }}
-                  className={cn(btn, held && 'is-held')}
+                  className={cn(btn, held && 'is-held', open === g.key && !active && OPENED)}
                 >
                   <span className="oa-rail__glyph">{drawToolIcon(lastTool ?? g.iconKey)}</span>
                 </button>
@@ -356,21 +403,26 @@ export function DrawingRail({
 
             {menuContent(
               g.sections.map((sec, si) => (
-                <div key={sec.head ?? `s${si}`}>
-                  {sec.head && <div className={cn(HEAD, si > 0 && 'mt-1')}>{sec.head}</div>}
+                <div key={sec.head ?? `s${si}`} className={cn(si > 0 && 'pt-1')}>
+                  {sec.head && <div className={HEAD}>{sec.head}</div>}
                   {sec.tools.map((t) => {
                     const chord = t.id ? stats.shortcuts[t.id] : undefined
+                    const on = t.id === stats.tool
                     return (
                       <DropdownMenuItem
                         key={t.id ?? 'cursor'}
                         onSelect={() => onPick(t.id)}
-                        className={cn(ROW, t.id === stats.tool && ROW_ON)}
+                        className={cn(ROW, on && ROW_ON)}
                       >
-                        {rowTool(t.iconKey)}
+                        {rowTool(t.iconKey, on)}
                         <span className="flex-1 truncate">{t.label}</span>
                         {/* Right-aligned and dimmed: discoverable, never competing
                             with the name it belongs to. */}
-                        {chord && <span className={CHORD}>{chord.replace('+', ' + ')}</span>}
+                        {chord && (
+                          <span className={cn(CHORD, on && CHORD_ON)}>
+                            {chord.replace('+', ' + ')}
+                          </span>
+                        )}
                       </DropdownMenuItem>
                     )
                   })}
@@ -406,7 +458,7 @@ export function DrawingRail({
                   e.preventDefault()
                   setOpen('magnet')
                 }}
-                className={btn}
+                className={cn(btn, open === 'magnet' && stats.magnetMode === 'off' && OPENED)}
               >
                 {chrome('magnet')}
               </button>
@@ -421,15 +473,15 @@ export function DrawingRail({
                   onSelect={() => onMagnet(mode)}
                   className={cn(
                     ROW,
-                    'flex-col items-start gap-0 py-1.5',
+                    'h-auto flex-col items-start gap-0 px-2 py-1.5',
                     stats.magnetMode === mode && ROW_ON
                   )}
                 >
-                  <span className="text-[13px]">{MAGNET_LABEL[mode]}</span>
-                  <span className="text-[11px] text-muted-foreground">{MAGNET_HINT[mode]}</span>
+                  <span>{MAGNET_LABEL[mode]}</span>
+                  <span className="text-xs text-text-2">{MAGNET_HINT[mode]}</span>
                 </DropdownMenuItem>
               ))}
-              <p className={NOTE}>
+              <p className="px-2 pb-1 pt-2 text-xs text-text-3">
                 Hold {MOD_KEY} while placing or dragging an anchor to snap with the magnet off.
               </p>
             </>
@@ -462,7 +514,7 @@ export function DrawingRail({
           </div>
         </Tip>
 
-        <div className="oa-rail__sep" aria-hidden="true" />
+        <div className={SEP} aria-hidden="true" />
 
         {/* Trash: deletes the selection, and holds every other drawing action */}
         <DropdownMenu {...menu('trash')}>
@@ -492,7 +544,7 @@ export function DrawingRail({
                   e.preventDefault()
                   setOpen('trash')
                 }}
-                className={cn(btn, 'oa-rail__btn--danger')}
+                className={cn(btn, 'oa-rail__btn--danger', open === 'trash' && OPENED)}
               >
                 {chrome('trash')}
               </button>
@@ -516,7 +568,7 @@ export function DrawingRail({
                     <span className="flex-1">Delete selected</span>
                     <span className={CHORD}>Del</span>
                   </DropdownMenuItem>
-                  <DropdownMenuSeparator />
+                  <DropdownMenuSeparator className="mx-0" />
                 </>
               )}
               <DropdownMenuItem
@@ -530,9 +582,10 @@ export function DrawingRail({
               <DropdownMenuItem
                 disabled={stats.removable === 0}
                 onSelect={onRemoveAll}
-                className={cn(ROW, 'text-destructive focus:text-destructive')}
+                // Loss text and glyph, on the same neutral hover as every row.
+                className={cn(ROW, 'text-loss focus:text-loss')}
               >
-                {rowChrome('trash')}
+                {rowChrome('trash', 'text-loss')}
                 <span className="flex-1">Remove all drawings ({stats.removable})</span>
               </DropdownMenuItem>
             </>,
@@ -540,7 +593,7 @@ export function DrawingRail({
           )}
         </DropdownMenu>
 
-        <div className="oa-rail__sep" aria-hidden="true" />
+        <div className={SEP} aria-hidden="true" />
 
         <Tip
           side="right"
@@ -578,7 +631,7 @@ export function DrawingRail({
 
         {onFold && (
           <>
-            <div className="oa-rail__sep" aria-hidden="true" />
+            <div className={SEP} aria-hidden="true" />
             <Tip
               side="right"
               tip={{
@@ -615,7 +668,9 @@ export function DrawingRailTab({ onUnfold, bottom }: { onUnfold(): void; bottom:
       <button
         type="button"
         aria-label="Show drawing tools"
-        className="oa-rail-tab"
+        // The rail's canvas ground and line edge, so the tab reads as the
+        // rail it brings back.
+        className="oa-rail-tab border-line [--oa-band:var(--canvas)]"
         style={{ bottom }}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={onUnfold}

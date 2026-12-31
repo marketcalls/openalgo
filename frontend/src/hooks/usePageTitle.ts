@@ -9,6 +9,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/reset-password': 'Reset Password',
   '/download': 'Download',
   '/broker': 'Select Broker',
+  '/broker/config': 'Broker Configuration',
   '/dashboard': 'Dashboard',
   '/positions': 'Positions',
   '/orderbook': 'Order Book',
@@ -37,6 +38,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/straddlepnl': 'Straddle P&L',
   '/volsurface': 'Vol Surface',
   '/gex': 'GEX Dashboard',
+  '/strikeprofile': 'Strike Profile',
   '/ivsmile': 'IV Smile',
   '/oiprofile': 'OI Profile',
   '/websocket/test': 'WebSocket Test',
@@ -88,7 +90,12 @@ const DYNAMIC_TITLES: Array<{ pattern: RegExp; title: string }> = [
   { pattern: /^\/websocket\/test\/\d+$/, title: 'WebSocket Test' },
 ]
 
-function getPageTitle(pathname: string): string {
+/**
+ * The browser tab's title for a path, written into document.title as
+ * "<title> | OpenAlgo". The top bar reads it too, after its own names
+ * (`pageHeading` in components/layout/navPlace.ts).
+ */
+export function getPageTitle(pathname: string): string {
   if (PAGE_TITLES[pathname]) {
     return PAGE_TITLES[pathname]
   }

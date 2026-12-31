@@ -14,10 +14,38 @@ export interface OptionChainResponse {
   atm_strike: number
   /** Forward price used for Greeks, present when the server computed them */
   forward_price?: number | null
+  /** Where `forward_price` came from, present when the server computed Greeks */
+  forward_source?: ForwardSource | null
   greeks_included?: boolean
   chain: OptionStrike[]
   message?: string
 }
+
+/**
+ * Where a chain's forward came from:
+ *
+ * - `atm_pair`: the ATM call and put, which agree with the underlying or with
+ *   most of the strikes around them
+ * - `atm_pair_unconfirmed`: the ATM call and put, away from the underlying with
+ *   too few priced strikes around them to confirm or outvote them
+ * - `strikes_around_atm`: most of the strikes around the ATM pair agree with
+ *   one another and not with it, or it has no price, and their median is used
+ *   in its place
+ * - `underlying`: the ATM call or put has no price and the strikes around them
+ *   give no forward the underlying vouches for, and the underlying LTP is used
+ */
+export type ForwardSource =
+  | 'atm_pair'
+  | 'atm_pair_unconfirmed'
+  | 'strikes_around_atm'
+  | 'underlying'
+
+/**
+ * What an option's open interest figure counts, as the exchange publishes it:
+ * NFO and BFO publish units, MCX publishes lots. A response sends null where
+ * the unit is not known (CDS, BCD, NCDEX, CRYPTO).
+ */
+export type OpenInterestUnit = 'lots' | 'units'
 
 /** Immutable derivative request identity attached when an option-chain poll starts. */
 export interface OptionChainDataIdentity {
@@ -50,8 +78,15 @@ export interface OptionData {
   tick_size: number
   /**
    * Greeks. Undefined when not computable for this leg (no quote, expired
-   * chain), which the UI renders as a dash rather than a zero. Recomputed
-   * client-side on every tick; also returned by the API when with_greeks is set.
+   * chain), which the UI renders as a dash rather than a zero. A leg priced at
+   * or above the no-arbitrage bound, or needing more than 500 percent
+   * volatility with under a day to expiry, has no implied volatility and the
+   * Greeks of a leg worth its intrinsic value. Recomputed client-side on every
+   * tick; also returned by the API when with_greeks is set.
+   * From the expiry cut-off to the close of that day's session the API sends no
+   * implied volatility, a delta of 1 or -1 for an in-the-money leg that is
+   * settled by delivery and 0 for any other leg, and zero gamma, theta and
+   * vega, and the browser shows those as sent.
    */
   implied_volatility?: number
   delta?: number

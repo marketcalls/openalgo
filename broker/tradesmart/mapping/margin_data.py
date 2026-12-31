@@ -45,16 +45,21 @@ def build_order_margin_payload(position, uid=""):
 def parse_order_margin(response_data):
     """Extract the required margin (float) from a GetOrderMargin response.
 
-    Returns ``None`` when the broker reports an error so the caller can surface it.
+    Returns ``None`` when the broker reports an error, or answers Ok without a
+    numeric margin, so the caller reports it instead of a zero margin.
     """
     if not isinstance(response_data, dict) or response_data.get("stat") != "Ok":
         return None
     # Noren single-order margin commonly returns `ordermargin`; fall back to
     # `marginused` if that key is absent.
     raw = response_data.get("ordermargin")
-    if raw is None:
-        raw = response_data.get("marginused", 0)
+    if raw in (None, ""):
+        raw = response_data.get("marginused")
+    if raw in (None, ""):
+        logger.warning(f"GetOrderMargin answered Ok without a margin: {response_data}")
+        return None
     try:
-        return float(raw or 0)
+        return float(raw)
     except (TypeError, ValueError):
-        return 0.0
+        logger.warning(f"GetOrderMargin returned a margin that is not a number: {raw!r}")
+        return None

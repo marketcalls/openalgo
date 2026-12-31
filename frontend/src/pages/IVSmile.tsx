@@ -2,9 +2,21 @@ import { Check, ChevronsUpDown } from 'lucide-react'
 import type * as PlotlyTypes from 'plotly.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type IVSmileDataResponse, ivSmileApi } from '@/api/iv-smile'
-import { Badge } from '@/components/ui/badge'
+import {
+  AutoToggle,
+  BODY_ROW,
+  ChartMessage,
+  CONTROL,
+  CURRENT_ROW,
+  HEAD_ROW,
+  netTone,
+  PanelHeader,
+  RULE,
+  StatStrip,
+  ToolBand,
+  TRIGGER,
+} from '@/components/options-b/ToolParts'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import {
   Command,
   CommandEmpty,
@@ -23,7 +35,22 @@ import {
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
+import {
+  PLOT_MODEBAR,
+  PLOT_MODEBAR_GLYPHS,
+  PLOT_MONO,
+  plotAxis,
+  plotFrame,
+  plotLegendBelow,
+  plotLook,
+} from '@/lib/plotLook'
 import { serverSentence } from '@/lib/serverSentence'
+import {
+  formatIndian,
+  formatPercent,
+  formatStrike,
+  PLOTLY_INDIAN_LOCALE,
+} from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -43,8 +70,6 @@ function convertExpiryForAPI(expiry: string): string {
 export default function IVSmile() {
   const { mode, appMode } = useThemeStore()
   const { toolsFnoExchanges, defaultToolsFnoExchange, defaultUnderlyings } = useSupportedExchanges()
-  const isAnalyzer = appMode === 'analyzer'
-  const isDark = mode === 'dark' || isAnalyzer
 
   const [selectedExchange, setSelectedExchange] = useState(defaultToolsFnoExchange)
   const [underlyings, setUnderlyings] = useState<string[]>(
@@ -161,6 +186,7 @@ export default function IVSmile() {
     if (selectedExpiry) {
       fetchIVSmileData()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- fires only on an expiry change; following fetchIVSmileData would refetch mid exchange switch with a mixed exchange and underlying, and its replies are ordered by requestIdRef
   }, [selectedExpiry])
 
   // Auto-refresh
@@ -176,30 +202,24 @@ export default function IVSmile() {
     }
   }, [autoRefresh, fetchIVSmileData, selectedExpiry])
 
-  // Theme colors for Plotly
-  const themeColors = useMemo(
-    () => ({
-      bg: 'rgba(0,0,0,0)',
-      paper: 'rgba(0,0,0,0)',
-      text: isDark ? '#e0e0e0' : '#333333',
-      grid: isDark
-        ? isAnalyzer
-          ? 'rgba(180,160,255,0.1)'
-          : 'rgba(255,255,255,0.1)'
-        : 'rgba(0,0,0,0.08)',
-      callIV: '#3b82f6',
-      putIV: '#ef4444',
-      spotLine: isDark ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.5)',
-      hoverBg: isDark ? (isAnalyzer ? '#2d2545' : '#1e293b') : '#ffffff',
-      hoverFont: isDark ? '#e0e0e0' : '#333333',
-      hoverBorder: isDark ? (isAnalyzer ? '#7c3aed' : '#475569') : '#e2e8f0',
-    }),
-    [isDark, isAnalyzer]
-  )
+  // Theme colors for Plotly: the app's tokens. Calls in profit and puts in loss,
+  // as on the Option Chain; spot a quiet reference, the ATM strike in the accent.
+  const themeColors = useMemo(() => {
+    const look = plotLook(mode, appMode)
+    return {
+      look,
+      text: look.text,
+      callIV: look.profit,
+      putIV: look.loss,
+      spotLine: look.text,
+      atmLine: look.accent,
+    }
+  }, [mode, appMode])
 
   // Plotly config
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -239,9 +259,9 @@ export default function IVSmile() {
         type: 'scatter' as const,
         mode: 'lines+markers' as const,
         name: 'Call IV',
-        line: { color: themeColors.callIV, width: 2.5 },
+        line: { color: themeColors.callIV, width: 2 },
         marker: { size: 4, color: themeColors.callIV },
-        hovertemplate: 'Strike: %{x}<br>Call IV: %{y:.2f}%<extra></extra>',
+        hovertemplate: 'Strike: %{x:,}<br>Call IV: %{y:.2f}%<extra></extra>',
         connectgaps: true,
       },
       {
@@ -250,9 +270,9 @@ export default function IVSmile() {
         type: 'scatter' as const,
         mode: 'lines+markers' as const,
         name: 'Put IV',
-        line: { color: themeColors.putIV, width: 2.5 },
+        line: { color: themeColors.putIV, width: 2 },
         marker: { size: 4, color: themeColors.putIV },
-        hovertemplate: 'Strike: %{x}<br>Put IV: %{y:.2f}%<extra></extra>',
+        hovertemplate: 'Strike: %{x:,}<br>Put IV: %{y:.2f}%<extra></extra>',
         connectgaps: true,
       },
     ]
@@ -269,15 +289,15 @@ export default function IVSmile() {
         y0: 0,
         y1: 1,
         yref: 'paper' as const,
-        line: { color: themeColors.spotLine, width: 1.5, dash: 'dash' as const },
+        line: { color: themeColors.spotLine, width: 1, dash: 'dash' as const },
       })
       annotations.push({
         x: spotPrice,
         y: 1,
         yref: 'paper' as const,
-        text: `Spot ${spotPrice?.toFixed(1)}`,
+        text: `Spot ${formatIndian(spotPrice, 2)}`,
         showarrow: false,
-        font: { color: themeColors.text, size: 11 },
+        font: { color: themeColors.text, size: 11, family: PLOT_MONO },
         yanchor: 'bottom' as const,
       })
     }
@@ -291,45 +311,26 @@ export default function IVSmile() {
         y0: 0,
         y1: 1,
         yref: 'paper' as const,
-        line: { color: themeColors.spotLine, width: 1, dash: 'dot' as const },
+        line: { color: themeColors.atmLine, width: 1, dash: 'dot' as const },
       })
     }
 
-    const expiryLabel = convertExpiryForAPI(selectedExpiry)
-
+    // The title is drawn in the panel header above the figure. The series key
+    // is Plotly's own legend, so a click hides a line and a double click shows
+    // it alone, and a saved picture names both lines.
     const layout: Partial<PlotlyTypes.Layout> = {
-      title: {
-        text: `${selectedUnderlying} ${expiryLabel} - IV Smile`,
-        font: { color: themeColors.text, size: 14 },
-      },
-      paper_bgcolor: themeColors.paper,
-      plot_bgcolor: themeColors.bg,
-      font: { color: themeColors.text, family: 'system-ui, sans-serif' },
+      ...plotFrame(themeColors.look),
       hovermode: 'x unified' as const,
-      hoverlabel: {
-        bgcolor: themeColors.hoverBg,
-        font: { color: themeColors.hoverFont, size: 12 },
-        bordercolor: themeColors.hoverBorder,
-      },
       showlegend: true,
-      legend: {
-        orientation: 'h' as const,
-        x: 0.5,
-        xanchor: 'center' as const,
-        y: -0.15,
-        font: { color: themeColors.text, size: 11 },
-      },
-      margin: { l: 60, r: 30, t: 50, b: 80 },
+      legend: plotLegendBelow(themeColors.look),
+      margin: { l: 60, r: 24, t: 28, b: 80 },
       xaxis: {
-        title: { text: 'Strike Price', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
+        ...plotAxis(themeColors.look, 'Strike Price'),
+        tickformat: ',',
         tickangle: -45,
       },
       yaxis: {
-        title: { text: 'Implied Volatility (%)', font: { color: themeColors.text, size: 12 } },
-        tickfont: { color: themeColors.text, size: 10 },
-        gridcolor: themeColors.grid,
+        ...plotAxis(themeColors.look, 'Implied Volatility (%)'),
         ticksuffix: '%',
       },
       annotations,
@@ -337,7 +338,7 @@ export default function IVSmile() {
     }
 
     return { data, layout }
-  }, [ivData, themeColors, selectedExpiry, selectedUnderlying])
+  }, [ivData, themeColors])
 
   // IV data table - strikes near ATM
   const ivTable = useMemo(() => {
@@ -359,207 +360,205 @@ export default function IVSmile() {
   }, [ivData])
 
   return (
-    <div className="py-6 space-y-4">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <h1 className="text-2xl font-bold">IV Smile</h1>
-        <div className="flex items-center gap-3 flex-wrap">
-          {/* Exchange selector */}
-          <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-            <SelectTrigger className="w-[100px]">
-              <SelectValue placeholder="Exchange" />
-            </SelectTrigger>
-            <SelectContent>
-              {toolsFnoExchanges.map((ex) => (
-                <SelectItem key={ex.value} value={ex.value}>
-                  {ex.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+    <div data-page-flush className="flex flex-col lg:min-h-[calc(100dvh-var(--frame-h))]">
+      <h1 className="sr-only">IV Smile</h1>
+      <ToolBand>
+        {/* Exchange selector */}
+        <Select value={selectedExchange} onValueChange={setSelectedExchange}>
+          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+            <SelectValue placeholder="Exchange" />
+          </SelectTrigger>
+          <SelectContent>
+            {toolsFnoExchanges.map((ex) => (
+              <SelectItem key={ex.value} value={ex.value} className="font-mono">
+                {ex.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-          {/* Underlying selector */}
-          <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                role="combobox"
-                aria-expanded={underlyingOpen}
-                className="w-[160px] justify-between"
-              >
+        {/* Underlying selector */}
+        <Popover open={underlyingOpen} onOpenChange={setUnderlyingOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              variant="outline"
+              role="combobox"
+              aria-expanded={underlyingOpen}
+              className={`w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-40 ${CONTROL}`}
+            >
+              <span className="min-w-0 text-left leading-4 whitespace-normal [overflow-wrap:anywhere]">
                 {selectedUnderlying || 'Underlying'}
-                <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-48 p-0" align="start">
-              <Command>
-                <CommandInput placeholder="Search underlying..." />
-                <CommandList>
-                  <CommandEmpty>No underlying found</CommandEmpty>
-                  <CommandGroup>
-                    {underlyings.map((u) => (
-                      <CommandItem
-                        key={u}
-                        value={u}
-                        onSelect={() => {
-                          setSelectedUnderlying(u)
-                          setUnderlyingOpen(false)
-                        }}
-                      >
-                        <Check
-                          className={`mr-2 h-4 w-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
-                        />
-                        {u}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
+              </span>
+              <ChevronsUpDown className="size-4 shrink-0 text-text-3" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-60 p-0" align="start">
+            <Command>
+              <CommandInput placeholder="Search underlying..." />
+              <CommandList>
+                <CommandEmpty>No underlying found</CommandEmpty>
+                <CommandGroup>
+                  {underlyings.map((u) => (
+                    <CommandItem
+                      key={u}
+                      value={u}
+                      className="font-mono"
+                      onSelect={() => {
+                        setSelectedUnderlying(u)
+                        setUnderlyingOpen(false)
+                      }}
+                    >
+                      <Check
+                        className={`size-4 ${selectedUnderlying === u ? 'opacity-100' : 'opacity-0'}`}
+                      />
+                      {u}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
+              </CommandList>
+            </Command>
+          </PopoverContent>
+        </Popover>
 
-          {/* Expiry selector */}
-          <Select
-            value={selectedExpiry}
-            onValueChange={setSelectedExpiry}
-            disabled={expiries.length === 0}
-          >
-            <SelectTrigger className="w-[160px]">
-              <SelectValue placeholder="Expiry" />
-            </SelectTrigger>
-            <SelectContent>
-              {expiries.map((e) => (
-                <SelectItem key={e} value={e}>
-                  {e}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        {/* Expiry selector */}
+        <Select
+          value={selectedExpiry}
+          onValueChange={setSelectedExpiry}
+          disabled={expiries.length === 0}
+        >
+          <SelectTrigger className={`w-full font-mono md:w-40 ${TRIGGER}`}>
+            <SelectValue placeholder="Expiry" />
+          </SelectTrigger>
+          <SelectContent>
+            {expiries.map((e) => (
+              <SelectItem key={e} value={e} className="font-mono">
+                {e}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
 
-          {/* Auto-refresh toggle */}
-          <Button
-            variant={autoRefresh ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setAutoRefresh(!autoRefresh)}
-          >
-            {autoRefresh ? 'Auto: ON' : 'Auto: OFF'}
-          </Button>
+        {/* Auto-refresh toggle */}
+        <AutoToggle
+          on={autoRefresh}
+          onClick={() => setAutoRefresh(!autoRefresh)}
+          className="col-start-2 md:ml-auto"
+        />
 
-          {/* Refresh */}
-          <Button variant="outline" size="sm" onClick={fetchIVSmileData} disabled={isLoading}>
-            {isLoading ? 'Loading...' : 'Refresh'}
-          </Button>
-        </div>
-      </div>
+        {/* Refresh */}
+        <Button onClick={fetchIVSmileData} disabled={isLoading} className={CONTROL}>
+          {isLoading ? 'Loading...' : 'Refresh'}
+        </Button>
+      </ToolBand>
 
-      {/* Info badges */}
+      {/* Readouts */}
       {ivData && ivData.status === 'success' && (
-        <div className="flex flex-wrap gap-2">
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {ivData.spot_price?.toFixed(1)}
-          </Badge>
-          <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {ivData.atm_strike}
-          </Badge>
-          {ivData.atm_iv !== null && ivData.atm_iv !== undefined && (
-            <Badge variant="secondary" className="text-sm px-3 py-1">
-              ATM IV: {ivData.atm_iv}%
-            </Badge>
-          )}
-          {ivData.skew !== null && ivData.skew !== undefined && (
-            <Badge variant="secondary" className="text-sm px-3 py-1">
-              Skew (25d): {ivData.skew > 0 ? '+' : ''}
-              {ivData.skew}%
-            </Badge>
-          )}
-        </div>
+        <StatStrip
+          sentences
+          items={[
+            { label: 'Spot', value: formatIndian(ivData.spot_price, 2) },
+            { label: 'ATM', value: formatStrike(ivData.atm_strike) },
+            ...(ivData.atm_iv !== null && ivData.atm_iv !== undefined
+              ? [{ label: 'ATM IV', value: formatPercent(ivData.atm_iv, 2) }]
+              : []),
+            ...(ivData.skew !== null && ivData.skew !== undefined
+              ? [
+                  {
+                    label: 'Skew (25d)',
+                    value: `${ivData.skew > 0 ? '+' : ''}${formatPercent(ivData.skew, 2)}`,
+                    tone: netTone(ivData.skew),
+                  },
+                ]
+              : []),
+          ]}
+        />
       )}
 
-      {/* Chart */}
-      <Card>
-        <CardContent className="p-2 sm:p-4">
-          {isLoading && !ivData ? (
-            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
-              Loading IV Smile data...
-            </div>
-          ) : ivSmilePlot.data.length > 0 ? (
-            <Plot
-              data={ivSmilePlot.data}
-              layout={ivSmilePlot.layout}
-              config={plotConfig}
-              useResizeHandler
-              style={{ width: '100%', height: '500px' }}
+      {/* The smile beside the table near ATM from 1024; stacked below */}
+      <div
+        className={`grid flex-1 grid-cols-1 ${ivTable.length > 0 ? 'lg:grid-cols-[minmax(0,1fr)_368px] xl:grid-cols-[minmax(0,1fr)_400px]' : ''}`}
+      >
+        {/* Chart */}
+        <section className="flex min-h-0 flex-col">
+          {ivSmilePlot.data.length > 0 && (
+            <PanelHeader
+              title={`${selectedUnderlying} ${convertExpiryForAPI(selectedExpiry)} - IV Smile`}
             />
-          ) : (
-            <div className="flex items-center justify-center h-[500px] text-muted-foreground">
-              {selectedExpiry
-                ? 'No IV data available'
-                : 'Select an underlying and expiry to view IV Smile'}
-            </div>
           )}
-        </CardContent>
-      </Card>
+          <div className="relative h-[400px] md:h-[460px] lg:h-auto lg:min-h-[420px] lg:flex-1">
+            {isLoading && !ivData ? (
+              <ChartMessage loading className="absolute inset-0">
+                Loading IV Smile data...
+              </ChartMessage>
+            ) : ivSmilePlot.data.length > 0 ? (
+              <div className={`absolute inset-0 ${PLOT_MODEBAR}`} style={PLOT_MODEBAR_GLYPHS}>
+                <Plot
+                  data={ivSmilePlot.data}
+                  layout={ivSmilePlot.layout}
+                  config={plotConfig}
+                  useResizeHandler
+                  style={{ width: '100%', height: '100%' }}
+                />
+              </div>
+            ) : (
+              <ChartMessage className="absolute inset-0">
+                {selectedExpiry
+                  ? 'No IV data available'
+                  : 'Select an underlying and expiry to view IV Smile'}
+              </ChartMessage>
+            )}
+          </div>
+        </section>
 
-      {/* IV Table near ATM */}
-      {ivTable.length > 0 && (
-        <Card>
-          <CardContent className="p-4">
-            <h3 className="font-semibold mb-3 text-sm">IV Near ATM</h3>
-            <div className="overflow-x-auto">
+        {/* IV Table near ATM */}
+        {ivTable.length > 0 && (
+          <section
+            className={`relative flex min-h-0 flex-col border-t border-line lg:border-t-0 lg:border-l ${RULE}`}
+          >
+            <PanelHeader title={<h3>IV Near ATM</h3>} />
+            <div className="overflow-auto lg:absolute lg:inset-x-0 lg:top-10 lg:bottom-0">
               <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border">
-                    <th className="text-left py-2 px-3 font-medium text-muted-foreground">
-                      Strike
-                    </th>
-                    <th className="text-right py-2 px-3 font-medium text-blue-500">Call IV</th>
-                    <th className="text-right py-2 px-3 font-medium text-red-500">Put IV</th>
-                    <th className="text-right py-2 px-3 font-medium text-muted-foreground">
-                      Diff (PE-CE)
-                    </th>
+                <thead className="sticky top-0 z-10 bg-raised">
+                  <tr className={HEAD_ROW}>
+                    <th>Strike</th>
+                    <th className="text-right">Call IV</th>
+                    <th className="text-right">Put IV</th>
+                    <th className="text-right">Diff (PE-CE)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {ivTable.map((row) => (
                     <tr
                       key={row.strike}
-                      className={`border-b border-border/50 last:border-0 ${
-                        row.isATM ? 'bg-muted/50 font-medium' : ''
-                      }`}
+                      className={`${BODY_ROW} font-mono last:border-0 ${row.isATM ? `${CURRENT_ROW} font-medium` : ''}`}
                     >
-                      <td className="py-2 px-3">
-                        {row.strike}
+                      <td>
+                        {formatStrike(row.strike)}
                         {row.isATM && (
-                          <span className="ml-1 text-xs text-muted-foreground">(ATM)</span>
+                          <span className="ml-1 font-sans text-xs text-text-3">(ATM)</span>
                         )}
                       </td>
-                      <td className="text-right py-2 px-3 text-blue-500">
-                        {row.ce_iv !== null ? `${row.ce_iv}%` : '-'}
+                      <td className="text-right">
+                        {row.ce_iv !== null ? formatPercent(row.ce_iv, 2) : '--'}
                       </td>
-                      <td className="text-right py-2 px-3 text-red-500">
-                        {row.pe_iv !== null ? `${row.pe_iv}%` : '-'}
+                      <td className="text-right">
+                        {row.pe_iv !== null ? formatPercent(row.pe_iv, 2) : '--'}
                       </td>
                       <td
-                        className={`text-right py-2 px-3 ${
-                          row.diff !== null && row.diff > 0
-                            ? 'text-red-500'
-                            : row.diff !== null && row.diff < 0
-                              ? 'text-blue-500'
-                              : 'text-muted-foreground'
-                        }`}
+                        className={`text-right ${row.diff === null ? 'text-text-3' : netTone(row.diff)}`}
                       >
                         {row.diff !== null
-                          ? `${row.diff > 0 ? '+' : ''}${row.diff.toFixed(2)}%`
-                          : '-'}
+                          ? `${row.diff > 0 ? '+' : ''}${formatPercent(row.diff, 2)}`
+                          : '--'}
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </CardContent>
-        </Card>
-      )}
+          </section>
+        )}
+      </div>
     </div>
   )
 }

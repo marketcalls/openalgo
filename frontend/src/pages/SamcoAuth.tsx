@@ -1,19 +1,25 @@
 import {
-  AlertTriangle,
   ArrowLeft,
   Check,
+  CircleAlert,
   ExternalLink,
-  Loader2,
   Network,
   Shield,
+  TriangleAlert,
   X,
 } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
+import { syncBrokerSession } from '@/components/auth/AuthSync'
+import { MarkTile, PlateTitle, SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import { ACTION, LEAD } from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { KeyValueList } from '@/components/ui/key-value-list'
+import { Spinner } from '@/components/ui/page-loader'
+import { readJsonReply } from '@/lib/jsonReply'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -55,10 +61,13 @@ export default function SamcoAuth() {
         credentials: 'include',
       })
 
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         login('', 'samco')
+        // No page reload follows, so load the API key, capabilities and app
+        // mode now; without the key every order ticket stays disabled.
+        await syncBrokerSession()
         setConnected(true)
         showToast.success('Connected to Samco')
         await checkIpStatus()
@@ -81,7 +90,7 @@ export default function SamcoAuth() {
 
     try {
       const response = await fetch('/samco/ip-status', { credentials: 'include' })
-      const data = await response.json()
+      const data = await readJsonReply(response)
 
       if (data.status === 'success') {
         setIpStatus(data)
@@ -96,128 +105,133 @@ export default function SamcoAuth() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-lg">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Shield className="h-5 w-5" />
-            Connect to Samco
-          </CardTitle>
-          <CardDescription>
-            Samco Trade API v3.2 authenticates with an API Key and API Secret from an OAuth
-            app. Create the app, copy both values into your .env as BROKER_API_KEY and
-            BROKER_API_SECRET, and register this server's IP under Static IPs.
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent className="space-y-4">
-          <Button asChild variant="outline" className="w-full">
-            <a href={DASHBOARD_URL} target="_blank" rel="noopener noreferrer">
-              Open Samco Web Dashboard
-              <ExternalLink className="ml-2 h-4 w-4" />
-            </a>
-          </Button>
-
-          {error && (
-            <Alert variant="destructive">
-              <AlertTriangle className="h-4 w-4" />
-              <AlertDescription>{error}</AlertDescription>
-            </Alert>
-          )}
-
-          {!connected && (
-            <Button className="w-full" onClick={handleConnect} disabled={isConnecting}>
-              {isConnecting ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Connecting
-                </>
-              ) : (
-                'Connect'
-              )}
-            </Button>
-          )}
-
-          {connected && (
-            <Alert>
-              <Check className="h-4 w-4" />
-              <AlertDescription>
-                Session token generated. It stays valid until 08:00 IST tomorrow.
-              </AlertDescription>
-            </Alert>
-          )}
-
-          {isCheckingIp && (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Verifying static IP
+    <SignInFrame>
+      <SignInSplit
+        head={
+          <div className="flex flex-col gap-3 lg:gap-4">
+            {/* The tile sits before the title on a phone and above it from 1024. */}
+            <div className="flex items-center gap-3 lg:flex-col lg:items-start lg:gap-6">
+              <MarkTile icon={Shield} />
+              <PlateTitle as="div">Connect to Samco</PlateTitle>
             </div>
-          )}
+            <p className={LEAD}>
+              Samco Trade API v3.2 authenticates with an API Key and API Secret from an OAuth app.
+              Create the app, copy both values into your <code className="font-mono">.env</code> as{' '}
+              <code className="font-mono">BROKER_API_KEY</code> and{' '}
+              <code className="font-mono">BROKER_API_SECRET</code>, and register this server's IP
+              under Static IPs.
+            </p>
+          </div>
+        }
+        panel={
+          <div className="flex flex-col gap-4">
+            <Button asChild variant="outline" className={cn(ACTION, 'w-full')}>
+              <a href={DASHBOARD_URL} target="_blank" rel="noopener noreferrer">
+                Open Samco Web Dashboard
+                <ExternalLink />
+              </a>
+            </Button>
 
-          {ipStatus && (
-            <div className="space-y-3 rounded-md border p-4">
-              <div className="flex items-center gap-2 font-medium">
-                <Network className="h-4 w-4" />
-                Static IP
-                {ipStatus.matches ? (
-                  <span className="ml-auto flex items-center gap-1 text-sm text-green-600">
-                    <Check className="h-4 w-4" />
-                    {ipStatus.matched_as}
-                  </span>
+            {error && (
+              <Alert variant="destructive">
+                <CircleAlert />
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
+
+            {!connected && (
+              <Button
+                className={cn(ACTION, 'w-full')}
+                onClick={handleConnect}
+                disabled={isConnecting}
+              >
+                {isConnecting ? (
+                  <>
+                    <Spinner />
+                    Connecting
+                  </>
                 ) : (
-                  <span className="ml-auto flex items-center gap-1 text-sm text-destructive">
-                    <X className="h-4 w-4" />
-                    Not registered
-                  </span>
+                  'Connect'
+                )}
+              </Button>
+            )}
+
+            {connected && (
+              <Alert>
+                <Check />
+                <AlertDescription>
+                  Session token generated. It stays valid until 08:00 IST tomorrow.
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {isCheckingIp && (
+              <div className="flex items-center gap-2 text-sm leading-5 text-text-2">
+                <Spinner />
+                Verifying static IP
+              </div>
+            )}
+
+            {ipStatus && (
+              <div className="flex flex-col gap-3 rounded-md border border-line p-4">
+                <div className="flex items-center gap-2 text-sm leading-5 font-medium text-foreground">
+                  <Network aria-hidden="true" className="size-4 text-text-2" />
+                  Static IP
+                  {ipStatus.matches ? (
+                    <span className="ml-auto flex items-center gap-1 text-profit">
+                      <Check aria-hidden="true" className="size-4" />
+                      {ipStatus.matched_as}
+                    </span>
+                  ) : (
+                    <span className="ml-auto flex items-center gap-1 text-loss">
+                      <X aria-hidden="true" className="size-4" />
+                      Not registered
+                    </span>
+                  )}
+                </div>
+
+                {/* Wrapped, never cut: these are the addresses the trader registers with Samco. */}
+                <KeyValueList
+                  wrap
+                  items={[
+                    { label: 'This server', value: ipStatus.src_ip || 'unknown' },
+                    { label: 'Primary', value: ipStatus.primary_ip || 'not set' },
+                    { label: 'Secondary', value: ipStatus.secondary_ip || 'not set' },
+                  ]}
+                />
+
+                {!ipStatus.matches && (
+                  <Alert variant="destructive">
+                    <TriangleAlert />
+                    <AlertDescription>
+                      Order APIs will reject this host. Register {ipStatus.src_ip || 'this IP'}{' '}
+                      under Static IPs in the dashboard. SEBI allows one IP change every 7 days.
+                    </AlertDescription>
+                  </Alert>
                 )}
               </div>
+            )}
 
-              <dl className="space-y-1 text-sm">
-                <div className="flex justify-between gap-4">
-                  <dt className="text-muted-foreground">This server</dt>
-                  <dd className="font-mono">{ipStatus.src_ip || 'unknown'}</dd>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <dt className="text-muted-foreground">Primary</dt>
-                  <dd className="font-mono">{ipStatus.primary_ip || 'not set'}</dd>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <dt className="text-muted-foreground">Secondary</dt>
-                  <dd className="font-mono">{ipStatus.secondary_ip || 'not set'}</dd>
-                </div>
-              </dl>
+            {connected && (
+              <div className="flex gap-2">
+                <Button variant="outline" className={cn(ACTION, 'flex-1')} onClick={checkIpStatus}>
+                  Recheck IP
+                </Button>
+                <Button className={cn(ACTION, 'flex-1')} onClick={() => navigate('/dashboard')}>
+                  Continue
+                </Button>
+              </div>
+            )}
 
-              {!ipStatus.matches && (
-                <Alert variant="destructive">
-                  <AlertTriangle className="h-4 w-4" />
-                  <AlertDescription>
-                    Order APIs will reject this host. Register {ipStatus.src_ip || 'this IP'}{' '}
-                    under Static IPs in the dashboard. SEBI allows one IP change every 7 days.
-                  </AlertDescription>
-                </Alert>
-              )}
-            </div>
-          )}
-
-          {connected && (
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={checkIpStatus}>
-                Recheck IP
-              </Button>
-              <Button className="flex-1" onClick={() => navigate('/dashboard')}>
-                Continue
-              </Button>
-            </div>
-          )}
-
-          <Button asChild variant="ghost" className="w-full">
-            <Link to="/broker">
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to brokers
-            </Link>
-          </Button>
-        </CardContent>
-      </Card>
-    </div>
+            <Button asChild variant="ghost" className={cn(ACTION, 'w-full text-text-2')}>
+              <Link to="/broker">
+                <ArrowLeft />
+                Back to brokers
+              </Link>
+            </Button>
+          </div>
+        }
+      />
+    </SignInFrame>
   )
 }

@@ -17,14 +17,23 @@ from the event bus. This module reads it:
 * **total** - realized + unrealized (plus `today_realized` / `today_total`
   for intraday exits)
 
+Every figure is of one mode, Live or Sandbox. A leg from before the book kept
+the two apart, whose mode is not known, counts in both, as it did then, until
+the trader says which one it was (`database/strategy_book_undecided.py`).
+
 Accounting convention: weighted-average cost, where a position flipping
 through zero realizes the closed leg and reopens the remainder at the fill
 price.
 """
 
-from typing import Any
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
 
 from utils.logging import get_logger
+
+if TYPE_CHECKING:
+    from database.strategy_book_db import BookMode, StrategyLeg
 
 logger = get_logger(__name__)
 
@@ -37,7 +46,7 @@ def _f(value: Any, default: float = 0.0) -> float:
 
 
 def pnl_from_book(
-    legs: list[dict[str, Any]],
+    legs: list[StrategyLeg] | list[dict[str, Any]],
     positions: list[dict[str, Any]] | None = None,
     strategy: str | None = None,
 ) -> dict[str, Any]:
@@ -148,6 +157,30 @@ def pnl_from_book(
     return grouped
 
 
+def strategy_figures(
+    mode: BookMode,
+    positions: list[dict[str, Any]],
+    strategy: str | None = None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
+    """`pnl_from_book` over the legs that count in one mode, priced from its positions.
+
+    ``undecided_legs`` in the answer to one strategy is how many of them may
+    hold trades of the other mode, because they are from before the two were
+    kept apart.
+
+    Raises:
+        StrategyBookUnavailable: the book cannot be read.
+    """
+    from database.strategy_book_db import get_counted_legs
+
+    legs, undecided = get_counted_legs(mode, user_id=user_id, strategy=strategy)
+    figures = pnl_from_book(legs, positions, strategy=strategy)
+    if strategy:
+        figures["undecided_legs"] = undecided
+    return figures
+
+
 def get_strategy_pnl(
     client, strategy: str | None = None, user_id: str | None = None
 ) -> dict[str, Any]:
@@ -156,16 +189,13 @@ def get_strategy_pnl(
     Reads the persisted strategy book (authoritative for realized P&L and
     cost basis, and durable across restarts) and marks open quantity against
     a single position-book call for last traded prices.
-    """
-    from database.strategy_book_db import StrategyBookUnavailable, get_strategy_legs
 
-    try:
-        legs = get_strategy_legs(user_id=user_id, strategy=strategy)
-    except StrategyBookUnavailable as exc:
-        # An unreadable book is unknown, not empty. Reporting zero here would
-        # look identical to a flat, healthy strategy to an exit trigger.
-        logger.error(f"Strategy P&L unavailable: {exc}")
-        return {"status": "error", "message": f"Strategy book unavailable: {exc}"}
+    The mode is the one the position book answered from: the sandbox marks its
+    answers "analyze" and a broker's carries no mode. Reading the platform's
+    setting again here could price one mode's legs from the other's book when
+    it is switched between the two reads.
+    """
+    from database.strategy_book_db import LIVE, SANDBOX, StrategyBookUnavailable
 
     positions_resp = client.positionbook() or {}
     # Propagate rather than pricing against an empty book. A transient broker
@@ -182,7 +212,14 @@ def get_strategy_pnl(
     if not isinstance(positions, list):
         positions = []
 
-    result = pnl_from_book(legs, positions, strategy=strategy)
+    mode: BookMode = SANDBOX if positions_resp.get("mode") == "analyze" else LIVE
+    try:
+        result = strategy_figures(mode, positions, strategy=strategy, user_id=user_id)
+    except StrategyBookUnavailable as exc:
+        # An unreadable book is unknown, not empty. Reporting zero here would
+        # look identical to a flat, healthy strategy to an exit trigger.
+        logger.error(f"Strategy P&L unavailable: {exc}")
+        return {"status": "error", "message": f"Strategy book unavailable: {exc}"}
     if strategy:
-        return {"status": "success", **result}
-    return {"status": "success", "strategies": result, "count": len(result)}
+        return {"status": "success", "mode": mode, **result}
+    return {"status": "success", "mode": mode, "strategies": result, "count": len(result)}

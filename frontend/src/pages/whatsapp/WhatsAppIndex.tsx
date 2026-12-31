@@ -1,22 +1,24 @@
-import {
-  AlertCircle,
-  CheckCircle2,
-  Loader2,
-  MessageCircle,
-  Phone,
-  Power,
-  RefreshCcw,
-  Send,
-} from 'lucide-react'
+import { CircleAlert, Power, RefreshCcw, Send } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { whatsappApi } from '@/api/whatsapp'
+import { PAGE } from '@/components/alerts/parts'
+import { RULE, TOUCH } from '@/components/platforms/parts'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
+import { Spinner } from '@/components/ui/page-loader'
 import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 import type {
   WhatsAppConfigBundle,
   WhatsAppPairCodeEvent,
@@ -26,6 +28,17 @@ import type {
   WhatsAppStatusEvent,
 } from '@/types/whatsapp'
 import { showToast } from '@/utils/toast'
+
+/** The status column beside the QR or the message form: 360 on a tablet, 400 from 1280. */
+const COLUMNS =
+  'grid flex-1 content-start md:grid-cols-[360px_minmax(0,1fr)] md:content-stretch xl:grid-cols-[400px_minmax(0,1fr)]'
+
+/** A strip for a sentence the server sent about a fault. */
+const FAULT =
+  'flex items-start gap-2 rounded-md border border-destructive/40 bg-loss-soft p-3 text-sm leading-5 text-foreground'
+
+/** A command set in running text. */
+const CODE = 'font-mono text-xs text-foreground'
 
 /**
  * Single-user WhatsApp bot page. The paired device is the operator; once
@@ -226,129 +239,168 @@ export default function WhatsAppIndex() {
   const pairing = pairState?.status === 'starting' || pairState?.status === 'awaiting_scan'
   const isPaired = cfg?.is_paired
 
+  const statusLine = (
+    <CardDescription className="text-sm leading-5">
+      {/* Privacy: the owner's WhatsApp number is intentionally never
+          rendered in the UI. We only surface whether a device is
+          paired and which OpenAlgo user owns it. */}
+      {isPaired
+        ? cfg?.owner_username
+          ? `Device paired (owner: ${cfg.owner_username})`
+          : 'Device paired'
+        : 'No device linked yet'}
+    </CardDescription>
+  )
+
+  const statusMessage = cfg?.status_message && (
+    <div className={FAULT}>
+      <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <span>{cfg.status_message}</span>
+    </div>
+  )
+
+  const showQr = pairState?.status === 'awaiting_scan' && !!pairState.qr_data_url
+  const showCode = pairState?.status === 'awaiting_scan' && !!pairState.pair_code
+
   return (
-    <div className="container mx-auto max-w-3xl space-y-6 p-6">
-      <header className="space-y-1">
-        <h1 className="flex items-center gap-2 text-2xl font-bold">
-          <MessageCircle className="h-6 w-6" /> WhatsApp Bot
-        </h1>
-        <p className="text-sm text-muted-foreground">
+    <div data-page-flush className={PAGE}>
+      <header
+        className={cn(
+          'flex min-h-14 items-center border-b border-line bg-surface p-3 xl:px-4',
+          RULE
+        )}
+      >
+        <h1 className="sr-only">WhatsApp Bot</h1>
+        <p className="text-sm leading-5 text-text-2">
           Pair your phone once. Receive order alerts and run slash-command queries ({' '}
-          <code className="font-mono">/orderbook</code>,{' '}
-          <code className="font-mono">/positions</code>, <code className="font-mono">/quote</code>,
-          ... ) from your own device.
+          <code className={CODE}>/orderbook</code>, <code className={CODE}>/positions</code>,{' '}
+          <code className={CODE}>/quote</code>, ... ) from your own device.
         </p>
       </header>
 
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle>Status</CardTitle>
-            <Badge variant={isPaired ? 'default' : 'secondary'} className="gap-1">
-              {isPaired ? <CheckCircle2 className="h-3 w-3" /> : null}
-              {isPaired ? 'Connected' : 'Not paired'}
-            </Badge>
-          </div>
-          <CardDescription>
-            {/* Privacy: the owner's WhatsApp number is intentionally never
-                rendered in the UI. We only surface whether a device is
-                paired and which OpenAlgo user owns it. */}
-            {isPaired
-              ? cfg?.owner_username
-                ? `Device paired (owner: ${cfg.owner_username})`
-                : 'Device paired'
-              : 'No device linked yet'}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {cfg?.status_message && (
-            <div className="flex items-center gap-2 rounded border border-destructive/40 bg-destructive/10 p-2 text-sm">
-              <AlertCircle className="h-4 w-4 text-destructive" />
-              <span>{cfg.status_message}</span>
-            </div>
-          )}
+      {isPaired ? (
+        <div className={COLUMNS}>
+          <Card className={cn('border-0 border-b md:border-r md:border-b-0', RULE)}>
+            <CardHeader>
+              <CardTitle>Status</CardTitle>
+              <CardAction>
+                <Badge variant="profit">Connected</Badge>
+              </CardAction>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {statusLine}
+              {statusMessage}
+              <Button
+                variant="danger-outline"
+                className={cn(TOUCH, 'max-md:w-full')}
+                onClick={disconnect}
+                disabled={busy === 'disconnect'}
+              >
+                <Power /> Disconnect
+              </Button>
+            </CardContent>
+          </Card>
 
-          {!isPaired && (
-            <div className="rounded border bg-muted/30 p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <div className="text-sm font-medium">Pair this device</div>
-                <Button size="sm" onClick={startPair} disabled={busy === 'pair' || pairing}>
-                  {busy === 'pair' || pairing ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <RefreshCcw className="h-4 w-4" />
-                  )}
-                  <span className="ml-2">{pairing ? 'Pairing…' : 'Start pairing'}</span>
+          <Card className="border-0">
+            <CardHeader>
+              <CardTitle>Send a one-off message</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <CardDescription className="text-sm leading-5">
+                Send a WhatsApp message to any number, directly from this page. The recipient does
+                not need to be linked.
+              </CardDescription>
+              <Input
+                placeholder="E.164 digits, e.g. 919876543210"
+                value={sendPhone}
+                onChange={(e) => setSendPhone(e.target.value)}
+                className="h-9 font-mono max-md:h-11"
+              />
+              <Textarea
+                placeholder="Message"
+                rows={3}
+                value={sendMessage}
+                onChange={(e) => setSendMessage(e.target.value)}
+              />
+              <div className="flex justify-end">
+                <Button
+                  className={cn(TOUCH, 'max-md:w-full')}
+                  onClick={sendToOne}
+                  disabled={busy === 'send'}
+                >
+                  <Send /> Send
                 </Button>
               </div>
-              {pairState?.status === 'awaiting_scan' && pairState.qr_data_url && (
-                <div className="flex flex-col items-center gap-2">
-                  <img
-                    src={pairState.qr_data_url}
-                    alt="WhatsApp pairing QR"
-                    className="h-64 w-64 rounded border bg-white p-2"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Open WhatsApp → Linked devices → Link a device → scan. The QR refreshes
-                    automatically every ~30 seconds.
-                  </p>
-                </div>
+            </CardContent>
+          </Card>
+        </div>
+      ) : (
+        <Card className="flex-1 border-0">
+          <CardHeader>
+            <CardTitle>Status</CardTitle>
+            <CardAction>
+              <Badge variant="secondary">Not paired</Badge>
+            </CardAction>
+          </CardHeader>
+          <div className={cn(COLUMNS, 'gap-0')}>
+            <div
+              className={cn(
+                'space-y-4 p-(--card-pad)',
+                (showQr || showCode) && 'md:border-r',
+                RULE
               )}
-              {pairState?.status === 'awaiting_scan' && pairState.pair_code && (
-                <div className="mt-3 rounded border bg-background p-3 text-center">
-                  <div className="text-xs text-muted-foreground">Or use this pair code</div>
-                  <div className="font-mono text-lg tracking-widest">{pairState.pair_code}</div>
+            >
+              {statusLine}
+              {statusMessage}
+              <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+                <div className="text-sm leading-5 font-medium text-foreground">
+                  Pair this device
                 </div>
-              )}
+                <Button className={TOUCH} onClick={startPair} disabled={busy === 'pair' || pairing}>
+                  {busy === 'pair' || pairing ? <Spinner /> : <RefreshCcw />}
+                  <span>{pairing ? 'Pairing…' : 'Start pairing'}</span>
+                </Button>
+              </div>
               {pairState?.status === 'failed' && pairState.error && (
-                <div className="mt-2 flex items-center gap-2 rounded border border-destructive/40 bg-destructive/10 p-2 text-sm">
-                  <AlertCircle className="h-4 w-4 text-destructive" />
+                <div className={FAULT}>
+                  <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
                   <span>{pairState.error}</span>
                 </div>
               )}
             </div>
-          )}
 
-          {isPaired && (
-            <Button
-              size="sm"
-              variant="destructive"
-              onClick={disconnect}
-              disabled={busy === 'disconnect'}
-            >
-              <Power className="mr-2 h-4 w-4" /> Disconnect
-            </Button>
-          )}
-        </CardContent>
-      </Card>
-
-      {isPaired && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Phone className="h-5 w-5" /> Send a one-off message
-            </CardTitle>
-            <CardDescription>
-              Send a WhatsApp message to any number, directly from this page. The recipient does not
-              need to be linked.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <Input
-              placeholder="E.164 digits, e.g. 919876543210"
-              value={sendPhone}
-              onChange={(e) => setSendPhone(e.target.value)}
-            />
-            <Textarea
-              placeholder="Message"
-              rows={3}
-              value={sendMessage}
-              onChange={(e) => setSendMessage(e.target.value)}
-            />
-            <Button size="sm" onClick={sendToOne} disabled={busy === 'send'}>
-              <Send className="mr-2 h-4 w-4" /> Send
-            </Button>
-          </CardContent>
+            {(showQr || showCode) && (
+              <div
+                className={cn(
+                  'flex flex-col items-center gap-3 border-t border-line p-(--card-pad) md:border-t-0 md:pt-6',
+                  RULE
+                )}
+              >
+                {showQr && (
+                  <>
+                    <img
+                      src={pairState.qr_data_url ?? undefined}
+                      alt="WhatsApp pairing QR"
+                      // The plate stays white in every look: a QR needs a light quiet zone to scan.
+                      className="size-64 rounded-md border border-line bg-white p-2"
+                    />
+                    <p className="max-w-80 text-center text-xs leading-4 text-text-2">
+                      Open WhatsApp → Linked devices → Link a device → scan. The QR refreshes
+                      automatically every ~30 seconds.
+                    </p>
+                  </>
+                )}
+                {showCode && (
+                  <div className="w-full max-w-80 rounded-md bg-raised p-3 text-center">
+                    <div className="text-xs leading-4 text-text-2">Or use this pair code</div>
+                    <div className="font-mono text-lg leading-7 tracking-widest text-foreground">
+                      {pairState.pair_code}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </Card>
       )}
     </div>

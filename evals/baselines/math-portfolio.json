@@ -1,0 +1,35 @@
+{
+ "suite": "math-portfolio",
+ "recorded": "2026-12-09",
+ "machine": "windows-88a1605f1a",
+ "python": "3.14.0",
+ "commit": "64fee28b3",
+ "reason": "First math baseline: 22 unguarded broker mapper divisions today, held at or under that until a safe division helper brings them to 0; every other case is held by its tolerance.",
+ "cases": {
+  "portfolio-summary": true,
+  "portfolio-drawdown-all-loss": false,
+  "portfolio-drawdown-first-day-loss": false,
+  "portfolio-concentration": true,
+  "sip-xirr-excel-example": true,
+  "sip-xirr-monthly": true
+ },
+ "measurements": {
+  "portfolio-concentration.effective_holdings": 1.5384615384615388,
+  "portfolio-concentration.hhi": 0.6499999999999999,
+  "portfolio-concentration.largest_weight": 0.8,
+  "portfolio-drawdown-all-loss.calmar": -15.854181516483422,
+  "portfolio-drawdown-all-loss.max_drawdown": 0.0,
+  "portfolio-drawdown-first-day-loss.calmar": -6.060803055888372,
+  "portfolio-drawdown-first-day-loss.max_drawdown": 0.0,
+  "portfolio-summary.best_day": 0.036918,
+  "portfolio-summary.cagr": 0.11981274130437014,
+  "portfolio-summary.calmar": 0.6028535021900672,
+  "portfolio-summary.max_drawdown": -0.19874271422345602,
+  "portfolio-summary.sharpe": 0.7104130838261095,
+  "portfolio-summary.volatility": 0.18276976272724826,
+  "portfolio-summary.win_rate": 0.5230769230769231,
+  "portfolio-summary.worst_day": -0.040983,
+  "sip-xirr-excel-example.xirr": 0.373362533518831,
+  "sip-xirr-monthly.xirr": 0.07523758434959854
+ }
+}

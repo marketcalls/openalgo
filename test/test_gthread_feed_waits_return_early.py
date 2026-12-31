@@ -1,9 +1,8 @@
 """Quote and depth waits on a broker feed end when the data is complete.
 
-Motilal, Pocketful, Tradejini and Nubra answer a quote or depth request by
-subscribing on a WebSocket and waiting for the data. They used to wait a fixed
-time (Motilal three seconds for a book, Nubra two), or look once a second
-(Pocketful, Tradejini), or once every half second (a Nubra book), whatever had
+Motilal and Tradejini answer a quote or depth request by subscribing on a
+WebSocket and waiting for the data. They used to wait a fixed time (Motilal
+three seconds for a book), or look once a second (Tradejini), whatever had
 arrived. Each wait holds the request's thread, which under gthread is one of a
 fixed pool.
 
@@ -13,11 +12,9 @@ the fixed wait gave for the same packets, only sooner; and when the data is
 not complete the wait lasts exactly as long as before. "Complete" is decided
 per feed, because one packet is not always the whole answer:
 
-* Pocketful and a Tradejini book: one packet is the whole quote or book.
+* A Tradejini book: one packet is the whole book.
 * Motilal: one packet per field group, so every group the read uses.
 * Tradejini L1: a snapshot plus changes, so every field the answer reads.
-* Nubra: a book needs five priced levels a side and the greeks' open
-  interest; an index quote keeps the full wait.
 
 No network: every socket is a fake that delivers packets on a timer.
 """
@@ -27,15 +24,12 @@ from __future__ import annotations
 import struct
 import threading
 import time
-from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
 
 from broker.motilal.api import data as motilal
 from broker.motilal.api.motilal_websocket import MotilalWebSocket
-from broker.nubra.api import data as nubra
-from broker.pocketful.api import data as pocketful
 from broker.tradejini.api import data as tradejini
 from utils import runtime
 
@@ -209,120 +203,8 @@ def test_has_snapshot_needs_every_packet_group():
     assert client.has_snapshot("NSE", 1, need_oi=True) is False
 
 
-# ---------------------------------------------------------------- Pocketful
-
-
-class _PocketfulFeed:
-    """The one module-level Pocketful socket: the latest packet, and nothing else."""
-
-    def __init__(self, packets, delay):
-        self.packets = packets
-        self.delay = delay
-        self.latest_detailed = {}
-        self.latest_snap = {}
-
-    def subscribe_detailed_marketdata(self, payload):
-        for i, packet in enumerate(self.packets):
-            later(self.delay * (i + 1), lambda p=packet: setattr(self, "latest_detailed", p))
-        return True
-
-    def subscribe_snapquote_data(self, payload):
-        for i, packet in enumerate(self.packets):
-            later(self.delay * (i + 1), lambda p=packet: setattr(self, "latest_snap", p))
-        return True
-
-    def read_detailed_marketdata(self):
-        return self.latest_detailed
-
-    def read_snapquote_data(self):
-        return self.latest_snap
-
-    def unsubscribe_detailed_marketdata(self, payload):
-        return True
-
-    def unsubscribe_snapquote_data(self, payload):
-        return True
-
-
-@contextmanager
-def _one_row_session():
-    row = SimpleNamespace(token="2885")
-    query = SimpleNamespace(filter=lambda *a, **k: SimpleNamespace(first=lambda: row))
-    yield SimpleNamespace(query=lambda *a, **k: query)
-
-
-def _pocketful(monkeypatch, packets, delay=0.1):
-    broker = pocketful.BrokerData("tok")
-    broker.ws_connection = _PocketfulFeed(packets, delay)
-    broker.ws_connected = True
-    monkeypatch.setattr(pocketful, "db_session", _one_row_session)
-    monkeypatch.setattr(pocketful, "get_br_symbol", lambda symbol, exchange: symbol)
-    return broker
-
-
-def _pf_detailed(token=2885, ltp=50050):
-    return {
-        "instrument_token": token,
-        "exchange_code": 1,
-        "last_traded_price": ltp,
-        "best_bid_price": 50025,
-        "best_ask_price": 50075,
-        "high_price": 50250,
-        "low_price": 49425,
-        "open_price": 49500,
-        "close_price": 49800,
-        "trade_volume": 90000,
-        "currentOpenInterest": 0,
-    }
-
-
-def test_pocketful_quote_takes_its_packet_as_soon_as_it_arrives(monkeypatch):
-    broker = _pocketful(monkeypatch, [_pf_detailed()])
-    quote, elapsed = timed(lambda: broker._get_quotes_compact("SBIN", "NSE"))
-    assert elapsed < 0.8, f"waited {elapsed:.2f}s for a packet that arrived at 0.1s"
-    assert quote["ltp"] == 500.5 and quote["bid"] == 500.25 and quote["prev_close"] == 498.0
-
-
-def test_pocketful_quote_skips_another_instruments_packet(monkeypatch):
-    broker = _pocketful(monkeypatch, [_pf_detailed(token=11, ltp=10), _pf_detailed()], delay=0.1)
-    quote, elapsed = timed(lambda: broker._get_quotes_compact("SBIN", "NSE"))
-    assert elapsed < 0.8
-    assert quote["ltp"] == 500.5
-
-
-def test_pocketful_quote_keeps_the_full_wait_without_its_packet(monkeypatch):
-    monkeypatch.setattr(pocketful, "_QUOTE_WAIT_SECONDS", 0.4)
-    broker = _pocketful(monkeypatch, [])
-    started = time.monotonic()
-    with pytest.raises(pocketful.PocketfulAPIError):
-        broker._get_quotes_compact("SBIN", "NSE")
-    assert time.monotonic() - started >= 0.4
-
-
-def test_pocketful_depth_takes_its_book_as_soon_as_it_arrives(monkeypatch):
-    book = {
-        "instrument_token": 2885,
-        "exchange_code": 1,
-        "bidPrices": [50025, 50000, 49975, 49950, 49925],
-        "bidQtys": [10, 20, 30, 40, 50],
-        "buyers": [1, 2, 3, 4, 5],
-        "askPrices": [50075, 50100, 50125, 50150, 50175],
-        "askQtys": [15, 25, 35, 45, 55],
-        "sellers": [1, 2, 3, 4, 5],
-        "averageTradePrice": 50050,
-        "open": 49500,
-        "high": 50250,
-        "low": 49425,
-        "close": 49800,
-        "totalBuyQty": 1500,
-        "totalSellQty": 1750,
-        "volume": 90000,
-    }
-    broker = _pocketful(monkeypatch, [book])
-    depth, elapsed = timed(lambda: broker._get_market_depth_websocket("SBIN", "NSE"))
-    assert elapsed < 0.8
-    assert depth["bids"][4] == {"price": 499.25, "quantity": 50, "orders": 5}
-    assert depth["totalsellqty"] == 1750
+# Pocketful answers quotes and depth over REST since its new API, so it has no
+# feed wait to return early from: test/test_pocketful_data.py covers it.
 
 
 # ---------------------------------------------------------------- Tradejini
@@ -435,149 +317,3 @@ def test_tradejini_batch_waits_for_open_interest_on_a_derivative(monkeypatch):
     broker._process_multiquotes_batch([{"symbol": "NIFTYFUT", "exchange": "NFO"}])
     since_subscribe = time.monotonic() - stream.subscribed_at
     assert since_subscribe >= 2.0
-
-
-# ---------------------------------------------------------------- Nubra
-
-
-class _NubraSocket:
-    """NubraWebSocket's caches and subscribe calls, with a timed feed."""
-
-    def __init__(self, delay=0.1):
-        self.is_connected = True
-        self.last_quotes = {}
-        self.last_depth = {}
-        self.delay = delay
-        self.depth_packets = {}
-        self.quote_packets = {}
-
-    def _deliver(self, store, key, packets):
-        def put(packet):
-            store.setdefault(key, {}).update(packet)
-
-        for i, packet in enumerate(packets):
-            later(self.delay * (i + 1), lambda p=packet: put(p))
-
-    def subscribe_orderbook(self, ref_ids):
-        for ref in ref_ids:
-            self._deliver(self.last_depth, ref, self.depth_packets.get(ref, []))
-        return True
-
-    def subscribe_index(self, symbols, exchange="NSE"):
-        for sym in symbols:
-            key = (exchange, sym.upper())
-            self._deliver(self.last_quotes, key, self.quote_packets.get(key, []))
-        return True
-
-    def subscribe_ohlcv(self, symbols, interval, exchange="NSE"):
-        return self.subscribe_index(symbols, exchange)
-
-    def change_orderbook_depth(self, depth=5):
-        return True
-
-    def subscribe_greeks(self, ref_ids):
-        return True
-
-    def unsubscribe_orderbook(self, ref_ids):
-        return True
-
-    def unsubscribe_greeks(self, ref_ids):
-        return True
-
-    def unsubscribe_index(self, symbols, exchange="NSE"):
-        return True
-
-    def unsubscribe_ohlcv(self, symbols, interval, exchange="NSE"):
-        return True
-
-    def get_quote(self, exchange, symbol):
-        return self.last_quotes.get((exchange, symbol.upper()))
-
-    def get_market_depth(self, ref_id):
-        return self.last_depth.get(ref_id)
-
-
-def _nubra_book(levels=5, ltp=500.5):
-    return {
-        "ltp": ltp,
-        "ltq": 7,
-        "volume": 90000,
-        "bids": [{"price": 500.25 - i, "quantity": 10} for i in range(levels)]
-        + [{"price": 0, "quantity": 0}] * (5 - levels),
-        "asks": [{"price": 500.75 + i, "quantity": 20} for i in range(levels)]
-        + [{"price": 0, "quantity": 0}] * (5 - levels),
-        "totalbuyqty": 10 * levels,
-        "totalsellqty": 20 * levels,
-    }
-
-
-def _nubra(monkeypatch, socket):
-    broker = nubra.BrokerData("tok")
-    monkeypatch.setattr(broker, "get_websocket", lambda force_new=False: socket, raising=False)
-    monkeypatch.setattr(nubra, "get_token", lambda symbol, exchange: "2885")
-    monkeypatch.setattr(nubra, "get_br_symbol", lambda symbol, exchange: symbol)
-    return broker
-
-
-def test_nubra_depth_answers_once_the_book_and_open_interest_are_in(monkeypatch):
-    socket = _NubraSocket(delay=0.05)
-    socket.depth_packets[2885] = [_nubra_book(), {"oi": 4500}]
-    broker = _nubra(monkeypatch, socket)
-    depth, elapsed = timed(lambda: broker._get_depth_via_websocket("NIFTY26SEP25000CE", "NFO"))
-    assert elapsed < 0.4, f"waited {elapsed:.2f}s"
-    assert depth["oi"] == 4500 and depth["bids"][4]["price"] == 496.25
-
-
-def test_nubra_depth_without_open_interest_is_read_on_the_half_second(monkeypatch):
-    socket = _NubraSocket(delay=0.05)
-    socket.depth_packets[2885] = [_nubra_book()]
-    broker = _nubra(monkeypatch, socket)
-    depth, elapsed = timed(lambda: broker._get_depth_via_websocket("SBIN", "NSE"))
-    assert elapsed >= 0.5
-    assert depth["oi"] == 0 and depth["ltp"] == 500.5
-
-
-def test_nubra_depth_does_not_stop_on_a_shallow_first_book(monkeypatch):
-    """The request turns five levels on; a book from before that is not the answer."""
-    socket = _NubraSocket(delay=0.05)
-    socket.depth_packets[2885] = [_nubra_book(levels=1), {"oi": 4500}]
-    broker = _nubra(monkeypatch, socket)
-    _, elapsed = timed(lambda: broker._get_depth_via_websocket("NIFTY26SEP25000CE", "NFO"))
-    assert elapsed >= 0.5
-
-
-def test_nubra_instrument_quote_answers_from_the_index_channel_at_once(monkeypatch):
-    socket = _NubraSocket()
-    socket.quote_packets[("NSE", "SBIN")] = [
-        {"ltp": 500.5, "high": 502.5, "low": 494.25, "volume": 90000, "prev_close": 498.0}
-    ]
-    broker = _nubra(monkeypatch, socket)
-    quote, elapsed = timed(lambda: broker._get_quotes_via_websocket("SBIN", "NSE"))
-    assert elapsed < 1.0
-    assert quote["ltp"] == 500.5 and quote["prev_close"] == 498.0
-
-
-def test_nubra_index_quote_keeps_the_full_wait(monkeypatch):
-    monkeypatch.setattr(nubra, "_QUOTE_WAIT_SECONDS", 0.5)
-    socket = _NubraSocket()
-    socket.quote_packets[("NSE", "NIFTY")] = [{"ltp": 25000.0, "open": 24900.0}]
-    broker = _nubra(monkeypatch, socket)
-    quote, elapsed = timed(lambda: broker._get_quotes_via_websocket("NIFTY", "NSE_INDEX"))
-    assert elapsed >= 0.5
-    assert quote["ltp"] == 25000.0
-
-
-def test_nubra_batch_of_options_ends_when_every_book_is_complete(monkeypatch):
-    socket = _NubraSocket(delay=0.05)
-    tokens = {"CE": 101, "PE": 102}
-    for token in tokens.values():
-        socket.depth_packets[token] = [_nubra_book(), {"oi": token}]
-    broker = _nubra(monkeypatch, socket)
-    monkeypatch.setattr(nubra, "get_token", lambda symbol, exchange: str(tokens[symbol]))
-    quotes, elapsed = timed(
-        lambda: broker.get_multiquotes(
-            [{"symbol": "CE", "exchange": "NFO"}, {"symbol": "PE", "exchange": "NFO"}]
-        )
-    )
-    assert elapsed < 1.0, f"waited {elapsed:.2f}s"
-    assert sorted(q["data"]["oi"] for q in quotes) == [101, 102]

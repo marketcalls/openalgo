@@ -51,6 +51,25 @@ test.describe('Navigation - Mobile', () => {
   })
 })
 
+test('the charts open at their former address, with the symbol the link names', async ({ page }) => {
+  await page.route('**/auth/session-status', (route) =>
+    route.fulfill({
+      json: { status: 'success', logged_in: true, authenticated: true, broker: 'angel' },
+    })
+  )
+  // The page drops the symbol from its address once it has read it.
+  const visited: string[] = []
+  page.on('framenavigated', (frame) => {
+    const { pathname, search } = new URL(frame.url())
+    visited.push(pathname + search)
+  })
+
+  await page.goto('/trading?symbol=SBIN&exchange=NSE')
+
+  await expect(page).toHaveURL(/\/charts(\?|$)/)
+  expect(visited).toContain('/charts?symbol=SBIN&exchange=NSE')
+})
+
 test.describe('Navigation - Responsive', () => {
   test('should adapt layout when resizing viewport', async ({ page }) => {
     await page.goto('/')

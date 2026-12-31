@@ -4,14 +4,14 @@
 
 ### Overview
 
-The OpenAlgo WebSocket protocol allows clients to receive **real-time market data** using a standardized and broker-agnostic interface. It supports data streaming for **LTP (Last Traded Price)**, **Quotes (OHLC + Volume)**, and **Market Depth** (up to 50 levels depending on broker capability).
+The OpenAlgo WebSocket protocol allows clients to receive **real-time market data** using a standardized and broker-agnostic interface. It supports data streaming for **LTP (Last Traded Price)**, **Quotes (OHLC + Volume)**, and **Market Depth** (up to 200 levels depending on broker capability).
 
 The protocol ensures efficient, scalable, and secure communication between client applications (such as trading bots, dashboards, or analytics tools) and the OpenAlgo platform. Authentication is handled using the OpenAlgo API key, and subscriptions are maintained per session.
 
 ### Version
 
 * Protocol Version: 1.0
-* Last Updated: May 28, 2025
+* Reference verified against this repository: November 6, 2026
 * Platform: OpenAlgo Trading Framework
 
 ### WebSocket URL
@@ -20,7 +20,7 @@ The protocol ensures efficient, scalable, and secure communication between clien
 ws://<host>:8765
 ```
 
-Replace `<host>` with the IP/domain of your OpenAlgo instance. For local development setups, use thee hostname as`127.0.0.1`
+Replace `<host>` with the IP/domain of your OpenAlgo instance. For local development setups, use the hostname `127.0.0.1`
 
 ```
 ws://127.0.0.1:8765
@@ -55,6 +55,82 @@ All WebSocket sessions must begin with API key authentication:
 
 On success, the server confirms authentication. On failure, the connection is closed or an error message is returned.
 
+### Signed-in devices
+
+The OpenAlgo mobile and TV apps sign in with a code instead of the API key
+([device sign-in](../userguide/device-sign-in.md)) and authenticate with the
+same access token they send to `/api/v1`:
+
+```json
+{
+  "action": "authenticate",
+  "access_token": "<the device's access token>"
+}
+```
+
+A message that carries `api_key` or `apikey` takes the API-key path whatever
+else it carries, so API-key clients see no change. Success names the method,
+the permissions and when the token lapses (epoch seconds):
+
+```json
+{
+  "type": "auth",
+  "status": "success",
+  "message": "Authentication successful",
+  "broker": "zerodha",
+  "user_id": "<username>",
+  "auth_method": "device",
+  "scopes": ["read:account", "read:market"],
+  "expires_at": 1764331200,
+  "supported_features": {"ltp": true, "quote": true, "depth": true}
+}
+```
+
+A refused token is answered with `AUTHENTICATION_ERROR` and a sentence ("Your
+device's sign-in has lapsed. Refresh it and connect again.", "This device was
+signed out. Sign in again from the app.", "Device sign-in is turned off on this
+server."); three refusals on one connection close it with 4401.
+
+**Re-authentication.** Before the token's `expires_at`, the app sends
+`authenticate` again with its new access token on the open connection. The
+subscriptions and the broker feed are kept; the answer is
+`{"type": "auth", "status": "success", "reauthenticated": true, "expires_at": ...}`,
+with `"dropped": [...]` naming any permission the new token no longer holds (its
+subscriptions are removed). A token of another device is refused.
+
+**Permissions per action.** A device connection may run only what it was given:
+
+| Action | Needs |
+|---|---|
+| `authenticate`, `ping`, `get_broker_info`, `get_supported_brokers` | Any valid device token |
+| `subscribe`, `unsubscribe`, `unsubscribe_all` | Market data (`read:market`) |
+| `subscribe_orders`, `unsubscribe_orders` | Account (`read:account`) |
+
+A refused action is answered with `NOT_PERMITTED` ("This device was not given
+market data access.", or account access); any action not in the table is
+refused for device connections.
+
+**No method switch.** A connection signed in with the API key that sends an
+`access_token`, or one signed in with a token that sends an API key, is
+answered `AUTHENTICATION_ERROR` "This connection is already signed in another
+way. Open a new connection." and keeps its current sign-in.
+
+**Close codes.**
+
+| Code | Reason | What the app does |
+|---|---|---|
+| 4401 | `sign-in expired`, `sign-in failed`, or `auth timeout` (no authentication within the grace window, for every client) | Refresh the token, reconnect and authenticate |
+| 4403 | `device signed out`, or `device sign-in turned off` (the admin turned it off on Admin, Device sign-in; nobody is signed out) | Do not retry the socket. One refresh tells which: `invalid_grant` is a sign-out, back to sign-in; a 404 means device sign-in is off, which discovery confirms |
+| 1012 | Broker credentials changed (a broker login, logout or the daily 03:00 logout) | Reconnect and authenticate, as an API-key client does |
+
+The proxy closes a device connection with 4401 once its token is more than 30
+seconds past `expires_at` (checked every 15 seconds), and with 4403 within a
+second of a sign-out on the Connected devices page, or of the admin turning
+device sign-in off (15 seconds at worst). The
+daily 03:00 logout treats device connections exactly like API-key ones: 1012,
+then `BROKER_ERROR` "No broker configuration found for user" on reconnect while
+the broker is logged out, and streaming again after the broker logs in.
+
 ### Data Modes
 
 Clients can subscribe to different types of market data using the `mode` parameter. Each mode corresponds to a specific level of detail:
@@ -63,11 +139,13 @@ Clients can subscribe to different types of market data using the `mode` paramet
 | ---- | -------------- | ------------------------------------------ |
 | 1    | **LTP Mode**   | Last traded price and timestamp only       |
 | 2    | **Quote Mode** | Includes OHLC, LTP, volume, change, etc.   |
-| 3    | **Depth Mode** | Includes buy/sell order book (5–50 levels) |
+| 3    | **Depth Mode** | Includes buy/sell order book (5–200 levels) |
 
 > Note: Mode 3 supports optional request field `depth` to define the number of
-> depth levels requested (for example 5, 20, 30 or 50). Actual support depends
-> on the broker. Modes may be sent as `1`/`2`/`3` or the case-insensitive labels
+> depth levels requested (5, 20, 30, 50 or 200). Actual support depends on the
+> broker and plan: Dhan 20, or 200 on Data APIs Pro; Upstox Plus 30; Fyers 50,
+> asked for as `TCS:50`; NSE and NFO only. See
+> [Depth levels](../api/websocket-streaming/depth.md#depth-levels-5-20-30-50-and-200). Modes may be sent as `1`/`2`/`3` or the case-insensitive labels
 > `LTP`/`Quote`/`Depth`.
 
 ### Subscription Format
@@ -174,6 +252,12 @@ result per symbol. If a broker refuses the requested depth, the wire shape is:
 `status` is `partial` when at least one symbol failed and `success` only when
 every requested symbol succeeded. Adapter messages are broker-specific; there
 is no standardized top-level error code for this case.
+
+### Field availability and SDK normalization
+
+The examples below illustrate raw server frames, not a universal field set. Quote/Depth values depend on the broker, instrument and data already received. Sahi omits OHLC/previous close because they are absent from its feed. Groww publishes available values from its merged stream cache and commonly has only LTP. Indices can lack tradable depth and volume. Read optional fields without inventing zero-valued prices or quantities. REST snapshots may expose different fields and use `prev_close` where the stream uses `close`.
+
+The pinned Python SDK 2.0.5 transforms raw frames: its Quote callback/cache fills a fixed field set with zero defaults; its Depth callback/cache keeps only `ltp`, `timestamp` and `depth`. Those SDK zeroes do not prove that the broker supplied a value. For full raw quote fields in Depth frames, consume this protocol directly. See [SDK contracts](<openalgo python sdk.md#websocket-connection-cache-and-field-behavior>).
 
 ### Market Data Format
 
@@ -299,10 +383,12 @@ rejected; `mode` is `live` (broker) or `analyze` (sandbox).
 
 Sources: dedicated broker order feeds (Zerodha, Dhan, Fyers, Upstox,
 AliceBlue, Definedge, IndMoney, Angel One, Nubra, Arrow, IIFL Capital, Kotak),
-REST-orderbook polling for brokers without push (Groww), and
-`/postback/<broker>` HTTPS
-webhooks on production deployments. If both a broker feed and a postback are
-configured, deduplicate on `orderid` + `order_status` + `filled_quantity`.
+REST-orderbook polling for brokers without push (Groww), and the
+`/postback/zerodha` HTTPS webhook on production deployments. Only Zerodha's
+postbacks are accepted, because only they are signed; postbacks from other
+brokers are refused and their updates come through the broker order feed. If
+both a broker feed and a postback are configured, deduplicate on `orderid` +
+`order_status` + `filled_quantity`.
 
 ### Heartbeat and Reconnection
 
@@ -311,19 +397,18 @@ configured, deduplicate on `orderid` + `order_status` + `filled_quantity`.
 * A compliant WebSocket library automatically answers control pings with pong
   frames. The JSON `{"action":"ping"}` / `{"type":"pong"}` exchange is an
   optional application-level latency probe, not the control-frame obligation.
-* After a disconnect, clients must re-authenticate and re-subscribe. A client
-  library may remember its own desired subscriptions and issue them again.
+* After a disconnect, clients must re-authenticate and re-subscribe. Python SDK 2.0.5 does this automatically by default (`auto_reconnect=True`) and replays its desired subscriptions; `disconnect()` stops it.
 * The server does not restore subscriptions for a disconnected client session;
   it removes that session's registry entries during cleanup.
 
 ### Security & Compliance
 
-* All clients must authenticate with an API key.
+* All clients must authenticate with an API key, or a signed-in device with its access token.
 * Unauthorized or malformed requests are rejected.
 * Rate limits may apply to prevent abuse.
 * TLS encryption recommended for production deployments.
 
-The OpenAlgo WebSocket feed provides a reliable and structured method for receiving real-time trading data. Proper mode selection and parsing allow efficient integration into trading algorithms and monitoring systems.
+The feed does not replay missed ticks or guarantee every exchange tick. The current proxy listener does not apply an LTP time throttle; broker cadence, mode fan-out and network delays affect freshness. Subscription success means the request was accepted, not that a fresh value has already arrived.
 
 
 ---

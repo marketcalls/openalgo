@@ -12,9 +12,11 @@ import {
   isRowClick,
   ROW,
   ROW_ACTIVE,
+  SideTag,
   SymbolCell,
-  sideClass,
+  TABLE,
   TD,
+  TD_CODE,
   TD_NUM,
   TH,
   TH_NUM,
@@ -30,7 +32,7 @@ interface Props {
 
 export function TradesTable({ trades, activeSymbol, onPick, isLoading }: Props) {
   return (
-    <table className="w-full border-collapse text-sm">
+    <table className={TABLE}>
       <thead>
         <tr>
           <th scope="col" className={TH}>
@@ -61,7 +63,9 @@ export function TradesTable({ trades, activeSymbol, onPick, isLoading }: Props) 
       </thead>
       <tbody>
         {trades.length === 0 && (
-          <EmptyRows colSpan={8}>{isLoading ? 'Loading trades' : 'No trades today.'}</EmptyRows>
+          <EmptyRows colSpan={8} loading={isLoading}>
+            {isLoading ? 'Loading trades' : 'No trades today.'}
+          </EmptyRows>
         )}
         {trades.map((t, i) => {
           const active = isActiveRow(activeSymbol, t)
@@ -69,19 +73,20 @@ export function TradesTable({ trades, activeSymbol, onPick, isLoading }: Props) 
             <tr
               // A partial fill reports the same order id twice, so the key
               // needs the time and the position in the list as well.
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- order id and time repeat across partial fills, so no field is unique; the row and SymbolCell hold no state, so a shifted position only redraws text
               key={`${t.orderid}-${t.timestamp}-${i}`}
               className={cn(ROW, active && ROW_ACTIVE)}
               onClick={(e) => {
                 if (isRowClick(e)) onPick({ symbol: t.symbol, exchange: t.exchange })
               }}
             >
-              <td className={cn(TD, 'tabular-nums text-muted-foreground')}>
-                {formatTime(t.timestamp)}
-              </td>
+              <td className={cn(TD_NUM, 'text-left text-text-2')}>{formatTime(t.timestamp)}</td>
               <SymbolCell symbol={t.symbol} exchange={t.exchange} active={active} onPick={onPick} />
-              <td className={cn(TD, 'text-muted-foreground')}>{t.exchange}</td>
-              <td className={cn(TD, 'font-medium', sideClass(t.action))}>{t.action}</td>
-              <td className={cn(TD, 'text-muted-foreground')}>{t.product}</td>
+              <td className={TD_CODE}>{t.exchange}</td>
+              <td className={TD}>
+                <SideTag action={t.action} />
+              </td>
+              <td className={TD_CODE}>{t.product}</td>
               <td className={TD_NUM}>{t.quantity}</td>
               <td className={TD_NUM}>{fmt2(t.average_price)}</td>
               <td className={TD_NUM}>{fmt2(t.trade_value)}</td>

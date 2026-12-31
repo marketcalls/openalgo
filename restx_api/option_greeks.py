@@ -77,6 +77,14 @@ class OptionGreeks(Resource):
                 "rho": 0.001234
             }
         }
+
+        From the expiry cut-off (15:30 for NFO and BFO, when the settlement
+        price is fixed) to the close of that day's session the response is
+        still a success: it carries intrinsic_value, time_value is 0,
+        implied_volatility is null, delta is 1 or -1 for an in-the-money leg
+        that is settled by delivery and 0 otherwise, the other Greeks are 0,
+        and note says which price decided in or out of the money. After that
+        close the response is an error: "Option has expired on DD-Mon-YYYY".
         """
         try:
             # Get request data

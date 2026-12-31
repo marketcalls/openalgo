@@ -8,6 +8,7 @@ from datetime import date, datetime
 from typing import Any
 
 from database.market_calendar_db import (
+    IST,
     SUPPORTED_EXCHANGES,
     get_holidays_by_year,
     get_market_timings_for_date,
@@ -38,7 +39,7 @@ def get_holidays(year: int | None = None) -> tuple[bool, dict[str, Any], int]:
     try:
         # Default to current year if not provided
         if year is None:
-            year = datetime.now().year
+            year = datetime.now(IST).year
 
         # Validate year
         if year < 2020 or year > 2050:

@@ -33,7 +33,7 @@ open http://127.0.0.1:5000
 2. [Broker Integration](#2-broker-integration)
 3. [Market Data](#3-market-data)
 4. [Trading Operations](#4-trading-operations)
-5. [P&L Calculations](#5-pnl-calculations)
+5. [P&L Calculations](#5-pl-calculations)
 6. [Sandbox Mode](#6-sandbox-mode)
 7. [WebSocket & Real-time](#7-websocket--real-time)
 8. [Strategies & Webhooks](#8-strategies--webhooks)
@@ -498,7 +498,9 @@ open http://127.0.0.1:5000
 |------|-------|----------|--------|
 | Light theme | Select light | Light colors | [ ] |
 | Dark theme | Select dark | Dark colors | [ ] |
-| System theme | Set system | Matches OS | [ ] |
+| Accent | Profile > Theme, choose Magenta, Violet or Ink | Accent changes on every page | [ ] |
+| Navigation | Profile > Theme, choose Side rail, then Top bar | Menu moves; choice kept after reload | [ ] |
+| Analyzer look | Switch to Analyze | Petrol ground, cyan accent, dashed hairlines; theme toggle disabled | [ ] |
 | Persist theme | Refresh page | Theme retained | [ ] |
 
 ### 11.3 Form Validation

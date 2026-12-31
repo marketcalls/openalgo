@@ -17,24 +17,24 @@ interface OpenPositionNodeProps {
 
 export const OpenPositionNode = memo(({ data, selected }: OpenPositionNodeProps) => {
   return (
-    <div className={cn('workflow-node min-w-[110px] border-l-primary', selected && 'selected')}>
+    <div className={cn('workflow-node', selected && 'selected')}>
       <Handle type="target" position={Position.Top} className="!top-0 !-translate-y-1/2" />
-      <div className="p-2">
-        <div className="mb-1.5 flex items-center gap-1.5">
-          <div className="flex h-5 w-5 items-center justify-center rounded bg-primary/20 text-primary">
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
+          <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
             <Briefcase className="h-3 w-3" />
           </div>
           <div>
-            <div className="text-xs font-medium leading-tight">Position</div>
-            <div className="text-[9px] text-muted-foreground">{data.exchange || 'NSE'}</div>
+            <div className="text-sm leading-5 font-medium">Position</div>
+            <div className="text-xs text-text-2">{data.exchange || 'NSE'}</div>
           </div>
         </div>
         <div className="space-y-1">
-          <div className="flex items-center justify-between rounded bg-muted/50 px-1.5 py-1">
-            <span className="text-[10px] text-muted-foreground">Symbol</span>
-            <span className="mono-data text-[10px] font-medium">{data.symbol || '-'}</span>
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs text-text-2">Symbol</span>
+            <span className="mono-data text-xs font-medium">{data.symbol || '--'}</span>
           </div>
-          <div className="text-center text-[9px] text-muted-foreground">
+          <div className="text-center text-xs text-text-2">
             {data.product || defaultProductForExchange(data.exchange)}
           </div>
         </div>

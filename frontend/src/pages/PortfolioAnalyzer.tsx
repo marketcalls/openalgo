@@ -10,15 +10,36 @@
  * performance — the broker says what is held now, never when it was bought.
  * Stated plainly rather than left for the reader to assume the stronger claim.
  */
+import { CircleAlert, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
-import {
-  analyseHoldings,
-  type HoldingsAnalysis,
-  type PriceSource,
-} from '@/api/portfolio'
+import { analyseHoldings, type HoldingsAnalysis, type PriceSource } from '@/api/portfolio'
 import { CrisisChart } from '@/components/portfolio/CrisisChart'
+import { CorrelationLegend, HeadRow, ReportTable } from '@/components/portfolio/ReportParts'
+import { correlationColour, MISSING } from '@/components/portfolio/reportFormat'
+import {
+  Notice,
+  Panel,
+  ScoreBar,
+  StatStrip,
+  ToolHeader,
+  ToolPage,
+} from '@/components/portfolio/ToolParts'
+import {
+  CHART,
+  FIELD,
+  INSET,
+  MICRO,
+  NOTE,
+  RULE,
+  SELECT_FIELD_SM,
+  SPLIT_XL,
+  STACKED,
+  TBODY_ROW,
+  TD,
+  tdNum,
+  th,
+} from '@/components/portfolio/toolClasses'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -28,44 +49,32 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useAuthStore } from '@/stores/authStore'
-import { cn } from '@/lib/utils'
 import { healthGradeTone } from '@/lib/portfolioRequest'
+import { formatIndian } from '@/lib/trading/format'
+import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/authStore'
 
-const inr = (v: number) =>
-  `₹${v.toLocaleString('en-IN', { maximumFractionDigits: 2, minimumFractionDigits: 2 })}`
+const inr = (v: number) => `₹${formatIndian(v, 2)}`
 const pct = (v: number | null | undefined, dp = 2) =>
-  v === null || v === undefined ? '-' : `${(v * 100).toFixed(dp)}%`
+  v === null || v === undefined ? MISSING : `${formatIndian(v * 100, dp)}%`
 const num = (v: number | null | undefined, dp = 2) =>
-  v === null || v === undefined ? '-' : v.toFixed(dp)
+  v === null || v === undefined ? MISSING : formatIndian(v, dp)
 
-function Metric({
-  label,
-  value,
-  sub,
-  tone,
-}: {
-  label: string
-  value: string
-  sub?: string
-  tone?: 'good' | 'bad'
-}) {
+/** A column the phone folds into the Symbol and P&L cells of the Holdings table. */
+const PHONE_HIDDEN = 'max-md:hidden'
+
+/** A holding's weight, in the warning tone above 30% of the account. */
+function HoldingWeight({ weight, className }: { weight: number; className?: string }) {
   return (
-    <Card>
-      <CardContent className="p-4">
-        <div className="text-xs font-medium text-muted-foreground">{label}</div>
-        <div
-          className={cn(
-            'mt-1 text-2xl font-semibold tabular-nums',
-            tone === 'good' && 'text-emerald-500',
-            tone === 'bad' && 'text-rose-500'
-          )}
-        >
-          {value}
-        </div>
-        {sub && <div className="mt-0.5 text-xs text-muted-foreground">{sub}</div>}
-      </CardContent>
-    </Card>
+    <span
+      className={cn(
+        'rounded-sm px-1.5 py-0.5 font-mono text-xs tabular-nums',
+        weight > 0.3 ? 'bg-warning-soft text-warning' : 'text-text-2',
+        className
+      )}
+    >
+      {pct(weight, 1)}
+    </span>
   )
 }
 
@@ -108,233 +117,265 @@ export default function PortfolioAnalyzer() {
   const m = result?.analysis?.metrics
 
   return (
-    <div className="container mx-auto space-y-4 p-4">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Portfolio Analyzer</h1>
-          <p className="text-sm text-muted-foreground">
-            Your live holdings, graded: concentration, co-movement, drawdown
-            resilience and how they behaved in past crises.
-          </p>
-        </div>
-        <div className="flex items-end gap-3">
-          <div>
-            <Label className="text-xs">Lookback (days)</Label>
-            <Input
-              className="w-28"
-              type="number"
-              value={lookback}
-              onChange={(e) => setLookback(Number(e.target.value))}
-            />
+    <ToolPage>
+      <ToolHeader
+        title="Portfolio Analyzer"
+        description="Your live holdings, graded: concentration, co-movement, drawdown resilience and how they behaved in past crises."
+        actions={
+          <div className="flex w-full flex-wrap items-end gap-2 md:w-auto">
+            <div className="min-w-0 flex-1 space-y-1.5 md:flex-none">
+              <Label className={MICRO}>Lookback (days)</Label>
+              <Input
+                className={cn(FIELD, 'text-right font-mono md:h-8 md:w-28')}
+                type="number"
+                value={lookback}
+                onChange={(e) => setLookback(Number(e.target.value))}
+              />
+            </div>
+            <div className="min-w-0 flex-1 space-y-1.5 md:flex-none">
+              <Label className={MICRO}>Data source</Label>
+              <Select value={source} onValueChange={(v) => setSource(v as PriceSource)}>
+                <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-40')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="db">Historify (local)</SelectItem>
+                  <SelectItem value="api">Broker API</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <Button className="h-11 max-md:w-full md:h-8" onClick={run} disabled={busy}>
+              {busy ? 'Analysing…' : 'Analyse Holdings'}
+            </Button>
           </div>
-          <div>
-            <Label className="text-xs">Data source</Label>
-            <Select value={source} onValueChange={(v) => setSource(v as PriceSource)}>
-              <SelectTrigger className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="db">Historify (local)</SelectItem>
-                <SelectItem value="api">Broker API</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <Button onClick={run} disabled={busy}>
-            {busy ? 'Analysing…' : 'Analyse Holdings'}
-          </Button>
-        </div>
-      </div>
+        }
+      />
 
       {error && (
-        <Card className="border-rose-500/40">
-          <CardContent className="p-4 text-sm text-rose-500">{error}</CardContent>
-        </Card>
+        <div className="p-3 xl:p-4">
+          <Notice tone="loss">
+            <CircleAlert aria-hidden="true" />
+            <div>{error}</div>
+          </Notice>
+        </div>
       )}
 
       {result && s && (
         <>
-          <div className="grid gap-3 md:grid-cols-5">
-            <Metric
-              label="Worth Today"
-              value={inr(s.current)}
-              sub={`${s.count} holdings`}
-            />
-            <Metric
-              label="Invested"
-              value={s.invested === null ? '-' : inr(s.invested)}
-              sub={s.invested === null ? 'broker reports no average price' : undefined}
-            />
-            <Metric
-              label="Total P&L"
-              value={inr(s.pnl)}
-              sub={
-                s.pnl_pct === null
-                  ? 'percent needs a cost basis'
-                  : `${s.pnl_pct.toFixed(2)}%`
-              }
-              tone={s.pnl >= 0 ? 'good' : 'bad'}
-            />
-            <Metric
-              label="Health"
-              value={health?.grade ? `${health.score}/100 (${health.grade})` : '-'}
-              sub={health ? `${health.pillars.length} pillars, formulas shown` : undefined}
-              tone={healthGradeTone(health?.grade)}
-            />
-            <Metric
-              label="Effective Bets"
-              value={
-                result.analysis
-                  ? String(result.analysis.structure.effective_bets)
-                  : '-'
-              }
-              sub={`from ${s.count} names`}
-            />
-          </div>
-
-          {s.has_cost_basis === false && (
-            <Card className="border-amber-500/40">
-              <CardContent className="p-4 text-sm">
-                <span className="font-medium text-amber-500">No cost basis: </span>
-                your broker returns holdings without an average price, so invested
-                value and return percentages cannot be computed. Everything that
-                depends on current value, weights, concentration, co-movement,
-                health and risk, is unaffected, and the P&amp;L shown is the
-                broker's own figure.
-              </CardContent>
-            </Card>
-          )}
-
-          {result.skipped.length > 0 && (
-            <Card className="border-amber-500/40">
-              <CardContent className="p-4 text-sm">
-                <span className="font-medium text-amber-500">Not analysed: </span>
-                {result.skipped.join(', ')}, held on an exchange this tool does not
-                price. They are listed below but excluded from the figures above.
-              </CardContent>
-            </Card>
-          )}
-
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">Holdings</CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="border-b text-xs text-muted-foreground">
-                    <tr>
-                      <th className="p-3 text-left">Symbol</th>
-                      <th className="p-3 text-right">Weight</th>
-                      <th className="p-3 text-right">Qty</th>
-                      <th className="p-3 text-right">Avg</th>
-                      <th className="p-3 text-right">Live</th>
-                      <th className="p-3 text-right">Invested</th>
-                      <th className="p-3 text-right">Current</th>
-                      <th className="p-3 text-right">P&amp;L</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {s.holdings.map((h) => (
-                      <tr key={`${h.symbol}-${h.exchange}`} className="border-b last:border-0">
-                        <td className="p-3">
-                          <div className="font-medium">{h.symbol}</div>
-                          <div className="text-xs text-muted-foreground">
-                            {h.exchange}
-                            {h.product ? ` · ${h.product}` : ''}
-                          </div>
-                        </td>
-                        <td className="p-3 text-right">
-                          <span
-                            className={cn(
-                              'rounded px-1.5 py-0.5 text-xs tabular-nums',
-                              h.weight > 0.3
-                                ? 'bg-amber-500/15 text-amber-500'
-                                : 'text-muted-foreground'
-                            )}
-                          >
-                            {pct(h.weight, 1)}
-                          </span>
-                        </td>
-                        <td className="p-3 text-right tabular-nums">{h.quantity}</td>
-                        <td className="p-3 text-right tabular-nums text-muted-foreground">
-                          {h.average_price > 0 ? h.average_price.toFixed(2) : '-'}
-                        </td>
-                        <td className="p-3 text-right tabular-nums">
-                          {h.last_price.toFixed(2)}
-                        </td>
-                        <td className="p-3 text-right tabular-nums text-muted-foreground">
-                          {h.invested > 0 ? inr(h.invested) : '-'}
-                        </td>
-                        <td className="p-3 text-right tabular-nums">{inr(h.current)}</td>
-                        <td
-                          className={cn(
-                            'p-3 text-right tabular-nums',
-                            h.pnl >= 0 ? 'text-emerald-500' : 'text-rose-500'
-                          )}
-                        >
-                          {inr(h.pnl)}
-                          {h.pnl_pct !== null && (
-                            <div className="text-xs">{h.pnl_pct.toFixed(2)}%</div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
-          </Card>
+          <StatStrip
+            // Three to a row on a portrait tablet, so a lakh figure with paise keeps one line.
+            cols="grid-cols-2 md:grid-cols-3 lg:grid-cols-5"
+            items={[
+              { label: 'Worth Today', value: inr(s.current), sub: `${s.count} holdings` },
+              {
+                label: 'Invested',
+                value: s.invested === null ? MISSING : inr(s.invested),
+                sub: s.invested === null ? 'broker reports no average price' : undefined,
+              },
+              {
+                label: 'Total P&L',
+                value: inr(s.pnl),
+                sub: s.pnl_pct === null ? 'percent needs a cost basis' : `${s.pnl_pct.toFixed(2)}%`,
+                tone: s.pnl >= 0 ? 'good' : 'bad',
+              },
+              {
+                label: 'Health',
+                value: health?.grade ? `${health.score}/100 (${health.grade})` : MISSING,
+                sub: health ? `${health.pillars.length} pillars, formulas shown` : undefined,
+                tone: healthGradeTone(health?.grade),
+              },
+              {
+                label: 'Effective Bets',
+                value: result.analysis ? String(result.analysis.structure.effective_bets) : MISSING,
+                sub: `from ${s.count} names`,
+              },
+            ]}
+          />
 
           {m && (
-            <div className="grid gap-3 md:grid-cols-5">
-              <Metric label="CAGR" value={pct(m.cagr)} sub={`over ${lookback} days`} />
-              <Metric label="Volatility" value={pct(m.volatility)} />
-              <Metric label="Sharpe" value={num(m.sharpe)} />
-              <Metric label="Max Drawdown" value={pct(m.max_drawdown)} tone="bad" />
-              <Metric label="Value at Risk" value={pct(m.value_at_risk)} />
+            <StatStrip
+              cols="grid-cols-2 md:grid-cols-5"
+              items={[
+                { label: 'CAGR', value: pct(m.cagr), sub: `over ${lookback} days` },
+                { label: 'Volatility', value: pct(m.volatility) },
+                { label: 'Sharpe', value: num(m.sharpe) },
+                { label: 'Max Drawdown', value: pct(m.max_drawdown), tone: 'bad' },
+                { label: 'Value at Risk', value: pct(m.value_at_risk) },
+              ]}
+            />
+          )}
+
+          {(s.has_cost_basis === false || result.skipped.length > 0) && (
+            <div className="flex flex-col gap-2 p-3 xl:p-4">
+              {s.has_cost_basis === false && (
+                <Notice tone="warning">
+                  <TriangleAlert aria-hidden="true" />
+                  <div>
+                    <span className="text-warning font-medium">No cost basis: </span>
+                    your broker returns holdings without an average price, so invested value and
+                    return percentages cannot be computed. Everything that depends on current value,
+                    weights, concentration, co-movement, health and risk, is unaffected, and the
+                    P&amp;L shown is the broker's own figure.
+                  </div>
+                </Notice>
+              )}
+
+              {result.skipped.length > 0 && (
+                <Notice tone="warning">
+                  <TriangleAlert aria-hidden="true" />
+                  <div>
+                    <span className="text-warning font-medium">Not analysed: </span>
+                    {result.skipped.join(', ')}, held on an exchange this tool does not price. They
+                    are listed below but excluded from the figures above.
+                  </div>
+                </Notice>
+              )}
             </div>
           )}
 
-          {result.analysis?.asset_returns?.length ? (
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">Asset Returns</CardTitle>
-                <p className="text-sm text-muted-foreground">
-                  Each holding on its own, close to close. A window longer than the
-                  available history shows n/a rather than a since-inception figure
-                  dressed up as a five-year return.
-                </p>
-              </CardHeader>
-              <CardContent className="p-0">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm">
-                    <thead className="border-b text-xs text-muted-foreground">
-                      <tr>
-                        <th className="p-3 text-left">Symbol</th>
-                        {(['1W', '1M', '3M', '1Y', '3Y', '5Y'] as const).map((w) => (
-                          <th key={w} className="p-3 text-right">
-                            {w}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
+          <Panel className={STACKED} title="Holdings">
+            {/* Phones fold the table into two columns: the symbol with its weight, exchange
+                and the quantity line, beside P&L with Current under it, so a phone shows
+                every figure the table has. */}
+            <ReportTable>
+              <HeadRow>
+                <th className={th()}>Symbol</th>
+                <th className={cn(th('right'), PHONE_HIDDEN)}>Weight</th>
+                <th className={cn(th('right'), PHONE_HIDDEN)}>Qty</th>
+                <th className={cn(th('right'), PHONE_HIDDEN)}>Avg</th>
+                <th className={cn(th('right'), PHONE_HIDDEN)}>Live</th>
+                <th className={cn(th('right'), PHONE_HIDDEN)}>Invested</th>
+                <th className={cn(th('right'), PHONE_HIDDEN)}>Current</th>
+                <th className={th('right')}>P&amp;L</th>
+              </HeadRow>
+              <tbody>
+                {s.holdings.map((h) => {
+                  const avg = h.average_price > 0 ? formatIndian(h.average_price, 2) : MISSING
+                  const invested = h.invested > 0 ? inr(h.invested) : MISSING
+                  return (
+                    <tr key={`${h.symbol}-${h.exchange}`} className={TBODY_ROW}>
+                      <td className={cn(TD, 'md:whitespace-nowrap')}>
+                        <div className="flex items-baseline gap-2">
+                          <span className="font-mono font-medium [overflow-wrap:anywhere]">
+                            {h.symbol}
+                          </span>
+                          <HoldingWeight weight={h.weight} className="md:hidden" />
+                        </div>
+                        <div className="text-text-3 text-xs leading-4">
+                          {h.exchange}
+                          {h.product ? ` · ${h.product}` : ''}
+                        </div>
+                        <dl className="text-text-2 mt-0.5 flex flex-wrap gap-x-3 text-xs leading-4 md:hidden">
+                          {(
+                            [
+                              ['Qty', formatIndian(h.quantity, 0)],
+                              ['Avg', avg],
+                              ['Live', formatIndian(h.last_price, 2)],
+                              ['Invested', invested],
+                            ] as const
+                          ).map(([label, value]) => (
+                            <div key={label} className="flex gap-1">
+                              <dt className="text-text-3">{label}</dt>
+                              <dd className="font-mono tabular-nums">{value}</dd>
+                            </div>
+                          ))}
+                        </dl>
+                      </td>
+                      <td className={cn(tdNum, PHONE_HIDDEN)}>
+                        <HoldingWeight weight={h.weight} />
+                      </td>
+                      <td className={cn(tdNum, PHONE_HIDDEN)}>{formatIndian(h.quantity, 0)}</td>
+                      <td className={cn(tdNum, 'text-text-2', PHONE_HIDDEN)}>{avg}</td>
+                      <td className={cn(tdNum, PHONE_HIDDEN)}>{formatIndian(h.last_price, 2)}</td>
+                      <td className={cn(tdNum, 'text-text-2', PHONE_HIDDEN)}>{invested}</td>
+                      <td className={cn(tdNum, PHONE_HIDDEN)}>{inr(h.current)}</td>
+                      <td
+                        className={cn(
+                          tdNum,
+                          'align-top whitespace-nowrap md:align-middle',
+                          h.pnl >= 0 ? 'text-profit' : 'text-loss'
+                        )}
+                      >
+                        {inr(h.pnl)}
+                        {h.pnl_pct !== null && (
+                          <div className="text-xs">{h.pnl_pct.toFixed(2)}%</div>
+                        )}
+                        <div className="text-text-2 text-xs leading-4 md:hidden">
+                          <span className="text-text-3">Current </span>
+                          {inr(h.current)}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </ReportTable>
+          </Panel>
+
+          {health && (
+            <Panel
+              className={STACKED}
+              title="Health Breakdown"
+              note="Every pillar shows its inputs and formula, so the grade can be argued with rather than merely believed."
+            >
+              {/* Cells draw their own right and bottom rules; the frame clips the outer ones. */}
+              <div className="mt-2 overflow-hidden">
+                <div className="-mr-px -mb-px grid md:grid-cols-2 xl:grid-cols-3">
+                  {health.pillars.map((p) => (
+                    <div
+                      key={p.key}
+                      className={cn('border-t border-r border-line py-3', INSET, RULE)}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-foreground text-sm font-medium">{p.label}</span>
+                        <span className="text-text-2 font-mono text-sm tabular-nums">
+                          {p.score === null ? 'not measured' : `${p.score}/100`}
+                        </span>
+                      </div>
+                      {p.score !== null && <ScoreBar className="mt-1.5" score={p.score} />}
+                      <p className="text-foreground mt-2 text-sm leading-5">{p.comment}</p>
+                      <p className="text-text-2 mt-1 text-xs leading-4">{p.formula}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </Panel>
+          )}
+
+          {result.analysis?.asset_returns?.length ||
+          result.analysis?.correlation?.symbols?.length ? (
+            <div className={cn(SPLIT_XL, 'xl:grid-cols-2')}>
+              {result.analysis?.asset_returns?.length ? (
+                <Panel
+                  title="Asset Returns"
+                  note="Each holding on its own, close to close. A window longer than the available history shows n/a rather than a since-inception figure dressed up as a five-year return."
+                >
+                  <ReportTable>
+                    <HeadRow>
+                      <th className={th()}>Symbol</th>
+                      {(['1W', '1M', '3M', '1Y', '3Y', '5Y'] as const).map((w) => (
+                        <th key={w} className={th('right')}>
+                          {w}
+                        </th>
+                      ))}
+                    </HeadRow>
                     <tbody>
                       {result.analysis.asset_returns.map((a) => (
-                        <tr key={a.symbol} className="border-b last:border-0">
-                          <td className="p-3 font-medium">{a.symbol}</td>
+                        <tr key={a.symbol} className={TBODY_ROW}>
+                          <td className={cn(TD, 'font-mono font-medium')}>{a.symbol}</td>
                           {(['1W', '1M', '3M', '1Y', '3Y', '5Y'] as const).map((w) => {
                             const v = a[w]
                             return (
-                              <td key={w} className="p-1.5 text-right">
+                              <td key={w} className="p-1 text-right">
                                 {v === null ? (
-                                  <span className="text-xs text-muted-foreground">n/a</span>
+                                  <span className="text-text-3 text-xs">n/a</span>
                                 ) : (
                                   <span
                                     className={cn(
-                                      'inline-block w-full rounded px-2 py-1 text-right tabular-nums',
+                                      'inline-block w-full rounded-sm px-2 py-1 text-right font-mono text-xs tabular-nums',
                                       v >= 0
-                                        ? 'bg-emerald-500/15 text-emerald-400'
-                                        : 'bg-rose-500/15 text-rose-400'
+                                        ? 'bg-profit-soft text-profit'
+                                        : 'bg-loss-soft text-loss'
                                     )}
                                     style={{
                                       // Stronger colour for a bigger move, so the
@@ -352,178 +393,123 @@ export default function PortfolioAnalyzer() {
                         </tr>
                       ))}
                     </tbody>
-                  </table>
-                </div>
-              </CardContent>
-            </Card>
-          ) : null}
+                  </ReportTable>
+                </Panel>
+              ) : null}
 
-          {result.analysis?.correlation?.symbols?.length ? (
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">Asset Correlation Matrix</CardTitle>
-                <p className="text-sm text-muted-foreground">
-                  How each pair moved together over the lookback. Holdings that move
-                  as one are a single bet however many names they carry.
-                </p>
-              </CardHeader>
-              <CardContent>
-                <div className="overflow-x-auto">
-                  <table className="border-separate border-spacing-0.5 text-xs">
-                    <thead>
-                      <tr>
-                        <th className="p-2" />
-                        {result.analysis.correlation.symbols.map((c) => (
-                          <th key={c} className="p-2 font-medium text-muted-foreground">
-                            {c}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {result.analysis.correlation.symbols.map((row, i) => (
-                        <tr key={row}>
-                          <td className="whitespace-nowrap p-2 font-medium text-muted-foreground">
-                            {row}
-                          </td>
-                          {result.analysis?.correlation.symbols.map((col, j) => {
-                            const v = result.analysis?.correlation.matrix[i]?.[j] ?? null
-                            return (
-                              <td
-                                key={col}
-                                title={
-                                  v === null
-                                    ? 'too little overlap to measure'
-                                    : `${row} vs ${col}: ${v.toFixed(2)}`
-                                }
-                                className="min-w-16 rounded p-2 text-center tabular-nums"
-                                style={{
-                                  background:
-                                    v === null
-                                      ? 'transparent'
-                                      : `rgba(34,197,94,${Math.min(Math.abs(v), 1) * 0.7})`,
-                                }}
-                              >
-                                {v === null ? '-' : v.toFixed(2)}
-                              </td>
-                            )
-                          })}
+              {result.analysis?.correlation?.symbols?.length ? (
+                <Panel
+                  title="Asset Correlation Matrix"
+                  actions={<CorrelationLegend />}
+                  note="How each pair moved together over the lookback. Holdings that move as one are a single bet however many names they carry."
+                >
+                  <div className={cn('overflow-x-auto', CHART)}>
+                    <table className="border-separate border-spacing-0.5 text-xs">
+                      <thead>
+                        <tr>
+                          <th className="p-2" />
+                          {result.analysis.correlation.symbols.map((c) => (
+                            <th key={c} className="text-text-2 p-2 font-mono font-medium">
+                              {c}
+                            </th>
+                          ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </CardContent>
-            </Card>
-          ) : null}
-
-          {health && (
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">Health Breakdown</CardTitle>
-                <p className="text-sm text-muted-foreground">
-                  Every pillar shows its inputs and formula, so the grade can be argued
-                  with rather than merely believed.
-                </p>
-              </CardHeader>
-              <CardContent className="space-y-2">
-                {health.pillars.map((p) => (
-                  <div key={p.key} className="rounded-md border p-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-medium">{p.label}</span>
-                      <span className="text-sm tabular-nums text-muted-foreground">
-                        {p.score === null ? 'not measured' : `${p.score}/100`}
-                      </span>
-                    </div>
-                    {p.score !== null && (
-                      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded bg-muted">
-                        <div
-                          className={cn(
-                            'h-full rounded',
-                            p.score >= 70
-                              ? 'bg-emerald-500'
-                              : p.score >= 40
-                                ? 'bg-amber-500'
-                                : 'bg-rose-500'
-                          )}
-                          style={{ width: `${p.score}%` }}
-                        />
-                      </div>
-                    )}
-                    <p className="mt-2 text-sm">{p.comment}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{p.formula}</p>
+                      </thead>
+                      <tbody>
+                        {result.analysis.correlation.symbols.map((row, i) => (
+                          <tr key={row}>
+                            <td className="text-text-2 p-2 font-mono font-medium whitespace-nowrap">
+                              {row}
+                            </td>
+                            {result.analysis?.correlation.symbols.map((col, j) => {
+                              const v = result.analysis?.correlation.matrix[i]?.[j] ?? null
+                              return (
+                                <td
+                                  key={col}
+                                  title={
+                                    v === null
+                                      ? 'too little overlap to measure'
+                                      : `${row} vs ${col}: ${v.toFixed(2)}`
+                                  }
+                                  className="text-foreground h-12 min-w-16 rounded-sm border border-grid p-2 text-center font-mono tabular-nums"
+                                  style={{ background: correlationColour(v) }}
+                                >
+                                  {v === null ? MISSING : v.toFixed(2)}
+                                </td>
+                              )
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                ))}
-              </CardContent>
-            </Card>
-          )}
+                </Panel>
+              ) : null}
+            </div>
+          ) : null}
 
           {result.analysis?.crisis?.periods?.length ? (
             <>
               {result.analysis.crisis.summary && (
-                <div className="grid gap-3 md:grid-cols-3">
-                  <Metric
-                    label="Crises Covered"
-                    value={String(result.analysis.crisis.summary.count)}
-                    sub={`inside the ${lookback}-day lookback`}
-                  />
-                  <Metric
-                    label="Beat the Benchmark"
-                    value={pct(result.analysis.crisis.summary.hit_rate, 0)}
-                    sub="of those periods"
-                    tone={
-                      (result.analysis.crisis.summary.hit_rate ?? 0) >= 0.5
-                        ? 'good'
-                        : 'bad'
-                    }
-                  />
-                  <Metric
-                    label="Worst Crisis"
-                    value={pct(result.analysis.crisis.summary.worst)}
-                    tone="bad"
-                  />
-                </div>
+                <StatStrip
+                  cols="grid-cols-1 md:grid-cols-3"
+                  items={[
+                    {
+                      label: 'Crises Covered',
+                      value: String(result.analysis.crisis.summary.count),
+                      sub: `inside the ${lookback}-day lookback`,
+                    },
+                    {
+                      label: 'Beat the Benchmark',
+                      value: pct(result.analysis.crisis.summary.hit_rate, 0),
+                      sub: 'of those periods',
+                      tone: (result.analysis.crisis.summary.hit_rate ?? 0) >= 0.5 ? 'good' : 'bad',
+                    },
+                    {
+                      label: 'Worst Crisis',
+                      value: pct(result.analysis.crisis.summary.worst),
+                      tone: 'bad',
+                    },
+                  ]}
+                />
               )}
 
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-base">In Past Crises</CardTitle>
-                  <p className="text-sm text-muted-foreground">
-                    How these same weights would have fared, with the window each one
-                    ran over and how long it lasted. Only crises inside the lookback
-                    appear, widen it to see more.
-                  </p>
-                </CardHeader>
-                <CardContent>
+              <Panel
+                className={STACKED}
+                title="In Past Crises"
+                note="How these same weights would have fared, with the window each one ran over and how long it lasted. Only crises inside the lookback appear, widen it to see more."
+              >
+                <div className={CHART}>
                   <CrisisChart periods={result.analysis.crisis.periods} />
-                </CardContent>
-              </Card>
+                </div>
+              </Panel>
             </>
           ) : null}
 
-          <p className="text-xs text-muted-foreground">{result.meta.basis}</p>
+          <p className={cn(NOTE, 'text-text-3 py-3', INSET)}>{result.meta.basis}</p>
           {result.analysis_error && (
-            <Card className="border-amber-500/40">
-              <CardContent className="space-y-1 p-4 text-sm">
+            <div className="px-3 pb-3 xl:px-4 xl:pb-4">
+              <Notice tone="warning" className="space-y-1">
+                <TriangleAlert aria-hidden="true" />
                 <div>
-                  <span className="font-medium text-amber-500">
+                  <span className="text-warning font-medium">
                     Historical analysis unavailable:{' '}
                   </span>
                   {result.analysis_error}
                 </div>
                 {source === 'db' && (
-                  <div className="text-xs text-muted-foreground">
-                    A real account usually holds something nobody has ingested.
-                    Switch the data source to <strong>Broker API</strong> and run
-                    again, slower and rate limited, but it covers every symbol you
-                    own. The figures above do not depend on this and are unaffected.
+                  <div className="text-text-2 text-xs leading-4">
+                    A real account usually holds something nobody has ingested. Switch the data
+                    source to <strong>Broker API</strong> and run again, slower and rate limited,
+                    but it covers every symbol you own. The figures above do not depend on this and
+                    are unaffected.
                   </div>
                 )}
-              </CardContent>
-            </Card>
+              </Notice>
+            </div>
           )}
         </>
       )}
-    </div>
+    </ToolPage>
   )
 }

@@ -36,6 +36,7 @@ logger = get_logger(__name__)
 # (module path, attribute name) for every scoped_session in the project.
 SCOPED_SESSION_MODULES = [
     ("database.auth_db", "db_session"),
+    ("database.broker_keys_db", "db_session"),
     ("database.traffic_db", "logs_session"),
     ("database.apilog_db", "db_session"),
     ("database.latency_db", "latency_session"),
@@ -52,6 +53,7 @@ SCOPED_SESSION_MODULES = [
     ("database.scalping_db", "db_session"),
     ("database.watchlist_db", "db_session"),
     ("database.alert_log_db", "db_session"),
+    ("database.alert_channels_db", "db_session"),
     ("database.leverage_db", "db_session"),
     ("database.strategy_portfolio_db", "db_session"),
     ("database.market_calendar_db", "db_session"),
@@ -60,8 +62,10 @@ SCOPED_SESSION_MODULES = [
     ("database.strategy_book_db", "db_session"),
     ("database.strategy_module_db", "db_session"),
     ("database.oauth_db", "db_session"),
+    ("database.device_auth_db", "db_session"),
     ("database.whatsapp_db", "db_session"),
     ("database.agent_db", "db_session"),
+    ("database.chart_sync_db", "db_session"),
 ]
 
 

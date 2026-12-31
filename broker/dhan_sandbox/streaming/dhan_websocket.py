@@ -6,6 +6,7 @@ Based on Dhan V2 API documentation with proper binary packet parsing.
 import asyncio
 import json
 import os
+import random
 import struct
 import threading
 import time
@@ -2102,8 +2103,6 @@ class DhanWebSocket:
             except struct.error as e:
                 logger.error(f"Error processing 20-level depth message (struct error): {e}")
                 logger.error(f"Exception type: {type(e).__name__}")
-                if "header" in locals():
-                    logger.error(f"Header hex: {header.hex()}")
                 logger.error(f"Full message length: {len(message)}")
                 # Log which parsing step failed
                 logger.error(f"msg_length parsed: {'msg_length' in locals()}")

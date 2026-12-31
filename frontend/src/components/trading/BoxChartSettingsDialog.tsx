@@ -18,16 +18,33 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
 } from 'react'
+import { Button } from '@/components/ui/button'
 import type { ChartSettingsPairField, ChartSettingsRequest } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
 import { ColorPairRow } from './ChartSettingsDialog'
-import { CONTROL } from './IndicatorSettingsDialog'
+import { CloseButton } from './dialogs/DialogParts'
+import {
+  FIELD,
+  FOOTER,
+  FOOTER_ACTIONS,
+  HEADER,
+  MICRO,
+  PANEL,
+  RADIO,
+  RULE,
+  SCRIM,
+  TITLE as TITLE_CLASS,
+  TOUCH,
+  TOUCH_BUTTON,
+} from './dialogs/dialogLook'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 
 type Value = string | number | boolean
 export type BoxChartType = 'renko' | 'point-figure'
@@ -119,14 +136,17 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
     setLengthText(asText(next['transform.atrPeriod'] ?? 14))
   }, [req])
 
+  // The latest onClose, without listening again each time the host passes a
+  // new one.
+  const close = useEffectEvent(onClose)
   useLayoutEffect(() => {
     if (!req) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [req, onClose])
+  }, [req])
 
   // A modal takes the keyboard while it is open and hands it back when it
   // closes, so Tab cannot wander into the chart controls it covers.
@@ -227,27 +247,27 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
     setLengthText(asText(next['transform.atrPeriod'] ?? 14))
   }
 
-  const heading = (text: string) => (
-    <div className="col-span-2 pt-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-      {text}
-    </div>
-  )
+  const heading = (text: string) => <div className={cn(MICRO, 'col-span-2')}>{text}</div>
   const error = (fieldId: string, message: string | null) =>
     message && (
       <p
         id={`${fieldId}-error`}
         aria-live="polite"
-        className="col-span-2 -mt-2 text-[11px] text-destructive"
+        className="col-span-2 -mt-2 pl-6 text-xs leading-4 text-loss"
       >
         {message}
       </p>
     )
+  // Every label keeps the colour rows' checkbox lane, so the column lines up.
+  const labelClass = 'min-w-0 pl-6 text-sm leading-5 text-foreground'
+  const group =
+    'grid grid-cols-[minmax(0,1fr)_170px] items-center gap-x-5 @max-xs:grid-cols-[minmax(0,1fr)_120px] @max-xs:gap-x-3'
   const unit = mode === 'percent' || mode === 'atrPercent' ? '%' : mode === 'atr' ? 'x ATR' : ''
   const reversal = Number(values['transform.reversal'] ?? 3)
 
   return (
     <div
-      className="absolute inset-0 z-40 flex items-center justify-center bg-black/50"
+      className={SCRIM}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="presentation"
     >
@@ -258,42 +278,34 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
         aria-labelledby={`${id}-title`}
         tabIndex={-1}
         onKeyDown={keepFocus}
-        className="flex max-h-[92%] w-[380px] flex-col rounded-lg border bg-popover shadow-2xl outline-none"
+        className={cn(PANEL, 'w-[380px] outline-none')}
       >
-        <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-3">
-          <h3 id={`${id}-title`} className="text-[15px] font-semibold tracking-tight">
+        <div className={HEADER}>
+          <h3 id={`${id}-title`} className={TITLE_CLASS}>
             {TITLE[type]}
           </h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="-mr-1 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+          <CloseButton onClick={onClose} />
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto border-t px-4 py-3">
-          <div className="grid grid-cols-[minmax(0,1fr)_170px] items-center gap-x-5 gap-y-3">
-            {colorRows.length > 0 && heading('Colors')}
-            {colorRows.map((row) => (
-              <ColorPairRow key={row.key} field={row} values={values} onChange={set} />
-            ))}
+        <div
+          className={cn(
+            'flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto border-t px-5 pt-4 pb-5',
+            RULE
+          )}
+        >
+          {colorRows.length > 0 && (
+            <div className={cn(group, 'gap-y-2')}>
+              {heading('Colors')}
+              {colorRows.map((row) => (
+                <ColorPairRow key={row.key} field={row} values={values} onChange={set} />
+              ))}
+            </div>
+          )}
 
+          <div className={cn(group, 'gap-y-3')}>
             {heading(type === 'renko' ? 'Brick size' : 'Box size')}
             <fieldset
-              className="col-span-2 m-0 flex min-w-0 flex-wrap gap-1.5 border-0 p-0"
+              className="col-span-2 m-0 flex min-w-0 flex-wrap gap-1 border-0 p-0"
               aria-label="Percent presets"
             >
               {PRESETS[type].map((p) => {
@@ -305,10 +317,10 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
                     aria-pressed={on}
                     onClick={() => preset(p)}
                     className={cn(
-                      'h-6 rounded border px-2 text-[12px] tabular-nums transition-colors',
+                      'h-6 rounded-sm border px-2 font-mono text-xs leading-4 tabular-nums transition-colors duration-120 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:h-11 max-md:px-3',
                       on
-                        ? 'border-primary bg-primary/15 text-foreground'
-                        : 'border-border text-muted-foreground hover:border-foreground/40 hover:text-foreground'
+                        ? 'border-brand bg-brand-soft text-foreground'
+                        : 'border-edge text-text-2 hover:border-text-2 hover:text-foreground'
                     )}
                   >
                     {presetText(p)}
@@ -317,10 +329,10 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
               })}
             </fieldset>
 
-            <label htmlFor={`${id}-size`} className="text-[13px] text-muted-foreground">
+            <label htmlFor={`${id}-size`} className={labelClass}>
               Size
             </label>
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 items-center gap-2">
               <input
                 id={`${id}-size`}
                 type="text"
@@ -333,16 +345,18 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
                 aria-invalid={sizeError ? true : undefined}
                 aria-describedby={sizeError ? `${id}-size-error` : undefined}
                 className={cn(
-                  CONTROL,
-                  'w-full min-w-0 tabular-nums',
-                  sizeError && 'border-destructive'
+                  FIELD,
+                  'w-full min-w-0 text-right font-mono tabular-nums',
+                  sizeError && 'border-loss'
                 )}
               />
-              {unit && <span className="shrink-0 text-[12px] text-muted-foreground">{unit}</span>}
+              {unit && (
+                <span className="shrink-0 font-mono text-xs leading-4 text-text-3">{unit}</span>
+              )}
             </div>
             {error(`${id}-size`, sizeError)}
 
-            <label htmlFor={`${id}-mode`} className="text-[13px] text-muted-foreground">
+            <label htmlFor={`${id}-mode`} className={labelClass}>
               Measured as
             </label>
             <Select id={`${id}-mode`} value={mode} onChange={(v) => chooseMode(v as Mode)}>
@@ -355,7 +369,7 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
 
             {usesAtr(mode) && (
               <>
-                <label htmlFor={`${id}-length`} className="text-[13px] text-muted-foreground">
+                <label htmlFor={`${id}-length`} className={labelClass}>
                   ATR length
                 </label>
                 <input
@@ -368,19 +382,21 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
                   aria-invalid={lengthError ? true : undefined}
                   aria-describedby={lengthError ? `${id}-length-error` : undefined}
                   className={cn(
-                    CONTROL,
-                    'w-full min-w-0 tabular-nums',
-                    lengthError && 'border-destructive'
+                    FIELD,
+                    'w-full min-w-0 text-right font-mono tabular-nums',
+                    lengthError && 'border-loss'
                   )}
                 />
                 {error(`${id}-length`, lengthError)}
               </>
             )}
+          </div>
 
+          <div className={cn(group, 'gap-y-3')}>
             {heading('Construction')}
             {type === 'point-figure' && (
               <>
-                <label htmlFor={`${id}-reversal`} className="text-[13px] text-muted-foreground">
+                <label htmlFor={`${id}-reversal`} className={labelClass}>
                   Reversal
                 </label>
                 <Select
@@ -396,24 +412,34 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
                 </Select>
               </>
             )}
-            <span className="text-[13px] text-muted-foreground" id={`${id}-prices`}>
+            <span className={cn(labelClass, 'self-start')} id={`${id}-prices`}>
               Prices
             </span>
-            <div className="flex flex-col gap-1" role="radiogroup" aria-labelledby={`${id}-prices`}>
+            <div
+              className="flex flex-col gap-2 pt-0.5"
+              role="radiogroup"
+              aria-labelledby={`${id}-prices`}
+            >
               {(
                 [
                   ['close', 'Close only'],
                   ['hl', 'High and low'],
                 ] as const
               ).map(([value, label]) => (
-                <label key={value} className="flex items-center gap-2 text-[13px]">
+                <label
+                  key={value}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-2 text-sm leading-5 text-foreground',
+                    TOUCH
+                  )}
+                >
                   <input
                     type="radio"
                     name={`${id}-method`}
                     value={value}
                     checked={values['transform.method'] === value}
                     onChange={() => set('transform.method', value)}
-                    className="accent-primary"
+                    className={RADIO}
                   />
                   {label}
                 </label>
@@ -422,9 +448,11 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-2.5">
-          <button
+        <div className={FOOTER}>
+          <Button
             type="button"
+            variant="ghost"
+            className={TOUCH_BUTTON}
             disabled={!deviates}
             onClick={reset}
             title={
@@ -432,25 +460,16 @@ export function BoxChartSettingsDialog({ type, req, onApply, onClose }: Props) {
                 ? 'Restore the size, construction and colours to their defaults'
                 : 'Already at the defaults'
             }
-            className="rounded px-2 py-1 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
           >
             Reset to defaults
-          </button>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded border border-foreground/25 px-3.5 py-1 text-[13px] transition-colors hover:border-foreground/50 hover:bg-accent"
-            >
+          </Button>
+          <div className={FOOTER_ACTIONS}>
+            <Button type="button" variant="outline" onClick={onClose} className={TOUCH_BUTTON}>
               Cancel
-            </button>
-            <button
-              type="button"
-              onClick={apply}
-              className="rounded bg-foreground px-5 py-1 text-[13px] font-medium text-background transition-opacity hover:opacity-90"
-            >
+            </Button>
+            <Button type="button" onClick={apply} className={TOUCH_BUTTON}>
               Ok
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -471,22 +490,15 @@ function Select({
   children: ReactNode
 }) {
   return (
-    <div className="relative w-full">
+    <SelectFrame className="w-full">
       <select
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={cn(CONTROL, 'w-full appearance-none pr-7')}
+        className={cn(FIELD, FRAMED_SELECT, 'cursor-pointer truncate')}
       >
         {children}
       </select>
-      <svg
-        viewBox="0 0 10 10"
-        className="pointer-events-none absolute right-2 top-1/2 h-2.5 w-2.5 -translate-y-1/2 text-muted-foreground"
-        aria-hidden="true"
-      >
-        <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth={1.5} />
-      </svg>
-    </div>
+    </SelectFrame>
   )
 }

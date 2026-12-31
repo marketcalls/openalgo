@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { COMPARISON_SCALES, type ComparisonScale } from '@/lib/trading/comparisonScale'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import type { SearchRow, TerminalComparisonState } from '@/lib/trading/terminal'
 import { cn } from '@/lib/utils'
+import { FIELD } from './dialogs/dialogLook'
 import { SymbolSearchDialog } from './SymbolSearchDialog'
+import { FRAMED_SELECT, SelectFrame } from './shell/SelectFrame'
 import { Tip } from './Tip'
 import { MenuChevron, TB_BTN, TB_COUNT, TB_LABEL_WIDE } from './toolbarStyles'
 
@@ -49,12 +52,17 @@ export function ComparisonMenu({
       alive.current = false
     }
   }, [])
-  useEffect(() => {
+  // Disabling the button closes both menus, and they stay closed once it is
+  // enabled again. Done while rendering, so they are never drawn open over a
+  // disabled button for a frame.
+  const [wasDisabled, setWasDisabled] = useState(disabled)
+  if (disabled !== wasDisabled) {
+    setWasDisabled(disabled)
     if (disabled) {
       setOpen(false)
       setSearchOpen(false)
     }
-  }, [disabled])
+  }
   const add = useCallback(
     (row: SearchRow) => {
       if (disabled || row.expression) return
@@ -77,7 +85,7 @@ export function ComparisonMenu({
   }
   const scale = COMPARISON_SCALES.find((item) => item.value === state.mode) ?? COMPARISON_SCALES[0]
   const action =
-    'shrink-0 rounded px-1 py-0.5 text-muted-foreground hover:bg-accent hover:text-foreground'
+    'h-6 shrink-0 rounded-sm px-1.5 text-xs leading-4 font-medium text-text-2 transition-colors duration-120 hover:bg-raised hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring active:bg-pressed max-md:h-11 max-md:px-3'
 
   return (
     <>
@@ -102,83 +110,94 @@ export function ComparisonMenu({
             </button>
           </PopoverTrigger>
         </Tip>
-        <PopoverContent align="start" container={container} className="w-80 space-y-3 p-3">
+        <PopoverContent
+          align="start"
+          container={container}
+          className="w-80 max-w-[calc(100vw-16px)] space-y-3 p-3"
+        >
           <div className="flex items-center justify-between gap-3">
-            <span className="text-sm font-medium">Comparisons</span>
-            <button
+            <span className="text-sm leading-5 font-medium text-foreground">Comparisons</span>
+            <Button
               type="button"
-              className="rounded border px-2 py-1 text-xs hover:bg-accent"
+              variant="outline"
+              size="xs"
+              className="max-md:h-11 max-md:px-3"
               onClick={() => {
                 setOpen(false)
                 setSearchOpen(true)
               }}
             >
               Add comparison
-            </button>
+            </Button>
           </div>
           <div className="space-y-1">
-            <label className="flex items-center justify-between gap-3 text-xs">
+            <label className="flex items-center justify-between gap-3 text-xs leading-4 font-medium text-foreground">
               Scale
-              <select
-                aria-label="Comparison scale"
-                aria-describedby={hintId}
-                value={state.mode}
-                onChange={(event) => onModeChange(event.target.value as ComparisonScale)}
-                className="rounded border bg-background px-2 py-1"
-              >
-                {COMPARISON_SCALES.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </select>
+              <SelectFrame className="w-40 shrink-0">
+                <select
+                  aria-label="Comparison scale"
+                  aria-describedby={hintId}
+                  value={state.mode}
+                  onChange={(event) => onModeChange(event.target.value as ComparisonScale)}
+                  className={cn(FIELD, FRAMED_SELECT, 'cursor-pointer truncate')}
+                >
+                  {COMPARISON_SCALES.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </SelectFrame>
             </label>
-            <p id={hintId} className="text-[11px] text-muted-foreground">
+            <p id={hintId} className="text-xs leading-4 text-text-3">
               {scale.hint}
             </p>
           </div>
           {state.items.length === 0 && (
-            <p className="text-xs text-muted-foreground">Add symbols to compare with this chart.</p>
+            <p className="text-xs leading-4 text-text-2">Add symbols to compare with this chart.</p>
           )}
-          <ul className="max-h-64 space-y-2 overflow-y-auto">
+          <ul
+            className={cn(
+              'max-h-64 space-y-2 overflow-y-auto',
+              // Solid in every look: a rule inside one popover, not a
+              // boundary between panels, so it does not turn dashed.
+              state.items.length > 0 && 'border-t border-line pt-3'
+            )}
+          >
             {state.items.map((item) => (
-              <li key={item.id} className="flex items-start gap-2 text-xs">
-                <span
-                  className={cn(
-                    'mt-1 h-2 w-2 shrink-0 rounded-full',
-                    !item.visible && 'opacity-30'
-                  )}
-                  style={{ backgroundColor: item.color }}
-                  aria-hidden="true"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className={cn('break-words', !item.visible && 'text-muted-foreground')}>
+              <li key={item.id} className="flex items-start gap-2 text-xs leading-4">
+                <span className="flex h-6 shrink-0 items-center" aria-hidden="true">
+                  <span
+                    className={cn('size-2 rounded-full', !item.visible && 'opacity-30')}
+                    style={{ backgroundColor: item.color }}
+                  />
+                </span>
+                <div className="min-w-0 flex-1 py-1">
+                  <p
+                    className={cn(
+                      'font-mono font-medium break-words',
+                      item.visible ? 'text-foreground' : 'text-text-3'
+                    )}
+                  >
                     {item.label}
                   </p>
                   {item.status === 'ready' && item.visible && item.close !== undefined && (
-                    <p className="tabular-nums text-muted-foreground">
+                    <p className="flex flex-wrap gap-x-2 font-mono tabular-nums text-text-2">
                       {price(item.close)}
                       {item.change !== undefined && (
-                        <span
-                          className={cn(
-                            'ml-1.5',
-                            item.change >= 0
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400'
-                          )}
-                        >
+                        <span className={item.change >= 0 ? 'text-profit' : 'text-loss'}>
                           {item.change >= 0 ? '+' : ''}
                           {item.change.toFixed(2)}%
                         </span>
                       )}
                     </p>
                   )}
-                  {!item.visible && <p className="text-muted-foreground">Hidden</p>}
+                  {!item.visible && <p className="text-text-3">Hidden</p>}
                   {item.status === 'loading' && (
-                    <output className="block text-muted-foreground">Loading history</output>
+                    <output className="block text-text-2">Loading history</output>
                   )}
                   {item.status === 'error' && (
-                    <p role="alert" className="text-destructive">
+                    <p role="alert" className="text-loss">
                       {item.error || 'Comparison history unavailable'}
                     </p>
                   )}
@@ -216,7 +235,7 @@ export function ComparisonMenu({
             ))}
           </ul>
           {error && (
-            <p role="alert" className="text-xs text-destructive">
+            <p role="alert" className="text-xs leading-4 text-loss">
               {error}
             </p>
           )}

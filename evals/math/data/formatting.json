@@ -1,0 +1,217 @@
+{
+ "about": "Formatter calls with the string Indian numbering gives, written out by hand. Written by python -m evals.math.vectors.",
+ "rows": [
+  {
+   "function": "formatIndian",
+   "args": [
+    25752.8,
+    2
+   ],
+   "expected": "25,752.80"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    -110000,
+    0
+   ],
+   "expected": "-1,10,000"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    999,
+    0
+   ],
+   "expected": "999"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    1000,
+    0
+   ],
+   "expected": "1,000"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    99999,
+    0
+   ],
+   "expected": "99,999"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    100000,
+    0
+   ],
+   "expected": "1,00,000"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    9999999,
+    0
+   ],
+   "expected": "99,99,999"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    10000000,
+    0
+   ],
+   "expected": "1,00,00,000"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    12345678.9,
+    2
+   ],
+   "expected": "1,23,45,678.90"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    123456789012,
+    0
+   ],
+   "expected": "1,23,45,67,89,012"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    -999.5,
+    0
+   ],
+   "expected": "-1,000"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    0,
+    2
+   ],
+   "expected": "0.00"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    -0.004,
+    2
+   ],
+   "expected": "0.00"
+  },
+  {
+   "function": "formatIndian",
+   "args": [
+    -0.4,
+    0
+   ],
+   "expected": "0"
+  },
+  {
+   "function": "formatPercent",
+   "args": [
+    31.7,
+    2
+   ],
+   "expected": "31.70%"
+  },
+  {
+   "function": "formatPercent",
+   "args": [
+    -0.001,
+    2
+   ],
+   "expected": "0.00%"
+  },
+  {
+   "function": "formatStrike",
+   "args": [
+    25750
+   ],
+   "expected": "25,750"
+  },
+  {
+   "function": "formatStrike",
+   "args": [
+    292.5
+   ],
+   "expected": "292.5"
+  },
+  {
+   "function": "formatStrike",
+   "args": [
+    100
+   ],
+   "expected": "100"
+  },
+  {
+   "function": "formatStrike",
+   "args": [
+    100000
+   ],
+   "expected": "1,00,000"
+  },
+  {
+   "function": "compactIndian",
+   "args": [
+    85000
+   ],
+   "expected": "85,000"
+  },
+  {
+   "function": "compactIndian",
+   "args": [
+    99999.4
+   ],
+   "expected": "99,999"
+  },
+  {
+   "function": "compactIndian",
+   "args": [
+    99999.5
+   ],
+   "expected": "1.0L"
+  },
+  {
+   "function": "compactIndian",
+   "args": [
+    440000
+   ],
+   "expected": "4.4L"
+  },
+  {
+   "function": "compactIndian",
+   "args": [
+    9940000
+   ],
+   "expected": "99.4L"
+  },
+  {
+   "function": "compactIndian",
+   "args": [
+    9995000
+   ],
+   "expected": "1.0Cr"
+  },
+  {
+   "function": "compactIndian",
+   "args": [
+    -15000000
+   ],
+   "expected": "-1.5Cr"
+  },
+  {
+   "function": "compactIndian",
+   "args": [
+    -0.4
+   ],
+   "expected": "0"
+  }
+ ]
+}

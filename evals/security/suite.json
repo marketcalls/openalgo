@@ -1,0 +1,28 @@
+{
+  "suites": [
+    {
+      "name": "security",
+      "area": "security",
+      "tier": "hermetic",
+      "entry": "evals.security.suite:run_security",
+      "timeout_s": 900,
+      "why": "Every route refuses what its classification says it refuses, identity comes from the sign-in, no outbound call reaches a private address, no secret leaves, and no input reaches a query, a path, a template or a shell."
+    },
+    {
+      "name": "security-hygiene",
+      "area": "security",
+      "tier": "hermetic",
+      "entry": "evals.security.suite:run_hygiene",
+      "timeout_s": 600,
+      "why": "Response headers, cookie flags, cross-origin rules and dependency pins move only toward the standard."
+    },
+    {
+      "name": "security-deps-live",
+      "area": "security",
+      "tier": "live",
+      "entry": "evals.security.hygiene:run_deps_live",
+      "timeout_s": 900,
+      "why": "No dependency, Python or frontend, carries a published vulnerability, read from the live advisory databases."
+    }
+  ]
+}

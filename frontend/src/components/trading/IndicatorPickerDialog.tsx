@@ -19,9 +19,13 @@
  * clicked. Both degrade to empty if storage is unavailable rather than throwing
  * on the way into a dialog.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { ChromeIcon } from '@/lib/trading/glyphs'
 import { fileForScriptId } from '@/lib/trading/openscriptFiles'
 import { cn } from '@/lib/utils'
+import { CloseButton } from './dialogs/DialogParts'
+import { MICRO, PANEL, RULE, SCRIM, TOUCH } from './dialogs/dialogLook'
 
 export interface CatalogEntry {
   id: string
@@ -87,23 +91,33 @@ export function IndicatorPickerDialog({
   const searchRef = useRef<HTMLInputElement>(null)
 
   // Read storage on open, not on mount: another pane may have starred something
-  // since this dialog was last closed.
+  // since this dialog was last closed. Done while rendering, as the dialog
+  // opens, so it never paints the previous opening's query or stars for a
+  // frame; only the focus, which needs the element, waits for the effect.
+  const [shownOpen, setShownOpen] = useState(false)
+  if (open !== shownOpen) {
+    setShownOpen(open)
+    if (open) {
+      setFavourites(readIds(FAV_KEY))
+      setRecent(readIds(RECENT_KEY))
+      setQuery('')
+    }
+  }
   useEffect(() => {
-    if (!open) return
-    setFavourites(readIds(FAV_KEY))
-    setRecent(readIds(RECENT_KEY))
-    setQuery('')
-    searchRef.current?.focus()
+    if (open) searchRef.current?.focus()
   }, [open])
 
+  // Escape calls the newest `onClose` without the listener being added again
+  // each time a parent passes a new one.
+  const close = useEffectEvent(onClose)
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') close()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open])
 
   /**
    * The studies this trader wrote, told apart from the shipped library.
@@ -186,64 +200,56 @@ export function IndicatorPickerDialog({
       aria-label={`${label}, ${count} indicators`}
       aria-pressed={section === id}
       className={cn(
-        'flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-[13px] transition-colors',
-        section === id ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground'
+        'flex h-7 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-sm leading-5 whitespace-nowrap transition-colors duration-120 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring @max-lg:w-auto @max-lg:shrink-0',
+        TOUCH,
+        section === id
+          ? 'bg-pressed font-medium text-foreground'
+          : 'text-text-2 hover:bg-raised hover:text-foreground'
       )}
     >
       <span className="truncate">{label}</span>
-      <span className="shrink-0 text-[11px] tabular-nums opacity-60">{count}</span>
+      <span className="shrink-0 font-mono text-xs leading-4 font-normal tabular-nums text-text-3">
+        {count}
+      </span>
     </button>
   )
 
+  // In the folded row the headings stay, as small separators between the
+  // groups, so the row still says which sections are the trader's own.
   const heading = (text: string) => (
-    <div className="px-2 pb-1 pt-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+    <div
+      className={cn(
+        MICRO,
+        'px-2 pt-2 pb-1 @max-lg:shrink-0 @max-lg:self-center @max-lg:pt-0 @max-lg:pr-1 @max-lg:pb-0 @max-lg:pl-3 @max-lg:first:pl-1'
+      )}
+    >
       {text}
     </div>
   )
 
   return (
     <div
-      className="absolute inset-0 z-40 flex items-center justify-center bg-black/50"
+      className={SCRIM}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       role="presentation"
     >
-      <div className="flex h-[440px] max-h-[92%] w-[620px] max-w-[94%] flex-col rounded-lg border bg-popover shadow-2xl">
-        <div className="flex shrink-0 items-center justify-between px-4 pb-2 pt-3">
-          <h3 className="text-[15px] font-semibold tracking-tight">Indicators</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="-mr-1 rounded p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              className="h-4 w-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+      {/* The list column is the first `min-w-0` in the panel; the picker's
+          own tests find it that way, so the header and rail carry none. */}
+      {/* Narrower than 512, as on a phone, the rail turns into one row of
+          sections above the list, so the list keeps the width for names. The
+          group headings stay in that row, between their sections. */}
+      <div className={cn(PANEL, 'h-[440px] w-[620px] overflow-hidden')}>
+        <div className="flex shrink-0 items-center justify-between gap-3 pt-3 pr-3 pb-2 pl-4">
+          <h3 className="text-base leading-6 font-semibold text-foreground">Indicators</h3>
+          <CloseButton onClick={onClose} />
         </div>
 
-        <div className="shrink-0 px-4 pb-2">
+        <div className="shrink-0 px-4 pb-3">
           <div className="relative">
-            <svg
-              viewBox="0 0 24 24"
-              className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={1.8}
-              strokeLinecap="round"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
+            <ChromeIcon
+              id="search"
+              className="pointer-events-none absolute top-1/2 left-[9px] -translate-y-1/2 text-text-3"
+            />
             <input
               ref={searchRef}
               type="text"
@@ -251,14 +257,19 @@ export function IndicatorPickerDialog({
               onChange={(e) => setQuery(e.target.value)}
               placeholder={catalog.length ? `Search ${catalog.length} indicators` : 'Loading…'}
               aria-label="Search indicators"
-              className="h-8 w-full rounded border bg-background pl-7 pr-2 text-[13px] outline-none transition-colors focus:border-primary"
+              className="h-8 w-full rounded-md border border-edge bg-raised pr-[9px] pl-[33px] text-sm text-foreground outline-none transition-colors duration-120 placeholder:text-text-3 focus-visible:border-brand focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-md:h-11 max-md:text-base"
             />
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 border-t">
+        <div className={cn('flex min-h-0 flex-1 border-t @max-lg:flex-col', RULE)}>
           {/* Rail */}
-          <div className="w-[168px] shrink-0 overflow-y-auto border-r px-2 pb-3">
+          <div
+            className={cn(
+              'w-[168px] shrink-0 overflow-y-auto border-r px-2 pb-2 @max-lg:flex @max-lg:w-auto @max-lg:gap-1 @max-lg:overflow-x-auto @max-lg:overflow-y-hidden @max-lg:border-r-0 @max-lg:border-b @max-lg:px-3 @max-lg:py-1.5',
+              RULE
+            )}
+          >
             {heading('On this chart')}
             {railRow('active', 'Active', active.length)}
             {railRow('favourites', 'Favourites', favourites.length)}
@@ -271,11 +282,11 @@ export function IndicatorPickerDialog({
           </div>
 
           {/* List */}
-          <div className="min-w-0 flex-1 overflow-y-auto px-2 pb-3">
+          <div className="min-w-0 flex-1 overflow-y-auto pt-1 pr-3 pb-2 pl-2">
             {section === 'active' ? (
               <ActiveList active={active} onRemove={onRemove} onSettings={onSettings} />
             ) : shown.length === 0 ? (
-              <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">
+              <p className={EMPTY}>
                 {catalog.length === 0
                   ? 'Loading the indicator library…'
                   : filter
@@ -290,41 +301,39 @@ export function IndicatorPickerDialog({
               shown.map((d) => (
                 <div
                   key={d.id}
-                  className="group flex items-center gap-1 rounded px-1 hover:bg-accent/60"
+                  className={cn(
+                    'group flex h-7 items-center gap-1 rounded-md pr-2 pl-0.5 transition-colors duration-120 hover:bg-raised',
+                    TOUCH
+                  )}
                 >
                   <button
                     type="button"
                     onClick={() => toggleFavourite(d.id)}
                     aria-label={favSet.has(d.id) ? `Unstar ${d.name}` : `Star ${d.name}`}
                     aria-pressed={favSet.has(d.id)}
+                    // An empty star is the button's only mark, so it is drawn
+                    // in text-3, which keeps 3:1 against the panel in every look.
                     className={cn(
-                      'shrink-0 rounded p-1 transition-colors',
-                      favSet.has(d.id)
-                        ? 'text-primary'
-                        : 'text-muted-foreground/40 hover:text-muted-foreground'
+                      'flex size-6 shrink-0 items-center justify-center rounded-sm transition-colors duration-120 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring max-md:size-11',
+                      favSet.has(d.id) ? 'text-brand' : 'text-text-3 hover:text-text-2'
                     )}
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      className="h-3.5 w-3.5"
-                      fill={favSet.has(d.id) ? 'currentColor' : 'none'}
-                      stroke="currentColor"
-                      strokeWidth={1.6}
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.6 9.7l5.8-.8Z" />
-                    </svg>
+                    <ChromeIcon id={favSet.has(d.id) ? 'star-filled' : 'star'} />
                   </button>
                   <button
                     type="button"
                     onClick={() => add(d.id)}
-                    className="flex-1 truncate py-1.5 text-left text-[13px]"
+                    className="h-full min-w-0 flex-1 truncate rounded-sm text-left text-sm leading-5 text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                     title={`Add ${d.name}`}
                   >
                     {d.name}
                   </button>
-                  <span className="shrink-0 pr-1 text-[10px] uppercase tracking-wide text-muted-foreground/60 opacity-0 transition-opacity group-hover:opacity-100">
+                  <span
+                    className={cn(
+                      MICRO,
+                      'shrink-0 opacity-0 transition-opacity duration-120 group-hover:opacity-100'
+                    )}
+                  >
                     {d.category}
                   </span>
                 </div>
@@ -336,6 +345,9 @@ export function IndicatorPickerDialog({
     </div>
   )
 }
+
+/** The centred line a list shows when it has nothing to list. */
+const EMPTY = 'px-2 py-6 text-center text-sm leading-5 text-text-2'
 
 /**
  * The Active section is a different thing from the library and says so: these
@@ -353,31 +365,39 @@ function ActiveList({
   onSettings(id: string): void
 }) {
   if (active.length === 0) {
-    return (
-      <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">
-        No indicators on this chart yet.
-      </p>
-    )
+    return <p className={EMPTY}>No indicators on this chart yet.</p>
   }
   return (
     <>
       {active.map((i) => (
-        <div key={i.id} className="flex items-center gap-2 rounded px-2 hover:bg-accent/60">
-          <span className="flex-1 truncate py-1.5 text-[13px]">{i.name}</span>
-          <button
+        <div
+          key={i.id}
+          className={cn(
+            'flex h-8 items-center gap-1 rounded-md pr-1 pl-2 transition-colors duration-120 hover:bg-raised',
+            TOUCH
+          )}
+        >
+          <span className="min-w-0 flex-1 truncate text-sm leading-5 text-foreground">
+            {i.name}
+          </span>
+          <Button
             type="button"
+            variant="secondary"
+            size="xs"
             onClick={() => onSettings(i.id)}
-            className="shrink-0 rounded px-1.5 py-0.5 text-[12px] text-primary transition-colors hover:bg-accent"
+            className="max-md:h-11 max-md:px-3"
           >
             Settings
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="xs"
             onClick={() => onRemove(i.id)}
-            className="shrink-0 rounded px-1.5 py-0.5 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="max-md:h-11 max-md:px-3"
           >
             Remove
-          </button>
+          </Button>
         </div>
       ))}
     </>

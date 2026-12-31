@@ -6,7 +6,7 @@ OpenAlgo uses local persistence split by workload. Defaults come from `.sample.e
 
 | Store | Configuration | Default | Responsibility |
 |---|---|---|---|
-| Main | `DATABASE_URL` | `sqlite:///db/openalgo.db` | Users, auth, API keys, settings, strategies, Flow, calendar, messaging config, chart prefs, Action Center, scalping |
+| Main | `DATABASE_URL` | `sqlite:///db/openalgo.db` | Users, auth, API keys, settings, strategies, Flow, calendar, messaging config, chart prefs, Action Center, scalping, device sign-in, chart sync |
 | Traffic | `LOGS_DATABASE_URL` | `sqlite:///db/logs.db` | HTTP traffic, 404 activity, IP bans/security data |
 | Latency | `LATENCY_DATABASE_URL` | `sqlite:///db/latency.db` | API/broker timing telemetry |
 | Health | `HEALTH_DATABASE_URL` | `sqlite:///db/health.db` | FD, memory, DB, WebSocket, thread metrics |
@@ -26,14 +26,19 @@ The sample environment currently names `HISTORIFY_DATABASE_URL`, while `database
 | Module | Main tables/concern |
 |---|---|
 | `auth_db.py`, `user_db.py` | Broker auth, API keys, active sessions, login audit, local user |
+| `broker_keys_db.py` | Encrypted per-broker application keys and one-use pending-login digests |
 | `settings_db.py`, `leverage_db.py` | Analyzer and application settings |
 | `chartink_db.py`, `flow_db.py` | Automation definitions and executions |
 | `action_center_db.py` | Pending semi-auto requests and approval outcome |
 | `market_calendar_db.py`, `qty_freeze_db.py` | Exchange calendar and freeze quantities |
 | `telegram_db.py`, `whatsapp_db.py` | Bot configuration, linked users, notification state |
-| `oauth_db.py` | Remote MCP clients, tokens, audit/control state |
+| `oauth_db.py` | Remote MCP clients and refresh tokens; `oauth_signing_keys`, shared by Remote MCP and device sign-in |
+| `device_auth_db.py` | `device_auth_settings` (the Admin, Device sign-in row), `device_authorizations`, `device_grants`, `device_refresh_tokens` |
+| `chart_sync_db.py` | `chart_sync_state` and `chart_sync_drawings`, the chart setup the web saves for devices |
 | `chart_prefs_db.py`, `strategy_portfolio_db.py` | Workspace and portfolio state |
 | `scalping_db.py` | Mode-separated tracked legs and stop/trailing-stop configuration |
+
+Device sign-in stores device codes, user codes and refresh tokens only as HMAC-SHA256 digests keyed from `API_KEY_PEPPER` (no column is Fernet-encrypted, so neither re-encryption list changes). See [62 Device Sign-in and Chart Sync](../62-device-sign-in-and-chart-sync/README.md).
 
 ## Sandbox Database
 
@@ -61,8 +66,10 @@ The history REST service reads it only when `source="db"`; default history remai
 
 ## Schema Changes
 
-Most modules use idempotent `create_all` plus targeted startup migrations for compatible column/index additions. There is no general Alembic migration layer. A schema change must therefore be safe on an existing file, safe after partial initialization, and tested against both a fresh and pre-existing database.
+There is no general Alembic migration layer. Every schema change requires an idempotent script in `upgrade/`, registered in `upgrade/migrate_all.py`, because existing installations upgrade through that runner. Startup `create_all` or a startup-only repair is not a substitute. Scripts support `--status`, preserve customized values, and backfill from existing data. Test on both fresh files and populated copies with the prior schema; handle SQLite constraint changes with a table rebuild or appropriate index migration.
+
+A migration in `REQUIRED_MIGRATIONS` (`upgrade/migrate_all.py`) makes the runner exit non-zero when it fails; `migrate_device_auth.py` is one, because without its tables every device sign-in fails. `migrate_chart_sync.py` is deliberately not required: the app creates its tables at startup. `upgrade/rotate_pepper.py` and `upgrade/reset_admin_password.py` are run by an operator, never by the runner, and both sign out every signed-in device.
 
 ## Backups
 
-Back up all six configured stores before an upgrade. Copying only `openalgo.db` omits traffic/security history, latency/health telemetry, sandbox state, and local historical candles.
+Back up all six configured stores before an upgrade. Keep the original `.env` with the backup: its pepper and Fernet salt protect saved broker keys and tokens. Copying only `openalgo.db` omits traffic/security history, latency/health telemetry, sandbox state, and local historical candles.

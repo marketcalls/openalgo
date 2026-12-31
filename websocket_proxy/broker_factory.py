@@ -91,6 +91,18 @@ def _get_adapter_class(broker_name: str) -> type[BaseBrokerWebSocketAdapter]:
         raise ValueError(f"Unsupported broker: {broker_name}. No adapter available.") from e
 
 
+def _use_broker_keys(broker_name: str) -> None:
+    """Put the broker's keys in this process's environment; log, never raise."""
+    try:
+        from utils.broker_keys import BrokerKeysRefused, use_broker_keys
+
+        use_broker_keys(broker_name, check_live=False)
+    except BrokerKeysRefused as exc:
+        logger.warning(f"No keys for {broker_name} in this process: {exc}")
+    except Exception:
+        logger.exception(f"Could not put the {broker_name} keys in place")
+
+
 def create_broker_adapter(
     broker_name: str, use_pooling: bool | None = None
 ) -> BaseBrokerWebSocketAdapter | None:
@@ -117,6 +129,15 @@ def create_broker_adapter(
 
     # Get the adapter class
     adapter_class = _get_adapter_class(broker_name)
+
+    # The adapter reads the broker's keys from this process's environment when
+    # it initializes. Under gunicorn and Docker this proxy is its own process,
+    # so a login the app handled never reached this environment: put this
+    # broker's keys in place here (.env first, then the keys saved in
+    # OpenAlgo). Called after the import above, so the module's own .env
+    # loading cannot land on top of them. The broker comes from the stored
+    # session, so it is already the logged-in one.
+    _use_broker_keys(broker_name)
 
     if pooling_enabled:
         logger.info(
@@ -156,12 +177,20 @@ class _PooledAdapterWrapper:
                 self._pool = existing
                 self.logger.info(f"Reusing existing pool for {pool_key}")
             else:
+                # A broker whose limits depend on its own settings (Fyers: the
+                # API plan) sizes its pool; every other broker uses .env.
+                pool_limits = getattr(self._adapter_class, "pool_limits", None)
+                limits = pool_limits() if pool_limits else None
+                max_symbols, max_connections = limits or (
+                    MAX_SYMBOLS_PER_WEBSOCKET,
+                    MAX_WEBSOCKET_CONNECTIONS,
+                )
                 candidate = ConnectionPool(
                     adapter_class=self._adapter_class,
                     broker_name=self._broker_name,
                     user_id=user_id,
-                    max_symbols_per_connection=MAX_SYMBOLS_PER_WEBSOCKET,
-                    max_connections=MAX_WEBSOCKET_CONNECTIONS,
+                    max_symbols_per_connection=max_symbols,
+                    max_connections=max_connections,
                 )
                 # Insert only if nobody registered one meanwhile, so two first
                 # connects for one user share one pool instead of two feeds.
@@ -170,7 +199,7 @@ class _PooledAdapterWrapper:
                 if self._pool is candidate:
                     self.logger.info(
                         f"Created new connection pool for {pool_key}: "
-                        f"max {MAX_SYMBOLS_PER_WEBSOCKET} symbols × {MAX_WEBSOCKET_CONNECTIONS} connections"
+                        f"max {max_symbols} symbols × {max_connections} connections"
                     )
                 else:
                     self.logger.info(f"Reusing existing pool for {pool_key}")

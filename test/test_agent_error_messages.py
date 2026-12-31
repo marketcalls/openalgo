@@ -77,6 +77,13 @@ class TestSentences:
             == "Your OpenAI account has no credits left. Add credits under billing, then try again."
         )
 
+    def test_an_exhausted_balance_from_a_provider_that_cannot_be_named(self):
+        message = _provider(["RateLimitError"], "insufficient_quota")
+        assert (
+            message
+            == "Your AI provider account has no credits left. Add credits under billing, then try again."
+        )
+
     def test_an_exhausted_anthropic_balance(self):
         text = "litellm.BadRequestError: AnthropicException - Your credit balance is too low to access the API."
         message = _provider(["BadRequestError"], text)

@@ -35,29 +35,29 @@ export const StartNode = memo(({ data, selected }: StartNodeProps) => {
   }
 
   return (
-    <div className={cn('workflow-node node-start min-w-[120px]', selected && 'selected')}>
-      <div className="p-2">
-        <div className="mb-1.5 flex items-center gap-1.5">
+    <div className={cn('workflow-node node-start', selected && 'selected')}>
+      <div className="p-3">
+        <div className="mb-2 flex items-center gap-2">
           <div className="node-icon flex h-5 w-5 items-center justify-center rounded">
             <Icon className="h-3 w-3" />
           </div>
           <div>
-            <div className="text-xs font-medium leading-tight">Start</div>
-            <div className="text-[9px] text-muted-foreground">
+            <div className="text-sm leading-5 font-medium">Start</div>
+            <div className="text-xs text-text-2">
               {scheduleLabels[data.scheduleType] || 'Schedule'}
             </div>
           </div>
         </div>
-        <div className="rounded bg-muted/50 px-1.5 py-1 text-[10px]">
+        <div className="text-xs">
           {/* Show interval for interval schedule, time for others */}
           {data.scheduleType === 'interval' ? (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Every:</span>
+              <span className="text-text-2">Every:</span>
               <span className="mono-data font-medium">{getIntervalDisplay()}</span>
             </div>
           ) : (
             <div className="flex items-center justify-between gap-2">
-              <span className="text-muted-foreground">Time:</span>
+              <span className="text-text-2">Time:</span>
               <span className="mono-data font-medium">{data.time || '09:15'}</span>
             </div>
           )}
@@ -66,8 +66,8 @@ export const StartNode = memo(({ data, selected }: StartNodeProps) => {
             data.days.length > 0 &&
             data.days.length < 7 && (
               <div className="mt-0.5 flex items-center justify-between">
-                <span className="text-muted-foreground">Days:</span>
-                <span className="mono-data text-[9px]">
+                <span className="text-text-2">Days:</span>
+                <span className="mono-data text-xs">
                   {data.days.map((d) => ['M', 'T', 'W', 'T', 'F', 'S', 'S'][d]).join('')}
                 </span>
               </div>
