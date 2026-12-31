@@ -334,3 +334,61 @@ def test_connect_failure_is_handled(quote_client, monkeypatch):
     monkeypatch.setattr(ws_module, "create_connection", boom)
 
     assert quote_client.fetch_quote("22", 1, mode=3) is None
+
+
+# --------------------------------------------------------------------------
+# 1980-IST epoch conversion
+# --------------------------------------------------------------------------
+def _build_packet(size, mode, exchange_ts=0, last_traded_ts=0, token="22", ltp_paise=12345):
+    p = bytearray(size)
+    p[0] = mode
+    p[1] = 1
+    p[2 : 2 + len(token)] = token.encode()
+    p[35:43] = struct.pack("<Q", exchange_ts)
+    p[43:51] = struct.pack("<Q", ltp_paise)
+    if size >= 379:
+        p[123:131] = struct.pack("<Q", last_traded_ts)
+    return bytes(p)
+
+
+@pytest.mark.parametrize("size,mode", [(51, 1), (123, 2), (379, 3)])
+def test_binary_packet_converts_1980_ist_epoch_to_unix_seconds(size, mode):
+    """Live feed sent 1483193330 when Unix time was 1798706330 (offset 315513000)."""
+    raw_exch = 1483193330
+    raw_ltt = 1483193320 if mode == 3 else 0
+    quote = MstockWebSocket.parse_binary_packet(
+        _build_packet(size, mode, exchange_ts=raw_exch, last_traded_ts=raw_ltt)
+    )
+
+    assert quote is not None
+    assert quote["exchange_timestamp"] == 1798706330
+    if mode == 3:
+        assert quote["last_traded_timestamp"] == 1798706320
+    else:
+        assert quote["last_traded_timestamp"] == 0
+
+
+@pytest.mark.parametrize("size,mode", [(51, 1), (123, 2), (379, 3)])
+def test_binary_packet_preserves_zero_timestamps(size, mode):
+    """Zero means no trade yet and must not shift to 1980-01-01."""
+    quote = MstockWebSocket.parse_binary_packet(
+        _build_packet(size, mode, exchange_ts=0, last_traded_ts=0)
+    )
+
+    assert quote is not None
+    assert quote["exchange_timestamp"] == 0
+    assert quote["last_traded_timestamp"] == 0
+
+
+def test_header_prefixed_full_packet_converts_timestamps():
+    raw_exch = 1483193330
+    raw_ltt = 1483193325
+    frame = framed(
+        [_build_packet(379, 3, exchange_ts=raw_exch, last_traded_ts=raw_ltt)],
+        379,
+    )
+    quotes = MstockWebSocket.parse_binary_message(frame)
+
+    assert len(quotes) == 1
+    assert quotes[0]["exchange_timestamp"] == 1798706330
+    assert quotes[0]["last_traded_timestamp"] == 1798706325
