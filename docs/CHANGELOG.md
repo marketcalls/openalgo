@@ -8,23 +8,82 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
-### Live data of ten brokers: the broker's certificate is checked
+### Firstock: symbols missing from the master contract
 
-- **OpenAlgo now checks who it is talking to before it sends your login to these
-  live data connections:** 5paisa, Alice Blue, Angel One, Firstock, Fyers,
-  INDmoney, Motilal Oswal, mStock, Upstox and Zerodha. They accepted any security
-  certificate. Someone able to intercept the connection between your OpenAlgo
-  server and the broker could have received what it sends to log in, at most of
-  these brokers the access token itself, and could have sent false prices
-  (GHSA-f33w-773j-pxxv, reported by Lukasz Mikula of Monethic).
-- **Live data goes on as before.** Every feed address of these brokers had a valid
-  certificate on 30 December 2026. Orders, funds and positions use other
-  connections, which already check the certificate.
-- **Upgrade from 2.0.4.4:** there is nothing to set, and no need to log in to your
-  broker again. If live data stops and the log says "certificate verify failed",
-  first check the date and time of the server. If an antivirus or proxy inspects
-  its HTTPS traffic, exclude your broker's addresses from the inspection. Then
-  restart OpenAlgo.
+- **Symbols that share a token number with another exchange are kept**, among them
+  BSE200, BSEAUTO and BSEMETAL. Only the first exchange's symbol used to be stored.
+- **Download the master contract again** to get them.
+
+### Firstock: live prices recover and close cleanly
+
+- **A server that does not answer no longer freezes the feed.** Connecting stops
+  after 10 seconds without a reply and is tried again. It used to wait for good.
+- **Disconnecting always ends the feed**, also in the middle of connecting.
+- **Firstock's security certificate is checked** before the login is sent.
+
+### Firstock: a refused order says why
+
+- **The reason Firstock gives is shown**, such as an IP address that is not on its
+  list. It used to say only "Failed to place order".
+- **A refused order is never reported as placed.**
+
+### Firstock: live order updates
+
+- **Order updates arrive on their own** when an order is accepted, filled,
+  rejected or cancelled, on a connection separate from live prices.
+- **A fill whose update has no price** is priced from Firstock's order book.
+- **An order refused before Firstock creates it**, for example over the IP address,
+  sends no update. The reason is in the reply to the order.
+
+### Firstock: charts and history
+
+- **Daily candles carry the right date.** They were dated one day early, so
+  Monday's candle showed on Sunday. Daily Firstock data already downloaded in
+  Historify has the wrong dates: delete it and download it again.
+- **Today's daily candle is there while the market is open**, from the live quote.
+- **45m and 4h charts load.** Firstock sends a few candles outside market hours,
+  and one was enough to stop the chart.
+- **"History contains an invalid candle" is gone.** Days without a trade are left
+  out, and a volume below zero is shown as zero.
+- **Long ranges load much faster**, in a few requests instead of hundreds.
+- **History has open interest** for futures and options. It was always zero.
+- **Daily volume of NSE futures and options is in units**, like every other
+  interval. It was in lots.
+- **The first day asked for is included** in daily candles. It was left out.
+- **A failed request is now an error.** It used to leave a gap in the candles, or
+  an empty chart, without saying so.
+- **4h is no longer offered as a Firstock interval**, because Firstock has none.
+  The chart builds its 4h candles from 2h.
+
+### Firstock: trade-to-trade shares and indices have the right type
+
+- **NSE trade-to-trade (BE) shares and all indices are stored as EQ**, as OpenAlgo
+  expects. They had types of their own, so a search by type EQ missed them.
+  Download the master contract once after updating to correct the saved symbols.
+
+### Firstock: a steadier live feed
+
+- **The feed comes back after a long outage.** It used to stop for good after five
+  failed tries, about 20 seconds. It now keeps trying, waiting up to a minute
+  between tries, and stops only when Firstock refuses the login.
+- **Closing an option chain sends one unsubscribe message** instead of one for
+  each symbol.
+- **Prices reach the screen faster when many symbols are open.**
+
+### Firstock: seconds charts and OCO orders
+
+- **Charts and the history API have 1s, 5s, 15s and 30s candles**, and 2m and 3h.
+  Firstock keeps seconds candles for the last two market days only. A full day of
+  1s candles takes 23 requests, so it loads more slowly than other intervals.
+- **Do not add up 1s volume.** In a second with no trade Firstock repeats the
+  candle before it, volume included, and OpenAlgo passes it on as received.
+- **1h and 2h are asked for by the names Firstock now publishes.**
+- **OCO orders through the GTT endpoints**: place, modify and cancel a stop-loss
+  and a target together. Firstock has no single trigger, so SINGLE is refused.
+- **Not available:** a list of OCO orders, because Firstock does not share one. The
+  GTT tab says so. Keep the trigger ID to modify or cancel from OpenAlgo, or use
+  the Firstock app.
+- **Upgrade from 2.0.4.4:** there is nothing to set.
 
 ### NSE freeze limits for the indices and every F&O stock
 
@@ -613,6 +672,34 @@ nothing watched its price, so it did not fire.
   can edit it there, as before.
 - **Upgrade from 2.0.4.4:** there is nothing to set, and no script to run. Sandbox
   trades already made keep what they paid.
+
+### A safer reader for Parquet files
+
+- **`pyarrow` goes from 23.0.1 to 26.0.1.** It reads the Parquet files that you
+  import in Historify. A crafted file could crash OpenAlgo or run code on its
+  computer, through the Brotli decoder in every release before 26.0.1
+  (GHSA-9v8h-qqgm-4m35).
+- **Upgrade from 2.0.4.4:** there is nothing to set. The normal update installs the
+  new version. Files that you exported before still open. Until you update, import
+  only Parquet files that you made yourself or trust.
+
+### Live data of ten brokers: the broker's certificate is checked
+
+- **OpenAlgo now checks who it is talking to before it sends your login to these
+  live data connections:** 5paisa, Alice Blue, Angel One, Firstock, Fyers,
+  INDmoney, Motilal Oswal, mStock, Upstox and Zerodha. They accepted any security
+  certificate. Someone able to intercept the connection between your OpenAlgo
+  server and the broker could have received what it sends to log in, at most of
+  these brokers the access token itself, and could have sent false prices
+  (GHSA-f33w-773j-pxxv, reported by Lukasz Mikula of Monethic).
+- **Live data goes on as before.** Every feed address of these brokers had a valid
+  certificate on 30 December 2026. Orders, funds and positions use other
+  connections, which already check the certificate.
+- **Upgrade from 2.0.4.4:** there is nothing to set, and no need to log in to your
+  broker again. If live data stops and the log says "certificate verify failed",
+  first check the date and time of the server. If an antivirus or proxy inspects
+  its HTTPS traffic, exclude your broker's addresses from the inspection. Then
+  restart OpenAlgo.
 
 ### Fyers long daily history for futures
 
