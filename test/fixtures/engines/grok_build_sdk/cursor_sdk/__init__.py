@@ -510,11 +510,13 @@ class AsyncClient:
         )
         found: dict[str, Any] = {}
         for _ in range(400):
-            if os.path.exists(report):
+            # Windows refuses to open a file another process is putting in place.
+            try:
                 with open(report, encoding="utf-8") as handle:
                     found = json.load(handle)
                 break
-            await aio.sleep(0.025)
+            except (FileNotFoundError, PermissionError):
+                await aio.sleep(0.025)
         record(
             {
                 "op": "launch",
