@@ -20,6 +20,9 @@ fix, live in [docs/releases](releases/).
   out, and a volume below zero is shown as zero.
 - **Long ranges load much faster**, in a few requests instead of hundreds.
 - **History has open interest** for futures and options. It was always zero.
+- **Daily volume of NSE futures and options is in units**, like every other
+  interval. It was in lots.
+- **The first day asked for is included** in daily candles. It was left out.
 - **A failed request is now an error.** It used to leave a gap in the candles, or
   an empty chart, without saying so.
 - **4h is no longer offered as a Firstock interval**, because Firstock has none.

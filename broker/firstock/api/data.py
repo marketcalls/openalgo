@@ -5,9 +5,9 @@ from datetime import date
 
 import pandas as pd
 
-from broker.firstock.api.candle_history import INTERVALS, fetch_candles
+from broker.firstock.api.candle_history import Contract, INTERVALS, fetch_candles
 from broker.firstock.api.seconds_history import SECONDS_INTERVALS, fetch_seconds_history
-from database.token_db import get_br_symbol
+from database.token_db import get_br_symbol, get_symbol_info
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
 
@@ -432,7 +432,7 @@ class BrokerData:
 
         Raises:
             ValueError: Firstock has no such interval.
-            CandleHistoryError: Firstock refused a request.
+            CandleHistoryError: Firstock refused a request, or the lot size is not known.
             SecondsHistoryError: Firstock refused a seconds request.
         """
         if interval not in self.timeframe_map:
@@ -457,11 +457,16 @@ class BrokerData:
         end = pd.Timestamp(end_date).date()
         if interval in SECONDS_INTERVALS:
             return fetch_seconds_history(send, firstock_exchange, interval, start, end)
+
+        def lot_size() -> int | None:
+            contract = get_symbol_info(symbol, exchange)
+            return contract.lotsize if contract else None
+
         return fetch_candles(
             send,
             firstock_exchange,
             interval,
             start,
             end,
-            lambda: self.get_quotes(symbol, exchange),
+            Contract(lambda: self.get_quotes(symbol, exchange), lot_size),
         )

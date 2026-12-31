@@ -5,6 +5,10 @@ with it so that a chart can draw it:
 
 - each interval has a longest date range, and a wider request is refused;
 - a daily candle is stamped at IST midnight, which is the day before in UTC;
+- a daily request leaves out its own first date;
+- a daily volume is in lots on NFO, and in units everywhere else;
+- the open interest of a candle longer than a minute is the sum of the open
+  interest of all its minutes;
 - today's daily candle is missing until the day is over;
 - a day on which a contract did not trade has a close but zero open, high, low;
 - a volume is the change in the day's running total, which falls back in the
@@ -20,7 +24,7 @@ import math
 import time
 from collections.abc import Callable, Iterator
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
 import pandas as pd
 
@@ -37,12 +41,14 @@ from utils.logging import get_logger
 logger = get_logger(__name__)
 
 DAILY = "D"
+MINUTE = "1m"
+DERIVATIVE_EXCHANGES = ("NFO", "BFO")
 
 # OpenAlgo interval -> (Firstock interval, longest range in days, candle seconds).
 # Each range is a day inside the limit Firstock names when it refuses a request:
 # 2mi, 10mi and 30mi already refuse the full number of days.
 INTERVALS: dict[str, tuple[str, int, int]] = {
-    "1m": ("1mi", 30, 60),
+    MINUTE: ("1mi", 30, 60),
     "2m": ("2mi", 30, 120),
     "3m": ("3mi", 61, 180),
     "5m": ("5mi", 99, 300),
@@ -60,6 +66,15 @@ PRICES = ("open", "high", "low", "close")
 IST_OFFSET_SECONDS = 19800
 
 Candle = dict[str, Any]
+
+
+class Contract(NamedTuple):
+    """Reads what a daily candle needs besides the history, only when needed."""
+
+    # The live quote, for today's candle.
+    get_quote: Callable[[], Candle]
+    # None when the master contract does not have it.
+    get_lot_size: Callable[[], int | None]
 
 
 class CandleHistoryError(Exception):
@@ -200,40 +215,21 @@ def _add_today(candles: list[Candle], exchange: str, get_quote: Callable[[], Can
         candles.append(today)
 
 
-def fetch_candles(
-    send: SendWindow,
-    exchange: str,
-    interval: str,
-    start: date,
-    end: date,
-    get_quote: Callable[[], Candle],
-) -> pd.DataFrame:
-    """Candles between two dates, inclusive.
-
-    Args:
-        send: Sends one range to Firstock and returns the decoded reply.
-        exchange: Firstock's exchange code (NSE, BSE, NFO or BFO).
-        interval: A key of INTERVALS.
-        start: First date wanted.
-        end: Last date wanted.
-        get_quote: Returns the live quote, read for today's daily candle.
-
-    Returns:
-        Candles in time order; empty when there was no trading in the range.
-
-    Raises:
-        CandleHistoryError: A request failed, so the candles are incomplete.
-    """
-    broker_interval, longest_range, seconds = INTERVALS[interval]
+def _read(
+    send: SendWindow, interval: str, start: date, end: date, lot_size: int = 1
+) -> list[Candle]:
+    """Every candle Firstock has between two dates, in time order."""
+    broker_interval, longest_range, _ = INTERVALS[interval]
     daily = interval == DAILY
-    today = datetime.now(IST).date()
     by_time: dict[int, Candle] = {}
-    for index, (first, last) in enumerate(_ranges(start, min(end, today), longest_range)):
+    for index, (first, last) in enumerate(_ranges(start, end, longest_range)):
         if index:
             time.sleep(REQUEST_SPACING_SECONDS)
+        # A daily request leaves out its own first date.
+        asked_from = first - timedelta(days=1) if daily else first
         response = send(
             broker_interval,
-            f"00:00:00 {first:%d-%m-%Y}",
+            f"00:00:00 {asked_from:%d-%m-%Y}",
             f"{'00:00:00' if daily else '23:59:59'} {last:%d-%m-%Y}",
         )
         if response.get("status") != "success":
@@ -246,15 +242,79 @@ def fetch_candles(
             for row in response.get("data") or []:
                 candle = _candle(row, daily)
                 if candle:
+                    candle["volume"] *= lot_size
                     by_time[candle["timestamp"]] = candle
         except (KeyError, TypeError, ValueError) as error:
             raise CandleHistoryError(
                 f"Firstock sent {interval} candles OpenAlgo could not read. Try again in a moment."
             ) from error
+    return [by_time[stamp] for stamp in sorted(by_time)]
 
-    candles = [by_time[stamp] for stamp in sorted(by_time)]
-    if not daily:
-        candles = fit_to_session(candles, exchange, seconds)
-    elif start <= today <= end:
-        _add_today(candles, exchange, get_quote)
+
+def _from_minutes(minutes: list[Candle], exchange: str, seconds: int) -> list[Candle]:
+    """Longer candles built from one-minute ones, counted from the day's open.
+
+    Takes candles already fitted to the session. A day the calendar does not
+    cover is counted from its first candle.
+    """
+    opens: dict[date, int] = {}
+    built: list[Candle] = []
+    for minute in minutes:
+        day = datetime.fromtimestamp(minute["timestamp"], IST).date()
+        if day not in opens:
+            window = session_window(day, exchange)
+            opens[day] = int(window[0].timestamp()) if window else minute["timestamp"]
+        start = minute["timestamp"] - (minute["timestamp"] - opens[day]) % seconds
+        if built and built[-1]["timestamp"] == start:
+            _merge_into(built[-1], minute)
+        else:
+            built.append({**minute, "timestamp": start})
+    return built
+
+
+def fetch_candles(
+    send: SendWindow,
+    exchange: str,
+    interval: str,
+    start: date,
+    end: date,
+    contract: Contract,
+) -> pd.DataFrame:
+    """Candles between two dates, inclusive.
+
+    Args:
+        send: Sends one range to Firstock and returns the decoded reply.
+        exchange: Firstock's exchange code (NSE, BSE, NFO or BFO).
+        interval: A key of INTERVALS.
+        start: First date wanted.
+        end: Last date wanted.
+        contract: Reads the contract's live quote and lot size.
+
+    Returns:
+        Candles in time order; empty when there was no trading in the range.
+
+    Raises:
+        CandleHistoryError: A request failed or the lot size is not known, so
+            the candles would be incomplete or wrong.
+    """
+    today = datetime.now(IST).date()
+    last = min(end, today)
+    if interval == DAILY:
+        lot_size = contract.get_lot_size() if exchange == "NFO" else 1
+        if not lot_size or lot_size < 1:
+            raise CandleHistoryError(
+                "The lot size of this contract is not known. Download the master contract again."
+            )
+        candles = _read(send, interval, start, last, lot_size)
+        if start <= today <= end:
+            _add_today(candles, exchange, contract.get_quote)
+        return pd.DataFrame(candles, columns=COLUMNS)
+
+    seconds = INTERVALS[interval][2]
+    if exchange in DERIVATIVE_EXCHANGES:
+        # Only the minute candles carry a usable open interest.
+        minutes = fit_to_session(_read(send, MINUTE, start, last), exchange, INTERVALS[MINUTE][2])
+        candles = _from_minutes(minutes, exchange, seconds)
+    else:
+        candles = fit_to_session(_read(send, interval, start, last), exchange, seconds)
     return pd.DataFrame(candles, columns=COLUMNS)

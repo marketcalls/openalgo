@@ -36,6 +36,10 @@ def calendar(monkeypatch):
     monkeypatch.setattr(history, "REQUEST_SPACING_SECONDS", 0)
 
 
+def _contract(quote=dict, lot_size=1):
+    return history.Contract(quote, lambda: lot_size)
+
+
 def _clock(monkeypatch, now):
     class Clock(datetime):
         @classmethod
@@ -47,7 +51,7 @@ def _clock(monkeypatch, now):
 
 def _fetch(rows, interval, start=WEDNESDAY, end=WEDNESDAY, quote=dict):
     reply = {"status": "success", "data": rows}
-    return history.fetch_candles(lambda *_: reply, "NSE", interval, start, end, quote)
+    return history.fetch_candles(lambda *_: reply, "NSE", interval, start, end, _contract(quote))
 
 
 def _drawn(frame):
@@ -73,11 +77,13 @@ def test_a_range_is_split_only_past_what_firstock_allows(interval, days, request
         return {"status": "success", "data": []}
 
     start = WEDNESDAY - timedelta(days=days - 1)
-    history.fetch_candles(send, "NSE", interval, start, WEDNESDAY, dict)
+    history.fetch_candles(send, "NSE", interval, start, WEDNESDAY, _contract())
     assert len(asked) == requests
-    assert (asked[0][0], asked[-1][1]) == (start, WEDNESDAY)
+    # A daily request leaves out its own first date, so it starts a day earlier.
+    early = timedelta(days=1 if interval == "D" else 0)
+    assert (asked[0][0], asked[-1][1]) == (start - early, WEDNESDAY)
     for (_, stop), (following, _) in zip(asked, asked[1:], strict=False):
-        assert following == stop + timedelta(days=1)
+        assert following == stop + timedelta(days=1) - early
 
 
 def test_a_refused_range_is_an_error_and_not_a_gap():
@@ -88,7 +94,7 @@ def test_a_refused_range_is_an_error_and_not_a_gap():
     replies = iter(answers)
     with pytest.raises(history.CandleHistoryError, match="session expired"):
         history.fetch_candles(
-            lambda *_: next(replies), "NSE", "1m", date(2026, 11, 15), WEDNESDAY, dict
+            lambda *_: next(replies), "NSE", "1m", date(2026, 11, 15), WEDNESDAY, _contract()
         )
 
 
@@ -102,7 +108,7 @@ def test_a_range_of_closed_days_is_empty_and_not_an_error():
     }
     saturday = date(2026, 12, 26)
     sunday = saturday + timedelta(days=1)
-    frame = history.fetch_candles(lambda *_: closed, "NSE", "15m", saturday, sunday, dict)
+    frame = history.fetch_candles(lambda *_: closed, "NSE", "15m", saturday, sunday, _contract())
     assert frame.empty
 
 
@@ -199,3 +205,72 @@ def test_an_interval_firstock_does_not_have_is_refused():
     assert "4h" not in broker.timeframe_map
     with pytest.raises(ValueError, match="Firstock has no 4h candles"):
         broker.get_history("SBIN", "NSE", "4h", "2026-12-29", "2026-12-30")
+
+
+@pytest.mark.parametrize(("exchange", "volume"), [("NFO", 325), ("BFO", 5), ("NSE", 5)])
+def test_daily_volume_is_in_units_on_every_exchange(exchange, volume):
+    reply = {"status": "success", "data": [_row(WEDNESDAY, "00:00")]}
+    frame = history.fetch_candles(
+        lambda *_: reply, exchange, "D", WEDNESDAY, WEDNESDAY, _contract(lot_size=65)
+    )
+    assert frame["volume"].tolist() == [volume]
+
+
+def test_todays_volume_from_the_quote_is_not_multiplied_by_the_lot(monkeypatch):
+    _clock(monkeypatch, _at(WEDNESDAY, "11:00"))
+    reply = {"status": "success", "data": []}
+    frame = history.fetch_candles(
+        lambda *_: reply, "NFO", "D", WEDNESDAY, WEDNESDAY, _contract(lambda: QUOTE, 65)
+    )
+    assert frame["volume"].tolist() == [900]
+
+
+def test_daily_candles_are_refused_when_the_lot_size_is_unknown():
+    with pytest.raises(history.CandleHistoryError, match="lot size"):
+        history.fetch_candles(
+            lambda *_: {}, "NFO", "D", WEDNESDAY, WEDNESDAY, _contract(lot_size=None)
+        )
+
+
+def _asked_for(rows, exchange, interval, day=WEDNESDAY):
+    asked = []
+
+    def send(broker_interval, *_):
+        asked.append(broker_interval)
+        return {"status": "success", "data": rows}
+
+    frame = history.fetch_candles(send, exchange, interval, day, day, _contract())
+    return frame, asked
+
+
+@pytest.mark.parametrize("exchange", ["NFO", "BFO"])
+def test_contract_candles_are_built_from_minutes_with_the_last_open_interest(exchange):
+    minutes = [
+        _row(WEDNESDAY, f"09:{15 + n}", (10 + n, 20 + n, 5 - n / 2, 11 + n), 2, 100 + n)
+        for n in range(7)
+    ]
+    frame, asked = _asked_for(minutes, exchange, "5m")
+    assert asked == ["1mi"]
+    assert _drawn(frame) == [("09:15", 15, 10), ("09:20", 17, 4)]
+    assert frame["open"].tolist() == [10, 15]
+    assert frame["high"].tolist() == [24, 26]
+    assert frame["low"].tolist() == [3, 2]
+    assert frame["oi"].tolist() == [104, 106]
+
+
+def test_a_new_day_starts_a_new_contract_candle():
+    tuesday = date(2026, 12, 29)
+    rows = [_row(tuesday, "15:29"), _row(WEDNESDAY, "09:15")]
+    reply = {"status": "success", "data": rows}
+    frame = history.fetch_candles(lambda *_: reply, "NFO", "3h", tuesday, WEDNESDAY, _contract())
+    assert [row[0] for row in _drawn(frame)] == ["15:15", "09:15"]
+
+
+def test_contract_candles_count_from_the_muhurat_open():
+    rows = [_row(MUHURAT, clock) for clock in ("14:20", "14:34", "14:35")]
+    frame, _ = _asked_for(rows, "NFO", "15m", MUHURAT)
+    assert [row[0] for row in _drawn(frame)] == ["14:20", "14:35"]
+
+
+def test_shares_use_the_interval_firstock_has():
+    assert _asked_for([_row(WEDNESDAY, "09:15")], "NSE", "5m")[1] == ["5mi"]
