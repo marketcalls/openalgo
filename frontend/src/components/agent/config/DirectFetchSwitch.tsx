@@ -42,9 +42,9 @@ export function DirectFetchSwitch({
         <Label htmlFor={id}>{DIRECT_FETCH_LABEL}</Label>
       </div>
       <p className="text-xs text-muted-foreground">
-        When no Firecrawl or TinyFish key reads a page, the agent reads it from this machine: only a
-        page you wrote or a search returned, and never a private or local address. The site sees
-        this machine's address, as it would for your browser.
+        When no Exa, Firecrawl or TinyFish key reads a page, the agent reads it from this machine:
+        only a page you wrote or a search returned, and never a private or local address. The site
+        sees this machine's address, as it would for your browser.
       </p>
       {error ? (
         <p role="alert" className="text-sm text-loss">

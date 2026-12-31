@@ -5,7 +5,7 @@ import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UPDATE_STATUS_KEY } from '@/api/updateCheck'
-import { externalLinks, navItems, profileMenuItems } from '@/config/navigation'
+import { externalLinks, navGroups, navItems, profileMenuItems } from '@/config/navigation'
 import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
 import { useSessionStore } from '@/stores/sessionStore'
@@ -122,6 +122,103 @@ describe('AppChrome navigation style', () => {
   })
 })
 
+describe('AppChrome account menu', () => {
+  const originalMatchMedia = window.matchMedia
+  const labels = new Map(navGroups.flatMap(({ items }) => items.map((i) => [i.href, i.label])))
+  const everyPage = [...labels.values()]
+
+  /** Answer every width query in rem as a screen this wide would. */
+  function screenWidth(px: number) {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => {
+      const width = Number(/([\d.]+)rem/.exec(query)?.[1]) * 16
+      return {
+        matches: query.startsWith('(min-width') ? px >= width : px < width,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }
+    })
+  }
+
+  async function openMenu() {
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Open user menu' }))
+    return screen.findByRole('menu')
+  }
+
+  function names(menu: HTMLElement) {
+    return within(menu)
+      .getAllByRole('menuitem')
+      .map((item) => item.textContent ?? '')
+  }
+
+  /** The pages this part of the frame links to. */
+  function linked(container: HTMLElement) {
+    return within(container)
+      .getAllByRole('link')
+      .map((link) => labels.get(link.getAttribute('href') ?? ''))
+  }
+
+  afterEach(() => {
+    window.matchMedia = originalMatchMedia
+  })
+
+  it('holds only the account pages beside the rail, which lists every page', async () => {
+    screenWidth(1440)
+    renderChrome('/dashboard')
+
+    expect(linked(rail())).toEqual(expect.arrayContaining(everyPage))
+    expect(names(await openMenu())).toEqual(['Profile', 'API Key', 'Connected devices', 'Logout'])
+  })
+
+  it.each([
+    1440, 1100, 800,
+  ])('lists every page the top bar leaves out, each once, at %i', async (width) => {
+    screenWidth(width)
+    useThemeStore.setState({ nav: 'top' })
+    renderChrome('/dashboard')
+    const tabs = linked(screen.getByRole('navigation', { name: 'Pages' }))
+
+    const menu = await openMenu()
+    const pages = names(menu).filter((name) => name !== 'Logout')
+    expect([...tabs, ...pages].sort()).toEqual([...everyPage].sort())
+    const data = within(menu).getByRole('group', { name: 'Data' })
+    expect(names(data)).toEqual(['Historify', 'Search', 'Master Contract'])
+    expect(within(menu).getByRole('menuitem', { name: 'Docs' })).toHaveAttribute('target', '_blank')
+  })
+
+  it.each([
+    'rail',
+    'top',
+  ] as const)('holds only the account pages on a phone, whose menu button lists every page (%s)', async (nav) => {
+    screenWidth(390)
+    useThemeStore.setState({ nav })
+    renderChrome('/dashboard')
+
+    const menu = await openMenu()
+    expect(names(menu)).toEqual(['Profile', 'API Key', 'Connected devices', 'Logout'])
+    fireEvent.keyDown(menu, { key: 'Escape' })
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Toggle menu' }))
+    const sheet = await screen.findByRole('dialog', { name: 'Navigation Menu' })
+    expect(linked(sheet)).toEqual(expect.arrayContaining(everyPage))
+  })
+
+  it('changes with the navigation style, and hides what the broker does not have', async () => {
+    screenWidth(1440)
+    setBroker({ broker_type: 'crypto', leverage_config: false })
+    useThemeStore.setState({ nav: 'top' })
+    renderChrome('/dashboard')
+
+    const pages = names(await openMenu())
+    expect(pages).toContain('Action Center')
+    expect(pages).not.toContain('Holdings')
+    expect(pages).not.toContain('Leverage')
+
+    act(() => useThemeStore.setState({ nav: 'rail' }))
+    expect(names(await openMenu())).toEqual(['Profile', 'API Key', 'Connected devices', 'Logout'])
+  })
+})
+
 describe('AppChrome side rail', () => {
   it('lists every navbar and profile menu entry, and Docs, exactly once', () => {
     renderChrome('/dashboard')
@@ -131,9 +228,9 @@ describe('AppChrome side rail', () => {
       expect(links, item.label).toHaveLength(1)
       expect(links[0]).toHaveAttribute('href', item.href)
     }
-    // The entries plus the logo, which leads to the dashboard.
+    // The entries and Docs. Folded, the logo is the button that opens the rail.
     expect(within(rail()).getAllByRole('link')).toHaveLength(
-      navItems.length + profileMenuItems.length + 2
+      navItems.length + profileMenuItems.length + 1
     )
   })
 
@@ -179,6 +276,40 @@ describe('AppChrome side rail', () => {
     await user.click(screen.getByRole('button', { name: 'Expand navigation' }))
     expect(rail()).toHaveAttribute('data-state', 'expanded')
     expect(screen.getByRole('button', { name: 'Collapse navigation' })).toBeInTheDocument()
+  })
+
+  it('shows the logo as a link to the dashboard while the rail is open', () => {
+    useThemeStore.setState({ railExpanded: true })
+    renderChrome('/positions')
+
+    expect(within(rail()).getByRole('link', { name: 'OpenAlgo' })).toHaveAttribute(
+      'href',
+      '/dashboard'
+    )
+  })
+
+  it('stays on the page when the folded logo is double clicked', async () => {
+    renderChrome('/positions')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand navigation' }))
+    // The logo's link is now where the pointer is.
+    fireEvent.click(within(rail()).getByRole('link', { name: 'OpenAlgo' }))
+    expect(screen.getByRole('banner')).toHaveTextContent('Positions')
+
+    await new Promise((resolve) => setTimeout(resolve, 510))
+    fireEvent.click(within(rail()).getByRole('link', { name: 'OpenAlgo' }))
+    expect(screen.getByRole('banner')).toHaveTextContent('Dashboard')
+  })
+
+  it('keeps the keyboard on the toggle, so a second press undoes the first', async () => {
+    const user = userEvent.setup()
+    renderChrome('/dashboard')
+
+    screen.getByRole('button', { name: 'Expand navigation' }).focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getByRole('button', { name: 'Collapse navigation' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(rail()).toHaveAttribute('data-state', 'collapsed')
   })
 
   it('keeps the fold the trader chose when the frame is drawn again', async () => {

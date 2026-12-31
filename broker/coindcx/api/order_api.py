@@ -477,7 +477,12 @@ def place_order_api(data, auth):
         if info.instrumenttype == "SPOT":
             payload = build_spot_order(data, info)
             status, body, text = private_request(
-                "POST", "/exchange/v1/orders/create", auth, payload, clock="order"
+                "POST",
+                "/exchange/v1/orders/create",
+                auth,
+                payload,
+                clock="order",
+                is_order_write=True,
             )
             orders = body.get("orders") if isinstance(body, dict) else None
             first = (
@@ -508,6 +513,7 @@ def place_order_api(data, auth):
             auth,
             {"order": order},
             clock="order",
+            is_order_write=True,
         )
         rows = (
             body
@@ -603,7 +609,9 @@ def cancel_order(orderid, auth):
         else:
             endpoint = "/exchange/v1/derivatives/futures/orders/cancel"
             body = {"id": orderid}
-        status, data, text = private_request("POST", endpoint, auth, body, clock="order")
+        status, data, text = private_request(
+            "POST", endpoint, auth, body, clock="order", is_order_write=True
+        )
         if status == 200 and _ok(data):
             return {"status": "success", "orderid": orderid}, 200
         return {"status": "error", "message": error_message(data, status, text)}, 400
@@ -638,6 +646,7 @@ def cancel_all_orders_api(data, auth):
             auth,
             {"margin_currency_short_name": [FUTURES_MARGIN_CURRENCY]},
             clock="order",
+            is_order_write=True,
         )
         (canceled if status == 200 and _ok(resp) else failed).extend(ids)
 
@@ -656,7 +665,12 @@ def cancel_all_orders_api(data, auth):
         by_market.setdefault(o.get("market"), []).append(str(o["id"]))
     for market, ids in by_market.items():
         status, resp, text = private_request(
-            "POST", "/exchange/v1/orders/cancel_all", auth, {"market": market}, clock="cancel_all"
+            "POST",
+            "/exchange/v1/orders/cancel_all",
+            auth,
+            {"market": market},
+            clock="cancel_all",
+            is_order_write=True,
         )
         (canceled if status == 200 and _ok(resp) else failed).extend(ids)
     return canceled, failed
@@ -711,7 +725,9 @@ def modify_order(data, auth):
                 "total_quantity": to_plain_string(quantity),
                 "price": to_plain_string(price),
             }
-        status, resp, text = private_request("POST", endpoint, auth, body, clock="order")
+        status, resp, text = private_request(
+            "POST", endpoint, auth, body, clock="order", is_order_write=True
+        )
         if status == 200 and (isinstance(resp, list) or _ok(resp)):
             return {"status": "success", "orderid": orderid}, 200
         return {"status": "error", "message": error_message(resp, status, text)}, 400
@@ -757,6 +773,7 @@ def close_all_positions(current_api_key, auth):
                 auth,
                 {"id": pos["id"]},
                 clock="order",
+                is_order_write=True,
             )
         except BrokerBusyError:
             left = len(positions) - len(closed) - len(failed)

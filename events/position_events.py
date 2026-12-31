@@ -18,6 +18,15 @@ class PositionClosedEvent(OrderEvent):
 
 
 @dataclass
+class ClosingOrderPlacedEvent(OrderEvent):
+    """Fired for each order of Close All in Live, once the broker has taken it."""
+
+    topic: str = "closing_order.placed"
+    orderid: str = ""
+    user_id: str = ""
+
+
+@dataclass
 class AllOrdersCancelledEvent(OrderEvent):
     """Fired when cancel-all-orders completes."""
 

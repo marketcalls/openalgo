@@ -17,7 +17,7 @@ Two classes of check run here, for different reasons:
     hit the live broker identically in either mode. They are therefore run
     once, here, and deliberately not repeated in the live script.
 
-  * /trading (checklist 5.1, TR-*) and /historify (checklist 5.2, HF-*) are
+  * /charts (checklist 5.1, TR-*) and /historify (checklist 5.2, HF-*) are
     audited through /api/v1/history: source=api is what the chart draws,
     source=db is what Historify stored. TR-04 predicts the derived intervals
     (2m, 45m, 3h, 4h) the chart will refuse with "Unknown source candle
@@ -1635,16 +1635,16 @@ def sec_history(run: Runner) -> None:
 
 
 # ==========================================================================
-# 5.1 /trading chart terminal and 5.2 /historify
+# 5.1 /charts chart terminal and 5.2 /historify
 #
-# Both are read-only. /trading draws whatever /api/v1/history returns, and
+# Both are read-only. /charts draws whatever /api/v1/history returns, and
 # Historify stores the same broker history in DuckDB, so both are audited
-# through the history API: /trading with source=api, Historify with
+# through the history API: /charts with source=api, Historify with
 # source=db. The visual pass (each interval drawn, live price moving) is the
 # browser's job; these checks find the data that makes a chart refuse.
 # ==========================================================================
 
-#: The /trading timeframe menu's presets (TimeframeMenu.tsx); Q and Y are a
+#: The /charts timeframe menu's presets (TimeframeMenu.tsx); Q and Y are a
 #: quarter and a year. The menu offers the ones the broker serves natively
 #: (/api/v1/intervals) or the chart can build from a native source; the chart
 #: refuses a built series ("Unknown source candle boundaries") when one source
@@ -1902,14 +1902,14 @@ def _chart_samples(run: Runner) -> tuple[list[tuple[str, str, str]], list[str]]:
 
 
 def sec_trading(run: Runner) -> None:
-    """5.1 /trading - every interval the chart offers loads for one symbol per exchange."""
-    run.section("5.1 /trading chart terminal")
+    """5.1 /charts - every interval the chart offers loads for one symbol per exchange."""
+    run.section("5.1 /charts chart terminal")
 
     def page_served():
-        r = httpx.get(f"{HOST}/trading", timeout=30, follow_redirects=False)
-        need(r.status_code in (200, 302), f"/trading answered HTTP {r.status_code}")
+        r = httpx.get(f"{HOST}/charts", timeout=30, follow_redirects=False)
+        need(r.status_code in (200, 302), f"/charts answered HTTP {r.status_code}")
 
-    run.check("TR-01", page_served, endpoint="/trading",
+    run.check("TR-01", page_served, endpoint="/charts",
               expected="route registered (React shell or sign-in redirect), never a 404")
 
     native: list[str] = []
@@ -1924,8 +1924,8 @@ def sec_trading(run: Runner) -> None:
         missing = [iv for iv in TRADING_INTERVALS
                    if iv not in native and iv not in derived
                    and iv not in _CALENDAR_INTERVALS and not iv.endswith("s")]
-        run.note_limit("/trading native intervals", ", ".join(native))
-        run.note_limit("/trading derived intervals",
+        run.note_limit("/charts native intervals", ", ".join(native))
+        run.note_limit("/charts derived intervals",
                        ", ".join(f"{k}<-{s} ({d}d)" for k, (s, d) in derived.items()) or "none")
         need(not missing, f"no native source can build {missing}: those dropdown entries "
                           f"cannot load")
@@ -1996,7 +1996,7 @@ def sec_trading(run: Runner) -> None:
                 if refused:
                     parts.append("source history refused for " + "; ".join(
                         f"{iv} from {src}: {why[:90]}" for iv, (src, why) in refused.items()))
-                raise AssertionError("/trading cannot load " + " | ".join(parts))
+                raise AssertionError("/charts cannot load " + " | ".join(parts))
 
         run.check(f"TR-04.{ex}", boundaries, endpoint="history", exchange=ex, symbol=sym,
                   expected="every derived interval (2m, 45m, 3h, 4h...) has in-session sources")
@@ -2048,7 +2048,7 @@ def sec_trading(run: Runner) -> None:
     def calendar_interval_reads():
         """TR-07 - the daily history Q and Y are built from loads in time.
 
-        Y reads thirty years of D and Q ten, the widest ranges /trading asks for.
+        Y reads thirty years of D and Q ten, the widest ranges /charts asks for.
         A broker that fetches D a year at a time with a pause between requests
         (Nubra: 37 s for thirty years, one request per year) leaves the chart
         loading until it gives up, though every candle is valid.
@@ -2060,7 +2060,7 @@ def sec_trading(run: Runner) -> None:
             _rows, why = _bars_or_refusal(run, sym, ex, "D", days)
             elapsed = time.monotonic() - started
             need(not why, f"D over {days} days for {iv} refused by the broker: {why}")
-            run.note_limit(f"/trading {iv} source read", f"{elapsed:.1f} s for D over {days} days")
+            run.note_limit(f"/charts {iv} source read", f"{elapsed:.1f} s for D over {days} days")
             need(elapsed <= CHART_READ_FAIL_SECONDS,
                  f"D over {days} days took {elapsed:.0f} s, so {iv} never finishes loading")
             if elapsed > CHART_READ_WARN_SECONDS:

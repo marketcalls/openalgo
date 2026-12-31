@@ -957,9 +957,10 @@ def set_risk_limits(**limits: Any) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 WEBSEARCH_DUCKDUCKGO = "duckduckgo"
-WEBSEARCH_TAVILY = "tavily"
-WEBSEARCH_PERPLEXITY = "perplexity"
+WEBSEARCH_EXA = "exa"
 WEBSEARCH_FIRECRAWL = "firecrawl"
+WEBSEARCH_PERPLEXITY = "perplexity"
+WEBSEARCH_TAVILY = "tavily"
 WEBSEARCH_TINYFISH = "tinyfish"
 
 KEY_WEBSEARCH_PROVIDER = "websearch_provider"
@@ -1037,6 +1038,7 @@ class WebSearchProviderSpec:
         description: One sentence an operator can choose on.
         fetch: Whether the provider also reads a whole page for ``web_fetch``.
             One key serves both tools.
+        research: Whether the provider answers ``web_research`` with that key.
     """
 
     id: str
@@ -1046,6 +1048,7 @@ class WebSearchProviderSpec:
     tool: str
     description: str
     fetch: bool = False
+    research: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         """Render the spec as JSON-safe primitives.
@@ -1061,9 +1064,11 @@ class WebSearchProviderSpec:
             "tool": self.tool,
             "description": self.description,
             "fetch": self.fetch,
+            "research": self.research,
         }
 
 
+#: By name, which is the order the settings page lists them in.
 WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
     WebSearchProviderSpec(
         id=WEBSEARCH_DUCKDUCKGO,
@@ -1078,27 +1083,17 @@ WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
         ),
     ),
     WebSearchProviderSpec(
-        id=WEBSEARCH_TAVILY,
-        label="Tavily",
+        id=WEBSEARCH_EXA,
+        label="Exa",
         needs_key=True,
         result_kind="links",
         tool="web_search",
+        fetch=True,
+        research=True,
         description=(
-            "A paid search API with better snippets than the keyless provider, and a deeper "
-            "crawl on market questions. It answers web_search in place of DuckDuckGo once its "
-            "key is stored."
-        ),
-    ),
-    WebSearchProviderSpec(
-        id=WEBSEARCH_PERPLEXITY,
-        label="Perplexity",
-        needs_key=True,
-        result_kind="answer",
-        tool="web_research",
-        description=(
-            "Answers a question from current sources and cites them. It returns no links, so it "
-            "answers web_research rather than web_search, and selecting it here leaves "
-            "web_search on DuckDuckGo."
+            "A search engine made for AI that returns the passages of a page that match the "
+            "question. One key answers all three web tools: finding pages, reading a whole page "
+            "and answering a question with its sources."
         ),
     ),
     WebSearchProviderSpec(
@@ -1111,6 +1106,30 @@ WEBSEARCH_PROVIDERS: tuple[WebSearchProviderSpec, ...] = (
         description=(
             "Searches the web and reads a whole page as clean text, tables included. One key "
             "answers both web_search and web_fetch, so the agent can find a page and then open it."
+        ),
+    ),
+    WebSearchProviderSpec(
+        id=WEBSEARCH_PERPLEXITY,
+        label="Perplexity",
+        needs_key=True,
+        result_kind="answer",
+        tool="web_research",
+        research=True,
+        description=(
+            "Answers a question from current sources and cites them. It returns no links, so it "
+            "answers web_research and leaves web_search to another provider."
+        ),
+    ),
+    WebSearchProviderSpec(
+        id=WEBSEARCH_TAVILY,
+        label="Tavily",
+        needs_key=True,
+        result_kind="links",
+        tool="web_search",
+        description=(
+            "A paid search API with better snippets than the keyless provider, and a deeper "
+            "crawl on market questions. It answers web_search in place of DuckDuckGo once its "
+            "key is stored."
         ),
     ),
     WebSearchProviderSpec(
@@ -1187,7 +1206,7 @@ def websearch_provider_spec(provider: Any) -> WebSearchProviderSpec:
         The matching :class:`WebSearchProviderSpec`.
 
     Raises:
-        ValueError: For anything that is not one of the three providers, so an
+        ValueError: For anything that is not one of the providers, so an
             unknown id fails at the edge rather than being written into the
             setting and degrading to the default at read time.
     """
@@ -1505,7 +1524,7 @@ def _stored_websearch_key(provider: str) -> str:
     never logged and never placed in a response.
 
     Args:
-        provider: ``tavily`` or ``perplexity``.
+        provider: A keyed provider id.
 
     Returns:
         The plaintext key, or an empty string when none is stored.
@@ -1773,7 +1792,7 @@ def set_websearch_key(provider: Any, api_key: Any) -> dict[str, Any]:
     "database is locked" failures were produced elsewhere in this codebase.
 
     Args:
-        provider: ``tavily`` or ``perplexity``.
+        provider: A keyed provider id.
         api_key: The plaintext key.
 
     Returns:
@@ -1814,7 +1833,7 @@ def clear_websearch_key(provider: Any) -> dict[str, Any]:
     asked for that provider to hold no key and it holds none.
 
     Args:
-        provider: ``tavily`` or ``perplexity``.
+        provider: A keyed provider id.
 
     Returns:
         The full configuration after the delete.

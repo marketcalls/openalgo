@@ -7,7 +7,7 @@
  * the "1 + 2" preset a large chart beside two small ones rather than three
  * equal thirds.
  *
- * These began inside the trading page. They live here because a second page now
+ * These began inside the Charts page. They live here because a second page now
  * shows a grid of charts, and two copies of a layout table drift: the presets,
  * their labels and the order they appear in are the thing a user recognises
  * across pages, so there is one definition of them.

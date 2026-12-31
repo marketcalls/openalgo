@@ -1,5 +1,5 @@
 /**
- * How a backtest card in the `/trading` Assistant panel reaches the chart beside it.
+ * How a backtest card in the `/charts` Assistant panel reaches the chart beside it.
  *
  * The panel provides it and the chat page does not, so "Show trades on chart"
  * is offered only where there is a chart, and only for a run on that chart's
@@ -18,7 +18,7 @@ export interface BacktestOnChart {
 
 export const BacktestOnChartContext = createContext<BacktestOnChart | null>(null)
 
-/** The chart a backtest card may mark, or `null` off the `/trading` panel. */
+/** The chart a backtest card may mark, or `null` off the `/charts` panel. */
 export function useBacktestOnChart(): BacktestOnChart | null {
   return useContext(BacktestOnChartContext)
 }

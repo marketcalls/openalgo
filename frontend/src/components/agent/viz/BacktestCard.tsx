@@ -5,12 +5,12 @@
  * words: the header, the strip of figures, the equity curve against the
  * benchmark, the drawdown, each year's return, the best and worst trades, and
  * the code that ran. Up and down take the chart theme's green and red, so a
- * year in the red reads the same here as a falling candle on `/trading`, in
+ * year in the red reads the same here as a falling candle on `/charts`, in
  * light, dark and Analyzer mode alike.
  *
  * The tearsheet opens in a tab of its own and the trades download as CSV, both
  * from this server's backtest routes, which serve only the run's owner. In the
- * `/trading` panel, a run on the chart's own instrument can put its trades on
+ * `/charts` panel, a run on the chart's own instrument can put its trades on
  * that chart with the marks the chart's backtest draws.
  */
 

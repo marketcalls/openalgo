@@ -1,5 +1,5 @@
 /**
- * What a chart setup save costs the /trading main thread, outside `vitest run`
+ * What a chart setup save costs the /charts main thread, outside `vitest run`
  * (`npx vitest bench --run src/lib/trading/chartSync.bench.ts`).
  *
  * The target is a frame: a save after one change must finish well inside

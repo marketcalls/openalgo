@@ -784,6 +784,33 @@ class TestEventPublishing:
 
         assert bus is not None
 
+    @pytest.mark.parametrize("strategy,placed_by", [("gtt-test", "gtt-test"), ("", "GTT")])
+    def test_a_trigger_says_whose_order_it_placed(self, clean_gtt_user, strategy, placed_by):
+        """The strategy book knows the order from this event alone."""
+        from database.sandbox_db import SandboxGTT
+        from sandbox.gtt_manager import fire_leg, try_claim_trigger
+        from sandbox.order_manager import OrderManager
+        from utils.event_bus import bus
+
+        ok, response, _ = GTTManager(GTT_TEST_USER).place_gtt(
+            {**_single_gtt(), "strategy": strategy}, last_price=100
+        )
+        assert ok
+        leg_id = SandboxGTT.query.filter_by(gtt_id=response["trigger_id"]).first().legs[0].id
+        assert try_claim_trigger(leg_id) is True
+
+        placed = mock.Mock(return_value=(True, {"orderid": "G1"}, 200))
+        with mock.patch.object(OrderManager, "place_order", placed), \
+             mock.patch.object(bus, "publish") as publish:
+            assert fire_leg(leg_id, execution_price=94) is True
+
+        assert placed.call_args.args[0]["strategy"] == placed_by
+        (event,) = [
+            call.args[0] for call in publish.call_args_list if call.args[0].topic == "gtt.triggered"
+        ]
+        assert (event.strategy, event.product, event.triggered_order_id) == (placed_by, "CNC", "G1")
+        assert event.request_data["user_id"] == GTT_TEST_USER
+
 
 class TestCancelFireRace:
     """Cancel and fire must not both succeed on the same GTT."""

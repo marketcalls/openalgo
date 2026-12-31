@@ -1311,6 +1311,11 @@
    "why": "Tripwire counts since start."
   },
   {
+   "id": "services/agent/engines/set_up.py:_installs",
+   "role": "state",
+   "why": "The engines Set up is installing now, each with whether its press announced a Test."
+  },
+  {
    "id": "services/agent/engines/spec.py:_found_versions",
    "role": "state",
    "why": "The program versions the last engine check found, replaced whole by each check."

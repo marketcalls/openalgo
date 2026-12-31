@@ -253,7 +253,7 @@ inputs: [
   { key: 'source',  type: 'source',  label: 'Source',  default: 'close', group: 'Periods' },
   { key: 'mode',    type: 'select',  label: 'Mode',    default: 'fast', group: 'Periods',
     options: [{ label: 'Fast', value: 'fast' }, { label: 'Slow', value: 'slow' }] },
-  // 2.4.0. `/trading` renders an interval as a select of the intervals the
+  // 2.4.0. `/charts` renders an interval as a select of the intervals the
   // broker serves ('' is the chart's own), and a time as a YYYY-MM-DD HH:MM
   // text box in the chart zone with a Pick button that reads it off the chart.
   { key: 'tf',      type: 'interval', label: 'Timeframe', default: '', group: 'Periods' },
@@ -261,7 +261,7 @@ inputs: [
 ]
 ```
 
-**Those eight are all `/trading` takes.** The library added `symbol`,
+**Those eight are all `/charts` takes.** The library added `symbol`,
 `session`, `multiline`, `price` and `timestamp` in 2.5.4, but the terminal's
 loader refuses a descriptor that declares one (pitfall 25), and there is no
 `timeframe` or `enum` type. In a host that does not refuse it, an unknown type
@@ -280,7 +280,7 @@ inputs: [
   // A reference `input.timeframe(...)` is an interval input ('' is the chart's
   // own); one limited to a fixed set of choices is a select.
   { key: 'tf', type: 'interval', label: 'Timeframe', default: '', group: 'Instrument' },
-  // A time anchor is a time input. A price anchor is a number: /trading does
+  // A time anchor is a time input. A price anchor is a number: /charts does
   // not take the library's `price` type, so nothing picks it from the chart.
   { key: 'at', type: 'time', label: 'Anchor Time', default: '', group: 'Instrument' },
   { key: 'level', type: 'number', label: 'Anchor Price', default: 0, group: 'Instrument' },
@@ -296,7 +296,7 @@ context. Another instrument's bars come through `ctx.requestBars` in `attach`
 
 ## Help text on an input (2.2.1)
 
-Every input variant takes `tooltip`. `/trading`'s dialog draws it as a line of
+Every input variant takes `tooltip`. `/charts`'s dialog draws it as a line of
 help text under the input's row (the packaged widget draws a focusable `?`
 after the label); the core ignores the field.
 
