@@ -8,6 +8,12 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Firstock: symbols missing from the master contract
+
+- **Symbols that share a token number with another exchange are kept**, among them
+  BSE200, BSEAUTO and BSEMETAL. Only the first exchange's symbol used to be stored.
+- **Download the master contract again** to get them.
+
 ### Firstock: live prices recover and close cleanly
 
 - **A server that does not answer no longer freezes the feed.** Connecting stops

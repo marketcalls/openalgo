@@ -1,4 +1,4 @@
-"""Firstock master contract: every share and index is stored as EQ."""
+"""Firstock master contract: instrument types, and which rows are kept."""
 
 from types import SimpleNamespace
 
@@ -112,3 +112,22 @@ def test_another_brokers_indices_are_not_carried_over(symbols, monkeypatch, last
     contract.replace_symtoken_table([("ALL", pd.DataFrame([_index_row("NIFTY", "NSE", "EQ")]))])
     monkeypatch.setattr(contract, "get_last_downloaded_broker", lambda: last_broker)
     assert contract.get_existing_index_rows().empty
+
+
+def test_a_token_used_on_two_exchanges_keeps_both_instruments(symbols):
+    share = _index_row("RELIANCE", "NSE", "EQ") | {"exchange": "NSE", "token": 1008}
+    index = _index_row("BSE200", "BSE", "EQ") | {"token": "1008"}
+    contract.replace_symtoken_table(
+        [("NSE", pd.DataFrame([share])), ("BSE", pd.DataFrame([index]))]
+    )
+    stored = {(row.symbol, row.exchange) for row in contract.SymToken.query.all()}
+    assert stored == {("RELIANCE", "NSE"), ("BSE200", "BSE_INDEX")}
+
+
+def test_an_index_from_both_the_file_and_the_index_list_is_stored_once(symbols):
+    from_file = _index_row("NIFTY", "NSE", "EQ") | {"token": 26000}
+    from_list = _index_row("NIFTY", "NSE", "EQ") | {"token": "26000"}
+    contract.replace_symtoken_table(
+        [("NSE", pd.DataFrame([from_file])), ("INDEX", pd.DataFrame([from_list]))]
+    )
+    assert contract.SymToken.query.count() == 1

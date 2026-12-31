@@ -107,20 +107,23 @@ def replace_symtoken_table(frames):
     """Swap the master contract in one transaction.
 
     ``frames`` is a list of (segment, DataFrame). A row whose token was already
-    taken by an earlier segment is dropped, matching what the old per-segment
-    copy_from_dataframe calls produced. The delete and the insert commit
-    together, so any failure rolls back to the previous contract instead of
-    leaving the table empty or half-filled.
+    taken on the same Firstock exchange is dropped, because an index can come
+    both from the NSE file and from the index list. Each exchange numbers its
+    own tokens, so the same number on another exchange is another instrument.
+    The delete and the insert commit together, so any failure rolls back to the
+    previous contract instead of leaving the table empty or half-filled.
     """
     records = []
     seen_tokens = set()
+
+    def key(row):
+        # Compare tokens as strings: CSV tokens can parse as numbers while the
+        # index rows carried over from the database are strings.
+        return row["brexchange"], str(row["token"])
+
     for _segment, df in frames:
-        # Compare as strings: CSV tokens can parse as numbers while the index
-        # rows carried over from the database are strings.
-        rows = [
-            row for row in df.to_dict(orient="records") if str(row["token"]) not in seen_tokens
-        ]
-        seen_tokens.update(str(row["token"]) for row in rows)
+        rows = [row for row in df.to_dict(orient="records") if key(row) not in seen_tokens]
+        seen_tokens.update(key(row) for row in rows)
         records.extend(rows)
 
     try:
