@@ -9,6 +9,7 @@ import {
   costReportExportUrl,
   costReportKey,
   sandboxChargesApi,
+  type TradeCosts,
 } from '@/api/sandbox-charges'
 import { SideTag } from '@/components/trading/dock/cells'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -102,10 +103,14 @@ export function ReportTab({
 
   const data: CostReport | undefined = report.data
   const statutory = data ? data.totals.total_charges - data.totals.brokerage : 0
+  const uncounted = data?.trades_without_turnover ?? 0
   const share =
     data && data.totals.turnover > 0
       ? `${((data.totals.total_charges / data.totals.turnover) * 100).toFixed(3)}% of turnover`
       : 'No turnover'
+
+  const turnoverOf = (trade: TradeCosts) =>
+    trade.turnover === null ? 'Not known' : money(trade.turnover)
 
   const exportDisabled = !data || data.trades_total === 0
   const exportReport = () => {
@@ -223,7 +228,7 @@ export function ReportTab({
               <FigureCell
                 label={crypto ? 'Total fees' : 'Total charges'}
                 text={money(data.totals.total_charges)}
-                caption={share}
+                caption={uncounted > 0 ? undefined : share}
                 size="xl"
                 className={cn('col-span-2', crypto ? 'md:col-span-1' : 'xl:col-span-1')}
               />
@@ -246,6 +251,11 @@ export function ReportTab({
               <FigureCell
                 label="Turnover"
                 text={money(data.totals.turnover)}
+                caption={
+                  uncounted > 0
+                    ? `Without ${uncounted} ${uncounted === 1 ? 'trade' : 'trades'} whose contract size is not known`
+                    : undefined
+                }
                 size="lg"
                 className={cn(!crypto && 'md:col-span-3 xl:col-span-1')}
               />
@@ -316,7 +326,7 @@ export function ReportTab({
                       { label: 'Time', value: trade.timestamp },
                       { label: 'Qty', value: trade.quantity },
                       { label: 'Price', value: money(trade.price) },
-                      { label: 'Turnover', value: money(trade.turnover) },
+                      { label: 'Turnover', value: turnoverOf(trade) },
                       ...lines.map((line) => ({
                         label: line.short,
                         value: money(trade[line.key]),
@@ -358,7 +368,7 @@ export function ReportTab({
                       </TableCell>
                       <TableCell className="text-right">{trade.quantity}</TableCell>
                       <TableCell className="text-right">{money(trade.price)}</TableCell>
-                      <TableCell className="text-right">{money(trade.turnover)}</TableCell>
+                      <TableCell className="text-right">{turnoverOf(trade)}</TableCell>
                       {lines.map((line) => (
                         <TableCell key={line.key} className="text-right">
                           {money(trade[line.key])}

@@ -9,7 +9,7 @@ allowed-tools: Read, Write, Edit, Bash, Glob, Grep
 
 Write a `.oscript` file and install it into `strategies/openscript/`, where it
 becomes a study or a strategy a trader can open in the editor, backtest on
-`/trading`, and deploy on an instrument.
+`/charts`, and deploy on an instrument.
 
 **Which path is this.** Three unrelated things in this repository are called
 indicators, and they share nothing but the word:
@@ -22,7 +22,7 @@ indicators, and they share nothing but the word:
   scanners and backtests.
 
 If the request names a `.oscript` file, the OpenScript editor, or a strategy to
-deploy on `/trading`, it is this one. If it is "add an indicator to my chart"
+deploy on `/charts`, it is this one. If it is "add an indicator to my chart"
 with no more said, it is probably `chart-indicator`.
 
 ## The one rule
@@ -72,7 +72,7 @@ reads that folder relative to the directory it runs from, so an installed script
 reaches the editor and the runner only when the app runs from this same
 checkout (`uv run app.py` or `start.sh`). A Docker install keeps `strategies/`
 on its own volume, and any other install has its own folder: there, paste the
-validated script into the editor at `/trading` and save it, which compiles it in
+validated script into the editor at `/charts` and save it, which compiles it in
 the browser and stores both files.
 
 ## What a pass means
@@ -89,7 +89,7 @@ instrument and timeframe rather than changing the script.
 `reference/strategies.md` ends with the four steps between a compile and money,
 and they are not optional.
 
-**A backtest on `/trading` is not a deployment.** The server runner a deployed
+**A backtest on `/charts` is not a deployment.** The server runner a deployed
 strategy runs in refuses, when it is started, several shapes that compile and
 backtest: `exit` and `order.bracket`, `session.isLastBar`, `req.symbol`,
 drawings and tables in a strategy, sizing by cash or a share of equity, and an
@@ -103,7 +103,7 @@ A pass cannot see what a script draws. Each of these compiled clean while
 writing `examples/mtf-ema-crossover.oscript`, and each was found by running it:
 a crossing level from weeks before that stretched the price scale until the
 candles were a strip, and a read finer than the chart that drew nothing.
-`run.mjs` runs the draft on real bars with the engine `/trading` ships, and
+`run.mjs` runs the draft on real bars with the engine `/charts` ships, and
 prints each plot's first value and last value and every marker with its bar:
 
 ```bash
@@ -123,7 +123,7 @@ installed. `run.mjs` serves no bars beyond the file, so a read of another
 instrument, or of an interval that is not a whole multiple of `--interval`, is
 refused at load there and draws on a chart, which fetches them. It runs a
 study: a strategy is refused there at load (`OS6006`, orders), so a strategy's
-entries are checked by a backtest on `/trading`.
+entries are checked by a backtest on `/charts`.
 
 ## Read these before writing
 
@@ -215,7 +215,7 @@ still come out clean. It also checks that the page and the script name the same
 set of codes, so neither can drift alone. Two claims on the first draft of that
 page were wrong, and this is what found them.
 
-This skill describes `openalgo-script` 0.9.0, the compiler `/trading` pins, with
+This skill describes `openalgo-script` 0.9.0, the compiler `/charts` pins, with
 the server engine `openscript` at the same version. 0.9.0 reads any minute
 timeframe on a chart and in a backtest, and counts intraday reads from the
 session open, which changes the values of reads of 10, 20, 30 and 60 minutes

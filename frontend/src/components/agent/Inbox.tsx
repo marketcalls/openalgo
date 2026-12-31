@@ -476,7 +476,7 @@ function InboxReading({
               onClick={onLeave}
               className="font-medium text-foreground underline decoration-current/45 underline-offset-4 hover:decoration-current"
             >
-              Open on the Trading page
+              Open on the Charts page
             </Link>
           ) : null}
           {chat !== null && item.surface !== 'chart' ? (

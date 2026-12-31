@@ -325,9 +325,7 @@ SPECS = {
         },
         error={"head": {"status": "2", "statusDescription": "Invalid Session"}, "body": None},
     ),
-    "fivepaisaxts": Spec(
-        path="/portfolio/positions", book=_xts_book, error=XTS_ERROR, reads_flat=True
-    ),
+    "fivepaisaxts": Spec(path="/portfolio/positions", book=_xts_book, error=XTS_ERROR),
     "flattrade": Spec(
         path="PositionBook",
         br_symbol="SBIN-EQ",
@@ -582,6 +580,24 @@ SPECS = {
         },
         error={"status": "error", "code": "e-101", "message": "Invalid session"},
         patches={"resolve_instrument": lambda symbol, exchange: ("NSE:SBIN", "NSE_EQ", 1)},
+    ),
+    "sahi": Spec(
+        path="/v1/positions",
+        book=lambda q: {
+            "positions": []
+            if q is None
+            else [
+                {
+                    "exchange_segment": "NSE",
+                    "symbol": "SBIN",
+                    "instrument_id": int(TOKEN),
+                    "product": "I",
+                    "net_qty": q,
+                }
+            ]
+        },
+        error={"code": "UNAUTHORIZED", "message": "Token is invalid"},
+        patches={"get_ltp_map": lambda *_args: {}},
     ),
     "samco": Spec(
         path="/position/getPositions",

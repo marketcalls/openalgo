@@ -501,7 +501,7 @@
   "test/test_migrate_chatgpt_plan_sign_in.py": 0.3,
   "test/test_migrate_market_holidays.py": 2.2,
   "test/test_migrate_muhurat_2026.py": 1.2,
-  "test/test_migrate_qty_freeze_nov_2026.py": 0.2,
+  "test/test_migrate_qty_freeze.py": 0.2,
   "test/test_migrate_sandbox_charges.py": 2.9,
   "test/test_multi_option_greeks_regression.py": 0.0,
   "test/test_navigation_update.py": 0.0,

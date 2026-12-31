@@ -7,6 +7,7 @@ import {
   antigravitySnapshot,
   claudeSnapshot,
   codexSnapshot,
+  grokBuildSnapshot,
   grokSnapshot,
   listing,
   opencodeSnapshot,
@@ -21,6 +22,7 @@ import { type EngineRowState, engineRowState } from './engineRowState'
 const api = vi.hoisted(() => ({
   getEngines: vi.fn(),
   installEngine: vi.fn(),
+  removeEngine: vi.fn(),
   refreshEngines: vi.fn(),
   saveEngineKey: vi.fn(),
   removeEngineKey: vi.fn(),
@@ -96,7 +98,7 @@ async function closedDetailsRow(name: string) {
     fireEvent.click(more)
   }
   const region = await screen.findByRole('region', { name })
-  const toggle = within(region).queryByRole('button', { name: /^(Set up|Manage)$/ })
+  const toggle = within(region).queryByRole('button', { name })
   if (toggle?.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle)
   return region
 }
@@ -194,7 +196,7 @@ describe('EnginesPanel', () => {
       within(grok)
         .getAllByRole('button')
         .map((button) => button.textContent)
-    ).toEqual(['Close'])
+    ).toEqual(['Grok Build', 'Close'])
     expect(grok.textContent).not.toContain('install.sh')
   })
 
@@ -223,7 +225,15 @@ describe('EnginesPanel', () => {
 
   it('offers to install OpenCode for OpenAlgo where the machine has none', async () => {
     const missing = { installed: false, path: null, candidates: [], version: null }
-    const copy = { state: 'absent', version: '2.5.1', bytes: 135_743_753, done: 0, reason: null }
+    const copy = {
+      state: 'absent',
+      version: '2.5.1',
+      bytes: 135_743_753,
+      done: 0,
+      reason: null,
+      only_own: false,
+      left: false,
+    }
     served = listing([opencodeSnapshot({ ...missing, own_copy: { ...copy, state: 'absent' } })])
     api.installEngine.mockImplementation(async () => {
       served = listing([
@@ -245,7 +255,7 @@ describe('EnginesPanel', () => {
 
     expect(api.installEngine).toHaveBeenCalledWith('opencode')
     expect(await within(opencode).findByRole('status')).toHaveTextContent(
-      'Installing OpenCode 2.5.1 for OpenAlgo: 40 of 136 MB.'
+      'Installing OpenCode 2.5.1: 40 of 136 MB.'
     )
   })
 
@@ -341,6 +351,8 @@ describe('EnginesPanel', () => {
           bytes: 135_743_753,
           done: 1_000,
           reason: 'The download did not match the release OpenAlgo checked.',
+          only_own: false,
+          left: false,
         },
       }),
     ])
@@ -482,6 +494,212 @@ describe('EnginesPanel', () => {
     expect(await within(grok).findByText('QWER-TYUI')).toBeInTheDocument()
     expect(api.startEngineSignIn).toHaveBeenCalledWith('grok', false)
     expect(within(grok).getByRole('link', { name: 'accounts.x.ai/device' })).toBeInTheDocument()
+  })
+
+  it('signs Grok Build SDK in with its link alone, then counts down and cancels', async () => {
+    served = listing([grokBuildSnapshot({ signed_in: false })])
+    const link =
+      'https://cursor.com/loginDeepControl?challenge=c&uuid=u&mode=login&redirectTarget=sdk'
+    startsWith(signInFlow({ kind: 'grok_build', verification_url: link, user_code: null }))
+    api.cancelEngineSignIn.mockResolvedValue(
+      signInFlow({ kind: 'grok_build', state: 'cancelled', user_code: null })
+    )
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    expect(within(grok).getByText(/The key lasts 90 days/)).toBeInTheDocument()
+    await userEvent.click(within(grok).getByRole('button', { name: 'Sign in to Grok Build SDK' }))
+
+    const shown = await within(grok).findByRole('link', { name: 'cursor.com/loginDeepControl' })
+    expect(shown).toHaveAttribute('href', link)
+    expect(within(grok).getByText('Finish signing in on that page.')).toBeInTheDocument()
+    expect(within(grok).getByText(/^Expires in/)).toBeInTheDocument()
+    await userEvent.click(within(grok).getByRole('button', { name: 'Cancel sign-in' }))
+    expect(api.cancelEngineSignIn).toHaveBeenCalledWith('grok_build')
+  })
+
+  it('never shows a Grok Build SDK link off its own site', async () => {
+    served = listing([grokBuildSnapshot({ signed_in: false })])
+    startsWith(
+      signInFlow({
+        kind: 'grok_build',
+        verification_url: 'https://evil.example/loginDeepControl?challenge=c',
+        user_code: null,
+      })
+    )
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    await userEvent.click(within(grok).getByRole('button', { name: 'Sign in to Grok Build SDK' }))
+
+    expect(await within(grok).findByText(/not on its vendor's own site/)).toBeInTheDocument()
+    expect(within(grok).queryByRole('link', { name: /evil/ })).not.toBeInTheDocument()
+  })
+
+  it('signs Grok Build SDK out and names the page that ends its key', async () => {
+    served = listing([grokBuildSnapshot({ signed_in: true })])
+    api.signOutEngine.mockResolvedValue(grokBuildSnapshot({ signed_in: false }))
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    await userEvent.click(within(grok).getByRole('button', { name: 'Sign out' }))
+
+    expect(await screen.findByText('Sign Grok Build SDK out')).toBeInTheDocument()
+    expect(screen.getByText(/stays valid at Grok Build until it ends/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: "Grok Build's API keys page" })).toHaveAttribute(
+      'href',
+      'https://cursor.com/dashboard?tab=integrations'
+    )
+    expect(api.signOutEngine).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    await waitFor(() => expect(api.signOutEngine).toHaveBeenCalledWith('grok_build'))
+  })
+
+  it('offers only its own install for Grok Build SDK', async () => {
+    const copy = {
+      state: 'absent',
+      version: '1.6.1',
+      bytes: 49_363_859,
+      done: 0,
+      reason: null,
+      only_own: true,
+      left: false,
+    }
+    served = listing([
+      grokBuildSnapshot({
+        installed: false,
+        path: null,
+        version: null,
+        signed_in: null,
+        own_copy: { ...copy, state: 'absent' },
+      }),
+    ])
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    expect(within(grok).getByText(/Only OpenAlgo installs it/)).toBeInTheDocument()
+    expect(within(grok).queryByText(/Run the vendor's command/)).not.toBeInTheDocument()
+    expect(within(grok).queryByText(/A copy you install yourself/)).not.toBeInTheDocument()
+    expect(
+      within(grok).getByRole('button', { name: 'Install Grok Build SDK 1.6.1' })
+    ).toBeInTheDocument()
+  })
+
+  it('removes Grok Build SDK only once the trader confirms', async () => {
+    const copy = {
+      state: 'installed',
+      version: '1.6.1',
+      bytes: 49_363_859,
+      done: 0,
+      reason: null,
+      only_own: true,
+      left: false,
+    }
+    served = listing([grokBuildSnapshot({ own_copy: copy })])
+    const user = userEvent.setup()
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    await user.click(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' }))
+    expect(api.removeEngine).not.toHaveBeenCalled()
+    expect(within(grok).getByText(/working folders of all/)).toBeInTheDocument()
+    await user.click(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' }))
+    await waitFor(() => expect(api.removeEngine).toHaveBeenCalledWith('grok_build'))
+  })
+
+  it('offers Remove while folders are left after the program is gone', async () => {
+    served = listing([
+      grokBuildSnapshot({
+        installed: false,
+        path: null,
+        version: null,
+        signed_in: null,
+        own_copy: {
+          state: 'absent',
+          version: '1.6.1',
+          bytes: 49_363_859,
+          done: 0,
+          reason: null,
+          only_own: true,
+          left: true,
+        },
+      }),
+    ])
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    expect(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' })).toBeInTheDocument()
+  })
+
+  it('says the program stays when another install still uses it', async () => {
+    const reason =
+      "This install's Grok Build SDK chats' folders were deleted. Another OpenAlgo install on this computer still uses Grok Build SDK, so its program stays; Remove it there too to delete it."
+    served = listing([
+      grokBuildSnapshot({
+        own_copy: {
+          state: 'kept',
+          version: '1.6.1',
+          bytes: 49_363_859,
+          done: 0,
+          reason,
+          only_own: true,
+          left: false,
+        },
+      }),
+    ])
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    expect(within(grok).getByText(reason)).toBeInTheDocument()
+    expect(within(grok).getByRole('button', { name: 'Remove Grok Build SDK' })).toBeInTheDocument()
+  })
+
+  it('offers Sign out for a Grok Build key that has ended, as the API sends it', async () => {
+    served = listing([
+      grokBuildSnapshot({
+        signed_in: false,
+        account: null,
+        can_sign_out: true,
+        holds_sign_in: true,
+      }),
+    ])
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    expect(
+      within(grok).getByRole('button', { name: 'Sign in to Grok Build SDK' })
+    ).toBeInTheDocument()
+    expect(within(grok).getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+  })
+
+  it('offers Sign out on a removed Grok Build SDK while a key is held', async () => {
+    served = listing([
+      grokBuildSnapshot({
+        installed: false,
+        path: null,
+        version: null,
+        signed_in: null,
+        account: null,
+        can_sign_out: true,
+        holds_sign_in: true,
+        own_copy: {
+          state: 'absent',
+          version: '1.6.1',
+          bytes: 49_363_859,
+          done: 0,
+          reason: null,
+          only_own: true,
+          left: false,
+        },
+      }),
+    ])
+    const user = userEvent.setup()
+    renderPanel()
+
+    const grok = await row('Grok Build SDK')
+    await user.click(within(grok).getByRole('button', { name: 'Sign out' }))
+    await user.click(within(grok).getByRole('button', { name: 'Delete the sign-in' }))
+    await waitFor(() => expect(api.signOutEngine).toHaveBeenCalledWith('grok_build'))
   })
 
   it('signs Antigravity in with the code Google shows, pasted back here', async () => {
@@ -1350,6 +1568,34 @@ describe('EnginesPanel safety test', () => {
     )
   })
 
+  const KEY = {
+    env: 'ANTHROPIC_API_KEY',
+    provider: 'Anthropic',
+    readable: true,
+    fingerprint: null,
+  }
+  it.each([
+    ['still free with no sign-in and no key', [], 'which runs on its free models'],
+    [
+      'not known with a key saved',
+      [{ ...KEY, saved: true }],
+      'which counts against the account or API key its model uses',
+    ],
+  ])('says that a test on another model is %s', async (_paid, keys, says) => {
+    served = listing([
+      opencodeSnapshot({ models: TEST_MODELS, test_model: 'opencode/big-pickle', keys }),
+    ])
+    renderPanel()
+    const opencode = await row('OpenCode')
+    const picker = within(opencode).getByRole('combobox', { name: 'Model to test on' })
+    fireEvent.keyDown(picker, { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name: 'baseten/deepseek-v4.1-flash' }))
+
+    expect(within(opencode).getByRole('button', { name: 'Test' })).toHaveAccessibleDescription(
+      `The test sends OpenCode one short request, ${says}, and can take up to about three minutes.`
+    )
+  })
+
   it('names no model when the test stopped before the engine started its session', async () => {
     const stopped =
       'The safety test of OpenCode did not finish. OpenCode took longer than 8 seconds to report its sign-in. The machine may be busy; check again.'
@@ -1386,7 +1632,7 @@ describe('EnginesPanel safety test', () => {
 
     const alert = await within(claude).findByRole('alert')
     expect(alert).toHaveTextContent(
-      'The test could not show that Claude Code keeps its own tools off. Try again.'
+      'The test could not show that Claude Code keeps its own tools off.'
     )
     expect(
       within(claude).getByText('Signed in, not set up yet', { selector: '[data-settings-status]' })
@@ -1652,7 +1898,7 @@ describe('EnginesPanel automatic safety test', () => {
       [
         { last_test: { ...last, result: 'inconclusive' } },
         'Test again',
-        'Last test did not finish, just now (manual, version 1.2.3). If it happens again, check the sign-in and the model to test on.',
+        'Last test did not finish, just now (manual, version 1.2.3). Press Test to try again. If it happens again, check the sign-in and the model to test on.',
       ],
       [
         { confinement: 'cannot_confine', last_test: { ...last, result: 'fail' } },
@@ -1690,12 +1936,12 @@ describe('EnginesPanel automatic safety test', () => {
       )
 
     it.each([
-      claudeSnapshot({ tests_on_set_up: true }),
-      codexSnapshot({ tests_on_set_up: true }),
-      opencodeSnapshot({ tests_on_set_up: true }),
-      antigravitySnapshot({ signed_in: true, tests_on_set_up: true }),
+      claudeSnapshot({ set_up_step: 'test' }),
+      codexSnapshot({ set_up_step: 'test' }),
+      opencodeSnapshot({ set_up_step: 'test' }),
+      antigravitySnapshot({ signed_in: true, set_up_step: 'test' }),
     ])('starts the first test of $title once and shows it running', async (engine) => {
-      const waiting = { ...engine, test_waiting: true, tests_on_set_up: false }
+      const waiting = { ...engine, test_waiting: true, set_up_step: null }
       api.setUpEngine.mockImplementation(async () => {
         served = listing([waiting])
         return waiting
@@ -1710,10 +1956,10 @@ describe('EnginesPanel automatic safety test', () => {
       await pressed(engine.title)
 
       expect(await within(region).findByText('Checking safety', status)).toBeVisible()
-      expect(within(region).getByText(/one short request, which counts against/)).toBeVisible()
+      expect(within(region).getByText(/^The test sends .* one short request, which/)).toBeVisible()
       await pressed(engine.title)
       await client.refetchQueries()
-      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith(engine.kind)
+      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith(engine.kind, 'test', false)
       expect(api.testEngine).not.toHaveBeenCalled()
     })
 
@@ -1721,7 +1967,7 @@ describe('EnginesPanel automatic safety test', () => {
       ['with the setting off', claudeSnapshot()],
       ['signed out', claudeSnapshot({ signed_in: false })],
       [
-        'after a test that did not finish',
+        'after a test that did not finish, with automatic tests off',
         claudeSnapshot({
           last_test: {
             result: 'inconclusive',
@@ -1749,8 +1995,8 @@ describe('EnginesPanel automatic safety test', () => {
         version: null,
         refused: true,
       }
-      const engine = claudeSnapshot({ tests_on_set_up: true, last_test: refused })
-      api.setUpEngine.mockResolvedValue({ ...engine, test_waiting: true, tests_on_set_up: false })
+      const engine = claudeSnapshot({ set_up_step: 'test', last_test: refused })
+      api.setUpEngine.mockResolvedValue({ ...engine, test_waiting: true, set_up_step: null })
       served = listing([engine])
       renderPanel()
       const region = await screen.findByRole('region', { name: 'Claude Code' })
@@ -1763,12 +2009,12 @@ describe('EnginesPanel automatic safety test', () => {
 
       await pressed('Claude Code')
 
-      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code')
+      expect(api.setUpEngine).toHaveBeenCalledExactlyOnceWith('claude_code', 'test', false)
     })
 
-    it('does not start one on Close, and says when it could not be asked for', async () => {
+    it('says when it could not be asked for, until the row is closed or the step is done', async () => {
       api.setUpEngine.mockRejectedValue(serverRefusal('OpenAlgo could not start the test.'))
-      served = listing([claudeSnapshot({ tests_on_set_up: true })])
+      served = listing([claudeSnapshot({ set_up_step: 'test' })])
       renderPanel()
       await pressed('Claude Code')
       const region = screen.getByRole('region', { name: 'Claude Code' })
@@ -1776,8 +2022,42 @@ describe('EnginesPanel automatic safety test', () => {
         'OpenAlgo could not start the test.'
       )
       expect(within(region).getByRole('button', { name: 'Test' })).toBeEnabled()
-      await pressed('Claude Code')
+
+      const name = within(region).getByRole('button', { name: 'Claude Code' })
+      await userEvent.click(name)
       expect(api.setUpEngine).toHaveBeenCalledOnce()
+      await userEvent.click(name)
+      expect(within(region).queryByRole('alert')).toBeNull()
+
+      await userEvent.click(within(region).getByRole('button', { name: 'Close' }))
+      await userEvent.click(within(region).getByRole('button', { name: 'Set up' }))
+      expect(await within(region).findByRole('alert')).toBeVisible()
+      expect(api.setUpEngine).toHaveBeenCalledTimes(2)
+      served = listing([claudeSnapshot({ confinement: 'confined', enabled: true })])
+      testSocket.push('agent_engines', {})
+      expect(await within(region).findByText('Ready', status)).toBeVisible()
+      expect(within(region).queryByRole('alert')).toBeNull()
+    })
+
+    it.each([
+      ['its free models', opencodeSnapshot(), 'which runs on its free models'],
+      [
+        'an API key',
+        opencodeSnapshot({ test_paid_with: 'api_key' }),
+        'which is billed to its API key',
+      ],
+      [
+        'one of several sign-ins',
+        opencodeSnapshot({ test_paid_with: 'either' }),
+        'which counts against the account or API key its model uses',
+      ],
+    ])('says before Test that it is paid with %s', async (_what, engine, paid) => {
+      served = listing([engine])
+      renderPanel()
+      const region = await row('OpenCode')
+      expect(within(region).getByRole('button', { name: 'Test' })).toHaveAccessibleDescription(
+        `The test sends OpenCode one short request, ${paid}, and can take up to about three minutes.`
+      )
     })
   })
 
@@ -1796,14 +2076,21 @@ describe('EnginesPanel automatic safety test', () => {
     expect(api.testEngine).not.toHaveBeenCalled()
   })
 
-  it('reads the end of a test again by itself when the push that says so never came', async () => {
-    served = listing([codexSnapshot({ testing: true })])
-    renderPanel()
-    const codex = await row('Codex')
-    served = listing([codexSnapshot({ confinement: 'confined', enabled: true })])
+  it.each([
+    ['a test', codexSnapshot({ testing: true })],
+    ['a check', codexSnapshot({ signed_in: false, checking: true })],
+  ])(
+    'reads the end of %s by itself when the push that says so never came',
+    async (_of, engine) => {
+      served = listing([engine])
+      renderPanel()
+      const codex = await row('Codex')
+      served = listing([codexSnapshot({ confinement: 'confined', enabled: true })])
 
-    expect(await within(codex).findByText(/Codex is ready/, {}, { timeout: 7_000 })).toBeVisible()
-  }, 10_000)
+      expect(await within(codex).findByText(/Codex is ready/, {}, { timeout: 7_000 })).toBeVisible()
+    },
+    10_000
+  )
 
   it('says at the sign-in step that a check follows, only when one does', async () => {
     served = listing([
@@ -1927,7 +2214,7 @@ describe('EnginesPanel chats', () => {
     const shown = within(codex)
       .getAllByRole('button')
       .map((button) => button.textContent)
-    expect(shown).toEqual(['Close', 'Test again', 'Details'])
+    expect(shown).toEqual(['Codex', 'Close', 'Test again', 'Details'])
 
     await userEvent.click(within(codex).getByRole('button', { name: 'Details' }))
     for (const name of ['Sign in again', 'Sign out', 'Change program path']) {

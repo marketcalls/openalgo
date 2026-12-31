@@ -15,10 +15,13 @@ Order constants (docs/prompt/order-constants.md):
 
 import math
 import re
+import time
 from datetime import datetime, timedelta
+from functools import wraps
 
 import pytz
 from flask import Blueprint, jsonify, request, session
+from sqlalchemy.exc import SQLAlchemyError
 
 from database.auth_db import get_api_key_for_tradingview
 from database.settings_db import get_analyze_mode
@@ -695,6 +698,7 @@ def order():
         except (TypeError, ValueError):
             prefetched_quote = None
 
+    asked_at = time.monotonic()
     success, response, status_code = place_order(
         order_data=order_data,
         api_key=api_key,
@@ -706,18 +710,43 @@ def order():
     # stay scoped to the scalping strategy (broker positions carry no strategy tag).
     if success:
         from database.scalping_db import track_symbol
+        from services.scalping_exit import Leg
+        from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-        track_symbol(symbol, exchange, product, mode=_current_mode())
+        mode = response.get("mode", "live")
+        if mode == "semi_auto":
+            # Held for approval: no account has it yet.
+            mode = _current_mode()
+        track_symbol(symbol, exchange, product, mode=mode)
+        if response.get("orderid"):
+            leg = Leg(symbol, exchange, product)
+            get_scalping_risk_monitor().opened(leg, mode, action, quantity, asked_at)
     return jsonify(response), status_code
 
 
-def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, broker, api_key):
+def _reducing_exit(
+    symbol,
+    exchange,
+    product,
+    action,
+    quantity,
+    auth_token,
+    broker,
+    api_key,
+    before_sending,
+    may_go_on=None,
+):
     """Freeze-safe, whole-lot risk-reducing exit. Returns (success, response, code).
 
     Bypasses the entry lot cap (a stop-loss / close must flatten any size), requires
     whole-lot quantities for derivatives, and splits into freeze-sized whole-lot
-    chunks so no single order exceeds the exchange freeze limit. Used by both
-    close_leg (single) and close_all (per scalping position).
+    chunks so no single order exceeds the exchange freeze limit. Called through
+    services.scalping_exit.send_exit, which finds out what became of each order:
+    success here does not mean that every one was accepted.
+
+    before_sending is called with the size of every order right before the first
+    goes out. Nothing is sent when it returns False. may_go_on is asked before
+    each order after the first, and the rest is not sent once it returns False.
     """
     split_chunk = 0  # max whole-lot quantity per order (0 => no chunking)
     if _is_derivative(exchange):
@@ -752,6 +781,10 @@ def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, brok
             logger.warning(f"Scalping exit freeze lookup failed for {symbol}: {e}")
         split_chunk = freeze if freeze > 0 else MAX_LOTS * lotsize
 
+    whole, rest = divmod(quantity, split_chunk) if split_chunk else (0, quantity)
+    if not before_sending([split_chunk] * whole + ([rest] if rest else [])):
+        return False, {"status": "error", "message": "The stop was changed."}, 409
+
     if split_chunk and quantity > split_chunk:
         from services.split_order_service import split_order
 
@@ -766,7 +799,12 @@ def _reducing_exit(symbol, exchange, product, action, quantity, auth_token, brok
             "product": product,
         }
         return split_order(
-            split_data=split_data, api_key=api_key, auth_token=auth_token, broker=broker
+            split_data=split_data,
+            api_key=api_key,
+            auth_token=auth_token,
+            broker=broker,
+            may_go_on=may_go_on,
+            caller_tells=True,
         )
 
     from services.place_order_service import place_order
@@ -818,10 +856,18 @@ def close_leg():
     if err:
         return jsonify(err), code
 
-    success, response, status_code = _reducing_exit(
-        symbol, exchange, product, action, quantity, auth_token, broker, api_key
-    )
-    return jsonify(response), status_code
+    from services.scalping_exit import Leg
+    from services.scalping_risk_monitor_service import CLOSE_UNDER_WAY, get_scalping_risk_monitor
+
+    leg, mode = Leg(symbol, exchange, product), _current_mode()
+    monitor = get_scalping_risk_monitor()
+    with monitor.closing([leg], mode) as closes:
+        if closes.left_out:
+            return jsonify({"status": "error", "message": CLOSE_UNDER_WAY}), 409
+        auth = (api_key, auth_token, broker)
+        answer = monitor.close_by_hand(leg, mode, action, quantity, auth)
+    _ok, response, status_code = answer.for_trader(symbol)
+    return jsonify({**response, "is_shown": answer.is_shown_in_analyze}), status_code
 
 
 @scalping_bp.route("/scalping/api/close_all", methods=["POST"])
@@ -840,52 +886,88 @@ def close_all():
 
     from database.scalping_db import get_tracked_symbols
 
-    tracked = get_tracked_symbols(mode=_current_mode())
+    mode = _current_mode()
+    tracked = get_tracked_symbols(mode=mode)
     if not tracked:
         return jsonify({"status": "success", "message": "No scalping positions to close", "results": []})
 
-    from services.positionbook_service import get_positionbook
+    from services.scalping_exit import Leg, read_positions_in_time
+    from services.scalping_risk_monitor_service import (
+        CLOSE_UNDER_WAY,
+        BookRead,
+        get_scalping_risk_monitor,
+    )
 
-    ok, posresp, _pc = get_positionbook(api_key=api_key, auth_token=auth_token, broker=broker)
-    if not ok or not isinstance(posresp, dict):
-        # Do NOT report success when we can't read positions — they may still be open.
-        msg = posresp.get("message") if isinstance(posresp, dict) else "positionbook unavailable"
-        return jsonify(
-            {"status": "error", "message": f"Could not fetch positions to close: {msg}"}
-        ), 502
-    positions = posresp.get("data") or []
-    posmap = {}
-    for p in positions:
-        key = (p.get("symbol"), (p.get("exchange") or "").upper(), (p.get("product") or "").upper())
-        try:
-            posmap[key] = int(float(p.get("quantity") or 0))
-        except (TypeError, ValueError):
-            posmap[key] = 0
-
+    auth = (api_key, auth_token, broker)
+    monitor = get_scalping_risk_monitor()
+    legs = [Leg(t["symbol"], t["exchange"], t["product"]) for t in tracked]
     results = []
     closed = 0
-    for t in tracked:
-        netqty = posmap.get((t["symbol"], t["exchange"].upper(), t["product"].upper()), 0)
-        if netqty == 0:
-            continue  # flat — nothing to close (kept in the list for realized P&L)
-        exit_action = "SELL" if netqty > 0 else "BUY"
-        ok2, resp2, _c = _reducing_exit(
-            t["symbol"], t["exchange"], t["product"], exit_action, abs(netqty),
-            auth_token, broker, api_key,
-        )
+    is_shown = True
+    with monitor.closing(legs, mode) as closes:
+        if not closes.legs:
+            return jsonify({"status": "error", "message": CLOSE_UNDER_WAY}), 409
+        asked_at = time.monotonic()
+        positions, problem = read_positions_in_time(auth)
+        read = BookRead(asked_at, time.monotonic())
+        if _current_mode() != mode:
+            problem = problem or "OpenAlgo was switched between Live and Analyze mode"
+        posmap = {}
+        for p in positions:
+            key = (p.get("symbol"), (p.get("exchange") or "").upper(), (p.get("product") or "").upper())
+            try:
+                posmap[key] = int(float(p.get("quantity") or 0))
+            except (TypeError, ValueError):
+                posmap[key] = None
+                problem = problem or f"the broker gave no quantity for {p.get('symbol')}"
+
+        open_legs = []
+        for leg in closes.legs:
+            netqty = posmap.get((leg.symbol, leg.exchange.upper(), leg.product.upper()), 0)
+            if netqty:
+                open_legs.append((leg, netqty))
+            elif netqty == 0 and not problem:
+                monitor.call_off(leg, mode)
+
+    left_out = [leg.symbol for leg in closes.left_out]
+    for leg, netqty in open_legs:
+        answer = monitor.close_after_read(leg, mode, netqty, read, auth)
+        if answer is None:
+            left_out.append(leg.symbol)
+            continue
+        ok2, resp2, _c = answer.for_trader(leg.symbol)
         results.append(
             {
-                "symbol": t["symbol"],
+                "symbol": leg.symbol,
                 "status": "success" if ok2 else "error",
                 "message": resp2.get("message") if isinstance(resp2, dict) else None,
             }
         )
-        if ok2:
-            closed += 1
+        closed += ok2 and answer.has_sent
+        is_shown = is_shown and (ok2 or answer.is_shown_in_analyze)
 
-    return jsonify(
-        {"status": "success", "message": f"Closed {closed} scalping position(s)", "results": results}
-    )
+    failed = [r for r in results if r["status"] == "error"]
+    status, code = "error", 502
+    if failed:
+        message = f"{closed} of {len(results)} scalping positions were closed. " + " ".join(
+            str(r["message"]) for r in failed
+        )
+    elif problem:
+        # Do NOT report success when we can't read positions: they may still be open.
+        message = f"Closed {closed} scalping position(s), but others may still be open: {problem}"
+        if not closed:
+            message = f"Could not fetch positions to close: {problem}. Nothing was closed."
+    else:
+        status, code = "success", 200
+        message = f"Closed {closed} scalping position(s)"
+    if left_out:
+        message = (
+            f"{message.rstrip('.')}. Left out, because your Close of it is already under way: "
+            f"{', '.join(left_out)}."
+        )
+    is_shown = is_shown and not problem and not left_out
+    body = {"status": status, "message": message, "results": results, "left_out": left_out}
+    return jsonify({**body, "is_shown": is_shown}), code
 
 
 @scalping_bp.route("/scalping/api/cancel_all", methods=["POST"])
@@ -923,21 +1005,48 @@ def reset_tracked():
     return jsonify({"status": "success", "cleared": clear_tracked_symbols(mode=_current_mode())})
 
 
+def _says_when_unread(view):
+    """Answer that the stops could not be read, where the app would show its error page."""
+
+    @wraps(view)
+    def answer():
+        try:
+            return view()
+        except SQLAlchemyError:
+            logger.exception("The scalping stops could not be read")
+            return jsonify({"status": "error", "message": "Could not read the stop-losses"}), 500
+
+    return answer
+
+
 @scalping_bp.route("/scalping/api/sl", methods=["GET"])
 @check_session_validity
+@_says_when_unread
 def get_sl_states():
     """Return active stop-loss states to rehydrate the terminal on load."""
     from database.scalping_db import get_active_sl_states
+    from services.scalping_exit import Leg
+    from services.scalping_risk_monitor_service import get_scalping_risk_monitor
 
-    return jsonify({"status": "success", "data": get_active_sl_states(mode=_current_mode())})
+    mode = _current_mode()
+    monitor = get_scalping_risk_monitor()
+    states = [
+        state
+        for state in get_active_sl_states(mode=mode)
+        if not monitor.is_taken_off(Leg(state["symbol"], state["exchange"], state["product"]), mode)
+    ]
+    exits = monitor.unfinished_exits(mode)
+    for state in states:
+        unfinished = exits.get((state["symbol"], state["exchange"], state["product"]))
+        state["exit_state"] = unfinished.state if unfinished else None
+        state["exit_message"] = unfinished.message if unfinished else None
+    return jsonify({"status": "success", "data": states})
 
 
 @scalping_bp.route("/scalping/api/sl", methods=["POST"])
 @check_session_validity
 def upsert_sl():
     """Create or update the stop-loss config for a (symbol, exchange, product) leg."""
-    from database.scalping_db import upsert_sl_state
-
     data = request.get_json(silent=True) or {}
     symbol = (data.get("symbol") or "").strip()
     exchange = (data.get("exchange") or "").strip().upper()
@@ -984,7 +1093,14 @@ def upsert_sl():
     if "is_active" in data:
         cleaned["is_active"] = bool(data["is_active"])
 
-    result = upsert_sl_state(cleaned)
+    from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+
+    try:
+        result = get_scalping_risk_monitor().save_stop(cleaned)
+    except Exception:
+        logger.exception("The stop of %s could not be saved", symbol)
+        message = "The database could not be read, so nothing was changed. Try it again."
+        return jsonify({"status": "error", "message": message}), 500
     if result is None:
         return jsonify({"status": "error", "message": "Failed to save SL state"}), 500
     _notify_risk_monitor()
@@ -995,8 +1111,6 @@ def upsert_sl():
 @check_session_validity
 def delete_sl():
     """Remove the stop-loss state for a leg (position closed or SL cleared)."""
-    from database.scalping_db import delete_sl_state
-
     data = request.get_json(silent=True) or {}
     symbol = (data.get("symbol") or "").strip()
     exchange = (data.get("exchange") or "").strip().upper()
@@ -1005,6 +1119,38 @@ def delete_sl():
     if not symbol or exchange not in VALID_LEG_EXCHANGES or product not in VALID_PRODUCTS:
         return jsonify({"status": "error", "message": "Invalid symbol/exchange/product"}), 400
 
-    deleted = delete_sl_state(symbol, exchange, product, mode=_current_mode())
+    from services.scalping_exit import Leg
+    from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+
+    leg = Leg(symbol, exchange, product)
+    try:
+        deleted = get_scalping_risk_monitor().remove_stop(leg, _current_mode())
+    except Exception:
+        logger.exception("The stop of %s could not be removed", symbol)
+        message = "The database could not be written, so the stop is still on. Try it again."
+        return jsonify({"status": "error", "message": message}), 500
     _notify_risk_monitor()
     return jsonify({"status": "success", "deleted": deleted})
+
+
+@scalping_bp.route("/scalping/api/sl/arm_again", methods=["POST"])
+@check_session_validity
+def arm_sl_again():
+    """Let a stop that waits for the trader fire again, once they have checked the order book.
+
+    Unlike saving the stop, it can only do that: a second press does not arm a
+    stop whose exit has gone out since the first.
+    """
+    from services.scalping_exit import Leg
+    from services.scalping_risk_monitor_service import get_scalping_risk_monitor
+
+    data = request.get_json(silent=True) or {}
+    leg = Leg(
+        str(data.get("symbol") or "").strip(),
+        str(data.get("exchange") or "").strip().upper(),
+        str(data.get("product") or "").strip().upper(),
+    )
+    if not get_scalping_risk_monitor().arm_again(leg, _current_mode()):
+        message = f"{leg.symbol}: this stop is not waiting for you, so nothing was changed."
+        return jsonify({"status": "error", "message": message}), 409
+    return jsonify({"status": "success", "message": f"{leg.symbol}: the stop is armed again."})

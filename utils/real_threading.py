@@ -93,12 +93,14 @@ def wait_for(event, timeout, poll=0.02):
     and the sleep between checks is eventlet's, so the greenlet yields.
 
     Where nothing is patched the caller is a real thread and the native wait is
-    both correct and prompt, so it is used directly.
+    both correct and prompt, so it is used directly. So it is on a real thread under
+    eventlet, where the patched sleep would make a second hub that is never closed.
+    Before :func:`start_hub_worker` says which thread is the hub's, every caller polls.
 
     Pass a real Event (``Event`` from this module). Returns True if it was set
     before the timeout, matching ``Event.wait``.
     """
-    if not is_monkey_patched("thread"):
+    if not is_monkey_patched("thread") or _hub_thread_ident not in (None, _real_get_ident()):
         return event.wait(timeout)
     deadline = time.monotonic() + timeout
     while not event.is_set():

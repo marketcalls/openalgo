@@ -2,6 +2,8 @@
 
 import time
 
+import httpx
+
 from broker.coindcx.api.baseurl import (
     build_signed_request,
     get_api_secret,
@@ -17,10 +19,16 @@ from broker.coindcx.api.rate_limiter import (
     reset_strikes,
 )
 from utils.broker_backpressure import cap_server_delay
-from utils.httpx_client import get_httpx_client
+from utils.httpx_client import get_httpx_client, request_may_have_been_sent
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+UNCONFIRMED_WRITE_MESSAGE = (
+    "CoinDCX did not confirm this request, so the order may have been placed, changed or "
+    "cancelled already. Check the order book before sending it again."
+)
 
 
 class CoinDCXError(Exception):
@@ -55,15 +63,23 @@ def _is_limited(response) -> bool:
     return response.status_code in (403, 503) and _is_html(response.text or "")
 
 
+def _is_unclear(response: httpx.Response, data: object) -> bool:
+    """Whether an answer leaves open what became of an order write."""
+    return data is None or response.status_code == 408 or response.status_code >= 500
+
+
 def _is_html(text: str) -> bool:
     return text.lstrip()[:15].lower().startswith(("<!doctype", "<html"))
 
 
-def _send(method, url, clock, build):
+def _send(method, url, clock, build, is_order_write=False):
     """Run one request. A 429 cools the whole host down (rate_limiter.penalize);
     a short cooldown is waited out once or twice, a long one stops the retries so
     the block is not fed. `build` returns the kwargs afresh per attempt so a
-    signed body always carries a current timestamp."""
+    signed body always carries a current timestamp.
+
+    An order write is sent again only after a 429. A web page with a 403 or 503
+    does not prove that the order did not reach CoinDCX."""
     client = get_httpx_client()
     response = None
     for attempt in range(MAX_RETRIES + 1):
@@ -73,7 +89,7 @@ def _send(method, url, clock, build):
             reset_strikes(clock)
             break
         delay = penalize(clock)
-        if attempt >= MAX_RETRIES:
+        if attempt >= MAX_RETRIES or (is_order_write and response.status_code != 429):
             break
         delay = cap_server_delay(delay, "order" if clock == "order" else "data")
         if delay is None or delay > MAX_COOLDOWN_WAIT:
@@ -100,8 +116,12 @@ def private_request(
     body: dict | None = None,
     clock: str = "private",
     timeout: float = 30.0,
+    is_order_write: bool = False,
 ):
     """Signed call. Returns (status_code, parsed_json_or_None, raw_text).
+
+    Pass `is_order_write` for a call that places, changes or cancels an order:
+    it is then never sent twice without a clear refusal.
 
     The signature covers the JSON body, so GET calls also carry one (the docs
     send `timestamp` in a GET body for the futures wallet endpoints).
@@ -113,13 +133,22 @@ def private_request(
         json_body, headers = build_signed_request(body or {}, auth, secret)
         return {"content": json_body, "headers": headers, "timeout": timeout}
 
-    response = _send(method.upper(), url, clock, build)
+    try:
+        response = _send(method.upper(), url, clock, build, is_order_write)
+    except httpx.TransportError as e:
+        if not (is_order_write and request_may_have_been_sent(e)):
+            raise
+        logger.error(f"CoinDCX {method.upper()} {endpoint} got no answer: {e}")
+        return 504, {"status": "error", "message": UNCONFIRMED_WRITE_MESSAGE}, ""
     data, text = _parse(response)
     if response.status_code != 200:
         logger.error(
             f"CoinDCX {method.upper()} {endpoint} -> HTTP {response.status_code}: "
             f"{error_message(data, response.status_code, text)}"
         )
+    if is_order_write and response.status_code != 429 and _is_unclear(response, data):
+        status = response.status_code if response.status_code >= 400 else 502
+        return status, {"status": "error", "message": UNCONFIRMED_WRITE_MESSAGE}, ""
     return response.status_code, data, text
 
 

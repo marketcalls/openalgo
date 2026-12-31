@@ -2,7 +2,7 @@
  * The intraday P&L tracker: the day's MTM curve with its drawdown beneath it,
  * the four summary cards above, and a screenshot of the lot.
  *
- * Drawn by openalgo-charts, the engine /trading uses, driven the way the other
+ * Drawn by openalgo-charts, the engine /charts uses, driven the way the other
  * read-only charts drive it (`BacktestChart`, `CandleViz`): `createChart` on a
  * host div, the app's theme tokens through `buildChartTheme`, and a theme
  * change applied with `setTheme` rather than by rebuilding the chart.

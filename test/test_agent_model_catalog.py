@@ -347,9 +347,9 @@ class TestPlanAndEngines:
         assert opencode.adder is None
 
     def test_an_engine_that_answers_no_chats_is_not_listed(self, connected, monkeypatch):
-        turn_engine_on(monkeypatch, "grok_build", OPENCODE_MODELS)
+        turn_engine_on(monkeypatch, "grok", OPENCODE_MODELS)
 
-        assert "engine:grok_build" not in ais()
+        assert "engine:grok" not in ais()
 
     def test_one_kind_failing_leaves_the_others_listed(self, connected, monkeypatch):
         store_key("provider:openai")

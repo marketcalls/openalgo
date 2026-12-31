@@ -4,7 +4,7 @@ Every skill costs tokens on every message while it is on, so none is on until
 the trader turns it on for a bot, the built-in bot included. These tests pin
 what a run of each model kind is offered with none, one and two skills on, that
 an off skill is named and pointed at rather than a dead end, that a skill can
-bring its own toolkits but never the order tools, and that the /trading chart
+bring its own toolkits but never the order tools, and that the /charts chart
 panel follows the built-in bot's switches.
 """
 

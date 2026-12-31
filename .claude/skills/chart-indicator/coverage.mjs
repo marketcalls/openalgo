@@ -125,7 +125,7 @@ const CAPABILITIES = [
   // kept them in the docs, and the widget drops an unknown type in silence, so
   // a study written from that example installed and lost its control. 'time'
   // arrived in 2.4.0 and is listed below; 'session', 'symbol' and 'price'
-  // arrived in 2.5.4, but /trading's loader still refuses them.
+  // arrived in 2.5.4, but /charts's loader still refuses them.
   ["input tooltip", "tooltip:"],
   ["plot priceFormat", "priceFormat:"],
   // 2.4.0. Listed for the same reason as everything above: the library gaining

@@ -10,7 +10,7 @@
  *
  * Auto-refreshes every 10 seconds
  *
- * The two history charts are drawn by openalgo-charts, the engine /trading
+ * The two history charts are drawn by openalgo-charts, the engine /charts
  * uses, driven the way the other read-only charts drive it (`BacktestChart`,
  * `CandleViz`): `createChart` on a host div and the app's theme tokens through
  * `buildChartTheme`, applied again with `setTheme` when the theme changes.

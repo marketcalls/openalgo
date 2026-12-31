@@ -515,7 +515,7 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
             <ChromeIcon id="bell" size={24} className="text-text-3" />
             <p className={cn(HELP, 'max-w-[17rem]')}>
               {log.length === 0
-                ? 'Nothing has fired yet. Alerts are evaluated by the chart that is open, so one only fires while /trading is running. What fires is kept here afterwards.'
+                ? 'Nothing has fired yet. Alerts are evaluated by the chart that is open, so one only fires while /charts is running. What fires is kept here afterwards.'
                 : 'No firing matches that search.'}
             </p>
           </div>

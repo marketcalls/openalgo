@@ -5,7 +5,7 @@ Status: design, agreed on 2026-12-11. Builds on the engine toolkits fix
 
 ## The problem
 
-The agent panel beside the chart on `/trading` is a second, smaller agent:
+The agent panel beside the chart on `/charts` is a second, smaller agent:
 
 - It is "Assistant", not the OpenAlgo bot, so it has none of the bot's memory,
   skills it learned, check-backs, watches or routines, and its chats never
@@ -33,7 +33,7 @@ The agent panel beside the chart on `/trading` is a second, smaller agent:
    its own. A turn's surface (`chat` or `chart`) is still the request's, so
    the chart tools are offered only to a turn asked beside the chart.
 3. **On the Agent page a trading chat has no chart.** A turn there is a chat
-   turn. Its prompt says, in one line, that the chart is on the trading page,
+   turn. Its prompt says, in one line, that the chart is on the Charts page,
    so a question that needs the chart is answered with that sentence.
 4. **Engines answer on the chart surface.** Claude Code and Codex take a
    chart turn as they take a chat turn: the same checks, the same bridge, the
@@ -128,5 +128,5 @@ no routine chat (main, results or a run's own) is opened beside the chart.
 - Frontend: the panel shows the bot, offers engines, shows the Agent page's
   setup message, lists and reopens its chats; the Agent page tags a trading
   chat.
-- The trading page's panel stays a lazy chunk; the PR states its size before
+- The Charts page's panel stays a lazy chunk; the PR states its size before
   and after, and that the page's initial bundle does not grow.

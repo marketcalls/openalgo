@@ -43,6 +43,7 @@ from events import (
 from events.agent_events import NEEDS_YOU_TOPIC, NeedsYouEvent
 from events.alert_events import ALERT_TOPIC, AlertRaisedEvent
 from events.channel_events import WHATSAPP_LOGGED_OUT_TOPIC
+from events.scalping_events import STOP_EXIT_TOPIC, StopExitEvent
 from events.update_events import RELEASE_TOPIC
 from services.alerts import router, settings
 from services.alerts.categories import ALERT_TOPICS, CATEGORY_BY_TOPIC, CATEGORY_IDS
@@ -141,6 +142,7 @@ def test_the_same_order_topics_raise_an_alert_as_before():
         NEEDS_YOU_TOPIC,
         RELEASE_TOPIC,
         WHATSAPP_LOGGED_OUT_TOPIC,
+        STOP_EXIT_TOPIC,
     }
 
 
@@ -331,6 +333,14 @@ def test_one_order_event_reaches_every_channel_exactly_once(wired):
 
     assert [len(channel.received) for channel in wired.channels] == [1, 1, 1]
     assert {channel.received[0].category for channel in wired.channels} == {"orders_placed"}
+
+
+def test_a_stop_that_needs_the_trader_reaches_every_channel_once(wired):
+    wired.bus.publish(StopExitEvent(username="trader", symbol="SBIN", text="Check it."))
+    _drain(wired.bus)
+
+    assert [len(channel.received) for channel in wired.channels] == [1, 1, 1]
+    assert {channel.received[0].username for channel in wired.channels} == {"trader"}
 
 
 def test_a_needs_you_ping_reaches_every_channel_for_its_trader(wired):

@@ -6,7 +6,6 @@ Based on official Fyers library analysis
 
 import base64
 import json
-import ssl
 import struct
 import threading
 import time
@@ -18,6 +17,7 @@ import websocket
 
 from database.auth_db import get_auth_token
 from utils.logging import get_logger
+from utils.tls import verified_sslopt
 
 # Caps on one HSM subscribe frame. Measured on OpenAlgo Desktop (same HSM
 # protocol, Dec 2026): a frame of up to 250 topics streamed, 300 or more
@@ -969,7 +969,7 @@ class FyersHSMWebSocket:
                 # feeds the data-stall watchdog's liveness clock (matches
                 # Dhan/Upstox). Without this the HSM feed had no keepalive at all.
                 self.ws.run_forever(
-                    sslopt={"cert_reqs": ssl.CERT_NONE}, ping_interval=30, ping_timeout=10
+                    sslopt=verified_sslopt(), ping_interval=30, ping_timeout=10
                 )
 
             except Exception as e:

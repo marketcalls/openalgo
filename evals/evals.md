@@ -642,7 +642,6 @@ reason. Known failures, each a product bug reported to be fixed in its own PR:
 | pnl-tracker (#975) | `blueprints/pnltracker.py:604` | a partial exit overwrites the open MTM; a flip drops the excess |
 | pnl-sandbox | `database/sandbox_db.py:165` | the average price is DECIMAL(10,2) |
 | fill-vwap (#1987) | `services/orderstatus_service.py:232` | the first fill's price, not the VWAP |
-| sandbox-margin-contract-value | `sandbox/fund_manager.py:914` | margin ignores the contract value |
 | margin-initial-and-final (#1620) | Zerodha `margin_data.py:189` | keeps the final total and drops the initial one |
 | numeric-edges-zero-cost-holding (#118, #667) | 5paisa `order_data.py:484` | divides by a zero cost |
 | frontend-live-pnl-broker (#1631, #2266) | `frontend/src/hooks/useLivePrice.ts:289` | a live broker's realized P&L is dropped on the first tick |
@@ -1016,11 +1015,11 @@ Intended targets:
 
 Intended targets, from Playwright and Vitest in `frontend/` (run with `run_npx`):
 
-- Web vitals per key page (/dashboard, /trading, /agent, the /tools option
+- Web vitals per key page (/dashboard, /charts, /agent, the /tools option
   chain, /flow) on the built app with a fake backend: LCP, INP, CLS and total
   blocking time.
 - JS bundle size per route.
-- /trading tick-to-paint latency p95 and frames per second at a set tick rate.
+- /charts tick-to-paint latency p95 and frames per second at a set tick rate.
 - Memory growth over a long open session.
 - Accessibility: zero serious or critical axe violations, and keyboard-only key flows.
 - Visual regression at three widths and both themes.

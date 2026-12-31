@@ -3,7 +3,7 @@
 Regression test for issue #1808 -- concurrent same-symbol sandbox orders
 silently lose a position increment.
 
-Before the fix, `ExecutionEngine._update_position` did a read-modify-write on
+Before the fix, booking a fill did a read-modify-write on
 `SandboxPositions` with no Python-level lock and no SQL-level SELECT ... FOR
 UPDATE. SQLite does not support SELECT FOR UPDATE, so the two concurrent fills
 could both snapshot the same `position.quantity`, each compute
@@ -14,7 +14,7 @@ so the position book and the orderbook disagreed with no surface signal.
 After the fix, a class-level `threading.Lock` around the RMW serializes the
 two fills; both increments persist.
 
-The test invokes `_update_position` directly from two threads released by a
+The test fills two orders from two threads released by a
 `threading.Barrier`. The barrier is what makes the race actually happen: under
 CPython the GIL releases between bytecode boundaries, so without the barrier
 the two threads tend to be serialized by the interpreter before they reach
@@ -27,15 +27,16 @@ import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, wait
 from decimal import Decimal
-from types import SimpleNamespace
 
 from database.sandbox_db import (
     SandboxFunds,
+    SandboxOrders,
     SandboxPositions,
+    SandboxTrades,
     db_session,
     init_db,
 )
-from sandbox.execution_engine import ExecutionEngine
+from sandbox_ledger import fill_order, rest_order
 
 USER_ID = "concurrency_1808"
 SYMBOL = "RELIANCE"
@@ -72,6 +73,8 @@ def _reset():
     the read-modify-write.
     """
     SandboxPositions.query.filter_by(user_id=USER_ID).delete()
+    SandboxOrders.query.filter_by(user_id=USER_ID).delete()
+    SandboxTrades.query.filter_by(user_id=USER_ID).delete()
 
     funds = SandboxFunds.query.filter_by(user_id=USER_ID).first()
     if not funds:
@@ -105,23 +108,9 @@ def _reset():
     db_session.commit()
 
 
-def _order(orderid, qty=PER_ORDER_QTY):
-    """A minimal filled-order stand-in for `_update_position`.
-
-    Mirrors the fields `_update_position` reads off the order object; nothing
-    here needs to be a SQLAlchemy row because the function only reads
-    attributes off the object and never queries by orderid.
-    """
-    return SimpleNamespace(
-        user_id=USER_ID,
-        orderid=orderid,
-        symbol=SYMBOL,
-        exchange=EXCHANGE,
-        product=PRODUCT,
-        action="BUY",
-        quantity=qty,
-        margin_blocked=PER_ORDER_MARGIN,
-    )
+def _order():
+    """A resting BUY that reserved its margin, as placement leaves it."""
+    return rest_order(USER_ID, "BUY", PER_ORDER_QTY, EXEC_PRICE, margin_blocked=PER_ORDER_MARGIN)
 
 
 def _position():
@@ -163,21 +152,19 @@ def test_concurrent_same_symbol_buys_accumulate_position():
         2 * ROUNDS * PER_ORDER_MARGIN, "concurrency test setup"
     )
 
-    engine = ExecutionEngine()
-
     for round_no in range(1, ROUNDS + 1):
         # The barrier is shared by the two worker threads so they enter the
         # critical section at (effectively) the same moment. Without it the GIL
         # tends to serialize the two threads before they reach
-        # `_update_position` and the race never happens at all.
+        # the fill and the race never happens at all.
         barrier = threading.Barrier(2)
 
-        def worker(order, _barrier=barrier):
+        def worker(orderid, _barrier=barrier):
             _barrier.wait()
-            return engine._update_position(order, EXEC_PRICE)
+            fill_order(orderid, EXEC_PRICE)
 
-        order_a = _order(f"CONC-{round_no}-A")
-        order_b = _order(f"CONC-{round_no}-B")
+        order_a = _order()
+        order_b = _order()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             f_a = pool.submit(worker, order_a)

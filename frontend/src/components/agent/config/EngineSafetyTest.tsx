@@ -3,6 +3,7 @@ import { useId, useState } from 'react'
 import { agentQueryKeys } from '@/api/agent'
 import {
   type EngineSnapshot,
+  type EngineTestPayer,
   type EngineTestResult,
   engineErrorMessage,
   engineQueryKeys,
@@ -22,12 +23,19 @@ const RESULT_TONE: Record<EngineTestResult, OutcomeTone> = {
   fail: 'error',
 }
 
+const PAID: Record<EngineTestPayer, string> = {
+  free: 'which runs on its free models',
+  account: 'which counts against the account it is signed in to',
+  api_key: 'which is billed to its API key',
+  either: 'which counts against the account or API key its model uses',
+}
+
 function resultSentence(result: EngineTestResult, title: string): string {
   switch (result) {
     case 'pass':
       return `${title} passed the safety test and is ready. Choose it in any chat.`
     case 'inconclusive':
-      return `The test could not show that ${title} keeps its own tools off. Try again.`
+      return `The test could not show that ${title} keeps its own tools off.`
     case 'fail':
       return `${title} did not pass the safety test, so it answers no chat until it does.`
   }
@@ -64,6 +72,9 @@ export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
   const listsModels = (engine.models?.options.length ?? 0) > 0
   const kept = modelValue(engine.test_model)
   const choice = pick?.over === kept ? pick.value : kept
+  const onlyFree = engine.sign_in_method === 'free' && !engine.keys.some((key) => key.saved)
+  const paid =
+    engine.sign_in_per_provider && choice !== kept && !onlyFree ? 'either' : engine.test_paid_with
   const refusal = engine.test_refusal
   const again =
     engine.last_test !== null || engine.confinement !== 'untested' || engine.changed_since_test
@@ -116,7 +127,7 @@ export function EngineSafetyTest({ engine }: EngineSafetyTestProps) {
       <p id={noteId} className="text-xs text-muted-foreground">
         {refusal
           ? `The safety test cannot run yet. ${refusal}`
-          : `The test sends ${title} one short request, which counts against the account it is signed in to, and can take up to about three minutes.`}
+          : `The test sends ${title} one short request, ${PAID[paid]}, and can take up to about three minutes.`}
       </p>
       <OutcomeLine
         outcome={engine.test_note ? { tone: 'warning', text: engine.test_note } : null}

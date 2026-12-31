@@ -135,7 +135,7 @@ class TestVoiceWidensNothing:
                 assert spoken <= chat
 
     def test_the_chart_toolkit_stays_chart_only(self):
-        # It drives the /trading panel, which a spoken turn is not attached to.
+        # It drives the /charts panel, which a spoken turn is not attached to.
         assert "chart" in keys_for(surface=SURFACE_CHART)
         assert "chart" not in keys_for(surface=SURFACE_VOICE, trading_enabled=True)
         assert "chart" not in keys_for(surface=SURFACE_CHAT)

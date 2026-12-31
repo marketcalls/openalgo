@@ -1,5 +1,5 @@
 /**
- * Saves the /trading chart setup to the server for devices, a moment after a
+ * Saves the /charts chart setup to the server for devices, a moment after a
  * change (docs/prd/chart-sync.md, "Web write path").
  *
  * Nothing about it is visible to a trader whose server reports no device

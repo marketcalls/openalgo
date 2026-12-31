@@ -191,6 +191,29 @@ describe('engine routes', () => {
     expect(read.engines.map((engine) => engine.sign_ins)).toEqual([[], [], []])
   })
 
+  it('reads a kept own copy, what is left of it, and a held sign-in', async () => {
+    const copy = {
+      state: 'kept',
+      version: '1.6.1',
+      bytes: 49_363_859,
+      done: 0,
+      reason: 'Another OpenAlgo install still uses it.',
+      only_own: true,
+      left: true,
+    }
+    const body = listing([
+      { ...codexSnapshot(), own_copy: copy, holds_sign_in: true },
+      { ...claudeSnapshot(), own_copy: { ...copy, left: 'yes' }, holds_sign_in: 'yes' },
+    ])
+    client.get.mockResolvedValue({ data: { status: 'success', data: body } })
+
+    const [kept, odd] = (await getEngines()).engines
+    expect(kept.own_copy).toEqual(copy)
+    expect(kept.holds_sign_in).toBe(true)
+    expect(odd.own_copy?.left).toBe(false)
+    expect(odd.holds_sign_in).toBe(false)
+  })
+
   it('reads the Command Prompt forms, and anything that is not a string as none', async () => {
     const command = "& 'C:\\npm\\opencode.cmd' auth login"
     const prompt = '"C:\\npm\\opencode.cmd" auth login'

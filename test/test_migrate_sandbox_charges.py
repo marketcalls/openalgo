@@ -398,7 +398,8 @@ def test_the_script_the_startup_hook_and_the_models_name_the_same_columns():
         assert set(columns) <= model_columns, table
 
     # And the other way: a column a model has that no old database does must
-    # be on the list, or an upgraded install fails on its first query.
+    # be on a list the start works through, or an upgraded install fails on its
+    # first query.
     old = {}
     conn = sqlite3.connect(":memory:")
     conn.executescript(OLD_SCHEMA)
@@ -407,7 +408,10 @@ def test_the_script_the_startup_hook_and_the_models_name_the_same_columns():
     conn.close()
     for table, model in models.items():
         new_in_model = set(model.__table__.columns.keys()) - old[table]
-        assert new_in_model == set(script[table]), table
+        added = set(script[table])
+        if table in sandbox_db.CONTRACT_VALUE_TABLES:
+            added.add("contract_value")
+        assert new_in_model == added, table
 
 
 def test_the_trade_columns_match_what_the_calculation_returns():
@@ -454,6 +458,8 @@ def test_the_startup_hook_upgrades_a_database_the_script_never_saw(old_db, app_o
     app_on(old_db)
     sandbox_db._migrate_add_charge_columns()
     sandbox_db._migrate_add_charge_columns()  # a second start changes nothing
+    assert "sandbox_trades" in sandbox_db.add_contract_value_columns(sandbox_db.engine)
+    assert sandbox_db.add_contract_value_columns(sandbox_db.engine) == []
 
     for table, columns in sandbox_db.CHARGE_COLUMNS_BY_TABLE.items():
         present = _columns(old_db, table)
@@ -464,6 +470,7 @@ def test_the_startup_hook_upgrades_a_database_the_script_never_saw(old_db, app_o
     trades = sandbox_db.SandboxTrades.query.order_by(sandbox_db.SandboxTrades.id).all()
     assert [trade.tradeid for trade in trades] == ["TRADE-OLD-1", "TRADE-OLD-2"]
     assert all(trade.total_charges == 0 and trade.brokerage == 0 for trade in trades)
+    assert {trade.contract_value for trade in trades} == {None}
     funds = sandbox_db.SandboxFunds.query.filter_by(user_id="trader").first()
     assert funds.available_balance == D("9875395.00")
     assert funds.total_charges == 0 and funds.today_charges == 0

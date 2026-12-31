@@ -171,7 +171,7 @@ def call(turns: Any, method: str, path: str, body: Any = None) -> tuple[int, Any
 
 
 def conversation_on(surface: str) -> int:
-    """A conversation the trader asked on ``surface``: the Agent chat, or the Trading page's panel."""
+    """A conversation the trader asked on ``surface``: the Agent chat, or the Charts page's panel."""
     created, failure = agent_db.create_conversation(USER, title="t", surface=surface)
     assert created is not None, failure
     return int(created["id"])

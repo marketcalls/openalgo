@@ -25,7 +25,7 @@ setting: a faster UI refresh does not produce more samples.
 
 ## Chart implementation
 
-Both history charts use `openalgo-charts`, also used by `/trading`. The page
+Both history charts use `openalgo-charts`, also used by `/charts`. The page
 creates line series on host elements, downsamples history to at most 1200 points,
 updates data, and disposes chart instances on cleanup. It reapplies themes with
 `setTheme` when the application theme or mode changes; it does not recreate the

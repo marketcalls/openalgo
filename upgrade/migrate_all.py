@@ -77,7 +77,7 @@ MIGRATIONS = [
     ("migrate_health_process_details.py", "Health Metrics Process Details"),
     ("migrate_master_contract_stats.py", "Master Contract Smart Download"),
     ("migrate_contract_value.py", "Contract Value Column for Crypto"),
-    ("migrate_market_holidays.py", "2026 Market Holiday Calendar Update"),
+    ("migrate_market_holidays.py", "Market Holiday Calendar, 2026 and 2027"),
     ("migrate_leverage.py", "Leverage Configuration for Crypto"),
     ("migrate_samco_auth.py", "Samco 2FA Authentication"),
     ("migrate_zerodha_new_exchanges.py", "Zerodha NCO/GLOBAL_INDEX & GIFTNIFTY Cleanup"),
@@ -99,7 +99,7 @@ MIGRATIONS = [
         "Sign in with ChatGPT (removes the retired ChatGPT device sign-in)",
     ),
     ("migrate_alert_log.py", "Chart Alert Log (/trading alerts history)"),
-    ("migrate_qty_freeze_nov_2026.py", "NSE Index Freeze Limits (2 November 2026)"),
+    ("migrate_qty_freeze.py", "NSE Freeze Limits (indices and F&O stocks)"),
     ("migrate_muhurat_2026.py", "Diwali Muhurat 2026 Published Timings"),
     ("migrate_broker_keys.py", "Broker Keys, Session Sign-out, Broker Login State and API Plans"),
     ("migrate_alert_channels.py", "Alert Channels (/alerts, Slack and Discord webhooks)"),
@@ -109,12 +109,15 @@ MIGRATIONS = [
     ("migrate_agent_commands.py", "Agent Bots Run Commands (off for every bot until turned on)"),
     ("migrate_password_reset_grants.py", "Password Reset Grants (single-use, expiring resets)"),
     ("migrate_sandbox_charges.py", "Sandbox Brokerage and Statutory Charges"),
+    ("migrate_sandbox_stop_triggers.py", "Sandbox Stop Triggers (which open stops were touched)"),
+    ("migrate_sandbox_contract_value.py", "Sandbox Contract Size (kept with positions and trades)"),
     ("migrate_device_auth.py", "Device Sign-in (mobile and TV apps; off until Admin turns it on)"),
     ("migrate_chart_sync.py", "Chart Sync (web chart setup for devices)"),
     ("migrate_fo_close_dec_2026.py", "NFO and BFO Close at 15:45 (7 December 2026)"),
     ("migrate_alert_openalgo_updates.py", "OpenAlgo Updates Alert Group on Saved Channels"),
     ("migrate_agent_approval_levels.py", "Agent Approval Levels for Every Tool"),
     ("migrate_agent_send_places.py", "Agent Also Send To Slack or Discord Keeps Its Alert Channel"),
+    ("migrate_strategy_book_modes.py", "Strategy Book Keeps Live and Sandbox Apart"),
 ]
 
 # Legacy migrations historically used non-zero exits for best-effort warnings,
@@ -132,6 +135,8 @@ REQUIRED_MIGRATIONS = frozenset(
         "migrate_password_reset_grants.py",
         # Without its funds columns every sandbox order is refused.
         "migrate_sandbox_charges.py",
+        # Without its column every read of a sandbox position fails.
+        "migrate_sandbox_contract_value.py",
         # Without its tables every device sign-in fails.
         "migrate_device_auth.py",
         # Without its columns every read of a bot or a chat fails.

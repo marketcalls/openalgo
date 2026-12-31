@@ -286,8 +286,8 @@ def _page(body: bytes, headers: list[tuple[bytes, bytes]], url: str, truncated: 
         title = ""
     if not text.strip():
         raise PageUnreadable(
-            "The page has no readable text without a browser. A Firecrawl or TinyFish key "
-            "under Web search in the agent settings reads such pages."
+            "The page has no readable text without a browser. An Exa, Firecrawl or TinyFish "
+            "key under Web search in the agent settings reads such pages."
         )
     return Page(text=text, title=title, final_url=url, truncated=truncated or cut)
 

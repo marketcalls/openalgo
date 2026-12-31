@@ -176,7 +176,7 @@ export default function PortfolioBacktesterResults() {
 
       <Tabs defaultValue="overview" className="gap-0">
         {/* The fifteen tabs scroll sideways. The strip's height follows them, so a phone's 44
-            tab and a visible scrollbar both fit. */}
+            tab and the scrollbar's own row both fit. */}
         <TabsList className={cn(TAB_STRIP, 'h-auto w-full overflow-y-hidden')}>
           <TabsTrigger className={TAB} value="overview">
             Overview

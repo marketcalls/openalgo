@@ -2,7 +2,7 @@
 Custom Chart Indicators Blueprint.
 
 Serves the user's own indicator modules from ``strategies/indicators`` to the
-/trading chart, which imports each one at runtime and hands it the charting
+/charts chart, which imports each one at runtime and hands it the charting
 library's registration API.
 
 Why they are served rather than bundled: ``frontend/dist`` is built by CI from

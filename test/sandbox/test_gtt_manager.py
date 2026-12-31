@@ -294,6 +294,9 @@ def clean_gtt_user():
             funds.available_balance += D(str(funds.used_margin or 0))
             funds.used_margin = D("0.00")
             db_session.commit()
+        # SQLite hands a deleted row's id to the next one. A session that still
+        # knows the old object refuses the new row under the same identity.
+        db_session.remove()
 
     purge()
     yield FundManager(GTT_TEST_USER)
@@ -535,6 +538,70 @@ class TestMarginReconciliation:
 
         has_discrepancy, amount, _ = reconcile_margin(GTT_TEST_USER, auto_fix=False)
         assert has_discrepancy is False, f"discrepancy {amount} after cancelling a GTT"
+
+
+def _resting_order(fm, orderid, status="open", qty=195, price=221.5):
+    """An SL BUY resting unfilled with its margin blocked, as the order manager leaves it."""
+    from database.sandbox_db import SandboxOrders, db_session
+
+    margin = Decimal(str(qty * price)).quantize(Decimal("0.01"))
+    assert fm.block_margin(margin, "resting SL BUY")[0]
+    db_session.add(
+        SandboxOrders(
+            orderid=orderid,
+            user_id=GTT_TEST_USER,
+            strategy="test",
+            symbol="NIFTY27OCT2622750PE",
+            exchange="NFO",
+            action="BUY",
+            quantity=qty,
+            price=Decimal(str(price)),
+            trigger_price=Decimal("221"),
+            price_type="SL",
+            product="NRML",
+            order_status=status,
+            filled_quantity=0,
+            pending_quantity=qty,
+            margin_blocked=margin,
+        )
+    )
+    db_session.commit()
+    return margin
+
+
+class TestRestingOrderMarginReconciliation:
+    """A resting order must not look like leaked margin either.
+
+    The post-fill consistency check auto-reconciled used_margin against open
+    positions and active GTTs only, so the first fill of any other order
+    released a resting order's reservation as "stuck", and cancelling that
+    order later failed with "Cannot release X: only Y is reserved".
+    """
+
+    def test_resting_order_margin_is_neither_flagged_nor_released(self, clean_gtt_user):
+        from sandbox.fund_manager import reconcile_margin, validate_margin_consistency
+
+        margin = _resting_order(clean_gtt_user, "RESTING1")
+        assert validate_margin_consistency(GTT_TEST_USER)[0] is True
+        has_discrepancy, amount, message = reconcile_margin(GTT_TEST_USER, auto_fix=True)
+        assert has_discrepancy is False, f"resting order margin flagged as {amount}: {message}"
+        assert _used_margin(clean_gtt_user) == margin
+        ok, msg = clean_gtt_user.release_margin(margin, 0, "cancel resting order")
+        assert ok, msg
+
+    def test_trigger_pending_orders_count_and_cancelled_orders_do_not(self, clean_gtt_user):
+        from database.sandbox_db import SandboxOrders, db_session
+        from sandbox.fund_manager import reconcile_margin
+
+        _resting_order(clean_gtt_user, "RESTING2", status="trigger pending")
+        assert reconcile_margin(GTT_TEST_USER, auto_fix=False)[0] is False
+        order = SandboxOrders.query.filter_by(orderid="RESTING2").first()
+        order.order_status = "cancelled"
+        order.pending_quantity = 0
+        order.margin_blocked = Decimal("0")
+        db_session.commit()
+        # A cancelled order holds nothing: margin still in used_margin is a real leak.
+        assert reconcile_margin(GTT_TEST_USER, auto_fix=False)[0] is True
 
 
 class TestMaintenanceThread:
@@ -783,6 +850,33 @@ class TestEventPublishing:
         from utils.event_bus import bus
 
         assert bus is not None
+
+    @pytest.mark.parametrize("strategy,placed_by", [("gtt-test", "gtt-test"), ("", "GTT")])
+    def test_a_trigger_says_whose_order_it_placed(self, clean_gtt_user, strategy, placed_by):
+        """The strategy book knows the order from this event alone."""
+        from database.sandbox_db import SandboxGTT
+        from sandbox.gtt_manager import fire_leg, try_claim_trigger
+        from sandbox.order_manager import OrderManager
+        from utils.event_bus import bus
+
+        ok, response, _ = GTTManager(GTT_TEST_USER).place_gtt(
+            {**_single_gtt(), "strategy": strategy}, last_price=100
+        )
+        assert ok
+        leg_id = SandboxGTT.query.filter_by(gtt_id=response["trigger_id"]).first().legs[0].id
+        assert try_claim_trigger(leg_id) is True
+
+        placed = mock.Mock(return_value=(True, {"orderid": "G1"}, 200))
+        with mock.patch.object(OrderManager, "place_order", placed), \
+             mock.patch.object(bus, "publish") as publish:
+            assert fire_leg(leg_id, execution_price=94) is True
+
+        assert placed.call_args.args[0]["strategy"] == placed_by
+        (event,) = [
+            call.args[0] for call in publish.call_args_list if call.args[0].topic == "gtt.triggered"
+        ]
+        assert (event.strategy, event.product, event.triggered_order_id) == (placed_by, "CNC", "G1")
+        assert event.request_data["user_id"] == GTT_TEST_USER
 
 
 class TestCancelFireRace:

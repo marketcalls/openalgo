@@ -23,6 +23,8 @@ from database.flow_db import (
     get_workflow,
     update_execution_status,
 )
+from database.sandbox_types import quantity_read
+from database.settings_db import get_analyze_mode
 from services.flow_node_contracts import (
     EXPIRY_DATE_PATTERN as _EXPIRY_DATE_PATTERN,
 )
@@ -37,7 +39,13 @@ from services.flow_node_contracts import (
 )
 from services.flow_openalgo_client import FlowOpenAlgoClient, get_flow_client
 from utils import real_threading as _real_threading
-from utils.constants import VALID_ACTIONS, VALID_EXCHANGES, VALID_PRICE_TYPES, VALID_PRODUCT_TYPES
+from utils.constants import (
+    CRYPTO_EXCHANGES,
+    VALID_ACTIONS,
+    VALID_EXCHANGES,
+    VALID_PRICE_TYPES,
+    VALID_PRODUCT_TYPES,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -227,7 +235,7 @@ _locks_mutex = threading.Lock()
 # it: the websocket client is a process-wide singleton whose subscription set
 # outlives every run, so a workflow reading `{{webhook.symbol}}` accumulated one
 # per distinct symbol until the adapter ceiling (1000 x 3) was reached, after
-# which new subscriptions from /trading, the sandbox engine and the API began
+# which new subscriptions from /charts, the sandbox engine and the API began
 # failing. Deactivating or deleting the workflow now gives them back.
 _workflow_subscriptions: dict[int, set[tuple[str, str, str]]] = {}
 _workflow_subscriptions_lock = threading.Lock()
@@ -570,6 +578,18 @@ class WorkflowContext:
         return re.sub(r"\{\{([^}]+)\}\}", replacer, text)
 
 
+def _whole_quantity(number: float, key: str, exchange: str) -> int:
+    """A quantity as a flow sends it, which is a whole number on every exchange.
+
+    Raises:
+        ValueError: It is a fraction of a coin in the sandbox, where cutting it
+            would trade another size, or close a position it was to keep.
+    """
+    if number != int(number) and exchange in CRYPTO_EXCHANGES and get_analyze_mode():
+        raise ValueError(f"{key} must be a whole number in a flow, got {number}")
+    return int(number)
+
+
 class RuntimeOrderResolver:
     """Resolve one order payload without turning supplied bad data into defaults.
 
@@ -873,6 +893,7 @@ class NodeExecutor:
         )
         if invalid:
             raise ValueError(invalid)
+        _whole_quantity(values.number("quantity", default=1), "quantity", exchange)
         return resolved
 
     # === Order Nodes ===
@@ -911,7 +932,9 @@ class NodeExecutor:
                 node_data, "Smart order", allow_zero_quantity=True
             )
             values = RuntimeOrderResolver(self.context, node_data, "Smart order")
-            position_size = values.integer("positionSize", default=0)
+            position_size = _whole_quantity(
+                values.number("positionSize", default=0), "positionSize", order["exchange"]
+            )
         except ValueError as exc:
             return self.runtime_order_error("Smart order", exc)
 
@@ -1677,9 +1700,9 @@ class NodeExecutor:
 
         try:
             quantity = (
-                int(float(quantity_text))
+                _whole_quantity(float(quantity_text), "quantity", exchange)
                 if quantity_text
-                else int(float(live.get("quantity", 0) or 0))
+                else quantity_read(float(live.get("quantity", 0) or 0), existing.get("mode"))
             )
             price = float(price_text) if price_text else float(live.get("price", 0) or 0)
             trigger_price = (
@@ -1903,7 +1926,9 @@ class NodeExecutor:
                 exchange = required_text(raw_order.get("exchange"), "exchange").upper()
                 action = required_text(raw_order.get("action"), "action").upper()
                 quantity_value = resolve(raw_order.get("quantity"), "quantity")
-                quantity = int(number(quantity_value, "quantity"))
+                quantity = _whole_quantity(
+                    number(quantity_value, "quantity"), "quantity", exchange
+                )
                 if quantity <= 0:
                     raise ValueError(f"quantity must be positive, got {quantity}")
 
@@ -2106,6 +2131,7 @@ class NodeExecutor:
         `strategy` defaults to this workflow's name, which is also the tag its
         order nodes apply, so the common case needs no configuration.
         """
+        from database.strategy_book_undecided import how_to_settle
         from services.strategy_pnl_service import get_strategy_pnl
 
         strategy = self.get_str(node_data, "strategy", "") or self.default_strategy
@@ -2115,14 +2141,21 @@ class NodeExecutor:
             return result
 
         self.log(
-            f"Strategy P&L [{strategy}]: realized={result.get('realized')} "
-            f"unrealized={result.get('unrealized')} total={result.get('total')} "
-            f"openQty={result.get('open_quantity')}"
+            f"Strategy P&L [{strategy}, {result['mode'].title()}]: "
+            f"realized={result.get('realized')} unrealized={result.get('unrealized')} "
+            f"total={result.get('total')} openQty={result.get('open_quantity')}"
         )
         if result.get("unpriced_legs"):
             self.log(
                 f"{result['unpriced_legs']} open leg(s) had no live price and were "
                 "excluded from unrealized P&L",
+                "warning",
+            )
+        if result.get("undecided_legs"):
+            self.log(
+                f"{result['undecided_legs']} leg(s) from before Live and Sandbox trades were kept "
+                "apart are included and may hold trades of the other mode. "
+                f"{how_to_settle(strategy)}",
                 "warning",
             )
         self.store_output(node_data, result)
@@ -3326,7 +3359,7 @@ class NodeExecutor:
             message = result.get("error") or result.get("message") or "the position lookup failed"
             self.log(f"Position check aborted: {message}", "error")
             return {"status": "error", "condition": False, "message": message}
-        quantity = int(result.get("quantity", 0) or 0)
+        quantity = quantity_read(result.get("quantity", 0) or 0, result.get("mode"))
         pnl = float(result.get("pnl", 0) or 0)
 
         if condition == "exists":
