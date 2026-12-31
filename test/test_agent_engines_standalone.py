@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from services.agent.engines import discovery, procs, standalone
-from services.agent.engines.acp import opencode
+from services.agent.engines.acp import grok_build_box_posix, opencode
 from services.agent.engines.spec import EngineSpec, Release, ReleaseAsset, get_spec
 
 HOSTS = ("github.com", "release-assets.githubusercontent.com")
@@ -442,6 +442,7 @@ def test_every_real_spec_is_checked_on_every_machine(system, key, place, monkeyp
     says so on its row."""
     monkeypatch.setattr(standalone, "release_platform", lambda *_args, **_kw: key)
     monkeypatch.setattr(discovery, "current_platform", lambda: system)
+    monkeypatch.setattr(grok_build_box_posix, "MAC_READY", True)
     source = {**place, "PATH": ""}
     monkeypatch.setattr(
         discovery,
