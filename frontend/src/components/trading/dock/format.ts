@@ -66,6 +66,19 @@ export function timeKey(timestamp: string): number | null {
 }
 
 /**
+ * "12 Oct " before the clock of an order that is not from today, else nothing.
+ * The sandbox order book also lists orders still resting from earlier days.
+ * Only a year-first date is read: day and month order varies between brokers.
+ */
+export function earlierDay(timestamp: string, today: Date = new Date()): string {
+  const parts = timestamp?.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (!parts) return ''
+  const day = new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))
+  if (day.toDateString() === today.toDateString()) return ''
+  return `${day.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })} `
+}
+
+/**
  * Wall-clock time out of a broker timestamp. Brokers disagree on the shape
  * (ISO, "HH:MM:SS DD-MM-YYYY", "DD-MM-YYYY HH:MM:SS"), so anything with a
  * readable clock in it yields the clock, and anything else is shown as sent.

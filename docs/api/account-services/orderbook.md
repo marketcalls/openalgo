@@ -131,7 +131,9 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
 
 ## Notes
 
-- Returns **all orders for the current day**
+- Returns **all orders for the current day**. In analyzer mode it also returns
+  orders from earlier days that are still open, which still hold margin and which
+  Cancel All cancels
 - Includes completed, cancelled, and rejected orders
 - **Statistics** provide a quick summary
 - Use order IDs for modify/cancel operations

@@ -1553,10 +1553,17 @@ def catchup_missed_settlements():
     Runs on startup when analyzer mode is enabled.
 
     This function handles:
-    1. Expired F&O contracts - settles them and releases margin
-    2. CNC positions older than 1 day - settles them to holdings
+    1. Used margin that disagrees with what orders, GTTs and positions hold
+    2. Expired F&O contracts - settles them and releases margin
+    3. CNC positions older than 1 day - settles them to holdings
     """
     try:
+        # Before anything settles: a settlement releases what its position
+        # holds, and must not do it from a used margin that is already short.
+        from sandbox.fund_manager import reconcile_all_users_margin
+
+        reconcile_all_users_margin()
+
         # First, clean up expired F&O contracts
         # This is important to do first so users don't see stale contracts
         logger.debug("Running expired contract cleanup...")

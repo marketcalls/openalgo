@@ -167,6 +167,8 @@ jobs:
             test/test_strategy_book_modes.py \
             test/test_strategy_book_owner_and_migration.py \
             test/test_sandbox_charges_api.py \
+            test/test_sandbox_margin_ledger.py \
+            test/test_sandbox_triggered_stop_loss.py \
             test/test_charges_api.py \
             test/test_agent_engines_discovery.py \
             test/test_agent_engines_procs.py \
