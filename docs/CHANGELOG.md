@@ -8,6 +8,12 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Firstock: a refused order says why
+
+- **The reason Firstock gives is shown**, such as an IP address that is not on its
+  list. It used to say only "Failed to place order".
+- **A refused order is never reported as placed.**
+
 ### Firstock: charts and history
 
 - **Daily candles carry the right date.** They were dated one day early, so
