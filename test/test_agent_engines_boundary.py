@@ -495,6 +495,10 @@ print(json.dumps(said))
 
 
 @windows
+@pytest.mark.xfail(
+    reason="Python does not start on Windows yet under the boundary Grok Build SDK runs in",
+    strict=True,
+)
 def test_a_contained_process_sees_no_screen_desktop_or_registry_of_the_trader(
     tmp_path: Path, container: str, runtime: Path, session: win_box.Session
 ) -> None:

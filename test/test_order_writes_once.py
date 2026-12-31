@@ -112,6 +112,7 @@ LOOKUPS: dict[tuple[str, str], dict[str, Callable[..., Any]]] = {
     ("fivepaisa", "order_api"): {
         "get_order_book": lambda *_args: {"body": {"OrderBookDetail": [dict(FIVEPAISA_ORDER)]}},
     },
+    ("firstock", "gtt_api"): {"build_oco_order": _payload},
     ("indmoney", "gtt_api"): {
         "_find_order": lambda *_args: {"id": "GTT-1001", "order_type": "TRIGGER"},
         "transform_place_gtt": _payload,

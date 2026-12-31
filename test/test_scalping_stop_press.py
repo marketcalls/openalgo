@@ -429,7 +429,7 @@ class Sandbox:
             **{"name": "NIFTY", "instrumenttype": "CE", "expiry": "", "strike": 26000.0},
             **{"lotsize": LOT, "contract_value": 1.0},
         )
-        for name in ("order_manager", "fund_manager", "execution_engine", "position_manager"):
+        for name in ("order_manager", "fund_manager", "contract_size", "position_manager"):
             monkeypatch.setattr(f"sandbox.{name}.get_symbol_info", lambda *_args: contract)
         monkeypatch.setattr(sandbox_service, "get_user_id_from_apikey", lambda _key: self.USER)
         monkeypatch.setattr(
