@@ -23,6 +23,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from database.sandbox_db import SandboxHoldings, SandboxPositions, db_session
 from services.quotes_service import get_multiquotes, get_quotes
+from sandbox.charges import paisa
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -191,6 +192,23 @@ class HoldingsManager:
 
                 fund_manager = FundManager(self.user_id)
 
+                fill_value = paisa(abs(position.quantity) * position.average_price)
+                if position.quantity > 0:
+                    moved, reason = fund_manager.stage_transfer_margin_to_holdings(
+                        position.margin_blocked or Decimal("0.00"),
+                        f"T+1 settlement: {position.symbol} BUY to holdings",
+                        cost=fill_value,
+                    )
+                else:
+                    moved, reason = fund_manager.stage_credit_sale_proceeds(
+                        fill_value, f"T+1 settlement: {position.symbol} SELL from holdings"
+                    )
+                if not moved:
+                    logger.error(
+                        f"T+1: {position.symbol} stays a position until its money can move: {reason}"
+                    )
+                    continue
+
                 # Check if holding already exists
                 holding = SandboxHoldings.query.filter_by(
                     user_id=self.user_id, symbol=position.symbol, exchange=position.exchange
@@ -213,27 +231,15 @@ class HoldingsManager:
                             if total_quantity > 0
                             else holding.average_price
                         )
-
-                        # Transfer margin from used_margin to holdings (don't credit available_balance)
-                        margin_amount = abs(position.quantity) * position.average_price
-                        fund_manager.stage_transfer_margin_to_holdings(
-                            margin_amount, f"T+1 settlement: {position.symbol} BUY → Holdings"
-                        )
                         logger.debug(
-                            f"Added to holding: {position.symbol}, Qty: {holding.quantity}, Margin transferred: ₹{margin_amount}"
+                            f"Added to holding: {position.symbol}, Qty: {holding.quantity}, cost: ₹{fill_value}"
                         )
 
                     else:
                         # Reducing holding (SELL)
                         holding.quantity += position.quantity
-
-                        # Credit sale proceeds to available balance
-                        sale_proceeds = abs(position.quantity) * position.average_price
-                        fund_manager.stage_credit_sale_proceeds(
-                            sale_proceeds, f"T+1 settlement: {position.symbol} SELL from Holdings"
-                        )
                         logger.debug(
-                            f"Reduced holding: {position.symbol}, Qty: {holding.quantity}, Sale proceeds: ₹{sale_proceeds}"
+                            f"Reduced holding: {position.symbol}, Qty: {holding.quantity}, Sale proceeds: ₹{fill_value}"
                         )
 
                     holding.ltp = position.ltp
@@ -259,14 +265,8 @@ class HoldingsManager:
                         created_at=datetime.now(ist),
                     )
                     db_session.add(holding)
-
-                    # Transfer margin from used_margin to holdings (don't credit available_balance)
-                    margin_amount = abs(position.quantity) * position.average_price
-                    fund_manager.stage_transfer_margin_to_holdings(
-                        margin_amount, f"T+1 settlement: {position.symbol} → Holdings"
-                    )
                     logger.debug(
-                        f"Created new holding: {position.symbol}, Qty: {position.quantity}, Margin transferred: ₹{margin_amount}"
+                        f"Created new holding: {position.symbol}, Qty: {position.quantity}, cost: ₹{fill_value}"
                     )
 
                 # Delete the position after settling

@@ -247,11 +247,6 @@ class PaytmWebSocket:
             # responding to pings, websocket-client tears the connection
             # down instead of holding the FD forever. Must be strictly less
             # than ping_interval.
-            #
-            # ssl.CERT_REQUIRED: Paytm's WSS endpoint serves a valid
-            # public-CA cert (DigiCert / GeoTrust, wildcard *.paytmmoney.com).
-            # The rest of the codebase still uses CERT_NONE on most brokers
-            # but there's no Paytm-specific reason to skip verification.
             self.wsapp.run_forever(
                 sslopt={"cert_reqs": ssl.CERT_REQUIRED},
                 ping_interval=self.HEART_BEAT_INTERVAL,

@@ -265,7 +265,7 @@ def test_rows_helpers_name_the_hosts_and_who_can_sign_out():
     assert device_login.can_sign_out("antigravity")
     assert not device_login.can_sign_out("claude_code")
     started = {spec.kind for spec in all_specs() if spec.sign_in.started_by_openalgo}
-    assert started == {"codex", "grok", "antigravity"}
+    assert started == {"codex", "grok", "antigravity", "grok_build"}
 
 
 def test_codex_sign_in_shows_the_vendor_page_and_code_then_confirms_with_the_cli(engines):

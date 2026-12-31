@@ -418,6 +418,12 @@ We welcome contributions! To contribute:
 - **YouTube**: [@openalgo](https://www.youtube.com/@openalgo)
 - **GitHub Issues**: [Report bugs or request features](https://github.com/marketcalls/openalgo/issues)
 
+## Sponsors
+
+![Exa logo](https://exa.imgix.net/site/brand/exa-mark-email.png)
+
+Sponsored by **Exa**, the search engine for AI. [Try Exa Search →](<https://exa.ai/?utm_source=github&utm_medium=readme&utm_campaign=oss_builder_grant&utm_content=oss_3b5967340abb78a5f13d5fc83dad3d5a>)
+
 ## Openflare Technologies Ecosystem
 
 This project is part of the **Openflare Technologies Ecosystem**, created by **Rajandran R** and developed and maintained by **Openflare Technologies**.

@@ -93,15 +93,23 @@ Percent of trade value. On options the trade value is the premium.
 
 | Segment | STT / CTT | Exchange transaction | SEBI | Stamp duty (buy) | GST |
 |---------|-----------|----------------------|------|------------------|-----|
-| Equity Delivery | 0.1 buy and sell | NSE 0.00307, BSE 0.00375 | 0.0001 | 0.015 | 18 |
-| Equity Intraday | 0.025 sell | NSE 0.00307, BSE 0.00375 | 0.0001 | 0.003 | 18 |
+| Equity Delivery | 0.1 buy and sell | NSE 0.00307, BSE 0.003 | 0.0001 | 0.015 | 18 |
+| Equity Intraday | 0.025 sell | NSE 0.00307, BSE 0.003 | 0.0001 | 0.003 | 18 |
 | F&O Futures | 0.05 sell | NFO 0.00183, BFO 0 | 0.0001 | 0.002 | 18 |
-| F&O Options | 0.15 sell | NFO 0.03553, BFO 0.0325 | 0.0001 | 0.003 | 18 |
+| F&O Options | 0.15 sell | NFO 0.03553, BFO 0.0355 (Sensex and Bankex) or 0.005 (other BSE options) | 0.0001 | 0.003 | 18 |
 | Currency Futures | none | CDS 0.0004, BCD 0.00045 | 0.0001 | 0.0001 | 18 |
 | Currency Options | none | CDS 0.0331, BCD 0.001 | 0.0001 | 0.0001 | 18 |
 | Commodity Futures | CTT 0.01 sell | MCX 0.0021, NCDEX 0.0021, NCO 0.0001 | 0.0001 | 0.002 | 18 |
 | Commodity Options | CTT 0.05 sell | MCX 0.0418, NCDEX 0.0418, NCO 0.001 | 0.0001 | 0.003 | 18 |
 | Crypto | none | none | none | none | none |
+
+The BSE rates are the ones from 1 January 2027 (notices 20261217-21 and
+20261217-22). Trades before that day pay 0.00375 on equity and 0.0325 on Sensex
+and Bankex options. The charge follows the trade date in IST, so nothing has to
+be set or restarted on the day.
+
+The calculator on `/sandbox/calculator` takes no symbol and prices a BSE option
+as a Sensex or Bankex one. A sandbox fill and the charges API know the symbol.
 
 GST is charged on brokerage, exchange transaction charges and SEBI fees. The
 NSE-family rates (NSE, NFO, CDS) include the Investor Protection Fund Trust
@@ -137,7 +145,8 @@ As a contract note prints it:
 ## Checked against a published brokerage calculator
 
 `test/sandbox/charges_reference.json` holds 117 round trips read from a
-discount broker's public calculator on 23 November 2026: sixteen trades of odd
+discount broker's public calculator on 23 November 2026, and is compared at the
+rates of that day: sixteen trades of odd
 sizes in each equity and F&O segment, and smaller sets for currency and
 commodities on each exchange. `test/sandbox/test_charges.py` prices every one
 and compares every line.
@@ -155,8 +164,10 @@ The default plan differs from that calculator's on purpose in one place: equity
 delivery is charged 20 per executed order here, where that plan charges none.
 
 The schedule lives in `sandbox/charges.py` with the date it was last checked
-(`STATUTORY_SCHEDULE_AS_OF`). When a rate changes, change it there and add the
-case to `test/sandbox/test_charges.py`: nothing is stored in a database, so no
+(`STATUTORY_SCHEDULE_AS_OF`). An exchange charge that starts on a later day goes
+into `RATE_CHANGES` with that day, so it can be released before it applies. Any
+other rate is changed in place. Add the case to `test/sandbox/test_charges.py`:
+nothing is stored in a database, so no
 migration is needed for a rate change, and trades already made keep what they
 were charged.
 

@@ -45,6 +45,7 @@ export function codexSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSn
     sign_out_command: null,
     sign_in_per_provider: false,
     can_sign_out: true,
+    holds_sign_in: false,
     sign_ins: [],
     signs_in_own_home: false,
     own_copy: null,
@@ -76,6 +77,7 @@ export function claudeSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineS
     sign_in_account: 'Claude',
     sign_in_command: '/home/trader/.local/bin/claude auth login',
     can_sign_out: false,
+    holds_sign_in: false,
     link_hosts: [],
     docs_url: 'https://docs.claude.com/en/docs/claude-code/setup',
     ...overrides,
@@ -99,6 +101,7 @@ export function opencodeSnapshot(overrides: Partial<EngineSnapshot> = {}): Engin
     sign_out_command: "& 'C:\\Users\\trader\\AppData\\Roaming\\npm\\opencode.cmd' auth logout",
     sign_in_per_provider: true,
     can_sign_out: false,
+    holds_sign_in: false,
     link_hosts: [],
     docs_url: 'https://opencode.ai/docs/',
     ...overrides,
@@ -122,6 +125,7 @@ export function antigravitySnapshot(overrides: Partial<EngineSnapshot> = {}): En
     sign_in_command:
       "& { $before0 = $env:USERPROFILE; $before1 = $env:AGY_CLI_DISABLE_AUTO_UPDATE; $before2 = $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE; try { $env:USERPROFILE = 'C:\\Users\\trader\\AppData\\Local\\OpenAlgo\\engines\\home-antigravity\\home'; $env:AGY_CLI_DISABLE_AUTO_UPDATE = 'true'; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = '1'; & 'C:\\Users\\trader\\AppData\\Local\\agy\\bin\\agy.exe' login } finally { $env:USERPROFILE = $before0; $env:AGY_CLI_DISABLE_AUTO_UPDATE = $before1; $env:AGY_CLI_FORCE_FILE_TOKEN_STORAGE = $before2 } }",
     can_sign_out: true,
+    holds_sign_in: false,
     link_hosts: ['accounts.google.com'],
     docs_url: 'https://antigravity.google/docs/getting-started?tab=cli',
     tripped_by: ['list_resources', 'read_resource', 'manage_task'],
@@ -140,6 +144,23 @@ export function grokSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSna
     install_command: 'curl -fsSL https://x.ai/cli/install.sh | bash',
     link_hosts: ['x.ai', 'grok.com'],
     docs_url: 'https://x.ai/cli',
+    ...overrides,
+  })
+}
+
+export function grokBuildSnapshot(overrides: Partial<EngineSnapshot> = {}): EngineSnapshot {
+  return codexSnapshot({
+    kind: 'grok_build',
+    title: 'Grok Build SDK',
+    sign_in_kind: 'browser',
+    sign_in_account: 'Grok Build',
+    path: '/home/trader/.local/state/openalgo/engines/programs/grok_build/1.6.1/cursor_sdk/_vendor/bridge/bin/node',
+    candidates: [],
+    version: '1.6.1',
+    install_command: null,
+    signs_in_own_home: false,
+    link_hosts: ['cursor.com'],
+    docs_url: 'https://cursor.com/docs/sdk/python',
     ...overrides,
   })
 }

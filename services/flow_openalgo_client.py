@@ -354,6 +354,7 @@ class FlowOpenAlgoClient:
         if not positions:
             return {"status": "success", "quantity": 0, "pnl": 0}
 
+        mode = result.get("mode")
         for pos in positions:
             if pos.get("symbol") == symbol and pos.get("exchange") == exchange:
                 # Check both 'product' and 'product_type' for compatibility
@@ -364,6 +365,7 @@ class FlowOpenAlgoClient:
                     "status": "success",
                     "quantity": pos.get("quantity", 0),
                     "pnl": pos.get("pnl", 0),
+                    **({"mode": mode} if mode == "analyze" else {}),
                 }
 
         return {"status": "success", "quantity": 0, "pnl": 0}

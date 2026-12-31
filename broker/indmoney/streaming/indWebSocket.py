@@ -1,10 +1,10 @@
 import json
-import ssl
 import time
 
 import websocket
 
 from utils.logging import get_logger
+from utils.tls import verified_sslopt
 
 logger = get_logger(__name__)
 
@@ -341,7 +341,7 @@ class IndWebSocket:
             # half-open connection and close the socket promptly instead of
             # holding the FD until the OS TCP timeout.
             self.wsapp.run_forever(
-                sslopt={"cert_reqs": ssl.CERT_NONE},
+                sslopt=verified_sslopt(),
                 ping_interval=self.HEART_BEAT_INTERVAL,
                 ping_timeout=self.HEART_BEAT_TIMEOUT,
                 ping_payload=self.HEART_BEAT_MESSAGE,

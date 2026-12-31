@@ -18,6 +18,10 @@ concurrency:
 # unless this is set.
 env:
   OPENUI_TELEMETRY_DISABLED: "1"
+  # The tests that start real boxes or containers run only where this is 1; on
+  # GitHub without it they fail rather than skip. The real Grok Build package is
+  # installed only in grok-build-real and the Docker job, where a missing one fails.
+  OPENALGO_REAL_BOX_TESTS: "1"
 
 jobs:
   # Backend linting with Ruff
@@ -108,6 +112,7 @@ jobs:
             test/test_manual_scripts_not_collected.py \
             test/test_history_service_source_validation.py \
             test/test_historify_custom_timeframes.py \
+            test/test_historify_parquet.py \
             test/test_gthread_historify_writes.py \
             test/test_gthread_hosts_historify_jobs.py \
             test/test_rate_limits_simple.py \
@@ -123,6 +128,7 @@ jobs:
             test/test_history_format.py \
             test/test_precompress_assets.py \
             test/test_broker_credential_logging.py \
+            test/test_broker_feed_certificates.py \
             test/test_option_symbol_service_validation.py \
             test/test_custom_straddle_service.py \
             test/test_fyers_hsm_price_precision.py \
@@ -134,7 +140,7 @@ jobs:
             test/test_fyers_index_hsm_mapping.py \
             test/test_fyers_option_chain_expiry.py \
             test/test_qty_freeze_unknown_default.py \
-            test/test_migrate_qty_freeze_nov_2026.py \
+            test/test_migrate_qty_freeze.py \
             test/test_migrate_muhurat_2026.py \
             test/test_fo_close_dec_2026.py \
             test/test_contract_session.py \
@@ -158,13 +164,40 @@ jobs:
             test/test_flow_scheduler_resilience.py \
             test/test_latency_groups.py \
             test/sandbox/test_charges.py \
+            test/sandbox/test_margin_contract_value.py \
             test/test_migrate_sandbox_charges.py \
+            test/test_migrate_sandbox_stop_triggers.py \
+            test/test_migrate_sandbox_trigger_pending.py \
             test/test_migrate_strategy_book_modes.py \
             test/test_position_strategies.py \
+            test/test_order_strategies.py \
             test/test_strategy_book_leg_ends.py \
             test/test_strategy_book_modes.py \
             test/test_strategy_book_owner_and_migration.py \
             test/test_sandbox_charges_api.py \
+            test/sandbox/test_catch_up_session_boundary.py \
+            test/sandbox/test_cnc_sell_validation.py \
+            test/sandbox/test_concurrent_orders.py \
+            test/sandbox/test_fund_manager.py \
+            test/sandbox/test_gtt_manager.py \
+            test/sandbox/test_holdings_sell.py \
+            test/sandbox/test_margin_scenarios.py \
+            test/sandbox/test_position_session_boundary.py \
+            test/test_agent_failed_actions.py \
+            test/test_flow_default_product.py \
+            test/test_flow_lifecycle_guards.py \
+            test/test_flow_mcx_options.py \
+            test/test_sandbox_stop_loss_cancel_modify.py \
+            test/test_unanswered_order_writes.py \
+            test/test_flow_final_fix.py \
+            test/test_flow_qa_regressions.py \
+            test/test_smartorder_logic.py \
+            test/test_sandbox_contract_size.py \
+            test/test_sandbox_crypto_prices.py \
+            test/test_sandbox_gtt_after_restart.py \
+            test/test_sandbox_fractional_quantities.py \
+            test/test_sandbox_margin_ledger.py \
+            test/test_sandbox_triggered_stop_loss.py \
             test/test_charges_api.py \
             test/test_agent_engines_discovery.py \
             test/test_agent_engines_procs.py \
@@ -190,6 +223,10 @@ jobs:
             test/test_agent_engines_opencode.py \
             test/test_agent_engines_standalone.py \
             test/test_agent_engines_antigravity.py \
+            test/test_agent_engines_grok_build.py \
+            test/test_agent_engines_boundary.py \
+            test/test_agent_engines_announced.py \
+            test/test_agent_engines_answer_parts.py \
             test/test_agent_engines_first_run.py \
             test/test_agent_engines_steer.py \
             test/test_agent_engines_egress.py \
@@ -390,6 +427,16 @@ jobs:
             test/test_rmoney_history_slices.py test/test_rmoney_margin_api.py \
             test/test_rmoney_master_contract.py test/test_rmoney_order_adapter.py \
             -v --timeout=60
+      - name: Run the Firstock broker tests in their own process
+        if: matrix.part == '1/2'
+        run: |
+          uv run pytest test/test_firstock_seconds_history.py test/test_firstock_gtt.py \
+            test/test_firstock_feed_batches.py test/test_firstock_instrument_types.py \
+            test/test_firstock_candle_history.py \
+            test/test_firstock_order_adapter.py \
+            test/test_firstock_order_refusal.py \
+            test/test_firstock_feed_connection.py \
+            -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
   # what an opted-in Ubuntu service and the gthread Docker start run, and it
@@ -510,6 +557,7 @@ jobs:
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
+            test/test_broker_feed_certificates_eventlet.py \
             -o addopts="" --timeout=120 -rs --junitxml=eventlet.xml
       - name: Every eventlet test ran
         run: |
@@ -578,7 +626,9 @@ jobs:
   # portable runtime, lifecycle, session, shutdown and sandbox money tests,
   # and the agent engine, ChatGPT sign-in and MCP connector tests: finding a
   # CLI, starting and stopping its processes and writing its files differ on
-  # each. Shell launcher/systemd/Docker tests stay in the Linux migration job.
+  # each. So does the place where Python finds the trusted roots that the
+  # broker feeds are checked against.
+  # Shell launcher/systemd/Docker tests stay in the Linux migration job.
   # The ARM64 cell installs eventlet so the default-worker cases run.
   gthread-platforms:
     name: gthread-platforms (${{ matrix.runner }}, part ${{ matrix.part }})
@@ -625,6 +675,7 @@ jobs:
           test/test_gthread_core_proxy_mode.py
           test/test_gthread_hosts_chartink.py
           test/test_gthread_historify_lifecycle.py
+          test/test_historify_parquet.py
           test/test_gthread_sandbox_funds.py
           test/test_gthread_sandbox_orders.py
           test/test_gthread_review_funds_cas_cleanup.py
@@ -634,6 +685,8 @@ jobs:
           test/test_gthread_memory_flow.py
           test/test_gthread_messaging_telegram_resume.py
           test/test_broker_keys.py
+          test/test_broker_feed_certificates.py
+          test/test_broker_feed_certificates_eventlet.py
           test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py
           test/test_mcp_oauth_totp_consent.py
@@ -666,6 +719,10 @@ jobs:
           test/test_agent_engines_opencode.py
           test/test_agent_engines_standalone.py
           test/test_agent_engines_antigravity.py
+          test/test_agent_engines_grok_build.py
+          test/test_agent_engines_boundary.py
+          test/test_agent_engines_announced.py
+          test/test_agent_engines_answer_parts.py
           test/test_agent_engines_first_run.py
           test/test_agent_engines_steer.py
           test/test_agent_engines_egress.py
@@ -838,6 +895,45 @@ jobs:
           uv run --no-sync python -m pytest test/test_agent_commands_codex_sandbox.py -q -s -o addopts= -p no:cacheprovider --timeout 300 -rfEs | Tee-Object -Variable said
           if ($LASTEXITCODE -ne 0) { exit 1 }
           if (@($said) -match "CI installs the real Codex") { throw "the real Codex check was skipped" }
+
+  # The pinned Grok Build SDK package, installed as Install does, started by the
+  # launcher a real turn runs (inside the box) and directly; a made-up key, no
+  # account call.
+  grok-build-real:
+    name: grok-build-real (${{ matrix.runner }})
+    needs: backend-lint
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, ubuntu-latest, macos-latest]
+    env:
+      OPENALGO_REAL_GROK_BUILD: "1"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+          prune-cache: ${{ runner.os != 'Windows' }}
+      - run: uv sync
+      - name: Install the pinned Grok Build SDK package
+        run: uv run --no-sync python -c "from services.agent.engines import standalone; from services.agent.engines.spec import get_spec; print(standalone.install(get_spec('grok_build')))"
+      - name: The real package inside the real box
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest test/test_agent_engines_grok_build.py -k TestRealPackage \
+            -q -o addopts= -p no:cacheprovider --timeout 600 -rfEs | tee grok-real.log
+          if grep SKIPPED grok-real.log | grep -v "switched off on macOS"; then
+            echo "::error::a real-package test was skipped"; exit 1
+          fi
+      - name: The macOS profile with the SDK's own Node.js
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          uv run --no-sync python -m pytest test/test_agent_engines_boundary.py -k "sandbox_exec or each_stage" \
+            -q -o addopts= -p no:cacheprovider --timeout 600 -rfEs
 
   # Frontend linting
   frontend-lint:
@@ -1190,7 +1286,24 @@ jobs:
           assert in_docker(), "OpenAlgo does not see itself inside Docker"
           print("in_docker() is true")
           '
-          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap --entrypoint /app/.venv/bin/python "$IMAGE" -m pytest \
+          # The image holds no Grok Build SDK package (cursor-sdk is proprietary):
+          # this container fetches it into its own home, as Install does, so the
+          # real-package tests run here too; the container is removed after.
+          docker run --rm -e OA_EXPECT_COMMAND_BOX=no_bwrap -e OPENALGO_REAL_BOX_TESTS \
+            -e GITHUB_ACTIONS -e OPENALGO_REAL_GROK_BUILD=1 --entrypoint bash "$IMAGE" -c '
+          set -e
+          /app/.venv/bin/python -c "
+          from services.agent.engines import standalone
+          from services.agent.engines.spec import get_spec
+          spec = get_spec(\"grok_build\")
+          assert standalone.verified_program(spec) is None, \"the image holds the Grok Build SDK package\"
+          print(\"installed\", standalone.install(spec))
+          from services.agent.engines import linux_box
+          abi = linux_box.landlock_abi()
+          assert abi >= linux_box.MIN_ABI, f\"Landlock ABI {abi} in the Docker job\"
+          print(\"Landlock ABI\", abi)
+          "
+          exec /app/.venv/bin/python -m pytest \
             test/test_agent_engines_confinement.py \
             test/test_agent_engines_egress.py \
             test/test_agent_engines_procs.py \
@@ -1202,7 +1315,12 @@ jobs:
             test/test_agent_commands_engines.py \
             test/test_agent_commands_docker.py \
             test/test_agent_engines_antigravity.py \
+            test/test_agent_engines_grok_build.py \
+            test/test_agent_engines_boundary.py \
+            test/test_agent_engines_announced.py \
+            test/test_agent_engines_answer_parts.py \
             -q -o addopts= -p no:cacheprovider --basetemp=/tmp/pytest --timeout 600 -rfEs
+          '
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
       # OpenAlgo's command box is bubblewrap, which the image does not ship.

@@ -142,7 +142,9 @@ there is nothing to work out without it. For options, send the premium.
   set, the lower of the two is charged; with one set, that one is charged.
 - The statutory lines use the published rates and cannot be changed. On NSE
   and BSE the product decides the segment: **MIS** is intraday, **CNC** is
-  delivery.
+  delivery. An order is priced at the rates of the day you ask.
+- **BSE options** pay by underlying: Sensex and Bankex options pay one rate,
+  Sensex 50 and stock options a lower one.
 - The result is **an estimate of what the trade costs**. It does not depend on
   whether charges are switched on for the sandbox.
 - The order is priced as a contract note for that one order: **STT and stamp
@@ -171,7 +173,7 @@ dates below are only examples.
 |-------|----------|---------|---------|-------------|-----------|------------|------------|-------------------------|-----|-------|
 | BUY 50 RELIANCE at 1350 | NSE | CNC | Equity Delivery | 67500.00 | 20.00 | 68.00 | 10.00 | 2.14 | 3.99 | **104.13** |
 | SELL 50 RELIANCE at 1380 | NSE | CNC | Equity Delivery | 69000.00 | 20.00 | 69.00 | 0.00 | 2.19 | 3.99 | **95.18** |
-| BUY 50 RELIANCE at 1350 | BSE | CNC | Equity Delivery | 67500.00 | 20.00 | 68.00 | 10.00 | 2.60 | 4.07 | **104.67** |
+| BUY 50 RELIANCE at 1350 | BSE | CNC | Equity Delivery | 67500.00 | 20.00 | 68.00 | 10.00 | 2.10 | 3.98 | **104.08** |
 | BUY 400 SBIN at 1000 | NSE | MIS | Equity Intraday | 400000.00 | 20.00 | 0.00 | 12.00 | 12.68 | 5.88 | **50.56** |
 | SELL 400 SBIN at 1100 | NSE | MIS | Equity Intraday | 440000.00 | 20.00 | 110.00 | 0.00 | 13.95 | 6.11 | **150.06** |
 | BUY 65 NIFTY29DEC26FUT at 26000 | NFO | NRML | F&O Futures | 1690000.00 | 20.00 | 0.00 | 34.00 | 32.62 | 9.47 | **96.09** |
@@ -191,8 +193,10 @@ What the table shows:
 - **An option is charged on its premium**, so its trade value is the premium
   times the quantity, not the strike.
 - **The exchange decides the rate.** The same delivery buy pays 2.00 in
-  transaction charges and 0.07 in IPFT levy on NSE, and 2.53 with no
+  transaction charges and 0.07 in IPFT levy on NSE, and 2.03 with no
   levy on BSE.
+- **The day decides it too.** The BSE row is priced on 1 January 2027, when BSE
+  lowered its equity charge. The same buy cost 104.67 the day before.
 - **STT is rounded to the rupee and CTT is not.** The option sell pays
   13.00 and the commodity sell pays 58.23.
 - **Crypto pays nothing** until a venue fee is entered on

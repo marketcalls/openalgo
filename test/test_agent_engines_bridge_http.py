@@ -292,6 +292,36 @@ def test_a_request_the_endpoint_does_not_serve_is_refused(bridge, change, status
         assert session.listed is False
 
 
+def test_the_clients_event_stream_get_is_a_quiet_405_and_a_stranger_still_warns(bridge, caplog):
+    caplog.set_level(logging.WARNING)
+    with open_http() as session:
+        port, _path, bearer = endpoint(session)
+
+        got, headers, _body = exchange(port, post(port, None, bearer=bearer, method="GET"))
+        quiet = "refused an HTTP request" not in caplog.text
+        stranger, _headers, _body = exchange(port, post(port, rpc(1, "tools/list"), bearer=None))
+
+        assert got == 405 and headers.get("allow") == "POST" and quiet
+        assert stranger == 401 and "refused an HTTP request" in caplog.text
+
+
+def test_the_bridge_serves_no_resources_and_says_so(bridge):
+    with open_http() as session:
+        port, _path, bearer = endpoint(session)
+        opened = json.loads(exchange(port, post(port, rpc(1, "initialize"), bearer=bearer))[2])
+        asked = {
+            method: json.loads(exchange(port, post(port, rpc(2, method, params), bearer=bearer))[2])
+            for method, params in (
+                ("resources/list", {}),
+                ("resources/templates/list", {}),
+                ("resources/read", {"uri": "file:///etc/passwd"}),
+            )
+        }
+
+        assert set(opened["result"]["capabilities"]) == {"tools"}
+        assert all(answer["error"]["code"] == -32601 for answer in asked.values())
+
+
 def test_a_body_over_the_frame_cap_is_refused_before_it_is_read(bridge):
     with open_http() as session:
         port, _path, bearer = endpoint(session)
@@ -448,3 +478,52 @@ def test_one_session_serves_only_its_own_tools(bridge):
             client.close()
         assert first.listed is True and second.listed is False
         assert [tool["name"] for tool in listed] == [tool["name"] for tool in first.listing]
+
+
+def _call_once(session, request_id: int, start: threading.Barrier) -> dict:
+    """One call on a connection of its own, closed after its answer, as the
+    Windows relay makes each request."""
+    client = Client(session)
+    try:
+        start.wait(10)
+        return client.call(
+            request_id,
+            "tools/call",
+            {"name": "get_quote", "arguments": {"symbol": "INFY", "exchange": "NSE"}},
+        )
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("limit", [None, 8])
+def test_ten_calls_at_once_all_get_their_answer(bridge, limit):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with open_http(connection_limit=limit) as session:
+        start = threading.Barrier(10)
+        with ThreadPoolExecutor(10) as pool:
+            answers = list(pool.map(lambda n: _call_once(session, n, start), range(10)))
+
+        assert sorted(answer["id"] for answer in answers) == list(range(10))
+        assert all("101.5" in json.dumps(answer["result"]) for answer in answers)
+
+
+def test_silent_connections_do_not_keep_a_chat_s_own_call_out(bridge):
+    with open_http(connection_limit=8) as session:
+        port, _path, _bearer = endpoint(session)
+        silent = [socket.create_connection(("127.0.0.1", port), timeout=10) for _ in range(12)]
+        try:
+            client = Client(session)
+            try:
+                called = client.call(
+                    1,
+                    "tools/call",
+                    {"name": "get_quote", "arguments": {"symbol": "INFY", "exchange": "NSE"}},
+                )
+            finally:
+                client.close()
+        finally:
+            for sock in silent:
+                sock.close()
+
+        assert "101.5" in json.dumps(called["result"])

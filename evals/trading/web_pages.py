@@ -19,7 +19,7 @@ __all__ = ["Page", "SHAREHOLDING_PAGE", "page", "search"]
 SHAREHOLDING_PAGE = "https://www.bseindia.com/corporates/shpSecurities.aspx?scripcd=500325"
 
 _NO_BROWSER = (
-    "The page has no readable text without a browser. A Firecrawl or TinyFish key under "
+    "The page has no readable text without a browser. An Exa, Firecrawl or TinyFish key under "
     "Web search in the agent settings reads such pages."
 )
 _NOT_FOUND = "The page answered with HTTP 404, so there was nothing to read."

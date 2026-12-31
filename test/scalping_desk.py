@@ -49,9 +49,9 @@ from services.scalping_risk_monitor_service import ScalpingRiskMonitor
 from utils import httpx_client, order_outcome
 from utils.lazy import LazyInit
 
-SYMBOL = "NIFTY30DEC2626000CE"
+SYMBOL = "NIFTY26DEC3026000CE"
 LEG = {"symbol": SYMBOL, "exchange": "NFO", "product": "NRML"}
-SECOND_LEG = {**LEG, "symbol": "NIFTY30DEC2626000PE"}
+SECOND_LEG = {**LEG, "symbol": "NIFTY26DEC3026000PE"}
 FREEZE = 1800
 LOT = 75
 

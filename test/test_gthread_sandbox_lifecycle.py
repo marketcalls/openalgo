@@ -29,6 +29,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from sandbox_ledger import fill_order, rest_order
 from test_gthread_sandbox_support import (
     prepare_databases,
     release_sessions,
@@ -50,20 +51,8 @@ def fresh_account():
 
 
 def _fill(symbol, price):
-    """A filled order as _update_position reads it."""
-    return SimpleNamespace(
-        user_id=USER,
-        orderid=f"LIFE-{symbol}",
-        symbol=symbol,
-        exchange="NSE",
-        product="CNC",
-        action="BUY",
-        quantity=1,
-        margin_blocked=Decimal("0.00"),
-        price_type="MARKET",
-        strategy="",
-        trigger_price=None,
-    )
+    """Fill an order for one share."""
+    fill_order(rest_order(USER, "BUY", 1, Decimal(price), symbol=symbol), Decimal(price))
 
 
 def _running_engine(monkeypatch):
@@ -76,8 +65,6 @@ def _running_engine(monkeypatch):
 
 
 def test_a_fill_does_not_hold_the_position_lock_across_a_feed_subscribe(monkeypatch):
-    from sandbox.execution_engine import ExecutionEngine
-
     engine = _running_engine(monkeypatch)
     subscribing = threading.Event()
     calls = []
@@ -91,12 +78,12 @@ def test_a_fill_does_not_hold_the_position_lock_across_a_feed_subscribe(monkeypa
     monkeypatch.setattr(engine, "_subscribe_ws_symbols", slow_first_subscribe)
 
     def first_fill():
-        ExecutionEngine()._update_position(_fill("RELIANCE", 2500), Decimal("2500"))
+        _fill("RELIANCE", 2500)
 
     def second_fill():
         assert subscribing.wait(5)
         started = time.monotonic()
-        ExecutionEngine()._update_position(_fill("ZEEL", 200), Decimal("200"))
+        _fill("ZEEL", 200)
         return time.monotonic() - started
 
     _, elapsed = run_in_threads([first_fill, second_fill])
@@ -107,12 +94,9 @@ def test_a_fill_does_not_hold_the_position_lock_across_a_feed_subscribe(monkeypa
 
 def test_a_fill_never_creates_an_engine(monkeypatch):
     from sandbox import websocket_execution_engine as wse
-    from sandbox.execution_engine import ExecutionEngine
 
     monkeypatch.setattr(wse, "_websocket_execution_engine", None)
-    run_in_thread(
-        lambda: ExecutionEngine()._update_position(_fill("RELIANCE", 2500), Decimal("2500"))
-    )
+    run_in_thread(lambda: _fill("RELIANCE", 2500))
     assert wse._websocket_execution_engine is None
 
 
