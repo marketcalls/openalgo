@@ -1,7 +1,7 @@
 import json
 import os
 import urllib.parse
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import pandas as pd
 import pytz
@@ -499,6 +499,66 @@ class BrokerData:
         # Include skipped symbols in results
         return skipped_symbols + results
 
+    # XTS exchange segment ids for the quotes API.
+    XTS_SEGMENT_IDS = {"NSECM": 1, "NSEFO": 2, "NSECD": 3, "BSECM": 11, "BSEFO": 12, "MCXFO": 51}
+    # 1980-01-01 00:00 IST as Unix time: XTS times count from there, except
+    # on BSE (segments 11 and 12), whose times count from 1980-01-02 IST:
+    # live BSE quotes read exactly one day behind with the NSE epoch.
+    XTS_EPOCH = 315513000
+    XTS_EPOCH_BY_SEGMENT = {11: XTS_EPOCH + 86400, 12: XTS_EPOCH + 86400}
+
+    def _with_todays_candle(self, df, exchange_segment, token, from_date, to_date):
+        """Add today's daily candle from the live quote.
+
+        XTS daily history holds finished days only, so a daily chart had no
+        candle for today and live ticks had nowhere to go. The candle is added
+        only when today's quote shows a trade made today, so a closed day
+        (weekend, holiday, mock session) gets none, and only when today is in
+        the requested range.
+        """
+        ist = timezone(timedelta(hours=5, minutes=30))
+        today = datetime.now(ist).date()
+        if not from_date.date() <= today <= to_date.date():
+            return df
+        midnight = int(datetime(today.year, today.month, today.day, tzinfo=UTC).timestamp())
+        if len(df) and int(df["timestamp"].iloc[-1]) >= midnight:
+            return df
+        segment = self.XTS_SEGMENT_IDS.get(exchange_segment)
+        if segment is None:
+            return df
+        try:
+            response = get_api_response(
+                "/instruments/quotes",
+                self.auth_token,
+                method="POST",
+                payload={
+                    "instruments": [{"exchangeSegment": segment, "exchangeInstrumentID": token}],
+                    "xtsMessageCode": 1502,
+                    "publishFormat": "JSON",
+                },
+                feed_token=self.feed_token,
+            )
+            touchline = json.loads(response["result"]["listQuotes"][0])["Touchline"]
+            epoch = self.XTS_EPOCH_BY_SEGMENT.get(segment, self.XTS_EPOCH)
+            traded = datetime.fromtimestamp(touchline["LastTradedTime"] + epoch, ist)
+            candle = {
+                "timestamp": midnight,
+                "open": touchline["Open"],
+                "high": touchline["High"],
+                "low": touchline["Low"],
+                "close": touchline["LastTradedPrice"],
+                "volume": touchline.get("TotalTradedQuantity", 0),
+            }
+        except Exception as e:
+            logger.warning(f"No quote for today's daily candle: {e}")
+            return df
+        if traded.date() != today or not candle["open"]:
+            return df
+        today_df = pd.DataFrame([candle], columns=list(candle))
+        if df.empty:
+            return today_df
+        return pd.concat([df, today_df], ignore_index=True)
+
     def get_history(self, symbol, exchange, timeframe, from_date, to_date):
         """Get historical data for a symbol"""
         try:
@@ -657,81 +717,13 @@ class BrokerData:
 
                 current_start = current_end + timedelta(seconds=1)
 
-            if not dfs:
-                if compression_value == "D" and to_date.date() == datetime.now().date():
-                    # Get segment ID from exchange - use numeric values
-                    # segment_id = 1 if exchange == "NSE" else 2  # 1 for NSECM, 2 for BSECM
-                    # Exchange segment mapping
-                    exchange_segment_map = {
-                        "NSE": 1,
-                        "NSE_INDEX": 1,
-                        "BSE_INDEX": 11,
-                        "NFO": 2,
-                        "CDS": 3,
-                        "BSE": 11,
-                        "BFO": 12,
-                        "MCX": 51,
-                    }
-
-                    # Determine segment ID based on exchange
-                    segment_id = exchange_segment_map.get(exchange)
-                    logger.debug(f"Exchange: {{exchange}}, Segment ID: {segment_id}")
-                    if segment_id is None:
-                        raise ValueError(f"Unknown exchange: {exchange}")
-                    payload = {
-                        "instruments": [
-                            {"exchangeSegment": segment_id, "exchangeInstrumentID": token}
-                        ],
-                        "xtsMessageCode": 1502,
-                        "publishFormat": "JSON",
-                    }
-
-                    response = get_api_response(
-                        "/instruments/quotes",
-                        self.auth_token,
-                        method="POST",
-                        payload=payload,
-                        feed_token=self.feed_token,
-                    )
-
-                    if not response or response.get("type") != "success":
-                        raise Exception(
-                            f"Error from FivepaisaXTS API: {response.get('description', 'Unknown error')}"
-                        )
-
-                    # Parse quote data from response
-                    raw_quotes = response.get("result", {}).get("listQuotes", [])
-                    if not raw_quotes:
-                        raise Exception("No quote data found in listQuotes")
-
-                    # Parse the JSON string in listQuotes
-                    quote = json.loads(raw_quotes[0])
-                    touchline = quote.get("Touchline", {})
-                    logger.debug(f"Parsed Quote Data: {touchline}")
-
-                    if touchline:
-                        # For daily data, set timestamp to midnight IST
-                        today = datetime.now()
-                        # First set to midnight
-                        today = today.replace(hour=0, minute=0, second=0, microsecond=0)
-                        # Add 5:30 hours to compensate for IST conversion that happens later
-                        today = today + timedelta(hours=5, minutes=30)
-
-                        today_candle = {
-                            "timestamp": int(today.timestamp()),
-                            "open": touchline.get("Open"),
-                            "high": touchline.get("High"),
-                            "low": touchline.get("Low"),
-                            "close": touchline.get("LastTradedPrice"),  # Use LTP as current close
-                            "volume": touchline.get("TotalTradedQuantity", 0),
-                        }
-
-                        return pd.DataFrame(
-                            [today_candle],
-                            columns=["timestamp", "open", "high", "low", "close", "volume"],
-                        )
-                    else:
-                        raise Exception("No Touchline data in quote")
+            if not dfs and compression_value == "D":
+                # No finished day in the range (a request for today alone):
+                # today's candle, if the instrument has traded today.
+                empty = pd.DataFrame(
+                    columns=["timestamp", "open", "high", "low", "close", "volume"]
+                )
+                return self._with_todays_candle(empty, exchange_segment, token, from_date, to_date)
             final_df = pd.concat(dfs, ignore_index=True)
 
             # Sort by timestamp and remove duplicates
@@ -764,6 +756,11 @@ class BrokerData:
             # Ensure numeric columns are properly typed
             numeric_columns = ["open", "high", "low", "close", "volume"]
             final_df[numeric_columns] = final_df[numeric_columns].apply(pd.to_numeric)
+
+            if compression_value == "D":
+                final_df = self._with_todays_candle(
+                    final_df, exchange_segment, token, from_date, to_date
+                )
 
             # Log sample timestamps for verification
             sample_time = pd.to_datetime(final_df["timestamp"].iloc[0], unit="s")
