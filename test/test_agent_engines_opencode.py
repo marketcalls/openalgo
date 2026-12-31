@@ -3053,6 +3053,7 @@ def test_the_listing_offers_openalgos_own_opencode_at_the_checked_release(client
         "done": 0,
         "reason": None,
         "only_own": False,
+        "left": False,
     }
 
 
