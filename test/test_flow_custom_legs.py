@@ -299,6 +299,24 @@ class TestTheEditorNoLongerSendsUsersToTheApi:
         assert "CustomLegsFields" in source
 
 
+@pytest.fixture
+def clock_before_the_listed_expiries(monkeypatch):
+    """Resolve "this month" and "next month" as of 24 Aug 2026.
+
+    The expiry lists below are fixed dates, and the monthly types are picked
+    relative to today, so on the real clock these tests hold only until the
+    dates pass.
+    """
+    import services.flow_node_contracts as contracts
+
+    class _FixedClock(contracts.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 8, 24, tzinfo=tz)
+
+    monkeypatch.setattr(contracts, "datetime", _FixedClock)
+
+
 class _FakeClient:
     """Records what the multi-order service would have been asked to place."""
 
@@ -372,6 +390,7 @@ class TestALegReachesTheBrokerAsBuilt:
         assert [leg["strike"] for leg in sent["legs"]] == [24500.0, 24500.0]
         assert [leg["action"] for leg in sent["legs"]] == ["SELL", "BUY"]
 
+    @pytest.mark.usefixtures("clock_before_the_listed_expiries")
     def test_a_relative_leg_expiry_is_resolved_to_a_date(self):
         _, sent = self._place(
             [{"offset": "OTM2", "expiryType": "next_month", "optionType": "PE", "action": "BUY", "quantity": 1}]
@@ -592,6 +611,7 @@ class TestTheLegBuilderOffersListedContracts:
         assert puts["strikes"][0]["label"] == "OTM1"
         assert puts["strikes"][0]["symbol"].endswith("PE")
 
+    @pytest.mark.usefixtures("clock_before_the_listed_expiries")
     def test_every_relative_type_reports_the_date_it_currently_picks(self, leg_contracts_client):
         """So the panel can say "Same as node - 28AUG26" instead of leaving the
         author to discover it at run time."""
@@ -608,6 +628,7 @@ class TestTheLegBuilderOffersListedContracts:
 
         assert data["expiry"] == "29OCT26"
 
+    @pytest.mark.usefixtures("clock_before_the_listed_expiries")
     def test_a_relative_type_is_resolved_when_no_date_is_given(self, leg_contracts_client):
         data = self._get(
             leg_contracts_client, "underlying=GOLDM&optionType=CE&expiryType=next_month"
