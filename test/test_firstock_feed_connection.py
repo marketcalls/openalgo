@@ -138,3 +138,56 @@ def test_the_database_is_released_after_the_token_is_read_again():
     ):
         assert adapter._fetch_fresh_auth_token() == "fresh"
     release.assert_called_once()
+
+
+def test_failed_message_after_auth_keeps_feed_open_and_notifies_error(client):
+    import json
+
+    errors = []
+    client.authenticated = True
+    client.is_running = True
+    client.on_error = lambda _ws, err: errors.append(err)
+    with patch.object(client, "_safe_close_wsapp") as close:
+        client._on_message(
+            None, json.dumps({"status": "failed", "message": "Maximum symbols limit (200) reached"})
+        )
+
+    assert client.authenticated is True
+    assert client.is_running is True
+    assert not client._shutdown_event.is_set()
+    close.assert_not_called()
+    assert errors == ["Maximum symbols limit (200) reached"]
+
+
+def test_unauthenticated_message_after_auth_stops_feed(client):
+    import json
+
+    client.authenticated = True
+    client.is_running = True
+    with patch.object(client, "_safe_close_wsapp") as close:
+        client._on_message(None, json.dumps({"status": "failed", "message": "unauthenticated"}))
+
+    assert client.authenticated is False
+    assert client.is_running is False
+    assert client._shutdown_event.is_set()
+    close.assert_called_once_with(reason="auth failure")
+
+
+def test_session_limit_before_auth_logs_session_limit_instead_of_jkey(client):
+    import json
+
+    client.authenticated = False
+    client.is_running = True
+    logged = []
+    with (
+        patch.object(client.logger, "error", side_effect=logged.append),
+        patch.object(client, "_safe_close_wsapp") as close,
+    ):
+        client._on_message(
+            None, json.dumps({"status": "failed", "message": "Maximum sessions limit (3) reached"})
+        )
+
+    assert client.is_running is False
+    close.assert_called_once_with(reason="auth failure")
+    assert any("session limit" in msg.lower() for msg in logged)
+    assert not any("jKey" in msg for msg in logged)
