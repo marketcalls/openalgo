@@ -14,7 +14,9 @@ import {
   getEngines,
   installEngine,
   refreshEngines,
+  removeEngine,
   setUpEngine,
+  signOutEngine,
 } from '@/api/agentEngines'
 
 import { Badge } from '@/components/ui/badge'
@@ -49,7 +51,11 @@ function signedInText(engine: EngineSnapshot): string {
 }
 
 function startsSignIn(engine: EngineSnapshot): boolean {
-  return engine.sign_in_kind === 'device' || engine.sign_in_kind === 'pasted_code'
+  return (
+    engine.sign_in_kind === 'device' ||
+    engine.sign_in_kind === 'pasted_code' ||
+    engine.sign_in_kind === 'browser'
+  )
 }
 
 function onApiKey(engine: EngineSnapshot): boolean {
@@ -236,7 +242,12 @@ function EngineModels({ engine }: { engine: EngineSnapshot }) {
 
 /** How often to read the listing while something runs whose pushed end a dropped socket could lose. */
 function pollMs(engines: EngineSnapshot[]): number | false {
-  if (engines.some((engine) => engine.own_copy?.state === 'installing')) return INSTALL_POLL_MS
+  if (
+    engines.some(
+      (engine) => engine.own_copy?.state === 'installing' || engine.own_copy?.state === 'removing'
+    )
+  )
+    return INSTALL_POLL_MS
   if (engines.some((engine) => engine.testing || engine.test_waiting)) return TEST_POLL_MS
   if (engines.some((engine) => engine.signing_in || engine.checking)) return TEST_POLL_MS
   return false
@@ -375,12 +386,116 @@ function OwnCopy({ engine, copy }: { engine: EngineSnapshot; copy: EngineOwnCopy
     <div className="space-y-2">
       <p className="text-sm text-muted-foreground">
         Or let OpenAlgo install {name} for its own use ({megabytes(copy.bytes)} MB), checked against
-        the release OpenAlgo was tested on. A copy you install yourself always comes first.
+        the release OpenAlgo was tested on.
+        {copy.only_own ? null : ' A copy you install yourself always comes first.'}
       </p>
       {failed ? <p className="text-sm text-loss">{failed}</p> : null}
       <Button type="button" size="sm" disabled={install.isPending} onClick={() => install.mutate()}>
         {copy.state === 'failed' ? `Try installing ${name} again` : `Install ${name}`}
       </Button>
+    </div>
+  )
+}
+
+function RemoveOwnCopy({ engine }: { engine: EngineSnapshot }) {
+  const queryClient = useQueryClient()
+  const [asking, setAsking] = useState(false)
+  const remove = useMutation({
+    mutationFn: () => removeEngine(engine.kind),
+    onSettled: () => {
+      setAsking(false)
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+    },
+  })
+  const copy = engine.own_copy
+  if (!copy?.only_own || !(engine.installed === true || copy.left)) return null
+  if (copy.state === 'removing') {
+    return <output className="block text-sm text-muted-foreground">Removing {engine.title}.</output>
+  }
+  const failed = remove.error
+    ? engineErrorMessage(remove.error, `OpenAlgo could not remove ${engine.title}.`)
+    : copy.state === 'failed'
+      ? copy.reason
+      : null
+  return (
+    <div className="space-y-2">
+      {failed ? <p className="text-sm text-loss">{failed}</p> : null}
+      {copy.state === 'kept' ? <Reason text={copy.reason ?? undefined} /> : null}
+      {asking ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            This deletes {engine.title} from this machine, and with it the working folders of all
+            this install's {engine.title} chats and everything it kept for them, so those chats
+            start afresh in {engine.title}. The chats themselves stay in OpenAlgo, and so does your
+            sign-in. Another OpenAlgo install on this computer keeps its own chats, and the program
+            stays while it uses it. A chat that is answering must finish first.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate()}
+            >
+              {remove.isPending ? 'Removing' : `Remove ${engine.title}`}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>
+              Keep it
+            </Button>
+          </div>
+        </>
+      ) : (
+        <Button type="button" size="sm" variant="outline" onClick={() => setAsking(true)}>
+          Remove {engine.title}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function HeldSignOut({ engine }: { engine: EngineSnapshot }) {
+  const queryClient = useQueryClient()
+  const [asking, setAsking] = useState(false)
+  const signOut = useMutation({
+    mutationFn: () => signOutEngine(engine.kind),
+    onSettled: () => {
+      setAsking(false)
+      void queryClient.invalidateQueries({ queryKey: engineQueryKeys.list() })
+    },
+  })
+  if (!engine.holds_sign_in) return null
+  const account = engine.sign_in_account ?? engine.title
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground">
+        OpenAlgo still holds your {account} sign-in for {engine.title}.
+      </p>
+      {signOut.error ? (
+        <p className="text-sm text-loss">
+          {engineErrorMessage(signOut.error, `OpenAlgo could not sign ${engine.title} out.`)}
+        </p>
+      ) : null}
+      {asking ? (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={signOut.isPending}
+            onClick={() => signOut.mutate()}
+          >
+            {signOut.isPending ? 'Signing out' : 'Delete the sign-in'}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(false)}>
+            Keep it
+          </Button>
+        </div>
+      ) : (
+        <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(true)}>
+          Sign out
+        </Button>
+      )}
     </div>
   )
 }
@@ -426,14 +541,22 @@ function NotInstalled({
   }
   return (
     <div className="space-y-2">
-      <p className="text-sm text-muted-foreground">
-        {engine.title} is not installed on the machine running OpenAlgo.
-        {engine.own_copy ? '' : ' OpenAlgo never installs it for you.'} Run the vendor's command{' '}
-        {whereToRun(commandShell, engine, engine.install_command)} on that machine, then check
-        again.
-      </p>
+      {engine.install_command || !engine.own_copy ? (
+        <p className="text-sm text-muted-foreground">
+          {engine.title} is not installed on the machine running OpenAlgo.
+          {engine.own_copy ? '' : ' OpenAlgo never installs it for you.'} Run the vendor's command{' '}
+          {whereToRun(commandShell, engine, engine.install_command)} on that machine, then check
+          again.
+        </p>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {engine.title} is not installed for OpenAlgo yet. Only OpenAlgo installs it, for its own
+          use, from the release it was tested on.
+        </p>
+      )}
       <InstallHelp engine={engine} />
       {engine.own_copy ? <OwnCopy engine={engine} copy={engine.own_copy} /> : null}
+      <HeldSignOut engine={engine} />
       <CheckAgain onRescan={onRescan} rescanBusy={rescanBusy} />
     </div>
   )
@@ -527,6 +650,7 @@ function RowBody({
           <EngineChats engine={engine} state={state} />
           <Details>
             <EnginePathOverride engine={engine} />
+            <RemoveOwnCopy engine={engine} />
           </Details>
         </>
       )
@@ -539,6 +663,7 @@ function RowBody({
             <Facts engine={engine} />
             <EngineModels engine={engine} />
             <EnginePathOverride engine={engine} />
+            <RemoveOwnCopy engine={engine} />
           </Details>
         </>
       )
@@ -565,6 +690,7 @@ function RowBody({
             <EngineModels engine={engine} />
             {signedIn ? signIn : null}
             <EnginePathOverride engine={engine} />
+            <RemoveOwnCopy engine={engine} />
           </Details>
         </>
       )

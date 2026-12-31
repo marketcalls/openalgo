@@ -2695,9 +2695,10 @@ browser against a running instance rather than asserted in a test:
 
 **Web search**
 - Search with DuckDuckGo out of the box, no key, nothing configured.
-- Configure Tavily and Perplexity keys in the same settings UI, never `.env`.
-- Get links from DuckDuckGo and Tavily, and a cited synthesised answer from
-  Perplexity, which is a separate tool because it is a different kind of result.
+- Configure the provider keys in the same settings UI, never `.env`.
+- Get links from DuckDuckGo or a keyed provider, and a cited synthesised answer
+  from Exa or Perplexity, which is a separate tool because it is a different kind
+  of result.
 
 **Visualization**
 - Ask a question whose answer is numeric and get a **rendered chart in the
@@ -2731,28 +2732,33 @@ browser against a running instance rather than asserted in a test:
 
 ## Web search
 
-Five providers, configured in the same database-backed settings UI as the LLM
+Six providers, configured in the same database-backed settings UI as the LLM
 providers. **No web search key ever goes in `.env`**, including Perplexity's.
 
 | provider | key | shape of result | tools |
 | --- | --- | --- | --- |
 | DuckDuckGo | none | links | `web_search` |
-| Tavily | required | links | `web_search` |
-| Perplexity | required | a synthesised answer with citations | `web_research` |
+| Exa | required | links, the text of a page, and a synthesised answer with citations | `web_search`, `web_fetch`, `web_research` |
 | Firecrawl | required | links, and the text of a page | `web_search`, `web_fetch` |
+| Perplexity | required | a synthesised answer with citations | `web_research` |
+| Tavily | required | links | `web_search` |
 | TinyFish | required | links, and the text of a page | `web_search`, `web_fetch` |
 | this server | none | the text of a page | `web_fetch` |
 
-One key serves every tool its provider offers. The search provider
-(`websearch_provider`) and the page provider (`webfetch_provider`) are chosen
-separately. A keyed page provider is tried first; after it, or alone when no key
-is stored, the page is read from this server (`webfetch_direct`, on by default),
-so an install with nothing configured can open a page as it can search. With no
-key and the direct read off, the model and the operator are told pages cannot
-be read.
+One key serves every tool its provider offers. The settings page lists the
+providers by name. The search provider (`websearch_provider`) and the page
+provider (`webfetch_provider`) are chosen separately. The chosen provider is asked
+first, then the others that have a key: Tavily, Exa, Firecrawl, TinyFish for links,
+Exa, Firecrawl, TinyFish for a page, and Perplexity, Exa for `web_research`.
+DuckDuckGo answers a link search when none of them did. A page is read from this
+server (`webfetch_direct`, on by default) after them, or alone when no key is
+stored, so an install with nothing configured can open a page as it can search.
+With no key and the direct read off, the model and the operator are told pages
+cannot be read.
 `web_search`, `web_research` and `web_fetch` share the per-turn budget and the
-daily cap, because each is one paid call. The composer's Web search switch turns
-all three off together.
+daily cap, because each provider asked is one paid call. One that fails counts
+against the turn only. The composer's Web search switch turns all three off
+together.
 
 Keys live in `ag_secret` under `websearch:{provider}`, sealed the same way,
 returned to the UI as a fingerprint and a boolean, and testable with the
@@ -2760,11 +2766,12 @@ same cheapest-real-call pattern as a model. DuckDuckGo appears in the UI with no
 key field and is the default, so search works out of the box with nothing
 configured and nothing leaving the machine to a paid API.
 
-Perplexity is not the same kind of tool as the other two. It returns a
+`web_research` is not the same kind of tool as `web_search`. It returns a
 synthesised answer with citations rather than a list of links, so it is a
-**separate tool** with its own name and description. Presenting a synthesised
-answer as though it were search results would let a single upstream summary
-enter the context wearing the authority of primary sources.
+**separate tool** with its own name and description, whichever of Exa and
+Perplexity answers it. Presenting a synthesised answer as though it were search
+results would let a single upstream summary enter the context wearing the
+authority of primary sources.
 
 ### The safety envelope
 
@@ -2876,15 +2883,15 @@ empty list turns the preference off.
 - **A blocked source is dropped, not fatal.** When a preferred source cannot be
   read, it is skipped for the rest of the run, the result says which source to use
   instead, and the open web is the next step only when every source has failed.
-  A site that blocks one provider is often readable through the other, which is
-  why fetch tries Firecrawl and TinyFish in turn before a source counts as failed.
+  A site that blocks one provider is often readable through another, which is
+  why fetch tries every page provider with a key before a source counts as failed.
 - **The model is taught the order** by the `web_sources` prompt section
   (`services/agent/web_prompt.py`), added only to a run that is offered the web
   tools, like the MCP section.
 
 ### Requests run on the hub
 
-Tavily and Perplexity are called through `websearch._post`, which hands the
+The keyed providers are called through `websearch._post` and `websearch._get`, which hand the
 whole request to `base.call_on_hub`. The agent's tools run on a real OS thread,
 and the shared `utils/httpx_client` client is green: its connection-pool locks
 were built after eventlet patched the standard library, and its event hooks read
@@ -5597,7 +5604,7 @@ limit, CSRF on by default.
 | GET/PUT | `/settings` | agent settings |
 | GET/PUT | `/websearch` | web-search settings |
 | PUT/DELETE | `/websearch/providers/<provider>/key` | store, remove a search key |
-| POST | `/websearch/providers/<provider>/test` | validate a search key; for Firecrawl and TinyFish it also reads a page |
+| POST | `/websearch/providers/<provider>/test` | validate a search key; for Exa, Firecrawl and TinyFish it also reads a page |
 | GET | `/mcp` | the external data switch and the registered servers; contacts none |
 | POST | `/mcp/test` | test every server, or the one named in `{"server": key}`; on the tighter limit |
 | GET | `/chatgpt/status` | is a plan authorised, plus any login in flight |

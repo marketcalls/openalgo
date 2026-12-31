@@ -127,7 +127,8 @@ export interface TradeCosts extends ChargeBreakdown {
   action: string
   quantity: number
   price: number
-  turnover: number
+  /** null: a crypto trade whose contract size is not known. */
+  turnover: number | null
   segment: string
   segment_label: string
   strategy: string
@@ -143,6 +144,8 @@ export interface CostReport {
   trades: TradeCosts[]
   trades_listed: number
   trades_total: number
+  /** Crypto trades whose contract size is not known; no turnover counts them. */
+  trades_without_turnover: number
 }
 
 interface Envelope<T> {

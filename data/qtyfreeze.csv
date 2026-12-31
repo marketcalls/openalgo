@@ -1,215 +1,231 @@
 S.No.,SYMBOL    ,VOL_FRZ_QTY    
-1    ,BANKNIFTY ,900            
-2    ,FINNIFTY  ,1800           
+1    ,BANKNIFTY ,600            
+2    ,FINNIFTY  ,1200           
 3    ,MIDCPNIFTY,2800           
 4    ,NIFTY     ,1800           
-5    ,NIFTYNXT50,600            
-6    ,360ONE    ,20000          
-7    ,ABB       ,5000           
-8    ,ABCAPITAL ,93000          
-9    ,ADANIENSOL,27000          
-10   ,ADANIENT  ,9270           
-11   ,ADANIGREEN,24000          
-12   ,ADANIPORTS,14250          
-13   ,ALKEM     ,5000           
-14   ,AMBER     ,3000           
-15   ,AMBUJACEM ,42000          
-16   ,ANGELONE  ,10000          
-17   ,APLAPOLLO ,14000          
-18   ,APOLLOHOSP,3750           
-19   ,ASHOKLEY  ,150000         
-20   ,ASIANPAINT,10000          
-21   ,ASTRAL    ,17000          
-22   ,AUBANK    ,30000          
-23   ,AUROPHARMA,22000          
-24   ,AXISBANK  ,18750          
-25   ,BAJAJ-AUTO,3000           
-26   ,BAJAJFINSV,12500          
-27   ,BAJFINANCE,22500          
-28   ,BANDHANBNK,144000         
-29   ,BANKBARODA,87750          
-30   ,BANKINDIA ,156000         
-31   ,BDL       ,14000          
-32   ,BEL       ,57000          
-33   ,BHARATFORG,20000          
-34   ,BHARTIARTL,14250          
-35   ,BHEL      ,78750          
-36   ,BIOCON    ,75000          
-37   ,BLUESTARCO,13000          
-38   ,BOSCHLTD  ,750            
-39   ,BPCL      ,59250          
-40   ,BRITANNIA ,3750           
-41   ,BSE       ,7500           
-42   ,CAMS      ,30000          
-43   ,CANBK     ,202500         
-44   ,CDSL      ,14250          
-45   ,CGPOWER   ,34000          
-46   ,CHOLAFIN  ,12500          
-47   ,CIPLA     ,15000          
-48   ,COALINDIA ,67500          
-49   ,COFORGE   ,15000          
-50   ,COLPAL    ,11250          
-51   ,CONCOR    ,50000          
-52   ,CROMPTON  ,90000          
-53   ,CUMMINSIND,6000           
-54   ,CYIENT    ,21250          
-55   ,DABUR     ,50000          
-56   ,DALBHARAT ,13000          
-57   ,DELHIVERY ,62250          
-58   ,DIVISLAB  ,4000           
-59   ,DIXON     ,1500           
-60   ,DLF       ,33000          
-61   ,DMART     ,6000           
-62   ,DRREDDY   ,18750          
-63   ,EICHERMOT ,4000           
-64   ,ETERNAL   ,72750          
-65   ,EXIDEIND  ,72000          
-66   ,FEDERALBNK,100000         
-67   ,FORTIS    ,23250          
-68   ,GAIL      ,126000         
-69   ,GLENMARK  ,11250          
-70   ,GMRAIRPORT,209250         
-71   ,GODREJCP  ,20000          
-72   ,GODREJPROP,11000          
-73   ,GRASIM    ,10000          
-74   ,HAL       ,4500           
-75   ,HAVELLS   ,15000          
-76   ,HCLTECH   ,14000          
-77   ,HDFCAMC   ,9000           
-78   ,HDFCBANK  ,27500          
-79   ,HDFCLIFE  ,33000          
-80   ,HEROMOTOCO,4500           
-81   ,HFCL      ,285000         
-82   ,HINDALCO  ,28000          
-83   ,HINDPETRO ,60750          
-84   ,HINDUNILVR,9000           
-85   ,HINDZINC  ,49000          
-86   ,HUDCO     ,111000         
-87   ,ICICIBANK ,21000          
-88   ,ICICIGI   ,13000          
-89   ,ICICIPRULI,37000          
-90   ,IDEA      ,2144250        
-91   ,IDFCFIRSTB,278250         
-92   ,IEX       ,150000         
-93   ,IIFL      ,49500          
-94   ,INDHOTEL  ,30000          
-95   ,INDIANB   ,30000          
-96   ,INDIGO    ,4500           
-97   ,INDUSINDBK,28000          
-98   ,INDUSTOWER,68000          
-99   ,INFY      ,16000          
-100  ,INOXWIND  ,143000         
-101  ,IOC       ,146250         
-102  ,IRCTC     ,35000          
-103  ,IREDA     ,172500         
-104  ,IRFC      ,212500         
-105  ,ITC       ,64000          
-106  ,JINDALSTEL,25000          
-107  ,JIOFIN    ,70500          
-108  ,JSWENERGY ,40000          
-109  ,JSWSTEEL  ,20250          
-110  ,JUBLFOOD  ,37500          
-111  ,KALYANKJIL,47000          
-112  ,KAYNES    ,4000           
-113  ,KEI       ,5250           
-114  ,KFINTECH  ,20000          
-115  ,KOTAKBANK ,12000          
-116  ,KPITTECH  ,21250          
-117  ,LAURUSLABS,25500          
-118  ,LICHSGFIN ,40000          
-119  ,LICI      ,28000          
-120  ,LODHA     ,22500          
-121  ,LT        ,7000           
-122  ,LTF       ,90000          
-123  ,LTIM      ,4500           
-124  ,LUPIN     ,12750          
-125  ,M&M       ,6000           
-126  ,MANAPPURAM,90000          
-127  ,MANKIND   ,11250          
-128  ,MARICO    ,36000          
-129  ,MARUTI    ,1500           
-130  ,MAXHEALTH ,21000          
-131  ,MAZDOCK   ,8000           
-132  ,MCX       ,2500           
-133  ,MFSL      ,16000          
-134  ,MOTHERSON ,246000         
-135  ,MPHASIS   ,8250           
-136  ,MUTHOOTFIN,8250           
-137  ,NATIONALUM,112500         
-138  ,NAUKRI    ,18750          
-139  ,NBCC      ,195000         
-140  ,NCC       ,108000         
-141  ,NESTLEIND ,20000          
-142  ,NHPC      ,256000         
-143  ,NMDC      ,337500         
-144  ,NTPC      ,75000          
-145  ,NUVAMA    ,3000           
-146  ,NYKAA     ,93750          
-147  ,OBEROIRLTY,14000          
-148  ,OFSS      ,3000           
-149  ,OIL       ,56000          
-150  ,ONGC      ,90000          
-151  ,PAGEIND   ,600            
-152  ,PATANJALI ,36000          
-153  ,PAYTM     ,21750          
-154  ,PERSISTENT,4000           
-155  ,PETRONET  ,95000          
-156  ,PFC       ,65000          
-157  ,PGEL      ,38000          
-158  ,PHOENIXLTD,14000          
-159  ,PIDILITIND,15000          
-160  ,PIIND     ,7000           
-161  ,PNB       ,240000         
-162  ,PNBHOUSING,26000          
-163  ,POLICYBZR ,14000          
-164  ,POLYCAB   ,3750           
-165  ,POWERGRID ,76000          
-166  ,POWERINDIA,1000           
-167  ,PPLPHARMA ,131250         
-168  ,PRESTIGE  ,13500          
-169  ,RBLBANK   ,95250          
-170  ,RECLTD    ,56000          
-171  ,RELIANCE  ,15000          
-172  ,RVNL      ,76250          
-173  ,SAIL      ,188000         
-174  ,SAMMAANCAP,129000         
-175  ,SBICARD   ,32000          
-176  ,SBILIFE   ,11250          
-177  ,SBIN      ,30000          
-178  ,SHREECEM  ,750            
-179  ,SHRIRAMFIN,33000          
-180  ,SIEMENS   ,7000           
-181  ,SOLARINDS ,2000           
-182  ,SONACOMS  ,49000          
-183  ,SRF       ,8000           
-184  ,SUNPHARMA ,14000          
-185  ,SUPREMEIND,7000           
-186  ,SUZLON    ,451250         
-187  ,SYNGENE   ,40000          
-188  ,TATACONSUM,22000          
-189  ,TATAELXSI ,4000           
-190  ,TATAPOWER ,58000          
-191  ,TATASTEEL ,165000         
-192  ,TATATECH  ,32000          
-193  ,TCS       ,7000           
-194  ,TECHM     ,18000          
-195  ,TIINDIA   ,8000           
-196  ,TITAGARH  ,29000          
-197  ,TITAN     ,7000           
-198  ,TMPV      ,56000          
-199  ,TORNTPHARM,7500           
-200  ,TORNTPOWER,17000          
-201  ,TRENT     ,5000           
-202  ,TVSMOTOR  ,7000           
-203  ,ULTRACEMCO,2000           
-204  ,UNIONBANK ,177000         
-205  ,UNITDSPR  ,16000          
-206  ,UNOMINDA  ,16500          
-207  ,UPL       ,40650          
-208  ,VBL       ,45000          
-209  ,VEDL      ,46000          
-210  ,VOLTAS    ,18750          
-211  ,WIPRO     ,90000          
-212  ,YESBANK   ,933000         
-213  ,ZYDUSLIFE ,27000          
-214  ,NIFTYFPI  ,8500           
+5    ,NIFTYFPI  ,8500           
+6    ,NIFTYNXT50,600            
+7    ,360ONE    ,20000          
+8    ,ABB       ,3750           
+9    ,ABCAPITAL ,62000          
+10   ,ACUTAAS   ,6000           
+11   ,ADANIENSOL,20250          
+12   ,ADANIENT  ,9270           
+13   ,ADANIGREEN,18000          
+14   ,ADANIPORTS,14250          
+15   ,ADANIPOWER,106500         
+16   ,ALKEM     ,5000           
+17   ,AMBER     ,4000           
+18   ,AMBUJACEM ,67500          
+19   ,ANANDRATHI,10000          
+20   ,ANGELONE  ,75000          
+21   ,APARINDS  ,2000           
+22   ,APLAPOLLO ,10500          
+23   ,APOLLOHOSP,3000           
+24   ,ASHOKLEY  ,150000         
+25   ,ASIANPAINT,10000          
+26   ,ASTRAL    ,17000          
+27   ,ATHERENERG,11250          
+28   ,AUBANK    ,25000          
+29   ,AUROPHARMA,16500          
+30   ,AXISBANK  ,18750          
+31   ,BAJAJ-AUTO,2250           
+32   ,BAJAJFINSV,12000          
+33   ,BAJFINANCE,22500          
+34   ,BANDHANBNK,144000         
+35   ,BANKBARODA,87750          
+36   ,BANKINDIA ,156000         
+37   ,BDL       ,21250          
+38   ,BEL       ,57000          
+39   ,BHARATFORG,15000          
+40   ,BHARTIARTL,14250          
+41   ,BHEL      ,50000          
+42   ,BIOCON    ,75000          
+43   ,BLUESTARCO,14000          
+44   ,BOSCHLTD  ,9000           
+45   ,BPCL      ,79000          
+46   ,BRITANNIA ,5000           
+47   ,BSE       ,6000           
+48   ,CAMS      ,33000          
+49   ,CANBK     ,202500         
+50   ,CDSL      ,19000          
+51   ,CGPOWER   ,25500          
+52   ,CHOLAFIN  ,12000          
+53   ,CIPLA     ,17000          
+54   ,COALINDIA ,54000          
+55   ,COCHINSHIP,20000          
+56   ,COFORGE   ,14250          
+57   ,COLPAL    ,13750          
+58   ,CONCOR    ,50000          
+59   ,COROMANDEL,12000          
+60   ,CROMPTON  ,116250         
+61   ,CUB       ,93000          
+62   ,CUMMINSIND,5000           
+63   ,CUPID     ,60000          
+64   ,DABUR     ,55000          
+65   ,DATAPATTNS,5000           
+66   ,DELHIVERY ,62250          
+67   ,DIVISLAB  ,2000           
+68   ,DIXON     ,2000           
+69   ,DLF       ,28500          
+70   ,DMART     ,6000           
+71   ,DRREDDY   ,18750          
+72   ,EICHERMOT ,3000           
+73   ,ENRIN     ,7000           
+74   ,ETERNAL   ,72750          
+75   ,FEDERALBNK,75000          
+76   ,FORCEMOT  ,1200           
+77   ,FORTIS    ,31000          
+78   ,GAIL      ,142000         
+79   ,GLENMARK  ,11250          
+80   ,GMRAIRPORT,209250         
+81   ,GODFRYPHLP,13750          
+82   ,GODREJCP  ,24000          
+83   ,GODREJPROP,13000          
+84   ,GRASIM    ,7500           
+85   ,GROWW     ,88000          
+86   ,GVT&D     ,5000           
+87   ,HAL       ,4500           
+88   ,HAVELLS   ,20000          
+89   ,HBLENGINE ,35000          
+90   ,HCLTECH   ,16000          
+91   ,HDFCAMC   ,9000           
+92   ,HDFCBANK  ,30000          
+93   ,HDFCLIFE  ,44000          
+94   ,HEROMOTOCO,4500           
+95   ,HINDALCO  ,28000          
+96   ,HINDPETRO ,60750          
+97   ,HINDUNILVR,12000          
+98   ,HINDZINC  ,49000          
+99   ,HYUNDAI   ,11000          
+100  ,ICICIBANK ,14000          
+101  ,ICICIGI   ,14000          
+102  ,ICICILIFE ,55000          
+103  ,IDEA      ,1445000        
+104  ,IDFCFIRSTB,278250         
+105  ,INDHOTEL  ,30000          
+106  ,INDIANB   ,30000          
+107  ,INDIGO    ,4500           
+108  ,INDUSINDBK,28000          
+109  ,INDUSTOWER,68000          
+110  ,INFY      ,20000          
+111  ,IOC       ,146250         
+112  ,IRFC      ,258000         
+113  ,ITC       ,79000          
+114  ,JINDALSTEL,25000          
+115  ,JIOFIN    ,117500         
+116  ,JSWENERGY ,43000          
+117  ,JSWSTEEL  ,20250          
+118  ,JUBLFOOD  ,50000          
+119  ,KALYANKJIL,40500          
+120  ,KARURVYSYA,62000          
+121  ,KAYNES    ,7500           
+122  ,KEI       ,5250           
+123  ,KFINTECH  ,23000          
+124  ,KOTAKBANK ,60000          
+125  ,KPITTECH  ,48750          
+126  ,LAURUSLABS,12750          
+127  ,LENSKART  ,36250          
+128  ,LICHSGFIN ,40000          
+129  ,LICI      ,56000          
+130  ,LLOYDSME  ,14000          
+131  ,LODHA     ,18750          
+132  ,LT        ,5250           
+133  ,LTF       ,90000          
+134  ,LTM       ,6000           
+135  ,LUPIN     ,12750          
+136  ,M&M       ,8000           
+137  ,MAHABANK  ,260000         
+138  ,MANAPPURAM,90000          
+139  ,MANKIND   ,10000          
+140  ,MARICO    ,24000          
+141  ,MARUTI    ,2000           
+142  ,MAXHEALTH ,21000          
+143  ,MAZDOCK   ,11250          
+144  ,MCX       ,6750           
+145  ,MFSL      ,16000          
+146  ,MOTHERSON ,184500         
+147  ,MOTILALOFS,23250          
+148  ,MPHASIS   ,11000          
+149  ,MUTHOOTFIN,8250           
+150  ,NAM-INDIA ,25000          
+151  ,NATIONALUM,75000          
+152  ,NAUKRI    ,22000          
+153  ,NAVINFLUOR,2250           
+154  ,NBCC      ,325000         
+155  ,NESTLEIND ,20000          
+156  ,NHPC      ,278000         
+157  ,NMDC      ,337500         
+158  ,NTPC      ,80000          
+159  ,NYKAA     ,63000          
+160  ,OBEROIRLTY,14000          
+161  ,OFSS      ,2500           
+162  ,OIL       ,56000          
+163  ,ONGC      ,112500         
+164  ,PAGEIND   ,600            
+165  ,PATANJALI ,58000          
+166  ,PAYTM     ,13000          
+167  ,PERSISTENT,3750           
+168  ,PETRONET  ,76000          
+169  ,PFC       ,76250          
+170  ,PGEL      ,38000          
+171  ,PHOENIXLTD,10500          
+172  ,PIDILITIND,15000          
+173  ,PIIND     ,11250          
+174  ,PNB       ,160000         
+175  ,PNBHOUSING,19500          
+176  ,POLICYBZR ,17500          
+177  ,POLYCAB   ,3000           
+178  ,POWERGRID ,95000          
+179  ,POWERINDIA,750            
+180  ,PREMIERENE,26000          
+181  ,PRESTIGE  ,13500          
+182  ,RADICO    ,6000           
+183  ,RBLBANK   ,63750          
+184  ,RECLTD    ,83750          
+185  ,RELIANCE  ,20000          
+186  ,RVNL      ,126250         
+187  ,SAGILITY  ,480000         
+188  ,SAIL      ,141000         
+189  ,SBICARD   ,40000          
+190  ,SBILIFE   ,15000          
+191  ,SBIN      ,22500          
+192  ,SHREECEM  ,1000           
+193  ,SHRIRAMFIN,24750          
+194  ,SIEMENS   ,7000           
+195  ,SOLARINDS ,1250           
+196  ,SONACOMS  ,24500          
+197  ,SRF       ,10000          
+198  ,SUNPHARMA ,14000          
+199  ,SUPREMEIND,7000           
+200  ,SUZLON    ,635000         
+201  ,SWIGGY    ,96250          
+202  ,SYRMA     ,16250          
+203  ,TATACONSUM,22000          
+204  ,TATAELXSI ,7000           
+205  ,TATAPOWER ,72500          
+206  ,TATASTEEL ,137500         
+207  ,TCS       ,10000          
+208  ,TDPOWERSYS,40000          
+209  ,TECHM     ,24000          
+210  ,TIINDIA   ,10000          
+211  ,TITAN     ,5250           
+212  ,TMPV      ,87500          
+213  ,TORNTPHARM,5000           
+214  ,TRENT     ,6750           
+215  ,TVSMOTOR  ,5250           
+216  ,UJJIVANSFB,400000         
+217  ,ULTRACEMCO,2000           
+218  ,UNIONBANK ,132750         
+219  ,UNITDSPR  ,16000          
+220  ,UNOMINDA  ,16500          
+221  ,UPL       ,40650          
+222  ,VBL       ,51000          
+223  ,VEDL      ,98750          
+224  ,VMM       ,242500         
+225  ,VOLTAS    ,19000          
+226  ,WAAREEENER,9000           
+227  ,WIPRO     ,120000         
+228  ,WOCKPHARMA,11250          
+229  ,YESBANK   ,933000         
+230  ,ZYDUSLIFE ,18000          

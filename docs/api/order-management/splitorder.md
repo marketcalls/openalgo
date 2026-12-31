@@ -151,7 +151,7 @@ Inspect every child result, even when the batch HTTP request succeeds. If a chil
 - **Maximum 100 orders** per split request
 - The last order contains the **remainder** (quantity % splitsize)
 - Live child orders are placed sequentially using a delay derived from `ORDER_RATE_LIMIT`; analyzer mode prefetches one quote and uses the sandbox path.
-- Fractional total quantities are accepted only for `CRYPTO`; non-crypto total quantities must be whole numbers. `splitsize` is always a positive integer.
+- Fractional total quantities are accepted only for `CRYPTO`; non-crypto total quantities must be whole numbers. `splitsize` is always a positive integer. In analyzer mode a fractional total is refused.
 - Use for:
   - **Large F&O orders**: Splitting to stay within freeze quantity limits
   - **Reducing market impact**: Spreading execution over multiple orders

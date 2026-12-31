@@ -98,7 +98,9 @@ dependencies = [
   "ordered-set==4.1.0",
   "packaging==24.1",
   "pandas==2.3.3",
-  "pyarrow==23.0.1",
+  # Not below 26.0.1: earlier releases carry a Brotli decoder that a crafted
+  # Parquet file can use to run code (GHSA-9v8h-qqgm-4m35).
+  "pyarrow==26.0.1",
   "fastparquet==2025.12.0",
   "parso==0.8.7",
   "pexpect==4.9.0",

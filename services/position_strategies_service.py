@@ -18,7 +18,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, NamedTuple, TypedDict
 
-from database.agent_db import list_user_routines
 from database.auth_db import get_auth_token
 from database.strategy_book_db import (
     LIVE,
@@ -36,36 +35,13 @@ from database.strategy_book_db import (
     position_contract,
     without_speck,
 )
-from services.agent.routine_keys import is_routine_strategy, strategy_of
-from services.openscript_deployment import is_deployment_id, stem
-from services.openscript_run_config import all_run_configs
 from services.order_update_service import get_order_update_status
 from services.orderbook_service import get_orderbook
 from services.positionbook_service import get_positionbook
+from services.strategy_names import PAGE_NAMES, Holder, strategy_names
 from utils.logging import get_logger
 
 logger = get_logger(__name__)
-
-#: The page of OpenAlgo behind each name its own pages give an order, as a person reads
-#: it. Any other name is a strategy's. A page that places orders under a new name adds
-#: it here. An order sent without a strategy's name is OpenAlgo's.
-PAGE_NAMES = {
-    "calendar_arbitrage": "Calendar Arbitrage",
-    "chart-trading": "Charts",
-    "GTT": "GTT",
-    "GTT Modify": "GTT",
-    "Holdings": "Holdings",
-    "OptionChain": "Option Chain",
-    "Scalping": "Scalping",
-    "UI Exit Position": "Positions",
-    NO_STRATEGY: "OpenAlgo",
-}
-
-#: What the Positions page calls a part that is no strategy's: a page's, one that no order
-#: of OpenAlgo explains, and one that is not confirmed.
-_NOT_A_STRATEGY = frozenset(
-    name.lower() for name in (*PAGE_NAMES.values(), "Manual", "Not confirmed")
-)
 
 #: Order book statuses of an order that holds nothing beyond what it has filled.
 _KNOWN_STATUSES = frozenset({"open", "trigger pending", "rejected", "cancelled"})
@@ -120,13 +96,6 @@ class StrategyPositions(TypedDict):
 
     legs: list[PositionLeg]
     undecided: list[UndecidedLeg]
-
-
-class _Holder(NamedTuple):
-    strategy: str
-    symbol: str
-    exchange: str
-    product: str
 
 
 @dataclass
@@ -220,7 +189,7 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
             say that no position came from OpenAlgo.
     """
     book = get_open_book(user_id, mode)
-    shares: dict[_Holder, _Share] = {}
+    shares: dict[Holder, _Share] = {}
     for leg in book["legs"]:
         shares.setdefault(_holder(leg), _Share()).add(leg)
     unconfirmed = [_holder(leg) for leg in book["unknown_legs"]]
@@ -232,8 +201,7 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     undecided = [leg for leg in book["undecided_legs"] if leg["product"]]
     others = [_holder(leg) for leg in [*undecided, *book["closed_legs"]]]
     holders = [*shares, *unconfirmed, *others]
-    names = _names(user_id, {holder.strategy for holder in holders} | PAGE_NAMES.keys())
-    names = _told_apart(names, holders, mode)
+    names = strategy_names(user_id, holders, mode)
     owners: dict[_Contract, set[str | None]] = {}
     for each in [*shares, *others]:
         owner = None if each.strategy in PAGE_NAMES else names[each.strategy]
@@ -241,7 +209,7 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
     own_figures = _known_of_pages(book, shares, unconfirmed, mode)
     newest = _newest_of_pages(user_id, mode, shares)
 
-    def leg_of(holder: _Holder, share: _Share | None) -> PositionLeg:
+    def leg_of(holder: Holder, share: _Share | None) -> PositionLeg:
         is_page = holder.strategy in PAGE_NAMES
         quantity = share.quantity if share else 0.0
         return {
@@ -278,7 +246,7 @@ def strategy_positions(user_id: str, mode: BookMode, broker: str | None) -> Stra
 
 
 def _known_of_pages(
-    book: OpenBook, shares: dict[_Holder, _Share], unconfirmed: list[_Holder], mode: BookMode
+    book: OpenBook, shares: dict[Holder, _Share], unconfirmed: list[Holder], mode: BookMode
 ) -> set[_Contract]:
     """The contracts where the book knows what the pages paid and what they made today.
 
@@ -287,7 +255,7 @@ def _known_of_pages(
     had a part, or if none had one before today.
     """
     booked = [_holder(leg) for leg in [*book["legs"], *book["closed_legs"]]]
-    pages: dict[_Contract, list[_Holder]] = {}
+    pages: dict[_Contract, list[Holder]] = {}
     for holder in [*booked, *(shares.keys() - booked)]:
         if holder.strategy in PAGE_NAMES:
             pages.setdefault(_contract(holder, mode), []).append(holder)
@@ -310,14 +278,14 @@ def _known_of_pages(
 
 
 def _open_parts_of_pages(
-    shares: dict[_Holder, _Share], mode: BookMode
-) -> dict[_Contract, dict[_Holder, float]]:
+    shares: dict[Holder, _Share], mode: BookMode
+) -> dict[_Contract, dict[Holder, float]]:
     """What each page has in the book of the contracts that the pages together hold something of.
 
     The parts of pages that cancelled out before today are taken out of ``shares``: that
     position is closed, and what it made is not in today's position book.
     """
-    pages: dict[_Contract, dict[_Holder, float]] = {}
+    pages: dict[_Contract, dict[Holder, float]] = {}
     for holder, share in shares.items():
         if holder.strategy in PAGE_NAMES:
             pages.setdefault(_contract(holder, mode), {})[holder] = share.quantity
@@ -332,8 +300,8 @@ def _open_parts_of_pages(
 
 
 def _newest_of_pages(
-    user_id: str, mode: BookMode, shares: dict[_Holder, _Share]
-) -> dict[_Holder, float]:
+    user_id: str, mode: BookMode, shares: dict[Holder, _Share]
+) -> dict[Holder, float]:
     """What each page has of the pages' part of a contract, by their newest orders.
 
     Where the orders do not say, a page that holds something on the side of the whole has
@@ -347,7 +315,7 @@ def _newest_of_pages(
     orders: dict[_Contract, list[FilledOrder]] = {}
     for order in get_filled_orders(user_id, mode, PAGE_NAMES, {key[0] for key in open_pages}):
         orders.setdefault(_contract(_holder(order), mode), []).append(order)
-    newest: dict[_Holder, float] = {}
+    newest: dict[Holder, float] = {}
     for contract, parts in open_pages.items():
         found = None
         if not any(shares[holder].recovered for holder in parts):
@@ -362,8 +330,8 @@ def _newest_of_pages(
 
 
 def _by_newest_orders(
-    parts: dict[_Holder, float], orders: list[FilledOrder]
-) -> dict[_Holder, float] | None:
+    parts: dict[Holder, float], orders: list[FilledOrder]
+) -> dict[Holder, float] | None:
     """Whose orders what the pages hold together is from, when the newest count first.
 
     The book does not record which way an order went, only what a page's orders come to. So
@@ -381,13 +349,13 @@ def _by_newest_orders(
     """
     net = without_speck(sum(parts.values()))
     side = math.copysign(1.0, net)
-    placed: dict[_Holder, list[tuple[int, float]]] = {holder: [] for holder in parts}
+    placed: dict[Holder, list[tuple[int, float]]] = {holder: [] for holder in parts}
     for place, order in enumerate(orders):
         if order["closes_position"]:
             break
         placed.setdefault(_holder(order), []).append((place, order["quantity"]))
 
-    runs: list[tuple[int, int, _Holder, float]] = []
+    runs: list[tuple[int, int, Holder, float]] = []
     for holder, own in placed.items():
         part = parts.get(holder, 0.0) * side
         traded = sum(quantity for _place, quantity in own)
@@ -402,14 +370,14 @@ def _by_newest_orders(
             runs.append((own[0][0], own[-1][0], holder, added))
 
     # Runs that overlap do not say which of them is newer.
-    spans: list[tuple[int, dict[_Holder, float]]] = []
+    spans: list[tuple[int, dict[Holder, float]]] = []
     for first, last, holder, added in sorted(runs, key=lambda run: run[0]):
         end, together = spans.pop() if spans and first <= spans[-1][0] else (last, {})
         together[holder] = together.get(holder, 0.0) + added
         spans.append((max(end, last), together))
 
     left = abs(net)
-    found: dict[_Holder, float] = {}
+    found: dict[Holder, float] = {}
     for _end, together in spans:
         if not left:
             break
@@ -427,17 +395,17 @@ def _feed_is_up(user_id: str) -> bool:
     return bool(get_order_update_status().get(user_id, {}).get("connected"))
 
 
-def _holder(row: StrategyLeg | UnfilledOrder | FilledOrder) -> _Holder:
-    return _Holder(row["strategy"], row["symbol"], row["exchange"], row["product"])
+def _holder(row: StrategyLeg | UnfilledOrder | FilledOrder) -> Holder:
+    return Holder(row["strategy"], row["symbol"], row["exchange"], row["product"])
 
 
-def _contract(holder: _Holder, mode: BookMode = LIVE) -> _Contract:
+def _contract(holder: Holder, mode: BookMode = LIVE) -> _Contract:
     return position_contract(holder.symbol, holder.exchange, holder.product, mode)
 
 
 def _settle(
-    shares: dict[_Holder, _Share], orders: list[UnfilledOrder], user_id: str, broker: str | None
-) -> list[_Holder]:
+    shares: dict[Holder, _Share], orders: list[UnfilledOrder], user_id: str, broker: str | None
+) -> list[Holder]:
     """Net into ``shares`` what the order book says of orders the book saw no fill for.
 
     An order that rested when a Close was pressed may have filled before the Close
@@ -505,11 +473,11 @@ def _beside_a_close(fills: list[_Settled]) -> dict[_Contract, int]:
 
 
 def _replay(
-    shares: dict[_Holder, _Share],
+    shares: dict[Holder, _Share],
     fills: list[_Settled],
     doubtful: dict[_Contract, int],
     one_way: set[_Contract],
-) -> list[_Holder]:
+) -> list[Holder]:
     """Net the fills into ``shares`` in the order they were placed.
 
     What was placed before the Close that ``doubtful`` names is left out of them.
@@ -517,8 +485,8 @@ def _replay(
     Returns:
         Whose orders are not confirmed.
     """
-    unconfirmed: dict[_Holder, None] = {}
-    traded: dict[_Holder, float] = {}
+    unconfirmed: dict[Holder, None] = {}
+    traded: dict[Holder, float] = {}
     for place, (order, fill) in enumerate(fills):
         holder = _holder(order)
         contract = _contract(holder)
@@ -537,7 +505,7 @@ def _replay(
 
 
 def _close(
-    shares: dict[_Holder, _Share], order: UnfilledOrder, fill: _Fill, traded: dict[_Holder, float]
+    shares: dict[Holder, _Share], order: UnfilledOrder, fill: _Fill, traded: dict[Holder, float]
 ) -> None:
     """End what a Close closed: what the book held then, and what was ``traded`` before it.
 
@@ -642,44 +610,3 @@ def _number(value: Any) -> float:
         return abs(float(value or 0))
     except (TypeError, ValueError):
         return 0.0
-
-
-def _names(user_id: str, strategies: Iterable[str]) -> dict[str, str]:
-    """What a person calls each strategy: its own name, or what its id stands for.
-
-    A strategy that is called what a page is, or "Manual", says that it is a strategy.
-    """
-    names = {strategy: strategy for strategy in strategies}
-    if any(is_deployment_id(strategy) for strategy in names):
-        for deployment, saved in all_run_configs().items():
-            if deployment in names and saved["script"]:
-                interval = f" ({saved['interval']})" if saved["interval"] else ""
-                names[deployment] = f"{stem(saved['script'])}{interval}"
-    if any(is_routine_strategy(strategy) for strategy in names):
-        for routine in list_user_routines(user_id) or []:
-            if strategy_of(routine["id"]) in names:
-                names[strategy_of(routine["id"])] = routine["name"]
-    return {strategy: _own_name(strategy, name) for strategy, name in names.items()}
-
-
-def _told_apart(names: dict[str, str], holders: list[_Holder], mode: BookMode) -> dict[str, str]:
-    """The names, with its id behind one that two strategies on a contract have.
-
-    The page tells the holders of a position apart by name.
-    """
-    called: dict[tuple[_Contract, str], set[str]] = {}
-    for holder in holders:
-        if holder.strategy not in PAGE_NAMES:
-            key = (_contract(holder, mode), names[holder.strategy])
-            called.setdefault(key, set()).add(holder.strategy)
-    alike = {each for strategies in called.values() if len(strategies) > 1 for each in strategies}
-    return {
-        strategy: f"{name} ({strategy})" if strategy in alike and strategy != name else name
-        for strategy, name in names.items()
-    }
-
-
-def _own_name(strategy: str, name: str) -> str:
-    if strategy in PAGE_NAMES:
-        return PAGE_NAMES[strategy]
-    return f'"{name}" (strategy)' if name.strip().lower() in _NOT_A_STRATEGY else name

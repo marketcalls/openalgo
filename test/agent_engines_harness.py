@@ -26,6 +26,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import pytest
+
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "engines"
 BIN = FIXTURES / "bin"
 SHIMS = FIXTURES / "shims"
@@ -56,6 +58,26 @@ _FAKE_SCRIPTS = {
 #: ``web_search=disabled``. Escaped as ``\"`` they arrive whole.
 _PS_KEEP_EMPTY_ARGS = (
     "$a = @($args | ForEach-Object { if ($_ -eq '') { '\"\"' } else { $_ -replace '\"', '\\\"' } })"
+)
+
+
+#: Set to 1 by CI alone: the tests that start a real box, a real Windows
+#: container or the real Grok Build package run only there.
+REAL_BOX_ENV = "OPENALGO_REAL_BOX_TESTS"
+
+
+def real_box_tests_run() -> bool:
+    """True where the real-box tests run; on GitHub without the variable, an
+    error, so that CI never skips them by mistake."""
+    if os.environ.get(REAL_BOX_ENV) == "1":
+        return True
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        raise RuntimeError(f"CI runs the real-box tests: set {REAL_BOX_ENV}=1")
+    return False
+
+
+real_box = pytest.mark.skipif(
+    not real_box_tests_run(), reason=f"real boxes start only where {REAL_BOX_ENV}=1 (CI)"
 )
 
 

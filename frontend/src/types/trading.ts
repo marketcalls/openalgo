@@ -7,7 +7,8 @@ export interface Position {
   ltp?: number
   pnl: number
   pnlpercent: number
-  lot_size?: number // contract_value multiplier (e.g. 0.01 for ETHUSD.P)
+  lot_size?: number | null // contract_value multiplier (e.g. 0.01 for ETHUSD.P), null: not known
+  message?: string // Sandbox: what keeps an open position from being closed
   today_realized_pnl?: number // Sandbox: today's realized P&L from closed partial trades
 }
 
@@ -67,6 +68,28 @@ export interface PositionStrategies {
   mode: BookMode
   legs: StrategyLeg[]
   undecided: UndecidedLeg[]
+}
+
+/** The strategy, or the page of OpenAlgo, that sent one order. */
+export interface OrderOrigin {
+  orderid: string
+  /** The tag the order carries. */
+  strategy: string
+  /** The name a person reads: the strategy's, or the page's. */
+  name: string
+  /** Not a strategy's, but placed from one of OpenAlgo's own pages. */
+  manual: boolean
+}
+
+/** The answer of `POST /orders/strategies`. */
+export interface OrderStrategies {
+  status: 'success' | 'error'
+  message?: string
+  mode: BookMode
+  /** False when the broker's trades do not say which order they are of. */
+  matched: boolean
+  /** An order that is not listed is one OpenAlgo has no record of sending. */
+  orders: OrderOrigin[]
 }
 
 export interface Order {
@@ -187,4 +210,6 @@ export interface ApiResponse<T> {
   status: 'success' | 'error' | 'info'
   message?: string
   data?: T
+  /** The mode a book was read in. A broker's book may come without it. */
+  mode?: 'live' | 'analyze'
 }

@@ -149,6 +149,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/gttorderbook \
 - **Field semantics by trigger type**:
   - SINGLE → `trigger_prices` has one element; `legs` has one entry.
   - OCO → `trigger_prices` has two elements (sl first, tg second); `legs` has two entries in matching order.
+- Firstock has no endpoint that lists OCO orders, so its book returns `501` with a message in live mode. See [broker-specific behaviour](./placegttorder.md#broker-specific-behaviour)
 - Angel OCO placement returns a composite ID, but its book shows two independent SINGLE rules. The book does not reconstruct a native OCO pair or establish mutual cancellation
 - Some fields (`last_price`, `created_at`, `updated_at`, `expires_at`) depend on what the broker exposes — they may be `0` or empty for brokers that don't return them.
 

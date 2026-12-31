@@ -12,7 +12,7 @@ import ast
 import inspect
 import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
@@ -117,7 +117,13 @@ def _closed_book(sequence: Mapping[str, Any]) -> tuple[float, float]:
 
 def _sandbox_total(sequence: Mapping[str, Any]) -> float:
     """The sandbox books each fill, then marks what is open the way its position page does."""
-    from database.sandbox_db import SandboxFunds, SandboxPositions, db_session, init_db
+    from database.sandbox_db import (
+        SandboxFunds,
+        SandboxOrders,
+        SandboxPositions,
+        db_session,
+        init_db,
+    )
     from sandbox.execution_engine import ExecutionEngine
     from sandbox.position_manager import PositionManager
 
@@ -136,7 +142,7 @@ def _sandbox_total(sequence: Mapping[str, Any]) -> float:
     db_session.commit()
     engine = ExecutionEngine()
     for index, (side, quantity, price) in enumerate(sequence["fills"]):
-        order = SimpleNamespace(
+        order = SandboxOrders(
             user_id=user,
             orderid=f"{user}-{index}",
             symbol=SYMBOL,
@@ -144,9 +150,17 @@ def _sandbox_total(sequence: Mapping[str, Any]) -> float:
             product=PRODUCT,
             action=side,
             quantity=int(quantity),
-            margin_blocked=Decimal("0.00"),
+            pending_quantity=int(quantity),
+            price=Decimal(str(price)),
+            price_type="LIMIT",
+            order_status="open",
         )
-        engine._update_position(order, Decimal(str(price)))
+        db_session.add(order)
+        db_session.commit()
+        engine._execute_order(order, Decimal(str(price)))
+        db_session.refresh(order)
+        if order.order_status != "complete":
+            raise RuntimeError(f"{order.orderid} did not fill: {order.rejection_reason}")
     position = SandboxPositions.query.filter_by(
         user_id=user, symbol=SYMBOL, exchange=EXCHANGE, product=PRODUCT
     ).one()
@@ -356,8 +370,8 @@ def check_margin_contract_value(check: Check) -> None:
     check.near("margin_ratio", float(small) / float(whole), 0.01)
 
 
-def _charge_trades() -> list[Mapping[str, Any]]:
-    return list(json.loads(CHARGES_REFERENCE.read_text(encoding="utf-8"))["trades"])
+def _charges_reference() -> Mapping[str, Any]:
+    return dict(json.loads(CHARGES_REFERENCE.read_text(encoding="utf-8")))
 
 
 def _trade_name(trade: Mapping[str, Any]) -> str:
@@ -365,10 +379,12 @@ def _trade_name(trade: Mapping[str, Any]) -> str:
 
 
 def check_charges_against_published_calculator(check: Check) -> None:
-    """117 round trips read from a published brokerage calculator, line by line."""
+    """117 round trips read from a published brokerage calculator, at the rates of that day."""
     from sandbox.charges import estimate_round_trip
 
-    for trade in _charge_trades():
+    reference = _charges_reference()
+    read_on = date.fromisoformat(reference["read_on"])
+    for trade in reference["trades"]:
         charges = estimate_round_trip(
             trade["segment"],
             trade["exchange"],
@@ -377,6 +393,7 @@ def check_charges_against_published_calculator(check: Check) -> None:
             Decimal(trade["quantity"]),
             Decimal(trade["flat"]),
             Decimal(trade["percent"]),
+            on=read_on,
         )["total"]
         if (trade["segment"], trade["exchange"]) == ("currency_futures", "CDS"):
             check.near(
