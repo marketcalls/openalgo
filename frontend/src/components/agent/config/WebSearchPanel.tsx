@@ -308,9 +308,9 @@ export function WebSearchPanel() {
   return (
     <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
-        DuckDuckGo works with nothing set up. A key for Exa, Firecrawl, Tavily or TinyFish replaces
-        it. Exa, Firecrawl and TinyFish can also read a whole page, and Exa and Perplexity answer
-        questions with their sources.
+        DuckDuckGo works with nothing set up. A key for Exa, Firecrawl, SerpApi, Tavily or TinyFish
+        replaces it. Exa, Firecrawl and TinyFish can also read a whole page, and Exa and Perplexity
+        answer questions with their sources.
       </p>
       {query.isLoading ? <WebSearchSkeleton /> : null}
 

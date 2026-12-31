@@ -29,6 +29,13 @@ _QUERY_CREDENTIAL = re.compile(
     flags=re.IGNORECASE,
 )
 
+# The SerpApi key is secret, unlike public broker OAuth client IDs also named api_key.
+_SERPAPI_KEY = re.compile(
+    r"(?P<prefix>https://serpapi\.com/search\.json\?(?:[^&#\s'\"<>]*&)*api_key=)"
+    r"[^&#\s'\"<>]+",
+)
+
+
 # Slack and Discord incoming webhooks (alert channels). The whole path after
 # the fixed prefix is the credential: anybody holding it can post into the
 # trader's channel. OpenAlgo never logs one on purpose; this catches the ones a
@@ -45,4 +52,5 @@ def redact_url_credentials(value: Any) -> str:
     """Return ``value`` with shipped path and query credentials masked."""
     redacted = _URL_CREDENTIAL.sub(r"\g<prefix><redacted>", str(value))
     redacted = _ALERT_WEBHOOK.sub(r"\g<prefix><redacted>", redacted)
+    redacted = _SERPAPI_KEY.sub(r"\g<prefix>[REDACTED]", redacted)
     return _QUERY_CREDENTIAL.sub(r"\g<prefix>[REDACTED]", redacted)
