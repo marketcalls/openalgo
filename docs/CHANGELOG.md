@@ -8,6 +8,12 @@ fix, live in [docs/releases](releases/).
 
 ## [Unreleased]
 
+### Firstock: trade-to-trade shares and indices have the right type
+
+- **NSE trade-to-trade (BE) shares and all indices are stored as EQ**, as OpenAlgo
+  expects. They had types of their own, so a search by type EQ missed them.
+  Download the master contract once after updating to correct the saved symbols.
+
 ### Firstock: a steadier live feed
 
 - **The feed comes back after a long outage.** It used to stop for good after five

@@ -7,6 +7,7 @@ from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import scoped_session, sessionmaker
 
 from database.engine_factory import create_db_engine
+from database.master_contract_status_db import get_last_downloaded_broker
 from extensions import socketio
 from utils.httpx_client import get_httpx_client
 from utils.logging import get_logger
@@ -73,7 +74,14 @@ def copy_from_dataframe(df):
 
 
 def get_existing_index_rows():
-    """Return the stored index rows, to carry forward when /V1/indexList fails."""
+    """Return the stored index rows, to carry forward when /V1/indexList fails.
+
+    Empty when the stored contract is another broker's: every broker marks its
+    indices the same way, and that broker's tokens mean nothing to Firstock.
+    """
+    if get_last_downloaded_broker() != "firstock":
+        return pd.DataFrame()
+
     columns = [
         "symbol",
         "brsymbol",
@@ -87,8 +95,12 @@ def get_existing_index_rows():
         "instrumenttype",
         "tick_size",
     ]
-    rows = SymToken.query.filter(SymToken.instrumenttype == "INDEX").all()
-    return pd.DataFrame([{col: getattr(row, col) for col in columns} for row in rows])
+    rows = SymToken.query.filter(SymToken.exchange.in_(["NSE_INDEX", "BSE_INDEX"])).all()
+    df = pd.DataFrame([{col: getattr(row, col) for col in columns} for row in rows])
+    if not df.empty:
+        # A contract stored by an older version still holds INDEX here.
+        df["instrumenttype"] = "EQ"
+    return df
 
 
 def replace_symtoken_table(frames):
@@ -244,22 +256,10 @@ def process_firstock_nse_data(output_path):
             axis=1,
         )
 
-    # Set instrument type based on is_index flag and trading symbol
-    def get_instrument_type(row):
-        if row["is_index"]:
-            return "INDEX"
-        elif "-BE" in row["brsymbol"]:
-            return "BE"
-        else:
-            return "EQ"
-
-    # Set instrument type
-    df["instrumenttype"] = df.apply(get_instrument_type, axis=1)
-
-    # Define Exchange: 'NSE' for EQ and BE, 'NSE_INDEX' for indexes
-    df["exchange"] = df.apply(
-        lambda row: "NSE_INDEX" if row["instrumenttype"] == "INDEX" else "NSE", axis=1
-    )
+    # OpenAlgo stores every cash and index row as EQ: NSE_INDEX already marks the
+    # indices, and brsymbol keeps the -BE series suffix.
+    df["instrumenttype"] = "EQ"
+    df["exchange"] = df["is_index"].map({True: "NSE_INDEX", False: "NSE"})
     # brexchange should always be 'NSE' for Firstock (including indices)
     df["brexchange"] = "NSE"
 
@@ -398,7 +398,7 @@ def process_firstock_bse_data(output_path):
     Indices (SENSEX, SENSEX50, etc.) are identified by empty ISIN + zero
     TickSize + zero FreezeQty (same heuristic as NSE) and routed to
     exchange='BSE_INDEX' with OpenAlgo-standard symbol normalization.
-    All other BSE rows are treated as equity (instrumenttype='EQ').
+    Every row, index or share, is stored as instrumenttype='EQ'.
     """
     logger.info("Processing Firstock BSE Data")
     file_path = f"{output_path}/BSE_symbols.csv"
@@ -438,8 +438,8 @@ def process_firstock_bse_data(output_path):
             axis=1,
         )
 
-    # Exchange + instrument type conditional on is_index.
-    df["instrumenttype"] = df["is_index"].apply(lambda x: "INDEX" if x else "EQ")
+    # Indices are EQ too; BSE_INDEX is what marks them.
+    df["instrumenttype"] = "EQ"
     df["exchange"] = df["is_index"].apply(lambda x: "BSE_INDEX" if x else "BSE")
     df["brexchange"] = "BSE"
 
@@ -800,7 +800,7 @@ def fetch_firstock_indices():
                     "expiry": "",
                     "strike": -1,
                     "lotsize": 0,
-                    "instrumenttype": "INDEX",
+                    "instrumenttype": "EQ",
                     "tick_size": 0.0,
                 }
             )
