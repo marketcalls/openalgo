@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from agent_engines_harness import agent_app, scratch_agent_db, signed_in
@@ -76,6 +77,13 @@ class TestTheSetting:
 
 
 class TestCheck:
+    @pytest.fixture(autouse=True)
+    def december_ledger(self):
+        # Book the rows in the same IST month as the fixed spending checks.
+        with patch.object(agent_db, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = MID_DECEMBER
+            yield
+
     def test_with_no_limit_nothing_is_read_or_refused(self, store, monkeypatch):
         monkeypatch.setattr(usage_ledger, "this_month", _must_not_run)
         spent(500.0)
@@ -118,6 +126,7 @@ class TestCheck:
         limit("10")
         spent(25.0)
 
+        assert spend_cap.check(METERED, now=MID_DECEMBER).refusal is not None
         assert spend_cap.check(METERED, now=datetime(2027, 1, 2, tzinfo=UTC)).refusal is None
 
     def test_an_unreadable_ledger_refuses_rather_than_guess(self, store, monkeypatch):
