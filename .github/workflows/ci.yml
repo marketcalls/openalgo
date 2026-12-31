@@ -397,6 +397,7 @@ jobs:
           uv run pytest test/test_firstock_seconds_history.py test/test_firstock_gtt.py \
             test/test_firstock_feed_batches.py test/test_firstock_instrument_types.py \
             test/test_firstock_candle_history.py \
+            test/test_firstock_order_adapter.py \
             test/test_firstock_order_refusal.py \
             -v --timeout=60
 

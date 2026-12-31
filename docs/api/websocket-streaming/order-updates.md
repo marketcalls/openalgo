@@ -111,7 +111,7 @@ A live rejection example (pushed by the broker's own order feed):
 ## Sources and Broker Coverage
 
 - **Dedicated order feed / ticker postback**: Zerodha, Dhan, Fyers, Upstox,
-  AliceBlue, Definedge, IndMoney, Angel One, Nubra, Arrow, IIFL Capital, Kotak
+  AliceBlue, Definedge, IndMoney, Angel One, Nubra, Arrow, IIFL Capital, Kotak, Firstock
   stream natively via each broker's push channel
   (`broker/*/streaming/*_order_adapter.py`).
 - **Shared broker session (Flattrade)**: Flattrade allows one WebSocket session

@@ -14,6 +14,14 @@ fix, live in [docs/releases](releases/).
   list. It used to say only "Failed to place order".
 - **A refused order is never reported as placed.**
 
+### Firstock: live order updates
+
+- **Order updates arrive on their own** when an order is accepted, filled,
+  rejected or cancelled, on a connection separate from live prices.
+- **A fill whose update has no price** is priced from Firstock's order book.
+- **An order refused before Firstock creates it**, for example over the IP address,
+  sends no update. The reason is in the reply to the order.
+
 ### Firstock: charts and history
 
 - **Daily candles carry the right date.** They were dated one day early, so
