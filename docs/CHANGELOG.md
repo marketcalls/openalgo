@@ -6,7 +6,170 @@ Each release adds a stanza here summarising what changed and who contributed.
 The full notes for a release, with commit SHAs and the reasoning behind each
 fix, live in [docs/releases](releases/).
 
-## [Unreleased]
+## [3.0.0.0] - 2026-12-31
+
+### Strategy Books, Chat Apps and Engines Release
+
+55 commits since 2.0.4.4, excluding automated frontend build commits and
+including this release. Full notes:
+[version-3.0.0.0-released.md](releases/version-3.0.0.0-released.md).
+Positions, Order Book and Trade Book name the strategy behind every row; the
+agent answers on Slack and Discord, has one approval level per bot, a usage
+page and one button for engine setup; stop-loss exits, unclear orders and the
+Sandbox are safer; and the live data of ten brokers checks the broker's
+certificate. Run `cd upgrade && uv run migrate_all.py`: it runs five new
+migrations and brings the freeze limits and the holidays up to date.
+
+### Highlights
+
+- **Books:** which strategy holds each position (#2972) and sent each order
+  and trade (#2996), in Live and in Sandbox, with a filter, and a strategy's
+  Live and Sandbox figures counted apart.
+- **Agent:** Slack and Discord (#2887, #2915), approval levels (#2886), a
+  usage page (#2885), one-button engine setup (#2892, #2930), Grok Build SDK
+  on Linux and Docker (#2883), dashboards (#2884, #2888) and Exa (#2999).
+- **Trading safety:** a Scalping stop sends its exit once (#2909) and every
+  stop on the page is watched (#2925); an order with an unclear answer goes
+  out once at Paytm, IIFL Capital and CoinDCX (#2910); the Sandbox keeps
+  margins right and handles crypto contracts (#2891, #2908).
+- **Brokers:** 200-level depth on Dhan (#2899), 30-level depth on Upstox
+  (#2898), Nubra's Market Data V2 (#2928), Firstock seconds charts, OCO orders
+  and order updates (#3009), and fixes for Fyers, Kotak, Dhan and Shoonya.
+- **Exchange rules:** NSE freeze limits of December 2026 (#2997), BSE charges
+  from 1 January 2027 (#2998) and the 2027 holidays (#2968).
+- **Security:** certificate checks on the live data of ten brokers (#3003), a
+  safer Parquet reader (#3006) and orjson removed (#2901).
+
+### Action needed
+
+- **Look at your stops on `/scalping` before you update.** One that was shown
+  but not watched is watched after the update, and it fires at once if the price
+  is already beyond it.
+- **Update now if you use Nubra:** its old market data service ends on
+  31 December 2026.
+- **Update soon** if you use live data from 5paisa, Alice Blue, Angel One,
+  Firstock, Fyers, INDmoney, Motilal Oswal, mStock, Upstox or Zerodha, or
+  import Parquet files that others made.
+- **Master contract:** download it again on Firstock, Kotak, Nubra and
+  Shoonya, to get missing symbols and corrected types and tick sizes.
+- **Historify:** delete daily Firstock candles downloaded before this release,
+  which carry the wrong date, and download them again. The same goes for daily
+  Dhan futures whose chart does not load.
+- **orjson:** a strategy of your own that imports it needs Python's `json`. On
+  an Ubuntu server run `update.sh` twice, because the first run does not remove
+  the old package yet.
+- **Strategies used in both modes:** say on the Positions page whether an older
+  position was Live or Sandbox. Until then it counts in both.
+- **Sandbox:** resting orders that had lost their margin get it back at the
+  next start, so the available balance can drop.
+- **Positions CSV:** a Strategy column follows Product.
+
+### Known limits
+
+- Grok Build SDK does not start on Windows yet and is not offered on macOS. On
+  Linux it needs kernel 6.7 or newer and has not yet been tried with a paid
+  account; its Test button tells you whether it runs.
+- Flow's Options Order and Multi-Leg nodes use one lot size per underlying.
+  While the exchange lists two for the same one, the order can be refused or
+  be for another quantity than you asked: check it in the Sandbox first.
+- Close All in Live does not end each strategy's own position, and at a broker
+  that sends OpenAlgo no order updates neither does Close.
+- Historify's Parquet import stores candles in January 1970 when their date
+  column is kept in milliseconds or microseconds. Give the file a `timestamp`
+  column of whole seconds instead.
+- Monthly charts of MCX contracts do not load at Dhan.
+- NSE's freeze limits for January come out after the market closes on
+  31 December and are not in this release.
+
+### Dependencies
+
+- Python: `pyarrow` 23.0.1 to **26.0.1**, `kaleido` 1.3.0 to **1.5.2**,
+  `choreographer` 1.3.0 to **1.4.0**; `orjson` removed. No package is added.
+- Frontend: axios **1.22.0**, ws **8.23.4**, probe-image-size **7.5.0**,
+  postcss-selector-parser **7.2.1**, domutils **4.1.2**, hast-util-from-html
+  **2.1.0** (for parse5) and TypeScript **7.1.2** (#2877, #2889, #2901, #3008).
+  They come already built.
+
+### For contributors
+
+- Tests keep each file's rate limiter hits and module stores inside the file
+  (#2751); the platform checks may take 40 minutes (#2978); tests no longer
+  reach Nubra or a broker or depend on an expired contract (#2905, #2907,
+  #2927, #2933, #3005); eval follow-ups (#2878); and the Grok Build SDK,
+  Firstock GTT and Sandbox tests run on every system GitHub checks, with what
+  does not start on Windows yet kept as a known failure (#3012).
+
+### Contributors
+
+- **@marketcalls**: strategy names in the books, Slack and Discord, approval
+  levels, usage page, engine setup, Grok Build SDK, dashboards, Exa, the
+  Scalping stops, the Sandbox corrections, the certificate checks, freeze
+  limits, charges, holidays, the frame and Charts, dependencies and the
+  release.
+- **@Kalaiviswa**: Upstox and Dhan depth (#2898, #2899), Nubra (#2902, #2928),
+  Firstock (#3009), Shoonya (#3000, #3001), Fyers (#2880, #2896), Kotak
+  (#2881), Dhan candles (#2935, reported in #2805) and the documentation
+  (#2894, #2904).
+- **@punksterlabs**: Sandbox stop-loss orders, contract size, orders table and
+  crypto settlement (#1704, #1628, #1703, #1659).
+- **@dmchandru (Chandru Dhanasekar)**: margin of resting Sandbox orders
+  (#2282).
+- **@vivek386sx (Vivek)**: cancelling very small Sandbox orders (#2802).
+- **@vivek-darsanapu**: margin of delivery buys at settlement (#2412).
+- **@jay23606 (Jay)**: Fyers OCO legs kept with their triggers (#2940).
+- **@santhiprakash (Santhi Prakash)**: tests that no longer disturb each other
+  (#2751), reported by **@aakash-code** (#2544).
+- **@sbt987 (BZ)**: reported the instrument types at Shoonya (#2990).
+- **@venugopalreddy22169-a11y**: reported fractional crypto quantities (#2903).
+- **Lukasz Mikula of Monethic**: reported the missing certificate checks
+  (GHSA-f33w-773j-pxxv).
+
+### Usage page for the agent
+
+- **Agent settings, Usage** shows each week's tokens, runs and spend, by who
+  started the work (you, a routine, a chat app) and by bot, with the month's
+  spend beside them. A week starts on Monday, India time.
+- **What a plan covers is kept apart** from what you pay per token.
+- **`/usage`** answers with it on Telegram and WhatsApp, and `usage` on Slack
+  and Discord. A routine can send the report every week.
+- **Upgrade from 2.0.4.4:** nothing to do. Usage from before the update shows
+  as Not recorded, because OpenAlgo did not keep who started it. Only an engine's
+  safety tests count as yours.
+
+### Fyers: option chain and OCO orders
+
+- **The option chain shows the prices of the expiry you ask for.** A later
+  expiry showed the last price, open interest and volume of the nearest one.
+- **In the GTT book each OCO leg stays with its own trigger.** The triggers were
+  sorted and the limits were not, so a limit was shown, and sent again on a
+  modify, against the wrong trigger (#2936).
+
+### Kotak: contracts missing from the master contract
+
+- **Contracts whose number another exchange also uses are kept.** On 21 December
+  2026 that had dropped 48 MCX contracts, NATURALGAS27APR27FUT among them, and
+  1,107 currency contracts. Download the master contract again to get them.
+
+### Dhan: daily and weekly charts of futures
+
+- **Daily and Weekly charts load again** for futures such as CRUDEOIL, GOLDM,
+  NIFTY and BANKNIFTY. Some of Dhan's candles have a close outside their own
+  high and low, and one was enough to stop the chart. The high or low now covers
+  the open and close, which stay as Dhan sent them (#2805).
+- Daily data already in Historify keeps its bad candles until you delete it and
+  download it again.
+
+### Shoonya: symbols, tick sizes and candles
+
+- **SENSEX50 contracts are no longer stored as SENSEX**, and M&M, BAJAJ-AUTO,
+  GVT&D, NAM-INDIA and 360ONE keep their full names on BFO.
+- **Tick sizes on NSE and BSE are in rupees.** RELIANCE read 0.001 instead of
+  0.1.
+- **Every NSE and index row has the type EQ**, as OpenAlgo expects, so a search
+  by type finds it (#2990).
+- **Currency candles read in rupees**, and candles outside the session are left
+  out, so the 2m, 45m and 3h charts load.
+- **After upgrading:** download the master contract again.
 
 ### Firstock: symbols missing from the master contract
 
@@ -777,9 +940,9 @@ by venugopalreddy22169-a11y (#2903).
 
 - **The Agent on a paid Grok Build plan.** Grok Build SDK joins Claude Code,
   Codex, OpenCode, Antigravity and Grok Build in Agent settings, Engines. It
-  runs through Grok Build's own SDK (the `cursor-sdk` package) on Windows
-  and Linux, Docker included, and everywhere an engine runs, the /trading
-  Assistant panel included. **Not on macOS in this release:** inside macOS's
+  runs through Grok Build's own SDK (the `cursor-sdk` package) on Linux,
+  Docker included, and everywhere an engine runs, the /charts Assistant
+  panel included. **Not on macOS in this release:** inside macOS's
   sandbox a program can still read how your other programs were started,
   their command lines and environment, and no rule of it closes that, so
   the Engines row says Grok Build SDK is not available on a Mac yet. Guide:
