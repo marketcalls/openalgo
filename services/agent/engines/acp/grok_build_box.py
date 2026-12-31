@@ -408,14 +408,62 @@ def _arguments(argv: list[str]) -> tuple[Path, Path | None]:
     raise SystemExit("usage: grok_build_box.py --sdk <folder> [--runtime <folder>] [--login]")
 
 
+def _run_posix(sdk: Path) -> int:
+    posix = _load("openalgo_grok_build_box_posix", HERE / "grok_build_box_posix.py")
+    if sys.platform == "darwin":
+        mac_box = _load("openalgo_mac_box", HERE.parent / "mac_box.py")
+        return int(posix.run_mac(sdk, sys.modules[__name__], mac_box))
+    linux_box = _load("openalgo_linux_box", HERE.parent / "linux_box.py")
+    return int(posix.run_linux(sdk, sys.modules[__name__], linux_box))
+
+
+def _environment(
+    runtime: Path, home: Path, pipe: str, checks: list[dict[str, Any]]
+) -> dict[str, str]:
+    """What the program inside the boundary gets as its environment."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in (BRIDGE_URL_ENV, inside.CHECKS_ENV, "PATH")
+    }
+    env.update(
+        {
+            "PATH": os.pathsep.join(
+                (str(runtime), str(Path(os.environ["SystemRoot"]) / "System32"))
+            ),
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "APPDATA": str(home),
+            "TEMP": str(home / "tmp"),
+            "TMP": str(home / "tmp"),
+            inside.BOX_ENV: "1",
+            inside.PIPE_ENV: pipe,
+            inside.CHECKS_ENV: json.dumps(checks),
+            SITE_ENV: str(runtime / "site"),
+        }
+    )
+    return env
+
+
+def _handles_for_child(stack: ExitStack) -> tuple[tuple[int, int, int], int]:
+    """This program's own three streams and a null device, made inheritable."""
+    if sys.platform != "win32":
+        raise Refused("platform")
+    import msvcrt
+
+    streams = (msvcrt.get_osfhandle(0), msvcrt.get_osfhandle(1), msvcrt.get_osfhandle(2))
+    for handle in set(streams):
+        os.set_handle_inheritable(handle, True)
+    null = os.open(os.devnull, os.O_RDWR)
+    stack.callback(os.close, null)
+    null_handle = msvcrt.get_osfhandle(null)
+    os.set_handle_inheritable(null_handle, True)
+    return streams, null_handle
+
+
 def run(sdk: Path, runtime: Path | None) -> int:
     if sys.platform in ("linux", "darwin"):
-        posix = _load("openalgo_grok_build_box_posix", HERE / "grok_build_box_posix.py")
-        if sys.platform == "darwin":
-            mac_box = _load("openalgo_mac_box", HERE.parent / "mac_box.py")
-            return int(posix.run_mac(sdk, sys.modules[__name__], mac_box))
-        linux_box = _load("openalgo_linux_box", HERE.parent / "linux_box.py")
-        return int(posix.run_linux(sdk, sys.modules[__name__], linux_box))
+        return _run_posix(sdk)
     if sys.platform != "win32" or runtime is None:
         raise Refused("platform")
     cwd = Path.cwd()
@@ -469,36 +517,8 @@ def run(sdk: Path, runtime: Path | None) -> int:
                 args=(pipe, session.logon, container, job, port),
                 daemon=True,
             ).start()
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if key not in (BRIDGE_URL_ENV, inside.CHECKS_ENV, "PATH")
-        }
-        env.update(
-            {
-                "PATH": os.pathsep.join(
-                    (str(runtime), str(Path(os.environ["SystemRoot"]) / "System32"))
-                ),
-                "HOME": str(home),
-                "USERPROFILE": str(home),
-                "APPDATA": str(home),
-                "TEMP": str(home / "tmp"),
-                "TMP": str(home / "tmp"),
-                inside.BOX_ENV: "1",
-                inside.PIPE_ENV: pipe,
-                inside.CHECKS_ENV: json.dumps([*named, *checks]),
-                SITE_ENV: str(runtime / "site"),
-            }
-        )
-        import msvcrt
-
-        handles = tuple(msvcrt.get_osfhandle(fd) for fd in (0, 1, 2))
-        for handle in set(handles):
-            os.set_handle_inheritable(handle, True)
-        null = os.open(os.devnull, os.O_RDWR)
-        stack.callback(os.close, null)
-        null_handle = msvcrt.get_osfhandle(null)
-        os.set_handle_inheritable(null_handle, True)
+        env = _environment(runtime, home, pipe, [*named, *checks])
+        streams, null_handle = _handles_for_child(stack)
         env[inside.NULL_HANDLE_ENV] = str(null_handle)
         started = win_box.start(
             [
@@ -512,7 +532,7 @@ def run(sdk: Path, runtime: Path | None) -> int:
             win_box.Box(container, (capability,), job, session, desktop),
             env=env,
             cwd=cwd,
-            handles=(handles[0], handles[1], handles[2]),
+            handles=streams,
             extra=(null_handle,),
         )
     except OSError as exc:

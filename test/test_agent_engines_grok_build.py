@@ -2713,7 +2713,12 @@ def test_a_server_on_another_address_still_takes_its_name_from_the_resolver(monk
     from services.agent.engines.acp import grok_build_inside as inside
 
     calls: list[str] = []
-    monkeypatch.setattr(socket, "getfqdn", lambda name="": calls.append(name) or "named")
+
+    def getfqdn(name: str = "") -> str:
+        calls.append(name)
+        return "named"
+
+    monkeypatch.setattr(socket, "getfqdn", getfqdn)
     monkeypatch.setattr(socketserver.TCPServer, "server_bind", lambda self: None)
     server = inside.LoopbackHTTPServer(
         ("192.0.2.1", 8080), http.server.BaseHTTPRequestHandler, bind_and_activate=False
