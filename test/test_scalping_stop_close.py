@@ -367,7 +367,7 @@ def test_the_next_close_is_let_through_once_the_first_has_any_answer(
 
 
 OTHERS = [
-    LEG_OF_STOP._replace(symbol="NIFTY30DEC2626000PE"),
+    LEG_OF_STOP._replace(symbol="NIFTY26DEC3026000PE"),
     LEG_OF_STOP._replace(exchange="BFO"),
     LEG_OF_STOP._replace(product="MIS"),
 ]
