@@ -119,10 +119,9 @@ class Aliceblue:
         "base_url_socket": "wss://ws1.aliceblueonline.com/NorenWS/",
     }
 
-    def __init__(self, user_id, api_key, base=None, session_id=None, disable_ssl=False):
+    def __init__(self, user_id, api_key, base=None, session_id=None):
         self.user_id = user_id.upper()
         self.api_key = api_key
-        self.disable_ssl = disable_ssl
         self.session_id = session_id
         self.base = base or self.base_url
         self.__on_error = None
@@ -135,9 +134,7 @@ class Aliceblue:
         url = self.base + sub_url
         headers = self._user_agent()
 
-        response = requests.get(
-            url, headers=headers, params=data, verify=not self.disable_ssl, timeout=10
-        )
+        response = requests.get(url, headers=headers, params=data, timeout=10)
 
         if response.status_code == 200:
             if "json" in response.headers.get("content-type"):
@@ -151,9 +148,7 @@ class Aliceblue:
     def _post(self, sub_url, data=None):
         url = self.base + sub_url
         headers = self._user_agent()
-        response = requests.post(
-            url, json=data, headers=headers, verify=not self.disable_ssl, timeout=10
-        )
+        response = requests.post(url, json=data, headers=headers, timeout=10)
 
         if response.status_code == 200:
             if "json" in response.headers.get("content-type"):
@@ -166,9 +161,7 @@ class Aliceblue:
     # Post method declaration
     def _dummypost(self, url, data=None):
         headers = self._user_agent()
-        response = requests.post(
-            url, json=data, headers=headers, verify=not self.disable_ssl, timeout=10
-        )
+        response = requests.post(url, json=data, headers=headers, timeout=10)
 
         if response.status_code == 200:
             if "json" in response.headers.get("content-type"):
@@ -202,9 +195,7 @@ class Aliceblue:
             logger.info(f"Request header fields: {sorted(headers)}")
             logger.info(f"Request data: {data}")
 
-        response = requests.post(
-            url, json=data, headers=headers, verify=not self.disable_ssl, timeout=10
-        )
+        response = requests.post(url, json=data, headers=headers, timeout=10)
 
         # Debug logging for WebSocket session response
         if "createWsSession" in method:

@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 
 from database.auth_db import get_auth_token
 from database.token_db import get_token
+from utils.db_sessions import session_cleanup
 from utils.logging import get_logger
 from utils import runtime as _runtime
 
@@ -41,8 +42,12 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self.lock = _real_threading.Lock()
         self._wire_operation_lock = _real_threading.Lock()
         self.subscription_queue = []
+        self.unsubscription_queue = {}  # {scrip: (brexchange, token)}
         self.batch_timer = None
         self.batch_delay = 0.5
+        # The entries of self.subscriptions by scrip, so a tick finds its own
+        # subscribers without searching every subscription.
+        self._subscriptions_by_scrip = {}  # {scrip: {correlation_id: subscription}}
         # Snapshot management for value retention (similar to Shoonya implementation).
         # Keyed by scrip ("NFO:65872"), not by the bare token: Firstock tokens are
         # unique only within an exchange segment and the live master carries
@@ -145,7 +150,6 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
         self.ws_client = FirstockWebSocket(
             user_id=self.firstock_user_id,
             auth_token=self.auth_token,
-            max_retry_attempt=5,
             retry_delay=5,
             token_provider=self._fetch_fresh_auth_token,
         )
@@ -170,7 +174,9 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
         if not self.user_id:
             return None
         try:
-            fresh_token = get_auth_token(self.user_id, bypass_cache=True)
+            # Runs on the feed's own thread, which no request teardown covers.
+            with session_cleanup():
+                fresh_token = get_auth_token(self.user_id, bypass_cache=True)
             if not fresh_token:
                 self.logger.warning(
                     "Could not fetch fresh auth token on reconnect; using existing token"
@@ -202,6 +208,7 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 self.batch_timer.cancel()
                 self.batch_timer = None
             self.subscription_queue.clear()
+            self.unsubscription_queue.clear()
 
         if self.ws_client:
             self.ws_client.close_connection()
@@ -250,22 +257,9 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
         unique_id = str(uuid.uuid4())[:8]
         correlation_id = f"{symbol}_{exchange}_{mode}_{unique_id}"
 
-        # Check if we need to subscribe to WebSocket
-        base_correlation_id = f"{symbol}_{exchange}_{mode}"
-        already_ws_subscribed = any(
-            cid.startswith(base_correlation_id) for cid in self.subscriptions.keys()
-        )
-
-        if already_ws_subscribed:
-            self.logger.info(
-                f"[SUBSCRIBE] WebSocket already subscribed for {base_correlation_id}, adding client subscription {correlation_id}"
-            )
-        else:
-            self.logger.info(f"[SUBSCRIBE] New WebSocket subscription needed for {correlation_id}")
-
         # Always store the subscription (each client gets their own entry)
         with self.lock:
-            self.subscriptions[correlation_id] = {
+            subscription = {
                 "symbol": symbol,
                 "exchange": exchange,
                 "brexchange": brexchange,
@@ -274,6 +268,10 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 "mode": mode,
                 "depth_level": depth_level,
             }
+            self.subscriptions[correlation_id] = subscription
+            self._subscriptions_by_scrip.setdefault(subscription_token, {})[correlation_id] = (
+                subscription
+            )
 
         # Subscribe via WebSocket (reference counting will handle duplicates)
         if self.ws_client and self.ws_client.is_connected():
@@ -335,7 +333,6 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
         # Find base correlation ID pattern
         base_correlation_id = f"{symbol}_{exchange}_{mode}"
 
-        unsubscribe_ws = False
         with self.lock:
             # Find the first matching subscription for this client
             matching_subscriptions = [
@@ -354,30 +351,24 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
 
             # Remove the subscription
             del self.subscriptions[correlation_id]
+            scrip = subscription["subscription_token"]
+            scrip_subscriptions = self._subscriptions_by_scrip.get(scrip, {})
+            scrip_subscriptions.pop(correlation_id, None)
+            if not scrip_subscriptions:
+                self._subscriptions_by_scrip.pop(scrip, None)
 
             # Drop the retained snapshot once nothing is subscribed to this scrip.
             # Keyed on scrip, not token: a token still subscribed on another
             # exchange segment must keep its own snapshot slot intact (#1732)
-            if not any(
-                sub["subscription_token"] == subscription_token
-                for sub in self.subscriptions.values()
-            ):
+            if subscription_token not in self._subscriptions_by_scrip:
                 self.market_snapshots.pop(subscription_token, None)
 
             # Only unsubscribe from WebSocket if this was the last subscription
             if self._should_ws_unsubscribe(subscription_token, mode):
-                queued = self._remove_queued_ws_subscription_locked(subscription_token)
-                unsubscribe_ws = not queued
-
-        # Only send an unsubscribe if the subscribe already left the batch queue.
-        if unsubscribe_ws and self.ws_client and self.ws_client.is_connected():
-            try:
-                token_list = [{"exchangeType": brexchange, "tokens": [token]}]
-                with self._wire_operation_lock:
-                    self.ws_client.unsubscribe(correlation_id, mode, token_list)
-                self.logger.info(f"WebSocket unsubscribed from {symbol}.{exchange}")
-            except Exception as e:
-                self.logger.error(f"Error unsubscribing from {symbol}.{exchange}: {e}")
+                never_sent = self._remove_queued_ws_subscription_locked(subscription_token)
+                if not never_sent and self.ws_client and self.ws_client.is_connected():
+                    self.unsubscription_queue[subscription_token] = (brexchange, token)
+                    self._start_batch_timer_locked()
 
         return self._create_success_response(
             f"Unsubscribed from {symbol}.{exchange}", symbol=symbol, exchange=exchange, mode=mode
@@ -405,6 +396,9 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
                 }
             )
 
+        self._start_batch_timer_locked()
+
+    def _start_batch_timer_locked(self) -> None:
         if self.batch_timer is None:
             self.batch_timer = _real_threading.Timer(
                 self.batch_delay, self._process_subscription_batch
@@ -420,70 +414,79 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
             if item["subscription_token"] != subscription_token
         ]
         removed = len(self.subscription_queue) < queued_before
-        if not self.subscription_queue and self.batch_timer:
+        if not self.subscription_queue and not self.unsubscription_queue and self.batch_timer:
             self.batch_timer.cancel()
             self.batch_timer = None
         return removed
 
+    @staticmethod
+    def _token_list(instruments: list[tuple[str, str]]) -> list[dict[str, Any]]:
+        """Group (exchange, token) pairs the way FirstockWebSocket takes them."""
+        by_exchange: dict[str, list[str]] = {}
+        for brexchange, token in instruments:
+            by_exchange.setdefault(brexchange, []).append(token)
+        return [
+            {"exchangeType": brexchange, "tokens": tokens}
+            for brexchange, tokens in by_exchange.items()
+        ]
+
     def _process_subscription_batch(self) -> None:
-        with self.lock:
-            self.batch_timer = None
-            if not self.subscription_queue:
-                return
+        """Send everything queued as one unsubscribe and one subscribe message.
 
-            ws_client = self.ws_client
-            if (
-                not ws_client
-                or not ws_client.is_connected()
-                or not getattr(ws_client, "is_running", True)
-            ):
-                return
-            if not getattr(ws_client, "authenticated", True):
-                self._queue_ws_subscription_locked(
-                    self.subscription_queue[0]["brexchange"],
-                    self.subscription_queue[0]["token"],
-                )
-                return
-
-            queued = self.subscription_queue
-            self.subscription_queue = []
-
-        try:
-            with self._wire_operation_lock:
-                with self.lock:
-                    queued = [
-                        item
-                        for item in queued
-                        if any(
-                            self.ws_subscription_refs.get(item["subscription_token"], {}).values()
-                        )
-                    ]
-                if not queued:
-                    return
-                token_list = []
-                exchange_tokens = {}
-                for item in queued:
-                    exchange_tokens.setdefault(item["brexchange"], []).append(item["token"])
-                for exchange_type, tokens in exchange_tokens.items():
-                    token_list.append({"exchangeType": exchange_type, "tokens": tokens})
-                ws_client.subscribe(f"batch_{uuid.uuid4().hex}", 2, token_list)
-            self.logger.info(
-                f"Batch subscribed {sum(len(tokens) for tokens in exchange_tokens.values())} Firstock tokens"
-            )
-        except Exception as e:
+        The unsubscribe goes first: a scrip dropped and taken again inside one
+        window is in both queues, and Firstock must end up streaming it.
+        """
+        # The wire lock covers taking the queues too, so batches reach the
+        # socket in the order they were taken.
+        with self._wire_operation_lock:
             with self.lock:
-                for item in queued:
-                    if self.ws_subscription_refs.get(item["subscription_token"]):
-                        self._queue_ws_subscription_locked(
-                            item["brexchange"], item["token"]
-                        )
-            self.logger.error(f"Firstock batch subscription failed: {e}")
+                self.batch_timer = None
+                if not self.subscription_queue and not self.unsubscription_queue:
+                    return
+
+                ws_client = self.ws_client
+                if (
+                    not ws_client
+                    or not ws_client.is_connected()
+                    or not getattr(ws_client, "is_running", True)
+                ):
+                    return
+                if not getattr(ws_client, "authenticated", True):
+                    self._start_batch_timer_locked()
+                    return
+
+                removals = self.unsubscription_queue
+                additions = self.subscription_queue
+                self.unsubscription_queue = {}
+                self.subscription_queue = []
+
+            batch_id = f"batch_{uuid.uuid4().hex}"
+            try:
+                if removals:
+                    ws_client.unsubscribe(batch_id, 2, self._token_list(list(removals.values())))
+                    self.logger.info(f"Batch unsubscribed {len(removals)} Firstock tokens")
+                    removals = {}
+                if additions:
+                    pairs = [(item["brexchange"], item["token"]) for item in additions]
+                    ws_client.subscribe(batch_id, 2, self._token_list(pairs))
+                    self.logger.info(f"Batch subscribed {len(additions)} Firstock tokens")
+            except Exception:
+                self.logger.exception("Firstock batch could not be sent; it will be tried again")
+                with self.lock:
+                    self.unsubscription_queue = {**removals, **self.unsubscription_queue}
+                    for item in additions:
+                        if self.ws_subscription_refs.get(item["subscription_token"]):
+                            self._queue_ws_subscription_locked(item["brexchange"], item["token"])
+                    if self.unsubscription_queue:
+                        self._start_batch_timer_locked()
 
     def _resubscribe_all(self) -> None:
         """Resubscribe to all existing subscriptions after reconnection"""
         with self.lock:
             # Reset reference counts
             self.ws_subscription_refs = {}
+            # A new socket streams nothing yet, so there is nothing to drop.
+            self.unsubscription_queue = {}
 
             # Group client subscriptions by token while preserving per-mode refs.
             unique_subscriptions = {}
@@ -755,26 +758,20 @@ class FirstockWebSocketAdapter(BaseBrokerWebSocketAdapter):
             )
             self.logger.debug(f"Raw data keys: {list(data.keys())}")
 
-            # Find ALL subscriptions that match this token - we need to publish for each mode
-            matching_subscriptions = []
+            # Every subscription of this scrip - we need to publish for each mode
+            scrip = f"{exchange_seg}:{token}"
             with self.lock:
-                for sub in self.subscriptions.values():
-                    if sub["token"] == token and sub["brexchange"] == exchange_seg:
-                        matching_subscriptions.append(sub)
+                matching_subscriptions = list(self._subscriptions_by_scrip.get(scrip, {}).values())
 
             if not matching_subscriptions:
-                self.logger.warning(
-                    f"Received data for unsubscribed token: {token} on {exchange_seg}"
-                )
-                self.logger.debug(f"Available subscriptions: {list(self.subscriptions.keys())}")
+                # Ordinary for a moment after an unsubscribe, until its batch is sent.
+                self.logger.debug(f"Received data for unsubscribed scrip {scrip}")
                 return
 
             # Update snapshot with current data (retains previous values for
             # invalid/zero fields). Keyed on the full scrip so a token shared
             # across exchange segments does not merge two instruments (#1732)
-            processed_data = self._update_market_snapshot(
-                matching_subscriptions[0]["subscription_token"], data
-            )
+            processed_data = self._update_market_snapshot(scrip, data)
 
             # Publish data for each subscribed mode
             for subscription in matching_subscriptions:

@@ -124,6 +124,7 @@ jobs:
             test/test_history_format.py \
             test/test_precompress_assets.py \
             test/test_broker_credential_logging.py \
+            test/test_broker_feed_certificates.py \
             test/test_option_symbol_service_validation.py \
             test/test_custom_straddle_service.py \
             test/test_fyers_hsm_price_precision.py \
@@ -417,6 +418,16 @@ jobs:
             test/test_rmoney_history_slices.py test/test_rmoney_margin_api.py \
             test/test_rmoney_master_contract.py test/test_rmoney_order_adapter.py \
             -v --timeout=60
+      - name: Run the Firstock broker tests in their own process
+        if: matrix.part == '1/2'
+        run: |
+          uv run pytest test/test_firstock_seconds_history.py test/test_firstock_gtt.py \
+            test/test_firstock_feed_batches.py test/test_firstock_instrument_types.py \
+            test/test_firstock_candle_history.py \
+            test/test_firstock_order_adapter.py \
+            test/test_firstock_order_refusal.py \
+            test/test_firstock_feed_connection.py \
+            -v --timeout=60
 
   # The web server launcher, booted for real. install/openalgo-gunicorn.sh is
   # what an opted-in Ubuntu service and the gthread Docker start run, and it
@@ -537,6 +548,7 @@ jobs:
             test/test_telegram_startup.py \
             test/test_telegram_startup_isolation.py \
             test/test_gthread_deploy_eventlet.py \
+            test/test_broker_feed_certificates_eventlet.py \
             -o addopts="" --timeout=120 -rs --junitxml=eventlet.xml
       - name: Every eventlet test ran
         run: |
@@ -605,7 +617,9 @@ jobs:
   # portable runtime, lifecycle, session, shutdown and sandbox money tests,
   # and the agent engine, ChatGPT sign-in and MCP connector tests: finding a
   # CLI, starting and stopping its processes and writing its files differ on
-  # each. Shell launcher/systemd/Docker tests stay in the Linux migration job.
+  # each. So does the place where Python finds the trusted roots that the
+  # broker feeds are checked against.
+  # Shell launcher/systemd/Docker tests stay in the Linux migration job.
   # The ARM64 cell installs eventlet so the default-worker cases run.
   gthread-platforms:
     name: gthread-platforms (${{ matrix.runner }}, part ${{ matrix.part }})
@@ -662,6 +676,8 @@ jobs:
           test/test_gthread_memory_flow.py
           test/test_gthread_messaging_telegram_resume.py
           test/test_broker_keys.py
+          test/test_broker_feed_certificates.py
+          test/test_broker_feed_certificates_eventlet.py
           test/test_docker_nginx_oauth_discovery.py
           test/test_mcp_oauth_duplicate_clients.py
           test/test_mcp_oauth_totp_consent.py

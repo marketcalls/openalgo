@@ -16,7 +16,6 @@ Implements:
 - Optimized for high-volume symbol subscriptions
 """
 import json
-import ssl
 import struct
 import threading
 import time
@@ -34,6 +33,7 @@ from database.auth_db import get_auth_token
 # without patching anything, and asking its patcher for an original there
 # builds a second copy of the threading module.
 from utils import runtime as _runtime
+from utils.tls import verified_sslopt
 
 _real_threading = _runtime.original("threading")
 
@@ -249,7 +249,7 @@ class ZerodhaWebSocket:
                 )
 
                 self.ws.run_forever(
-                    sslopt={"cert_reqs": ssl.CERT_NONE},
+                    sslopt=verified_sslopt(),
                     ping_interval=self.PING_INTERVAL,
                     ping_timeout=self.PING_TIMEOUT,
                 )
